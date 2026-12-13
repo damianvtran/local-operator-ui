@@ -123,18 +123,17 @@ export const UNDO_WINDOW_MS = 6_000;
  * one path where the page has something to explain.
  *
  * SO THE RECEIPT'S LIFETIME IS A FUNCTION OF WHAT IT SAYS, not a container
- * default: the all-succeeded receipt keeps the Undo window (it is an offer, and
- * it has nothing to explain), and a receipt carrying a skip, a refusal or a
+ * default: a clean write offers inline Undo for the usual window. A floating
+ * receipt carrying a skip, a refusal or a
  * count that never resolved is held here until the operator closes it. The
  * container ships `closeButton: true`, so a held receipt is always retirable by
  * hand - `Infinity` would otherwise be a toast that can only be waited out.
  *
  * THE UNDO THE HELD RECEIPT CARRIES IS VALID FOR THE SAME PERIOD, because a
  * receipt that holds while its own Undo has silently expired is a dead control:
- * pressing it would do nothing and say nothing. Both call sites read their
- * window from `receiptDuration` below so the button and the toast cannot drift
- * apart, and `lastUndo` / `lastBulkUndo` identity still invalidates the offer the
- * moment a newer press supersedes it.
+ * pressing it would do nothing and say nothing. The shared Undo hook uses
+ * the same duration for both, and checks offer identity so a newer write
+ * cannot be undone from an older receipt.
  */
 export const HELD_RECEIPT_MS = Number.POSITIVE_INFINITY;
 

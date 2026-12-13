@@ -64,6 +64,7 @@ import { pressLandsOnOverlay } from "../../keyboard-scopes";
 import type { SlotNotice } from "../../right-slot-notices";
 import type { CanvasDocument } from "../../types/canvas";
 import type { RunDetails, SubagentRow } from "../run-details/run-detail-model";
+import type { GoalFrontend } from "./canvas-current-goal";
 import { EmptyState } from "./canvas-empty-state";
 import { CanvasProjectsViewer } from "./canvas-projects-viewer";
 import { Canvas } from "./index";
@@ -75,6 +76,7 @@ import {
 	rightCanvasPanelId,
 	rightCanvasTabButtonId,
 } from "./right-canvas-tab-strip";
+import { SideConversationPane } from "./side-conversation-pane";
 
 const EMPTY_TABS: readonly RightCanvasTab[] = [];
 const DOCKED_GROUND_STYLE = {
@@ -146,7 +148,7 @@ const RightCanvasBrowserBody: FC<{
 	const handedOffTabId = useRef<number | null>(null);
 	const presentation = useMemo<BrowserSurfaceHandoff | undefined>(() => {
 		if (!browserHandoff || !sessionId || browserTabId === null) return;
-		const { proof, controller, isEligible } = browserHandoff;
+		const { proof, reservation, controller, isEligible } = browserHandoff;
 		const isCurrent = () => {
 			const canvas = useCanvasStore.getState().conversations[conversationId];
 			return (
@@ -165,7 +167,9 @@ const RightCanvasBrowserBody: FC<{
 		return {
 			sessionId,
 			tabId: browserTabId,
+			reservation,
 			proof,
+			cancel: browserHandoff.cancel,
 			signal: controller.signal,
 			isCurrent,
 			settle: (attached) => {
@@ -219,7 +223,7 @@ const RightCanvasBrowserBody: FC<{
 			if (
 				presentation &&
 				!browserTabForHandoff(chrome.state, presentation.sessionId, {
-					...presentation.proof,
+					...browserHandoff.proof,
 					tabId: browserTabId,
 				})
 			)
@@ -302,7 +306,7 @@ export type RightCanvasProps = {
 	goalHistory: CanonicalGoalHistoryEntry[];
 	goalHistoryTruncated: boolean;
 	goalCapable: boolean;
-	goalPresent: boolean;
+	goalFrontend?: GoalFrontend | null;
 	onCloseDocument: (documentId: string) => void;
 	// Console
 	allowCommandSubmit?: (intent: ConsoleCommandIntent) => boolean;
@@ -350,7 +354,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 		goalHistory,
 		goalHistoryTruncated,
 		goalCapable,
-		goalPresent,
+		goalFrontend,
 		onCloseDocument,
 		allowCommandSubmit,
 		sessionLive,
@@ -574,7 +578,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 								goalHistory={goalHistory}
 								goalHistoryTruncated={goalHistoryTruncated}
 								goalCapable={goalCapable}
-								goalPresent={goalPresent}
+								goalFrontend={goalFrontend}
 								onOpenProjectTab={handleOpenProjectTab}
 							/>
 						)}
@@ -646,6 +650,13 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 								/>
 							))}
 
+						{activeTab?.kind === "side" && sessionId && (
+							<SideConversationPane
+								key={activeTab.sessionId}
+								tab={activeTab}
+								rootId={sessionId}
+							/>
+						)}
 						{activeTab?.kind === "subagent" && (
 							<RightCanvasSubagentBody
 								key={activeTab.childId}

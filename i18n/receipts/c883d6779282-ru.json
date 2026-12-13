@@ -1,0 +1,22 @@
+{
+  "auditor": "reviewer",
+  "instance": "c883d6779282-ru",
+  "session": "c883d6779282",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {"agent": "i18n-translator", "session": "5543c4340c6d", "model": "openai/gpt-6.2-sol", "provenance": "task brief"},
+  "date": "2026-12-10",
+  "locale": "ru",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "scope": "Working-tree delta only: ui.plugins.setup_draft_busy",
+  "base_head": "88ffcfade1d1d468835e892f8d8c4506b448ec8f",
+  "paths": {"en": "src/i18n/catalogues/en/ui.plugins.json", "context": "src/i18n/catalogues/en/ui.plugins.context.json", "ru": "src/i18n/catalogues/ru/ui.plugins.json"},
+  "sha256": {"en": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9", "context": "faa59e52add4eaa0bea2198fe6eb2a3d847f2cd813e42bc5875bb2c171f5a054", "ru": "6a439858b405df8531941dee5ad7e02f8b462de701c1bafb6a676e4a9982e001"},
+  "guides": {"repo": "local-operator", "revision": "b42471d3935cb7e95d64428af27c32626665f4c0", "glossary": "i18n/glossary.md", "style": "i18n/style-guides/ru.md"},
+  "audit_notes": [
+    "В чате координатора uses the established Координатор title with natural genitive inflection. Уже есть черновик communicates the existing draft; удалите его refers to that draft only, not to the chat or its history. Both polite imperatives and попробуйте снова preserve the remedy and retry.",
+    "Checked the catalogue and context patch, UTF-8/NFC and key parity; the new value parses as a single ICU literal with no placeholders or bidi controls and reads as two sentences. No rendered fit claimed."
+  ],
+  "findings": []
+}

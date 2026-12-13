@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "ویڈیو قطار میں ہے",
+    "ui.media_jobs.video.unavailable": "ویڈیو کی حیثیت دستیاب نہیں",
+    "ui.media_jobs.video.stop_requested": "ویڈیو کی تیاری روکنے کی درخواست کی گئی ہے۔ ویڈیو پھر بھی مکمل ہو سکتی ہے اور اس کی فیس لی جا سکتی ہے۔",
+    "ui.media_jobs.music.save_failed": "آڈیو محفوظ نہیں ہو سکا۔ دوبارہ ادائیگی کیے بغیر آڈیو حاصل کرنے کے لیے موسیقی کی تیاری کی حیثیت دیکھیں۔",
+    "ui.media_jobs.stop_requested": "روکنے کی درخواست کی گئی ہے۔ فراہم کنندہ پھر بھی کام مکمل کر کے اس کی فیس لے سکتا ہے۔"
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "other",
+      "text": "تیار ٹریک: 0/0"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "one",
+      "text": "تیار ٹریک: 0/1"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "تیار ٹریک: 1/2"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "تیار ٹریک: 2/3"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "تیار ٹریک: 3/5"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "تیار ٹریک: 4/21"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "تیار ٹریک: 5/22"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "تیار ٹریک: 1/1.5"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "other",
+      "text": "تیار ٹریک: 2/1,000,000"
+    }
+  ]
+}

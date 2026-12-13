@@ -1,7 +1,5 @@
 import { deleteAgent } from "@shared/api/radient/agents-api";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
-import { t } from "@shared/i18n";
-import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { agentDetailsKeys } from "./use-agent-details-query";
@@ -38,8 +36,6 @@ export const useDelistAgentMutation = () => {
 			return deleteAgent(agentId);
 		},
 		onSuccess: (_, variables) => {
-			showSuccessToast(t("ui.notices.hub.agent_delisted")); // Use toast.success
-
 			// Invalidate queries related to the specific agent and the list of public agents
 			queryClient.invalidateQueries({
 				queryKey: agentDetailsKeys.detail(variables.agentId),
@@ -57,7 +53,7 @@ export const useDelistAgentMutation = () => {
 			invalidatePublicAgentLists(queryClient);
 
 			// Navigate back to the agent hub page after successful deletion
-			navigate("/agent-hub");
+			navigate("/agent-hub", { state: { hubView: "agents" } });
 		},
 		onError: (error) => {
 			/*

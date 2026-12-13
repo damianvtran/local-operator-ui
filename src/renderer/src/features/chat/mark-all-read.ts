@@ -57,8 +57,8 @@ export type MarkAllReadCopy = {
 	/** The visible label: the number IS the set the request will send. */
 	label: string;
 	/**
-	 * The tooltip. States the full scope and explains the drawn marks that the
-	 * request cannot name, whether tokenless or carrying an unsupported session ID.
+	 * The tooltip explains which replies fall outside the batch and where
+	 * to read separate notifications.
 	 */
 	scope: string;
 	/**
@@ -70,43 +70,12 @@ export type MarkAllReadCopy = {
 
 export const markAllReadCopy = (
 	rows: CanonicalSessionRow[],
+	hasNotices = false,
 ): MarkAllReadCopy => {
 	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
 	const count = ackable.length;
 	const elsewhere = ackable.filter((row) => !row.active).length;
-	/*
-	 * A mark the batch cannot name: a DRAWN mark with no token, which is what the
-	 * batch request has nothing to send for. Named only when one exists, because
-	 * the clause is noise in the ordinary case and the invariant it protects is
-	 * that the label's number is the whole set the click sends.
-	 *
-	 * This clause specifically says "no completion token". A drawn mark for a
-	 * directory name outside the bulk receipt contract is also excluded from
-	 * the request, but must not be described as missing a token.
-	 *
-	 * The mark half is `unreadMarkKind` and not bare `unseen`, so this clause names
-	 * only rows a reader can SEE a mark on and that lack a token. Under
-	 * bare `unseen` it also named rows drawing a spinner or a gate — the same
-	 * over-count the control's own label was fixed for — and a sentence promising
-	 * an uncleared mark on a row with no mark is the opposite of the honesty this
-	 * sentence exists for.
-	 */
-	const tokenless = rows.filter(
-		(row) => unreadMarkKind(row) !== null && !row.attention?.completion_token,
-	).length;
-	/*
-	 * Each clause is a SENTENCE that carries its own full stop, and the two are joined
-	 * by the localized `scope_joined` message (see the next comment). An earlier shape
-	 * put the terminator in the `elsewhere` arm and began the tokenless arm with a
-	 * space, so with BOTH clauses present two sentences ran together — the original
-	 * wording was "…in Previous chats 1 unread mark with no completion token cannot
-	 * be cleared." (the `elsewhere` clause then read "in Previous chats"; it now reads
-	 * "that is not active") — and neither clause's own test could see it, because each was
-	 * asserted on a roster where only it fired (design D5 / QA Q-1; measured, and the
-	 * base renders the same run-on). The comma keeps the first clause inside the
-	 * sentence it extends, so the four cases are: neither clause, `elsewhere` alone,
-	 * `tokenless` alone, and both.
-	 */
+
 	/*
 	 * Every sentence is a CATALOGUE message with its own plural and its own full
 	 * stop, and the join between two of them is a message too (`scope_joined`): a
@@ -121,29 +90,25 @@ export const markAllReadCopy = (
 					elsewhere,
 				})
 			: t("ui.chat.sidebar.mark_all_read.scope_chats", { count });
-	const scope =
-		tokenless > 0
+	// An unsupported ID carries a token; a notification is not a completion at all.
+	const receiptScope =
+		unsupported > 0
 			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
 					chats,
-					tokenless: t("ui.chat.sidebar.mark_all_read.scope_tokenless", {
-						count: tokenless,
-					}),
+					tokenless: staysUnread(unsupported),
 				})
 			: chats;
 	return {
 		count,
-		// Read at call time: the sidebar calls `markAllReadCopy` in its render and
-		// subscribes to the locale, so the label follows the language picker.
+		// Keep the count with its verb: a bare catalogue total beside Unread
+		// looks like a section count. Explain the separate notice scope below.
 		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
-		// The existing joiner supplies the locale's sentence spacing. Don't call
-		// unsupported IDs tokenless: they do carry a completion token.
-		scope:
-			unsupported > 0
-				? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-						chats: scope,
-						tokenless: staysUnread(unsupported),
-					})
-				: scope,
+		scope: hasNotices
+			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+					chats: receiptScope,
+					tokenless: t("ui.chat.sidebar.notice_read_scope"),
+				})
+			: receiptScope,
 		nameSuffix:
 			elsewhere > 0
 				? t("ui.chat.sidebar.mark_all_read.name_suffix_elsewhere", {
@@ -244,7 +209,8 @@ export const markAllReadDeferredSentence = (count: number): string =>
 	t("ui.notices.chat.mark_all_read_deferred", { count });
 
 /**
- * The receipt sentence for a bulk acknowledgement.
+ * Only surface exceptions. The badges and the disappearing action already
+ * confirm a complete acknowledgement; a partial success still has news.
  *
  * `warning` rather than `success` when NOTHING was cleared: the request
  * succeeded, the write did not happen, and a success toast over an empty result
@@ -255,23 +221,13 @@ export const markAllReadDeferredSentence = (count: number): string =>
  *
  * The TONE is a glyph and not a different ground, and the words carry the
  * register: `ThemedToastContainer` does not enable sonner's rich colours, so a
- * warning receipt and a success one share their ground, border and ink (design
+ * warning receipt and a success one share their ground and ink (design
  * N2). That is why the sentences below lead with the outcome — "Nothing was
  * cleared." — rather than leaving it to the icon.
  */
 export const markAllReadReceipt = (
 	receipt: MarkAllReadReceipt,
-): { tone: "success" | "warning"; message: string } => {
-	/*
-	 * The sidebar hides the action at zero eligible rows. If a caller still
-	 * invokes it, don't say there was nothing to clear when unsupported marks
-	 * were found; report the skipped marks without claiming a write.
-	 */
-	if (receipt.attempted === 0 && receipt.unsupported === 0)
-		return {
-			tone: "success",
-			message: t("ui.notices.chat.mark_all_read_nothing"),
-		};
+): { tone: "success" | "warning"; message: string } | null => {
 	/*
 	 * `unknown` MINUS `deferred`: the two sentences below would otherwise report
 	 * one item twice and, worse, report a deferral as a failure (see the type's
@@ -289,6 +245,8 @@ export const markAllReadReceipt = (
 		notCleared > 0 ? staysUnread(notCleared) : null,
 		receipt.deferred > 0 ? markAllReadDeferredSentence(receipt.deferred) : null,
 	].filter((sentence): sentence is string => sentence !== null);
+	if (remainder.length === 0 && receipt.cleared === receipt.attempted)
+		return null;
 	if (receipt.cleared === 0)
 		return {
 			tone: "warning",

@@ -72,12 +72,18 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const { store, draftRows } = await import(bundlePath.href);
 await unlink(bundlePath);
 const { useConversationInputStore } = store;
-const { typedDraftKeys, typedDraftTitle, liveDraftRow, untargetedDraftRows } =
-	draftRows;
+const {
+	draftInputPresence,
+	typedDraftTitle,
+	liveDraftRow,
+	untargetedDraftRows,
+} = draftRows;
 const { createRoot } = await import("react-dom/client");
 const { act } = await import("react");
 
-const KEY = "draft-under-test";
+const KEY = "draft:under-test";
+const DRAFT_PRESENCE_SELECTOR =
+	/draftInputPresence\(\s*s\.inputByConversation\s*\)/;
 /** One keystroke, as `use-message-input.ts`'s `handleChange` writes it. */
 const keystroke = (value) => {
 	const s = useConversationInputStore.getState();
@@ -123,12 +129,50 @@ test("a typing burst re-renders the sidebar's row list once (blank -> typed), no
 			// The pre-fix sidebar selector: the falsifier, it must commit per write.
 			wholeMap: (s) => s.inputByConversation,
 			// The shipped one (`chat-sidebar.tsx`).
-			rowList: (s) => typedDraftKeys(s.inputByConversation),
+			rowList: (s) => draftInputPresence(s.inputByConversation),
 		},
 		values,
 	);
 	assert.equal(counts.wholeMap, values.length, "harness falsifier");
 	assert.equal(counts.rowList, 1, "only the blank -> non-blank flip");
+});
+
+test("file presence and text presence independently invalidate the sidebar list", () => {
+	const state = useConversationInputStore.getState;
+	const presence = () => draftInputPresence(state().inputByConversation);
+	const rows = () =>
+		untargetedDraftRows({ [KEY]: { key: KEY } }, state().inputByConversation);
+	keystroke("");
+	const empty = presence();
+	state().addAttachment(KEY, { id: "first", path: "/fixture/first.txt" });
+	const fileOnly = presence();
+	assert.notEqual(fileOnly, empty, "the first attachment adds a reopen row");
+	assert.equal(rows()[0]?.label, "Draft: New chat");
+	state().addAttachment(KEY, { id: "second", path: "/fixture/second.txt" });
+	assert.equal(presence(), fileOnly, "another file does not change presence");
+
+	keystroke("Typed prompt");
+	const typedWithFiles = presence();
+	assert.notEqual(typedWithFiles, fileOnly);
+	keystroke("Typed prompt with another word");
+	assert.equal(
+		presence(),
+		typedWithFiles,
+		"a keystroke does not relist drafts",
+	);
+	keystroke("  \n");
+	assert.equal(presence(), fileOnly, "clearing text restores the fallback");
+	assert.equal(rows()[0]?.label, "Draft: New chat");
+
+	state().removeAttachment(KEY, "first");
+	assert.equal(presence(), fileOnly);
+	state().removeAttachment(KEY, "second");
+	assert.equal(
+		presence(),
+		empty,
+		"removing the final file invalidates the list",
+	);
+	assert.deepEqual(rows(), []);
 });
 
 test("the per-row title subscriber is quiet past the title cap and on later lines", async () => {
@@ -180,7 +224,7 @@ test("the shipped call sites use the bounded shapes", () => {
 		/useConversationInputStore\(\s*\(\w+\)\s*=>\s*\w+\.inputByConversation,?\s*\)/,
 		"the sidebar must not select the whole draft map",
 	);
-	assert.match(sidebar, /typedDraftKeys\(\s*s\.inputByConversation\s*\)/);
+	assert.match(sidebar, DRAFT_PRESENCE_SELECTOR);
 	assert.match(
 		sidebar,
 		/draftRows\.map\(\(listed\) => \(\s*<LiveDraftRow key=\{listed\.key\} row=\{listed\}>/,

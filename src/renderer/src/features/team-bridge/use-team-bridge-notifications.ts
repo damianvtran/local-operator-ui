@@ -104,10 +104,13 @@ import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeMessage,
 	TeamBridgeThreadPage,
+	TeamBridgeUnread,
 } from "../../../../shared/team-bridge-contract";
 import {
 	TEAM_BRIDGE_NOTIFY_MAX_TITLE,
 	type TeamBridgeNotificationSender,
+	type TeamBridgeNotifyOwner,
+	type TeamBridgeReadTarget,
 	parseTeamBridgeNotificationSender,
 	safeTeamBridgeBannerText,
 } from "../../../../shared/team-bridge-notify";
@@ -358,6 +361,107 @@ function timelineReadOptions(
 	};
 }
 
+type PendingBanner = {
+	target: TeamBridgeReadTarget;
+	read: boolean;
+	/** A covering cursor is conditional until exact history rules out a reply. */
+	timelineRead?: true;
+};
+
+/** Only a fresh server answer authorizes a dismissal. Keep side reads out
+ * of the page's in-progress optimistic mutation and rollback snapshots. */
+async function reconcileTeamBridgeBanners(
+	client: QueryClient,
+	owner: TeamBridgeNotifyOwner,
+	pending: PendingBanner[],
+	current: () => boolean,
+	source?: { scope: string; answer: TeamBridgeUnread },
+) {
+	const bridge = window.api?.desktop?.teamBridge;
+	if (!bridge?.readTargets || !bridge.dismissRead || !current()) return;
+	const { accountId } = owner;
+	const targets = new Map<string, TeamBridgeReadTarget>();
+	const key = (item: TeamBridgeReadTarget) =>
+		JSON.stringify([
+			item.tenantId,
+			item.conversationId,
+			item.threadId,
+			item.seq,
+		]);
+	for (const { target } of pending) targets.set(key(target), target);
+	// Main also holds banners across a renderer reload and while an avatar is
+	// loading. A just-delivered target wins over a still-pending preview.
+	for (const target of await bridge.readTargets(owner))
+		targets.set(key(target), target);
+	const tenants = new Set(
+		Array.from(targets.values(), (item) => item.tenantId),
+	);
+	const aggregate = source?.scope === TEAM_BRIDGE_ALL_SCOPE;
+	if (aggregate)
+		for (const org of teamBridgeNotifyOrganizations(source.answer))
+			tenants.delete(org.tenant_id);
+	for (const tenantId of tenants) {
+		if (!current()) return;
+		if (source && !aggregate && source.scope !== tenantId) continue;
+		const answer =
+			source && !aggregate
+				? source.answer
+				: await readForBridgeOwner(client, accountId, () =>
+						TeamBridgeApi.unread({ tenantId: asTeamBridgeTenantId(tenantId) }),
+					).catch(() => undefined);
+		if (!answer?.conversations) continue;
+		const rows = new Map(
+			answer.conversations.map((row) => [row.conversation_id, row]),
+		);
+		for (const [id, target] of targets) {
+			if (!current()) return;
+			if (target.tenantId !== tenantId) continue;
+			const { conversationId, seq, threadId } = target;
+			const row = rows.get(conversationId);
+			if (!row || row.latest_seq < seq || row.latest_unread_seq === seq)
+				continue;
+			if (threadId) {
+				// A followed reply can be unread BELOW the timeline cursor. Only
+				// the exact root carries this viewer's effective thread cursor.
+				const rootId = threadId;
+				const page = await readForBridgeOwner(client, accountId, async () =>
+					assertThreadPage(
+						await TeamBridgeApi.listReplies(conversationId, rootId, {
+							tenantId,
+							accountId,
+							limit: 1,
+						}),
+						{ tenantId, conversationId, rootId },
+					),
+				).catch(() => undefined);
+				if ((page?.root.thread_last_read_seq ?? -1) < seq) continue;
+			} else if (target.unknownThread) {
+				// Only a fully clear conversation proves a possible reply gone.
+				// Keep weaker timeline proof on this owner's pending preview only:
+				// history may still identify the exact message before delivery.
+				if (row.unread_count !== 0 || row.latest_unread_seq) {
+					if (row.last_read_seq >= seq)
+						for (const entry of pending)
+							if (key(entry.target) === id) entry.timelineRead = true;
+					continue;
+				}
+			} else if (row.last_read_seq < seq) continue;
+			if (!current()) return;
+			for (const entry of pending)
+				if (key(entry.target) === id) entry.read = true;
+			await bridge
+				.dismissRead({
+					owner,
+					tenantId,
+					conversationId,
+					seq,
+					...(threadId ? { threadId } : {}),
+				})
+				.catch(() => undefined);
+		}
+	}
+}
+
 /**
  * Compose and send one banner. Never throws, never logs.
  *
@@ -369,6 +473,7 @@ function timelineReadOptions(
 async function deliverTeamBridgeBanner(
 	client: QueryClient,
 	candidate: TeamBridgeNotifyCandidate,
+	pending: PendingBanner,
 	selfAccountId: string,
 	stillCurrent: () => boolean,
 	signal: AbortSignal,
@@ -432,18 +537,13 @@ async function deliverTeamBridgeBanner(
 			const joined =
 				client.getQueryState(options.queryKey)?.fetchStatus === "fetching";
 			const read = () => client.fetchQuery(options);
-			/* An `exactSeq` candidate announces a message that is NOT the newest
-			   (an own send or unfollowed reply sits above it): pick exactly that
-			   seq, or nothing, so the newer message's sender can neither suppress
-			   nor relabel the banner. Absent, the newest message answers as before. */
+			// History can advance during delivery. Never label a newer message
+			// with an older sequence: reading the latter must not withdraw the
+			// former, or retarget its click. Missing rows degrade to metadata.
 			const newestOf = (page: Awaited<ReturnType<typeof read>>) =>
-				candidate.exactSeq
-					? page.messages.find((message) => message.seq === candidate.seq)
-					: page.messages.reduce<TeamBridgeMessage | undefined>(
-							(max, message) =>
-								max === undefined || message.seq > max.seq ? message : max,
-							undefined,
-						);
+				page.messages.find(
+					(message) => message.seq === candidate.seq && !message.thread_root_id,
+				);
 			const page = await read().catch((error: unknown) => {
 				// Cancelled from outside: ask again, once (see the helper).
 				if (!isCancelledError(error)) throw error;
@@ -461,7 +561,13 @@ async function deliverTeamBridgeBanner(
 			 * has no row target to land on; a `message` parameter the page has to
 			 * ignore is the kind `teamBridgeOpenPath` refuses to emit.
 			 */
-			if (!threadId) messageId = newest.id;
+			if (!threadId) {
+				// Apply an earlier receipt now, and let receipts during a policy
+				// wait below see the same confirmed timeline target.
+				pending.target.unknownThread = undefined;
+				if (pending.timelineRead) return;
+				messageId = newest.id;
+			}
 			if (
 				newest.sender.kind === "human" &&
 				newest.sender.account_id === selfAccountId
@@ -556,6 +662,9 @@ async function deliverTeamBridgeBanner(
 			// The click's scroll/highlight target; present only when the cache
 			// the page renders from already holds it (see WRITE BEFORE NOTIFY).
 			...(messageId ? { messageId } : {}),
+			...(candidate.exactSeq && !messageId
+				? { unknownThread: true as const }
+				: {}),
 			tenantId: candidate.tenantId,
 			...(sender ? { sender } : {}),
 			seq: candidate.seq,
@@ -831,6 +940,79 @@ export function useTeamBridgeNotifications(
 	const tenantVersion = tenantUnread
 		.map((query) => `${query.status}:${query.dataUpdatedAt}`)
 		.join("|");
+	// Reuse successful tenant reads (including equal-count swaps), not the
+	// shared view: mark-read optimistically edits both list and unread caches.
+	// Account answers also wake a targeted check for live banners that have
+	// fallen OUT of discovery (zero, muted or below the planner's fan-out).
+	const pendingBanners = useRef(new Set<PendingBanner>());
+	useLayoutEffect(() => {
+		if (!active || !selfAccountId) return;
+		const token = accountAuthority.token;
+		const owner = { accountId: selfAccountId, epoch: accountAuthority.epoch };
+		let disposed = false;
+		// Account and tenant responses can land in the same tick. Serialize the
+		// inventory reads so each sees any removal the previous one confirmed.
+		let checks = Promise.resolve();
+		const reconcile = (source?: {
+			scope: string;
+			answer: TeamBridgeUnread;
+		}) => {
+			const statusHolds = captureBridgeStatusAuthority(client, selfAccountId);
+			const current = () =>
+				!disposed &&
+				activeRef.current &&
+				accountRef.current === selfAccountId &&
+				radientAuthoritySnapshot(client) === token &&
+				!radientAuthorityPending(client) &&
+				statusHolds() &&
+				bridgeOwnerCurrent(client, selfAccountId);
+			const pending = [...pendingBanners.current];
+			checks = checks
+				.then(() =>
+					reconcileTeamBridgeBanners(
+						client,
+						owner,
+						pending.filter((entry) => !entry.read),
+						current,
+						source,
+					),
+				)
+				.catch(() => undefined);
+		};
+		// Re-admit retained native banners after a same-account document reload.
+		reconcile();
+		const unsubscribe = client.getQueryCache().subscribe((event) => {
+			if (
+				event.type !== "updated" ||
+				event.action.type !== "success" ||
+				event.action.manual
+			)
+				return;
+			const key = event.query.queryKey;
+			const scope = key[2];
+			if (
+				typeof scope !== "string" ||
+				key[0] !== teamBridgeKeys.unreadPrefix[0] ||
+				key[1] !== teamBridgeKeys.unreadPrefix[1] ||
+				key[3] !== "account" ||
+				key[4] !== selfAccountId
+			)
+				return;
+			reconcile({ scope, answer: event.action.data as TeamBridgeUnread });
+		});
+		return () => {
+			disposed = true;
+			unsubscribe();
+			pendingBanners.current.clear();
+		};
+	}, [
+		active,
+		selfAccountId,
+		client,
+		accountAuthority.token,
+		accountAuthority.epoch,
+	]);
+
 	const tenantUnreadRef = useRef(tenantUnread);
 	tenantUnreadRef.current = tenantUnread;
 	const notificationOrganizationsRef = useRef(notificationOrganizations);
@@ -1441,11 +1623,24 @@ export function useTeamBridgeNotifications(
 			 * Sharing the projection is what keeps the two fences from drifting. */
 			const bridgeStatusHolds = captureBridgeStatusAuthority(client, account);
 			for (const candidate of plan.candidates) {
+				const pending: PendingBanner = {
+					target: {
+						tenantId: candidate.tenantId,
+						conversationId: candidate.conversationId,
+						seq: candidate.seq,
+						...(candidate.threadId ? { threadId: candidate.threadId } : {}),
+						...(candidate.exactSeq ? { unknownThread: true as const } : {}),
+					},
+					read: false,
+				};
+				pendingBanners.current.add(pending);
 				void deliverTeamBridgeBanner(
 					client,
 					candidate,
+					pending,
 					account,
 					() =>
+						!pending.read &&
 						accountRef.current === account &&
 						radientAuthoritySnapshot(client) === authToken &&
 						bridgeStatusHolds() &&
@@ -1453,7 +1648,7 @@ export function useTeamBridgeNotifications(
 						!notificationsOffRef.current &&
 						bridgeOwnerCurrent(client, account),
 					deliveryAbort.current.signal,
-				);
+				).finally(() => pendingBanners.current.delete(pending));
 			}
 		}
 

@@ -88,6 +88,7 @@ const CanvasContentComponent: FC<CanvasContentProps> = ({
 					document={document}
 					conversationId={conversationId}
 					agentId={agentId}
+					measure="reading"
 				/>
 			);
 		case "html":

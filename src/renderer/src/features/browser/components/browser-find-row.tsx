@@ -55,15 +55,24 @@ export function BrowserFindRow({
 		input.current?.select();
 	}, [tabId]);
 	if (!find) return null;
+	const presentation = chrome.state?.presentation ?? undefined;
 	const close = async () => {
-		await chrome.pageControl(find.tabId, "close");
+		await chrome.pageControl(
+			find.tabId,
+			"close",
+			"",
+			true,
+			false,
+			presentation,
+		);
 		if (active.current !== find.tabId) return;
 		// A native-page Cmd+F must return to that page, not the app document's
 		// stale activeElement (which can still be an old composer/address input).
-		if (returnToPage?.current) await window.api?.browser.focusPage();
+		if (returnToPage?.current)
+			await window.api?.browser.focusPage(presentation);
 		else if (previous.current?.isConnected)
 			previous.current.focus({ preventScroll: true });
-		else await window.api?.browser.focusPage();
+		else await window.api?.browser.focusPage(presentation);
 	};
 	const step = (forward: boolean) =>
 		chrome.pageControl(
@@ -72,6 +81,7 @@ export function BrowserFindRow({
 			input.current?.value ?? find.query,
 			forward,
 			true,
+			presentation,
 		);
 	return (
 		<div

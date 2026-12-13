@@ -1215,7 +1215,7 @@ test("wiring: every stage has its one hook and the entrances start traces", () =
 	);
 	assert.match(
 		read("shared/components/navigation/sidebar-navigation.tsx"),
-		/openConversation\(navigate, id, "sidebar"\)/,
+		/openConversation\(navigate, id, "sidebar", undefined, replyToken\)/,
 	);
 	const app = read("app.tsx");
 	assert.equal((app.match(/beginOpenTrace\(/g) ?? []).length, 1);

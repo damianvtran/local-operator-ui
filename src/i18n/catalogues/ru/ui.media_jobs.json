@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Видео в очереди",
+	"ui.media_jobs.video.unavailable": "Статус видео недоступен",
+	"ui.media_jobs.video.stop_requested": "Запрошена остановка генерации видео. Провайдер всё ещё может создать видео и списать плату.",
+	"ui.media_jobs.music.partial": "{total, plural, one {Готово дорожек: {ready, number} из #} few {Готово дорожек: {ready, number} из #} many {Готово дорожек: {ready, number} из #} other {Готово дорожек: {ready, number} из #}}",
+	"ui.media_jobs.music.save_failed": "Не удалось сохранить аудио. Проверьте статус создания музыки, чтобы получить аудио без повторной оплаты.",
+	"ui.media_jobs.stop_requested": "Запрошена остановка. Провайдер всё ещё может выполнить запрос и списать плату за него."
+}

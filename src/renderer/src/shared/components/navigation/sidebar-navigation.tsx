@@ -32,6 +32,10 @@ import { newChatCurrent } from "@features/chat/draft-rows";
 import { newChatShortcutCap } from "@features/chat/new-chat-shortcut";
 import { openConversation } from "@features/chat/open-conversation";
 import {
+	prefetchLibraryListing,
+	preloadLibraryPage,
+} from "@features/library/hooks/use-library-queries";
+import {
 	useMeshApprovals,
 	waitingApprovalCount,
 } from "@features/mesh/mesh-approvals";
@@ -53,7 +57,6 @@ import { useSidebarLayout } from "@shared/api/local-operator/sidebar-layout";
 import { useSidebarFrame } from "@shared/components/common/chat-layout";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
-import { CollapsibleAppLogo } from "@shared/components/navigation/collapsible-app-logo";
 import {
 	DEFAULT_SIDEBAR_LAYOUT,
 	type SidebarDestinationId,
@@ -81,6 +84,7 @@ import {
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
+import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useCurrentView } from "@shared/hooks/use-route-params";
 import { isolateLtr } from "@shared/i18n/isolate-ltr";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
@@ -126,9 +130,9 @@ import { t } from "../../../../../i18n/messages";
  * baseline's `geometry.json` records `nav 220, list 280, chat 880/524`).
  *
  * What this is: ONE column of 260px, mounted once in `app.tsx` inside
- * `chat-layout.tsx`, holding - top to bottom - the brand row, the primary
- * action, the destinations, the chat list as its body, and the account at the
- * foot. The body is `chat-sidebar.tsx`'s two SECTIONS - Agents + Teams above,
+ * `chat-layout.tsx`, holding - top to bottom - New chat, the destinations,
+ * the chat list as its body, and the account at the foot. The body is
+ * `chat-sidebar.tsx`'s two SECTIONS - Agents + Teams above,
  * the chats list below - with the draggable, persisted boundary between them
  * (`sidebar-split.ts`), both drawn by default: the operator's call on the
  * preview was that both sections stay visible and relatively sizable, with the
@@ -169,8 +173,8 @@ import { t } from "../../../../../i18n/messages";
  * ## Density
  *
  * 260px docked (user-resizable 220-320), 56px collapsed, and the thresholds live
- * in `chat-sidebar-layout.ts` where they can be asserted. Every row here is
- * 30px: 16px glyph, 13px label, 8px of padding.
+ * in `chat-sidebar-layout.ts` where they can be asserted. Expanded navigation
+ * rows are 30px: 16px glyph, inherited body label, 8px of inline padding.
  */
 
 type SidebarNavigationProps = Record<string, never>;
@@ -233,6 +237,8 @@ type NavItem = {
 	 * row's own key in the list.
 	 */
 	onSelect?: () => void;
+	/** Optional hover/focus route + data warmer (used by Library). */
+	onWarm?: () => void;
 };
 
 /**
@@ -360,9 +366,12 @@ export const StripFeedKeeper: FC = () => {
 	return null;
 };
 
-/** A destination row: 30px, one line, 13px, and never a second line. */
+// Destinations split the row and button to leave room for a sibling menu.
+// New chat and More are their own rows. All three inherit the same body type.
 const DESTINATION_ROW =
-	"group flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-body-sm transition-colors duration-fast ease-out-quart";
+	"flex h-[30px] w-full items-center rounded-md transition-colors duration-fast ease-out-quart";
+const EXPANDED_BUTTON_SPACING = "gap-2 px-2";
+const STANDALONE_ROW = cn("group", DESTINATION_ROW, EXPANDED_BUTTON_SPACING);
 
 export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	useI18nLocale();
@@ -373,6 +382,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const rtl = useTextDirection() === "rtl";
 	const navigate = useNavigate();
+	const queryClient = useOptionalQueryClient();
 	const currentView = useCurrentView();
 	const { expanded } = useSidebarFrame();
 	/*
@@ -675,12 +685,19 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * above the things they own. Gated on `features.library`.
 	 */
 	if (libraryEnabled) {
+		const warmLibrary = () => {
+			preloadLibraryPage();
+			if (queryClient.provided) {
+				void prefetchLibraryListing(queryClient.client);
+			}
+		};
 		destinationItems.set("library", {
 			icon: LibraryBig,
 			label: t("ui.library.page.title"),
 			path: "/library",
 			isActive: currentView === "library",
 			tourTag: "nav-item-library",
+			onWarm: warmLibrary,
 		});
 	}
 	/*
@@ -1411,7 +1428,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * identity moves, and a switch from this column moves both.
 	 */
 	const handleSelectConversation = useCallback(
-		(id: string) => void openConversation(navigate, id, "sidebar"),
+		(id: string, replyToken?: string) =>
+			void openConversation(navigate, id, "sidebar", undefined, replyToken),
 		[navigate],
 	);
 	const handleStageDraft = useCallback(
@@ -1551,6 +1569,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					if (item.onSelect) item.onSelect();
 					else navigate(item.path);
 				}}
+				onPointerEnter={item.onWarm}
+				onFocus={item.onWarm}
 				onPointerDown={
 					canCustomise ? (event) => startRowDrag(id, event) : undefined
 				}
@@ -1625,8 +1645,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					expanded && markLabel === item.label ? undefined : markLabel
 				}
 				className={cn(
-					"flex h-full min-w-0 flex-1 items-center gap-2 rounded-md",
-					expanded ? "px-2" : "justify-center px-0",
+					"flex h-full min-w-0 flex-1 items-center rounded-md",
+					expanded ? EXPANDED_BUTTON_SPACING : "justify-center gap-2 px-0",
 				)}
 			>
 				{expanded ? (
@@ -1815,8 +1835,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						: undefined
 				}
 				className={cn(
-					"group/row relative flex h-[30px] w-full items-center rounded-md",
-					"transition-colors duration-fast ease-out-quart",
+					DESTINATION_ROW,
+					"group/row relative",
 					rowState,
 					held && rowDragging,
 					held && rowDraggingMark,
@@ -2007,7 +2027,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				aria-label={props.ariaLabel}
 				aria-current={props.current ? "page" : undefined}
 				className={cn(
-					DESTINATION_ROW,
+					STANDALONE_ROW,
 					props.current
 						? rowCurrent
 						: "text-ink-muted hover:bg-row-hover hover:text-ink",
@@ -2126,6 +2146,10 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		);
 	};
 
+	const destinationStack = expanded
+		? "flex flex-col gap-0.5"
+		: "flex flex-col items-center gap-1";
+
 	/*
 	 * THE "MORE" ROW AND ITS INLINE GROUP.
 	 *
@@ -2179,13 +2203,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					? t("ui.shell.sidebar_navigation.more_working")
 					: t("ui.library.page.more_destinations");
 		return (
-			<li
-				key="nav-overflow"
-				className={cn(
-					"flex flex-col",
-					expanded ? "gap-0.5" : "items-center gap-1",
-				)}
-			>
+			<li key="nav-overflow" className={destinationStack}>
 				{expanded ? (
 					<button
 						type="button"
@@ -2196,7 +2214,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						aria-label={moreName}
 						onClick={() => setOverflowExpanded(!overflowRevealed)}
 						className={cn(
-							DESTINATION_ROW,
+							STANDALONE_ROW,
 							"text-ink-muted hover:bg-row-hover hover:text-ink",
 						)}
 					>
@@ -2249,13 +2267,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					})
 				)}
 				{overflowRevealed && (
-					<ul
-						id="sidebar-more-destinations"
-						className={cn(
-							"flex flex-col gap-0.5",
-							!expanded && "items-center gap-1",
-						)}
-					>
+					<ul id="sidebar-more-destinations" className={destinationStack}>
 						{moreRows.map(renderDestinationRowForWidth)}
 					</ul>
 				)}
@@ -2270,7 +2282,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * on each side and a 28px hit target fits.
 		 *
 		 * THE LIST IS NOT DRAWN HERE. A 56px column cannot show a conversation
-		 * title. The strip keeps the brand, New chat, the destinations and foot.
+		 * title. The strip keeps New chat, the destinations and foot.
 		 * The titlebar owns collapse/expand and Search at either width.
 		 */
 		return (
@@ -2286,9 +2298,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col items-center bg-surface"
 			>
 				<StripFeedKeeper />
-				<div className="flex h-10 shrink-0 items-center justify-center">
-					<CollapsibleAppLogo expanded={false} />
-				</div>
 				<ul className="flex flex-col items-center gap-1">
 					<li>
 						{stripButton(MessageSquarePlus, newChatLabel, {
@@ -2312,10 +2321,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					data-sidebar-dragging={dragId !== null ? "" : undefined}
 					className="relative mt-4 flex flex-col items-center gap-1 select-none"
 				>
-					<ul
-						data-sidebar-destinations=""
-						className="flex flex-col items-center gap-1"
-					>
+					<ul data-sidebar-destinations="" className={destinationStack}>
 						{visibleRows.map(renderDestinationRowForWidth)}
 						{renderOverflowGroup()}
 					</ul>
@@ -2360,9 +2366,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * `overflow` turns the other axis from `visible` into `auto` (CSS 2.1
 		 * §11.1.1), so `overflow-x-hidden` alone made THIS div a vertical scroller -
 		 * a third scrollbar on the column, wrapping the two the sections below the
-		 * boundary carry, with a wheel event having no unambiguous target and the
-		 * brand row, `New chat` and the destinations able to be scrolled away from
-		 * under the pointer. The column never scrolls: the two panes below the
+		 * boundary carry, with a wheel event having no unambiguous target and
+		 * `New chat` and the destinations able to be scrolled away from under
+		 * the pointer. The column never scrolls: the two panes below the
 		 * boundary each scroll themselves, and anything that would not fit here is
 		 * clipped rather than scrolled.
 		 *
@@ -2376,25 +2382,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col overflow-hidden bg-surface"
 		>
 			{/*
-			 * The brand row, 40px, square with the top row beside it.
-			 *
-			 * 40 is the app's existing toolbar step (the chat header, every pane
-			 * toolbar, this row) and it is what puts the brand and the conversation
-			 * title on ONE line once the chrome lane is shell-level. `pl-4`: the
-			 * column's 8px inset plus a row's 8px padding puts every row's mark 16px
-			 * from this column's edge, and the logo starts on that same line.
-			 */}
-			<div className="flex h-10 shrink-0 items-center gap-1 pe-2 ps-4">
-				<CollapsibleAppLogo expanded />
-			</div>
-
-			{/*
-			 * New chat is followed by the destinations
-			 * group. `pb-2` is the group's bottom step; the body below adds the rest of
+			 * New chat stays outside the draggable scroller but uses the same row gap.
+			 * `pb-2` is the group's bottom step; the body below adds the rest of
 			 * §B6's 16px between the destinations and the list's first label.
 			 */}
-			<div className="flex shrink-0 flex-col gap-2 px-2 pb-2">
-				<div className="flex flex-col gap-0.5">{newChatRow}</div>
+			<div className={cn(destinationStack, "shrink-0 px-2 pb-2")}>
+				{newChatRow}
 				{/*
 				 * THE DESTINATIONS GROUP. One ordered list cut by the fold (design § 2):
 				 * the visible region, then the More row, then More's own rows while it is
@@ -2415,7 +2408,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						data-sidebar-dragging={dragId !== null ? "" : undefined}
 						className="relative min-h-0 max-h-[50dvh] overflow-y-auto select-none"
 					>
-						<ul data-sidebar-destinations="" className="flex flex-col gap-0.5">
+						<ul data-sidebar-destinations="" className={destinationStack}>
 							{visibleRows.map(renderDestinationRowForWidth)}
 							{renderOverflowGroup()}
 						</ul>

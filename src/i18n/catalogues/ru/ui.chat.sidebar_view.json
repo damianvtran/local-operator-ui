@@ -16,6 +16,7 @@
 	"ui.chat.sidebar_view.section.pinned": "Закреплённые",
 	"ui.chat.sidebar_view.section.running": "В работе",
 	"ui.chat.sidebar_view.section.teams": "Команды",
+	"ui.chat.sidebar_view.section.unread": "Непрочитанные",
 	"ui.chat.sidebar_view.section.today": "Сегодня",
 	"ui.chat.sidebar_view.section.yesterday": "Вчера",
 	"ui.chat.sidebar_view.section.week": "На этой неделе",

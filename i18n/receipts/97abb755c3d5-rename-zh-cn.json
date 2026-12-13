@@ -1,0 +1,89 @@
+{
+  "auditor": "i18n-auditor",
+  "instance": "97abb755c3d5-rename-zh-cn",
+  "session": "97abb755c3d5",
+  "model": "openai/gpt-6.2-sol",
+  "date": "2026-12-11",
+  "independent": true,
+  "independence": "Different agent and run from the translator; same served model. I authored neither source nor target copy and used no translation service.",
+  "translator": {
+    "agent": "i18n-translator",
+    "job": "83030230d789",
+    "model": "openai/gpt-6.2-sol",
+    "provenance": "Frozen translation job and served model named in the audit brief."
+  },
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "bcc3cf934a5e6a438f7ea3587d72613c23c47a9e",
+  "locale": "zh-CN",
+  "namespace": "ui.chat.header",
+  "status": "passed",
+  "findings": [],
+  "scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+  "audited_keys": [
+    "ui.chat.header.rename_automatically"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.header.json",
+    "context": "src/i18n/catalogues/en/ui.chat.header.context.json",
+    "zh-CN": "src/i18n/catalogues/zh-CN/ui.chat.header.json"
+  },
+  "sha256": {
+    "en": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+    "context": "e41db996d414fbbd773ccd24ef6d3473554ca61a053e719cca35a8c91479c8c2",
+    "zh-CN": "38863a3493dcefaba697b8e8648d42dcb1d81b7640ec13e71d7dea91937c4784"
+  },
+  "frozen_catalogue_diff_sha256": "31e413cb6567581dd7b15720f389eb743dbd299c16a70ed24a11fff99584defa",
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style": {
+      "path": "i18n/style-guides/zh-CN.md",
+      "sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+    }
+  },
+  "source_label": "Rename automatically",
+  "target_label": "自动重命名",
+  "manual_label": {
+    "key": "ui.chat.header.rename_conversation",
+    "value": "重命名对话"
+  },
+  "linguistic_review": "Five natural, unpunctuated Simplified Chinese characters; 自动 signals generation and 重命名 matches the manual action.",
+  "verification": {
+    "raw_diff": "Only the audited key is added in the eight catalogues and English context; the existing manual key is unchanged.",
+    "validators": [
+      "generate.mjs --check: fresh",
+      "check-duplicates.mjs: zero duplicate keys in 1,836 files",
+      "context-parity.mjs: passed with existing unrelated allowance",
+      "check-coverage.mjs --allowance-base <pinned HEAD>: 7 languages, 201 namespaces, no gaps"
+    ],
+    "parsed_format": "FormatJS parsed the new value as one literal in English and all seven targets; no ICU placeholders, plural/select branches, markup, kept-English tokens, punctuation or manual bidi controls. NFC.",
+    "lookups": "In-memory bundle of src/i18n/messages.ts: translate()/translateRaw() returned the exact automatic and manual copy in all eight languages. Unsupported-locale (English fallback) and unknown-key controls also matched expectations.",
+    "namespace_keys": 54,
+    "direction": "ltr"
+  },
+  "fit": {
+    "automatic_graphemes": 5,
+    "manual_graphemes": 5,
+    "english_automatic_graphemes": 20,
+    "source": "The English sidecar has no hard width budget. In chat-header.tsx the key supplies Tooltip content and aria-label on the fixed-size sparkle icon, not inline header text. This is a source read and Unicode grapheme-count proxy, not a pixel measurement."
+  },
+  "prior_translator_provenance": {
+    "source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+    "target_sha256": "185fc3208704a7992e59d602369ada23eb47a161b0eeb9697d5286a6620df9fd",
+    "translator": {
+      "agent": "lopdev coder",
+      "model": "anthropic/claude-opus-5-5",
+      "date": "2026-11-24",
+      "note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+    }
+  },
+  "limits": "No rendered fit, visual RTL, screen-reader, pseudo-locale or live Electron test. This is one consolidated copy audit covering one new label in seven locales."
+}

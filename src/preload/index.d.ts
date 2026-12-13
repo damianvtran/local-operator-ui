@@ -17,7 +17,12 @@ import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../shared/browser-address-history";
-import type { BrowserHandoff } from "../shared/browser-handoff";
+import type {
+	BrowserHandoffRequest,
+	BrowserHandoffReservation,
+	BrowserHandoffSlot,
+	BrowserPresentationIdentity,
+} from "../shared/browser-handoff";
 import type { MediaPermissionDecision } from "../shared/browser-media-permission";
 import type { HumanTabActionOutcome } from "../shared/browser-tab-action";
 import type {
@@ -204,10 +209,16 @@ declare global {
 					query: string,
 					forward: boolean,
 					next: boolean,
+					presentation?: BrowserPresentationIdentity,
 				) => Promise<unknown>;
-				setChordFocus: (focused: boolean) => Promise<void>;
-				reopenTab: (sessionId?: string | null) => Promise<unknown>;
-				focusPage: () => Promise<void>;
+				setChordFocus: (focused: boolean, fence?: number) => Promise<void>;
+				reopenTab: (
+					sessionId?: string | null,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
+				focusPage: (
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<void>;
 				/** S6b: the native approvals card. The renderer passes the resolved
 				 * locale and direction; main has no catalogue. */
 				openApprovalsCard: (input: {
@@ -252,15 +263,27 @@ declare global {
 				tabActionsMenu: (
 					request: TabActionsMenuRequest,
 				) => Promise<TabActionsMenuSelection>;
-				newTab: (sessionId?: string | null) => Promise<unknown>;
-				closeTab: (tabId: number) => Promise<unknown>;
+				newTab: (
+					sessionId?: string | null,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
+				closeTab: (
+					tabId: number,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
 				/** A bulk close. `{ mode: "ids", tabIds }`, or `{ mode: "conversation",
 				 * sessionId }` which main resolves against the live registry. */
 				closeTabs: (intent: unknown) => Promise<unknown>;
-				activateTab: (tabId: number, trusted?: boolean) => Promise<unknown>;
+				activateTab: (
+					tabId: number,
+					trusted?: boolean,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
+				beginHandoff?: (
+					request: BrowserHandoffRequest,
+				) => Promise<BrowserHandoffReservation | null>;
 				presentHandoff?: (
-					sessionId: string,
-					handoff: BrowserHandoff,
+					reservation: BrowserHandoffReservation,
 					rect: {
 						x: number;
 						y: number;
@@ -268,7 +291,15 @@ declare global {
 						height: number;
 						borderRadius?: number;
 					},
-				) => Promise<BrowserHandoff | null>;
+				) => Promise<boolean>;
+				confirmHandoff?: (
+					reservation: BrowserHandoffReservation,
+				) => Promise<boolean>;
+				cancelHandoff?: (
+					sequence: number,
+					slot: BrowserHandoffSlot,
+					expectedFence: number,
+				) => Promise<void>;
 				/** Local address suggestions. The expected tab is the one the field's
 				 * draft belongs to; main refuses a request for a tab that is no longer
 				 * active. */
@@ -278,12 +309,18 @@ declare global {
 				navigate: (url: string, expectedTabId?: number) => Promise<unknown>;
 				/** Home: no argument, because main owns the start state. */
 				home: () => Promise<unknown>;
-				reload: (hard?: boolean) => Promise<unknown>;
+				reload: (
+					hard?: boolean,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
 				stop: () => Promise<unknown>;
 				/** The recovery click on the `unavailable` state (round 1, D1a): no argument,
 				 * because the host restarts the same window's browser. */
 				retry: () => Promise<unknown>;
-				history: (direction: "back" | "forward") => Promise<unknown>;
+				history: (
+					direction: "back" | "forward",
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
 				setContentRect: (
 					rect: {
 						x: number;
@@ -292,6 +329,8 @@ declare global {
 						height: number;
 						borderRadius?: number;
 					} | null,
+					fence?: number,
+					takeover?: BrowserHandoffReservation,
 				) => Promise<unknown>;
 				setViewVisible: (
 					visible: boolean,
@@ -301,6 +340,7 @@ declare global {
 					/** The browser's own content state even while an overlay hides it;
 					 * controls are refused on it (QA Q3-1). */
 					ownStatePage?: boolean,
+					fence?: number,
 				) => Promise<unknown>;
 				handOver: (tabId: number, sessionId: string) => Promise<unknown>;
 				revokeHandOver: (tabId: number) => Promise<unknown>;
@@ -398,12 +438,14 @@ declare global {
 					id: string,
 					decision: MediaPermissionDecision,
 					trusted: boolean,
+					presentation: BrowserPresentationIdentity,
 				) => Promise<boolean>;
 				/** Open the macOS Privacy pane for the system-blocked notice `id`;
 				 * false when it was replaced or the platform has no such pane. */
 				openMediaSystemSettings: (
 					tabId: number,
 					id: string,
+					presentation: BrowserPresentationIdentity,
 				) => Promise<boolean>;
 				/** Extension manager ops; see src/shared/browser-extensions.ts. */
 				extensions: (

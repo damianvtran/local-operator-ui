@@ -97,7 +97,8 @@ test("failed siblings and missing-byte errors never erase purchased audio", () =
 	assert.equal(value.tracks.length, 3);
 	assert.equal(value.tracks[0].images.length, 1);
 	assert.equal(value.tracks[1].error, true);
-	assert.equal(value.tracks[2].error, true);
+	assert.equal(value.tracks[2].error, false);
+	assert.equal(value.tracks[2].registrationError, true);
 });
 
 test("music bookkeeping stays silent while its terminal receipt remains visible", () => {

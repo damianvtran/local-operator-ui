@@ -80,16 +80,13 @@ const DRAFT_PRESENTER_FORWARD =
 	/\.\.\.\(carriedDraft \? \{ draft: carriedDraft \} : \{\}\)/;
 
 /*
- * The minimum the bundle's import chain touches at module scope: the stores
- * read `localStorage` at creation (they persist), and react-dom reads
- * `navigator.userAgent`. No case here RENDERS, so the document is only the one
- * the imported modules expect to exist.
+ * Set up browser globals before bundling the stores (which read localStorage
+ * at creation) or mounting the real composer for the submit case.
  */
 const dom = new JSDOM("<!doctype html><div id='root'></div>", {
 	url: "http://localhost/",
 });
 const { window } = dom;
-const originals = new Map();
 const realSetTimeout = globalThis.setTimeout;
 
 for (const [key, value] of Object.entries({
@@ -112,6 +109,8 @@ for (const [key, value] of Object.entries({
 	InputEvent: window.InputEvent,
 	MouseEvent: window.MouseEvent,
 	ClipboardEvent: window.ClipboardEvent,
+	CustomEvent: window.CustomEvent,
+	FocusEvent: window.FocusEvent,
 	getComputedStyle: window.getComputedStyle.bind(window),
 	IS_REACT_ACT_ENVIRONMENT: true,
 	ResizeObserver: class {
@@ -123,7 +122,6 @@ for (const [key, value] of Object.entries({
 	requestAnimationFrame: (callback) => realSetTimeout(() => callback(0), 0),
 	cancelAnimationFrame: (id) => clearTimeout(id),
 })) {
-	originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
 	Object.defineProperty(globalThis, key, {
 		configurable: true,
 		writable: true,
@@ -132,6 +130,23 @@ for (const [key, value] of Object.entries({
 }
 Object.defineProperty(window.document, "visibilityState", { value: "hidden" });
 Object.defineProperty(window.document, "hidden", { value: true });
+const noMediaMatch = {
+	matches: false,
+	addListener() {},
+	removeListener() {},
+	addEventListener() {},
+	removeEventListener() {},
+};
+window.matchMedia = () => noMediaMatch;
+window.electron = {
+	ipcRenderer: {
+		on: () => () => {},
+		removeListener: () => {},
+		send: () => {},
+		invoke: async (channel) =>
+			channel === "get-platform-info" ? { platform: "darwin" } : undefined,
+	},
+};
 
 const worktree = process.cwd();
 const bundle = await build({
@@ -142,6 +157,11 @@ const bundle = await build({
 			'export { argumentEmptyCopy, entitySessionId } from "./src/renderer/src/features/chat/components/slash-contract";',
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
+			'export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";',
+			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
+			'export { untargetedDraftRows } from "./src/renderer/src/features/chat/draft-rows";',
+			'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
+			'export { MemoryRouter } from "react-router-dom";',
 		].join("\n"),
 		resolveDir: worktree,
 		loader: "tsx",
@@ -189,6 +209,12 @@ let argumentEmptyCopy;
 let entitySessionId;
 let useCanonicalSessionsStore;
 let useConversationInputStore;
+let MessageInput;
+let useSlashDispatch;
+let untargetedDraftRows;
+let QueryClient;
+let QueryClientProvider;
+let MemoryRouter;
 try {
 	({
 		desktopRequestSchema,
@@ -200,6 +226,12 @@ try {
 		entitySessionId,
 		useCanonicalSessionsStore,
 		useConversationInputStore,
+		MessageInput,
+		useSlashDispatch,
+		untargetedDraftRows,
+		QueryClient,
+		QueryClientProvider,
+		MemoryRouter,
 	} = await import(bundlePath.href));
 } finally {
 	await unlink(bundlePath);
@@ -532,25 +564,22 @@ test("the gate drops a draft key and keeps a canonical id (what may key the enti
 	assert.equal(entitySessionId(""), undefined);
 });
 
-test("a restage moves the box's text onto the picked draft and keeps the target", () => {
+test("restage applies the picked target and replaces the command on the same row", () => {
 	const input = () => useConversationInputStore.getState();
 	const canonical = () => useCanonicalSessionsStore.getState();
 	const from = canonical().stageDraft(undefined, true);
-	input().setComposerText(from, "please fix the flaky test");
+	input().setComposerText(from, "/team engineering please fix the flaky test");
 	const key = canonical().restageDraft(
 		{ kind: "team", name: "engineering" },
 		"please fix the flaky test",
 	);
-	assert.equal(key, "draft:team:engineering");
+	assert.equal(key, from);
 	assert.equal(canonical().activeDraftKey, key);
 	assert.deepEqual(canonical().drafts[key]?.target, {
 		kind: "team",
 		name: "engineering",
 	});
 	assert.equal(input().getCurrentInput(key), "please fix the flaky test");
-	// A MOVE, not a copy: the abandoned key is not left holding a token whose
-	// command has been consumed.
-	assert.equal(input().getCurrentInput(from), "");
 });
 
 test("a bare restage carries the box as it stands", () => {
@@ -559,10 +588,186 @@ test("a bare restage carries the box as it stands", () => {
 	const key = useCanonicalSessionsStore
 		.getState()
 		.restageDraft({ kind: "agent", name: "scout" });
-	assert.equal(key, "draft:agent:scout");
+	assert.equal(key, from);
 	assert.equal(
 		useConversationInputStore.getState().getCurrentInput(key),
 		"hello",
 	);
-	assert.equal(useConversationInputStore.getState().getCurrentInput(from), "");
+});
+
+test("submitting /team keeps its tails and reopens an attachment-only draft without sending", async (t) => {
+	const React = await import("react");
+	const { act } = React;
+	const { createRoot } = await import("react-dom/client");
+	const commands = [
+		{
+			name: "team",
+			aliases: [],
+			description: "Choose a team",
+			category: "chat",
+			destination: "session.team",
+			consumes_prompt: true,
+			argument_shape: "any",
+			arguments: ["name", "request"],
+		},
+	];
+	const capabilities = {
+		desktop_available: true,
+		features: { commands: 1, team_catalogue: 1 },
+	};
+	const teams = [
+		{ id: "qa", name: "qa-team", label: "QA" },
+		{ id: "ops", name: "ops", label: "Ops" },
+	];
+	const requests = [];
+	window.api = {
+		desktop: {
+			request: async ({ op }) => {
+				requests.push(op);
+				const result =
+					op === "commands.list"
+						? { commands }
+						: op === "capabilities"
+							? capabilities
+							: op === "teams.list"
+								? { teams }
+								: {};
+				return { status: 200, body: { result } };
+			},
+		},
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const root = createRoot(window.document.getElementById("root"));
+	t.after(async () => {
+		await act(() => root.unmount());
+		client.clear();
+		window.api = undefined;
+		window.close();
+	});
+	client.setQueryData(["desktop", "capabilities"], capabilities);
+	client.setQueryData(["desktop", "commands", "en"], commands);
+	client.setQueryData(["desktop", "teams"], teams);
+	const canonical = () => useCanonicalSessionsStore.getState();
+	const input = () => useConversationInputStore.getState();
+	const unrelated = canonical().stageDraft(undefined, true);
+	input().setComposerText(unrelated, "independent draft");
+	const unrelatedDraft = canonical().drafts[unrelated];
+	const unrelatedInput = input().inputByConversation[unrelated];
+	const origin = canonical().stageDraft(
+		{ kind: "team", name: "qa-team" },
+		true,
+	);
+	const file = { id: "fixture-file", path: "/fixture/notes.txt" };
+	const model = {
+		provider: "fixture-provider",
+		model_id: "fixture-model",
+		reasoning_effort: "high",
+	};
+	input().addAttachment(origin, file);
+	canonical().setDraftModel(origin, model);
+	const outcomes = [];
+	const sends = [];
+	function Composer() {
+		const key = useCanonicalSessionsStore((state) => state.activeDraftKey);
+		const { dispatchFromControl } = useSlashDispatch({
+			paneIdentity: key,
+			sessionId: undefined,
+			canonical: { status: "unavailable", frontend: null },
+			addMessage: () => {},
+			rebind: () => {},
+		});
+		return React.createElement(MessageInput, {
+			key,
+			conversationId: key,
+			cwd: "/fixture",
+			isLoading: false,
+			messages: [],
+			onSendMessage: async (text) => {
+				sends.push(text);
+				return true;
+			},
+			onSlashCommand: async (invocation) => {
+				const outcome = await dispatchFromControl(invocation);
+				outcomes.push(outcome);
+				return outcome;
+			},
+		});
+	}
+	await act(async () =>
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(
+					MemoryRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					React.createElement(Composer),
+				),
+			),
+		),
+	);
+	const field = window.document.querySelector('textarea[aria-label="Message"]');
+	const { set } = Object.getOwnPropertyDescriptor(
+		window.HTMLTextAreaElement.prototype,
+		"value",
+	);
+	for (const [name, tail] of [
+		["qa-team", "Keep the same-team tail"],
+		["ops", "Keep the changed-team tail"],
+		["qa-team", ""],
+	]) {
+		const command = ["/team", name, tail].filter(Boolean).join(" ");
+		await act(() => {
+			set.call(field, command);
+			field.setSelectionRange(command.length, command.length);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.equal(field.value, command);
+		await act(() =>
+			field
+				.closest("form")
+				.dispatchEvent(
+					new window.Event("submit", { bubbles: true, cancelable: true }),
+				),
+		);
+		assert.equal(canonical().activeDraftKey, origin);
+		assert.deepEqual(canonical().drafts[origin].target, { kind: "team", name });
+		assert.equal(field.value, tail);
+		assert.equal(input().getCurrentInput(origin), tail);
+	}
+
+	// The team row still opens its own draft. The independent draft needs its
+	// own normal sidebar entry when the command leaves a file but no text.
+	let dedicated;
+	await act(() => {
+		dedicated = canonical().stageDraft({ kind: "team", name: "qa-team" });
+	});
+	assert.notEqual(dedicated, origin);
+	assert.equal(canonical().activeDraftKey, dedicated);
+	assert.deepEqual(
+		input().inputByConversation[dedicated]?.attachments ?? [],
+		[],
+	);
+	const listed = untargetedDraftRows(
+		canonical().drafts,
+		input().inputByConversation,
+	).find((row) => row.key === origin);
+	assert.ok(listed, "the original file-only draft needs a reopen row");
+	assert.equal(listed.label, "Draft: New chat");
+	await act(() => canonical().openDraft(listed.key));
+	assert.equal(canonical().activeDraftKey, origin);
+	assert.equal(input().getCurrentInput(origin), "");
+	assert.deepEqual(input().inputByConversation[origin].attachments, [file]);
+	assert.deepEqual(canonical().drafts[origin].model, model);
+	assert.strictEqual(canonical().drafts[unrelated], unrelatedDraft);
+	assert.strictEqual(input().inputByConversation[unrelated], unrelatedInput);
+	assert.deepEqual(outcomes, [
+		"draft-applied",
+		"draft-applied",
+		"draft-applied",
+	]);
+	assert.deepEqual(sends, []);
+	assert.ok(!requests.includes("sessions.create"));
 });

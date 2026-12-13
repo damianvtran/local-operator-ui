@@ -38,7 +38,6 @@ import {
 	goalClearedText,
 	goalDismissLabel,
 	goalDoneLabel,
-	goalDoneToastText,
 	goalStateWord,
 	loopActionLabel,
 	loopAffordance,
@@ -103,11 +102,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 				showErrorToast(result.result.text);
 				return;
 			}
-			if (outcome === "dismissed") return;
-			if (outcome === "done") {
-				showInfoToast(goalDoneToastText(settled));
-				return;
-			}
+			if (outcome !== "cleared") return;
 			const toastId = showInfoToast(goalClearedText(settled), {
 				action: {
 					label: t("ui.notices.chat.undo"),
@@ -125,7 +120,19 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 		return (
 			<OverviewSectionShell sectionId="goals">
 				<OverviewSectionHeader
-					title={t("ui.chat.overview.section.goals")}
+					title={
+						goalCapable ? (
+							<button
+								type="button"
+								onClick={onOpenGoalsHistory}
+								className="h-6 cursor-pointer rounded-sm hover:text-ink"
+							>
+								{t("ui.chat.overview.section.goals")}
+							</button>
+						) : (
+							t("ui.chat.overview.section.goals")
+						)
+					}
 					trailing={
 						goalState ? (
 							<span
@@ -146,7 +153,10 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 					<button
 						type="button"
 						data-overview-goal-text=""
-						aria-label={t("ui.chat.overview.goal_open_history")}
+						aria-label={
+							goalCapable ? t("ui.canvas.goals_viewer.open") : undefined
+						}
+						disabled={!goalCapable}
 						onClick={onOpenGoalsHistory}
 						className={cn(
 							"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-1.5 py-1 text-start",

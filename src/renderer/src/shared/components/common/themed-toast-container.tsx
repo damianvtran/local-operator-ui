@@ -5,11 +5,9 @@
  * (`shadow-overlay`) on the `elevated` ground — not a ground step, because
  * the thing under it is an arbitrary scroll container, not a known surface.
  *
- * The colours are CSS custom properties on the toaster element, pointing
- * sonner's own variables at the role variables. Sonner injects its stylesheet
- * unlayered, and unlayered CSS beats Tailwind's `@layer utilities` regardless
- * of specificity, so role *classes* cannot override it — this is why the
- * styling is inline properties and not `classNames`. Reading `var(--color-*)`
+ * Sonner injects unlayered CSS. Set its role variables on each card and
+ * use the unlayered composer-well finish in index.css for the surface and
+ * controls. Reading `var(--color-*)`
  * means a theme switch repaints the toasts with no React involvement, which
  * is also what removes the old `useTheme()` + `GlobalStyles` pair: this
  * component now renders once and never re-renders on a theme change.
@@ -22,23 +20,19 @@ import type { TextDirection } from "../../../../../i18n/direction";
 import { useTextDirection } from "../../i18n/use-document-direction";
 
 /**
- * Inline values are the only thing sonner's unlayered stylesheet cannot beat.
+ * Inline variables beat Sonner regardless of stylesheet injection order.
  * Every referenced variable is one a shared primitive already uses as a
  * utility, so it is guaranteed present in the compiled `@theme` output.
  */
 const TOAST_THEME = {
 	"--normal-bg": "var(--color-elevated)",
 	"--normal-text": "var(--color-ink)",
-	"--normal-border": "var(--color-control)",
 	"--border-radius": "var(--radius-md)",
 	// Sonner's close button reads its greys for paint.
 	"--gray12": "var(--color-ink)",
-	"--gray4": "var(--color-control)",
-	"--gray2": "var(--color-accent-wash)",
-	"--gray5": "var(--color-control)",
-	background: "var(--color-elevated)",
+	"--gray2": "color-mix(in srgb, var(--color-ink) 8%, var(--color-elevated))",
 	color: "var(--color-ink)",
-	border: "1px solid var(--color-control)",
+	border: 0,
 	boxShadow: "var(--shadow-overlay)",
 	fontSize: "var(--text-meta)",
 	padding: "12px 16px",

@@ -156,7 +156,8 @@ export function isQuietTurnCall(
  */
 export function isQuietTurnClose(record: TranscriptRecord): boolean {
 	if (!isQuietTurnCall(record)) return false;
-	if (record.phase !== "done") return false;
+	if (record.phase !== "done" || record.unconfirmedStart !== undefined)
+		return false;
 	if (record.isError === true) return false;
 	if (record.stopped === true) return false;
 	if (record.neverSent === true) return false;

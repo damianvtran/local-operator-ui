@@ -1510,6 +1510,21 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 			"POST",
 		],
 		[
+			{ op: "sessions.side.list", sessionId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations`,
+			"GET",
+		],
+		[
+			{ op: "sessions.side.create", sessionId, requestId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations`,
+			"POST",
+		],
+		[
+			{ op: "sessions.side.promote", sessionId, requestId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations/promote`,
+			"POST",
+		],
+		[
 			{ op: "sessions.fork", sessionId, requestId, message: "Continue" },
 			`/v1/desktop/sessions/${sessionId}/fork`,
 			"POST",
@@ -3454,6 +3469,32 @@ test("a ledger read outlives the old control budget and still answers", async ()
 		clearTimeout(timer);
 		AbortSignal.timeout = origTimeout;
 		await new Promise((resolve) => stall.close(resolve));
+	}
+});
+
+test("a checklist reads and sets presentation state through the session route", async () => {
+	const sessionId = "123456abcdef";
+	const change = {
+		message_id: "answer",
+		index: 3,
+		source: "1a9c9c70",
+		checked: false,
+		expected_revision: 1,
+	};
+	for (const op of ["sessions.checklist", "sessions.checklist.set"]) {
+		const write = op === "sessions.checklist.set";
+		const response = await requestDesktop(
+			{ op, sessionId, ...(write ? { change } : {}) },
+			url,
+			token,
+		);
+		assert.equal(response.status, 200);
+		assert.equal(
+			seen.at(-1).path,
+			`/v1/desktop/sessions/${sessionId}/checklist`,
+		);
+		assert.equal(seen.at(-1).method, write ? "PUT" : "GET");
+		if (write) assert.deepEqual(JSON.parse(seen.at(-1).body), change);
 	}
 });
 

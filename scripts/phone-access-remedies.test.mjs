@@ -280,6 +280,7 @@ const waitMs = async (ms) => {
 const mounted = [];
 afterEach(async () => {
 	while (mounted.length) await mounted.pop()();
+	useSettingsDialogStore.setState({ open: false, request: null });
 	opened = [];
 	clipboard = [];
 	clipboardRefuses = false;
@@ -748,7 +749,9 @@ test("a Radient sign-in that settles on another account re-plans", async () => {
 	await view.unmount();
 });
 
-test("verified with the capability: the native-app step names the signed-in email; the URL stays as the alternative", async () => {
+const APP_STORE_URL = "https://apps.apple.com/app/local-operator/id6829940110";
+
+test("verified with the capability: gives the iOS download and browser sign-in options", async () => {
 	const verified = answer({
 		step: "complete",
 		verified: true,
@@ -762,11 +765,17 @@ test("verified with the capability: the native-app step names the signed-in emai
 		view
 			.text()
 			.includes(
-				"Install Local Operator on your phone and sign in as owner@example.test.",
+				"Install Local Operator on your iPhone or iPad and sign in as owner@example.test.",
 			),
 	);
+	const store = view.container.querySelector(`a[href="${APP_STORE_URL}"]`);
+	assert.equal(store?.textContent, "View on the App Store");
 	assert.ok(
-		view.text().includes("Or open this address in your phone’s browser"),
+		view
+			.text()
+			.includes(
+				"Or open this address in your phone’s browser and sign in with the same Radient account.",
+			),
 	);
 	assert.ok(view.text().includes("https://exact.fixture.example.test"));
 	assert.ok(!view.text().includes("Open the URL above"));
@@ -902,7 +911,21 @@ const mountOffer = (
 		() => createElement(PhoneAccessOffer),
 	);
 
-test("offer: signed in with no phone access shows the card; Set up only opens Settings (no plan, no run)", async () => {
+const buttonIn = (element, text) =>
+	[...element.querySelectorAll("button")].find((b) => b.textContent === text);
+
+const openOfferGuide = async (trigger) => {
+	await press(trigger);
+	const dialog = document.querySelector("[data-phone-guide]");
+	assert.equal(
+		dialog?.getAttribute("role"),
+		"dialog",
+		"the phone guide opened",
+	);
+	return dialog;
+};
+
+test("offer: the iOS download comes first, browser steps are optional, and continuation only opens Settings", async () => {
 	useSettingsDialogStore.setState({ open: false });
 	const view = await mountOffer(
 		REMEDIES,
@@ -910,21 +933,37 @@ test("offer: signed in with no phone access shows the card; Set up only opens Se
 	);
 	assert.ok(view.has("[data-phone-offer]"));
 	assert.ok(view.text().includes("Use Local Operator from your phone?"));
+	const dialog = await openOfferGuide(view.button("Set up phone access"));
+	assert.equal(useSettingsDialogStore.getState().open, false);
+	for (const text of [
+		"Radient tunnel",
+		"monthly price",
+		"iPhone and iPad",
+		"Android app coming soon",
+	]) {
+		assert.ok(dialog.textContent.includes(text), `guide includes ${text}`);
+	}
+	const store = dialog.querySelector(`a[href="${APP_STORE_URL}"]`);
+	assert.equal(store?.textContent, "View on the App Store");
+	assert.equal(store?.target, "_blank");
+	const browser = dialog.querySelector("details");
+	assert.equal(browser.open, false);
 	assert.ok(
-		view
-			.text()
-			.includes("Any monthly price is shown before anything is billed."),
+		store.compareDocumentPosition(browser) & Node.DOCUMENT_POSITION_FOLLOWING,
 	);
-	await press(view.button("Set up phone access"));
-	/*
-	 * Settings is a dialog over the current view: Set up opens it on the
-	 * Radient account panel (where phone access lives) and leaves the route -
-	 * and so this card's host - where it was.
-	 */
-	assert.equal(useSettingsDialogStore.getState().open, true, "opened Settings");
+	await press(browser.querySelector("summary"));
+	assert.equal(browser.open, true);
+	assert.ok(
+		browser.textContent.includes(
+			"Open the phone address from Settings in your phone’s browser, then sign in with the same Radient account.",
+		),
+	);
+	assert.equal(useSettingsDialogStore.getState().open, false);
+	await press(buttonIn(dialog, "Continue to setup"));
+	assert.ok(!dialog.isConnected, "the guide closed before the handoff");
+	assert.equal(useSettingsDialogStore.getState().open, true);
 	assert.equal(useSettingsDialogStore.getState().panel, "account");
 	assert.ok(!view.has('[data-at="settings"]'), "the route did not change");
-	useSettingsDialogStore.setState({ open: false });
 	assert.deepEqual(
 		ops("tunnel.setup").map((r) => r.op),
 		["tunnel.setup.read"],
@@ -1291,12 +1330,13 @@ test("U3a + D2/N2: Not now hands focus to the next foot control; the card keeps 
 	await view.unmount();
 });
 
-test("U3c: Set up phone access lands focus on the Phone access block in Settings, once", async () => {
+test("U3c: continuing from the iOS guide focuses the Phone access block in Settings, once", async () => {
 	useSettingsDialogStore.setState({ open: false, request: null });
 	const view = await mountWith(REMEDIES, offerScripts(), () =>
 		createElement(PhoneAccessOffer),
 	);
-	await press(view.button("Set up phone access"));
+	const dialog = await openOfferGuide(view.button("Set up phone access"));
+	await press(buttonIn(dialog, "Continue to setup"));
 	/*
 	 * Settings is a dialog now: the press opens it on the Radient account
 	 * panel, which then mounts the block. The landing intent must survive
@@ -1347,15 +1387,17 @@ test("U1: the collapsed sidebar offers the same card from an icon; Not now there
 	// The popover portals to <body>.
 	const card = document.querySelector("[data-phone-offer]");
 	assert.ok(card, "the same card opened");
-	assert.ok(
-		card.textContent.includes(
-			"Any monthly price is shown before anything is billed.",
-		),
+	const dialog = await openOfferGuide(buttonIn(card, "Set up phone access"));
+	assert.ok(dialog.querySelector(`a[href="${APP_STORE_URL}"]`));
+	assert.ok(!card.isConnected, "the popover closed before the modal opened");
+	await press(dialog.querySelector('button[aria-label="Close"]'));
+	assert.ok(!dialog.isConnected);
+	assert.equal(document.activeElement, icon, "closing returns to the icon");
+	assert.equal(window.localStorage.getItem(PHONE_OFFER_DISMISSED_KEY), null);
+	await press(icon);
+	await press(
+		buttonIn(document.querySelector("[data-phone-offer]"), "Not now"),
 	);
-	const notNow = [...card.querySelectorAll("button")].find(
-		(b) => b.textContent === "Not now",
-	);
-	await press(notNow);
 	assert.equal(view.container.querySelector("[data-phone-offer-icon]"), null);
 	assert.equal(document.querySelector("[data-phone-offer]"), null);
 	assert.deepEqual(

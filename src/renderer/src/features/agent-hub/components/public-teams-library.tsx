@@ -12,18 +12,13 @@ import {
 	AlertDescription,
 	AlertTitle,
 	Button,
-	Input,
 	Skeleton,
-	Tooltip,
 } from "@shared/components/ui";
-import { Disclosure } from "@shared/components/ui/disclosure";
 import { TEXT_SURFACE_PROPS } from "@shared/components/ui/text-surface";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { cn } from "@shared/lib/utils";
-import { Search } from "lucide-react";
 import { type FC, useEffect, useMemo, useRef, useState } from "react";
-import { hubDisplayName, normalizeHubKey } from "../display-name";
+import { hubDisplayName } from "../display-name";
 import {
 	PUBLIC_TEAMS_PER_PAGE,
 	usePublicTeamQuery,
@@ -31,13 +26,10 @@ import {
 } from "../hooks/use-public-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { publicHubFailureMessage } from "../public-hub-failure";
+import { DirectorySearch, featuredGrid, galleryGrid } from "./hub-directory";
 import { HubPager } from "./hub-pager";
-import {
-	memberCount,
-	slotList,
-	teamAuthor,
-	teamVersion,
-} from "./org-team-summary";
+import { matchingTeams, publicTeamGroups } from "./team-directory";
+import { TeamGalleryItem } from "./team-gallery-item";
 
 /**
  * The treatment actions a PULL can honour, and nothing else.
@@ -112,25 +104,9 @@ export const PublicTeamsLibrary: FC<{
 		refocusTeamId.current = null;
 	}, [pull.isPending]);
 
-	const query = normalizeHubKey(searchText.trim());
-	const visibleTeams = useMemo(
-		() =>
-			query
-				? teams.filter(
-						(team) =>
-							/*
-							 * ONE term for the name. The display form and the key differ only in
-							 * case AND separators, so matching the display form alone would miss a
-							 * reader who pastes the hub's own `data-quality` — which is why the QUERY
-							 * is normalised to that same shape above rather than the filter carrying a
-							 * second term per spelling (agent review round 1, n2).
-							 */
-							hubDisplayName(team.name).toLowerCase().includes(query) ||
-							(team.description ?? "").toLowerCase().includes(query),
-					)
-				: teams,
-		[teams, query],
-	);
+	const query = searchText.trim();
+	const groups = publicTeamGroups(matchingTeams(teams, query));
+	const visibleCount = groups[0].rows.length + groups[1].rows.length;
 
 	const handlePull = (team: HubTeamRow) => {
 		if (pull.isPending) return;
@@ -175,38 +151,15 @@ export const PublicTeamsLibrary: FC<{
 		);
 	}, [pull.error, failedTeamId, teams, locale]);
 
-	/*
-	 * WHAT A FAILED PULL SAYS.
-	 *
-	 * The coded treatment comes first: it names the step and carries the control
-	 * that repairs it. A CREDENTIAL REFUSAL has no coded treatment on this route —
-	 * the local server answers a prose 401 when it holds no Radient credential, so
-	 * `isPublicationError` is false and the surface used to render a dead-end
-	 * sentence with no remedy at all, while this component's own docstring claimed
-	 * it named the sign-in (QA round 1, Q2). The act belongs to the surface, which
-	 * is why the shared remedy table leaves `unauthorized` empty; the sentence here
-	 * supplies it, and the page's own "Sign in to Radient" line above is the
-	 * affordance it points at. The bare sentence is the last resort, for a failure
-	 * this surface cannot classify.
-	 */
+	// A prose 401 is the local device's credential check, not a hub refusal.
+	// Give it a real Settings action here even if the banner is no longer shown.
+	const needsSignIn =
+		!pullTreatment && backendErrorKind(pull.error) === "unauthorized";
 	const pullFailureBody =
 		pullTreatment?.body ??
-		(backendErrorKind(pull.error) === "unauthorized"
-			? /*
-				 * THE ACTOR IS THIS MACHINE, not the hub (QA round 2, Q1). The 401 comes
-				 * from the LOCAL server: `_org_radient_credentials` refuses before any hub
-				 * call is made (its own docstring: "a refusal that never touches the hub
-				 * never constructs one"), so a sentence blaming the hub would attribute a
-				 * decision to a machine that was never asked.
-				 *
-				 * The remedy points at the page's own sign-in affordance rather than at the
-				 * backend's canonical `lop login radient` line, which the sibling roster
-				 * renders verbatim from `pull.error.message` — a deliberate divergence,
-				 * because a reader of this window can act on the settings page and not on a
-				 * CLI.
-				 */
-				t("ui.hub.teams.public.pull_no_signin")
-			: t("ui.hub.teams.public.pull_failed"));
+		(needsSignIn
+			? t("ui.hub.pages.teams.add_sign_in")
+			: t("ui.hub.pages.teams.add_failed"));
 
 	const [reauthenticating, setReauthenticating] = useState(false);
 	const runTreatmentAction = (action: PublicationAction, team: HubTeamRow) => {
@@ -257,52 +210,39 @@ export const PublicTeamsLibrary: FC<{
 			data-testid="agent-hub-public-teams"
 		>
 			<h2 className="sr-only">{t("ui.hub.teams.public.aria")}</h2>
-			{/*
-			 * WHAT THE PUBLIC LIBRARY IS, in the app's own voice: published teams
-			 * anyone can read, and the one act this surface owns. It replaces the
-			 * organization-only notice, whose premise (there are no public teams) is
-			 * the thing that stopped being true.
-			 */}
-			<p className="mb-3 max-w-3xl text-body-sm text-ink-muted">
-				{t("ui.hub.teams.public.intro")}
-			</p>
-
+			<div className="mb-3 flex flex-wrap items-center gap-2">
+				<DirectorySearch
+					inputRef={searchRef}
+					value={searchText}
+					onChange={(event) => handleSearchChange(event.target.value)}
+					placeholder={t("ui.hub.pages.teams.search")}
+					aria-label={t("ui.hub.teams.public.search_aria")}
+					data-testid="agent-hub-public-teams-search"
+				/>
+				{pagination && pagination.totalPages > 1 && (
+					<span className="text-meta text-ink-dim">
+						{t("ui.hub.pages.teams.page_only")}
+					</span>
+				)}
+			</div>
 			{signedIn ? null : (
 				<div
 					className="mb-3 flex flex-wrap items-center gap-2"
 					data-testid="agent-hub-public-teams-signed-out"
 				>
 					<span className="text-meta text-ink-dim">
-						{t("ui.hub.teams.public.sign_in_hint")}
+						{t("ui.hub.pages.teams.sign_in")}
 					</span>
-					<Button variant="secondary" size="sm" onClick={onOpenSettings}>
+					<Button
+						data-glass-well=""
+						variant="tonal"
+						size="sm"
+						onClick={onOpenSettings}
+					>
 						{t("ui.hub.teams.public.open_settings")}
 					</Button>
 				</div>
 			)}
-
-			<div className="mb-4 flex flex-wrap items-center gap-2">
-				<div
-					className={cn(
-						"flex min-w-56 max-w-md flex-1 items-center rounded-sm border border-control bg-surface",
-						"transition-colors duration-fast ease-out-quart",
-						"has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2",
-						"has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2",
-					)}
-				>
-					<Search aria-hidden="true" className="ms-2 shrink-0 text-ink-dim" />
-					<Input
-						ref={searchRef}
-						type="search"
-						value={searchText}
-						onChange={(event) => handleSearchChange(event.target.value)}
-						placeholder={t("ui.hub.teams.public.search_placeholder")}
-						aria-label={t("ui.hub.teams.public.search_aria")}
-						className="h-8 min-w-0 flex-1 border-0 bg-transparent outline-none"
-						data-testid="agent-hub-public-teams-search"
-					/>
-				</div>
-			</div>
 
 			{coldLoading && (
 				<div
@@ -356,72 +296,94 @@ export const PublicTeamsLibrary: FC<{
 
 			{!coldLoading && !isError && teams.length > 0 && (
 				<>
-					{/*
-					 * THE COUNT LINE STANDS DOWN IN THE MISS STATE (design round 1, D3).
-					 * `0 of 9 teams on this page match "x"` immediately followed by `No team
-					 * on this page matches "x".` says one fact twice, which reads as a glitch
-					 * rather than emphasis; the miss paragraph is the empty state, so it keeps
-					 * the sentence and the count goes. It still carries the filtered figure
-					 * whenever there IS one, which is what it exists for.
-					 */}
-					{!query || visibleTeams.length > 0 ? (
+					{visibleCount > 0 && (
 						<p
-							className="mb-3 text-meta text-ink-dim"
+							aria-live="polite"
+							className="min-h-[1lh] text-meta text-ink-dim"
 							data-testid="agent-hub-public-teams-status"
 						>
-							{query
-								? t("ui.hub.teams.public.match_line", {
-										visible: String(visibleTeams.length),
-										total: teams.length,
-										query: searchText.trim(),
-									})
-								: t("ui.hub.pages.status.count.teams", {
-										count: totalRecords,
-										scope: t("ui.hub.pages.status.scope.public"),
-									})}
-							{query ? (
-								<span className="text-ink-dim">
-									{" "}
-									{t("ui.hub.teams.public.search_scope")}
-								</span>
-							) : null}
+							<span className={query ? undefined : "sr-only"}>
+								{query
+									? t("ui.hub.teams.public.match_line", {
+											visible: String(visibleCount),
+											total: teams.length,
+											query,
+										})
+									: t("ui.hub.pages.status.count.teams", {
+											count: totalRecords,
+											scope: t("ui.hub.pages.status.scope.public"),
+										})}
+							</span>
 						</p>
-					) : null}
-					{visibleTeams.length === 0 ? (
-						<p
-							className="max-w-2xl text-body-sm text-ink-muted"
+					)}
+					{visibleCount === 0 ? (
+						<output
+							className="flex max-w-2xl flex-wrap items-center gap-2 text-body-sm text-ink-muted"
 							data-testid="agent-hub-public-teams-search-miss"
 						>
 							{t("ui.hub.teams.public.search_miss", {
 								query: searchText.trim(),
 							})}
-						</p>
+							<Button
+								size="sm"
+								variant="tonal"
+								data-glass-well=""
+								onClick={() => handleSearchChange("")}
+							>
+								{t("ui.hub.pages.clear.search")}
+							</Button>
+						</output>
 					) : (
-						<ul className="flex max-w-4xl flex-col gap-3">
-							{visibleTeams.map((team) => (
-								<PublicTeamCard
-									key={team.id}
-									team={team}
-									pulling={pullingTeamId === team.id}
-									pullPending={pull.isPending}
-									onPull={handlePull}
-									pullButtonRef={(element) => {
-										if (element) pullButtons.current.set(team.id, element);
-										else pullButtons.current.delete(team.id);
-									}}
-									failed={failedTeamId === team.id}
-									failureBody={pullFailureBody}
-									treatment={pullTreatment}
-									onTreatmentAction={runTreatmentAction}
-									reauthenticating={reauthenticating}
-									onReauthenticated={() => {
-										setReauthenticating(false);
-										setFailedTeamId(null);
-										void refetch();
-									}}
-								/>
-							))}
-						</ul>
+						groups.map(
+							({ heading, rows }) =>
+								rows.length > 0 && (
+									<div className="[&+div]:mt-6" key={heading}>
+										{groups[0].rows.length > 0 && (
+											<h3 className="pb-2 font-semibold text-title text-ink">
+												{t(heading)}
+											</h3>
+										)}
+										<ul
+											className={
+												heading === "ui.hub.pages.teams.recommended"
+													? featuredGrid
+													: galleryGrid
+											}
+										>
+											{rows.map((team) => (
+												<PublicTeamRow
+													key={team.id}
+													featured={
+														heading === "ui.hub.pages.teams.recommended"
+													}
+													openSettings={
+														needsSignIn ? onOpenSettings : undefined
+													}
+													team={team}
+													pulling={pullingTeamId === team.id}
+													pullPending={pull.isPending}
+													onPull={handlePull}
+													pullButtonRef={(element) => {
+														if (element)
+															pullButtons.current.set(team.id, element);
+														else pullButtons.current.delete(team.id);
+													}}
+													failed={failedTeamId === team.id}
+													failureBody={pullFailureBody}
+													treatment={pullTreatment}
+													onTreatmentAction={runTreatmentAction}
+													reauthenticating={reauthenticating}
+													onReauthenticated={() => {
+														setReauthenticating(false);
+														setFailedTeamId(null);
+														void refetch();
+													}}
+												/>
+											))}
+										</ul>
+									</div>
+								),
+						)
 					)}
 					{!query && pagination && pagination.totalPages > 1 && (
 						<HubPager
@@ -439,17 +401,10 @@ export const PublicTeamsLibrary: FC<{
 	);
 };
 
-/**
- * One public team, as a card.
- *
- * The card keeps the roster row's information order (identity, what it does,
- * who leads it, who published it) but is its own block rather than a divided
- * row: a public catalogue is a grid of independent documents, and each carries
- * the one action this surface owns. The BRIEF is behind the disclosure, because
- * the list form does not carry it — opening one is the fetch.
- */
-const PublicTeamCard: FC<{
+const PublicTeamRow: FC<{
 	team: HubTeamRow;
+	featured: boolean;
+	openSettings?: () => void;
 	pulling: boolean;
 	pullPending: boolean;
 	onPull: (team: HubTeamRow) => void;
@@ -464,6 +419,8 @@ const PublicTeamCard: FC<{
 	pullButtonRef: (element: HTMLButtonElement | null) => void;
 }> = ({
 	team,
+	featured,
+	openSettings,
 	pulling,
 	pullPending,
 	onPull,
@@ -479,120 +436,53 @@ const PublicTeamCard: FC<{
 	const [open, setOpen] = useState(false);
 	const detail = usePublicTeamQuery({ teamId: open ? team.id : undefined });
 	const displayName = hubDisplayName(team.name);
-	const version = teamVersion(team);
-	const author = teamAuthor(team);
-	const manager = team.manager?.trim();
-	const count = memberCount(team);
-	const description = (team.description ?? "").trim();
-
 	return (
 		<li
-			className="rounded-md bg-surface p-4"
 			data-testid="agent-hub-public-team"
 			data-team-name={team.name}
+			className="min-w-0"
 		>
-			<div className="flex items-start justify-between gap-3">
-				<div className="min-w-0 flex-1">
-					<div className="flex items-baseline">
-						<h3 className="truncate font-medium text-heading text-ink">
-							{displayName}
-						</h3>
-						{version ? (
-							<span className="ms-2 shrink-0 text-ink-dim text-meta">
-								{/* i18n: ignore version prefix - "v" + a version number is a technical token, not copy */}
-								v{version}
-							</span>
-						) : null}
-					</div>
-					{description ? (
-						<p
-							{...TEXT_SURFACE_PROPS}
-							/*
-							 * THE MEASURE IS CAPPED (design round 1, D6). Uncapped, the description ran
-							 * 812px at 13px — about 110-125 characters a line, against the brief body's
-							 * `max-w-3xl` — which is a wall to read rather than a paragraph.
-							 */
-							className="mt-1 line-clamp-3 max-w-3xl select-text text-body-sm text-ink-muted"
-						>
-							{description}
-						</p>
-					) : (
-						<p className="mt-1 text-body-sm text-ink-dim">
-							{t("ui.hub.teams.no_description")}
-						</p>
-					)}
-					<p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-meta">
-						{manager ? (
-							<>
-								<span className="text-ink-dim">
-									{t("ui.hub.teams.manager_label")}
-								</span>
-								<span className="text-ink-muted">{manager}</span>
-							</>
-						) : null}
-						{team.members.length === 0 ? (
-							<span className="text-ink-dim">
-								{t("ui.hub.teams.no_members")}
-							</span>
-						) : (
-							<>
-								<span className="text-ink-dim">
-									{t("ui.hub.teams.member_count", { count })}
-								</span>
-								{/* The elastic tail: one clipped line, and the whole roster is one press away. */}
-								<Tooltip content={slotList(team)}>
-									<span className="truncate text-ink-muted">
-										{slotList(team)}
-									</span>
-								</Tooltip>
-							</>
-						)}
-					</p>
-					{author ? (
-						<p className="mt-1 text-ink-dim text-meta">
-							{t("ui.hub.teams.public.published_by")}{" "}
-							<span className="text-ink-muted">{author}</span>
-						</p>
-					) : null}
-				</div>
-				<div className="flex shrink-0 flex-col items-end gap-2">
-					{/*
-					 * THE CONTROL AND ITS OUTCOME, ADJACENT.
-					 *
-					 * The failure used to be the card's LAST child, below the brief, so
-					 * pressing Pull with a brief open pushed the message — and any control that
-					 * repairs it — under the fold: the reader pressed and saw nothing (design
-					 * round 1, D2; agent review round 1, M1, whose pixel scan found no danger
-					 * pixels at all in the frame that claimed to show the refusal). It renders
-					 * in the header column, under the button that produced it, as the org
-					 * roster's own row does.
-					 *
-					 * BOTH CONTROLS are under the 44px touch advisory (Pull 28px, the brief
-					 * trigger 26px) and comfortably over the 24px hard floor. This is a desktop
-					 * pointer surface, so the sizes stand and the advisory is recorded here
-					 * rather than paid for with a row rhythm the design round judged (design
-					 * round 1, D7).
-					 */}
+			<TeamGalleryItem
+				team={team}
+				featured={featured}
+				onPreview={setOpen}
+				actions={
 					<Button
 						ref={pullButtonRef}
-						variant="secondary"
+						data-glass-well=""
+						variant="tonal"
 						size="sm"
 						onClick={() => onPull(team)}
 						disabled={pullPending}
-						aria-label={t("ui.hub.teams.pull_target", {
+						aria-busy={pulling}
+						aria-label={t("ui.hub.pages.teams.add_named", {
 							name: displayName,
 						})}
 					>
-						{pulling ? t("ui.hub.teams.pulling") : t("ui.hub.teams.pull")}
+						{pulling
+							? t("ui.hub.pages.teams.adding")
+							: t("ui.hub.pages.teams.add")}
 					</Button>
-					{failed && (
+				}
+				feedback={
+					failed && (
 						<div
-							className="flex max-w-56 flex-col items-end gap-1"
+							className="flex w-full flex-col items-start gap-1 text-start"
 							data-testid="agent-hub-public-team-pull-error"
 						>
-							<output className="text-end text-meta text-danger">
+							<output className="text-body-sm text-danger">
 								{failureBody}
 							</output>
+							{openSettings && (
+								<Button
+									data-glass-well=""
+									size="sm"
+									variant="tonal"
+									onClick={openSettings}
+								>
+									{t("ui.hub.teams.public.open_settings")}
+								</Button>
+							)}
 							{treatment?.actions
 								.filter((action) => PULL_ACTIONS.includes(action))
 								.map((action) => (
@@ -615,29 +505,11 @@ const PublicTeamCard: FC<{
 								</div>
 							)}
 						</div>
-					)}
-				</div>
-			</div>
-
-			<div className="mt-2">
-				{/*
-				 * The app's one disclosure idiom (branding §9). The trigger's visible text is
-				 * the word the reader is choosing; the accessible name says which team's.
-				 */}
-				<Disclosure
-					summary={t("ui.hub.teams.brief.trigger")}
-					open={open}
-					onOpenChange={setOpen}
-					className="w-full"
-					triggerClassName="w-full"
-					triggerLabel={t("ui.hub.teams.brief.trigger_aria", {
-						name: displayName,
-					})}
-					chevronClassName="text-ink-dim"
-				>
-					<TeamBrief detail={detail} />
-				</Disclosure>
-			</div>
+					)
+				}
+			>
+				<TeamBrief detail={detail} />
+			</TeamGalleryItem>
 		</li>
 	);
 };
@@ -711,62 +583,26 @@ const TeamBrief: FC<{
 					</p>
 				)}
 			</div>
-			<div className="flex flex-col gap-1">
-				<p className="text-ink-dim text-meta">
-					{t("ui.hub.teams.brief.project")}
-				</p>
-				{project ? (
+			{project && (
+				<div className="flex flex-col gap-1">
+					<p className="text-ink-dim text-meta">
+						{t("ui.hub.teams.brief.project")}
+					</p>
 					<p
 						{...TEXT_SURFACE_PROPS}
 						className="whitespace-pre-line select-text text-ink-muted"
 					>
 						{project}
 					</p>
-				) : (
-					<p className="text-ink-dim">
-						{t("ui.hub.teams.brief.project_empty")}
-					</p>
-				)}
-			</div>
-			<div className="flex flex-col gap-1">
-				<p className="text-ink-dim text-meta">
-					{t("ui.hub.teams.brief.roster")}
-				</p>
-				<ul className="flex flex-col gap-0.5">
-					{team.manager?.trim() ? (
-						<li className="flex items-baseline gap-1.5">
-							<span className="text-body-sm text-ink-muted">
-								{team.manager.trim()}
-							</span>
-							<span className="text-ink-dim text-meta">
-								{t("ui.hub.teams.manager")}
-							</span>
-						</li>
-					) : null}
-					{team.members.length === 0 ? (
-						<li className="text-ink-dim">{t("ui.hub.teams.no_members")}</li>
-					) : (
-						team.members.map((slot) => (
-							<li
-								key={`${slot.kind}:${slot.role}`}
-								className="flex items-baseline gap-1.5"
-							>
-								<span className="text-body-sm text-ink-muted">
-									{slot.count > 1 ? `${slot.role} ×${slot.count}` : slot.role}
-								</span>
-								<span className="text-ink-dim text-meta">{slot.kind}</span>
-							</li>
-						))
-					)}
-				</ul>
-			</div>
+				</div>
+			)}
 		</div>
 	);
 };
 
 /** The card's own box, at the settled card's height, so the first paint does not move. */
 const TeamCardSkeleton = () => (
-	<div className="rounded-md bg-surface p-4">
+	<div className="px-7 py-3">
 		<Skeleton className="h-[1lh] w-1/3" />
 		<Skeleton className="mt-1 flex h-[3lh] w-full" />
 		<Skeleton className="mt-2 h-[1lh] w-2/3" />

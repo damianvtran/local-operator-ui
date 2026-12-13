@@ -16,7 +16,9 @@
  * with roving tabindex (design § 14); its buttons are reached with arrow keys
  * from the page's key handler, so the row stays one tab stop.
  */
+import type { AskBrowserHandoffAction } from "@features/chat/ask-browser-handoff";
 import { askStatusWord, isKnownAskStatus } from "@features/chat/ask-queue";
+import { AskBrowserHandoffButton } from "@features/chat/components/asks/ask-browser-handoff-button";
 import { Badge, Checkbox, countLabel } from "@shared/components/ui";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { formatDate, formatNumber, formatTime, t } from "@shared/i18n";
@@ -31,6 +33,7 @@ import {
 } from "lucide-react";
 import type { FC } from "react";
 import type { DesktopNotificationItem } from "../../../../../shared/desktop-control-contract";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import {
 	type RowTime,
 	isLiveAsk,
@@ -102,6 +105,7 @@ export type NotificationRowProps = {
 	onToggleRead: (item: DesktopNotificationItem) => void;
 	onDismiss: (item: DesktopNotificationItem) => void;
 	onAnswer: (item: DesktopNotificationItem) => void;
+	browserHandoff?: { ask: PendingAsk; action: AskBrowserHandoffAction };
 	onFocusRow: (item: DesktopNotificationItem) => void;
 	/**
 	 * Intent to open: pointer entry or keyboard focus. The reel warms the
@@ -126,6 +130,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 	onToggleRead,
 	onDismiss,
 	onAnswer,
+	browserHandoff,
 	onFocusRow,
 	onPrefetch,
 	hideSource = false,
@@ -361,6 +366,13 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 					{seen && <span aria-hidden="true">·</span>}
 					<span className="min-w-0 truncate">{line2}</span>
 				</div>
+				{liveAsk && browserHandoff && (
+					<AskBrowserHandoffButton
+						{...browserHandoff}
+						className="self-start"
+						isolateRowActivation
+					/>
+				)}
 			</div>
 			<div
 				// biome-ignore lint/a11y/useSemanticElements: a gridcell of the reel's grid row; the row, not the cell, is the tab stop (roving tabindex), and a native <td> cannot sit in a flex row

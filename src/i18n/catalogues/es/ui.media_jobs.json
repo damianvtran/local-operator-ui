@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Vídeo en cola",
+	"ui.media_jobs.video.unavailable": "Estado del vídeo no disponible",
+	"ui.media_jobs.video.stop_requested": "Se solicitó detener la generación del vídeo. Aún podría completarse y cobrarse.",
+	"ui.media_jobs.music.partial": "{total, plural, one {Pista lista: {ready, number} de #} many {Pistas listas: {ready, number} de #} other {Pistas listas: {ready, number} de #}}",
+	"ui.media_jobs.music.save_failed": "No se pudo guardar el audio. Consulta el estado de la generación de música para recuperarlo sin volver a pagar.",
+	"ui.media_jobs.stop_requested": "Se solicitó detener el trabajo. El proveedor aún puede completarlo y cobrártelo."
+}

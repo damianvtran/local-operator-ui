@@ -24,7 +24,6 @@ import {
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
 import { Input } from "@shared/components/ui/input";
-import { useServerHealth } from "@shared/hooks/use-connectivity-status";
 import { USER_TEXT_ALIGN, t, userTextDir } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -62,7 +61,12 @@ import {
 	pluginChatDraft,
 	pluginDirectory,
 	pluginDocsUrl,
+	providerSetupDraft,
 } from "./plugins-model";
+import {
+	type ProviderSetupController,
+	useProviderSetup,
+} from "./use-provider-setup";
 
 export const pluginsQueryKey = ["desktop", "plugins"] as const;
 export const pluginGridClass =
@@ -86,14 +90,18 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 
 export function usePluginDirectory({
 	servers,
+	keepStandalone,
 	catalogCwd: requestedCwd,
 	catalogManagementAvailable,
 	resolvingCwd,
+	setupController,
 }: {
 	servers: readonly IntegrationRow[];
+	keepStandalone: (row: IntegrationRow) => boolean;
 	catalogCwd: string | null;
 	catalogManagementAvailable: boolean;
 	resolvingCwd: boolean;
+	setupController: ProviderSetupController;
 }) {
 	useI18nLocale();
 	const queryClient = useQueryClient();
@@ -102,7 +110,7 @@ export function usePluginDirectory({
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
 	const catalogCwd = mcpTransportCwd(requestedCwd);
 	const queryKey = [...pluginsQueryKey, catalogCwd] as const;
-	const { data: health } = useServerHealth();
+	const { health } = setupController;
 	const localDraftAvailable =
 		desktopFeatureEnabled(capabilities.data, "session_catalogue", 2) &&
 		Boolean(window.api?.desktop && health?.snapshot?.pairing.available) &&
@@ -156,6 +164,7 @@ export function usePluginDirectory({
 	});
 
 	const googleCloudNote = useId();
+	const setupLabelPrefix = useId();
 	const search = useRef<HTMLInputElement>(null);
 	const [query, setQuery] = useState("");
 	const [installedOnly, setInstalledOnly] = useState(false);
@@ -164,7 +173,24 @@ export function usePluginDirectory({
 	const shelfPending = enabled && (resolvingCwd || list.isPending);
 	const items =
 		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
-	const entries = pluginDirectory(items, servers);
+	const providerSetup = useProviderSetup(
+		localDraftAvailable &&
+			Boolean(health?.online && health.snapshot?.instanceId) &&
+			desktopFeatureEnabled(capabilities.data, "aida", 1) &&
+			!list.isPlaceholderData &&
+			!list.isError &&
+			items.some((plugin) => providerSetupDraft(plugin) !== null),
+		setupController,
+	);
+	// A previous folder's shelf (placeholderData) and legacy session rows
+	// without endpoints cannot establish a provider grouping for this lens.
+	const currentCatalog = catalogManagementAvailable && !list.isPlaceholderData;
+	const entries = pluginDirectory(
+		items,
+		servers,
+		currentCatalog,
+		keepStandalone,
+	);
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
@@ -173,16 +199,13 @@ export function usePluginDirectory({
 		{ query, installedOnly, category },
 		localizedPluginSummary,
 	);
-	// All still represents the curated catalogue after installation. Installed
-	// can suppress redundant shelf status, but controls always use a separate,
-	// neutral MCP tile supplied by the management controller.
-	const visible =
-		catalogManagementAvailable && !list.isPlaceholderData
-			? hideDuplicateInstalledDiscovery(
-					filtered,
-					installedOnly ? undefined : hasPluginArtwork,
-				)
-			: filtered;
+	// Unmatched standalone rows still need the old duplicate-status fallback.
+	const visible = currentCatalog
+		? hideDuplicateInstalledDiscovery(
+				filtered,
+				installedOnly ? undefined : hasPluginArtwork,
+			)
+		: filtered;
 	useLayoutEffect(() => {
 		if (!installFocus) return;
 		if (
@@ -197,8 +220,10 @@ export function usePluginDirectory({
 							row.name === installFocus.serverName && row.scope === "global",
 					)
 				: undefined;
-			const tiles = Array.from(grid.current?.children ?? []).filter(
-				(child): child is HTMLElement => child instanceof HTMLElement,
+			const tiles = Array.from(
+				grid.current?.querySelectorAll<HTMLElement>(
+					"[data-integration], [data-plugin-id]",
+				) ?? [],
 			);
 			const managed =
 				server &&
@@ -240,14 +265,23 @@ export function usePluginDirectory({
 		search.current?.focus();
 	};
 
-	const renderRow = (plugin: DesktopPlugin) => {
-		const canInstall = !list.isPlaceholderData && canInstallPlugin(plugin);
-		const docsUrl = pluginDocsUrl(plugin.docs_url);
-		const error = install.variables === plugin.id && install.error;
+	const renderRow = (plugin: DesktopPlugin, grouped: boolean) => {
+		// MCP and native sign-in are distinct, even on the same provider card.
+		const configuredMcp = grouped && plugin.kind === "mcp";
+		const canInstall =
+			!configuredMcp && !list.isPlaceholderData && canInstallPlugin(plugin);
+		const docsUrl = !configuredMcp && pluginDocsUrl(plugin.docs_url);
+		const error =
+			!configuredMcp && install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
 		const draft = pluginChatDraft(plugin, setupAvailable);
+		const canSetUpWithAida =
+			!configuredMcp &&
+			providerSetup.available &&
+			providerSetupDraft(plugin) !== null;
+		const setupLabel = `${setupLabelPrefix}-${plugin.id}`;
 		const isGoogle = plugin.setup_action === "native_google";
-		const docsOnly = plugin.setup_action === "provider_setup";
+		const providerManaged = plugin.setup_action === "provider_setup";
 		// Older native descriptions promise broader scopes than these workflows.
 		// For other rows, backend prose is search metadata, not localized UI copy.
 		const description = isGoogle
@@ -259,9 +293,22 @@ export function usePluginDirectory({
 				: localizedPluginSummary(plugin.id);
 
 		return (
-			<PluginTile plugin={plugin} key={`plugin:${plugin.id}`}>
-				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+			<PluginTile
+				plugin={plugin}
+				key={`plugin:${plugin.id}`}
+				className={cn(
+					grouped && "max-w-full border-b-0 py-0",
+					configuredMcp ? "gap-1" : grouped && "w-full",
+				)}
+			>
+				<div
+					className={cn(
+						"flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5",
+						configuredMcp && "min-h-7 items-center gap-x-1",
+					)}
+				>
 					<h2
+						id={canSetUpWithAida ? `${setupLabel}-provider` : undefined}
 						className={cn(
 							USER_TEXT_ALIGN,
 							"min-w-0 break-words text-body font-semibold text-ink",
@@ -270,19 +317,21 @@ export function usePluginDirectory({
 					>
 						{plugin.name}
 					</h2>
-					{plugin.installed ? (
+					{configuredMcp ? (
+						<PluginDocsLink plugin={plugin} compact />
+					) : plugin.installed ? (
 						<span className="text-meta text-ink-dim">
 							{t(
 								plugin.enabled ? "ui.plugins.installed" : "ui.plugins.disabled",
 							)}
 						</span>
-					) : docsOnly ? (
+					) : providerManaged && !canSetUpWithAida ? (
 						<span className="text-meta text-ink-dim">
 							{t("ui.plugins.docs_only")}
 						</span>
 					) : null}
 				</div>
-				{description && (
+				{description && !configuredMcp && (
 					<p
 						className={cn(
 							USER_TEXT_ALIGN,
@@ -293,11 +342,13 @@ export function usePluginDirectory({
 						{description}
 					</p>
 				)}
-				{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.plugins.provider_setup_note")}
-					</p>
-				)}
+				{providerManaged &&
+					!configuredMcp &&
+					(plugin.id === "slack" || plugin.id === "hubspot") && (
+						<p className="text-body-sm text-ink-muted">
+							{t("ui.plugins.provider_setup_note")}
+						</p>
+					)}
 				{isGoogle && draft && (
 					<p id={googleCloudNote} className="text-body-sm text-ink-muted">
 						{t("ui.plugins.gcloud_note")}
@@ -315,7 +366,12 @@ export function usePluginDirectory({
 							: t("ui.plugins.install_error", { name: plugin.name })}
 					</p>
 				)}
-				{(canInstall || draft || docsUrl) && (
+				{!configuredMcp && providerSetup.error?.id === plugin.id && (
+					<p role="alert" className="text-body-sm text-danger">
+						{providerSetup.error.text}
+					</p>
+				)}
+				{(canInstall || draft || canSetUpWithAida || docsUrl) && (
 					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
 						{canInstall && (
 							<Button
@@ -365,10 +421,69 @@ export function usePluginDirectory({
 								)}
 							</Button>
 						)}
+						{canSetUpWithAida && (
+							<Button
+								type="button"
+								variant="tonal"
+								size="sm"
+								aria-disabled={providerSetup.busy}
+								aria-labelledby={`${setupLabel} ${setupLabel}-provider`}
+								className={cn(
+									wrapPluginAction,
+									"aria-disabled:text-ink-disabled",
+								)}
+								onClick={() => void providerSetup.start(plugin)}
+							>
+								<span
+									id={setupLabel}
+									className="min-w-0 [overflow-wrap:anywhere]"
+								>
+									{t("ui.plugins.setup_with_chief", {
+										name: providerSetup.name,
+									})}
+								</span>
+							</Button>
+						)}
 						<PluginDocsLink plugin={plugin} />
 					</div>
 				)}
 			</PluginTile>
+		);
+	};
+
+	const renderEntry = (
+		entry: (typeof visible)[number],
+		renderServer: (
+			server: IntegrationRow,
+			grouped: boolean,
+			nameMode?: "header" | "transport",
+		) => ReactNode,
+	) => {
+		if (entry.kind === "configured") return renderServer(entry.server, false);
+		const { plugin, servers } = entry;
+		if (!servers.length) return renderRow(plugin, false);
+		// Keep discovery and management siblings, even when they fit side by
+		// side. The overflow and credential targets belong to the server alone.
+		return (
+			<li
+				key={`group:${plugin.id}`}
+				className="min-w-0 border-hairline border-b pt-4 pb-3"
+			>
+				<ul className="@container/provider flex flex-wrap items-start gap-1">
+					{renderRow(plugin, true)}
+					{servers.map((row) =>
+						renderServer(
+							row,
+							true,
+							row === entry.headerServer
+								? "header"
+								: plugin.kind === "builtin" && row.name === plugin.id
+									? "transport"
+									: undefined,
+						),
+					)}
+				</ul>
+			</li>
 		);
 	};
 
@@ -526,7 +641,7 @@ export function usePluginDirectory({
 		clearFilters,
 		shelfFeedback,
 		empty,
-		renderRow,
+		renderEntry,
 		grid,
 		visible,
 	};

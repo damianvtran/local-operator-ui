@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "ذیلی گفتگو",
+	"ui.canvas.side.history": "ذیلی گفتگوئیں",
+	"ui.canvas.side.new": "نئی ذیلی گفتگو",
+	"ui.canvas.side.branch": "یہاں سے نئی شاخ بنائیں",
+	"ui.canvas.side.promote": "عام گفتگو کے طور پر کھولیں",
+	"ui.canvas.side.parent": "اصل گفتگو: {name}",
+	"ui.canvas.side.hint": "یہ ذیلی گفتگو اپنی اصل گفتگو کے سیاق و سباق سے شروع ہوتی ہے۔ اس میں ٹول استعمال کیے جا سکتے ہیں۔ ذیلی ایجنٹ استعمال کرنے کے لیے اسے عام گفتگو کے طور پر کھولیں۔",
+	"ui.canvas.side.placeholder": "اس ذیلی گفتگو میں پیغام لکھیں",
+	"ui.canvas.side.open_failed": "ذیلی گفتگو نہیں کھل سکی۔ دوبارہ کوشش کریں۔",
+	"ui.canvas.side.promote_failed": "اسے عام گفتگو کے طور پر نہیں کھولا جا سکا۔ دوبارہ کوشش کریں۔",
+	"ui.canvas.side.description": "Canvas میں ذیلی گفتگو شروع کریں",
+	"ui.canvas.side.send": "پیغام بھیجیں",
+	"ui.canvas.side.history_failed": "ذیلی گفتگوئیں لوڈ نہیں ہو سکیں۔"
+}

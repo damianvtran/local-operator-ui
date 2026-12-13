@@ -122,6 +122,7 @@ const bundle = await build({
 			'export { buildRows } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { foldImages } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
+			'export { MemoryRouter } from "react-router-dom";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
@@ -129,7 +130,7 @@ const bundle = await build({
 			'export { TurnSummary, ACTIVE_ELAPSED_REVEAL_S } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { buildToolGroupHeader, dedupeIntents, normalizeIntent } from "./src/renderer/src/features/chat/components/trace/tool-group-header-model";',
 			'export { IntentShimmer, SHIMMER_PERIOD_MS, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
-			'export { setLocale } from "@shared/i18n";',
+			'export { setLocale, t as translate } from "@shared/i18n";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export { __resetWatchedRuns } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 		].join("\n"),
@@ -176,6 +177,7 @@ const {
 	foldImages,
 	collapsePlan,
 	CanonicalTranscript,
+	MemoryRouter,
 	inlineAsks,
 	askQueueView,
 	copyTextForRecord,
@@ -190,6 +192,7 @@ const {
 	THINKING_GAP_GRACE_MS,
 	EXIT_FADE_MS,
 	setLocale,
+	translate,
 	__resetTurnCollapseOpen,
 	__resetWatchedRuns,
 } = await import(bundlePath.href);
@@ -199,6 +202,7 @@ const TS = 1_760_000_000_000;
 const MULTI_BUCKET_SOUP_RE = /\d+\s+reads?\s*·\s*\d+\s+shell/i;
 const FAILED_RE = /\bfailed\b/i;
 const PHASE_DELAY_RE = /^(?:0ms|-\d+ms)$/;
+const RUNNING_SECONDS_RE = /^\d+s$/;
 
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1220,6 +1224,18 @@ test("6. Expanding a 10-tool bar renders 10 flat ToolRows inside the left rail w
 	);
 	const flatTools = summary.querySelectorAll('[data-record-kind="tool"]');
 	assert.equal(flatTools.length, 10, "all 10 ToolRows render flat directly");
+	const step = flatTools[0].querySelector(
+		'[data-calm-receipt] button[aria-expanded="false"]',
+	);
+	assert.ok(step.textContent.includes("Inspecting file 1"));
+	assert.ok(!step.textContent.includes("src/flat-0.ts"));
+	assert.ok(!step.querySelector(".font-mono"));
+	assert.ok(step.querySelector(".lucide-chevron-right"));
+	await act(async () => step.click());
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+	assert.ok(flatTools[0].textContent.includes("src/flat-0.ts"));
+	assert.ok(flatTools[0].textContent.includes("0.4s"));
+	assert.ok(flatTools[0].textContent.includes("ok"));
 	const rail = summary.querySelector(".border-s.border-hairline");
 	assert.ok(
 		rail,
@@ -3156,7 +3172,7 @@ test("20. Non-error hub_message rows (expectsReply, steer, or legacy absent rece
 	);
 });
 
-test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_result rows render calm disclosures while operator/music/error rows stay untouched", async (t) => {
+test("21. Monitor, peer, hub, bridge and job rows use calm summaries without hiding human text, music or errors", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const mountStandalone = async (entriesOrRecords, isEntries = false) => {
@@ -3207,6 +3223,86 @@ test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_resu
 			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 		});
 	};
+
+	// Monitor deliveries can be as short as a single line or carry a long diff.
+	// The producer attributes both to the user; only the typed receipt identifies them.
+	const opening =
+		"(monitor) 'guard-701-main' m37 (via bash): 2 changes at 12:58 — check 18.";
+	for (const [id, text] of [
+		["short", opening],
+		["joined", `Watch results:\n${opening}`],
+		[
+			"long",
+			`${opening}\nDiff vs the previous check:\n${"+ passed\n".repeat(28)}- pending`,
+		],
+	]) {
+		const { container } = await mountStandalone(
+			[
+				{
+					id,
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "monitor_prompt",
+						attribution: "user",
+						details: {
+							monitor_id: "m37",
+							name: id === "joined" ? undefined : "guard-701-main",
+							checks: 18,
+							text,
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector(`[data-record-id="${id}"]`);
+		const button = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		const label =
+			id === "joined"
+				? "Monitor update"
+				: "Monitor update · guard-701-main · 2 changes";
+		assert.equal(button?.textContent, label, id);
+		assert.ok(button.querySelector(".lucide-chevron-right"));
+		assert.equal(row.textContent, button.textContent);
+		await clickButton(button);
+		assert.equal(button.getAttribute("aria-expanded"), "true");
+		assert.equal(row.textContent, `${label}${text}`);
+		assert.equal(row.querySelector('p bdi[dir="auto"]')?.textContent, text);
+		await clickButton(button);
+		assert.equal(button.getAttribute("aria-expanded"), "false");
+	}
+
+	// Cached records from before hub receipts were structured still have the
+	// custom type. They must never fall through to a raw envelope preview.
+	{
+		const text = "<parent-message>\nCheck the results.\n</parent-message>";
+		const { container } = await mountStandalone([
+			{
+				kind: "custom",
+				id: "old-hub",
+				ts: TS,
+				customType: "hub_message",
+				level: "info",
+				category: null,
+				provider: null,
+				attribution: "user",
+				text,
+				headline: "Check the results.",
+				detail: text,
+			},
+		]);
+		const row = container.querySelector('[data-record-id="old-hub"]');
+		const button = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.equal(row?.textContent, "Peer message");
+		await clickButton(button);
+		assert.equal(row.textContent, `Peer message${text}`);
+	}
 
 	// 1. Standalone PeerRow (named, expandable): dimmed sans label, no snippet, 1-click expand, no dir="auto".
 	{
@@ -3470,14 +3566,51 @@ test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_resu
 		const button = row?.querySelector(
 			"[data-calm-receipt] button[aria-expanded]",
 		);
-		assert.equal(button?.textContent?.trim(), "Message from nightly-verify");
+		assert.equal(button?.textContent?.trim(), "nightly-verify · completed");
 		assert.ok(!row?.textContent?.includes("All checks green."));
 		await clickButton(button);
 		assert.ok(row?.textContent?.includes("All checks green."));
 		assert.ok(row?.textContent?.includes("42/42 assertions passed."));
 	}
 
-	// Music job_result keeps TraceLine + MusicResult (never CalmReceiptDisclosure).
+	// A positive legacy fallback must never overwrite a negative verdict.
+	for (const [job_status, header, expected] of [
+		["failed", "completed", "failed"],
+		["cancelled", "completed", "cancelled"],
+		["completed", "failed", "failed"],
+		["paused", null, "paused"],
+		["invalid", "cancelled", "cancelled"],
+	]) {
+		const text = header
+			? `background job 'checks' ${header}:\nPrivate log`
+			: "Private log";
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "outcome",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "job_result",
+						details: { job_status, label: "local checks", text },
+					},
+				},
+			],
+			true,
+		);
+		const button = container.querySelector(
+			'[data-record-id="outcome"] button[aria-expanded="false"]',
+		);
+		assert.equal(
+			button?.textContent,
+			`${job_status === "invalid" ? "checks" : "local checks"} · ${expected}`,
+		);
+		await clickButton(button);
+		assert.ok(container.textContent.includes("Private log"));
+	}
+
+	// Music stays visible alongside the quiet status row.
 	{
 		const { container } = await mountStandalone(
 			[
@@ -3509,15 +3642,12 @@ test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_resu
 		const row = container.querySelector(
 			'[data-record-id="standalone-job-music"]',
 		);
-		assert.equal(
-			row?.querySelector("[data-calm-receipt]"),
-			null,
-			"music job_result must keep TraceLine + MusicResult",
-		);
+		assert.ok(row?.querySelector("[data-calm-receipt]"));
+		assert.ok(row?.querySelector("[data-music-result]"));
 		assert.ok(row?.textContent?.includes("Calm Horizon"));
 	}
 
-	// Error-level job_result keeps TraceLine (never CalmReceiptDisclosure).
+	// Error-level job_result keeps the complete failure visible.
 	{
 		const { container } = await mountStandalone([
 			{
@@ -3537,16 +3667,273 @@ test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_resu
 		const row = container.querySelector(
 			'[data-record-id="standalone-job-error"]',
 		);
-		assert.equal(
-			row?.querySelector("[data-calm-receipt]"),
-			null,
-			"error-level job_result keeps technical TraceLine",
+		assert.ok(row?.querySelector("[data-calm-receipt] .text-danger"));
+		assert.ok(
+			row.textContent.includes("background job 'deploy' failed: exit 1"),
 		);
-		assert.ok(row?.textContent?.includes("job result:"));
+		assert.ok(!row.querySelector("button[aria-expanded]"));
 	}
 });
 
-test("22. Expanding a TurnSummary group renders peer, hub, bridge, and job_result children in technical ToolLedgerRow / TraceLine style", async (t) => {
+test("monitor lifecycle warnings retain their identity and full notice without mistaking quoted quota errors for a provider failure", async (t) => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const rows = ["disabled", "stalled", "blind", "restored", "seeing"];
+	for (const kind of rows) {
+		const broken = ["disabled", "stalled", "blind"].includes(kind);
+		const text = `(monitor) 'deployment checks' m37: ${kind}.\nLast diagnostic: rate limit or quota exceeded (HTTP 429).`;
+		let transcript = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: kind,
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "monitor_prompt",
+						attribution: "user",
+						details: { name: "deployment checks", kind, text },
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		});
+		if (broken) {
+			// A warning between otherwise foldable calls belongs outside the group.
+			const records = [
+				makeUser(`u-${kind}`),
+				makeTool(`before-${kind}`),
+				...transcript.records,
+				makeTool(`after-${kind}`),
+				makeAssistant(`a-${kind}`, "Done."),
+			];
+			transcript = {
+				...transcript,
+				records,
+				index: new Map(records.map((r, index) => [r.id, index])),
+			};
+		}
+		const { container } = await mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					transcript,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: true,
+					status: "live",
+					failure: null,
+					onReconnect: () => {},
+				}),
+			),
+		);
+		const row = container.querySelector(
+			`[data-record-kind="custom"][data-record-id="${kind}"]`,
+		);
+		assert.ok(row, "a broken monitor remains visible even amongst other work");
+		const button = row.querySelector('button[aria-expanded="false"]');
+		const label = broken ? "Monitor needs attention" : "Monitor update";
+		assert.equal(button?.textContent, `${label} · deployment checks`);
+		assert.equal(Boolean(row.querySelector(".text-warning")), broken);
+		assert.ok(!row.querySelector("[data-provider-actions]"));
+		await act(async () => button.click());
+		assert.equal(row.querySelector("p")?.textContent, text);
+	}
+});
+
+test("quota actions require a matching writable pane; errors open once, ordinary quotes remain plain", async (t) => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const calls = [];
+	const recovery = {
+		sessionId: "quota-a",
+		switchModel: (anchor) => calls.push(anchor.textContent),
+		askFailover: () => calls.push("draft"),
+	};
+	const text =
+		"Rate limit exceeded (HTTP 429).\nRetry in 10 minutes.\nRequest log retained.";
+	const entry = (id, payload) => ({
+		id,
+		ts: TS / 1000,
+		type: "message",
+		payload,
+	});
+	const incident = entry("incident", {
+		kind: "custom",
+		custom_type: "session_incident",
+		details: {
+			text: `[session incident (demo/model-a)] rate-limit: ${text}`,
+			raw: text.split("\n")[0],
+		},
+	});
+	const assistant = (is_error) =>
+		entry("assistant", {
+			kind: "message",
+			role: "assistant",
+			content: [{ text }],
+			stop_reason: "stop",
+			is_error,
+		});
+	const scene = (row, over = {}) =>
+		h(
+			MemoryRouter,
+			{},
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: { session_id: "quota-a", cwd: "/demo", epoch: 1 },
+					providerRecovery: recovery,
+					transcript: applyHistoryPage(EMPTY_TRANSCRIPT, {
+						entries: [row],
+						has_more: false,
+						cursor_missing: false,
+					}),
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: true,
+					status: "live",
+					failure: null,
+					onReconnect: () => {},
+					...over,
+				}),
+			),
+		);
+	const { container, render } = await mountComponent(t, scene(incident));
+	for (const item of [incident, assistant(true)]) {
+		await render(scene(item));
+		const row = container.querySelector(`[data-record-id="${item.id}"]`);
+		const trigger = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.ok(trigger?.textContent.includes("provider limit reached"));
+		assert.ok(!trigger.textContent.includes("usage limit"));
+		assert.ok(row.textContent.includes("Retry in 10 minutes."));
+		assert.ok(!row.textContent.includes("HTTP 429"));
+		const actions = row.querySelector("[data-provider-actions]");
+		assert.equal(
+			actions?.querySelector("a")?.getAttribute("href"),
+			"/settings?section=providers",
+		);
+		const buttons = actions.querySelectorAll("button");
+		assert.equal(buttons.length, 2);
+		await act(async () => {
+			buttons[0].click();
+			buttons[1].click();
+		});
+		assert.deepEqual(calls.splice(0), ["Switch model", "draft"]);
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		await act(async () => trigger.click());
+		assert.equal(row.querySelector("[data-calm-receipt] p")?.textContent, text);
+	}
+	for (const over of [
+		{ providerRecovery: null },
+		{ providerRecovery: { ...recovery, sessionId: "other" } },
+		{ attachmentScope: { sessionId: "quota-a", childId: "child" } },
+		{ status: "unavailable" },
+	]) {
+		await render(scene(incident, over));
+		assert.ok(!container.querySelector("[data-provider-actions] button"));
+	}
+	await render(scene(assistant(false)));
+	assert.ok(container.textContent.includes("HTTP 429"));
+	assert.ok(!container.querySelector("[data-provider-actions]"));
+
+	// Core categorizes overload as a rate limit too, and may mention quota
+	// in the recovery hint. Neither that hint nor disk exhaustion is evidence
+	// for switching the chat model. Keep the actual cause visible instead.
+	const failure = (category, raw, hint) =>
+		entry(`incident-${category}`, {
+			kind: "custom",
+			custom_type: "session_incident",
+			details: {
+				raw,
+				text: `[session incident (demo/model-a)] ${category}: ${raw}\n${hint}`,
+			},
+		});
+	for (const cause of [
+		"HTTP 529: overloaded_error: Overloaded",
+		"HTTP 503: service is at capacity. Try again shortly.",
+		"compaction failed: OSError: [Errno 122] Disk quota exceeded",
+	]) {
+		const row = cause.startsWith("compaction")
+			? entry("compaction", {
+					kind: "custom",
+					custom_type: "compaction_refused",
+					details: { detail: cause },
+				})
+			: failure("rate-limit", cause, "Check the provider quota.");
+		await render(scene(row));
+		assert.ok(container.textContent.includes(cause), container.textContent);
+		assert.ok(!container.textContent.includes("usage limit"));
+		assert.ok(!container.textContent.includes("provider limit reached"));
+		assert.ok(!container.querySelector("[data-provider-actions]"));
+	}
+	await render(
+		scene(
+			failure(
+				"rate-limit",
+				"Rate limit exceeded (HTTP 429). Please try again in 10 minutes.",
+				"Keep this diagnostic private.",
+			),
+		),
+	);
+	assert.ok(container.textContent.includes("Please try again in 10 minutes."));
+	assert.ok(!container.textContent.includes("Keep this diagnostic private."));
+	await render(
+		scene(
+			failure(
+				"rate-limit",
+				"You exceeded your current quota.",
+				"Check billing.",
+			),
+		),
+	);
+	assert.ok(
+		container.textContent.includes("The provider’s usage limit was reached."),
+	);
+	assert.equal(
+		container.querySelectorAll("[data-provider-actions] button").length,
+		2,
+	);
+	await render(
+		scene(
+			failure(
+				"network",
+				"The connection closed.",
+				"Try sending the message again.",
+			),
+		),
+	);
+	const notice = container.querySelector(
+		'[data-calm-receipt] button[aria-expanded="false"]',
+	);
+	assert.ok(notice?.textContent.includes("The connection closed."));
+	// The separator travels with the model, and the chevron flows immediately
+	// after the sentence rather than sitting beside the whole paragraph.
+	const provider = notice.querySelector(".inline-block");
+	assert.equal(provider?.textContent, "· demo/model-a");
+	assert.ok(
+		provider.parentElement.nextElementSibling?.querySelector(
+			".lucide-chevron-right",
+		),
+	);
+	assert.ok(container.textContent.includes("Try sending the message again."));
+	assert.ok(!container.querySelector("[data-provider-actions]"));
+});
+
+test("22. Expanding a TurnSummary keeps every receipt quiet and provides its details directly", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const client = new QueryClient({
@@ -3635,8 +4022,22 @@ test("22. Expanding a TurnSummary group renders peer, hub, bridge, and job_resul
 				},
 			},
 			{
-				id: "g-a2",
+				id: "g-monitor",
 				ts: TS / 1000 + 6,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "monitor_prompt",
+					details: {
+						name: "review",
+						checks: 9,
+						text: "(monitor) 'review' m1: 1 change at 12:58 — check 9.\nWatcher found changes.",
+					},
+				},
+			},
+			{
+				id: "g-a2",
+				ts: TS / 1000 + 7,
 				type: "message",
 				payload: {
 					kind: "message",
@@ -3679,21 +4080,28 @@ test("22. Expanding a TurnSummary group renders peer, hub, bridge, and job_resul
 		toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 	});
 
-	assert.equal(
-		summaryBar.querySelectorAll("[data-calm-receipt]").length,
-		0,
-		"rows inside an expanded TurnSummary group use technical style, never CalmReceiptDisclosure",
-	);
-	const peerRow = summaryBar.querySelector('[data-record-id="g-peer"]');
-	const hubRow = summaryBar.querySelector('[data-record-id="g-hub"]');
-	const bridgeRow = summaryBar.querySelector('[data-record-id="g-bridge"]');
-	const jobRow = summaryBar.querySelector('[data-record-id="g-job"]');
-	assert.ok(
-		peerRow?.textContent?.includes('"sibling-session" · Sibling verified.'),
-	);
-	assert.ok(hubRow?.textContent?.includes("From qa-agent · Reply requested"));
-	assert.ok(bridgeRow?.textContent?.includes("Received from Amina Patel"));
-	assert.ok(jobRow?.textContent?.includes("job result:"));
+	assert.equal(summaryBar.querySelectorAll("[data-calm-receipt]").length, 5);
+	for (const [id, summary, detail] of [
+		["g-peer", "Message from sibling-session", "Sibling verified."],
+		["g-hub", "Message from qa-agent", "Reply requested"],
+		["g-bridge", "Message from Amina Patel", "Received from Amina Patel"],
+		["g-job", "lint-pass · completed", "Clean lint."],
+		[
+			"g-monitor",
+			"Monitor update · review · 1 change",
+			"Watcher found changes.",
+		],
+	]) {
+		const row = summaryBar.querySelector(`[data-record-id="${id}"]`);
+		const button = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.equal(button?.textContent, summary, id);
+		assert.ok(!row.textContent.includes(detail), id);
+		await act(async () => button.click());
+		assert.ok(row.textContent.includes(detail), id);
+		assert.equal(toggle.getAttribute("aria-expanded"), "true");
+	}
 });
 
 test("23. singleReceiptSenderOf handles team_bridge_message and collapsed_segment forwards receipt_sender", async (t) => {
@@ -4246,36 +4654,228 @@ test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expa
 	}
 });
 
-test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosure; insideGroup keeps technical ToolLedgerRow", async (t) => {
+async function mountReceiptTranscript(t, initial, waiting = false) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	const scene = (transcript) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
+				transcript,
+				gate: null,
+				waiting,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+	const { container, render } = await mountComponent(t, scene(initial));
+	return { container, renderTranscript: (next) => render(scene(next)) };
+}
+
+test("Urdu tool rows isolate paths, localized queued copy and Ask questions independently", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
-	const mountTranscript = async (transcript) => {
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	const path = "/src/config.ts";
+	const question = "Deploy to staging?";
+	const records = [
+		makeUser("rtl-tools"),
+		makeTool("path", { args: { path } }),
+		makeTool("question", {
+			toolName: "ask",
+			args: { questions: [{ question }] },
+		}),
+		// A queued Ask has status copy, not a question yet. It must not take
+		// the auto branch merely because its tool name is already known.
+		makeTool("queued", {
+			toolName: "ask",
+			phase: "queued",
+			args: null,
+			argumentBytes: 0,
+			startedAt: null,
+			endedAt: null,
+			durationS: null,
+			output: null,
+		}),
+	];
+	const { container } = await mountReceiptTranscript(
+		t,
+		{
+			...EMPTY_TRANSCRIPT,
+			records,
+			index: new Map(records.map((r, i) => [r.id, i])),
+		},
+		true,
+	);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	const summary = (id) =>
+		group.querySelector(
+			`[data-record-id="tool:${id}"] [data-calm-receipt] bdi`,
+		);
+	const english = summary("queued").textContent;
+	assert.equal(summary("queued").dir, "ltr");
+	try {
+		await act(async () => {
+			setLocale("ur");
 		});
-		t.after(() => client.clear());
-		return mountComponent(
-			t,
-			h(
-				QueryClientProvider,
-				{ client },
-				h(CanonicalTranscript, {
-					frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
-					transcript,
-					gate: null,
-					waiting: false,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: null },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					awaitingHydration: false,
-					onReconnect: () => {},
+		assert.equal(summary("path").textContent, path);
+		assert.equal(summary("path").dir, "ltr");
+		assert.notEqual(summary("queued").textContent, english);
+		assert.equal(
+			summary("queued").textContent,
+			translate("ui.chat.canonical.tool.queued_empty"),
+		);
+		assert.equal(summary("queued").dir, "rtl");
+		assert.equal(summary("question").textContent, question);
+		assert.equal(summary("question").dir, "auto");
+	} finally {
+		await act(async () => {
+			setLocale("en");
+		});
+	}
+});
+
+test("no-intent MCP calls retain distinct actions without disclosing stdout", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const calls = [
+		{ id: "github", name: "mcp__github_get_me", arguments: {} },
+		{ id: "slack", name: "mcp__slack_list_users", arguments: {} },
+	];
+	const message = (id, seconds, role, payload) => ({
+		id,
+		ts: TS / 1000 + seconds,
+		type: "message",
+		payload: { kind: "message", role, ...payload },
+	});
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			message("request", 0, "user", {
+				content: [{ text: "Check the directory." }],
+			}),
+			message("calls", 1, "assistant", {
+				content: [],
+				tool_calls: calls,
+				stop_reason: "toolUse",
+			}),
+			...calls.map(({ id, name }, index) =>
+				message(`result-${id}`, index + 2, "tool", {
+					tool_call_id: id,
+					tool_name: name,
+					content: [{ text: `Private result from ${id}` }],
 				}),
 			),
+			message("answer", 4, "assistant", {
+				content: [{ text: "Done." }],
+				stop_reason: "stop",
+			}),
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const { container } = await mountReceiptTranscript(t, page);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	assert.ok(!group.textContent.includes("Private result"));
+	for (const [id, action] of [
+		["github", "get me"],
+		["slack", "list users"],
+	]) {
+		const row = group.querySelector(`[data-record-id="tool:${id}"]`);
+		const trigger = row.querySelector('button[aria-expanded="false"]');
+		assert.equal(trigger.title, `Called ${action}`);
+		assert.equal(trigger.querySelector("bdi").textContent, action);
+		await act(async () => trigger.click());
+		assert.ok(row.textContent.includes(`Private result from ${id}`));
+	}
+});
+
+test("an open ask group keeps compose bytes, queue, running time and expanded final duration", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const start = Date.now() - 5000;
+	let state = {
+		...EMPTY_TRANSCRIPT,
+		records: [makeUser("ask-user", "Review the options.", start)],
+		index: new Map([["ask-user", 0]]),
+	};
+	const event = (ms, frame) => {
+		state = applyEvent(
+			state,
+			{ tool_name: "ask", tool_call_id: "review", ...frame },
+			start + ms,
 		);
 	};
+	event(100, {
+		type: "tool_call_compose",
+		tool_call_id: "compose:0",
+		intent: "Reviewing options",
+		argument_bytes: 20,
+	});
+	const { container, renderTranscript } = await mountReceiptTranscript(
+		t,
+		state,
+		true,
+	);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	const row = () => group.querySelector("[data-calm-receipt]");
+	assert.ok(row().textContent.includes("composing · 20 B"));
+	event(200, {
+		type: "tool_call_compose",
+		supersedes_tool_call_id: "compose:0",
+		argument_bytes: 48,
+		dictation_complete: true,
+	});
+	await renderTranscript(state);
+	assert.ok(row().textContent.includes("queued · 48 B"));
+	event(300, {
+		type: "tool_execution_start",
+		args: { questions: [{ question: "Approve staging?" }] },
+		started_at_epoch: (start + 300) / 1000,
+	});
+	await renderTranscript(state);
+	assert.ok(row().textContent.includes("Asking · Approve staging?"));
+	assert.match(
+		row().querySelector(".tabular-nums").textContent,
+		RUNNING_SECONDS_RE,
+	);
+	event(7700, {
+		type: "tool_execution_end",
+		result: { content: [{ type: "text", text: "Approved." }] },
+		is_error: false,
+		duration_s: 7.4,
+	});
+	await renderTranscript(state);
+	const trigger = row().querySelector('button[aria-expanded="false"]');
+	assert.equal(trigger.title, "Asked · Approve staging?");
+	assert.ok(!trigger.textContent.includes("7.4s"));
+	assert.ok(!trigger.textContent.includes("Approved."));
+	await act(async () => trigger.click());
+	assert.equal(row().querySelector(".tabular-nums").textContent, "7.4s");
+	assert.ok(row().textContent.includes("Approved."));
+});
+
+test("26. Ask and wake use the same quiet disclosure inside and outside groups", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mountTranscript = (transcript) => mountReceiptTranscript(t, transcript);
 
 	const clickButton = async (button) => {
 		assert.ok(button, "expected interactive disclosure button");
@@ -4476,7 +5076,9 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 		const button = calm.querySelector("button[aria-expanded]");
 		assert.equal(button?.getAttribute("aria-expanded"), "false");
 		assert.equal(
-			button?.textContent?.trim(),
+			button
+				?.querySelector("[data-trace-verb]")
+				?.parentElement.textContent.trim(),
 			"Asked · Should we proceed with the staging deploy?",
 		);
 		assert.equal(
@@ -4601,7 +5203,9 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 						'[data-record-id="ask-timeout-only"] [data-calm-receipt] button[aria-expanded]',
 					);
 					assert.equal(
-						onlyBtn?.textContent?.trim(),
+						onlyBtn
+							?.querySelector("[data-trace-verb]")
+							?.parentElement.textContent.trim(),
 						"Asked",
 						"timeout-only standalone ask renders calm 'Asked' with zero '45m' leak",
 					);
@@ -4614,7 +5218,9 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 						'[data-record-id="ask-running"] [data-calm-receipt] button[aria-expanded]',
 					);
 					assert.equal(
-						runningBtn?.textContent?.trim(),
+						runningBtn
+							?.querySelector("[data-trace-verb]")
+							?.parentElement.textContent.trim(),
 						"Asking · Approve rollback?",
 						"in-flight standalone ask uses running verb 'Asking'",
 					);
@@ -4626,10 +5232,8 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 					const errorRow = container.querySelector(
 						'[data-record-id="ask-error"]',
 					);
-					assert.equal(
-						errorRow?.querySelector("[data-calm-receipt]"),
-						null,
-						"errored standalone ask keeps technical ToolLedgerRow",
+					assert.ok(
+						errorRow?.querySelector("[data-calm-receipt] .text-danger"),
 					);
 					assert.ok(errorRow?.textContent?.includes("Bad ask?"));
 				},
@@ -4645,6 +5249,8 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 		}
 	}
 
+	const wakeLabel = (ts) =>
+		`Wake at ${new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(ts)}`;
 	// C. Standalone WakeRow: expandable with prompt, expandable with headline-only, and static when empty.
 	{
 		const wakeWithPrompt = {
@@ -4682,9 +5288,9 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 			const btn = calm.querySelector("button[aria-expanded]");
 			if (rec.id === "standalone-wake-empty") {
 				assert.equal(btn, null, "empty wake renders static dimmed line");
-				assert.equal(calm.textContent?.trim(), "Wake");
+				assert.equal(calm.textContent?.trim(), wakeLabel(rec.ts));
 			} else {
-				assert.equal(btn?.textContent?.trim(), "Wake");
+				assert.equal(btn?.textContent?.trim(), wakeLabel(rec.ts));
 				assert.equal(btn?.querySelector("svg.lucide-clock"), null);
 				await clickButton(btn);
 				assert.equal(btn?.getAttribute("aria-expanded"), "true");
@@ -4698,7 +5304,7 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 		}
 	}
 
-	// D. Inside an expanded TurnSummary group (`insideGroup: true`), BOTH `ask` and `wake` keep technical ToolLedgerRow.
+	// D. The same controls appear inside an expanded group.
 	{
 		const groupedPage = applyHistoryPage(EMPTY_TRANSCRIPT, {
 			entries: [
@@ -4780,27 +5386,30 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 		await clickButton(summaryBar.querySelector("button[aria-expanded]"));
 		assert.equal(
 			summaryBar.querySelectorAll("[data-calm-receipt]").length,
-			0,
-			"ask and wake inside an expanded TurnSummary group keep technical ToolLedgerRow (never CalmReceiptDisclosure)",
+			2,
+			"both grouped rows use the shared disclosure",
 		);
 		const groupedAsk = summaryBar.querySelector(
 			'[data-record-id="tool:grp-call-ask"]',
 		);
 		assert.ok(
 			groupedAsk?.textContent?.includes("Confirm prod cutover?"),
-			"in-group technical ask row displays the question instead of 45m",
+			"grouped ask row displays the question instead of 45m",
 		);
 		assert.ok(
 			!groupedAsk?.textContent?.includes("45m"),
-			"in-group technical ask row never leaks 45m",
+			"grouped ask row never leaks 45m",
 		);
 		const groupedWake = summaryBar.querySelector(
 			'[data-record-id="grp-aw-wake"]',
 		);
-		assert.ok(
-			groupedWake?.textContent?.includes("w-3 (1, every 2h)"),
-			"in-group technical wake row keeps ToolLedgerRow headline",
+		const wakeButton = groupedWake?.querySelector(
+			'button[aria-expanded="false"]',
 		);
+		assert.equal(wakeButton?.textContent, wakeLabel(TS + 3000));
+		await clickButton(wakeButton);
+		assert.ok(groupedWake.textContent.includes("w-3 (1, every 2h)"));
+		assert.ok(groupedWake.textContent.includes("Re-check staging."));
 	}
 });
 

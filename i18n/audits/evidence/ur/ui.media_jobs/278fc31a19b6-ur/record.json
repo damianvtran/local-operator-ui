@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "locale": "ur",
+  "namespace": "ui.media_jobs",
+  "date": "2026-12-12",
+  "instance": "278fc31a19b6-ur",
+  "auditor": "i18n-auditor",
+  "session": "278fc31a19b6",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "None observed",
+  "independent_from_translator": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "ffb9513ab8b8",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "fallback": "None reported in delegation"
+  },
+  "provenance": "Independent consolidated i18n audit. Locale suffix scopes the receipt, not a new reviewer. Translator identity per manager delegation.",
+  "base_revision": "f9bc4c87983990df02e4fcf28f336334acdade93",
+  "scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase.",
+  "keys": [
+    "ui.media_jobs.video.queued",
+    "ui.media_jobs.video.unavailable",
+    "ui.media_jobs.video.stop_requested",
+    "ui.media_jobs.music.partial",
+    "ui.media_jobs.music.save_failed",
+    "ui.media_jobs.stop_requested"
+  ],
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.media_jobs.json",
+    "context": "src/i18n/catalogues/en/ui.media_jobs.context.json",
+    "target": "src/i18n/catalogues/ur/ui.media_jobs.json"
+  },
+  "source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+  "context_sha256": "d605887ade028621a0780aa9e95eaa68a4d8baa76fffb03157e25e4cf6ba13e3",
+  "target_sha256": "45c97e5d277a1252ddb1ca5feb3f2e4ab454cde9c6049f7820931e4bd71d543f",
+  "style_reference": {
+    "repository": "local-operator",
+    "revision": "158fa6cd0d8a35a3190b97c46534753b93919652",
+    "sha256": {
+      "i18n/glossary.md": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "i18n/style-guides/ur.md": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+    }
+  },
+  "status": "passed",
+  "findings": [],
+  "notes": {
+    "review": "درخواست کی گئی ہے reports a request only. Latin ready/total is a contiguous numeric run after تیار ٹریک; Urdu prose, no stored direction controls.",
+    "execution": "Bundled messages.t/translateRaw via esbuild and Node 24. Checked ICU AST types and every Intl.PluralRules category by total, raw vs display, unknown-locale English fallback, missing ready, unknown key and ~35% pseudo expansion via registerCatalogue. Fractional/million samples stress grammar, not job limits.",
+    "limitations": "No width cap in the sidecar. No app layout, font shaping, provider, billing or approval execution claim."
+  },
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/ur/ui.media_jobs/278fc31a19b6-ur/render.json",
+      "sha256": "7435364f3f73773ea58241dfd78df4068db85b8f67828a3b4f81b0314ee728d6",
+      "kind": "Synthetic formatter results; not a screenshot or a provider transaction"
+    }
+  ],
+  "portable_receipt": "i18n/receipts/278fc31a19b6-ur.json"
+}

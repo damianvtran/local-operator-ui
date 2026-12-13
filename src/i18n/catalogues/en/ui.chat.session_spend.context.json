@@ -126,6 +126,130 @@
 		"role": "clause saying part of the spend is covered by a plan",
 		"tone": "one sentence fragment, ends with a full stop"
 	},
+	"ui.chat.session_spend.popup.activity": {
+		"note": "Heading above usage by type of work.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.agents": {
+		"note": "Heading above usage by parent agent and subagents.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.billed": {
+		"note": "The source reported billing, without identifying how it was paid.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.credits": {
+		"note": "Usage paid from extra credits. The adjacent amount is the dollar value of that usage, not a credit count or a receipt.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.details": {
+		"note": "Button showing additional breakdowns of the same session usage.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.estimated": {
+		"note": "The source reported an estimate rather than known billing.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.included": {
+		"note": "Applies only to the subscription row, not to other rows or the whole session.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.key": {
+		"note": "Usage billed to an account through an API key. Keep API recognizable.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.metered": {
+		"note": "Provider charges for metered usage, such as cloud service usage.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.models": {
+		"note": "Heading above usage by model or service.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.models_only": {
+		"note": "Older sessions did not track other types of usage.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.partial": {
+		"note": "A short note under a lower-bound value.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.subscription": {
+		"note": "Usage included in the subscription, shown in dollars for comparison.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.title": {
+		"note": "Heading above the total dollar value of session usage, including subscription-covered usage. Not an invoice.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.tools": {
+		"note": "One subtotal for search, images and other tools and services. Already part of the estimated usage value, not an extra charge or a credit deduction. Breakdown shows individual categories.",
+		"placeholders": {
+			"amount": "Preformatted, directionally isolated USD value, possibly prefixed with ≥. Keep intact."
+		},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.tools_unpriced": {
+		"note": "Shown instead of the tools and services subtotal when none of that usage could be priced. Other session usage may still have a price.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.trigger": {
+		"note": "Accessible name of the session cost button; amount can include a lower-bound sign or be unavailable.",
+		"placeholders": {
+			"amount": "Formatted usage value in USD or a missing-price indicator"
+		},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.unknown": {
+		"note": "No information about how the usage was paid for.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.unpriced": {
+		"note": "No value can be shown for this session.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.view": {
+		"note": "Opens the account usage dialog, the same action as /usage.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
 	"ui.chat.session_spend.price_unknown": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",

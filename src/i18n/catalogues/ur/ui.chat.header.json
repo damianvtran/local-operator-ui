@@ -13,6 +13,7 @@
 	"ui.chat.header.new_chat": "نئی چیٹ",
 	"ui.chat.header.new_chat_with": "{target} کے ساتھ نئی چیٹ",
 	"ui.chat.header.open_run_details": "تفصیلات کھولیں",
+	"ui.chat.header.rename_automatically": "خودکار طور پر نام بدلیں",
 	"ui.chat.header.rename_conversation": "گفتگو کا نام بدلیں",
 	"ui.chat.header.restore_conversation": "گفتگو بحال کریں",
 	"ui.chat.header.saving_conversation_name": "گفتگو کا نام محفوظ کیا جا رہا ہے",

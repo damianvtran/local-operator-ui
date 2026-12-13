@@ -1,4 +1,4 @@
-import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
+import { ConversationCodeRequestsProvider } from "@features/code-review/conversation-code-requests-provider";
 import {
 	summarizeCodeRequests,
 	useCodeRequests,
@@ -88,7 +88,6 @@ import {
 	type CanonicalGoalHistoryEntry,
 	type CanonicalModel,
 	goalCapability,
-	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
 import {
 	useProjectReadsTurnRefresh,
@@ -134,11 +133,12 @@ import {
 } from "../canonical/inline-asks";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
-	type MusicJobsLive,
-	MusicJobsLiveContext,
-	musicJobsLiveRowsOf,
-} from "../canonical/music-generating-model";
+	type MediaJobsLive,
+	MediaJobsLiveContext,
+	mediaJobsLiveRowsOf,
+} from "../canonical/media-job-model";
 import { openFrameFacts } from "../canonical/open-frame";
+import { providerRecoveryForPane } from "../canonical/provider-recovery";
 import { type SessionFile, indexedDocument } from "../canonical/session-files";
 import {
 	canonicalTranscriptSpeaks,
@@ -158,6 +158,7 @@ import {
 	CHAT_MEASURE,
 } from "../chat-measure";
 import {
+	CHAT_PANE_MIN_PX,
 	CHAT_SEAM_INSET_PX,
 	RIGHT_SLOT_MAX_PX,
 	askPanePresentation,
@@ -167,6 +168,7 @@ import {
 } from "../chat-sidebar-layout";
 import { temporaryDraftPlaceholderKey, temporaryInfo } from "../chat-temporary";
 import type { DeliveryMode as ComposerDeliveryMode } from "../composer-send-key";
+import { useChatDeviceStore } from "../device/chat-device-store";
 import type {
 	DraftPickerDestination,
 	DraftResolution,
@@ -229,7 +231,7 @@ import { QuestionDock } from "./trace/question-dock";
 
 /**
  * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
- * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * `ConversationCodeRequestsProvider` preserves memoized context identity
  * across streaming deltas on drafts, older backends, and initial load.
  */
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
@@ -602,6 +604,8 @@ type ChatContentProps = {
 	 * the register §F3 exists to end.
 	 */
 	undelivered?: UndeliveredTurn | null;
+	/** Displaced sends carried from a promoted tab, beside the current claim. */
+	undeliveredById?: ReadonlyMap<string, UndeliveredTurn>;
 	/**
 	 * The canonical session this pane paints from. Required, not optional: the
 	 * legacy job/message list went with the socket transport, so there is no
@@ -1153,6 +1157,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		reserveConversationChrome,
 		canonical,
 		undelivered = null,
+		undeliveredById,
 		runDetails,
 		mcpServers = [],
 		mcpGrantRunning = false,
@@ -1193,7 +1198,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			frontend: sessionStatus?.frontend ?? canonical?.view.frontend,
 		});
 		/*
-		 * The in-chat music generating card's live half (operator decision
+		 * The in-chat media cards' live half (operator decision
 		 * a-69e7): the SAME job rows the Jobs panel paints, keyed by job id, and
 		 * the chat's own instance of the panel's confirm flow. A second
 		 * `useJobCancel` rather than a reach into the panel's: the panel may be
@@ -1201,23 +1206,23 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * instance confirms exactly the row it was handed, so a press on one
 		 * card can only ever cancel that card's job.
 		 */
-		const musicJobCancel = useJobCancel({
+		const mediaJobCancel = useJobCancel({
 			sessionId: sessionId ?? null,
 			controls: jobControls,
 			// Escape after a card's Cancel returns to that card's control (R15-3).
-			controlAttribute: "data-music-cancel",
+			controlAttribute: "data-media-cancel",
 		});
-		const musicJobCancelRequest = musicJobCancel.section.request;
+		const mediaJobCancelRequest = mediaJobCancel.section.request;
 		const runDetailJobs = runDetails?.jobs;
-		const musicJobsLive = useMemo<MusicJobsLive>(
+		const mediaJobsLive = useMemo<MediaJobsLive>(
 			() => ({
 				// Successor observer rows (a cancel Core carried on) are indexed by
-				// the music job they carry, so a card follows its paid outcome.
-				...musicJobsLiveRowsOf(runDetailJobs ?? []),
-				request: musicJobCancelRequest,
+				// the original media job they carry, so a card follows its paid outcome.
+				...mediaJobsLiveRowsOf(runDetailJobs ?? []),
+				request: mediaJobCancelRequest,
 				loaded: runDetailJobs !== undefined,
 			}),
-			[runDetailJobs, musicJobCancelRequest],
+			[runDetailJobs, mediaJobCancelRequest],
 		);
 		/*
 		 * THE COMPOSER'S TWO HOST SEAMS (the shared-composer lift). The credential
@@ -2048,6 +2053,49 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => sessionAsksView.rows.filter((row) => row.canAnswer),
 			[sessionAsksView.rows],
 		);
+		// `deviceHold` is an element even when it renders nothing; read the same
+		// move state as ChatDeviceHold instead of inferring availability from JSX.
+		const moving = useChatDeviceStore((state) =>
+			sessionId ? state.moves[sessionId]?.kind === "moving" : false,
+		);
+		const writable =
+			showComposer &&
+			!conversationUnavailable &&
+			!serverOffline &&
+			!remoteFiles &&
+			!moving &&
+			!gate &&
+			openAskRows.length === 0 &&
+			canonical.view.status === "live" &&
+			!canonical.view.stale &&
+			!canonical.view.liveUpdatesPaused &&
+			!sessionStatus?.held &&
+			!sessionStatus?.cached &&
+			!sessionStatus?.draft;
+		const onCommand = sessionStatus?.onCommand;
+		const servingLocality = sessionStatus?.servingLocality;
+		const frontendId = sessionStatus?.frontend?.session_id;
+		const providerRecovery = useMemo(
+			() =>
+				providerRecoveryForPane({
+					writable,
+					sessionId,
+					conversationId,
+					servingLocality,
+					frontendId,
+					onCommand,
+					input: messageInputRef,
+				}),
+			[
+				writable,
+				sessionId,
+				conversationId,
+				servingLocality,
+				frontendId,
+				onCommand,
+				messageInputRef,
+			],
+		);
 		const openAskStepsCount = useMemo(
 			() => buildAskSteps(openAskRows).length,
 			[openAskRows],
@@ -2288,7 +2336,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			sessionLive: false,
 			summaryOnly: !codeReviewTabOpen,
 		});
-		const codeRequestsData = codeRequestsQuery.data;
+		const codeRequestsData =
+			!codeRequestsQuery.retryRefused &&
+			(codeRequestsQuery.data?.session_id == null ||
+				codeRequestsQuery.data.session_id === sessionId)
+				? codeRequestsQuery.data
+				: undefined;
 		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
 		const codeSummary = useMemo(
 			() => summarizeCodeRequests(codeRequestsData),
@@ -2864,9 +2917,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 */}
 						{deviceNotice}
 						{remoteRuns}
-						<ChatStatusStrip />
-						<BackendCompatibilityBanner />
-						<DelegatedCleanupNoticeBand />
+						{/* Each band contributes 4px per side; add 8px only at the
+						    stack edges, and nothing when all three render null. */}
+						<div className="shrink-0 py-2 empty:hidden">
+							<ChatStatusStrip />
+							<BackendCompatibilityBanner />
+							<DelegatedCleanupNoticeBand />
+						</div>
 						<div
 							ref={overviewHostRef}
 							data-overview-balanced={
@@ -2938,8 +2995,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										/* Messages container: the canonical transcript is the only
 										 * one there is. The legacy job/message list was reachable only
 										 * through the socket transport, and the transport is gone. */
-										<MusicJobsLiveContext.Provider value={musicJobsLive}>
+										<MediaJobsLiveContext.Provider value={mediaJobsLive}>
 											<CanonicalTranscript
+												providerRecovery={providerRecovery}
 												pagingSessionId={sessionId ?? null}
 												pagingNewSession={createdHere}
 												frontend={canonical.view.frontend}
@@ -2950,6 +3008,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												agentMark={agentAvatar}
 												agentName={agentSpeakerName}
 												undelivered={undeliveredOnScreen}
+												undeliveredById={undeliveredById}
 												/*
 												 * THE ONE DERIVATION, here too (agent review
 												 * round 2, N-1). This feeds the transcript's OWN
@@ -3108,8 +3167,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												 */
 												paintComplete={canonical.view.paintComplete}
 											/>
-											<JobCancelPopover {...musicJobCancel.popover} />
-										</MusicJobsLiveContext.Provider>,
+											<JobCancelPopover {...mediaJobCancel.popover} />
+										</MediaJobsLiveContext.Provider>,
 									)
 								: asTabPanel(
 										"raw",
@@ -3322,6 +3381,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								sessionAsksView.published &&
 								openAskStepsCount > 0 && (
 									<div
+										/*
+										 * At high zoom the pane row can clip the 480px chat column.
+										 * Fit the Ask Bar (including its insets) to the visible row
+										 * from inline start so its controls stay reachable in either
+										 * direction, without changing the chat floor or dock sizing.
+										 */
+										style={
+											paneRowWidth > 0 && paneRowWidth < CHAT_PANE_MIN_PX
+												? { maxInlineSize: paneRowWidth }
+												: undefined
+										}
 										className={cn(
 											CHAT_COLUMN_CONTAINER,
 											CHAT_COLUMN_INSET,
@@ -3725,7 +3795,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									canonical?.view.frontend?.goal_history_truncated === true
 								}
 								goalCapable={goalCapability(canonical?.view.frontend)}
-								goalPresent={goalPresent(canonical?.view.frontend)}
+								goalFrontend={canonical?.view.frontend}
 								onCloseDocument={handleCloseDocument}
 								allowCommandSubmit={allowCommandSubmit}
 								sessionLive={canonical?.turnAlive === true}
@@ -3752,12 +3822,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			</div>
 		);
 		return (
-			<CodeRequestsProvider rows={codeRows}>
+			<ConversationCodeRequestsProvider
+				rows={codeRows}
+				sessionId={sessionId}
+				revision={codeRequestsData?.revision}
+				retryRefused={codeRequestsQuery.retryRefused}
+			>
 				<ChatWorkspace header={workspaceHeader}>
 					{workspaceNotice}
 					{paneRow}
 				</ChatWorkspace>
-			</CodeRequestsProvider>
+			</ConversationCodeRequestsProvider>
 		);
 	},
 );

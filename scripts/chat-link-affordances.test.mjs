@@ -105,6 +105,8 @@ const bundle = await build({
 			export { CanvasPaneProvider } from "./src/renderer/src/features/chat/utils/canvas-pane";
 			export { classifyHref, probeStateFor, probeTarget, resetProbeCache } from "./src/renderer/src/features/chat/utils/link-actions";
 			export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
+			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export { MAX_FILE_READ_BYTES } from "./src/shared/desktop-contract";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 		`,
 		resolveDir: ROOT,
@@ -153,6 +155,8 @@ const {
 	probeStateFor,
 	resetProbeCache,
 	useCanvasStore,
+	useCanonicalSessionsStore,
+	MAX_FILE_READ_BYTES,
 	useUiPreferencesStore,
 } = await import(pathToFileURL(bundlePath).href);
 
@@ -188,6 +192,8 @@ function mountDom() {
 		HTMLElement: window.HTMLElement,
 		HTMLAnchorElement: window.HTMLAnchorElement,
 		HTMLButtonElement: window.HTMLButtonElement,
+		HTMLInputElement: window.HTMLInputElement,
+		DocumentFragment: window.DocumentFragment,
 		Element: window.Element,
 		Node: window.Node,
 		NodeFilter: window.NodeFilter,
@@ -1070,7 +1076,7 @@ async function mountTranscript(options = {}) {
 	 * frames hide nothing.
 	 */
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
 	await frame.render(
 		React.createElement(
@@ -1243,8 +1249,150 @@ test("the transform keeps an href only when the classifier calls it a file", asy
 			);
 		}
 	}
-	/* `src` is never preserved: this change is about links, not images. */
+	/* File images must never bypass the library's URL filter. */
 	assert.equal(LINK_URL_TRANSFORM("file:///tmp/a.png", "src"), "");
+});
+
+test("only a settled local reply can preview a file URL, even across cached identical markdown", async () => {
+	const content = `![Updated chat reply preview](${FILE_URL} "Screenshot")`;
+	const reads = [];
+	frame.window.api = {
+		readFileBytes: async (path, cap) => {
+			reads.push([path, cap]);
+			return { success: true, data: new Uint8Array([1]) };
+		},
+	};
+	const place = (locality) =>
+		act(async () => {
+			useCanonicalSessionsStore.setState({
+				placementFacts: locality ? { "links-test": { locality } } : {},
+			});
+		});
+	const transcript = {
+		...TRANSCRIPT,
+		records: [
+			record("u1", "user", content),
+			record("a1", "assistant", content),
+		],
+	};
+	const reply = () =>
+		frame.document.querySelector('[data-record-id="a1"] .lo-markdown');
+	const assertFallback = () => {
+		assert.equal(reply().textContent, "Updated chat reply preview");
+		assert.equal(reply().querySelector("img, [data-markdown-image]"), null);
+	};
+	try {
+		await place("local");
+		await mountTranscript({
+			transcript: {
+				...transcript,
+				records: [
+					transcript.records[0],
+					{ ...transcript.records[1], streaming: true, complete: false },
+				],
+			},
+		});
+		assertFallback();
+		await place(null);
+		await mountTranscript({ transcript });
+		assertFallback();
+		await place("remote");
+		assertFallback();
+		assert.deepEqual(reads, []);
+		await place("local");
+		assert.deepEqual(reads, [[SHOTS, MAX_FILE_READ_BYTES]]);
+		assert.equal(
+			frame.document.querySelector('[data-record-id="u1"] .lo-markdown img'),
+			null,
+		);
+		const img = reply().querySelector("img");
+		assert.ok(img.src.startsWith("blob:"));
+		assert.equal(img.title, "Screenshot");
+		assert.ok(img.closest("[hidden]"));
+		assert.equal(reply().querySelector("[data-markdown-image]"), null);
+		// jsdom has no image decoder. Supply the browser event, not its verdict in state.
+		await frame.dispatch(img, "load");
+		assert.equal(img.closest("[hidden]"), null);
+		assert.equal(reply().textContent, "");
+		const opened = [];
+		frame.window.api.openFile = async (path) => {
+			opened.push(path);
+			return { ok: true };
+		};
+		await frame.dispatch(
+			reply().querySelector("[data-markdown-image] button"),
+			"pointerdown",
+			{ button: 0 },
+		);
+		const open = [...frame.document.querySelectorAll('[role="menuitem"]')].find(
+			(item) => item.textContent === "Open file",
+		);
+		assert.ok(
+			open,
+			"a path-backed picture offers file actions, not blob actions",
+		);
+		await frame.dispatch(open, "click");
+		assert.deepEqual(opened, [SHOTS]);
+		await place("remote");
+		assertFallback();
+		await frame.render(React.createElement(MarkdownRenderer, { content }));
+		assert.equal(
+			frame.document.querySelector("img, [data-markdown-image]"),
+			null,
+		);
+		assert.deepEqual(reads, [[SHOTS, MAX_FILE_READ_BYTES]]);
+	} finally {
+		await place(null);
+	}
+});
+
+test("reply images read only local image paths, decode once and fall back on refusal or bad bytes", async () => {
+	const reads = [];
+	frame.window.api = {
+		readFileBytes: async (path) => {
+			reads.push(path);
+			if (path.endsWith(".png"))
+				return { success: true, data: new Uint8Array([0]) };
+			return { success: false, code: "too-large", error: "over cap" };
+		},
+	};
+	const content = [
+		"![bad](file://localhost/tmp/a%2520b.png)",
+		"![large](/tmp/large%20file.JPG)",
+		"![home](~/Documents/large.webp)",
+		"![host](file://other-host/share.png)",
+		"![share](//other-host/share.png)",
+		"![pdf](file:///tmp/x.pdf)",
+		"![text](/tmp/x.txt)",
+		"![malformed](file:/tmp/a.png)",
+		"![script](javascript:alert.png)",
+		"![data](data:image/png;base64,AAAA)",
+		"![blob](blob:example.png)",
+		"![relative](image.png)",
+		"![web](https://example.test/image.png)",
+	].join(" ");
+	await frame.render(
+		React.createElement(MarkdownRenderer, { content, localImages: true }),
+	);
+	assert.deepEqual(reads, [
+		"/tmp/a%20b.png",
+		"/tmp/large file.JPG",
+		"~/Documents/large.webp",
+	]);
+	const body = frame.document.querySelector(".lo-markdown");
+	const corrupt = body.querySelector('img[alt="bad"]');
+	assert.ok(corrupt.src.startsWith("blob:"));
+	await frame.dispatch(corrupt, "error");
+	assert.ok(
+		body.textContent.includes(
+			"bad large home host share pdf text malformed script data blob",
+		),
+	);
+	assert.deepEqual(
+		[...body.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+		["image.png", "https://example.test/image.png"],
+	);
+	assert.equal(body.querySelectorAll("[data-markdown-image]").length, 1);
 });
 
 test("the corridor between a link and its toolbar keeps the subject; the prose does not", async () => {

@@ -147,7 +147,7 @@ import {
 	slashRunAllowed,
 } from "./slash-contract";
 import { firstContentLine } from "./slash-highlight";
-import { withTagCommand } from "./slash-local-commands";
+import { withSideConversation, withTagCommand } from "./slash-local-commands";
 import { commandSuggestions, matchChoices } from "./slash-rank";
 import {
 	type ArgumentShapeRow,
@@ -330,8 +330,8 @@ export type SlashCompletionState = {
 	activeDescendantId: string | null;
 	/** The command word whose argument list is up, when in the argument phase. */
 	argumentCommand: string | null;
-	/** The inline disposition of that command. Presence is the whole of
-	 *  "completing its word opens a list".
+	/** The inline disposition of that command. Most lists open on completing the
+	 * word; a flag list can instead let the bare command run its own presentation.
 	 *
 	 *  It is the EFFECTIVE disposition: `effectiveInlineArgument` has already
 	 *  dropped a list the backend does not license, so every reader — the two
@@ -994,6 +994,10 @@ export function useSlashCompletion({
 	 * copy, which is why the memo takes no locale subscription of its own - the
 	 * key change is what redraws the rows.
 	 */
+	const sideEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"side_conversations",
+	);
 	const tagsEnabled = desktopFeatureEnabled(capabilities.data, "session_tags");
 	/*
 	 * Whether this backend can archive at all, and what THIS conversation's archive
@@ -1045,14 +1049,18 @@ export function useSlashCompletion({
 	const registry = useMemo(
 		() =>
 			withTagCommand(
-				query.data ?? [],
+				withSideConversation(
+					query.data ?? [],
+					sideEnabled,
+					t("ui.canvas.side.description"),
+				),
 				tagsEnabled && Boolean(sessionId),
 				t("ui.chat.tags.label"),
 			),
 		/* `t` and the registry are both read at the locale the query carried: the
 		   key changes with the language, so this memo rebuilds with the rows the
 		   backend described in that language and the tag label beside them. */
-		[query.data, tagsEnabled, sessionId],
+		[query.data, tagsEnabled, sessionId, sideEnabled],
 	);
 	const vocabulary = useMemo(() => argumentVocabulary(registry), [registry]);
 	/*

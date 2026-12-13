@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Side conversation",
+	"ui.canvas.side.history": "Side conversations",
+	"ui.canvas.side.new": "New side conversation",
+	"ui.canvas.side.branch": "Branch from here",
+	"ui.canvas.side.promote": "Open as full conversation",
+	"ui.canvas.side.parent": "From {name}",
+	"ui.canvas.side.hint": "This side conversation starts with the context of its parent. It can use tools. Open it as a full conversation to use subagents.",
+	"ui.canvas.side.placeholder": "Message this side conversation",
+	"ui.canvas.side.open_failed": "Could not open the side conversation. Try again.",
+	"ui.canvas.side.promote_failed": "Could not open this as a full conversation. Try again.",
+	"ui.canvas.side.description": "Start a side conversation in the canvas",
+	"ui.canvas.side.send": "Send message",
+	"ui.canvas.side.history_failed": "Could not load side conversations."
+}

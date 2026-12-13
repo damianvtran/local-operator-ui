@@ -69,6 +69,7 @@ import {
 	FolderOpen,
 	GitPullRequest,
 	Globe,
+	MessagesSquare,
 	PanelRightClose,
 	Plus,
 	Target,
@@ -93,6 +94,7 @@ import {
 	browserTabIdsFromCanvasTabs,
 	captureTabWidthLock,
 } from "./right-canvas-strip-model";
+import { SideConversationMenu } from "./side-conversation-menu";
 
 export { browserTabIdsFromCanvasTabs, captureTabWidthLock };
 
@@ -122,6 +124,8 @@ export function rightCanvasTabLabel(
 			return t("ui.canvas.right_strip.tab.code_review");
 		case "project":
 			return tab.title?.trim() || t("ui.canvas.right_strip.tab.projects");
+		case "side":
+			return tab.title?.trim() || t("ui.canvas.side.title");
 		case "subagent":
 			return (
 				liveSubagent?.label?.trim() ||
@@ -752,6 +756,13 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 							className="size-3.5 shrink-0 text-ink-dim"
 						/>
 					);
+				case "side":
+					return (
+						<MessagesSquare
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-ink-dim"
+						/>
+					);
 				case "variables":
 					return (
 						<Braces
@@ -844,6 +855,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 						<Target aria-hidden="true" />
 						<span>{t("ui.canvas.right_strip.menu.goals")}</span>
 					</DropdownMenuItem>
+					{sessionId && <SideConversationMenu rootId={sessionId} />}
 				</DropdownMenuContent>
 			</DropdownMenu>
 		);
@@ -925,9 +937,6 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								data-right-canvas-tab={tab.id}
 								data-tab-kind={tab.kind}
 								data-active={isActive ? "true" : undefined}
-								data-glass-selected={
-									isHeaderSurface && isActive ? "" : undefined
-								}
 								onContextMenu={
 									useNativeBrowserMenu
 										? (event) => {
@@ -951,9 +960,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								className={cn(
 									"group relative flex h-7 min-w-[76px] max-w-[184px] shrink-0 select-none items-center rounded-full transition-colors",
 									isActive
-										? isHeaderSurface
-											? "bg-elevated font-medium text-ink"
-											: "bg-row-selected font-medium text-ink"
+										? "bg-(--browser-tab-fill) font-medium text-ink"
 										: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink",
 									USER_CONTENT_CLASS,
 								)}
@@ -1007,9 +1014,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									{waitingCount > 0 && (
 										<span
 											className={cn(
-												"inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-accent-ink text-meta tabular-nums transition-opacity",
-												!isActive &&
-													"group-focus-within:opacity-0 group-hover:opacity-0",
+												"inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-meta tabular-nums transition-opacity",
+												isActive
+													? "text-on-accent"
+													: "group-focus-within:opacity-0 group-hover:opacity-0",
 											)}
 											aria-label={t(
 												"ui.canvas.right_strip.tab.browser_waiting",

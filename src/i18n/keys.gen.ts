@@ -55,6 +55,7 @@ import enUiBrowserMediaPermission from "./catalogues/en/ui.browser.media_permiss
 import enUiBrowserPresence from "./catalogues/en/ui.browser.presence.json";
 import enUiCanvas from "./catalogues/en/ui.canvas.json";
 import enUiCanvasProjects from "./catalogues/en/ui.canvas.projects.json";
+import enUiCanvasSide from "./catalogues/en/ui.canvas.side.json";
 import enUiChatAnalytics from "./catalogues/en/ui.chat.analytics.json";
 import enUiChatApproval from "./catalogues/en/ui.chat.approval.json";
 import enUiChatAside from "./catalogues/en/ui.chat.aside.json";
@@ -154,6 +155,7 @@ import enUiInstaller from "./catalogues/en/ui.installer.json";
 import enUiInstallerSetupCause from "./catalogues/en/ui.installer.setup_cause.json";
 import enUiLibraryErrors from "./catalogues/en/ui.library.errors.json";
 import enUiLibrary from "./catalogues/en/ui.library.json";
+import enUiMediaJobs from "./catalogues/en/ui.media_jobs.json";
 import enUiMeshErrors from "./catalogues/en/ui.mesh.errors.json";
 import enUiMesh from "./catalogues/en/ui.mesh.json";
 import enUiMiniView from "./catalogues/en/ui.miniView.json";
@@ -256,6 +258,7 @@ import esUiBrowserMediaPermission from "./catalogues/es/ui.browser.media_permiss
 import esUiBrowserPresence from "./catalogues/es/ui.browser.presence.json";
 import esUiCanvas from "./catalogues/es/ui.canvas.json";
 import esUiCanvasProjects from "./catalogues/es/ui.canvas.projects.json";
+import esUiCanvasSide from "./catalogues/es/ui.canvas.side.json";
 import esUiChatAnalytics from "./catalogues/es/ui.chat.analytics.json";
 import esUiChatApproval from "./catalogues/es/ui.chat.approval.json";
 import esUiChatAside from "./catalogues/es/ui.chat.aside.json";
@@ -355,6 +358,7 @@ import esUiInstaller from "./catalogues/es/ui.installer.json";
 import esUiInstallerSetupCause from "./catalogues/es/ui.installer.setup_cause.json";
 import esUiLibraryErrors from "./catalogues/es/ui.library.errors.json";
 import esUiLibrary from "./catalogues/es/ui.library.json";
+import esUiMediaJobs from "./catalogues/es/ui.media_jobs.json";
 import esUiMeshErrors from "./catalogues/es/ui.mesh.errors.json";
 import esUiMesh from "./catalogues/es/ui.mesh.json";
 import esUiMiniView from "./catalogues/es/ui.miniView.json";
@@ -457,6 +461,7 @@ import frUiBrowserMediaPermission from "./catalogues/fr/ui.browser.media_permiss
 import frUiBrowserPresence from "./catalogues/fr/ui.browser.presence.json";
 import frUiCanvas from "./catalogues/fr/ui.canvas.json";
 import frUiCanvasProjects from "./catalogues/fr/ui.canvas.projects.json";
+import frUiCanvasSide from "./catalogues/fr/ui.canvas.side.json";
 import frUiChatAnalytics from "./catalogues/fr/ui.chat.analytics.json";
 import frUiChatApproval from "./catalogues/fr/ui.chat.approval.json";
 import frUiChatAside from "./catalogues/fr/ui.chat.aside.json";
@@ -556,6 +561,7 @@ import frUiInstaller from "./catalogues/fr/ui.installer.json";
 import frUiInstallerSetupCause from "./catalogues/fr/ui.installer.setup_cause.json";
 import frUiLibraryErrors from "./catalogues/fr/ui.library.errors.json";
 import frUiLibrary from "./catalogues/fr/ui.library.json";
+import frUiMediaJobs from "./catalogues/fr/ui.media_jobs.json";
 import frUiMeshErrors from "./catalogues/fr/ui.mesh.errors.json";
 import frUiMesh from "./catalogues/fr/ui.mesh.json";
 import frUiMiniView from "./catalogues/fr/ui.miniView.json";
@@ -658,6 +664,7 @@ import hiUiBrowserMediaPermission from "./catalogues/hi/ui.browser.media_permiss
 import hiUiBrowserPresence from "./catalogues/hi/ui.browser.presence.json";
 import hiUiCanvas from "./catalogues/hi/ui.canvas.json";
 import hiUiCanvasProjects from "./catalogues/hi/ui.canvas.projects.json";
+import hiUiCanvasSide from "./catalogues/hi/ui.canvas.side.json";
 import hiUiChatAnalytics from "./catalogues/hi/ui.chat.analytics.json";
 import hiUiChatApproval from "./catalogues/hi/ui.chat.approval.json";
 import hiUiChatAside from "./catalogues/hi/ui.chat.aside.json";
@@ -757,6 +764,7 @@ import hiUiInstaller from "./catalogues/hi/ui.installer.json";
 import hiUiInstallerSetupCause from "./catalogues/hi/ui.installer.setup_cause.json";
 import hiUiLibraryErrors from "./catalogues/hi/ui.library.errors.json";
 import hiUiLibrary from "./catalogues/hi/ui.library.json";
+import hiUiMediaJobs from "./catalogues/hi/ui.media_jobs.json";
 import hiUiMeshErrors from "./catalogues/hi/ui.mesh.errors.json";
 import hiUiMesh from "./catalogues/hi/ui.mesh.json";
 import hiUiMiniView from "./catalogues/hi/ui.miniView.json";
@@ -859,6 +867,7 @@ import ruUiBrowserMediaPermission from "./catalogues/ru/ui.browser.media_permiss
 import ruUiBrowserPresence from "./catalogues/ru/ui.browser.presence.json";
 import ruUiCanvas from "./catalogues/ru/ui.canvas.json";
 import ruUiCanvasProjects from "./catalogues/ru/ui.canvas.projects.json";
+import ruUiCanvasSide from "./catalogues/ru/ui.canvas.side.json";
 import ruUiChatAnalytics from "./catalogues/ru/ui.chat.analytics.json";
 import ruUiChatApproval from "./catalogues/ru/ui.chat.approval.json";
 import ruUiChatAside from "./catalogues/ru/ui.chat.aside.json";
@@ -958,6 +967,7 @@ import ruUiInstaller from "./catalogues/ru/ui.installer.json";
 import ruUiInstallerSetupCause from "./catalogues/ru/ui.installer.setup_cause.json";
 import ruUiLibraryErrors from "./catalogues/ru/ui.library.errors.json";
 import ruUiLibrary from "./catalogues/ru/ui.library.json";
+import ruUiMediaJobs from "./catalogues/ru/ui.media_jobs.json";
 import ruUiMeshErrors from "./catalogues/ru/ui.mesh.errors.json";
 import ruUiMesh from "./catalogues/ru/ui.mesh.json";
 import ruUiMiniView from "./catalogues/ru/ui.miniView.json";
@@ -1060,6 +1070,7 @@ import urUiBrowserMediaPermission from "./catalogues/ur/ui.browser.media_permiss
 import urUiBrowserPresence from "./catalogues/ur/ui.browser.presence.json";
 import urUiCanvas from "./catalogues/ur/ui.canvas.json";
 import urUiCanvasProjects from "./catalogues/ur/ui.canvas.projects.json";
+import urUiCanvasSide from "./catalogues/ur/ui.canvas.side.json";
 import urUiChatAnalytics from "./catalogues/ur/ui.chat.analytics.json";
 import urUiChatApproval from "./catalogues/ur/ui.chat.approval.json";
 import urUiChatAside from "./catalogues/ur/ui.chat.aside.json";
@@ -1159,6 +1170,7 @@ import urUiInstaller from "./catalogues/ur/ui.installer.json";
 import urUiInstallerSetupCause from "./catalogues/ur/ui.installer.setup_cause.json";
 import urUiLibraryErrors from "./catalogues/ur/ui.library.errors.json";
 import urUiLibrary from "./catalogues/ur/ui.library.json";
+import urUiMediaJobs from "./catalogues/ur/ui.media_jobs.json";
 import urUiMeshErrors from "./catalogues/ur/ui.mesh.errors.json";
 import urUiMesh from "./catalogues/ur/ui.mesh.json";
 import urUiMiniView from "./catalogues/ur/ui.miniView.json";
@@ -1261,6 +1273,7 @@ import viUiBrowserMediaPermission from "./catalogues/vi/ui.browser.media_permiss
 import viUiBrowserPresence from "./catalogues/vi/ui.browser.presence.json";
 import viUiCanvas from "./catalogues/vi/ui.canvas.json";
 import viUiCanvasProjects from "./catalogues/vi/ui.canvas.projects.json";
+import viUiCanvasSide from "./catalogues/vi/ui.canvas.side.json";
 import viUiChatAnalytics from "./catalogues/vi/ui.chat.analytics.json";
 import viUiChatApproval from "./catalogues/vi/ui.chat.approval.json";
 import viUiChatAside from "./catalogues/vi/ui.chat.aside.json";
@@ -1360,6 +1373,7 @@ import viUiInstaller from "./catalogues/vi/ui.installer.json";
 import viUiInstallerSetupCause from "./catalogues/vi/ui.installer.setup_cause.json";
 import viUiLibraryErrors from "./catalogues/vi/ui.library.errors.json";
 import viUiLibrary from "./catalogues/vi/ui.library.json";
+import viUiMediaJobs from "./catalogues/vi/ui.media_jobs.json";
 import viUiMeshErrors from "./catalogues/vi/ui.mesh.errors.json";
 import viUiMesh from "./catalogues/vi/ui.mesh.json";
 import viUiMiniView from "./catalogues/vi/ui.miniView.json";
@@ -1462,6 +1476,7 @@ import zhCNUiBrowserMediaPermission from "./catalogues/zh-CN/ui.browser.media_pe
 import zhCNUiBrowserPresence from "./catalogues/zh-CN/ui.browser.presence.json";
 import zhCNUiCanvas from "./catalogues/zh-CN/ui.canvas.json";
 import zhCNUiCanvasProjects from "./catalogues/zh-CN/ui.canvas.projects.json";
+import zhCNUiCanvasSide from "./catalogues/zh-CN/ui.canvas.side.json";
 import zhCNUiChatAnalytics from "./catalogues/zh-CN/ui.chat.analytics.json";
 import zhCNUiChatApproval from "./catalogues/zh-CN/ui.chat.approval.json";
 import zhCNUiChatAside from "./catalogues/zh-CN/ui.chat.aside.json";
@@ -1561,6 +1576,7 @@ import zhCNUiInstaller from "./catalogues/zh-CN/ui.installer.json";
 import zhCNUiInstallerSetupCause from "./catalogues/zh-CN/ui.installer.setup_cause.json";
 import zhCNUiLibraryErrors from "./catalogues/zh-CN/ui.library.errors.json";
 import zhCNUiLibrary from "./catalogues/zh-CN/ui.library.json";
+import zhCNUiMediaJobs from "./catalogues/zh-CN/ui.media_jobs.json";
 import zhCNUiMeshErrors from "./catalogues/zh-CN/ui.mesh.errors.json";
 import zhCNUiMesh from "./catalogues/zh-CN/ui.mesh.json";
 import zhCNUiMiniView from "./catalogues/zh-CN/ui.miniView.json";
@@ -1666,6 +1682,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiBrowserPresence,
 	...enUiCanvas,
 	...enUiCanvasProjects,
+	...enUiCanvasSide,
 	...enUiChatAnalytics,
 	...enUiChatApproval,
 	...enUiChatAside,
@@ -1765,6 +1782,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiInstallerSetupCause,
 	...enUiLibraryErrors,
 	...enUiLibrary,
+	...enUiMediaJobs,
 	...enUiMeshErrors,
 	...enUiMesh,
 	...enUiMiniView,
@@ -1875,6 +1893,7 @@ export const bundledCatalogues: Readonly<
 		...esUiBrowserPresence,
 		...esUiCanvas,
 		...esUiCanvasProjects,
+		...esUiCanvasSide,
 		...esUiChatAnalytics,
 		...esUiChatApproval,
 		...esUiChatAside,
@@ -1974,6 +1993,7 @@ export const bundledCatalogues: Readonly<
 		...esUiInstallerSetupCause,
 		...esUiLibraryErrors,
 		...esUiLibrary,
+		...esUiMediaJobs,
 		...esUiMeshErrors,
 		...esUiMesh,
 		...esUiMiniView,
@@ -2078,6 +2098,7 @@ export const bundledCatalogues: Readonly<
 		...frUiBrowserPresence,
 		...frUiCanvas,
 		...frUiCanvasProjects,
+		...frUiCanvasSide,
 		...frUiChatAnalytics,
 		...frUiChatApproval,
 		...frUiChatAside,
@@ -2177,6 +2198,7 @@ export const bundledCatalogues: Readonly<
 		...frUiInstallerSetupCause,
 		...frUiLibraryErrors,
 		...frUiLibrary,
+		...frUiMediaJobs,
 		...frUiMeshErrors,
 		...frUiMesh,
 		...frUiMiniView,
@@ -2281,6 +2303,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiBrowserPresence,
 		...hiUiCanvas,
 		...hiUiCanvasProjects,
+		...hiUiCanvasSide,
 		...hiUiChatAnalytics,
 		...hiUiChatApproval,
 		...hiUiChatAside,
@@ -2380,6 +2403,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiInstallerSetupCause,
 		...hiUiLibraryErrors,
 		...hiUiLibrary,
+		...hiUiMediaJobs,
 		...hiUiMeshErrors,
 		...hiUiMesh,
 		...hiUiMiniView,
@@ -2484,6 +2508,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiBrowserPresence,
 		...ruUiCanvas,
 		...ruUiCanvasProjects,
+		...ruUiCanvasSide,
 		...ruUiChatAnalytics,
 		...ruUiChatApproval,
 		...ruUiChatAside,
@@ -2583,6 +2608,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiInstallerSetupCause,
 		...ruUiLibraryErrors,
 		...ruUiLibrary,
+		...ruUiMediaJobs,
 		...ruUiMeshErrors,
 		...ruUiMesh,
 		...ruUiMiniView,
@@ -2687,6 +2713,7 @@ export const bundledCatalogues: Readonly<
 		...urUiBrowserPresence,
 		...urUiCanvas,
 		...urUiCanvasProjects,
+		...urUiCanvasSide,
 		...urUiChatAnalytics,
 		...urUiChatApproval,
 		...urUiChatAside,
@@ -2786,6 +2813,7 @@ export const bundledCatalogues: Readonly<
 		...urUiInstallerSetupCause,
 		...urUiLibraryErrors,
 		...urUiLibrary,
+		...urUiMediaJobs,
 		...urUiMeshErrors,
 		...urUiMesh,
 		...urUiMiniView,
@@ -2890,6 +2918,7 @@ export const bundledCatalogues: Readonly<
 		...viUiBrowserPresence,
 		...viUiCanvas,
 		...viUiCanvasProjects,
+		...viUiCanvasSide,
 		...viUiChatAnalytics,
 		...viUiChatApproval,
 		...viUiChatAside,
@@ -2989,6 +3018,7 @@ export const bundledCatalogues: Readonly<
 		...viUiInstallerSetupCause,
 		...viUiLibraryErrors,
 		...viUiLibrary,
+		...viUiMediaJobs,
 		...viUiMeshErrors,
 		...viUiMesh,
 		...viUiMiniView,
@@ -3093,6 +3123,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiBrowserPresence,
 		...zhCNUiCanvas,
 		...zhCNUiCanvasProjects,
+		...zhCNUiCanvasSide,
 		...zhCNUiChatAnalytics,
 		...zhCNUiChatApproval,
 		...zhCNUiChatAside,
@@ -3192,6 +3223,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiInstallerSetupCause,
 		...zhCNUiLibraryErrors,
 		...zhCNUiLibrary,
+		...zhCNUiMediaJobs,
 		...zhCNUiMeshErrors,
 		...zhCNUiMesh,
 		...zhCNUiMiniView,
@@ -4968,13 +5000,29 @@ export type MessageParams = {
 	"ui.canvas.finder_layout.highlights": undefined;
 	"ui.canvas.finder_layout.working_files": undefined;
 	"ui.canvas.finder_thumbnails.could_not_be_read": undefined;
+	"ui.canvas.goals_viewer.active": undefined;
+	"ui.canvas.goals_viewer.changed": undefined;
+	"ui.canvas.goals_viewer.confirm_stop": undefined;
 	"ui.canvas.goals_viewer.count": { count: number };
 	"ui.canvas.goals_viewer.count_shown": { count: number };
+	"ui.canvas.goals_viewer.edit": undefined;
+	"ui.canvas.goals_viewer.failed": undefined;
+	"ui.canvas.goals_viewer.finish": undefined;
+	"ui.canvas.goals_viewer.finished": undefined;
 	"ui.canvas.goals_viewer.goals": undefined;
 	"ui.canvas.goals_viewer.goals_appear_here_once_they_are_finished": undefined;
+	"ui.canvas.goals_viewer.history": undefined;
 	"ui.canvas.goals_viewer.no_goal_set_goal_text_to_set_one_finished_goals_are_kept_here": undefined;
 	"ui.canvas.goals_viewer.no_goals_completed_yet": undefined;
 	"ui.canvas.goals_viewer.older_settled_goals_are_not_carried_here_this_list_is_capped": undefined;
+	"ui.canvas.goals_viewer.open": undefined;
+	"ui.canvas.goals_viewer.prompt": undefined;
+	"ui.canvas.goals_viewer.reserved": undefined;
+	"ui.canvas.goals_viewer.stalled": undefined;
+	"ui.canvas.goals_viewer.start": undefined;
+	"ui.canvas.goals_viewer.stop": undefined;
+	"ui.canvas.goals_viewer.too_long": { limit: number };
+	"ui.canvas.goals_viewer.working": undefined;
 	"ui.canvas.html_preview.edit": undefined;
 	"ui.canvas.html_preview.html_preview": { title: string };
 	"ui.canvas.html_preview.preview": undefined;
@@ -5200,9 +5248,11 @@ export type MessageParams = {
 	"ui.canvas.wysiwyg_markdown_editor.cell": { i: number; j: number };
 	"ui.canvas.wysiwyg_markdown_editor.checklist": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.code_block": undefined;
+	"ui.canvas.wysiwyg_markdown_editor.divider": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved_replacing_the_change": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.header": { j: number };
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_image": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_link": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_table": undefined;
@@ -5237,6 +5287,19 @@ export type MessageParams = {
 	"ui.canvas.projects.unpaired_description": undefined;
 	"ui.canvas.projects.unreachable_description": undefined;
 	"ui.canvas.projects.unreachable_title": undefined;
+	"ui.canvas.side.branch": undefined;
+	"ui.canvas.side.description": undefined;
+	"ui.canvas.side.hint": undefined;
+	"ui.canvas.side.history": undefined;
+	"ui.canvas.side.history_failed": undefined;
+	"ui.canvas.side.new": undefined;
+	"ui.canvas.side.open_failed": undefined;
+	"ui.canvas.side.parent": { name: string };
+	"ui.canvas.side.placeholder": undefined;
+	"ui.canvas.side.promote": undefined;
+	"ui.canvas.side.promote_failed": undefined;
+	"ui.canvas.side.send": undefined;
+	"ui.canvas.side.title": undefined;
 	"ui.chat.analytics.filters.top_level_only": undefined;
 	"ui.chat.analytics.search.clear": undefined;
 	"ui.chat.analytics.search.sessions": undefined;
@@ -5723,10 +5786,15 @@ export type MessageParams = {
 	"ui.chat.canonical.loading.revalidating": undefined;
 	"ui.chat.canonical.media.image_label": { count: number; position: number };
 	"ui.chat.canonical.media.sound_label": { count: number; position: number };
+	"ui.chat.canonical.notice.ask_failover": undefined;
 	"ui.chat.canonical.notice.compaction_not_run": { detail: string };
 	"ui.chat.canonical.notice.compaction_not_run_after_colon": { detail: string };
+	"ui.chat.canonical.notice.failover_draft": undefined;
 	"ui.chat.canonical.notice.interrupted": undefined;
+	"ui.chat.canonical.notice.monitor_attention": undefined;
+	"ui.chat.canonical.notice.quota": undefined;
 	"ui.chat.canonical.notice.stopped_with_error": undefined;
+	"ui.chat.canonical.notice.warning": undefined;
 	"ui.chat.canonical.older_history.conversation_start": undefined;
 	"ui.chat.canonical.older_history.failed.long": undefined;
 	"ui.chat.canonical.older_history.failed.short": undefined;
@@ -5750,6 +5818,7 @@ export type MessageParams = {
 	"ui.chat.canonical.segment.group.wake": undefined;
 	"ui.chat.canonical.segment.label.ask": undefined;
 	"ui.chat.canonical.segment.label.job": undefined;
+	"ui.chat.canonical.segment.label.monitor": undefined;
 	"ui.chat.canonical.segment.label.peer": undefined;
 	"ui.chat.canonical.segment.label.wake": undefined;
 	"ui.chat.canonical.send_failure.aside_not_answered": undefined;
@@ -6203,6 +6272,7 @@ export type MessageParams = {
 	"ui.chat.canonical.transcript.busy_wait.joined": undefined;
 	"ui.chat.canonical.transcript.busy_wait.queue": undefined;
 	"ui.chat.canonical.transcript.busy_wait.steer": undefined;
+	"ui.chat.canonical.transcript.checklist_failed": undefined;
 	"ui.chat.canonical.transcript.connect_provider": undefined;
 	"ui.chat.canonical.transcript.credential_lost": undefined;
 	"ui.chat.canonical.transcript.earlier_text_offscreen": undefined;
@@ -6585,6 +6655,7 @@ export type MessageParams = {
 	"ui.chat.header.overview_show": undefined;
 	"ui.chat.header.overview_with_detail": { detail: string };
 	"ui.chat.header.pin_tab": undefined;
+	"ui.chat.header.rename_automatically": undefined;
 	"ui.chat.header.rename_conversation": undefined;
 	"ui.chat.header.restore_conversation": undefined;
 	"ui.chat.header.saving_conversation_name": undefined;
@@ -8560,6 +8631,26 @@ export type MessageParams = {
 	"ui.chat.session_spend.duration_explanation": undefined;
 	"ui.chat.session_spend.included_api_equivalent": undefined;
 	"ui.chat.session_spend.plan_clause": { amount: string };
+	"ui.chat.session_spend.popup.activity": undefined;
+	"ui.chat.session_spend.popup.agents": undefined;
+	"ui.chat.session_spend.popup.billed": undefined;
+	"ui.chat.session_spend.popup.credits": undefined;
+	"ui.chat.session_spend.popup.details": undefined;
+	"ui.chat.session_spend.popup.estimated": undefined;
+	"ui.chat.session_spend.popup.included": undefined;
+	"ui.chat.session_spend.popup.key": undefined;
+	"ui.chat.session_spend.popup.metered": undefined;
+	"ui.chat.session_spend.popup.models": undefined;
+	"ui.chat.session_spend.popup.models_only": undefined;
+	"ui.chat.session_spend.popup.partial": undefined;
+	"ui.chat.session_spend.popup.subscription": undefined;
+	"ui.chat.session_spend.popup.title": undefined;
+	"ui.chat.session_spend.popup.tools": { amount: string };
+	"ui.chat.session_spend.popup.tools_unpriced": undefined;
+	"ui.chat.session_spend.popup.trigger": { amount: string };
+	"ui.chat.session_spend.popup.unknown": undefined;
+	"ui.chat.session_spend.popup.unpriced": undefined;
+	"ui.chat.session_spend.popup.view": undefined;
 	"ui.chat.session_spend.price_unknown": undefined;
 	"ui.chat.session_spend.summary.basis_amount": {
 		label: string;
@@ -8645,6 +8736,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.entity.pin": { name: string };
 	"ui.chat.sidebar.entity.show_chats": { count: number };
 	"ui.chat.sidebar.entity.unpin": { name: string };
+	"ui.chat.sidebar.groups.attention": { count: number };
 	"ui.chat.sidebar.groups.badge": { badge: number };
 	"ui.chat.sidebar.groups.empty": undefined;
 	"ui.chat.sidebar.groups.loading": undefined;
@@ -8663,6 +8755,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.list.truncated_legacy": undefined;
 	"ui.chat.sidebar.mark_all_read.label": { count: number };
 	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": { elsewhere: number };
+	"ui.chat.sidebar.mark_all_read.results_label": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": {
 		count: number;
@@ -8674,6 +8767,7 @@ export type MessageParams = {
 	};
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": { count: number };
 	"ui.chat.sidebar.nav.chats": undefined;
+	"ui.chat.sidebar.notice_read_scope": undefined;
 	"ui.chat.sidebar.pins.drag_title": undefined;
 	"ui.chat.sidebar.pins.failure": { action: string; title: string };
 	"ui.chat.sidebar.pins.pin_label": { title: string };
@@ -8767,6 +8861,7 @@ export type MessageParams = {
 	"ui.chat.sidebar_view.section.teams": undefined;
 	"ui.chat.sidebar_view.section.temporary": { count: number };
 	"ui.chat.sidebar_view.section.today": undefined;
+	"ui.chat.sidebar_view.section.unread": undefined;
 	"ui.chat.sidebar_view.section.week": undefined;
 	"ui.chat.sidebar_view.section.yesterday": undefined;
 	"ui.chat.sidebar_view.sections": undefined;
@@ -10793,6 +10888,8 @@ export type MessageParams = {
 	"ui.hub.subscriptions.subscribe_description_blocked_unsourced": undefined;
 	"ui.hub.subscriptions.subscribe_description_unsourced": undefined;
 	"ui.hub.subscriptions.unsupported": undefined;
+	"ui.hub.pages.agent.details": undefined;
+	"ui.hub.pages.agent.preview": { name: string };
 	"ui.hub.pages.browse_aria": undefined;
 	"ui.hub.pages.card.get": undefined;
 	"ui.hub.pages.card.updated": { when: string };
@@ -10850,6 +10947,17 @@ export type MessageParams = {
 	"ui.hub.pages.status.teams_scope": { scope: string };
 	"ui.hub.pages.tab.agents": undefined;
 	"ui.hub.pages.tab.teams": undefined;
+	"ui.hub.pages.teams.add": undefined;
+	"ui.hub.pages.teams.add_failed": undefined;
+	"ui.hub.pages.teams.add_named": { name: string };
+	"ui.hub.pages.teams.add_sign_in": undefined;
+	"ui.hub.pages.teams.added": { name: string };
+	"ui.hub.pages.teams.adding": undefined;
+	"ui.hub.pages.teams.more": undefined;
+	"ui.hub.pages.teams.page_only": undefined;
+	"ui.hub.pages.teams.recommended": undefined;
+	"ui.hub.pages.teams.search": undefined;
+	"ui.hub.pages.teams.sign_in": undefined;
 	"ui.hub.pages.updating": undefined;
 	"ui.hub.pages.viewer_unknown": undefined;
 	"ui.hub.taxonomy.all": undefined;
@@ -11033,6 +11141,10 @@ export type MessageParams = {
 	"ui.library.errors.preview_load": undefined;
 	"ui.library.card.conversations": { count: number };
 	"ui.library.card.highlighted": undefined;
+	"ui.library.card.lines": { count: number };
+	"ui.library.card.pages": { count: number };
+	"ui.library.card.sheets": { count: number };
+	"ui.library.card.slides": { count: number };
 	"ui.library.category.all": undefined;
 	"ui.library.category.code": undefined;
 	"ui.library.category.documents": undefined;
@@ -11087,7 +11199,9 @@ export type MessageParams = {
 	"ui.library.librarian.never_run": undefined;
 	"ui.library.librarian.open": undefined;
 	"ui.library.librarian.organize_now": undefined;
+	"ui.library.librarian.pause": undefined;
 	"ui.library.librarian.paused": undefined;
+	"ui.library.librarian.resume": undefined;
 	"ui.library.librarian.title": undefined;
 	"ui.library.librarian.unorganized": { count: number };
 	"ui.library.menu.ask_about_asset": undefined;
@@ -11117,6 +11231,7 @@ export type MessageParams = {
 	"ui.library.page.building": { scanned: string; total: string };
 	"ui.library.page.checking": undefined;
 	"ui.library.page.clear_all": undefined;
+	"ui.library.page.clear_search": undefined;
 	"ui.library.page.close_filters": undefined;
 	"ui.library.page.empty_detail": undefined;
 	"ui.library.page.empty_title": undefined;
@@ -11145,15 +11260,20 @@ export type MessageParams = {
 	"ui.library.preview.breadcrumb": { name: string };
 	"ui.library.preview.checking_file": undefined;
 	"ui.library.preview.close": undefined;
+	"ui.library.preview.conversations": undefined;
 	"ui.library.preview.could_not_load": undefined;
 	"ui.library.preview.description": undefined;
 	"ui.library.preview.details": undefined;
+	"ui.library.preview.dimensions": undefined;
 	"ui.library.preview.download": undefined;
 	"ui.library.preview.expand": undefined;
 	"ui.library.preview.fit": undefined;
 	"ui.library.preview.from_conversation": { title: string };
 	"ui.library.preview.go_to_slide": { index: string };
+	"ui.library.preview.info": undefined;
+	"ui.library.preview.info_panel": undefined;
 	"ui.library.preview.loading": undefined;
+	"ui.library.preview.location": undefined;
 	"ui.library.preview.lock": undefined;
 	"ui.library.preview.missing_file": undefined;
 	"ui.library.preview.name": undefined;
@@ -11214,6 +11334,12 @@ export type MessageParams = {
 	"ui.library.time.minutes_m_ago": { minutes: number };
 	"ui.library.time.months_mo_ago": { months: number };
 	"ui.library.time.years_y_ago": { years: number };
+	"ui.media_jobs.music.partial": { total: number; ready: number };
+	"ui.media_jobs.music.save_failed": undefined;
+	"ui.media_jobs.stop_requested": undefined;
+	"ui.media_jobs.video.queued": undefined;
+	"ui.media_jobs.video.stop_requested": undefined;
+	"ui.media_jobs.video.unavailable": undefined;
 	"ui.mesh.errors.move_refused": undefined;
 	"ui.mesh.approval.answer_window": { duration: string };
 	"ui.mesh.approval.applying": undefined;
@@ -12477,7 +12603,9 @@ export type MessageParams = {
 	"ui.plugins.scope": undefined;
 	"ui.plugins.scope_all": undefined;
 	"ui.plugins.search": undefined;
+	"ui.plugins.setup_draft_busy": undefined;
 	"ui.plugins.setup_instructions": undefined;
+	"ui.plugins.setup_with_chief": { name: string };
 	"ui.plugins.title": undefined;
 	"ui.presence.days_ago": { count: number };
 	"ui.presence.device_link_down": { reason: string; age: string };
@@ -13172,6 +13300,7 @@ export type MessageParams = {
 	"ui.providers.phone.address_label": undefined;
 	"ui.providers.phone.announce.connected": undefined;
 	"ui.providers.phone.announce.reconnecting": undefined;
+	"ui.providers.phone.app_store": undefined;
 	"ui.providers.phone.choose_heading": undefined;
 	"ui.providers.phone.connector_not_needed": undefined;
 	"ui.providers.phone.consent": { amount: string };
@@ -13179,6 +13308,13 @@ export type MessageParams = {
 	"ui.providers.phone.diagnostics_help": undefined;
 	"ui.providers.phone.failure.check": undefined;
 	"ui.providers.phone.failure.run": undefined;
+	"ui.providers.phone.guide.android_soon": undefined;
+	"ui.providers.phone.guide.browser_steps": undefined;
+	"ui.providers.phone.guide.browser_title": undefined;
+	"ui.providers.phone.guide.continue": undefined;
+	"ui.providers.phone.guide.description": undefined;
+	"ui.providers.phone.guide.ios_steps": undefined;
+	"ui.providers.phone.guide.ios_title": undefined;
 	"ui.providers.phone.heading": undefined;
 	"ui.providers.phone.last_checked": { when: string };
 	"ui.providers.phone.next_step_app": { email: string };

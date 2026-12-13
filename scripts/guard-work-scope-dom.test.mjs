@@ -797,7 +797,12 @@ test("Work sessions card renders empty and selected states, disclosure copy, 4 p
 		"picker closed",
 	);
 	assert.deepEqual(savedCalls, [["tm_platform", "local_applied"]]);
-	assert.equal(document.activeElement, trigger);
+	// Radix restores focus on a timer after the dialog leaves the DOM. Check
+	// identity without asking Node to diff React's entire Fiber tree on failure.
+	await until(
+		() => document.activeElement === trigger,
+		"focus to return to the team picker trigger",
+	);
 });
 
 test("live GuardOrgWorkSessions handles Pause -> Pausing -> Retry -> Paused -> Resume and Send a report during Work Pause", async () => {
@@ -1020,9 +1025,10 @@ test("Keep private asks with irreversible hint (Cancel focused) and marks sessio
 		"keep private dialog",
 	);
 	assert.match(text(), KEEP_PRIVATE_HINT_RE);
-	assert.equal(
-		document.activeElement,
-		q('[data-testid="guard-session-keep-private-cancel"]'),
+	const cancel = q('[data-testid="guard-session-keep-private-cancel"]');
+	assert.ok(
+		cancel && document.activeElement === cancel,
+		"Keep private must initially focus Cancel",
 	);
 
 	await click(q('[data-testid="guard-session-keep-private-confirm"]'));

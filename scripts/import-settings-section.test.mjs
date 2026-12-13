@@ -214,7 +214,11 @@ const makeMock = (overrides = {}) => {
 		},
 		fetchImportSessions: async (source) => {
 			calls.sessions.push(source);
-			return source === "omp" ? [...sessions, secondSession] : [claudeSession];
+			return {
+				sessions:
+					source === "omp" ? [...sessions, secondSession] : [claudeSession],
+				complete: true,
+			};
 		},
 		previewImport: async (request) => {
 			calls.preview.push(request);
@@ -445,11 +449,15 @@ const mountBridge = async ({ support, partial = false } = {}) => {
 				switch (request.op) {
 					case "imports.sources":
 						assert.equal(endpoint.method, "GET");
-						assert.equal(endpoint.path, "/v1/desktop/imports/sources");
+						assert.equal(
+							endpoint.path,
+							"/v1/desktop/imports/sources?presence_only=true",
+						);
 						return ok({
 							sources: sources.map(({ sessionCount, ...source }) => ({
 								...source,
-								session_count: sessionCount,
+								session_count: capabilities.support ? null : sessionCount,
+								availability: capabilities.support ? null : source.availability,
 							})),
 							...(capabilities.support === undefined
 								? {}
@@ -777,6 +785,94 @@ test("a failed review is stable and Retry rebuilds it without rescanning stores"
 	assert.doesNotMatch(text(host), /Could not build the preview/);
 });
 
+test("Refresh preserves picks on a probe failure but clears a confirmed missing store", async () => {
+	const { mock, calls } = makeMock();
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	await click(row("Claude conversation"));
+	await ready();
+	let found = sources.slice(0, 1);
+	mock.fetchImportSources = async () => ({
+		sources: found,
+		supportsSourceScopedBatches: true,
+	});
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read Claude Code sessions"),
+		"failed probe",
+	);
+	assert.ok(text(host).includes("2 sessions from Claude Code, omp"));
+	assert.equal(row("Claude conversation").getAttribute("aria-checked"), "true");
+	assert.equal(buttonContaining("Clear shown").disabled, false);
+	assert.equal(importButton().disabled, true);
+	await click(importButton());
+	await chooseSource("omp");
+	assert.equal(
+		importButton().disabled,
+		true,
+		"an inactive missing pick still blocks approval",
+	);
+	await chooseSource("Claude Code");
+	assert.equal(calls.start.length, 0);
+	assert.equal(calls.preview.length, 2);
+	found = sources;
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), jointRequest);
+	found = [{ ...sources[0], detected: false }, sources[1]];
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { claude: ["omp-one"] });
+});
+
+test("a short listing keeps stale picks removable alongside fresh siblings until recovery", async () => {
+	const { mock, calls } = makeMock();
+	const original = mock.fetchImportSessions;
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	mock.fetchImportSessions = async () => ({
+		sessions: [secondSession],
+		complete: false,
+	});
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read omp sessions"),
+		"short list",
+	);
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+	assert.equal(importButton().disabled, true);
+	await click(row("Second conversation"));
+	assert.equal(importButton().disabled, true);
+	await click(row("First conversation"));
+	assert.equal(
+		row("First conversation"),
+		undefined,
+		"stale row cannot be reselected",
+	);
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { omp: ["omp-two"] });
+	mock.fetchImportSessions = async () => {
+		throw new Error("unavailable");
+	};
+	await click(buttonContaining("Refresh"));
+	assert.equal(row("Second conversation").getAttribute("aria-checked"), "true");
+	assert.equal(importButton().disabled, true);
+	await click(buttonContaining("Clear shown"));
+	assert.equal(importButton(), null);
+	mock.fetchImportSessions = original;
+	await click(buttonContaining("Refresh"));
+	await waitFor(() => row("First conversation"), "recovery");
+	assert.equal(
+		row("Second conversation").getAttribute("aria-checked"),
+		"false",
+	);
+	assert.equal(calls.start.length, 0);
+});
+
 test("a short preview cannot start; Refresh reconciles missing IDs on inactive sources", async () => {
 	const { mock, calls } = makeMock();
 	const read = mock.fetchImportSessions;
@@ -784,7 +880,7 @@ test("a short preview cannot start; Refresh reconciles missing IDs on inactive s
 	mock.fetchImportSessions = (source) => {
 		if (source !== "omp" || !disappeared) return read(source);
 		calls.sessions.push(source);
-		return Promise.resolve([secondSession]);
+		return Promise.resolve({ sessions: [secondSession], complete: true });
 	};
 	mock.previewImport = async (request) => {
 		calls.preview.push(request);

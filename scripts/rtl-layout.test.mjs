@@ -104,10 +104,11 @@ test("deferred overlays and sheets use logical inline edges", () => {
 		"src/renderer/src/features/chat/components/chat-options-sidebar.tsx",
 	);
 	assert.match(options, /<SheetContent\s+side="end"/);
-	const library = source(
-		"src/renderer/src/features/library/components/library-page.tsx",
+	const infoDrawer = source(
+		"src/renderer/src/features/library/components/library-info-drawer.tsx",
 	);
-	assert.match(library, /<SheetContent\s+side="start"/);
+	assert.match(infoDrawer, /\bborder-s\b/);
+	assert.match(infoDrawer, /\btext-end\b/);
 });
 
 test("update cards, floating alerts and filter rows mirror", () => {
@@ -122,10 +123,20 @@ test("update cards, floating alerts and filter rows mirror", () => {
 	assert.match(alert, /fixed end-4 bottom-4/);
 	assert.match(alert, /relative pe-10/);
 	const filters = source(
-		"src/renderer/src/features/library/components/library-filter-rail.tsx",
+		"src/renderer/src/features/library/components/library-filters-popover.tsx",
 	);
 	assert.match(filters, /text-start text-body-sm/);
-	assert.match(filters, /indent && "ps-6"/);
+	assert.match(filters, /indent && "ps-5"/);
+	const toolbar = source(
+		"src/renderer/src/features/library/components/library-toolbar.tsx",
+	);
+	assert.match(toolbar, /\bms-auto\b/);
+	assert.match(toolbar, /\bps-8 pe-7\b/);
+	const card = source(
+		"src/renderer/src/features/library/components/library-card.tsx",
+	);
+	assert.match(card, /rtl:group-hover:\[mask-image:linear-gradient\(to_left/);
+	assert.match(card, /\btop-1\.5 end-1\.5\b/);
 });
 
 test("shell tooltips and directional icons follow the inline axis", () => {
@@ -160,7 +171,10 @@ test("table and composer utilities stay logical", () => {
 		"src/renderer/src/features/chat/canonical/checkpoint-rail.tsx",
 	);
 	assert.match(checkpointRail, /\bstart-3\b/);
-	assert.match(checkpointRail, /\bms-1 me-auto\b/);
+	assert.match(
+		checkpointRail,
+		/\bstart-0 flex w-6 items-center justify-center\b/,
+	);
 	assert.match(checkpointRail, /side=\{isRtl \? "left" : "right"\}/);
 });
 
@@ -235,23 +249,19 @@ test("one direction provider gives every portalled menu the locale direction", (
 });
 
 /*
- * THE TOOL-ROW SUMMARY WRAPPER, as source. Two intents live in one expression
- * (S16a design D1): machine text (a path, a command, an identifier) is an
- * isolated `<bdi>` forced `ltr`, so a leading slash cannot move in RTL prose;
- * keyed status copy (`summaryIsCopy`) is the same isolate but takes the
- * locale's `direction`. The regex accepts exactly that ternary and nothing
- * looser: dropping the `"ltr"` machine-voice branch, swapping the arms, or
- * losing the `<bdi>` isolation all fail it. The rendered behaviour is pinned in
- * `scripts/i18n/tool-state-copy.test.mjs`; this is the cheap source-level guard.
+ * Pin all three directions on the same isolated summary. An Ask question may
+ * use a different script from the UI, keyed status copy follows the locale,
+ * and machine text forces LTR so a leading slash cannot move in RTL prose.
+ * `scripts/tool-group-condensing.test.mjs` exercises the mounted Urdu rows.
  */
 const TOOL_SUMMARY_WRAPPER =
-	/<bdi dir=\{summaryIsCopy \? direction : "ltr"\}>\{summaryText\}<\/bdi>/;
+	/<bdi dir=\{ask \? "auto" : summaryIsCopy \? direction : "ltr"\}>\s*\{summaryText\}\s*<\/bdi>/;
 
 test("technical runs are isolated inside RTL prose", () => {
 	assert.match(
 		source("src/renderer/src/features/chat/components/trace/tool-row.tsx"),
 		TOOL_SUMMARY_WRAPPER,
-		"a tool summary keeps its own order: a leading slash must not move, and keyed copy follows the locale",
+		"Ask questions detect direction, keyed copy follows the locale, and machine text stays LTR",
 	);
 	assert.match(
 		source(

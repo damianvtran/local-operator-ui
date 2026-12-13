@@ -746,9 +746,9 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 			grouping,
 		),
 	);
-	// Hoisted session action menu (§8.3): Rename, Pin/Unpin, Mark as read,
-	// Archive/Unarchive, Fork, Tags…, Remove all tags, Copy session ID, Move up,
-	// Move down, Delete (11 DropdownMenuItem declarations across conditional gates).
+	// Hoisted session action menu (§8.3): Rename, Pin/Unpin, Open in notifications
+	// (only for a row with an agent notice), Mark as read, Archive/Unarchive, Fork,
+	// Tags…, Remove all tags, Copy session ID, Move up, Move down, Delete.
 	const code = source.replace(/\/\*[\s\S]*?\*\//g, "");
 	const menuAnchor = code.indexOf('data-session-action-menu=""');
 	const menuStart = code.lastIndexOf("<DropdownMenuContent", menuAnchor);
@@ -756,7 +756,11 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 		menuStart,
 		code.indexOf("</DropdownMenuContent>", menuStart),
 	);
-	assert.equal(menu.split("<DropdownMenuItem").length - 1, 11);
+	assert.equal(menu.split("<DropdownMenuItem").length - 1, 12);
+	assert.equal(
+		menu.split('t("ui.notifications.drawer.open_in_notifications")').length - 1,
+		1,
+	);
 	assert.equal(menu.split('t("ui.chat.tags.menu")').length - 1, 1);
 	assert.equal(menu.split('t("ui.chat.tags.remove_all",').length - 1, 1);
 	assert.ok(!menu.includes('t("ui.chat.tags.move_menu")'));

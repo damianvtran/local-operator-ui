@@ -1,0 +1,22 @@
+{
+  "auditor": "reviewer",
+  "instance": "c883d6779282-fr",
+  "session": "c883d6779282",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {"agent": "i18n-translator", "session": "5543c4340c6d", "model": "openai/gpt-6.2-sol", "provenance": "task brief"},
+  "date": "2026-12-10",
+  "locale": "fr",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "scope": "Working-tree delta only: ui.plugins.setup_draft_busy",
+  "base_head": "88ffcfade1d1d468835e892f8d8c4506b448ec8f",
+  "paths": {"en": "src/i18n/catalogues/en/ui.plugins.json", "context": "src/i18n/catalogues/en/ui.plugins.context.json", "fr": "src/i18n/catalogues/fr/ui.plugins.json"},
+  "sha256": {"en": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9", "context": "faa59e52add4eaa0bea2198fe6eb2a3d847f2cd813e42bc5875bb2c171f5a054", "fr": "b78ce907e12f6d951e93ccedbe0336152c1d6d1ae5da3b063887e2e0c1256e64"},
+  "guides": {"repo": "local-operator", "revision": "b42471d3935cb7e95d64428af27c32626665f4c0", "glossary": "i18n/glossary.md", "style": "i18n/style-guides/fr.md"},
+  "audit_notes": [
+    "Cheffe de cabinet and conversation match the desktop persona wording. Brouillon names the generic draft, and terminez-le ou effacez-le, puis réessayez preserves both remedies and their order in the polite vous register; effacer matches the composer action.",
+    "Checked the catalogue and context patch, UTF-8/NFC and key parity; the new value parses as a single ICU literal with no placeholders or bidi controls and reads as two sentences. No rendered fit claimed."
+  ],
+  "findings": []
+}

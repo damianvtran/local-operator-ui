@@ -47,7 +47,7 @@ const queryClient = new QueryClient({
 
 const bundle = await build({
 	stdin: {
-		contents: `export { OlderHistorySlot } from "./src/renderer/src/features/chat/canonical/older-history-slot";
+		contents: `export { OlderHistorySlot, OlderHistorySlotReserve } from "./src/renderer/src/features/chat/canonical/older-history-slot";
 export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
 export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";`,
 		resolveDir: process.cwd(),
@@ -92,12 +92,16 @@ export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/tra
 const bundlePath = new URL("./_older-history-slot.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 let OlderHistorySlot;
+let OlderHistorySlotReserve;
 let CanonicalTranscript;
 let EMPTY_TRANSCRIPT;
 try {
-	({ OlderHistorySlot, CanonicalTranscript, EMPTY_TRANSCRIPT } = await import(
-		bundlePath.href
-	));
+	({
+		OlderHistorySlot,
+		OlderHistorySlotReserve,
+		CanonicalTranscript,
+		EMPTY_TRANSCRIPT,
+	} = await import(bundlePath.href));
 } finally {
 	await unlink(bundlePath);
 }
@@ -111,6 +115,7 @@ const textOf = (html) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
  * assertion readable. Each one is a CLAIM, so two states sharing a pattern is
  * the difference between "the count is gone" and "the count moved".
  */
+const SLOT_CLASS_ATTRIBUTE = /^<div\b[^>]* class="([^"]*)"/;
 const LOAD_EARLIER_CONTROL = /<button\b[^>]*>Load earlier messages<\/button>/;
 const WINDOWED_STATEMENT = /Earlier history above/;
 const WINDOWED_TITLE = /title="Earlier history above"/;
@@ -199,6 +204,21 @@ const transcriptRender = ({ status = "live", ...overrides } = {}) =>
 			}),
 		),
 	);
+
+test("cached and retry slots share the 44px border box with 16px internal clearance", () => {
+	// The renderer reset forces border-box. The declared height must include
+	// the gap or the 28px Retry will straddle the top of the reserve.
+	const classesOf = (html) => html.match(SLOT_CLASS_ATTRIBUTE)?.[1].split(" ");
+	const cached = classesOf(renderToStaticMarkup(h(OlderHistorySlotReserve)));
+	for (const utility of ["box-border", "h-11", "pb-4"]) {
+		assert.ok(cached?.includes(utility), `cached reserve requires ${utility}`);
+	}
+	for (const state of ["failed", "unproven"]) {
+		const html = slot({ state, onRetryHydration: () => {} });
+		assert.match(html, RETRY_CONTROL);
+		assert.deepEqual(classesOf(html), cached, `${state} uses the same box`);
+	}
+});
 
 test("the live windowed row offers the same real history button as idle", () => {
 	const html = slot({ state: "windowed" });
@@ -378,7 +398,7 @@ test("the pane's transport reaches the slot, and the parent's status still does 
  * can never render as "Start of conversation". These cases hold the two
  * directions apart at the rendered words — the transcript's own composition,
  * not a re-statement of the rule: unproven gets the fact and the retry, proven
- * gets the end copy, and the retry is dropped while a retry cannot succeed.
+ * does not need the retry; the proven start itself waits for a reader's scroll.
  */
 test("an unproven end states not-loaded and offers the read again — never the end copy", () => {
 	const html = transcriptRender({
@@ -397,10 +417,10 @@ test("an unproven end states not-loaded and offers the read again — never the 
 	);
 });
 
-test("a proven end still states the start of the conversation", () => {
+test("a proven short transcript opens without a start marker or retry", () => {
 	const html = transcriptRender({ olderFailed: false, hydrationProven: true });
 	const text = textOf(html);
-	assert.match(text, START_OF_CONVERSATION);
+	assert.doesNotMatch(text, START_OF_CONVERSATION);
 	assert.equal(
 		UNPROVEN_FULL.test(text),
 		false,
@@ -532,6 +552,7 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 		loadingOlder = false,
 		olderFailed = false,
 		waiting = false,
+		starting = false,
 		pagingSessionId,
 		frontend = null,
 	} = {}) =>
@@ -546,6 +567,7 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 						pagingSessionId,
 						gate: null,
 						waiting,
+						starting,
 						loadingOlder,
 						olderFailed,
 						onLoadOlder: async () => true,
@@ -633,6 +655,48 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 			},
 		});
 		assert.equal(slotCount(), 1, "viewEpoch change keeps one slot");
+
+		const scroller = containerRef.current;
+		const box = scroller.querySelector("[data-lo-older-history-slot]");
+		Object.defineProperties(scroller, {
+			clientHeight: { value: 600 },
+			scrollHeight: { value: 900 },
+		});
+		Object.defineProperty(box, "offsetHeight", { value: 44 });
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		const reachTop = () => {
+			act(() => {
+				scroller.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -80 }));
+				scroller.scrollTop = -300;
+				scroller.dispatchEvent(new window.Event("scroll"));
+			});
+			assert.match(scroller.textContent, START_OF_CONVERSATION);
+			assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+			assert.equal(scroller.scrollTop, -300);
+		};
+		reachTop();
+		act(() => {
+			scroller.scrollTop = -280;
+			scroller.dispatchEvent(new window.Event("scroll"));
+		});
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+		assert.equal(scroller.scrollTop, -280);
+		reachTop();
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: false,
+				viewEpoch: 2,
+			},
+			starting: true,
+		});
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+		assert.equal(scroller.scrollTop, -300, "marker dismissal must not scroll");
 
 		const duplicateKeyErrors = consoleErrors.filter((line) =>
 			DUPLICATE_KEY_WARNING.test(line),

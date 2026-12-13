@@ -39,20 +39,33 @@ const {
 	renderToStaticMarkup,
 	createElement,
 } = output.exports;
+const directReply = (kind = "complete") => ({
+	sequence: 4,
+	at_ms: 123,
+	completion_token: "reply-token",
+	anchor_id: "reply",
+	kind,
+});
 const render = (code, unseen, label = code, variant = "row") =>
 	renderToStaticMarkup(
 		createElement(ChatSessionStatus, {
 			row: {
 				session_id: "fixture",
 				status: { code, label },
-				attention: { unseen },
+				attention: {
+					unseen,
+					human_unread:
+						unseen && ["complete", "error"].includes(code)
+							? directReply(code)
+							: null,
+				},
 			},
 			variant,
 		}),
 	);
-test("read complete is iconless on row variant, unread complete renders calm neutral dot, badge variant keeps explicit glyph", () => {
+test("read complete is iconless on row variant, unread complete renders an accent dot, badge variant keeps explicit glyph", () => {
 	assert.match(render("complete", true), /data-unread-dot=""/);
-	assert.match(render("complete", true), /bg-ink-muted/);
+	assert.match(render("complete", true), /bg-accent/);
 	assert.doesNotMatch(render("complete", true), /lucide-check|text-success/);
 	assert.doesNotMatch(
 		render("complete", false),
@@ -76,7 +89,7 @@ test("read complete is iconless on row variant, unread complete renders calm neu
 	assert.equal(
 		statusIndicatorReplacesMeta({
 			status: { code: "complete" },
-			attention: { unseen: true },
+			attention: { unseen: true, human_unread: directReply() },
 		}),
 		true,
 	);
@@ -113,7 +126,7 @@ test("read complete is iconless on row variant, unread complete renders calm neu
 /*
  * `error` stays red (`text-danger`) with its alert glyph; `interrupted` rests
  * iconless on `variant="row"` (§8.5 calm ladder) and keeps a quiet `ink-dim`
- * pause glyph on `variant="badge"`. Both announce `, unread` while unseen.
+ * pause glyph on `variant="badge"`. Interruption alone is not a reply.
  */
 test("error draws its danger glyph and names the unseen mark", () => {
 	const before = render("error", true);
@@ -129,15 +142,10 @@ test("error draws its danger glyph and names the unseen mark", () => {
 	assert.match(before, /text-danger/);
 });
 
-test("interrupted is quiet on row variant, keeps dim pause on badge variant, and names the unseen mark", () => {
+test("interrupted is quiet on row variant and never claims an unread reply by status", () => {
 	const before = render("interrupted", true);
 	const after = render("interrupted", false);
-	assert.ok(before.includes(", unread"), "interrupted unseen lost the suffix");
-	assert.equal(
-		after,
-		before.replace(", unread", ""),
-		"acknowledging changed more than the suffix",
-	);
+	assert.equal(after, before);
 	assert.doesNotMatch(after, /unread/);
 	assert.doesNotMatch(after, /<svg|text-warning/);
 	const badge = render("interrupted", false, "interrupted", "badge");
@@ -155,7 +163,7 @@ for (const [code, icon, ink] of [
 	["wedged", "equal-approximately", "warning"],
 	["busy", "loader-circle", "ink-muted"],
 	["answer", "message-circle-question", "warning"],
-	["approval", "message-circle-question", "warning"],
+	["approval", "shield-alert", "warning"],
 	["scheduled", "clock", "ink-dim"],
 	["delegating", "circle", "ink-dim"],
 	["unknown", "circle-help", "ink-dim"],
@@ -385,6 +393,11 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		anchor_id: "row-1",
 		kind: "complete",
 		unseen: true,
+		human_unread: {
+			...directReply(),
+			completion_token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			anchor_id: "row-1",
+		},
 		revision: [4, 2],
 	});
 
@@ -399,7 +412,7 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		createElement(ChatSessionStatus, { row: fed }),
 	);
 	assert.match(markup, /data-unread-dot=""/);
-	assert.match(markup, /bg-ink-muted/);
+	assert.match(markup, /bg-accent/);
 	assert.doesNotMatch(markup, /lucide-check|text-success/);
 	// The label is the frame's own (`Complete`), so the name reads with it.
 	assert.match(markup, /sr-only">Complete, unread</);
@@ -411,7 +424,8 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		anchor_id: "row-1",
 		kind: "complete",
 		unseen: false,
-		revision: [4, 3],
+		human_unread: null,
+		revision: [4, 4],
 	});
 	const acknowledged = renderToStaticMarkup(
 		createElement(ChatSessionStatus, {
@@ -450,14 +464,15 @@ const asksRow = (asks_open) => ({
 	asks_open,
 });
 
-test("the asks mark draws the caller's count in calm neutral ink", () => {
+test("the asks mark draws the caller's count with a neutral glyph and readable count ink", () => {
 	const markup = asksMark({ row: asksRow(undefined), open: 2 });
 	assert.match(markup, /lucide-message-circle-question/);
 	assert.match(markup, /text-ink-muted/);
-	assert.doesNotMatch(markup, /text-accent/);
+	assert.doesNotMatch(markup, /text-accent|text-warning/);
+	assert.match(markup, /lucide-message-circle-question[^>]+text-ink-muted/);
 	const numeral = markup.match(/<span class="([^"]*)">2<\/span>/);
 	assert.ok(numeral, "the count digits render in their own span");
-	assert.match(numeral[1], /text-ink-dim/);
+	assert.match(numeral[1], /text-ink-muted/);
 	assert.doesNotMatch(numeral[1], /text-accent/);
 	assert.match(
 		markup,
@@ -558,7 +573,7 @@ const renderRow = (row) =>
  * `delegating`'s alone, and a queued glyph is never drawn over a louder glyph.
  */
 for (const [code, icon] of [
-	["approval", "lucide-message-circle-question"],
+	["approval", "lucide-shield-alert"],
 	["answer", "lucide-message-circle-question"],
 	["wedged", "lucide-equal-approximately"],
 	["busy", "lucide-loader-circle"],
@@ -581,14 +596,14 @@ for (const [code, icon] of [
 	});
 }
 
-test("an unread completion keeps its calm neutral dot while children run without background_work", () => {
+test("an unread completion keeps its accent dot while children run without background_work", () => {
 	const html = renderRow({
-		status: { code: "complete", label: "complete, unread" },
-		attention: { unseen: true },
+		status: { code: "complete", label: "Complete" },
+		attention: { unseen: true, human_unread: directReply() },
 		subagents_running: 2,
 	});
 	assert.match(html, /data-unread-dot=""/);
-	assert.match(html, /bg-ink-muted/);
+	assert.match(html, /bg-accent/);
 	assert.doesNotMatch(html, /lucide-check|text-success/);
 	assert.equal(
 		(html.match(/fill="currentColor"/g) ?? []).length,
@@ -608,7 +623,7 @@ const LANE =
 for (const [code, icon] of [
 	["idle", "lucide-circle "],
 	["complete", "lucide-circle "],
-	["approval", "lucide-message-circle-question"],
+	["approval", "lucide-shield-alert"],
 	["error", "lucide-circle-alert"],
 	["busy", "lucide-loader-circle"],
 	["attached", "lucide-circle "],
@@ -814,16 +829,10 @@ test("the count may come from the row's own field as well as the caller", () => 
 	assert.match(markup, />3</);
 });
 
-test("[M-sidebar-approval-asks1] an approval with an open ask draws ONE bubble, and says the count", () => {
-	/*
-	 * THE REMAINING TWO-BUBBLE CASE (the operator's report, and what #2053 left
-	 * deferred): `withQueuedAskStatus` returns early for any code but `answer`, so
-	 * an approval parked beside an open ask still drew the status cell's amber
-	 * question bubble AND the ask mark's accent one. The approval owns that glyph,
-	 * so the mark yields and the count rides the sentence.
-	 */
+test("[M-sidebar-approval-asks1] an approval with an open ask draws one shield and says the count", () => {
 	const one = cluster(APPROVAL(), 1);
-	assert.equal(questionGlyphs(one), 1);
+	assert.equal(questionGlyphs(one), 0);
+	assert.match(one, /lucide-shield-alert/);
 	// The one glyph is the status cell's: the ask mark, whose root is a labelled
 	// image, is not drawn at all.
 	assert.doesNotMatch(one, /role="img"/);
@@ -832,7 +841,9 @@ test("[M-sidebar-approval-asks1] an approval with an open ask draws ONE bubble, 
 	// false under a blocking approval.
 	assert.doesNotMatch(one, /not blocked on you/);
 	const two = cluster(APPROVAL(), 2);
-	assert.equal(questionGlyphs(two), 1);
+	assert.equal(questionGlyphs(two), 0);
+	assert.match(two, /lucide-shield-alert/);
+	assert.match(two, /tabular-nums[^>]*>2<\/span>/);
 	assert.match(two, /sr-only">Approval needed\. 2 asks</);
 	// The code keeps its own ink: this is a blocking gate, not a resting row.
 	assert.match(two, /text-warning/);
@@ -911,6 +922,97 @@ test("[M-sidebar-answer-nocount] a count the wire could not state leaves the blo
 		assert.equal(questionGlyphs(markup), 1);
 		assert.match(markup, /Answer needed/);
 	}
+});
+
+test("a retained failure keeps a separate dot only when work or a gate displaces it", () => {
+	const attention = {
+		unseen: true,
+		completion_token: "wake",
+		human_unread: {
+			sequence: 4,
+			at_ms: 123,
+			completion_token: "failure",
+			anchor_id: "reply",
+			kind: "error",
+		},
+	};
+	for (const pinned of [true, false]) {
+		for (const [code, glyph] of [
+			["busy", "lucide-loader-circle"],
+			["approval", "text-warning"],
+			["complete", "text-danger"],
+		]) {
+			const row = askRow({ pinned, attention, status: { code, label: code } });
+			const html = cluster(row, 0);
+			assert.ok(html.includes(glyph));
+			assert.equal(
+				html.match(/data-unread-dot/g)?.length ?? 0,
+				code === "complete" ? 0 : 1,
+			);
+			assert.equal(html.match(/, unread/g)?.length, 1);
+		}
+	}
+});
+
+test("neither a legacy watermark nor an unnamed reply is an unread message", () => {
+	for (const code of [
+		"complete",
+		"error",
+		"interrupted",
+		"busy",
+		"approval",
+		"answer",
+	]) {
+		for (const human_unread of [
+			undefined,
+			null,
+			{ ...directReply(), completion_token: "" },
+		]) {
+			const row = askRow({
+				status: { code, label: code },
+				attention: { unseen: true, completion_token: "ambient", human_unread },
+			});
+			assert.doesNotMatch(cluster(row, 1), /data-unread-dot|, unread/);
+		}
+	}
+});
+
+test("one accent dot for a reply, independent of a live ask, work and approval", () => {
+	const direct = directReply();
+	const latest = {
+		completion_token: "later",
+		unseen: true,
+		human_unread: direct,
+	};
+	for (const [code, glyph] of [
+		["busy", "lucide-loader-circle"],
+		["approval", "text-warning"],
+		["error", "text-danger"],
+	]) {
+		const row = askRow({ status: { code, label: code }, attention: latest });
+		const html = cluster(row, 2);
+		assert.ok(html.includes(glyph), `${code} still owns its glyph`);
+		assert.equal(html.match(/data-unread-dot/g)?.length, 1);
+		assert.equal(html.match(/, unread/g)?.length, 1);
+		assert.equal(questionGlyphs(html), code === "approval" ? 0 : 1);
+	}
+	const read = askRow({
+		status: { code: "complete", label: "Done" },
+		asks_open: 1,
+		attention: { ...latest, human_unread: null },
+	});
+	assert.doesNotMatch(cluster(read, 1), /data-unread-dot|, unread/);
+	assert.equal(questionGlyphs(cluster(read, 1)), 1);
+	const [settled] = withQueuedAskStatuses([read], new Map());
+	assert.equal(openAskCount(settled), null);
+	assert.equal(sectionOf(settled, Date.now(), "active"), "older");
+	const [unavailable] = withQueuedAskStatuses([read], null);
+	assert.equal(sectionOf(unavailable, Date.now(), "active"), "unread");
+	const [notice] = withQueuedAskStatuses([read], new Map(), undefined, {
+		[read.session_id]: 111,
+	});
+	assert.equal(sectionOf(notice, Date.now(), "active"), "unread");
+	assert.doesNotMatch(cluster(notice, 0), /data-unread-dot|, unread/);
 });
 
 test("other codes pass through untouched", () => {
@@ -992,7 +1094,7 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 	const source = readFileSync(SIDEBAR, "utf8").replace(/\s+/g, " ");
 	assert.match(
 		source,
-		/const matching = useMemo\( \(\) => withQueuedAskStatuses\(searchedRows, asksBySession\), \[searchedRows, asksBySession\], \);?/,
+		/const matching = useMemo\( \(\) => withQueuedAskStatuses\( *searchedRows, asksBySession, askOpenedAt, agentNotices,? *\), \[searchedRows, asksBySession, askOpenedAt, agentNotices\], \);?/,
 	);
 	// Accepts `useMemo` wrapping `pinnedRows` and `unpinnedRows` over `matching`.
 	assert.match(
@@ -1103,11 +1205,12 @@ test("[M-switcher-asks] one ask glyph per switcher row, in every state", () => {
 		undefined,
 	);
 	assert.equal(askGlyphs(switcherCluster(wireRow("recent", "idle"), 1)), 1);
-	// approval + 2 asks: the status cell's amber bubble already spends the glyph,
-	// so the mark yields - the row keeps exactly one bubble, and the count is
+	// approval + 2 asks: the status cell's warning shield already spends the glyph,
+	// so the mark yields - the row keeps exactly one shield, and the count is
 	// heard in the status sentence rather than drawn a second time.
 	const approval = switcherCluster(wireRow("approval", "idle"), 2);
-	assert.equal(askGlyphs(approval), 1);
+	assert.equal(askGlyphs(approval), 0);
+	assert.match(approval, /lucide-shield-alert/);
 	assert.match(approval, /2 asks/);
 	// Nothing outstanding draws no mark at all, which is what keeps the title edge
 	// where it was on every row without a question.

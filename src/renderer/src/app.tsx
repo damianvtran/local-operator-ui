@@ -6,12 +6,20 @@ import {
 import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
-import { Suspense, lazy, memo, useEffect, useMemo } from "react";
+import {
+	Suspense,
+	lazy,
+	memo,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+} from "react";
 import {
 	Navigate,
 	Route,
 	createRoutesFromElements,
 	matchRoutes,
+	useLocation,
 	useNavigate,
 	useRoutes,
 } from "react-router-dom";
@@ -26,6 +34,7 @@ import {
 } from "@features/aida/use-aida-target";
 import { BrowserRoutePending } from "@features/browser/components/browser-workspace";
 import { useConsentAttentionLifetime } from "@features/browser/hooks/use-consent-attention-lifetime";
+import { observeBrowserHandoffRoute } from "@features/chat/ask-browser-handoff";
 // ChatPage is the boot route (/ redirects to /chat), so it stays statically
 // imported: lazy-loading it would put a Suspense fallback on first paint.
 import { ArchiveConversationDialog } from "@features/chat/components/archive-conversation-dialog";
@@ -85,6 +94,7 @@ import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
 import { SettingsDialog } from "./features/settings/components/settings-dialog";
 
+import { registerLibraryPagePreloader } from "@features/library/hooks/use-library-queries";
 import { PhonePairingHost } from "@features/phone-pairing/pairing-popup";
 import { QwenVoiceController } from "@features/voice/qwen-voice-controller";
 import { useAgentAvatarLayer } from "@shared/agent-avatar/agent-avatar";
@@ -144,13 +154,18 @@ const ProjectsPage = lazy(() =>
 	})),
 );
 /*
- * The Library page. Lazy like every other route, and mounted only when the
- * backend advertises `features.library` (see the gate below): the nav row hides
- * on the same predicate, so a hand-typed `/library` on an older backend falls
- * to the catch-all rather than rendering a page whose first read 404s.
+ * The Library page. Preloadable like Team Bridge so hovering the sidebar nav
+ * or idling after startup warms the chunk for a 0 ms Suspense open, while
+ * remaining mounted only when the backend advertises `features.library`.
  */
+const libraryPageChunk = preloadableImport(
+	() => import("@features/library/components/library-page"),
+);
+registerLibraryPagePreloader(() => {
+	void libraryPageChunk.preload().catch(() => undefined);
+});
 const LibraryPage = lazy(() =>
-	import("@features/library/components/library-page").then((m) => ({
+	libraryPageChunk.load().then((m) => ({
 		default: m.LibraryPage,
 	})),
 );
@@ -480,6 +495,14 @@ const App: FC = () => {
 		capabilities.data,
 		"team_bridge_conversations",
 	);
+	/* Warm the Library chunk at idle once the backend advertises it. */
+	useEffect(
+		() =>
+			libraryState === "enabled"
+				? preloadWhenIdle(libraryPageChunk.preload)
+				: undefined,
+		[libraryState],
+	);
 	/* Warm the Team Bridge chunk at idle, only for a backend that serves the
 	   route (the same predicate that mounts it): nobody else downloads it. */
 	useEffect(
@@ -597,6 +620,10 @@ const App: FC = () => {
 	 * and remount the current view under the settings dialog.
 	 */
 	const routeContent = useRoutes(routes, backgroundLocation);
+	const actualLocation = useLocation();
+	useLayoutEffect(() => {
+		observeBrowserHandoffRoute(actualLocation.pathname, actualLocation.state);
+	}, [actualLocation]);
 	/*
 	 * Team Bridge banners, watched in the SHELL because the page is the one place
 	 * a banner is not needed. The capability gate is the same one the route and

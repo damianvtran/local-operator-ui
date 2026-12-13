@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "Tác nhân",
 	"ui.hub.pages.tab.teams": "Nhóm",
 	"ui.hub.pages.updating": "Đang cập nhật…",
-	"ui.hub.pages.viewer_unknown": "Không đọc được lượt thích và mục yêu thích nên không thẻ nào hiển thị trạng thái của bạn.",
+	"ui.hub.pages.viewer_unknown": "Không tải được lượt thích và mục yêu thích của bạn.",
 	"ui.hub.pages.signed_out.title": "Đăng nhập để dùng trung tâm",
 	"ui.hub.pages.signed_out.body": "Bạn chưa đăng nhập vào Radient nên trung tâm không có thông tin xác thực để đọc danh sách tác nhân. Hãy đăng nhập ở trang cài đặt, rồi thử lại.",
 	"ui.hub.pages.load_failed.title": "Không tải được trung tâm",
@@ -57,5 +57,18 @@
 	"ui.hub.pages.empty.public.title": "Trung tâm đang trống.",
 	"ui.hub.pages.empty.public.body": "Chưa ai xuất bản tác nhân nào. Tác nhân của bạn có thể là tác nhân đầu tiên.",
 	"ui.hub.pages.clear.filter": "Xóa bộ lọc",
-	"ui.hub.pages.clear.search": "Xóa tìm kiếm"
+	"ui.hub.pages.clear.search": "Xóa tìm kiếm",
+	"ui.hub.pages.teams.recommended": "Nhóm được đề xuất",
+	"ui.hub.pages.teams.more": "Các nhóm khác",
+	"ui.hub.pages.teams.search": "Tìm nhóm theo tên, vai trò hoặc nhiệm vụ",
+	"ui.hub.pages.teams.add": "Thêm nhóm",
+	"ui.hub.pages.teams.add_named": "Thêm nhóm “{name}”",
+	"ui.hub.pages.teams.sign_in": "Đăng nhập trên thiết bị này để thêm nhóm.",
+	"ui.hub.pages.teams.add_sign_in": "Bạn chưa đăng nhập trên thiết bị này. Đăng nhập rồi thử thêm nhóm lần nữa.",
+	"ui.hub.pages.teams.add_failed": "Không thêm được nhóm.",
+	"ui.hub.pages.teams.adding": "Đang thêm…",
+	"ui.hub.pages.teams.added": "Đã thêm nhóm “{name}”.",
+	"ui.hub.pages.teams.page_only": "Chỉ tìm trong các nhóm trên trang này.",
+	"ui.hub.pages.agent.preview": "Xem trước tác nhân “{name}”",
+	"ui.hub.pages.agent.details": "Xem chi tiết"
 }

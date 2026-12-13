@@ -61,7 +61,8 @@ export const MUSIC_JOB_TYPE = "music";
 export const jobRowCanCancel = (row: SubagentRow): boolean =>
 	(row.jobType === VIDEO_JOB_TYPE || row.jobType === MUSIC_JOB_TYPE) &&
 	isOpenRow(row) &&
-	row.music?.stage !== "cancel_requested";
+	row.music?.stage !== "cancel_requested" &&
+	row.video?.stage !== "cancel_requested";
 
 /**
  * The frozen `not_found` phrase, as the fallback for a refusal that arrived

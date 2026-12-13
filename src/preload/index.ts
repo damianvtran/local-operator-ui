@@ -41,7 +41,12 @@ import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../shared/browser-address-history";
-import type { BrowserHandoff } from "../shared/browser-handoff";
+import type {
+	BrowserHandoffRequest,
+	BrowserHandoffReservation,
+	BrowserHandoffSlot,
+	BrowserPresentationIdentity,
+} from "../shared/browser-handoff";
 import type { MediaPermissionDecision } from "../shared/browser-media-permission";
 import type {
 	HumanTabAction,
@@ -106,8 +111,11 @@ import { receiptEpochMs } from "../shared/snapshot-receipt";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
+	TeamBridgeNotifyOwner,
 	TeamBridgeNotifyRequest,
 	TeamBridgeOpenResult,
+	TeamBridgeReadReceipt,
+	TeamBridgeReadTarget,
 } from "../shared/team-bridge-notify";
 import {
 	type WebauthnRequestPayload,
@@ -287,6 +295,12 @@ const api = {
 		teamBridge: {
 			setAuthority: (authority: TeamBridgeNotifyAuthority): Promise<void> =>
 				ipcRenderer.invoke("team-bridge:authority", authority),
+			readTargets: (
+				owner: TeamBridgeNotifyOwner,
+			): Promise<TeamBridgeReadTarget[]> =>
+				ipcRenderer.invoke("team-bridge:read-targets", owner),
+			dismissRead: (receipt: TeamBridgeReadReceipt): Promise<void> =>
+				ipcRenderer.invoke("team-bridge:dismiss-read", receipt),
 			notify: (input: TeamBridgeNotifyRequest): Promise<{ shown: boolean }> =>
 				ipcRenderer.invoke("team-bridge:notify", input),
 			/** Main derives the current viewer/epoch; the renderer supplies only the
@@ -500,6 +514,7 @@ const api = {
 					condensed?: boolean;
 					displayMode?: "by-turn" | "by-response";
 					hideCrossSession?: boolean;
+					sideConversation?: boolean;
 				},
 				// The contract's own type rather than a fourth transcription of the
 				// frame: a local copy is where a new field (here `status`, which
@@ -1314,6 +1329,7 @@ const api = {
 			query: string,
 			forward: boolean,
 			next: boolean,
+			presentation?: BrowserPresentationIdentity,
 		): Promise<unknown> =>
 			ipcRenderer.invoke(
 				"browser-page-control",
@@ -1322,12 +1338,17 @@ const api = {
 				query,
 				forward,
 				next,
+				presentation,
 			),
-		setChordFocus: (focused: boolean): Promise<void> =>
-			ipcRenderer.invoke("browser-set-chord-focus", focused),
-		reopenTab: (sessionId?: string | null): Promise<unknown> =>
-			ipcRenderer.invoke("browser-reopen-tab", sessionId ?? null),
-		focusPage: (): Promise<void> => ipcRenderer.invoke("browser-focus-page"),
+		setChordFocus: (focused: boolean, fence?: number): Promise<void> =>
+			ipcRenderer.invoke("browser-set-chord-focus", focused, fence),
+		reopenTab: (
+			sessionId?: string | null,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-reopen-tab", sessionId ?? null, presentation),
+		focusPage: (presentation?: BrowserPresentationIdentity): Promise<void> =>
+			ipcRenderer.invoke("browser-focus-page", presentation),
 		/** S6b: open/close the native approvals card. The renderer passes the
 		 * locale and direction it resolved: the card is a SECOND DOCUMENT whose
 		 * lang/dir must follow the app, and the renderer is the process that owns
@@ -1395,8 +1416,11 @@ const api = {
 			action: HumanTabAction,
 		): Promise<HumanTabActionOutcome> =>
 			ipcRenderer.invoke("browser-tab-action", tabId, action),
-		newTab: (sessionId?: string | null): Promise<unknown> =>
-			ipcRenderer.invoke("browser-new-tab", sessionId ?? null),
+		newTab: (
+			sessionId?: string | null,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-new-tab", sessionId ?? null, presentation),
 		/** The strip's actions menu: a native popup owned by main (LOH-13
 		 * operator report). The request is validated there; the answer is the
 		 * selected item id or null for a dismissal. */
@@ -1404,19 +1428,29 @@ const api = {
 			request: TabActionsMenuRequest,
 		): Promise<TabActionsMenuSelection> =>
 			ipcRenderer.invoke("browser-tab-actions-menu", request),
-		closeTab: (tabId: number): Promise<unknown> =>
-			ipcRenderer.invoke("browser-close-tab", tabId),
+		closeTab: (
+			tabId: number,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-close-tab", tabId, presentation),
 		/** A bulk close: `{ mode: "ids", tabIds }` for tabs the user could see, or
 		 * `{ mode: "conversation", sessionId }` which MAIN resolves at execution time
 		 * (design R5 — a list computed in the renderer would miss a tab an agent opened
 		 * while the band was open). Main validates the shape rather than trusting it. */
 		closeTabs: (intent: unknown): Promise<unknown> =>
 			ipcRenderer.invoke("browser-close-tabs", intent),
-		activateTab: (tabId: number, trusted?: boolean): Promise<unknown> =>
-			ipcRenderer.invoke("browser-activate-tab", tabId, trusted),
+		activateTab: (
+			tabId: number,
+			trusted?: boolean,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-activate-tab", tabId, trusted, presentation),
+		beginHandoff: (
+			request: BrowserHandoffRequest,
+		): Promise<BrowserHandoffReservation | null> =>
+			ipcRenderer.invoke("browser-begin-handoff", request),
 		presentHandoff: (
-			sessionId: string,
-			handoff: BrowserHandoff,
+			reservation: BrowserHandoffReservation,
 			rect: {
 				x: number;
 				y: number;
@@ -1424,8 +1458,23 @@ const api = {
 				height: number;
 				borderRadius?: number;
 			},
-		): Promise<BrowserHandoff | null> =>
-			ipcRenderer.invoke("browser-present-handoff", sessionId, handoff, rect),
+		): Promise<boolean> =>
+			ipcRenderer.invoke("browser-present-handoff-v2", reservation, rect),
+		confirmHandoff: (
+			reservation: BrowserHandoffReservation,
+		): Promise<boolean> =>
+			ipcRenderer.invoke("browser-confirm-handoff", reservation),
+		cancelHandoff: (
+			sequence: number,
+			slot: BrowserHandoffSlot,
+			expectedFence: number,
+		): Promise<void> =>
+			ipcRenderer.invoke(
+				"browser-cancel-handoff",
+				sequence,
+				slot,
+				expectedFence,
+			),
 		addressHistory: (
 			request: AddressHistoryRequest,
 		): Promise<AddressHistoryResponse> =>
@@ -1433,11 +1482,17 @@ const api = {
 		navigate: (url: string, expectedTabId?: number): Promise<unknown> =>
 			ipcRenderer.invoke("browser-navigate", url, expectedTabId),
 		home: (): Promise<unknown> => ipcRenderer.invoke("browser-home"),
-		reload: (hard = false): Promise<unknown> =>
-			ipcRenderer.invoke("browser-reload", hard),
+		reload: (
+			hard = false,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-reload", hard, presentation),
 		stop: (): Promise<unknown> => ipcRenderer.invoke("browser-stop"),
-		history: (direction: "back" | "forward"): Promise<unknown> =>
-			ipcRenderer.invoke("browser-history", direction),
+		history: (
+			direction: "back" | "forward",
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-history", direction, presentation),
 		setContentRect: (
 			rect: {
 				x: number;
@@ -1446,13 +1501,23 @@ const api = {
 				height: number;
 				borderRadius?: number;
 			} | null,
-		): Promise<unknown> => ipcRenderer.invoke("browser-set-content-rect", rect),
+			fence?: number,
+			takeover?: BrowserHandoffReservation,
+		): Promise<unknown> =>
+			ipcRenderer.invoke("browser-set-content-rect", rect, fence, takeover),
 		setViewVisible: (
 			visible: boolean,
 			ownPage = false,
 			ownStatePage = ownPage,
+			fence?: number,
 		): Promise<unknown> =>
-			ipcRenderer.invoke("browser-set-visible", visible, ownPage, ownStatePage),
+			ipcRenderer.invoke(
+				"browser-set-visible",
+				visible,
+				ownPage,
+				ownStatePage,
+				fence,
+			),
 		handOver: (tabId: number, sessionId: string): Promise<unknown> =>
 			ipcRenderer.invoke("browser-hand-over", tabId, sessionId),
 		revokeHandOver: (tabId: number): Promise<unknown> =>
@@ -1599,18 +1664,29 @@ const api = {
 			id: string,
 			decision: MediaPermissionDecision,
 			trusted: boolean,
-		): Promise<unknown> =>
+			presentation: BrowserPresentationIdentity,
+		): Promise<boolean> =>
 			ipcRenderer.invoke(
 				"browser-media-permission-decide",
 				tabId,
 				id,
 				decision,
 				trusted,
+				presentation,
 			),
 		/** The system-blocked notice's "Open System Settings": main opens the
 		 * fixed macOS pane for that notice (see `media-permissions.ts`). */
-		openMediaSystemSettings: (tabId: number, id: string): Promise<unknown> =>
-			ipcRenderer.invoke("browser-media-permission-open-settings", tabId, id),
+		openMediaSystemSettings: (
+			tabId: number,
+			id: string,
+			presentation: BrowserPresentationIdentity,
+		): Promise<boolean> =>
+			ipcRenderer.invoke(
+				"browser-media-permission-open-settings",
+				tabId,
+				id,
+				presentation,
+			),
 		/** The recovery click on the `unavailable` state (design round 1, D1a).
 		 * No argument: the host restarts the same window's browser, so there is
 		 * nothing for a caller to retarget. */

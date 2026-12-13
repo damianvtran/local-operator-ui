@@ -35,8 +35,11 @@ import {
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
+	TeamBridgeNotifyOwner,
 	TeamBridgeNotifyRequest,
 	TeamBridgeOpenResult,
+	TeamBridgeReadReceipt,
+	TeamBridgeReadTarget,
 } from "./team-bridge-notify";
 
 const DOT_ONLY_VARIABLE_KEY = /^\.+$/;
@@ -3065,7 +3068,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			requestId,
 			command: z
 				.string()
-				.regex(/^\/?[A-Za-z]+$/)
+				.regex(/^(?:\/?[A-Za-z]+|goal-(?:edit|start|stop|finish|dismiss))$/)
 				.max(64),
 			args: z.string().max(DESKTOP_MESSAGE_MAX_CHARS).optional(),
 			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
@@ -3294,6 +3297,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("sessions.seen"),
 			sessionId,
 			completionToken: z.string().uuid(),
+			human: z.literal(true).optional(),
 		})
 		.strict(),
 	/*
@@ -3330,11 +3334,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 							// name a completion, so it is refused here rather than round-tripped
 							// to answer `unknown` for an item the client should not have sent.
 							completionToken: z.string().uuid(),
+							human: z.literal(true).optional(),
 						})
 						/*
 						 * `.strict()` on the ITEM as well as on the arm, because the
 						 * sibling repository's input model is `extra="forbid"`: without
-						 * it an item carrying a third field is stripped here while the
+						 * it an item carrying an unknown field is stripped here while the
 						 * request is answered 422 on the far side — and in the other
 						 * direction a future caller's extra field would be silently
 						 * dropped rather than refused. The two frozen surfaces now
@@ -3369,6 +3374,22 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			tags: z.array(
 				z.object({ id: z.string().optional(), name: z.string() }).strict(),
 			),
+		})
+		.strict(),
+	z.object({ op: z.literal("sessions.checklist"), sessionId }).strict(),
+	z
+		.object({
+			op: z.literal("sessions.checklist.set"),
+			sessionId,
+			change: z
+				.object({
+					message_id: z.string().min(1),
+					source: z.string().regex(/^[0-9a-f]{8}$/),
+					index: z.number().int().nonnegative(),
+					checked: z.boolean(),
+					expected_revision: z.number().int().nonnegative(),
+				})
+				.strict(),
 		})
 		.strict(),
 	z
@@ -4095,6 +4116,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			value: secret.optional(),
 			confirmed: z.boolean().optional(),
 		})
+		.strict(),
+	z.object({ op: z.literal("sessions.side.list"), sessionId }).strict(),
+	z
+		.object({ op: z.literal("sessions.side.create"), sessionId, requestId })
+		.strict(),
+	z
+		.object({ op: z.literal("sessions.side.promote"), sessionId, requestId })
 		.strict(),
 	z
 		.object({
@@ -9468,6 +9496,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	// census, and the app re-reads it rather than caching a stale count.
 	"runtimes.list",
 	"sessions.aside.get",
+	"sessions.side.list",
 	// Reads core's display store (and, for old cards, the hub's admitted history)
 	// and writes nothing the reader can see; a timeout gets the read sentence.
 	"sessions.bridgeCardBody",
@@ -10404,6 +10433,10 @@ export type DesktopAPI = {
 	 */
 	teamBridge?: {
 		setAuthority: (authority: TeamBridgeNotifyAuthority) => Promise<void>;
+		readTargets: (
+			owner: TeamBridgeNotifyOwner,
+		) => Promise<TeamBridgeReadTarget[]>;
+		dismissRead: (receipt: TeamBridgeReadReceipt) => Promise<void>;
 		notify: (input: TeamBridgeNotifyRequest) => Promise<{ shown: boolean }>;
 		syncDirectory: (input: {
 			tenantId: string;
@@ -10475,6 +10508,7 @@ export type DesktopAPI = {
 				condensed?: boolean;
 				displayMode?: "by-turn" | "by-response";
 				hideCrossSession?: boolean;
+				sideConversation?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;
@@ -11679,7 +11713,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 				body: { request_id: request.requestId, name: request.name },
 			};
 		case "imports.sources":
-			return { path: "/v1/desktop/imports/sources", method: "GET" };
+			// The picker lists just the selected source. Old cores ignore this
+			// query and still return counted rows in the same envelope.
+			return {
+				path: "/v1/desktop/imports/sources?presence_only=true",
+				method: "GET",
+			};
 		case "imports.sessions": {
 			const query = new URLSearchParams({ source: request.source });
 			if (request.includeSubagents) query.set("include_subagents", "true");
@@ -12568,7 +12607,10 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/seen`,
 				method: "POST",
-				body: { completion_token: request.completionToken },
+				body: {
+					completion_token: request.completionToken,
+					...(request.human ? { human: true } : {}),
+				},
 			};
 		case "attention.seen":
 			return {
@@ -12586,6 +12628,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 					items: request.items.map((item) => ({
 						session_id: item.sessionId,
 						completion_token: item.completionToken,
+						...(item.human ? { human: true } : {}),
 					})),
 				},
 			};
@@ -12602,6 +12645,17 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: "/v1/desktop/tags",
 				method: "PUT",
 				body: { tags: request.tags },
+			};
+		case "sessions.checklist":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/checklist`,
+				method: "GET",
+			};
+		case "sessions.checklist.set":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/checklist`,
+				method: "PUT",
+				body: request.change,
 			};
 		case "sessions.tags":
 			return {
@@ -13218,6 +13272,18 @@ export function desktopEndpoint(request: DesktopRequest): {
 					value: request.value,
 					confirmed: request.confirmed,
 				},
+			};
+		case "sessions.side.list":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/side-conversations`,
+				method: "GET",
+			};
+		case "sessions.side.create":
+		case "sessions.side.promote":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/side-conversations${request.op === "sessions.side.promote" ? "/promote" : ""}`,
+				method: "POST",
+				body: { request_id: request.requestId },
 			};
 		case "sessions.fork":
 			return {

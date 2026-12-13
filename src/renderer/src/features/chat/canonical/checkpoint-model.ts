@@ -10,7 +10,7 @@
  * answers with them (`sessions.checkpoints`); this module imports them rather
  * than holding a second definition that could drift from the schema. `ts` is
  * the JOURNAL's own epoch SECONDS (the same unit every durable transcript entry
- * carries), converted once in `checkpointClockLabel` the way
+ * carries), converted once in `checkpointDate` the way
  * `transcript-reducer.ts` converts a durable `entry.ts`. Nothing else in this
  * module reads a clock.
  */
@@ -21,10 +21,9 @@ import type { Checkpoint } from "../../../../../shared/desktop-contract";
 /**
  * One mark's visual state, as the rail derives it.
  *
- * `rest` and `preview` are the pointer/focus ladder (quiet dark dash lifting
- * subtly on hover); `active` is the user turn the reader is currently ON
- * (full width in calm `ink-muted`); `unloaded` is a checkpoint whose turn is
- * not in the resident window yet (shortened at 70% opacity) — telling the
+ * `rest` and `preview` are the pointer/focus ladder; `active` is the user
+ * turn the reader is currently ON (the strongest ink); `unloaded` is a
+ * checkpoint whose turn is not in the resident window yet (smaller) — telling the
  * reader a jump will have to load history first.
  */
 export type CheckpointMarkState = "rest" | "preview" | "active" | "unloaded";
@@ -41,10 +40,10 @@ export type CheckpointMarkState = "rest" | "preview" | "active" | "unloaded";
  * caller rather than here, because this module is deliberately DOM-free.
  */
 export const CHECKPOINT_MARK_CLASS: Record<CheckpointMarkState, string> = {
-	rest: "scale-x-50 bg-ink-disabled",
-	preview: "scale-x-85 bg-ink-dim",
-	active: "scale-x-100 bg-ink-muted",
-	unloaded: "scale-x-35 bg-ink-disabled opacity-70",
+	rest: "size-1.5 bg-ink-disabled",
+	preview: "size-2 bg-ink-muted",
+	active: "size-1.5 bg-ink",
+	unloaded: "size-1 bg-ink-disabled",
 };
 
 /**
@@ -80,22 +79,26 @@ export function checkpointTurnCount(
 	return turns;
 }
 
+/** No placeholder date or phantom midnight for an old or malformed stamp. */
+export function checkpointDate(ts: number): Date | null {
+	if (!Number.isFinite(ts) || ts <= 0) return null;
+	const date = new Date(ts * 1000);
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
 /**
  * The clock a user checkpoint's label carries, e.g. "3:42 PM" in an English
  * locale — or "15:42" where the reader's locale spells a 24-hour clock.
  *
- * `ts` is epoch seconds (see the header) and the conversion to milliseconds
- * happens exactly here. THE SHAPE IS THE LOCALE'S, not a pattern chosen here:
+ * THE SHAPE IS THE LOCALE'S, not a pattern chosen here:
  * this asks `formatTime` (`@shared/i18n`) for the hour and minute the active
  * locale spells. A malformed or zero `ts` yields `""` rather than "12:00 AM",
  * so a label built from it simply omits the time half instead of lying about
  * it.
  */
 export function checkpointClockLabel(ts: number): string {
-	if (!Number.isFinite(ts) || ts <= 0) return "";
-	const date = new Date(ts * 1000);
-	if (Number.isNaN(date.getTime())) return "";
-	return formatTime(date, { hour: "numeric", minute: "2-digit" });
+	const date = checkpointDate(ts);
+	return date ? formatTime(date, { hour: "numeric", minute: "2-digit" }) : "";
 }
 
 /**

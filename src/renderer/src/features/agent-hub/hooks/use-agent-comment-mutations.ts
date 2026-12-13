@@ -8,7 +8,7 @@ import type {
 	UpdateAgentCommentRequest,
 } from "@shared/api/radient/types";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { t } from "../../../../../i18n/messages";
 import { agentCommentsKeys } from "./use-agent-comments-query"; // Import query keys
@@ -35,7 +35,6 @@ export const useCreateAgentCommentMutation = () => {
 			queryClient.invalidateQueries({
 				queryKey: agentCommentsKeys.list(variables.agentId),
 			});
-			showSuccessToast(t("ui.hub.comments.mutation.posted"));
 		},
 		onError: (error) => {
 			showErrorToast(
@@ -68,7 +67,6 @@ export const useUpdateAgentCommentMutation = () => {
 			queryClient.invalidateQueries({
 				queryKey: agentCommentsKeys.list(variables.agentId),
 			});
-			showSuccessToast(t("ui.hub.comments.mutation.updated"));
 		},
 		onError: (error) => {
 			showErrorToast(
@@ -97,7 +95,6 @@ export const useDeleteAgentCommentMutation = () => {
 			queryClient.invalidateQueries({
 				queryKey: agentCommentsKeys.list(variables.agentId),
 			});
-			showSuccessToast(t("ui.hub.comments.mutation.deleted"));
 		},
 		onError: (error) => {
 			showErrorToast(

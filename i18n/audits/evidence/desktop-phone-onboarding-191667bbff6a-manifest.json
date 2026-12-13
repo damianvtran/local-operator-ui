@@ -1,0 +1,163 @@
+{
+  "schema": 1,
+  "date": "2026-12-10",
+  "status": "audited-source-only",
+  "scope": "Independent linguistic audit of 8 new and 4 changed app-first phone setup messages. No visual or device claim. Nonblocking findings are retained in the receipts.",
+  "reviewed_worktree_base": "1c8f9ae78af562a57eaa6ca2be848478b35f5a07",
+  "namespace": "ui.providers",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.providers/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.providers.json",
+    "sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.providers.context.json",
+    "sha256": "e04ea8bb9d1e4a79c3280f8a28cca83e222e15c9ab1015f8a8e2733494c0fb83"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "1aa2a73efcbe",
+    "model": "openai/gpt-6.2-sol"
+  },
+  "guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "records": [
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-es",
+      "receipt": "i18n/receipts/191667bbff6a-es.json",
+      "receipt_sha256": "62756b04c8a3074957f2657f0476b5d46b73d82471bc62c028a80ed204ab8c94",
+      "result": "clean-with-findings",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 0
+      },
+      "session": "191667bbff6a",
+      "locale": "es",
+      "target_sha256": "310593a63bcebc7939f22ed29573cedb6f0c5968e42858e2aa6fa885b881a52e",
+      "finding_keys": [
+        "ui.providers.phone.guide.continue"
+      ]
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-fr",
+      "receipt": "i18n/receipts/191667bbff6a-fr.json",
+      "receipt_sha256": "52a63cfeac7ac3ba33ed6bdec615032b4d7c231fa405914086881ea158a0262b",
+      "result": "clean-with-findings",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 2,
+        "nit": 1
+      },
+      "session": "191667bbff6a",
+      "locale": "fr",
+      "target_sha256": "2eb5063c7d6f4331ef2228dcd1b3d200c1bb7ede5ff1cc019f0def8daa75213a",
+      "finding_keys": [
+        "ui.providers.phone.guide.continue",
+        "ui.providers.phone.offer.body",
+        "ui.providers.phone.guide.browser_title"
+      ]
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-hi",
+      "receipt": "i18n/receipts/191667bbff6a-hi.json",
+      "receipt_sha256": "fa7be024bf5af94fd3872f16e8d32c10657b8362e8d86841591defc617553336",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "session": "191667bbff6a",
+      "locale": "hi",
+      "target_sha256": "146da7e2978e0fc19731de7b9f399d0806c442adcdc87c106f7c074d5e7a52f5",
+      "finding_keys": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-ru",
+      "receipt": "i18n/receipts/191667bbff6a-ru.json",
+      "receipt_sha256": "b8a73d7637b91ef037c0b4650496c9e2dd45cdbf2304932937bae1cdb540cc8c",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "session": "191667bbff6a",
+      "locale": "ru",
+      "target_sha256": "f836b4d53fe1bef0f6bbb7df726c026e0cfeed152e4af9db572efa72be095664",
+      "finding_keys": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-ur",
+      "receipt": "i18n/receipts/191667bbff6a-ur.json",
+      "receipt_sha256": "349860f0c3c743da0e7ce75187dc960ecbba93b7e74ddabee316fae3e58ea08d",
+      "result": "clean-with-findings",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 1
+      },
+      "session": "191667bbff6a",
+      "locale": "ur",
+      "target_sha256": "364dd715411d9fe9225250d46ce7c9c8ef747a50988f1ef01194a6527ff8ed72",
+      "finding_keys": [
+        "ui.providers.phone.guide.browser_title"
+      ]
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-vi",
+      "receipt": "i18n/receipts/191667bbff6a-vi.json",
+      "receipt_sha256": "6f35f6063b0ffbf2264332e18867cdbf01483c6e739007cdcee728b8c9691702",
+      "result": "clean-with-findings",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 1
+      },
+      "session": "191667bbff6a",
+      "locale": "vi",
+      "target_sha256": "603677d5eb2020d39712664a7d2d5631cb680c1a67f659156b63068176bf034e",
+      "finding_keys": [
+        "ui.providers.phone.guide.browser_steps",
+        "ui.providers.phone.guide.browser_title"
+      ]
+    },
+    {
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "191667bbff6a-zh-CN",
+      "receipt": "i18n/receipts/191667bbff6a-zh-CN.json",
+      "receipt_sha256": "3b4f68db850532d1526b41c1a12c6ded1d8e14a9502ee447222df04b2f17ba4b",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "session": "191667bbff6a",
+      "locale": "zh-CN",
+      "target_sha256": "41651cf5278dc5fdf25bb3925727aca118fc3902696ca4877300287acaf8a9e7",
+      "finding_keys": []
+    }
+  ]
+}

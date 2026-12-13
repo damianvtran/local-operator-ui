@@ -16,6 +16,7 @@ import {
 	MessageCircleQuestion,
 	MessageSquare,
 	Pause,
+	ShieldAlert,
 	WifiOff,
 } from "lucide-react";
 import {
@@ -87,35 +88,9 @@ export function openAskCount(
  * the digits, so a screen reader hears "2 asks, the agent is not waiting on
  * you" instead of "two".
  *
- * ## The ink: the accent glyph, the row's own count ink
- *
- * It was `ink-muted` throughout, which is the role for a hint, and the whole mark
- * read as one: a queued question is the one thing on the row that is ACTIONABLE
- * by the reader, and in the quiet ink it stated nothing he could act on at a
- * glance. `accent` is the ink this app already spends on the same fact everywhere
- * else - the composer's ask item (`composer-status-row.tsx`: "`1 question
- * waiting` with an accent mark") and the phone's ask chip - so the row, the chip
- * and the phone name one state with one colour, and the mark stays DISTINCT from
- * the approval arm beside it (`warning`): an approval is BLOCKING, a queued ask
- * is not, which is the distinction §5.0's header rule exists for.
- *
- * THE ACCENT CARRIES THE GLYPH AND ONLY THE GLYPH (design round 1, D1). This row
- * can be `row-selected` or `row-hover`, and against those two grounds `accent`
- * measures 4.24:1 (tokyoNight) and 4.49:1 (tokyoNightStorm) at worst over the
- * fifty-nine palettes - under SC 1.4.3's 4.5:1 for the 12px COUNT DIGITS. The
- * 14px glyph is a GRAPHIC and clears its 3:1 floor there, so the colour the mark
- * is for stays where it is legal; the numeral - which is READ text, not a
- * graphic - takes `ink-muted`, whose worst pair over every ground this row can
- * sit on is 5.53:1 (kanagawaLotus on `sunken`; 5.63:1 on `row-selected`). Both
- * halves are asserted in `scripts/contrast-contract.mjs` ("session row ask
- * mark").
- *
- * WHAT THIS COSTS, since the accent is a budget rather than a free role: a row
- * can now draw two accent spends at once - the busy spinner and this glyph - on
- * a session that is working with questions outstanding. That is the state the
- * mark exists for (the two facts are separate, §5.0), the two are different
- * glyphs, and § 2's budget is about spends PER SCREEN rather than per row, so
- * this is accepted rather than overlooked.
+ * A queued question is not a blocking approval or a new reply. Preserve
+ * that distinction in monochrome too: a quiet bubble and count, a warning
+ * shield for the gate, and the accent dot only for actual unread content.
  *
  * ## Where the count comes from
  *
@@ -127,21 +102,8 @@ export function openAskCount(
  * caller that holds a canonical row rather than the aggregate, and for a
  * backend that starts publishing it.
  *
- * ## An APPROVAL row keeps its own bubble, so this mark yields to it
- *
- * An approval parked beside an open ask drew TWO question bubbles: the status
- * cell's amber one (code `approval`) and this mark's accent one. One glyph spent
- * twice reads as two questions - the operator's report, 2026-11-22 - and the
- * status cell is where every row's state is read, so the APPROVAL owns that
- * glyph on that row and this mark draws nothing there. The glyph is the same on
- * both, and the ink is what separates the two facts; a reader must not have to
- * count bubbles to know whether the agent is blocked.
- *
- * The count does not disappear with the mark: it rides the derived row
- * (`withQueuedAskStatus`) into the status cell's spoken name and the row's
- * tooltip ({@link approvalAsksSentence}) - the channels a mark that is not drawn
- * cannot claim. Every other code keeps its mark, because only `approval` already
- * spends this glyph on the same fact.
+ * An approval already has a stronger glyph. Keep the digits next to it,
+ * and let the status speak the count, not the nonblocking ask sentence.
  */
 export function ChatAsksOutstanding({
 	row,
@@ -154,11 +116,17 @@ export function ChatAsksOutstanding({
 	open?: number | null;
 }) {
 	useI18nLocale();
-	// An approval's own status mark IS the question bubble (see the docblock):
-	// drawing this one beside it spends the same glyph twice.
-	if (row.status?.code === "approval") return null;
 	const count = openAskCount(row, open);
 	if (count === null) return null;
+	// The stronger approval shield owns the glyph and speaks the count.
+	// Keeping just the digits here avoids both a second bubble and a false
+	// "not blocked" announcement while the decision is pending.
+	if (row.status?.code === "approval")
+		return (
+			<span aria-hidden="true" className="tabular-nums text-ink-muted text-xs">
+				{count}
+			</span>
+		);
 	return (
 		/*
 		 * ONE NAME, ONE PLACE (agent review round 1, NIT-2). This node used to carry
@@ -176,17 +144,13 @@ export function ChatAsksOutstanding({
 			})}
 			className={cn("inline-flex shrink-0 items-center gap-0.5")}
 		>
-			{/*
-			 * Calm neutral ink ladder (§8.5): queued asks are non-blocking, so both
-			 * the glyph (`text-ink-muted`) and digits (`text-ink-dim`) stay neutral,
-			 * preserving `text-warning` exclusively for blocking approvals/gates.
-			 */}
+			{/* Keep the number before its glyph, as on the approval arm. */}
+			<span className="tabular-nums text-ink-muted text-xs">{count}</span>
 			<MessageCircleQuestion
 				aria-hidden="true"
 				size={14}
-				className={cn("text-ink-muted")}
+				className="text-ink-muted forced-colors:text-[CanvasText]"
 			/>
-			<span className={cn("tabular-nums text-ink-dim text-xs")}>{count}</span>
 		</span>
 	);
 }
@@ -198,7 +162,7 @@ export function ChatAsksOutstanding({
  * WHY (operator report, 2026-11-07): a session whose turn had ended with a
  * subagent and a job still at work read as idle. The lane is ADDED under every
  * status glyph and never replaces it: the code says what the TURN did (a check,
- * an approval bubble, a spinner), the lane says children are still busy - two
+ * an approval shield, a spinner), the lane says children are still busy - two
  * facts, two channels. It retires the three-bead trio, which only one code
  * could draw (#840/#1503) and which the operator ruled out as a bead cluster.
  *
@@ -250,8 +214,10 @@ export function BackgroundWorkLane({ className }: { className?: string }) {
  * here would make a second source of truth.
  */
 export function statusLabelText(
-	row: Pick<CanonicalSessionRow, "status">,
+	row: Pick<CanonicalSessionRow, "status" | "attention">,
 ): string | undefined {
+	if (retainedFailure(row))
+		return t("ui.chat.canonical.notice.stopped_with_error");
 	if (row.status?.code === "recent") return t("ui.chat.sidebar.row.recent");
 	return row.status?.label;
 }
@@ -271,27 +237,8 @@ export function statusLabelText(
  * guard (the second literal) both failed on. Anything that renders this
  * sentence therefore renders it WHOLE; no call site may add the level itself.
  *
- * Gated on `unreadMark`, not on `row.attention?.unseen`, and the gating is the
- * contract rather than a preference: this module's own test asserts that an
- * ACKNOWLEDGED row renders IDENTICALLY to an unacknowledged one for every code
- * that draws NO mark, so an unconditional suffix changes what an acknowledged
- * busy, wedged or gated row says - and a busy row claiming ", unread" is the
- * reported defect in the one place the ink cannot show it.
- *
- * The marks are the predicate's three: `complete`, and the `error` and
- * `interrupted` codes the runtime labels "Unseen error" / "Unseen interruption"
- * and ranks as outstanding completions. The suffix is the translated `ui.chat.sidebar.row.unread_suffix`, not an English literal, so this sentence and the visible tooltip name the same level in the same language.
- *
- * THE TWO FAILURE CODES THEREFORE SAY "UNSEEN" TWICE - "Unseen error, unread" -
- * and that redundancy is ACCEPTED rather than trimmed (design D4 and QA Q-2 both
- * raised it). Gating the suffix on `unreadMark === "complete"` would be a
- * SECOND rule about which codes carry the suffix, which is the two-derivations
- * class this whole change removes: the suffix would become the check's property
- * rather than the mark's, and a counted row's name would say nothing about the
- * mark it draws. It is also the CLIENT's own statement of the level, where the
- * "Unseen" in the label is the backend's word for it - which is what keeps the
- * name true if that label is ever reworded for a code whose ink does not step
- * between read and unseen.
+ * A separate reply can remain unread while another turn runs. A pending
+ * question alone, and the broader receipt level, never add this suffix.
  */
 export function statusSpokenText(
 	row: CanonicalSessionRow,
@@ -314,7 +261,7 @@ export function statusSpokenText(
 			t("ui.chat.sidebar.row.recent"));
 	/*
 	 * THE APPROVAL'S ASK COUNT CLOSES THE NAME (operator, 2026-11-22): on that one
-	 * code the ask mark yields the glyph to the status bubble, so this sentence is
+	 * code the ask mark yields the glyph to the status shield, so this sentence is
 	 * the only place the count is heard. Every other code keeps its mark and stays
 	 * silent here - the mark's own `aria-label` states it once.
 	 */
@@ -399,9 +346,9 @@ export function approvalAsksSentence(
  * ## What it leaves alone
  *
  * `approval`'s CODE is never touched - a blocking gate keeps its own amber
- * bubble and its own label, `approvalAsksSentence`'s docblock says why - but its
+ * shield and its own label, `approvalAsksSentence`'s docblock says why - but its
  * count is carried onto the row, because the ask mark YIELDS that glyph to the
- * bubble ({@link ChatAsksOutstanding}) and a fact no mark states has to be said
+ * shield ({@link ChatAsksOutstanding}) and a fact no mark states has to be said
  * in words. `answer` with NO count is a blocking question gate with no queue row
  * behind it, so its glyph is the only ask mark and stays.
  *
@@ -415,16 +362,17 @@ export function withQueuedAskStatus(
 	open?: number | null,
 ): CanonicalSessionRow {
 	const count = openAskCount(row, open);
-	if (count === null) return row;
+	const staleQueued = open === 0 && (row.asks_open ?? 0) > 0;
+	if (count === null && !staleQueued) return row;
+	const carried = count === row.asks_open ? row : { ...row, asks_open: count };
 	if (row.status?.code === "approval") {
 		// The glyph and the label stay the approval's; only the count joins them, so
 		// the status sentence and the tooltip can state it.
-		return { ...row, asks_open: count };
+		return carried;
 	}
 	if (row.status?.code !== "answer") return row;
 	// The derived row carries the count its own mark will draw, so a reader of the
 	// row never has to reach for the caller's map to say how many there are.
-	const carried = { ...row, asks_open: count };
 	if (row.live_state === "busy") {
 		// "Working" is the word the wire gives an ordinary busy row
 		// (`wire.session_status.working`), so a busy row with an ask does not read
@@ -462,10 +410,29 @@ export function withQueuedAskStatus(
 export function withQueuedAskStatuses(
 	rows: readonly CanonicalSessionRow[],
 	asksBySession: ReadonlyMap<string, number> | null | undefined,
+	openedAt?: ReadonlyMap<string, number>,
+	notifications?: Readonly<Record<string, number>>,
 ): CanonicalSessionRow[] {
-	return rows.map((row) =>
-		withQueuedAskStatus(row, asksBySession?.get(row.session_id)),
-	);
+	return rows.map((row) => {
+		const id = row.session_id;
+		const count =
+			asksBySession?.get(id) ??
+			(asksBySession && row.locality !== "remote" ? 0 : undefined);
+		const resolved = withQueuedAskStatus(row, count);
+		const ask = openedAt?.get(id);
+		const notice = notifications?.[id];
+		// Only the aggregate knows that a previously open question is gone.
+		// No aggregate response (or a remote row) retains the wire fallback.
+		const open = count ?? resolved.asks_open;
+		if (!ask && !notice && (open ?? 0) === (resolved.asks_open ?? 0))
+			return resolved;
+		return {
+			...resolved,
+			asks_open: open,
+			ask_opened_at_ms: ask,
+			agent_unread_at_ms: notice,
+		};
+	});
 }
 
 /**
@@ -482,11 +449,23 @@ export function withQueuedAskStatuses(
  */
 export type SessionStatusVariant = "row" | "badge";
 
+function retainedFailure(
+	row: Pick<CanonicalSessionRow, "status" | "attention">,
+) {
+	return (
+		unreadMarkKind(row) === "error" &&
+		(row.status?.code === "complete" ||
+			KNOWN_RESTING.has(row.status?.code ?? "recent"))
+	);
+}
+
 export function sessionStatusMark(
 	row: CanonicalSessionRow,
 	variant: SessionStatusVariant = "row",
 ) {
-	const code = row.status?.code;
+	// A later ambient completion must not turn an unread failure into
+	// a successful idle glyph. Work and blocking gates keep precedence.
+	const code = retainedFailure(row) ? "error" : row.status?.code;
 	const linkDown = row.locality === "remote" && row.link_down === true;
 	const reconnecting = linkDown && row.link_reconnecting === true;
 	const uncertainLabel = peerUncertainLabel(row);
@@ -495,14 +474,15 @@ export function sessionStatusMark(
 	 * (link down, reach unknown) answer false inside the predicate itself.
 	 */
 	const backgroundWork = hasBackgroundWork(row);
+	// An unread failure needs no second mark while its danger glyph is
+	// visible. When work or a gate displaces it, the dot carries the read
+	// state independently, just as it does for a successful reply.
+	// A notice may promote the row, but opening this conversation does not
+	// read Notifications. Only a reply can own the dot and spoken suffix.
 	const unreadMark = unreadMarkKind(row);
-	// Completion is still the outcome after reading it; only its attention
-	// mark rests. Keep failures, work and pending gates independent of receipts.
-	const unseenCompletion = unreadMark === "complete";
-	// Unseen completion renders as a calm 6px neutral dot rather than a bright
-	// green check, keeping the right status slot serene across TODAY rows (§8.5).
-	const unreadDot =
-		!uncertainLabel && !linkDown && code === "complete" && unseenCompletion;
+	const unseenCompletion =
+		unreadMark === "complete" || (unreadMark === "error" && code !== "error");
+	const unreadDot = !uncertainLabel && !linkDown && unseenCompletion;
 	const isRow = variant === "row";
 	const Icon = uncertainLabel
 		? HelpCircle
@@ -512,41 +492,42 @@ export function sessionStatusMark(
 				? Hourglass
 				: code === "busy"
 					? LoaderCircle
-					: code === "approval" || code === "answer"
-						? /* Needs input must not share failure's alert ring: warning and danger can converge for colour-blind readers, so the question silhouette carries the distinction. */
-							MessageCircleQuestion
-						: code === "error"
-							? CircleAlert
-							: code === "wedged"
-								? EqualApproximately
-								: code === "scheduled"
-									? Clock
-									: unreadDot
-										? null
-										: code === "interrupted" || code === "dormant"
-											? isRow
-												? backgroundWork
-													? Circle
-													: null
-												: Pause
-											: code === "attached"
+					: code === "approval"
+						? ShieldAlert
+						: code === "answer"
+							? MessageCircleQuestion
+							: code === "error"
+								? CircleAlert
+								: code === "wedged"
+									? EqualApproximately
+									: code === "scheduled"
+										? Clock
+										: unreadDot
+											? null
+											: code === "interrupted" || code === "dormant"
 												? isRow
 													? backgroundWork
 														? Circle
 														: null
-													: MessageSquare
-												: code === "complete" ||
-														KNOWN_RESTING.has(code ?? "recent")
+													: Pause
+												: code === "attached"
 													? isRow
 														? backgroundWork
 															? Circle
 															: null
-														: Circle
-													: code === "delegating"
-														? Circle
-														: HelpCircle;
+														: MessageSquare
+													: code === "complete" ||
+															KNOWN_RESTING.has(code ?? "recent")
+														? isRow
+															? backgroundWork
+																? Circle
+																: null
+															: Circle
+														: code === "delegating"
+															? Circle
+															: HelpCircle;
 	// Calm neutral ink ladder (§8.5): routine liveness (`busy`, `waiting`),
-	// unread completion, and resting states (`interrupted`, `dormant`, `complete`,
+	// and resting states (`interrupted`, `dormant`, `complete`,
 	// `scheduled`) stay neutral so semantic warning/danger inks catch the eye
 	// strictly for real blockers (`approval`, `answer`, `wedged`, `linkDown`)
 	// and true turn failures (`error`).
@@ -616,17 +597,34 @@ export function statusIndicatorReplacesMeta(
 	return false;
 }
 
+export function UnreadDot({ besideIcon = false }: { besideIcon?: boolean }) {
+	return (
+		<span
+			aria-hidden="true"
+			data-unread-dot=""
+			className={cn(
+				"size-1.5 shrink-0 rounded-full bg-accent forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none",
+				besideIcon && "absolute -end-2",
+			)}
+		/>
+	);
+}
+
 export function ChatSessionStatus({
 	row,
 	nowSeconds = Date.now() / 1000,
 	variant = "row",
+	separateDot = false,
 }: {
 	row: CanonicalSessionRow;
 	nowSeconds?: number;
 	variant?: SessionStatusVariant;
+	/** The sidebar reserves a trailing slot outside its hover mask. */
+	separateDot?: boolean;
 }) {
 	const mark = sessionStatusMark(row, variant);
-	const { Icon, ink, backgroundWork, unreadDot } = mark;
+	const { Icon, ink, backgroundWork } = mark;
+	const unreadDot = mark.unreadDot && !separateDot;
 	const spoken = statusSpokenText(row, nowSeconds, mark);
 
 	if (Icon === null && !unreadDot && !backgroundWork) {
@@ -634,20 +632,19 @@ export function ChatSessionStatus({
 	}
 
 	return (
-		<span className="relative flex size-4 shrink-0 items-center justify-center">
-			{unreadDot ? (
-				<span
-					aria-hidden="true"
-					data-unread-dot=""
-					className="size-1.5 rounded-full bg-ink-muted forced-colors:bg-[CanvasText]"
-				/>
-			) : Icon ? (
-				<Icon
-					className={cn(variant === "row" ? "size-3.5" : "size-4", ink)}
-					aria-hidden="true"
-				/>
-			) : null}
-			{backgroundWork && <BackgroundWorkLane />}
+		<span className="relative inline-flex shrink-0 items-center gap-1">
+			{(Icon || backgroundWork || !unreadDot) && (
+				<span className="relative flex size-4 shrink-0 items-center justify-center">
+					{Icon && (
+						<Icon
+							className={cn(variant === "row" ? "size-3.5" : "size-4", ink)}
+							aria-hidden="true"
+						/>
+					)}
+					{backgroundWork && <BackgroundWorkLane />}
+				</span>
+			)}
+			{unreadDot && <UnreadDot />}
 			<span className="sr-only">{spoken}</span>
 		</span>
 	);
@@ -674,15 +671,8 @@ export function ChatSessionStatusBadge({
 			)}
 		>
 			{/* The lane for a picture row sits under the avatar (chat-sidebar), not on this 10px plate. */}
-			{unreadDot ? (
-				<span
-					aria-hidden="true"
-					data-unread-dot=""
-					className="size-1.5 rounded-full bg-ink-muted forced-colors:bg-[CanvasText]"
-				/>
-			) : Icon ? (
-				<Icon className={cn("size-2", ink)} />
-			) : null}
+			{Icon && <Icon className={cn("size-2", ink)} />}
+			{unreadDot && <UnreadDot besideIcon={Boolean(Icon)} />}
 		</span>
 	);
 }

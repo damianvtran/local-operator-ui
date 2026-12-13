@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "Vidéo en file d’attente",
+    "ui.media_jobs.video.unavailable": "Statut de la vidéo indisponible",
+    "ui.media_jobs.video.stop_requested": "Arrêt demandé pour la vidéo. Sa génération peut encore aboutir et être facturée.",
+    "ui.media_jobs.music.save_failed": "Impossible d’enregistrer l’audio. Consultez le statut de la génération musicale pour le récupérer sans payer à nouveau.",
+    "ui.media_jobs.stop_requested": "Arrêt demandé. Le fournisseur peut encore terminer la tâche et vous la facturer."
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "one",
+      "text": "Piste prête : 0 sur 0"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "one",
+      "text": "Piste prête : 0 sur 1"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "Pistes prêtes : 1 sur 2"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "Pistes prêtes : 2 sur 3"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "Pistes prêtes : 3 sur 5"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "Pistes prêtes : 4 sur 21"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "Pistes prêtes : 5 sur 22"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "one",
+      "text": "Piste prête : 1 sur 1,5"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "many",
+      "text": "Pistes prêtes : 2 sur 1 000 000"
+    }
+  ]
+}

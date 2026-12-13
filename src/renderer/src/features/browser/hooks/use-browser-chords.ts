@@ -9,12 +9,16 @@ import {
 	type BrowserChordMessage,
 	browserChordIntent,
 } from "../../../../../shared/browser-chord";
+import type { BrowserPresentationIdentity } from "../../../../../shared/browser-handoff";
 import {
 	subscribeBrowserView,
 	suppressedOverlayIdsSnapshot,
 } from "../../../shared/browser-view-policy";
 import { chordPlatform } from "../../../shared/navigation-gesture";
-import { browserBridge } from "../model/browser-projection-store";
+import {
+	browserBridge,
+	readBrowserProjection,
+} from "../model/browser-projection-store";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { chordTarget } from "../model/tab-index-model";
 import type { BrowserChrome, BrowserTabView } from "./use-browser-chrome";
@@ -80,7 +84,21 @@ export function browserOwnsTabChord(
 	return chordOwner(document, target ?? document.activeElement) !== null;
 }
 
-const reportedFocus = new WeakMap<Document, boolean>();
+const reportedFocus = new WeakMap<
+	Document,
+	{ focused: boolean; fence?: number }
+>();
+
+function samePresentation(
+	current: BrowserPresentationIdentity | null | undefined,
+	expected: BrowserPresentationIdentity,
+) {
+	return (
+		current?.generation === expected.generation &&
+		current.tabId === expected.tabId &&
+		current.origin === expected.origin
+	);
+}
 function availableRoots(document: Document): HTMLDivElement[] {
 	// THE VIEW BEING HIDDEN IS NOT THE SAME FACT AS AN OVERLAY COVERING THE
 	// BROWSER (S4a). The surface registers its own start page and load-failure
@@ -157,6 +175,7 @@ export function useBrowserChords(
 ) {
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const findReturnToPage = useRef(false);
+	const reconcileFocus = useRef<(() => void) | undefined>(undefined);
 	const latest = useRef({
 		chrome,
 		tabs,
@@ -190,7 +209,10 @@ export function useBrowserChords(
 	 * in the address bar or on another control is not ours to take.
 	 */
 	const closeAndReplace = useCallback(
-		async (tabId: number): Promise<{ closed: boolean; replaced: boolean }> => {
+		async (
+			tabId: number,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<{ closed: boolean; replaced: boolean }> => {
 			const current = latest.current;
 			if (
 				current.controlsBlocked?.() ||
@@ -206,12 +228,24 @@ export function useBrowserChords(
 				focused.closest(`[data-tab-id="${tabId}"]`)
 			)
 				surface.focus({ preventScroll: true });
-			const closed = await current.chrome.closeTab(tabId);
+			const previousFence = current.chrome.state?.handoffLayoutFence;
+			const closed = await current.chrome.closeTab(tabId, presentation);
 			const replaced =
 				closed &&
 				current.tabs.length === 1 &&
 				!latest.current.controlsBlocked?.();
-			if (replaced) await current.chrome.newTab(current.sessionId);
+			if (replaced) {
+				if (presentation) {
+					const after = await current.chrome.refresh();
+					if (
+						after?.handoffLayoutFence !== previousFence ||
+						!after?.presentation ||
+						latest.current.controlsBlocked?.()
+					)
+						return { closed, replaced: false };
+					await current.chrome.newTab(current.sessionId, after.presentation);
+				} else await current.chrome.newTab(current.sessionId);
+			}
 			return { closed, replaced };
 		},
 		[],
@@ -229,34 +263,48 @@ export function useBrowserChords(
 	/** One door for toolbar and chords. Re-focus must not replace the ORIGINAL
 	 * native-page return ownership with the app document's stale activeElement.
 	 * Reserve synchronously too: a second press can precede IPC projection. */
-	const openFind = useCallback(async (origin: "page" | "chrome" = "chrome") => {
-		const c = latest.current.chrome;
-		const tabId = c.state?.activeTabId;
-		if (tabId == null) return;
-		/* The surface's one own-state fact, shared with the disabled menu
+	const openFind = useCallback(
+		async (
+			origin: "page" | "chrome" = "chrome",
+			presentation?: BrowserPresentationIdentity,
+		) => {
+			const c = latest.current.chrome;
+			const tabId = c.state?.activeTabId;
+			if (tabId == null) return;
+			/* The surface's one own-state fact, shared with the disabled menu
 		   (Q4-3/Q5 U27): start and failure pages refuse controls; an empty URL is
 		   start, while `about:blank` during a submitted load is a real page. */
-		if (latest.current.browserOwnState || latest.current.controlsBlocked?.())
-			return;
-		if (
-			c.state?.pageControls?.find?.tabId !== tabId &&
-			findSession.current !== tabId
-		) {
-			findReturnToPage.current = origin === "page";
-			findSession.current = tabId;
-		}
-		await c.pageControl(tabId, "open");
-		if (
-			latest.current.controlsBlocked?.() ||
-			latest.current.chrome.state?.activeTabId !== tabId
-		)
-			return;
-		const field = rootRef.current?.querySelector<HTMLInputElement>(
-			"[data-tour-tag=browser-find-row] input",
-		);
-		field?.focus({ preventScroll: true });
-		field?.select();
-	}, []);
+			if (latest.current.browserOwnState || latest.current.controlsBlocked?.())
+				return;
+			if (
+				c.state?.pageControls?.find?.tabId !== tabId &&
+				findSession.current !== tabId
+			) {
+				findReturnToPage.current = origin === "page";
+				findSession.current = tabId;
+			}
+			if (presentation)
+				await c.pageControl(tabId, "open", "", true, false, presentation);
+			else await c.pageControl(tabId, "open");
+			if (
+				latest.current.controlsBlocked?.() ||
+				latest.current.chrome.state?.activeTabId !== tabId ||
+				(presentation &&
+					!samePresentation(
+						(readBrowserProjection().state ?? latest.current.chrome.state)
+							?.presentation,
+						presentation,
+					))
+			)
+				return;
+			const field = rootRef.current?.querySelector<HTMLInputElement>(
+				"[data-tour-tag=browser-find-row] input",
+			);
+			field?.focus({ preventScroll: true });
+			field?.select();
+		},
+		[],
+	);
 	useEffect(() => {
 		if (!root) return;
 		const api = browserBridge();
@@ -269,9 +317,17 @@ export function useBrowserChords(
 			latest.current.chrome.state?.activeTabId ?? null;
 		let projectedCursor = cursor;
 		const report = (focused: boolean, force = false) => {
-			if (!force && reportedFocus.get(document) === focused) return;
-			reportedFocus.set(document, focused);
-			void api.setChordFocus(focused).catch(() => {});
+			const state =
+				readBrowserProjection().state ?? latest.current.chrome.state;
+			const fence = state?.handoffLayoutFence;
+			const previous = reportedFocus.get(document);
+			if (
+				state?.handoffPending ||
+				(!force && previous?.focused === focused && previous.fence === fence)
+			)
+				return;
+			reportedFocus.set(document, { focused, fence });
+			void api.setChordFocus(focused, fence).catch(() => {});
 		};
 		const projectionDropped = async (tabId: number): Promise<void> => {
 			for (let waited = 0; waited < 1000; waited += 5) {
@@ -279,17 +335,27 @@ export function useBrowserChords(
 				await new Promise((resolve) => setTimeout(resolve, 5));
 			}
 		};
-		const execute = async ({ intent, origin }: BrowserChordMessage) => {
+		const execute = async ({
+			intent,
+			origin,
+			presentation,
+		}: BrowserChordMessage) => {
 			const current = latest.current;
 			if (!alive || current.controlsBlocked?.()) return;
 			const c = current.chrome;
+			const latestProjection = readBrowserProjection().state ?? c.state;
+			if (
+				presentation &&
+				!samePresentation(latestProjection?.presentation, presentation)
+			)
+				return;
 			const projected = c.state?.activeTabId ?? null;
 			if (projected !== projectedCursor) {
 				cursor = projected;
 				projectedCursor = projected;
 			}
 			if (projected !== null && intent === "find-page") {
-				await openFind(origin);
+				await openFind(origin, presentation);
 				return;
 			}
 			if (projected !== null && intent.startsWith("zoom-")) {
@@ -297,6 +363,10 @@ export function useBrowserChords(
 				await c.pageControl(
 					projected,
 					intent === "zoom-in" ? "in" : intent === "zoom-out" ? "out" : "reset",
+					"",
+					true,
+					false,
+					presentation,
 				);
 				return;
 			}
@@ -305,32 +375,33 @@ export function useBrowserChords(
 				return;
 			}
 			if (intent === "new-tab") {
-				await c.newTab(current.sessionId);
+				await c.newTab(current.sessionId, presentation);
 				// The new tab is its start page; the surface focuses the permanent
 				// row when that state becomes current, so there is no second field to
 				// send focus to and nothing to lower.
 				return;
 			}
 			if (intent === "reopen-tab") {
-				await c.reopenTab(current.sessionId);
+				await c.reopenTab(current.sessionId, presentation);
 				return;
 			}
 			if (intent === "reload" || intent === "hard-reload") {
-				await c.reload(intent === "hard-reload");
+				await c.reload(intent === "hard-reload", presentation);
 				return;
 			}
 			if (intent === "back" || intent === "forward") {
-				await c.history(intent);
+				await c.history(intent, presentation);
 				return;
 			}
 			// Reset the queue's cursor only when the last target is no longer in this
 			// projection. A delayed projection must not collapse two rapid cycles.
 			if (!current.tabs.some((tab) => tab.tabId === cursor))
 				cursor = c.state?.activeTabId ?? null;
+			let chosen: number | undefined;
 			if (intent === "close-tab") {
 				const id = c.state?.activeTabId;
 				if (id != null && current.tabs.some((tab) => tab.tabId === id)) {
-					const { closed } = await closeAndReplace(id);
+					const { closed } = await closeAndReplace(id, presentation);
 					// Queued presses must not read the pre-close projection: a second
 					// Cmd+W would otherwise target the tab that is already gone. This
 					// waits for the projection (a bound, not a debounce: it ends the
@@ -344,11 +415,23 @@ export function useBrowserChords(
 				const target = chordTarget(current.tabs, cursor, intent);
 				if (target !== null) {
 					cursor = target;
-					await c.activateTab(target);
+					await c.activateTab(target, undefined, presentation);
+					chosen = target;
 				}
 			}
-			if (origin === "page" && alive && !latest.current.controlsBlocked?.())
-				await api.focusPage();
+			if (origin === "page" && alive && !latest.current.controlsBlocked?.()) {
+				if (!presentation) await api.focusPage();
+				else if (chosen !== undefined) {
+					const after = await c.refresh();
+					if (
+						alive &&
+						!latest.current.controlsBlocked?.() &&
+						after?.presentation?.tabId === chosen &&
+						after.handoffLayoutFence === latestProjection?.handoffLayoutFence
+					)
+						await api.focusPage(after.presentation);
+				}
+			}
 		};
 		const enqueue = (message: BrowserChordMessage) => {
 			// Drop guarded presses at arrival as well as at execution: a press must
@@ -476,6 +559,7 @@ export function useBrowserChords(
 		window.addEventListener("resize", refresh);
 		window.addEventListener("focus", regainFocus);
 		const stopPolicy = subscribeBrowserView(refresh);
+		reconcileFocus.current = refresh;
 		const observer = new MutationObserver(refresh);
 		for (let node: HTMLElement | null = root; node; node = node.parentElement)
 			observer.observe(node, {
@@ -512,6 +596,8 @@ export function useBrowserChords(
 			reconcile(); // removing hidden B must not clear the still-focused A
 			unsubscribe();
 			stopPolicy();
+			if (reconcileFocus.current === refresh)
+				reconcileFocus.current = undefined;
 			observer.disconnect();
 			document.removeEventListener("keydown", key);
 			document.removeEventListener("focusin", focusIn);
@@ -521,5 +607,13 @@ export function useBrowserChords(
 			window.removeEventListener("focus", regainFocus);
 		};
 	}, [root, address, closeAndReplace, openFind]);
+	// Main retracts logical focus at begin; report against the new fence only
+	// after the renderer has consumed the authoritative presentation.
+	const fence = chrome.state?.handoffLayoutFence;
+	const pending = chrome.state?.handoffPending;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: these are the native focus-report invalidation signals.
+	useEffect(() => {
+		reconcileFocus.current?.();
+	}, [fence, pending]);
 	return { root: setRoot, closeTab, findReturnToPage, openFind };
 }

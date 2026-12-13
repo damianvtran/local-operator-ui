@@ -23,7 +23,7 @@ import { radientProxy } from "@shared/api/radient/proxy";
 import type { UserInfoResult } from "@shared/api/radient/types";
 import { t } from "@shared/i18n";
 import { useUserStore } from "@shared/store/user-store";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import {
 	type QueryClient,
 	useMutation,
@@ -541,7 +541,6 @@ export const useRadientUserQuery = ({
 			 */
 			forgetAccountReadFailure();
 			queryClient.invalidateQueries({ queryKey: desktopKeys.accounts });
-			showSuccessToast(t("ui.notices.sessions.signed_out"));
 			setIsSigningOut(false);
 		},
 		onError: (error) => {

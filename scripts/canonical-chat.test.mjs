@@ -5892,7 +5892,7 @@ test("a new chat's first send changes the header once: no pencil jump, no skelet
 	assert.doesNotMatch(page, /ui\.chat\.header\.starting_session/);
 });
 
-test("a conversation this pane created reads 'Start of conversation' from its first frame (design round 1, D2)", () => {
+test("a conversation this pane created does not need a separate read to prove its history", () => {
 	const strip = (path) =>
 		readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
 	const content = strip(

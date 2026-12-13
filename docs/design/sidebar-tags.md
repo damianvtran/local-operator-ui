@@ -12,7 +12,7 @@ Designer: designer / **openai/gpt-6.1-sol**, temporary fallback after Anthropic 
 
 ## 1. Problem, scope and references
 
-The operator wants optional structured conversation tags, enabled in sidebar **View options**, grouping *inside* existing Pinned / Running / Today / This week / Older sections. The panel is resizable: **220–320px, default 260px**, collapsed strip 56px. Tags must not consume the title merely because a sidebar has a nominal width. Assignment must support multiple tags, categories must be manageable, and a later slice must allow dropping a conversation onto a tag group. Agent-created sessions should accept optional tags. LOH-1 may consume the same metadata for tabs later; there are no tabs here.
+The operator wants optional structured conversation tags, enabled in sidebar **View options**, grouping *inside* existing Pinned / Unread / Running / Today / Yesterday / This week / Older sections. The panel is resizable: **220–320px, default 260px**, collapsed strip 56px. Tags must not consume the title merely because a sidebar has a nominal width. Assignment must support multiple tags, categories must be manageable, and a later slice must allow dropping a conversation onto a tag group. Agent-created sessions should accept optional tags. LOH-1 may consume the same metadata for tabs later; there are no tabs here.
 
 Source of operator scope and reference: the operator's 2026-10-18 LOH-11 request (reproduced in §1) and its corrected current-context-menu facts. Sherman's 2026-10-14 Slack reference, as transcribed there, shows a Codex sidebar with `[Review]`, `[Fix]`, `[Project]`, `[Concept]` title prefixes, not coloured chips. That establishes a recognition pattern, not a requirement to copy the encoding. **Never parse, prepend, strip or rewrite titles.** Structured IDs support persistence, grouping and later tabs without damaging user-authored bracketed text.
 
@@ -38,6 +38,20 @@ Tags arrange the list in exactly two places. **(a) Time section + `Split time se
 Search temporarily suspends tag grouping: retain flat search results, their existing membership explanations and marks. Clear search to restore groups. A future chip implementation may identify tags in search only when the same measured fit rule passes; it must not replace the search explanation slot. First slice has no chips anywhere.
 
 In arrangement (a), within each existing conversation section, draw nonempty primary-tag groups in category order, then **Untagged**. Preserve the existing order within each bucket. One conversation appears once. Pinned/running membership wins over tags; tags never move a running row into Today. In arrangement (b), **tags win**: pinned rows lead their primary tag's group in manual pin order, live rows follow under Active first, and there are no time sections. In both, section counts remain conversation counts, not assignment counts, and subheader counts describe the loaded bucket, not an invented total beyond pagination.
+
+A collapsed group substitutes an attention badge for the ordinary total when
+it contains loaded chats needing the reader. Count each conversation once,
+not once per question or notification. Expanding shows the ordinary total and
+the individual marks. An active job by itself is not an attention count.
+A read removes the reply mark only for the exact observed reply. It never
+answers a question, approves a gate or acknowledges an inbox revision.
+A retained reply uses `human: true` on its own receipt (per item in a batch);
+current and legacy tokens keep the original request shape. A newer legacy
+projection cannot displace a known reply above its acknowledgement clock.
+The answer must carry exactly two monotonic integer clocks and settle the
+requested sequence, not just return a successful status. A legacy mark
+remains visible and readable in its date section, but a broad unread watermark
+alone is not evidence of human input and cannot promote a row into Unread.
 
 A section with no tagged rows draws no tag subheaders. A section with one occupied category may draw its one labelled subheader: its label is useful even without a sibling category. No empty category buckets. Category management remains the route to create an initial category; there is no empty-section scaffolding.
 

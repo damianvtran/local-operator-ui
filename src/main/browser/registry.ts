@@ -364,6 +364,13 @@ export class TabRegistry {
 	// Until ordinary geometry takes over, this rectangle does not belong to a
 	// successor tab (e.g. when the target closes before the renderer sees the ack).
 	private handoffRectOwner: TabRecord | null = null;
+	/** Not resize counters: a new selection or a revoked native owner is a new receipt. */
+	beforeSelection?: () => void;
+	selectionRevision = 0;
+	presentationRevision = 0;
+	private layoutOwner: TabRecord | null = null;
+	private layoutChromeVisible = false;
+	private layoutPageVisible = false;
 	/** Tabs with a command in flight, keyed by tabId. See `lane`. */
 	private readonly busy = new Set<number>();
 	/** The protection window an agent's click or key press opens on a tab: what
@@ -540,7 +547,9 @@ export class TabRegistry {
 		// agent's background tab silently became the presented one and every other tab
 		// kept zero layout. The layout pass below reads this to decide presentation.
 		if (record.owner === "user" && options.activate !== false)
-			this.activeTabId = tabId;
+			this.beforeSelection?.();
+		this.activeTabId = tabId;
+		this.selectionRevision += 1;
 		this.applyLayout();
 		this.onChanged();
 		return record;
@@ -1002,10 +1011,13 @@ export class TabRegistry {
 	/** One layout pass for both the validated record and its first real rect.
 	 * Neither an old rect nor the previously selected tab may be presented by it. */
 	presentHandoff(record: TabRecord, rect: ContentRect): boolean {
-		if (!this.visible || this.tabs.get(record.tabId) !== record) return false;
+		if (this.tabs.get(record.tabId) !== record) return false;
 		const previousId = this.activeTabId;
 		this.activeTabId = record.tabId;
 		this.handoffRectOwner = record;
+		this.visible = true;
+		this.ownPageReason = false;
+		this.ownStateContent = false;
 		this.contentRect = rect;
 		let attached = false;
 		try {
@@ -1016,8 +1028,23 @@ export class TabRegistry {
 				this.setContentRect(null);
 			}
 		}
-		if (attached) this.onChanged();
 		return attached;
+	}
+
+	/** Only the guarded attachment can be rolled back; a later selection wins. */
+	cancelHandoff(record: TabRecord, previousId: number | null): void {
+		if (this.handoffRectOwner !== record) return;
+		if (this.activeTabId === record.tabId)
+			this.activeTabId =
+				previousId !== null && this.tabs.has(previousId) ? previousId : null;
+		this.setContentRect(null);
+	}
+
+	/** After acknowledgment the live surface resumes ordinary layout. */
+	confirmHandoff(record: TabRecord): boolean {
+		if (this.handoffRectOwner !== record || !record.presented) return false;
+		this.handoffRectOwner = null;
+		return true;
 	}
 
 	/** Full-window overlays hide the view (design 11.3): a native view paints
@@ -1075,6 +1102,13 @@ export class TabRegistry {
 
 	activate(tabId: number): void {
 		if (!this.tabs.has(tabId)) return;
+		this.beforeSelection?.();
+		// Even reselecting this very row is a deliberate replacement of a pending Ask.
+		this.selectionRevision += 1;
+		if (this.handoffRectOwner) {
+			this.handoffRectOwner = null;
+			this.contentRect = null;
+		}
 		this.activeTabId = tabId;
 		this.applyLayout();
 		this.onChanged();
@@ -1086,6 +1120,18 @@ export class TabRegistry {
 		if (this.handoffRectOwner && this.handoffRectOwner !== active) {
 			this.handoffRectOwner = null;
 			this.contentRect = null;
+		}
+		const chromeVisible = this.chromeVisible;
+		const pageVisible = this.visible && this.contentRect !== null;
+		if (
+			this.layoutOwner !== (active ?? null) ||
+			this.layoutChromeVisible !== chromeVisible ||
+			this.layoutPageVisible !== pageVisible
+		) {
+			this.presentationRevision += 1;
+			this.layoutOwner = active ?? null;
+			this.layoutChromeVisible = chromeVisible;
+			this.layoutPageVisible = pageVisible;
 		}
 		let attached = false;
 		try {
@@ -1169,6 +1215,8 @@ export class TabRegistry {
 		// releases tolerate a destroyed view).
 		void this.windows.end(tabId);
 		if (this.activeTabId === tabId) {
+			this.beforeSelection?.();
+			this.selectionRevision += 1;
 			// The successor must be a USER tab, for the same reason `create` only ever
 			// activates one (see above): `list().at(-1)` with no owner filter handed the
 			// presented surface to an AGENT tab as soon as the user closed their own

@@ -200,6 +200,10 @@ export type SpendChannelsReading = {
 	/** The grand total, integer micro-USD, exactly as published. */
 	totalMicro: number;
 	knowledge: CostKnowledge;
+	/** Empty when neither generation published a reconcilable split. */
+	funding: FundingRow[];
+	/** Included tools subtotal; null is unpriced, undefined means no line. */
+	toolsAmount?: string | null;
 	/** Non-zero money buckets, in the contract's order (`by_basis`). */
 	byBasis: Array<{ basis: string; micro: number }>;
 	/**
@@ -377,7 +381,80 @@ export function formatCost(cost: number): string {
  * The division happens HERE, at the display edge, never in arithmetic.
  */
 function microUsdText(micro: number): string {
+	// A priced, non-zero record must not look free below the last display rung.
+	if (micro > 0 && micro < 100) return `$${pyFixed(micro / 1_000_000, 6)}`;
 	return formatCost(micro / 1_000_000);
+}
+
+// Display in funding order, not by provider or the order in which calls ran.
+const FUNDING_SOURCES = [
+	"subscription",
+	"extra_credits",
+	"api_key",
+	"usage_based",
+	"billed",
+	"estimated",
+	"not_tracked",
+] as const;
+export type FundingSource = (typeof FUNDING_SOURCES)[number];
+type FundingRow = { source: FundingSource; micro: number; amount: string };
+
+// The tree-wide subtotal cannot be recovered from the displayed rows: they
+// can omit child services or roll several activities into an overflow group.
+// Ignore malformed additions without losing the independently valid total.
+function toolsAmount({ tools, total_micro }: CanonicalSpendChannels) {
+	if (!tools || typeof tools !== "object" || Array.isArray(tools)) return;
+	const { amount_micro: micro, knowledge } = tools;
+	if (micro === null) return knowledge === "unknown" ? null : undefined;
+	if (
+		!Number.isSafeInteger(micro) ||
+		micro < 0 ||
+		micro > total_micro ||
+		rung(knowledge) === "unknown"
+	)
+		return;
+	// An exact zero is free. With incomplete pricing, zero is no useful floor.
+	const floor = isFloorKnowledge(knowledge);
+	if (micro === 0) return floor ? null : undefined;
+	return `${floor ? FLOOR_MARK : ""}${microUsdText(micro)}`;
+}
+
+/**
+ * Validate the split against the published total; never use the split to
+ * compute that total. A corrupt or newer split must not partially attribute
+ * money. Fall back to the old, coarser categories as a unit, never combine
+ * them with the new ones (and never count not_tracked_calls as money).
+ */
+function fundingRows(spend: CanonicalSpendChannels): FundingRow[] {
+	const { by_basis, by_funding, total_micro } = spend;
+	const split = (buckets: Record<string, number> | undefined) => {
+		if (!buckets || typeof buckets !== "object" || Array.isArray(buckets))
+			return null;
+		const keys = Object.keys(buckets);
+		if (keys.some((key) => !FUNDING_SOURCES.some((source) => source === key)))
+			return null;
+		let sum = 0;
+		const rows: FundingRow[] = [];
+		for (const source of FUNDING_SOURCES) {
+			if (!keys.includes(source)) continue;
+			const micro = buckets[source];
+			if (!Number.isSafeInteger(micro) || micro < 0) return null;
+			if (micro === 0) continue;
+			sum += micro;
+			rows.push({ source, micro, amount: microUsdText(micro) });
+		}
+		return sum === total_micro ? rows : null;
+	};
+	return (
+		split(by_funding) ??
+		split({
+			subscription: by_basis?.subscription_api_equivalent ?? 0,
+			billed: by_basis?.billed ?? 0,
+			estimated: by_basis?.estimated ?? 0,
+			not_tracked: by_basis?.not_tracked_micro ?? 0,
+		}) ??
+		[]
+	);
 }
 
 /**
@@ -525,7 +602,8 @@ export function spendChannelsUsable(
 		object.version === 1 &&
 		typeof object.tracked === "boolean" &&
 		typeof object.total_micro === "number" &&
-		Number.isInteger(object.total_micro) &&
+		Number.isSafeInteger(object.total_micro) &&
+		object.total_micro >= 0 &&
 		Array.isArray(object.rows)
 	);
 }
@@ -621,9 +699,16 @@ export function channelBasisWords(
 	];
 }
 
+/** Older producers expose children separately, without a by-agent breakdown. */
+export function childAmount(reading: SpendChannelsReading): string | null {
+	if (reading.childrenMicro === null || reading.childrenMicro <= 0) return null;
+	return `${isFloorKnowledge(reading.childrenKnowledge) ? FLOOR_MARK : ""}${microUsdText(reading.childrenMicro)}`;
+}
+
 /** Child provenance is published separately: never infer it from the parent rows. */
 export function childBasisLine(reading: SpendChannelsReading): string | null {
-	if (reading.childrenMicro === null || reading.childrenMicro <= 0) return null;
+	const amount = childAmount(reading);
+	if (!amount) return null;
 	const bases = reading.childrenByBasis;
 	const words = bases?.map(({ basis }) =>
 		basis === "not_tracked_micro" || basis === "not_tracked"
@@ -636,7 +721,7 @@ export function childBasisLine(reading: SpendChannelsReading): string | null {
 				: capitalise(channelBasisLabel(basis, reading.vocabulary)),
 	);
 	return t("ui.chat.session_spend.child_line", {
-		amount: `${isFloorKnowledge(reading.childrenKnowledge) ? FLOOR_MARK : ""}${microUsdText(reading.childrenMicro)}`,
+		amount,
 		bases: words?.length
 			? words.join(" · ")
 			: bases === null
@@ -874,6 +959,8 @@ export function channelsReading(value: unknown): SpendChannelsReading | null {
 		totalMicro: value.total_micro,
 		knowledge: rung(value.knowledge),
 		byBasis,
+		funding: fundingRows(value),
+		toolsAmount: toolsAmount(value),
 		notTrackedMicro,
 		notTrackedCalls,
 		childrenMicro:
@@ -1216,8 +1303,8 @@ export function sessionCost(
  * - `unknown` is NOT decidable from the object: the contract's `knowledge()`
  *   answers UNKNOWN both for "no activity at all" and for "unpriced calls
  *   only". `usage` — the argument the legacy port already takes for exactly
- *   this question — separates them: billed tokens mean `$—` (there IS spend
- *   nobody could price), nothing billed means the fresh-session silence
+ *   this question — and an explicit unpriced tools subtotal separate them:
+ *   either means `$—`, no evidence means the fresh-session silence
  *   (review round 1, MAJOR-1: the branch used to drop that signal entirely).
  *
  * A tracked=false reading appends `UNTRACKED_CUE` to whatever it prints, so
@@ -1237,7 +1324,8 @@ function channelsSessionCost(
 		);
 		let text: string;
 		if (knowledge === "exact") text = microUsdText(0);
-		else if (knowledge === "unknown") text = billed ? UNPRICEABLE_TEXT : "";
+		else if (knowledge === "unknown")
+			text = billed || reading.toolsAmount === null ? UNPRICEABLE_TEXT : "";
 		else text = UNPRICEABLE_TEXT;
 		return {
 			total: 0,

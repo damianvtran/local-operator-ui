@@ -419,6 +419,40 @@ test("all 16 live patterns render exactly one effective body frame pending and s
 	}
 });
 
+test("chat pads the notice stack once and collapses it when all bands return null", () => {
+	// Render the pane's actual slots with inert leaves, without starting the
+	// connectivity hooks. React children still exist when every band returns null.
+	const pane = read("features/chat/components/chat-content.tsx");
+	const slots = pane.slice(
+		pane.indexOf("{deviceNotice}"),
+		pane.lastIndexOf("<", pane.indexOf("ref={overviewHostRef}")),
+	);
+	const { Notices } = compile(`
+		export function Notices({ visible }) {
+			const deviceNotice = <i />, remoteRuns = <i />;
+			const ChatStatusStrip = () => visible ? <span /> : null;
+			const BackendCompatibilityBanner = ChatStatusStrip, DelegatedCleanupNoticeBand = ChatStatusStrip;
+			return <>${slots}</>;
+		}
+	`);
+	for (const visible of [true, false]) {
+		const pane = JSDOM.fragment(
+			renderToStaticMarkup(createElement(Notices, { visible })),
+		);
+		assert.equal(
+			pane.childElementCount,
+			3,
+			"device and run slots stay outside the stack",
+		);
+		const stack = pane.lastElementChild;
+		assert.equal(stack.childElementCount, visible ? 3 : 0);
+		assert.equal(stack.matches(":empty"), !visible);
+		for (const token of ["py-2", "shrink-0", "empty:hidden"]) {
+			assert.ok(stack.classList.contains(token), token);
+		}
+	}
+});
+
 test("a split-frame error keeps Retry focused on rerender and resets on Retry or navigation", async (t) => {
 	const dom = new JSDOM("<div id='test'></div>");
 	t.mock.method(console, "error", () => {});

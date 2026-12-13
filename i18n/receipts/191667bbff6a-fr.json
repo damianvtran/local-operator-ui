@@ -1,0 +1,87 @@
+{
+  "auditor": "i18n-auditor",
+  "instance": "191667bbff6a-fr",
+  "session": "191667bbff6a",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "role": "coder",
+    "session": "1aa2a73efcbe",
+    "model": "openai/gpt-6.2-sol",
+    "provenance": "Task brief; distinct coder subagent confirmed by session id."
+  },
+  "date": "2026-12-10",
+  "locale": "fr",
+  "namespace": "ui.providers",
+  "status": "passed",
+  "scope": "Wave 1, working-tree delta only: 12 ui.providers.phone message values (8 new, 4 edited) and English context, against base_head. action.set_up is context-only. One consolidated seven-locale audit; unchanged wording not audited.",
+  "base_head": "1c8f9ae78af562a57eaa6ca2be848478b35f5a07",
+  "audited_keys": [
+    "ui.providers.phone.next_step_app",
+    "ui.providers.phone.next_step_app_no_email",
+    "ui.providers.phone.address_alternative",
+    "ui.providers.phone.offer.body",
+    "ui.providers.phone.app_store",
+    "ui.providers.phone.guide.description",
+    "ui.providers.phone.guide.ios_title",
+    "ui.providers.phone.guide.ios_steps",
+    "ui.providers.phone.guide.android_soon",
+    "ui.providers.phone.guide.browser_title",
+    "ui.providers.phone.guide.browser_steps",
+    "ui.providers.phone.guide.continue"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.providers.json",
+    "context": "src/i18n/catalogues/en/ui.providers.context.json",
+    "fr": "src/i18n/catalogues/fr/ui.providers.json"
+  },
+  "sha256": {
+    "en": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+    "context": "e04ea8bb9d1e4a79c3280f8a28cca83e222e15c9ab1015f8a8e2733494c0fb83",
+    "fr": "2eb5063c7d6f4331ef2228dcd1b3d200c1bb7ede5ff1cc019f0def8daa75213a"
+  },
+  "guides": {
+    "repo": "local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": "i18n/glossary.md",
+    "style": "i18n/style-guides/fr.md"
+  },
+  "audit_notes": [
+    "Consistent vous, curly apostrophes, sentence case, « paramètres » and « URL d’accès ». « Tarif mensuel » is conditional and shown before activation as in English.",
+    "Wrap-capable prose to check at narrow widths: Android availability is 37 vs 24 cells and browser steps are 138 vs 105; the sidecar sets no hard width for either.",
+    "App Store is an external listing; the app path is iPhone/iPad, Android is coming soon without a date, and the phone-browser option uses the same Radient tunnel/account. The conditional monthly quote stays before activation, not before mere navigation. No destructive or error string changed.",
+    "Exact {email} once in next_step_app only; no other arguments, plural/select branches, markup or skeletons. FormatJS parsed the delta; bundled desktop translate()/translateRaw() returned expected values and rejected a missing email.",
+    "Affordance widths (English→target cells): App Store link 21→20; iOS heading 15→14; browser disclosure 27→38; setup CTA 17→25.",
+    "Lengths are Rich terminal-cell proxies, not Electron pixel widths. No pseudolocale, rendered fit, device, App Store listing availability or live tunnel checks claimed."
+  ],
+  "findings": [
+    {
+      "severity": "MINOR",
+      "locale": "fr",
+      "key": "ui.providers.phone.guide.continue",
+      "line": 54,
+      "current": "Passer à la configuration",
+      "replacement": "Ouvrir les paramètres",
+      "reason": "The nonwrapping primary label is 25 vs 17 cells (+47%); name the Settings destination without implying activation."
+    },
+    {
+      "severity": "MINOR",
+      "locale": "fr",
+      "key": "ui.providers.phone.offer.body",
+      "line": 60,
+      "current": "Téléchargez l’application iOS ou utilisez Local Operator dans le navigateur de votre téléphone.",
+      "replacement": "Téléchargez l’application iOS ou utilisez Local Operator dans un navigateur mobile.",
+      "reason": "At 95 vs 62 cells (+53%), the narrow sidebar body can be tightened without dropping either route."
+    },
+    {
+      "severity": "NIT",
+      "locale": "fr",
+      "key": "ui.providers.phone.guide.browser_title",
+      "line": 52,
+      "current": "Ou utiliser le navigateur du téléphone",
+      "replacement": "Ou utiliser le navigateur mobile",
+      "reason": "The disclosure label is 38 vs 27 cells (+41%); « navigateur mobile » keeps the alternative explicit in less space."
+    }
+  ]
+}

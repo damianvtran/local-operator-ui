@@ -192,24 +192,44 @@ const STOPPED = { code: "interrupted", label: "Unseen interruption" };
 const unseenToken = (sessionId: string) =>
 	`${sessionId.slice(0, 8)}-0000-4000-8000-${sessionId}`;
 
-/**
- * A finished, UNREAD completion as a catalogue row carries it: the check the
- * sidebar paints, with the token that makes it ackable.
- */
-const unseenAt = (sessionId: string, published = 4) => ({
+/** A legacy completion watermark has no evidence of a message to the reader. */
+const legacyUnseenAt = (sessionId: string) => ({
 	conversation_id: `session/${sessionId}`,
 	completion_token: unseenToken(sessionId),
 	anchor_id: "result-1",
 	kind: "complete",
 	unseen: true,
-	revision: [published, published - 1],
+	revision: [4, 3],
 });
 
+/** A named reply is what the sidebar can show and the bulk action can read. */
+const unseenAt = (
+	sessionId: string,
+	kind: "complete" | "error" = "complete",
+) => {
+	const head = legacyUnseenAt(sessionId);
+	return {
+		...head,
+		kind,
+		human_unread: {
+			sequence: head.revision[0],
+			completion_token: head.completion_token,
+			anchor_id: head.anchor_id,
+			kind,
+			at_ms: 1_760_000_000_000,
+		},
+	};
+};
+
 /** The same conversation, read: what the receipt's `read` bucket carries back. */
-const readAt = (sessionId: string, published = 4) => ({
-	...unseenAt(sessionId, published),
+const readAt = (
+	sessionId: string,
+	kind: "complete" | "error" = "complete",
+) => ({
+	...unseenAt(sessionId, kind),
+	human_unread: null,
 	unseen: false,
-	revision: [published, published],
+	revision: [4, 4],
 });
 
 /* --------------------------------------------------------------- bridge */
@@ -1035,16 +1055,15 @@ const holdShutter = () => {
  * stubbed is the transport, so the control under test is the shipped one and its
  * click is a real click on a real button.
  *
- * The pile the operator reported is `MarkAllReadPile`: rows whose turn finished
- * while he was elsewhere, each with the green check the sidebar paints for an
- * unacknowledged completion.
+ * `MarkAllReadPile` shows named replies that arrived while the reader was
+ * elsewhere, each with its own unread dot.
  *
  * `MarkAllReadPartlyRead` is the state the receipt exists for. The backend
  * decides PER ITEM inside one transaction, and a conversation that completed
  * again between the render and the click is `superseded`: refused, nothing
  * written, still unread. A UI that cleared all three and said "all read" would
  * have silently acknowledged a result nobody saw, so this frame pairs the one
- * remaining check with the sentence that names it.
+ * remaining dot with the sentence that names it.
  *
  * `MarkAllReadCleared` is the pile with nothing left to clear, which is also the
  * state in which the control is GONE — an action with no subject.
@@ -2123,14 +2142,7 @@ const PILE = [
 	["c3d4e5f6a7b8", "Migrate the deploy script"],
 ] as const;
 
-/**
- * The operator's pile: three finished turns, none of them acknowledged.
- *
- * `COMPLETE` with `unseen` is the green check the report is about — the row's
- * status is still "Complete" once the mark rests, which is why
- * `ChatSessionStatus` keys its glyph on `complete && unseen` rather than on the
- * code alone.
- */
+/** Three named replies, none of them acknowledged. */
 const pileRoster = () =>
 	PILE.map(([id, name], index) =>
 		wireRow(
@@ -2185,7 +2197,7 @@ export const MarkAllReadPile: Story = {
 		 * A READ-FOR-ALL answer, so the frame a reviewer is most likely to click
 		 * behaves like the pile it depicts: the shipped fixture answered an empty
 		 * receipt, which produced the warning toast "Nothing was cleared." while the
-		 * three checks stayed green and read as a defect (UX round 1, N1). A frame is
+		 * three dots stayed on screen (UX round 1, N1). A frame is
 		 * not a printout only.
 		 */
 		fixtures({
@@ -2204,8 +2216,17 @@ export const MarkAllReadPile: Story = {
 	},
 	play: async () => {
 		await catalogueSettled(PILE.length);
+		if (
+			!(await waitFor(
+				() =>
+					unreadAckableCount(useCanonicalSessionsStore.getState().sessions) ===
+						PILE.length &&
+					document.querySelector('[data-tour-tag="mark-all-read"]') !== null,
+			))
+		)
+			throw new Error("the pile does not offer to read all three replies");
 		// The readout measures the DOM in an effect, so the frame is only honest
-		// once that effect has run and the rows have painted their checks.
+		// once that effect has run and the rows have painted their dots.
 		await sleep(300);
 	},
 };
@@ -2213,12 +2234,8 @@ export const MarkAllReadPile: Story = {
 /*
  * THE REPORTED DEFECT, photographed: rows carrying `unseen` that draw NO mark.
  *
- * A session whose turn finished and is now waiting on its subagents, one parked
- * on an approval, and one whose runtime stopped answering all still carry the
- * completion LEVEL — `unseen` is cleared by an acknowledgement and by nothing
- * else, and resuming a session does not acknowledge it — while the runtime
- * publishes `busy` / `approval` / `wedged` for them, because a mark must never be
- * painted over what a row is doing NOW.
+ * The legacy rows carry a completion token but no named reply. Their live
+ * statuses are independent: the same rows with a retained reply WOULD count.
  *
  * The claim in this frame is an ABSENCE, so the readout beside the sidebar states
  * the control's own state in words: no control beside the group heading, and
@@ -2240,7 +2257,7 @@ export const MarkAllReadUnseenWithoutMark: Story = {
 				BUSY,
 				3,
 				undefined,
-				unseenAt("b1c2d3e4f5a6"),
+				legacyUnseenAt("b1c2d3e4f5a6"),
 				{ live_state: "busy" },
 			),
 			wireRow(
@@ -2250,7 +2267,7 @@ export const MarkAllReadUnseenWithoutMark: Story = {
 				APPROVAL,
 				3,
 				undefined,
-				unseenAt("c2d3e4f5a6b7"),
+				legacyUnseenAt("c2d3e4f5a6b7"),
 				{ pending: "approval" },
 			),
 			wireRow(
@@ -2260,7 +2277,7 @@ export const MarkAllReadUnseenWithoutMark: Story = {
 				WEDGED,
 				3,
 				undefined,
-				unseenAt("d3e4f5a6b7c8"),
+				legacyUnseenAt("d3e4f5a6b7c8"),
 				{ live_state: "wedged" },
 			),
 		];
@@ -2306,19 +2323,19 @@ export const MarkAllReadUnseenWithoutMark: Story = {
 /*
  * THE MARKS THE COUNT KEEPS, and the one class no other frame in this set shows.
  *
- * `unreadMarkKind` counts `complete`, `error` and `interrupted` — the three codes
- * the runtime publishes while an unread completion stands — and the failure pair
- * is the half a reader is least able to check afterwards: an `error` row draws the
- * alert glyph and its danger ink whether it is unread or acknowledged, so clearing
- * it moves no pixel OF THE ROW; what moves is the section it sits in (the wire's
- * `active` is `pending || unseen || live_state`) and the label behind the tooltip
- * ("Unseen error" -> "Error"). This frame is where that trade is visible, and it
- * is why the story exists rather than the sentence alone (design D3): three rows
- * drawing marks the control counts, and a busy row carrying the SAME unread state
- * that it must not count.
+ * A completed reply, an error reply and a reply retained behind a later
+ * interruption all count. The interruption itself is not a human reply, and
+ * neither is the busy row's legacy completion watermark.
  */
 export const MarkAllReadMixedMarks: Story = {
 	render: () => {
+		const interrupted = {
+			...unseenAt(MIGRATE),
+			kind: "interrupted",
+			completion_token: `${MIGRATE.slice(0, 8)}-0000-4000-8001-${MIGRATE}`,
+			anchor_id: "result-2",
+			revision: [5, 3],
+		};
 		fixtures({
 			/*
 			 * A READ-FOR-ALL answer, so the frame a reviewer is most likely to click
@@ -2326,7 +2343,11 @@ export const MarkAllReadMixedMarks: Story = {
 			 * three the receipt clears, and the busy row is neither counted nor sent.
 			 */
 			receipt: {
-				read: [readAt(RECONCILE), readAt(QUARTERLY), readAt(MIGRATE)],
+				read: [
+					readAt(RECONCILE),
+					readAt(QUARTERLY, "error"),
+					{ ...interrupted, human_unread: null, revision: [5, 4] },
+				],
 				superseded: [],
 				unknown: [],
 			},
@@ -2348,7 +2369,7 @@ export const MarkAllReadMixedMarks: Story = {
 				FAILED,
 				3,
 				undefined,
-				{ ...unseenAt(QUARTERLY), kind: "error" },
+				unseenAt(QUARTERLY, "error"),
 			),
 			wireRow(
 				MIGRATE,
@@ -2357,7 +2378,7 @@ export const MarkAllReadMixedMarks: Story = {
 				STOPPED,
 				3,
 				undefined,
-				{ ...unseenAt(MIGRATE), kind: "interrupted" },
+				interrupted,
 			),
 			wireRow(
 				AUDIT,
@@ -2366,7 +2387,7 @@ export const MarkAllReadMixedMarks: Story = {
 				BUSY,
 				3,
 				undefined,
-				unseenAt(AUDIT),
+				legacyUnseenAt(AUDIT),
 				{ live_state: "busy" },
 			),
 		];
@@ -2388,9 +2409,12 @@ export const MarkAllReadMixedMarks: Story = {
 				`the control counts ${counted} rows, not the three that draw a mark`,
 			);
 		const busy = sessions.find((row) => row.session_id === AUDIT);
-		if (busy?.attention?.unseen !== true)
+		if (
+			busy?.attention?.unseen !== true ||
+			busy.attention.human_unread !== undefined
+		)
 			throw new Error(
-				"the busy row does not carry the unread state this frame is about",
+				"the busy row must carry a legacy watermark without a named reply",
 			);
 		if (unreadMarkKind(busy) !== null)
 			throw new Error(
@@ -2720,7 +2744,6 @@ export const MarkAllReadPartlyRead: Story = {
 };
 
 export const MarkAllReadCleared: Story = {
-	parameters: { toastDuration: Number.POSITIVE_INFINITY },
 	render: () => {
 		holdShutter();
 		fixtures({
@@ -2741,16 +2764,15 @@ export const MarkAllReadCleared: Story = {
 		try {
 			await catalogueSettled(PILE.length);
 			clickMarkAllRead();
-			await waitFor(() =>
-				useCanonicalSessionsStore
-					.getState()
-					.sessions.every((row) => !row.attention?.unseen),
+			const cleared = await waitFor(
+				() =>
+					useCanonicalSessionsStore
+						.getState()
+						.sessions.every((row) => !row.attention?.unseen) &&
+					!document.querySelector('[data-tour-tag="mark-all-read"]'),
 			);
-			await screen.findByText(
-				"Marked 3 chats as read.",
-				{},
-				{ timeout: 4_000 },
-			);
+			if (!cleared || document.querySelector("[data-sonner-toast]"))
+				throw new Error("Expected cleared badges without a receipt");
 		} catch (error) {
 			releaseShutter();
 			throw error;
@@ -3165,7 +3187,7 @@ const subagentRestingRoster = (): WireRow[] => [
 		FAILED,
 		8,
 		undefined,
-		unseenAt(CELL_FAILED),
+		unseenAt(CELL_FAILED, "error"),
 		{ subagents_running: 1, subagents_queued: 0 },
 	),
 	// S11c - a reported zero on a RESTING row, the fourth quarter of the compat

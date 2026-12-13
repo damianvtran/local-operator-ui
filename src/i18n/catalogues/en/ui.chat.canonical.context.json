@@ -3256,6 +3256,41 @@
 		"note": "A completion marker painted in error ink at the end of the turn. It states that the turn stopped, not why; the cause is a separate row.",
 		"placeholders": {}
 	},
+	"ui.chat.canonical.notice.quota": {
+		"role": "headline above the original provider error in a transcript notice",
+		"tone": "plain factual sentence, no blame",
+		"length": "One short sentence.",
+		"note": "The model provider’s usage quota has been reached. Do not imply a billing problem, an outage, or a specific reset time. The original error is separate.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.ask_failover": {
+		"role": "button on a usage-limit notice that prepares a question for the agent",
+		"tone": "action label, sentence case, no trailing punctuation",
+		"length": "Short button label.",
+		"note": "Failover means switching to a fallback model with another provider when a usage limit is reached. This fills the composer with an editable draft; it does not send the message or change any settings.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.failover_draft": {
+		"role": "editable, unsent message placed in the composer by the failover button",
+		"tone": "natural first-person request from the user to the agent",
+		"length": "Two sentences.",
+		"note": "Ask for help setting up a fallback model from another provider for future usage limits. Keep the explicit instruction to show the options before changing any settings. Write in the user’s voice, not as an agent replying or promising to act.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.warning": {
+		"role": "severity label for a warning in the transcript",
+		"tone": "neutral noun, sentence case, no trailing punctuation",
+		"length": "One short word.",
+		"note": "Names the severity of the notice, not an action to warn someone. The details appear separately.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.monitor_attention": {
+		"role": "headline on a transcript notice about a problem with a background monitor",
+		"tone": "neutral status label, sentence case, no trailing punctuation",
+		"length": "Short; one line.",
+		"note": "A monitor watches for changes in the background. It may be disabled, stalled, unable to see what it watches, or failing checks. Do not imply a specific cause, a display problem, or a routine update about a detected change.",
+		"placeholders": {}
+	},
 	"ui.chat.canonical.notice.compaction_not_run": {
 		"role": "transcript notice explaining that a context compaction was refused or failed",
 		"tone": "plain statement, sentence case, colon then the runtime's reason",
@@ -4067,6 +4102,13 @@
 		"maxCells": 18,
 		"placeholders": {}
 	},
+	"ui.chat.canonical.segment.label.monitor": {
+		"role": "label of a collapsed transcript row reporting a change detected by a background monitor",
+		"tone": "noun phrase, sentence case, no trailing punctuation",
+		"length": "Short; one line.",
+		"note": "A monitor watches for changes in the background. This is a notification from that watcher, not a display screen, software update or command. Click to read the full report.",
+		"placeholders": {}
+	},
 	"ui.chat.canonical.segment.label.peer": {
 		"role": "label of a condensed transcript section that a message from another agent session started",
 		"tone": "noun phrase, sentence case, no trailing punctuation",
@@ -4293,5 +4335,10 @@
 		"placeholders": {
 			"date": "localized full calendar date and time when the wake fired"
 		}
+	},
+	"ui.chat.canonical.transcript.checklist_failed": {
+		"role": "Transcript checklist update error",
+		"tone": "Concise, helpful, not blaming the reader.",
+		"note": "Shown when checking or unchecking a task in an assistant message fails. Keep it brief and calm, with an invitation to retry. No placeholders."
 	}
 }

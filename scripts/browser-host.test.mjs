@@ -43,6 +43,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/main/browser/registry";',
+			'export { createBrowserChordRouter } from "./src/main/browser/browser-chord";',
 			'export { setBrowserViewPresented } from "./src/main/browser/view-presentation";',
 			'export * from "./src/main/browser/lifecycle";',
 			// `session-store` is here for the capture rule alone: what a change capture
@@ -143,6 +144,7 @@ const {
 	MAX_START_ATTEMPTS,
 	INSTANCE_HEADER,
 	TabRegistry,
+	createBrowserChordRouter,
 	setBrowserViewPresented,
 	MAX_AGENT_TABS,
 	captureTabs,
@@ -3268,19 +3270,15 @@ function makeHost(overrides = {}, presentView = undefined) {
 	};
 }
 
-test("Ask handoff IPC acknowledges only the exact live, committed, attached view", () => {
+test("Ask handoff IPC atomically fences two native tabs, permissions and physical commands", async () => {
 	let canAttach = true;
 	const attached = new Set();
-	const additions = [];
 	const parent = {
 		get children() {
 			return [...attached];
 		},
 		addChildView(view) {
-			if (canAttach) {
-				attached.add(view);
-				additions.push(view);
-			}
+			if (canAttach) attached.add(view);
 		},
 		removeChildView(view) {
 			attached.delete(view);
@@ -3290,27 +3288,55 @@ test("Ask handoff IPC acknowledges only the exact live, committed, attached view
 		setBrowserViewPresented(parent, view, presented);
 		return attached.has(view);
 	};
-	const { host, registry } = makeHost({}, presentView);
+	const permissions = new Map();
+	const performed = [];
+	const { host, registry } = makeHost(
+		{ mediaPermission: (id) => permissions.get(id) },
+		presentView,
+	);
 	const sessionId = "synthetic-ask-owner";
-	const record = registry.create({ owner: "agent", sessionId });
-	const contents = record.view.webContents;
-	contents.url = "https://handoff.example.test/login?not_in_ask=1";
-	const other = registry.create({ owner: "user" });
-	const token = surfaceToken(record);
+	const target = registry.create({ owner: "agent", sessionId });
+	const prior = registry.create({ owner: "user" });
 	const origin = "https://handoff.example.test";
-	const handoff = {
-		surface: `ui:${record.tabId}`,
+	const contents = target.view.webContents;
+	contents.url = `${origin}/login`;
+	prior.view.webContents.url = "https://decoy.example.test/start";
+	const capability = surfaceToken(target);
+	const proof = {
+		surface: `ui:${target.tabId}`,
 		origin,
-		key: createHash("sha256").update(token, "utf8").digest("hex"),
+		key: createHash("sha256").update(capability, "utf8").digest("hex"),
 	};
-	const row = host.chromeState().tabs.find((tab) => tab.tabId === record.tabId);
-	assert.deepEqual(row.browserHandoff, { key: handoff.key, origin });
-	assert.ok(!JSON.stringify(row).includes(token));
-
+	const projected = host
+		.chromeState()
+		.tabs.find((row) => row.tabId === target.tabId);
+	assert.deepEqual(projected.browserHandoff, { key: proof.key, origin });
+	assert.ok(!JSON.stringify(projected).includes(capability));
+	for (const [tab, suffix] of [
+		[prior, "A"],
+		[target, "B"],
+	]) {
+		tab.view.webContents.reload = () => performed.push(["reload", suffix]);
+		permissions.set(tab.tabId, {
+			kind: "prompt",
+			id: `device-${suffix}`,
+			origin: new URL(tab.view.webContents.url).origin,
+			tabId: tab.tabId,
+			kinds: ["video"],
+			at: 1,
+			ownerKind: tab.owner,
+		});
+	}
 	const frame = { url: "http://localhost:5173/index.html" };
-	const webContents = { id: 1, mainFrame: frame };
-	const window = { isDestroyed: () => false, webContents };
-	const event = { sender: webContents, senderFrame: frame };
+	const sender = { id: 1, mainFrame: frame };
+	let foreground = true;
+	const window = {
+		isDestroyed: () => false,
+		isVisible: () => true,
+		isFocused: () => foreground,
+		webContents: sender,
+	};
+	const event = { sender, senderFrame: frame };
 	ipcMain.reset();
 	registerBrowserIpc({
 		window: () => window,
@@ -3319,124 +3345,232 @@ test("Ask handoff IPC acknowledges only the exact live, committed, attached view
 		host: () => host,
 		clearData: async () => {},
 		log: () => {},
+		mediaPermission: {
+			decide: async (id, prompt, decision, trusted, isCurrent) => {
+				if (!trusted || !isCurrent()) return false;
+				performed.push(["permission", id, prompt, decision]);
+				return true;
+			},
+		},
+	});
+	const invoke = (name, ...args) =>
+		ipcMain.handlers.get(`browser-${name}`)(event, ...args);
+	const rect = { x: 20, y: 50, width: 500, height: 600, borderRadius: 9 };
+	let sequence = 0;
+	const request = (changes = {}) => ({
+		sequence: ++sequence,
+		slot: "canvas",
+		sessionId,
+		proof,
+		expectedSelection: host.chromeState().handoffSelection,
+		expectedFence: host.chromeState().handoffLayoutFence,
+		automatic: false,
+		...changes,
+	});
+	const begin = (changes) => invoke("begin-handoff", request(changes));
+	const rectOn = (...args) => invoke("set-content-rect", ...args);
+	const attach = (ticket, geometry = rect) =>
+		invoke("present-handoff-v2", ticket, geometry);
+	const confirm = (ticket) => invoke("confirm-handoff", ticket);
+	const cancel = ({ sequence, slot, expectedFence }) =>
+		invoke("cancel-handoff", sequence, slot, expectedFence);
+	const decide = (tab, prompt, identity) =>
+		invoke(
+			"media-permission-decide",
+			tab.tabId,
+			prompt,
+			"block",
+			true,
+			identity,
+		);
+	const chords = createBrowserChordRouter({
+		platform: "darwin",
+		presentation: () => host.browserPresentation(),
+		handoffPending: () => host.browserHandoffPending,
+		ownsPage: () => host.browserPresentation() !== null,
+		ownsChrome: () => host.browserPresentation() !== null,
+		reload: (hard) => host.reloadActive(hard),
+		history: () =>
+			performed.push(["history", host.browserPresentation()?.tabId]),
+		send: (message) => performed.push(["sent", message]),
+		focusChrome: () => {},
 	});
 	try {
-		const present = ipcMain.handlers.get("browser-present-handoff");
-		const setRect = ipcMain.handlers.get("browser-set-content-rect");
-		const rect = { x: 20, y: 50, width: 500, height: 600, borderRadius: 9 };
+		assert.equal(
+			ipcMain.handlers.has("browser-present-handoff"),
+			false,
+			"old mixed-version presentation is absent",
+		);
 		assert.throws(
 			() =>
-				present(
+				ipcMain.handlers.get("browser-begin-handoff")(
 					{ ...event, senderFrame: { ...frame } },
-					sessionId,
-					handoff,
-					rect,
+					request(),
 				),
 			/cannot use/,
 		);
-		assert.equal(present(event, "different-session", handoff, rect), null);
+		assert.equal(begin({ sessionId: "other" }), null);
 		assert.equal(
-			present(
-				event,
-				sessionId,
-				{ ...handoff, origin: `${origin}/login` },
-				rect,
-			),
+			begin({ proof: { ...proof, origin: `${origin}/path` } }),
 			null,
 		);
-		assert.equal(present(event, sessionId, handoff, null), null);
-		assert.equal(
-			present(event, sessionId, handoff, { ...rect, width: 0 }),
-			null,
-		);
-		assert.equal(registry.activeTab.tabId, other.tabId);
-		assert.equal(attached.size, 0);
+		assert.equal(begin({ expiresAt: Date.now() - 1 }), null);
+		foreground = false;
+		assert.equal(begin({ automatic: true }), null);
+		foreground = true;
+		assert.equal(begin({ automatic: true, slot: "route" }), null);
+		contents.mainFrameLoading = true;
+		assert.equal(begin(), null, "old URL on a provisional load isn't proof");
+		contents.mainFrameLoading = false;
+		contents.url = "https://redirected.example.test/";
+		assert.equal(begin(), null);
+		contents.url = `${origin}/other-path`;
 
-		setRect(event, rect);
+		rectOn(rect);
+		assert.deepEqual([...attached], [prior.view]);
+		const priorIdentity = host.chromeState().presentation;
+		assert.equal(host.chromeState().mediaPermission.id, "device-A");
+		assert.equal(chords.menu("reload"), true);
+		assert.deepEqual(performed.splice(0), [["reload", "A"]]);
+
+		const future = request();
+		cancel(future);
+		assert.equal(
+			invoke("begin-handoff", future),
+			null,
+			"cancel before begin retires the sequence",
+		);
+		const staleSelection = request();
+		host.activateTab(prior.tabId);
+		assert.equal(
+			invoke("begin-handoff", staleSelection),
+			null,
+			"even deliberate reselection wins",
+		);
+		const started = request();
+		const ticket = invoke("begin-handoff", started);
+		assert.ok(ticket);
 		assert.deepEqual(
 			[...attached],
-			[other.view],
-			"ordinary geometry still presents the active tab",
+			[],
+			"begin detached A before any selection publication",
 		);
-		setRect(event, null);
-		contents.mainFrameLoading = true;
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		assert.equal(host.chromeState().mediaPermission, null);
 		assert.equal(
-			present(event, sessionId, handoff, rect),
-			null,
-			"uncommitted loads can still report the old URL",
+			chords.menu("reload"),
+			true,
+			"consume; do not fall back to reloading the window",
 		);
-		contents.mainFrameLoading = false;
-		contents.url = "https://another.example.test/";
-		assert.equal(present(event, sessionId, handoff, rect), null);
-		assert.equal(registry.activeTab.tabId, other.tabId);
-		assert.equal(attached.size, 0);
-
-		const closed = registry.create({ owner: "agent", sessionId });
-		closed.view.webContents.url = `${origin}/removed`;
-		const closedKey = host
-			.chromeState()
-			.tabs.find((tab) => tab.tabId === closed.tabId).browserHandoff.key;
-		host.closeTab(closed.tabId);
+		assert.equal(chords.menu("focus-address"), true);
 		assert.equal(
-			present(
-				event,
-				sessionId,
-				{ ...handoff, surface: `ui:${closed.tabId}`, key: closedKey },
-				rect,
+			chords.chromeInput(
+				{ preventDefault() {} },
+				{ type: "keyDown", key: "r", meta: true },
 			),
-			null,
+			true,
 		);
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.equal(await decide(target, "device-B", priorIdentity), false);
+		assert.deepEqual(performed, []);
+		rectOn(rect, started.expectedFence);
+		assert.equal(attached.size, 0);
+		assert.equal(attach({ ...ticket, slot: "route" }), false);
+		assert.equal(attach({ ...ticket, nonce: "wrong" }), false);
+		assert.equal(attach(ticket, { ...rect, width: 0 }), false);
+		assert.equal(confirm(ticket), false);
+		assert.equal(attach(ticket), true);
+		assert.deepEqual([...attached], [target.view]);
 		assert.equal(
-			attached.size,
-			0,
-			"closing before the first rect never presents the active decoy",
-		);
-
-		contents.url = `${origin}/different-path`;
-		host.setViewVisible(false);
-		assert.equal(
-			present(event, sessionId, handoff, rect),
+			host.chromeState().presentation,
 			null,
-			"suppressed is not presented",
+			"attached but not received is not action authority",
 		);
-		host.setViewVisible(true);
-		canAttach = false;
-		assert.equal(
-			present(event, sessionId, handoff, rect),
-			null,
-			"layout without native parenting is not success",
-		);
-		assert.equal(registry.activeTab.tabId, other.tabId);
-		assert.equal(registry.presentationContentRect, null);
-		canAttach = true;
-		assert.deepEqual(present(event, sessionId, handoff, rect), handoff);
-		assert.equal(registry.activeTab.tabId, record.tabId);
-		assert.deepEqual(registry.presentationContentRect, rect);
-		assert.deepEqual([...attached], [record.view]);
+		assert.equal(chords.menu("reload"), true);
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.deepEqual(performed, []);
+		assert.equal(confirm(ticket), true);
+		assert.equal(confirm(ticket), false);
+		assert.equal(host.chromeState().mediaPermission, null);
+		const ackFence = host.chromeState().handoffLayoutFence;
+		rectOn({ ...rect, width: 200 }, ackFence);
 		assert.deepEqual(
-			additions,
-			[other.view, record.view],
-			"no unidentified view used the guarded rect",
+			registry.presentationContentRect,
+			rect,
+			"unscoped rect cannot consume a reservation",
 		);
+		cancel(started); // Receiver chose something else while the confirm reply was in flight.
+		assert.deepEqual([...attached], []);
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		rectOn(rect, ackFence, ticket);
+		assert.deepEqual([...attached], []);
+		assert.equal(attach(ticket), false);
+		assert.equal(confirm(ticket), false);
+
+		canAttach = false;
+		const rejected = begin();
+		assert.equal(
+			attach(rejected),
+			false,
+			"layout without native parenting cannot acknowledge",
+		);
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		canAttach = true;
+		const pendingDrift = begin();
+		contents.url = "https://drifted.example.test/";
+		assert.equal(attach(pendingDrift), false);
+		assert.deepEqual([...attached], []);
+		contents.url = `${origin}/login`;
+
+		const live = begin({ slot: "route" });
+		assert.equal(attach(live), true);
+		assert.equal(confirm(live), true);
+		rectOn(rect, host.chromeState().handoffLayoutFence, live);
+		// A consumed ticket cannot reuse guarded geometry, even while B stays current.
+		rectOn(
+			{ ...rect, width: 123 },
+			host.chromeState().handoffLayoutFence,
+			live,
+		);
+		assert.deepEqual(registry.presentationContentRect, rect);
+		const targetIdentity = host.chromeState().presentation;
+		assert.equal(targetIdentity.tabId, target.tabId);
+		assert.equal(targetIdentity.origin, origin);
+		assert.equal(host.chromeState().mediaPermission.id, "device-B");
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.equal(await decide(target, "device-B", targetIdentity), true);
+		assert.equal(
+			invoke("reload", false, priorIdentity),
+			false,
+			"late renderer shortcut must not reload B",
+		);
+		assert.equal(chords.menu("reload"), true);
+		assert.equal(chords.menu("close-tab"), true);
+		assert.deepEqual(performed.splice(0), [
+			["permission", target.tabId, "device-B", "block"],
+			["reload", "B"],
+			[
+				"sent",
+				{ intent: "close-tab", origin: "page", presentation: targetIdentity },
+			],
+		]);
 		assert.deepEqual(
 			contents.loaded,
 			[],
-			"reveal never navigates or loads a URL",
+			"presentation never navigates the tab",
 		);
-
-		host.closeTab(record.tabId);
-		assert.equal(present(event, sessionId, handoff, rect), null);
-		assert.equal(registry.activeTab.tabId, other.tabId);
-		assert.equal(
-			attached.size,
-			0,
-			"closing the target cannot pass its guarded rect to the successor",
-		);
-		setRect(event, rect);
+		host.activateTab(prior.tabId);
+		assert.equal(await decide(target, "device-B", targetIdentity), false);
+		const doomed = begin();
+		host.closeTab(target.tabId);
+		assert.equal(attach(doomed), false);
+		assert.equal(begin(), null);
+		assert.deepEqual([...attached], []);
+		rectOn(rect, host.chromeState().handoffLayoutFence);
 		assert.deepEqual(
 			[...attached],
-			[other.view],
-			"ordinary geometry works after the refusal",
+			[prior.view],
+			"ordinary acknowledged geometry remains usable",
 		);
 	} finally {
 		unregisterBrowserIpc();
@@ -3445,23 +3579,21 @@ test("Ask handoff IPC acknowledges only the exact live, committed, attached view
 	const restarted = makeHost();
 	const replacement = restarted.registry.create({ owner: "agent", sessionId });
 	replacement.view.webContents.url = `${origin}/login`;
-	const restartActive = restarted.registry.create({ owner: "user" });
+	assert.equal(replacement.tabId, target.tabId);
+	assert.notEqual(surfaceToken(replacement), capability);
 	assert.equal(
-		replacement.tabId,
-		record.tabId,
-		"the new host reused the numeric id",
-	);
-	assert.notEqual(surfaceToken(replacement), token);
-	assert.equal(
-		restarted.host.presentBrowserHandoff(sessionId, handoff, {
-			x: 0,
-			y: 0,
-			width: 500,
-			height: 500,
-		}),
+		restarted.host.beginBrowserHandoff(
+			frame,
+			{
+				...request(),
+				expectedSelection: 0,
+				expectedFence: 0,
+			},
+			() => true,
+		),
 		null,
+		"another host's allocation cannot be presented",
 	);
-	assert.equal(restarted.registry.activeTab.tabId, restartActive.tabId);
 });
 
 test("address history refuses a stale expected tab and reads the live snapshot", async () => {

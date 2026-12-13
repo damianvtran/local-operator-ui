@@ -12,6 +12,7 @@ import type { LoadOlderOutcome } from "./load-older";
 import type { OlderHistoryState } from "./older-history-slot";
 import {
 	type AnchorSample,
+	GESTURE_GAP_MS,
 	HARD_TOP_PX,
 	MAX_AUTO_ATTEMPTS,
 	type PagingGeometry,
@@ -132,6 +133,12 @@ const COMMIT_WAIT_FRAMES = 8;
 export type ScrollPagingOptions = {
 	/** The scroll container (`column-reverse`). */
 	containerRef: RefObject<HTMLDivElement>;
+	/** The fixed history box, excluded from the one-screen threshold. */
+	startSlotRef?: RefObject<HTMLDivElement>;
+	/** False for a stale paint, navigation mismatch, or newly admitted send. */
+	startMarkerEnabled?: boolean;
+	/** Cached rows already had a box; their first authoritative paint must retain it. */
+	cachedStartReserve?: boolean;
 	/**
 	 * Identity of the conversation on screen. Any change discards the latch, the
 	 * retained demand, the anchor and the chain budgets — clause H: a session
@@ -255,6 +262,8 @@ export type ScrollPagingHandle = {
 	layout: import("./transcript-scroll-layout").ScrollLayoutCoordinator;
 	/** What the top slot should render. */
 	slotState: OlderHistoryState;
+	showConversationStart: boolean;
+	compactStartSlot: boolean;
 	/**
 	 * The affordance's activation: an explicit ask. It re-arms the clamp latch,
 	 * forgives the failure budget, and bypasses both the prefetch zone and the
@@ -348,6 +357,9 @@ const paintDelta = (
 
 export function useScrollPaging({
 	containerRef,
+	startSlotRef,
+	startMarkerEnabled = false,
+	cachedStartReserve = false,
 	sessionKey,
 	viewEpoch,
 	openingPresentation,
@@ -460,6 +472,7 @@ export function useScrollPaging({
 	const live = useRef({
 		hiddenRows,
 		hasMore,
+		hydrationProven,
 		loadingOlder,
 		onWiden,
 		onLoadOlder,
@@ -470,6 +483,7 @@ export function useScrollPaging({
 	live.current = {
 		hiddenRows,
 		hasMore,
+		hydrationProven,
 		loadingOlder,
 		onWiden,
 		onLoadOlder,
@@ -505,15 +519,55 @@ export function useScrollPaging({
 	 * honest reading and leaves nothing pending.
 	 */
 	const ownWritePosition = useRef<number | null>(null);
+	const [atVisitedStart, setAtVisitedStart] = useState(false);
+	const visitedStart = useRef(false);
+	const visitEnabled = useRef(false);
+	const startVisit = useRef<{
+		fromTail: number;
+		clientHeight: number;
+		scrollHeight: number;
+		at: number;
+		source: "gesture" | "key" | "drag";
+		moved: boolean;
+	} | null>(null);
+	const publishStart = useCallback((visible: boolean) => {
+		if (visible === visitedStart.current) return;
+		visitedStart.current = visible;
+		setAtVisitedStart(visible);
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: arrival belongs to this exact view, not just this reused scroller
+	useLayoutEffect(() => {
+		visitEnabled.current = startMarkerEnabled;
+		startVisit.current = null;
+		publishStart(false);
+	}, [startMarkerEnabled, sessionKey, viewEpoch, publishStart]);
 	/*
 	 * The same acknowledgement, offered to a caller that writes the offset itself
 	 * (the transcript's press-anchor correction). `before` is read for the clamp
 	 * rule: a write the browser leaves at its old value emits no event at all, so
 	 * claiming it would leave the claim pending for the reader's next scroll.
 	 */
-	const acknowledgeOwnWrite = useCallback((before: number, after: number) => {
-		if (after !== before) ownWritePosition.current = after;
-	}, []);
+	const acknowledgeOwnWrite = useCallback(
+		(before: number, after: number) => {
+			if (after === before) return;
+			ownWritePosition.current = after;
+			const pending = startVisit.current;
+			// A correction can share its scroll event with native motion before
+			// ResizeObserver runs. Baseline the written offset and its extent together
+			// so only travel beyond the correction can count toward a visit.
+			if (pending?.source === "gesture") startVisit.current = null;
+			else if (pending) {
+				const el = containerRef.current;
+				if (el) {
+					pending.clientHeight = el.clientHeight;
+					pending.scrollHeight = el.scrollHeight;
+				}
+				pending.fromTail = Math.abs(after);
+				pending.moved = false;
+			}
+		},
+		[containerRef],
+	);
 	/*
 	 * The reader's own motion, as the SCROLLER reported it at the last input.
 	 *
@@ -552,6 +606,71 @@ export function useScrollPaging({
 	 * could not claim (the browser's anchoring shift, -661 vs our -606).
 	 */
 	const flying = useRef(false);
+	const reserveLocked = useRef(false);
+	const reserveView = useRef({ sessionKey, viewEpoch, cached: false });
+	const [compactStartSlot, setCompactStartSlot] = useState(false);
+
+	const observeStart = useCallback(
+		(
+			el: HTMLDivElement,
+			fromTail: number,
+			motion: "scroll" | "resize" | "layout",
+		) => {
+			const pending = startVisit.current;
+			if (!pending && !visitedStart.current) return;
+			const { clientHeight, scrollHeight } = el;
+			const slot = startSlotRef?.current;
+			const overflow = scrollHeight - clientHeight;
+			// Chromium rounds the extent to CSS pixels; scrollTop can be fractional.
+			// Don't let the 44px reserve alone make a one-screen transcript eligible.
+			const reserve = slot?.offsetHeight ?? 0;
+			const canVisit =
+				clientHeight > 0 && reserve > 0 && overflow - reserve > 1;
+			const atTop = canVisit && overflow - fromTail <= 1;
+			if (!atTop) publishStart(false);
+			if (!pending) return;
+			const resized =
+				pending.clientHeight !== clientHeight ||
+				pending.scrollHeight !== scrollHeight;
+			if (resized || motion === "layout") {
+				// A reveal or a correction changes the measuring point, not the
+				// reader's intent. Keep a held drag or native key animation alive,
+				// but require actual travel from the new baseline.
+				if (pending.source === "gesture") startVisit.current = null;
+				else
+					Object.assign(pending, {
+						fromTail,
+						clientHeight,
+						scrollHeight,
+						moved: false,
+					});
+				return;
+			}
+			if (motion !== "scroll" || fromTail === pending.fromTail) return;
+			if (fromTail < pending.fromTail) {
+				if (pending.source === "drag") pending.fromTail = fromTail;
+				else startVisit.current = null;
+				return;
+			}
+			pending.fromTail = fromTail;
+			if (!canVisit) return;
+			pending.moved = true;
+			pending.at = performance.now();
+			// A render-window clamp is not proof of arrival. Do not let a visit
+			// there become visible just because the last page commits next.
+			const history = live.current;
+			if (
+				atTop &&
+				history.hydrationProven &&
+				!history.hasMore &&
+				history.hiddenRows === 0
+			) {
+				if (pending.source !== "drag") startVisit.current = null;
+				publishStart(true);
+			}
+		},
+		[publishStart, startSlotRef],
+	);
 
 	/** The scroller's geometry, in the terms the policy is written in. */
 	const measure = useCallback((): PagingGeometry | null => {
@@ -850,6 +969,16 @@ export function useScrollPaging({
 				onMissingAnchor: (id) =>
 					console.warn("Transcript layout lost its leased anchor", id),
 				onNavigation: (active) => {
+					// A leased navigation can write and release before its scroll
+					// event arrives. Take the new drag baseline on release too.
+					if (active || navigating.current) {
+						const el = containerRef.current;
+						if (el && startVisit.current?.source === "drag") {
+							observeStart(el, Math.abs(el.scrollTop), "layout");
+						} else {
+							startVisit.current = null;
+						}
+					}
 					navigating.current = active;
 				},
 				suspended: () => flying.current,
@@ -860,6 +989,8 @@ export function useScrollPaging({
 			followingLayout,
 			writeLayout,
 			refreshReaderHold,
+			containerRef,
+			observeStart,
 		],
 	);
 
@@ -1551,6 +1682,8 @@ export function useScrollPaging({
 				// and a settle still pending from the reader's last scroll would
 				// re-sample mid-flight (R1-2).
 				layout.drop();
+				startVisit.current = null;
+				publishStart(false);
 				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
 				scrollSettle.current = 0;
 			},
@@ -1562,7 +1695,7 @@ export function useScrollPaging({
 				if (!active) schedule();
 			},
 		});
-	}, [containerRef, acknowledgeOwnWrite, layout, schedule]);
+	}, [containerRef, acknowledgeOwnWrite, layout, publishStart, schedule]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -1571,16 +1704,63 @@ export function useScrollPaging({
 		// A scrollbar drag emits no input event of its own, so `scroll` is
 		// attributed to the reader only inside this window. See the header.
 		let dragUntil = 0;
+		let markerPointerId: number | null = null;
 		let lastFromTail = Math.abs(el.scrollTop);
 
+		// Input only opens a sample, even at the current clamp: a pending reveal
+		// can move that clamp during the native animation. A restored view that
+		// stays clamped has no travel to credit.
+		const beginStartVisit = (source: "gesture" | "key" | "drag") => {
+			const slot = startSlotRef?.current;
+			if (
+				!visitEnabled.current ||
+				!slot ||
+				flying.current ||
+				navigating.current
+			)
+				return;
+			const { clientHeight, scrollHeight, scrollTop } = el;
+			if (
+				clientHeight <= 0 ||
+				scrollHeight - clientHeight - slot.offsetHeight <= 1
+			)
+				return;
+			startVisit.current = {
+				fromTail: Math.abs(scrollTop),
+				clientHeight,
+				scrollHeight,
+				at: performance.now(),
+				source,
+				moved: false,
+			};
+		};
+		const endStartVisit = () => {
+			startVisit.current = null;
+		};
+		const onScrollEnd = () => {
+			const pending = startVisit.current;
+			// scrollend has no input identity. An interrupted PageUp can end
+			// after the next keydown but before that key moves anything. Only
+			// settle a key sample that has seen movement since the latest key.
+			if (
+				pending?.source === "gesture" ||
+				(pending?.source === "key" && pending.moved)
+			)
+				endStartVisit();
+		};
 		const onWheel = (event: WheelEvent) => {
 			if (event.deltaY === 0) return;
+			if (!event.defaultPrevented && !event.ctrlKey) {
+				if (event.deltaY < 0) beginStartVisit("gesture");
+				else endStartVisit();
+			}
 			// `deltaY < 0` is a push toward older content in a `column-reverse`
 			// scroller exactly as it is in a normal one: the wheel's sign is about
 			// the viewport's direction of travel, not the container's axis origin.
 			input(event.deltaY < 0 ? "up" : "down", true);
 		};
 		const onTouch = () => {
+			beginStartVisit("gesture");
 			const fromTail = Math.abs(el.scrollTop);
 			// A touch drag reports no delta of its own; the offset it produced is
 			// the only statement of direction available.
@@ -1596,6 +1776,7 @@ export function useScrollPaging({
 					// The one keystroke that means "start of conversation". Deliberate,
 					// so it re-arms the latch: the terminal UI gives `ctrl+home` the
 					// same standing for the same reason.
+					beginStartVisit("key");
 					input("up", false, true);
 					break;
 				case "ArrowUp":
@@ -1612,18 +1793,33 @@ export function useScrollPaging({
 					 * wheel. A single discrete press stays discrete, which is what the
 					 * latch's own contract wants.
 					 */
+					beginStartVisit("key");
 					input("up", event.repeat);
+					break;
+				case " ":
+					// Space belongs to the focused control first. On the scroller,
+					// Shift+Space is a native backward page, not a paging request.
+					if (
+						event.target === el &&
+						!event.altKey &&
+						!event.ctrlKey &&
+						!event.metaKey
+					) {
+						if (event.shiftKey) beginStartVisit("key");
+						else endStartVisit();
+					}
 					break;
 				case "ArrowDown":
 				case "PageDown":
 				case "End":
+					endStartVisit();
 					input("down", false);
 					break;
 				default:
 					break;
 			}
 		};
-		const onPointerDown = () => {
+		const onPointerDown = (event: PointerEvent) => {
 			/*
 			 * Any pointer press on the scroller opens the attribution window, not
 			 * just one landing in the scrollbar gutter.
@@ -1646,10 +1842,34 @@ export function useScrollPaging({
 			 * have actually changed.
 			 */
 			dragUntil = Number.POSITIVE_INFINITY;
+			if (event.isPrimary && event.button === 0) {
+				markerPointerId = event.pointerId;
+				beginStartVisit("drag");
+			}
 		};
-		const onPointerUp = () => {
+		const releaseStartDrag = () => {
+			markerPointerId = null;
+			if (startVisit.current?.source === "drag") endStartVisit();
+		};
+		const onPointerRelease = (event: PointerEvent) => {
 			if (dragUntil === Number.POSITIVE_INFINITY)
 				dragUntil = performance.now() + DRAG_TAIL_MS;
+			if (event.pointerId !== markerPointerId) return;
+			// Native motion can already be in the DOM while its scroll event is
+			// still queued. Reconcile it on pointerup, without granting the start
+			// claim the paging policy's grace period or spending the own-write slot.
+			if (
+				event.type === "pointerup" &&
+				startVisit.current?.source === "drag" &&
+				!flying.current &&
+				!navigating.current
+			) {
+				const { scrollTop } = el;
+				const ownWrite = ownWritePosition.current;
+				if (ownWrite === null || Math.abs(scrollTop - ownWrite) > 1)
+					observeStart(el, Math.abs(scrollTop), "scroll");
+			}
+			releaseStartDrag();
 		};
 		const onScroll = () => {
 			const fromTail = Math.abs(el.scrollTop);
@@ -1663,8 +1883,23 @@ export function useScrollPaging({
 				 * The claim was taken from our own write, so it is spent either
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
-				if (ours) return;
+				if (ours) {
+					observeStart(el, fromTail, "layout");
+					return;
+				}
 			}
+			const pending = startVisit.current;
+			if (
+				pending &&
+				pending.source !== "drag" &&
+				performance.now() - pending.at >= GESTURE_GAP_MS
+			)
+				endStartVisit();
+			observeStart(
+				el,
+				fromTail,
+				flying.current || navigating.current ? "layout" : "scroll",
+			);
 			/*
 			 * Anything else that moved the viewport - the reader's own drag, the
 			 * browser's anchoring, a re-clamp - re-reads the standing hold once the
@@ -1690,15 +1925,21 @@ export function useScrollPaging({
 		el.addEventListener("touchmove", onTouch, { passive: true });
 		el.addEventListener("keydown", onKeyDown);
 		el.addEventListener("scroll", onScroll, { passive: true });
+		el.addEventListener("scrollend", onScrollEnd);
 		el.addEventListener("pointerdown", onPointerDown);
-		window.addEventListener("pointerup", onPointerUp);
+		window.addEventListener("blur", releaseStartDrag);
+		window.addEventListener("pointerup", onPointerRelease);
+		window.addEventListener("pointercancel", onPointerRelease);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
 			el.removeEventListener("touchmove", onTouch);
 			el.removeEventListener("keydown", onKeyDown);
 			el.removeEventListener("scroll", onScroll);
+			el.removeEventListener("scrollend", onScrollEnd);
 			el.removeEventListener("pointerdown", onPointerDown);
-			window.removeEventListener("pointerup", onPointerUp);
+			window.removeEventListener("blur", releaseStartDrag);
+			window.removeEventListener("pointerup", onPointerRelease);
+			window.removeEventListener("pointercancel", onPointerRelease);
 			// Reset the handles, do not merely cancel them. `schedule` uses
 			// `pump.current` as a "already queued this frame" latch, so a handle
 			// left non-zero after its frame was cancelled makes every later
@@ -1714,7 +1955,14 @@ export function useScrollPaging({
 			if (scrollSettle.current) clearTimeout(scrollSettle.current);
 			scrollSettle.current = 0;
 		};
-	}, [containerRef, input, refreshReaderHold, schedule]);
+	}, [
+		containerRef,
+		input,
+		observeStart,
+		refreshReaderHold,
+		schedule,
+		startSlotRef,
+	]);
 
 	/*
 	 * The anchor hold, driven by the extent itself rather than by the events
@@ -1746,12 +1994,15 @@ export function useScrollPaging({
 		if (!el || !content) return;
 		const observer = new ResizeObserver(() => {
 			correctAnchor();
+			if (startVisit.current || visitedStart.current) {
+				observeStart(el, Math.abs(el.scrollTop), "resize");
+			}
 			schedule();
 		});
 		observer.observe(content);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [containerRef, correctAnchor, schedule, contentKey]);
+	}, [containerRef, correctAnchor, observeStart, schedule, contentKey]);
 
 	// Geometry the policy reads can change without any event at all — a durable
 	// page landing turns `hiddenRows` positive, exhausting the backend turns
@@ -1860,6 +2111,68 @@ export function useScrollPaging({
 								? "loading"
 								: "unproven";
 
+	// A freshly painted conversation that fits needs no empty 44px header. Once
+	// a view has used the reserve for paging, cached rows, or genuinely tall
+	// history, keep it until the view changes: taking it away on a resize or the
+	// last page could move the reader's oldest row. When a compact tail first
+	// grows past one screen the new reserve is above it, not under the tail.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: remeasure in the commit that changes the view or mounts different rows
+	useLayoutEffect(() => {
+		const el = containerRef.current;
+		const slot = startSlotRef?.current;
+		const previous = reserveView.current;
+		const sameSession =
+			sessionKey !== null && previous.sessionKey === sessionKey;
+		// A replacing read advances the epoch just like clear, but only this
+		// same-session cached-to-authoritative handoff still has painted rows.
+		const cachedHandoff =
+			sameSession &&
+			previous.cached &&
+			!cachedStartReserve &&
+			slot &&
+			startMarkerEnabled &&
+			hydrationProven &&
+			rowCount > 0;
+		if (
+			previous.sessionKey !== sessionKey ||
+			(previous.viewEpoch !== viewEpoch && !cachedHandoff)
+		) {
+			reserveLocked.current = false;
+		}
+		reserveView.current = { sessionKey, viewEpoch, cached: cachedStartReserve };
+		if (cachedStartReserve || (slot && slotState !== "exhausted")) {
+			reserveLocked.current = true;
+		}
+		if (!el || !slot || reserveLocked.current) {
+			setCompactStartSlot(false);
+			return;
+		}
+		const refresh = () => {
+			if (el.clientHeight <= 0 || reserveLocked.current) return;
+			if (el.scrollHeight - el.clientHeight - slot.offsetHeight > 1) {
+				reserveLocked.current = true;
+				observer.disconnect();
+			}
+			setCompactStartSlot(!reserveLocked.current);
+		};
+		const observer = new ResizeObserver(refresh);
+		observer.observe(el);
+		if (slot.parentElement) observer.observe(slot.parentElement);
+		refresh();
+		return () => observer.disconnect();
+	}, [
+		cachedStartReserve,
+		containerRef,
+		contentKey,
+		hydrationProven,
+		rowCount,
+		sessionKey,
+		slotState,
+		startMarkerEnabled,
+		startSlotRef,
+		viewEpoch,
+	]);
+
 	/*
 	 * The completion walk's authorisation, in the module's own terms. See the
 	 * handle's docstring for why it reads the live geometry and the policy's own
@@ -1880,6 +2193,12 @@ export function useScrollPaging({
 	return {
 		layout,
 		slotState,
+		showConversationStart:
+			startMarkerEnabled &&
+			slotState === "exhausted" &&
+			!compactStartSlot &&
+			atVisitedStart,
+		compactStartSlot: compactStartSlot && slotState === "exhausted",
 		requestOlder,
 		mayAutoWalk,
 		followingTail,

@@ -1,5 +1,7 @@
-import type { FC } from "react";
-import { BrowserSurface } from "./browser-surface";
+import { type FC, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { readBrowserRouteHandoff } from "@features/chat/ask-browser-handoff";
+import { type BrowserSurfaceHandoff, BrowserSurface } from "./browser-surface";
 
 /**
  * The browser route: the whole application surface, deep-linkable and reachable
@@ -27,13 +29,59 @@ import { BrowserSurface } from "./browser-surface";
  * give the page a full window (§7.5); the pane is an additional entry point, never
  * a replacement.
  */
-export const BrowserPage: FC = () => (
-	<BrowserSurface
-		tabScope="all"
-		requestScope="all"
-		hostSessionId={null}
-		isRoutePage
-		surfaceTag="browser-route"
-		dockSurfaceTag="browser-approvals-dock"
-	/>
-);
+export const BrowserPage: FC = () => {
+	const location = useLocation();
+	const attempt = readBrowserRouteHandoff(location.state);
+	const [, setSettled] = useState(0);
+	const mounted = useRef<typeof attempt>(undefined);
+	useLayoutEffect(() => {
+		mounted.current = attempt;
+		return () => {
+			mounted.current = undefined;
+			// StrictMode replays effects on the same mount. A genuinely replaced
+			// router visit, including Back, retracts its own reservation only.
+			queueMicrotask(() => {
+				if (mounted.current !== attempt) attempt?.settle(false);
+			});
+		};
+	}, [attempt]);
+	const handoff = useMemo<BrowserSurfaceHandoff | undefined>(() => {
+		if (!attempt) return;
+		const { sessionId, tabId, guard } = attempt;
+		return {
+			sessionId,
+			tabId,
+			reservation: guard.reservation,
+			proof: guard.proof,
+			signal: guard.controller.signal,
+			cancel: guard.cancel,
+			isCurrent: () =>
+				mounted.current === attempt &&
+				readBrowserRouteHandoff(location.state) === attempt &&
+				guard.isEligible(),
+			settle: (presented) => {
+				const accepted = attempt.settle(presented);
+				if (mounted.current === attempt) setSettled((revision) => revision + 1);
+				return accepted;
+			},
+		};
+	}, [attempt, location.state]);
+	useLayoutEffect(() => {
+		if (!attempt) return;
+		const redraw = () => setSettled((revision) => revision + 1);
+		attempt.guard.controller.signal.addEventListener("abort", redraw);
+		return () =>
+			attempt.guard.controller.signal.removeEventListener("abort", redraw);
+	}, [attempt]);
+	return (
+		<BrowserSurface
+			tabScope="all"
+			requestScope="all"
+			hostSessionId={null}
+			isRoutePage
+			handoff={handoff}
+			surfaceTag="browser-route"
+			dockSurfaceTag="browser-approvals-dock"
+		/>
+	);
+};

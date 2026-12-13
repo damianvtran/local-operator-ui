@@ -9,12 +9,10 @@
  * already looking. The rules (when it shows, what it lists, what a pick does)
  * are `chat-header-draft-target-model.ts`; this file maps them onto pixels.
  *
- * ONE ACT, THREE DOORS. A pick re-stages the pane's draft through
- * `restageDraft` - the store action the `/agent` `/team` draft route and the
- * picker dialog's draft mode already call - so the composer's text moves across
- * the key flip, the draft title reads "New chat with …" from the same `target`,
- * and the first send's `sessions.create` carries it. Arriving from the sidebar's
- * "New chat with <team>" stages the same field, so the chip simply reads it.
+ * ONE ACT, THREE DOORS. A pick uses `restageDraft`, the action the `/agent`
+ * and `/team` draft routes and the picker dialog use. The recipient changes
+ * without moving the composer. The title and the first send's `sessions.create`
+ * read the same `target`, including when the draft was opened from the sidebar.
  *
  * THE DEVICE CHIP'S SIBLING, BY CONSTRUCTION. Same 20px `rounded-xs` geometry,
  * same zero-width baseline carrier, same `DropdownMenu` idiom (arrow keys,
@@ -43,10 +41,9 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { Bot, Check, ChevronDown, Search, Users } from "lucide-react";
-import { type FC, type ReactNode, useMemo, useState } from "react";
+import { type FC, type ReactNode, useMemo, useRef, useState } from "react";
 import { errorText } from "../pickers/use-picker-backend";
 import {
 	type DraftTargetRow,
@@ -74,6 +71,7 @@ export type ChatHeaderDraftTargetProps = {
 	 * admission is finishing under, so the chip stands down instead.
 	 */
 	busy?: boolean;
+	onComposerFocus?: () => void;
 };
 
 /** One section's state rows: loading, a load failure, or an empty roster. */
@@ -128,8 +126,10 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 	target,
 	capabilities,
 	busy = false,
+	onComposerFocus,
 }) => {
 	useI18nLocale();
+	const handedOff = useRef(false);
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const agentsOffered = desktopFeatureEnabled(
@@ -201,12 +201,19 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 	const Glyph = target?.kind === "team" ? Users : Bot;
 
 	const pick = (row: DraftTargetRow | null) => {
+		if (busy) return;
 		const next = draftTargetPick(target, row);
 		if (!next) return;
-		if (row) {
+		const key = useCanonicalSessionsStore.getState().restageDraft(next.target);
+		if (!key) return;
+		if (row)
 			useUiPreferencesStore.getState().rememberProfile(row.kind, row.name);
+		// Give the first keystroke to the composer now. The animated menu's
+		// later focus return must not undo this or a newer explicit focus.
+		if (onComposerFocus) {
+			handedOff.current = true;
+			onComposerFocus();
 		}
-		useCanonicalSessionsStore.getState().restageDraft(next.target);
 	};
 
 	const section = (
@@ -296,7 +303,8 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 			onOpenChange={(next) => {
 				const resolved = busy ? false : next;
 				setOpen(resolved);
-				if (!resolved) setQuery("");
+				if (resolved) handedOff.current = false;
+				else setQuery("");
 			}}
 		>
 			<DropdownMenuTrigger asChild>
@@ -320,6 +328,10 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 				align="center"
 				side="bottom"
 				data-draft-target-menu=""
+				onCloseAutoFocus={(event) => {
+					if (handedOff.current) event.preventDefault();
+					handedOff.current = false;
+				}}
 				// Capped at the design's 26rem when there is room and at the room
 				// Radix found when there is not (the composer directory menu's idiom),
 				// so a short window scrolls the list instead of pushing rows off-screen.
@@ -385,15 +397,15 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 /**
  * Centered new-chat splash target controls (`redesign-spec.md` §1.5):
  * primary Team/Agent selector pill + conditional multi-device pill, followed
- * by a quiet row of up to 4 one-click recent team chips when recent teams exist
- * and the composer draft is empty.
+ * by a quiet row of up to 4 one-click recent team chips when recent teams exist.
+ * Suggestions remain visible and selectable even after typing has begun in the
+ * composer.
  */
 export const ChatSplashTarget: FC<
 	ChatHeaderDraftTargetProps & {
-		draftKey?: string | null;
 		deviceSlot?: ReactNode;
 	}
-> = ({ target, capabilities, busy = false, draftKey, deviceSlot }) => {
+> = ({ target, capabilities, busy = false, deviceSlot, onComposerFocus }) => {
 	useI18nLocale();
 	const teamsOffered = desktopFeatureEnabled(capabilities, "team_catalogue");
 	const agentsOffered = desktopFeatureEnabled(
@@ -402,12 +414,6 @@ export const ChatSplashTarget: FC<
 	);
 	const profileRecents = useUiPreferencesStore((state) => state.profileRecents);
 	const sessions = useCanonicalSessionsStore((state) => state.sessions);
-	const hasComposerDraft = useConversationInputStore((state) =>
-		draftKey
-			? (state.inputByConversation[draftKey]?.currentInput ?? "").trim()
-					.length > 0
-			: false,
-	);
 	const teams = useTeams(teamsOffered);
 	const roster = useMemo(
 		() => draftTargetRoster({ teams: teams.data }),
@@ -427,14 +433,14 @@ export const ChatSplashTarget: FC<
 
 	const toggleQuickTeam = (row: DraftTargetRow) => {
 		if (busy) return;
-		if (draftTargetIsCurrent(target, row)) {
-			useCanonicalSessionsStore.getState().restageDraft(undefined);
-			return;
-		}
-		useUiPreferencesStore.getState().rememberProfile("team", row.name);
-		useCanonicalSessionsStore
+		const clear = draftTargetIsCurrent(target, row);
+		const key = useCanonicalSessionsStore
 			.getState()
-			.restageDraft({ kind: "team", name: row.name });
+			.restageDraft(clear ? undefined : { kind: "team", name: row.name });
+		if (!key) return;
+		if (!clear)
+			useUiPreferencesStore.getState().rememberProfile("team", row.name);
+		onComposerFocus?.();
 	};
 
 	return (
@@ -447,6 +453,7 @@ export const ChatSplashTarget: FC<
 					target={target}
 					capabilities={capabilities}
 					busy={busy}
+					onComposerFocus={onComposerFocus}
 				/>
 				{deviceSlot ? (
 					<span
@@ -465,7 +472,7 @@ export const ChatSplashTarget: FC<
 					</span>
 				) : null}
 			</div>
-			{teamsOffered && recentTeams.length > 0 && !hasComposerDraft ? (
+			{teamsOffered && recentTeams.length > 0 ? (
 				<fieldset
 					data-lo-splash-recent-teams=""
 					aria-label={t("ui.chat.draft_target.recent_teams_group")}

@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "date": "2026-12-12",
+  "namespace": "ui.chat.canonical",
+  "reviewed_worktree_base": "06a61cd4b5f3de4eba523b52f9d27636013d2d4f",
+  "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.canonical/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "The immutable receipt is the audit record. canonical_record names its logical equivalent, not a second copy or audit. Locale suffixes identify records of one session.",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "0221b4360d42",
+    "job": "427b78c30ca5",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "provenance": "Translator identity and actual model from the assignment; no fallback reported."
+  },
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "a9e5b711fb6e",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "independent": true,
+    "provenance": "Session runtime; no fallback indicated. One independent audit of changed copy only."
+  },
+  "guide_revision": "e40c277b8b80026369773656fd7c77a453f5f120",
+  "records": [
+    {
+      "locale": "fr",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/fr/ui.chat.canonical/a9e5b711fb6e-checklist-fr/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-fr",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-fr.json",
+      "receipt_sha256": "6229a8557ef847c0fa8c175d81677b3a6bce57cd582e6808ed86a4a60a5bd33f",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "es",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/es/ui.chat.canonical/a9e5b711fb6e-checklist-es/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-es",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-es.json",
+      "receipt_sha256": "d24043d1d7d82998a69caee6696ed85932d407cdbc1c31e233b179ead16dea49",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.chat.canonical/a9e5b711fb6e-checklist-zh-CN/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-zh-CN",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-zh-CN.json",
+      "receipt_sha256": "9112635f340c798452aa59f102ef864c5809f69e205f6a058bb3b9e5cbf4d0db",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/ru/ui.chat.canonical/a9e5b711fb6e-checklist-ru/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-ru",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-ru.json",
+      "receipt_sha256": "48a80876b11eaa0a39f70292471ca8d8919982b79ea1a290e3c8c0d99ddbe5ed",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/vi/ui.chat.canonical/a9e5b711fb6e-checklist-vi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-vi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-vi.json",
+      "receipt_sha256": "abdff600da37739ba3dbab0eb0128b96e9f08f5c42838909bfa5662242f5c51c",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/ur/ui.chat.canonical/a9e5b711fb6e-checklist-ur/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-ur",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-ur.json",
+      "receipt_sha256": "10e43da81ec8a72f3375d2e88bc053c34be8e056a55d005a0faabcffc28ee8ca",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/hi/ui.chat.canonical/a9e5b711fb6e-checklist-hi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "result": "clean",
+      "instance": "a9e5b711fb6e-checklist-hi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/a9e5b711fb6e-checklist-hi.json",
+      "receipt_sha256": "105eb10dda74000ec2299914ba3bb382caa46da248af06213f047524a2311e8f",
+      "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+      "note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+    }
+  ]
+}

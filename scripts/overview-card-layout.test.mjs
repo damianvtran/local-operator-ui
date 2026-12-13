@@ -147,6 +147,8 @@ const bundle = await build({
 				useUiPreferencesStore,
 			} from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { goalJudgeStall } from "./src/shared/goal-judge-stall";
+			export { openWorkspaceCanvasView } from "./src/renderer/src/shared/keymap/workspace-panel-actions";
+			export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
 			export {
 				clearRegisteredCatalogues,
 				currentLocale,
@@ -769,6 +771,47 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 	assert.doesNotMatch(contentSrc, /setOverviewCardMinimized\(true\)/);
 	assert.match(contentSrc, /isOverviewYieldedToCanvas\(/);
 	assert.match(contentSrc, /overviewOverlayPeek/);
+});
+
+test("Overview Goals heading and objective both open the conversation's Goals canvas", async (t) => {
+	const conversationId = "synthetic-goals";
+	mod.useUiPreferencesStore.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	const { host } = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				conversationId,
+				frontend: {
+					session_id: conversationId,
+					goal: "Check the ledger",
+					goal_status: "active",
+				},
+				onOpenGoalsHistory: () =>
+					mod.openWorkspaceCanvasView("goals", conversationId),
+			}),
+		),
+	);
+	const heading = Array.from(
+		host.querySelectorAll('[data-overview-section="goals"] button'),
+	).find((b) => b.textContent === "Goal");
+	const objective = host.querySelector("[data-overview-goal-text]");
+	for (const trigger of [heading, objective]) {
+		await act(async () => mod.openWorkspaceCanvasView("files", conversationId));
+		assert.equal(
+			mod.useCanvasStore.getState().conversations[conversationId].activeTabId,
+			"files",
+		);
+		await act(async () => trigger.click());
+		assert.equal(
+			mod.useCanvasStore.getState().conversations[conversationId].activeTabId,
+			"goals",
+		);
+	}
 });
 
 test("OverviewCard hides all empty sections, preserves [data-lo-ask-item-toggle], guards goalCapability, and dismisses settled loops locally without wire commands", async (t) => {

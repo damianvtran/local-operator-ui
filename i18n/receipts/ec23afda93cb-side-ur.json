@@ -1,0 +1,79 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "ur",
+	"namespace": "ui.canvas.side",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"job": "c01c27aad0ff",
+		"session": "ec23afda93cb",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"fallback": "none observed",
+		"independent_from_translator": true
+	},
+	"instance": "ec23afda93cb-side-ur",
+	"translator": {
+		"agent": "i18n-translator",
+		"job": "b39c91b44fa4",
+		"session": "56c8b5dfb063",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"fallback": "none reported",
+		"provenance": "Job, session and served model per delegating manager; independent sessions, same model."
+	},
+	"base": "321bf21c55ab267a10f84391440b23e2d721a1cf",
+	"head": "12dcdecf84446bc41e92c0b61f786aa8f84545fb",
+	"scope": "New 13-key desktop side conversation namespace: all values, including branch, parent, promotion, retries, and tool/subagent distinction.",
+	"keys_audited": [
+		"ui.canvas.side.title",
+		"ui.canvas.side.history",
+		"ui.canvas.side.new",
+		"ui.canvas.side.branch",
+		"ui.canvas.side.promote",
+		"ui.canvas.side.parent",
+		"ui.canvas.side.hint",
+		"ui.canvas.side.placeholder",
+		"ui.canvas.side.open_failed",
+		"ui.canvas.side.promote_failed",
+		"ui.canvas.side.description",
+		"ui.canvas.side.send",
+		"ui.canvas.side.history_failed"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.canvas.side.json",
+		"context": "src/i18n/catalogues/en/ui.canvas.side.context.json",
+		"ur": "src/i18n/catalogues/ur/ui.canvas.side.json"
+	},
+	"sha256": {
+		"en": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+		"context": "38e737ffd37304b96b69c93e31dd8abf26676958ed06e32f5dac7f9ad41dabda",
+		"ur": "78a740619181be09fe36bca5774badd5721e4a0a43c7b3040815a7e9a7513743"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"commit": "550fb2c7ff29523a586654a8f04271f2c559f008",
+			"path": "i18n/glossary.md",
+			"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"commit": "550fb2c7ff29523a586654a8f04271f2c559f008",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+		}
+	],
+	"status": "passed",
+	"findings": [],
+	"review": "ذیلی گفتگو and شاخ describe a branch; tools are available before promotion, ذیلی ایجنٹ after it. Respectful commands, Urdu punctuation and logical order. No manual controls.",
+	"checks": [
+		"English and target read through read_public_copy in the bound worktree, with the English context, core glossary and style guide.",
+		"All 13 values: no markup, commands, plural or select arms. The parent label has exactly one string argument, {name}. No manual bidi controls.",
+		"Duplicate, context, coverage, generator freshness and ICU parity checks passed. Bundled translate/translateRaw verified for every key, including four parent titles, plus expanded fixtures and missing-argument control.",
+		"Compact pane; sidecar supplies no numeric cap. Parent is deliberately ellipsized with a title; hint and input can wrap.",
+		"Runtime isolated the English parent question. FriBidi --rtl preserved the question mark and Latin order."
+	],
+	"limits": "Catalogue and localization runtime audit only; UI pixel fit and interaction QA are not certified by this receipt."
+}

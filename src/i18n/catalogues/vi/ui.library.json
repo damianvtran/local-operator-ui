@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "Nguồn",
 	"ui.library.tag_category.status": "Trạng thái",
 	"ui.library.tag_category.topic": "Chủ đề",
-	"ui.library.tag_category.type": "Loại"
+	"ui.library.tag_category.type": "Loại",
+	"ui.library.card.lines": "{count, plural, other {{count} dòng}}",
+	"ui.library.card.pages": "{count, plural, other {{count} trang}}",
+	"ui.library.card.sheets": "{count, plural, other {{count} trang tính}}",
+	"ui.library.card.slides": "{count, plural, other {{count} trang}}",
+	"ui.library.librarian.pause": "Tạm dừng",
+	"ui.library.librarian.resume": "Tiếp tục",
+	"ui.library.page.clear_search": "Xóa tìm kiếm",
+	"ui.library.preview.conversations": "Cuộc trò chuyện",
+	"ui.library.preview.dimensions": "Độ phân giải",
+	"ui.library.preview.info": "Thông tin",
+	"ui.library.preview.info_panel": "Chi tiết tệp",
+	"ui.library.preview.location": "Vị trí"
 }

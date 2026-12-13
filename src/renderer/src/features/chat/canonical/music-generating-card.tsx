@@ -1,11 +1,10 @@
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { useContext, useEffect, useState } from "react";
+import { useContext } from "react";
+import { MediaJobsLiveContext, useMediaJob } from "./media-job-model";
 import {
 	type MusicGeneratingView,
-	MusicJobSettlementsContext,
-	MusicJobsLiveContext,
 	musicGeneratingView,
 	musicJobIdOf,
 } from "./music-generating-model";
@@ -24,6 +23,14 @@ const stateLine = (view: MusicGeneratingView): string => {
 			return t("ui.music.cancel_requested");
 		case "done":
 			return t("ui.music.ready");
+		case "partial":
+			return t("ui.media_jobs.music.partial", {
+				ready: view.ready ?? 0,
+				total: view.total,
+			});
+		case "save_failed":
+			// The per-track receipt owns the retrieval instruction and the bill.
+			return t("ui.chat.canonical.sound.batch_attachment_unavailable");
 		case "failed":
 			return t("ui.music.job_failed");
 		case "cancelled":
@@ -38,6 +45,8 @@ const stateLine = (view: MusicGeneratingView): string => {
 /** States in which the job is over and its motif rests (D1, design r17). */
 const SETTLED_STATES: ReadonlySet<MusicGeneratingView["state"]> = new Set([
 	"done",
+	"partial",
+	"save_failed",
 	"failed",
 	"cancelled",
 	"finished_after_cancel",
@@ -47,13 +56,13 @@ const SETTLED_STATES: ReadonlySet<MusicGeneratingView["state"]> = new Set([
  * The in-chat generating card for one detached music job (see
  * `music-generating-model.ts` for where each state comes from).
  *
- * GEOMETRY IS STATE-INDEPENDENT: every state paints the same two rows — the
- * state line and the motif's fixed 240×44 box — and the Cancel control sits in
- * its own column beside them, so the card does not change height when the job
- * settles or the control leaves. The finished audio is NOT drawn here: it stays
+ * Every state keeps the same responsive 240×44 motif seat. Multi-track jobs
+ * add the actual settled count, never a second line for a single track.
+ * Cancel owns its own column so the wave shrinks before the button clips.
+ * The finished audio is NOT drawn here: it stays
  * on the existing `job_result` row (`MusicResult`), unchanged, so the transcript
  * never paints one purchased track twice. The motif animates only while the
- * provider is working, and only under `motion-safe`, so reduced motion paints
+ * provider is working, and only without reduced motion, so reduced motion paints
  * the identical box at rest; a finished job's motif rests dimmed in that box.
  */
 export const MusicGeneratingCard = ({
@@ -69,14 +78,20 @@ export const MusicGeneratingCard = ({
 		<div
 			data-music-generating={view.jobId}
 			data-music-state={view.state}
-			className={cn("mt-2 flex min-w-0 items-start gap-2")}
+			className={cn("mt-2 flex min-w-0 flex-wrap items-start gap-2")}
 		>
-			<div className={cn("flex min-w-0 flex-1 flex-col")}>
+			<div
+				className={cn(
+					"flex min-w-0 flex-[1_1_9rem] flex-col [overflow-wrap:anywhere]",
+				)}
+			>
 				<p
 					aria-live="polite"
 					className={cn(
 						"text-body-sm",
-						view.state === "failed" ? "text-danger" : "text-ink",
+						view.state === "failed" || view.state === "save_failed"
+							? "text-danger"
+							: "text-ink",
 					)}
 				>
 					{stateLine(view)}
@@ -94,6 +109,7 @@ export const MusicGeneratingCard = ({
 					variant="ghost"
 					size="sm"
 					data-music-cancel={view.jobId}
+					data-media-cancel={view.cancelRow.id}
 					aria-label={t("ui.chat.run_details.job_cancel_aria", {
 						label: view.cancelRow.label,
 					})}
@@ -113,16 +129,6 @@ export const MusicGeneratingCard = ({
 };
 
 /**
- * How long a job id may be missing from loaded run details before the card
- * calls its status unavailable. The call's result (carrying the job id) and the
- * run-details frame that first lists the job arrive separately, so a freshly
- * launched job is briefly absent from a loaded list; without this window every
- * launch would flash "status unavailable" before "queued". A job lost across a
- * restart stays absent, so it still reaches the unavailable state (R15-4).
- */
-export const MUSIC_JOB_MISSING_GRACE_MS = 5000;
-
-/**
  * The transcript's mount: derives the view from the call's record plus the two
  * contexts, or renders nothing (null) so the caller keeps the ordinary row.
  */
@@ -130,36 +136,8 @@ export const useMusicGeneratingView = (
 	toolName: string,
 	details: unknown,
 ): MusicGeneratingView | null => {
-	const live = useContext(MusicJobsLiveContext);
-	const settlements = useContext(MusicJobSettlementsContext);
-	const jobId = musicJobIdOf(details);
-	const row = jobId ? live?.rows.get(jobId) : undefined;
-	const successorRow = jobId ? live?.successors?.get(jobId) : undefined;
-	const settlement = jobId ? settlements.get(jobId) : undefined;
-	const missing =
-		jobId !== null &&
-		live?.loaded === true &&
-		!row &&
-		!successorRow &&
-		!settlement;
-	// Keyed by job id so a recycled row never inherits another job's elapsed grace.
-	const [graceOver, setGraceOver] = useState<string | null>(null);
-	useEffect(() => {
-		if (!missing || jobId === null) return;
-		const timer = setTimeout(
-			() => setGraceOver(jobId),
-			MUSIC_JOB_MISSING_GRACE_MS,
-		);
-		return () => clearTimeout(timer);
-	}, [missing, jobId]);
-	return musicGeneratingView({
-		toolName,
-		details,
-		row,
-		settlement,
-		successorRow,
-		liveLoaded: missing && graceOver === jobId,
-	});
+	const job = useMediaJob(musicJobIdOf(details), "music");
+	return musicGeneratingView({ toolName, details, ...job });
 };
 
 export const ConnectedMusicGeneratingCard = ({
@@ -167,7 +145,7 @@ export const ConnectedMusicGeneratingCard = ({
 }: {
 	view: MusicGeneratingView;
 }) => {
-	const live = useContext(MusicJobsLiveContext);
+	const live = useContext(MediaJobsLiveContext);
 	const request = live?.request ?? null;
 	const row = view.cancelRow;
 	return (

@@ -28,6 +28,7 @@ import { build, stop } from "esbuild";
 const pageBundle = await build({
 	stdin: {
 		contents: [
+			'export { BrowserPage } from "./src/renderer/src/features/browser/components/browser-page";',
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
 			'export { fleetAskDraftKey, useFleetAskDraftCache } from "./src/renderer/src/features/chat/fleet-ask-drafts";',
@@ -289,6 +290,7 @@ async function mount({
 	holdAggregate = false,
 	/** A valid snapshot can include acceptance but still predate a later revision. */
 	holdAnsweredAggregate = false,
+	browser,
 } = {}) {
 	const previousMatchMedia = window.matchMedia;
 	if (wide)
@@ -303,6 +305,7 @@ async function mount({
 	const reads = { aggregate: 0 };
 	const posts = [];
 	window.api = {
+		browser,
 		desktop: {
 			request: async (request) => {
 				switch (request.op) {
@@ -460,7 +463,13 @@ async function mount({
 		root.render(
 			h(
 				MemoryRouter,
-				{ initialEntries: [`/notifications/${encodeURIComponent(openId)}`] },
+				{
+					initialEntries: [
+						openId
+							? `/notifications/${encodeURIComponent(openId)}`
+							: "/notifications",
+					],
+				},
 				h(
 					QueryClientProvider,
 					{ client },
@@ -470,9 +479,10 @@ async function mount({
 								Routes,
 								null,
 								h(Route, {
-									path: "/notifications/:notificationId",
+									path: "/notifications/:notificationId?",
 									element: h(PAGE.NotificationsPage, { nowMs: NOW }),
 								}),
+								h(Route, { path: "/browser", element: h(PAGE.BrowserPage) }),
 							),
 				),
 			),
@@ -2004,6 +2014,8 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	const decoyProjection = {
 		tabs: [tab, otherTab],
 		activeTabId: otherTab.tabId,
+		handoffLayoutFence: 0,
+		handoffSelection: 1,
 		url: otherTab.url,
 		canGoBack: true,
 		canGoForward: true,
@@ -2031,6 +2043,7 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	const currentBrowserState = async () => browserState;
 	let readBrowserState = currentBrowserState;
 	let onRect = () => {};
+	const requests = new Map();
 	let rows = [ask];
 	let draftCache;
 	let width = 0;
@@ -2248,13 +2261,36 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 					onRect(rect);
 				},
 				setViewVisible: async (visible) => traffic.push(["visible", visible]),
-				presentHandoff: (sessionId, hint, rect) => {
+				beginHandoff: async (request) => {
+					requests.set(request.sequence, request);
+					traffic.push(["rect", null]); // native detach before pending is returned
+					return {
+						sequence: request.sequence,
+						slot: request.slot,
+						nonce: "synthetic",
+					};
+				},
+				confirmHandoff: async (reservation) => {
+					if (!requests.has(reservation.sequence)) return false;
+					browserState = {
+						...browserState,
+						handoffAcknowledgement: reservation,
+					};
+					return true;
+				},
+				cancelHandoff: async (sequence) => {
+					requests.delete(sequence);
+					traffic.push(["rect", null]); // record the terminal native observation
+					onRect(null);
+				},
+				presentHandoff: (reservation, rect) => {
+					const { sessionId, proof: hint } = requests.get(reservation.sequence);
 					traffic.push([
 						"present",
 						{ sessionId, hint, rect, route: window.location.hash },
 					]);
 					const { promise, resolve } = Promise.withResolvers();
-					pending.push(resolve);
+					pending.push((proof) => resolve(proof === target));
 					return promise;
 				},
 			},
@@ -2679,6 +2715,12 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 					const staleReload = browserControl("reload");
 					const staged = {
 						proof: target,
+						reservation: {
+							sequence: -1,
+							slot: "canvas",
+							nonce: "stale fixture",
+						},
+						cancel: () => {},
 						controller: new AbortController(),
 						isEligible: () => true,
 					};
@@ -2740,6 +2782,176 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		sessions.setState(saved[0]);
 		canvas.setState(saved[1]);
 		ui.setState(saved[2]);
+	}
+});
+
+test("dashboard Ask row and detail independently open the same existing tab in the full Browser route", async (t) => {
+	const proof = {
+		surface: "ui:12",
+		origin: "https://handoff.example.test",
+		key: "c".repeat(64),
+	};
+	const tab = {
+		tabId: 12,
+		sessionId: SESSION,
+		title: "Exact synthetic browser page",
+		url: `${proof.origin}/read`,
+		browserHandoff: { key: proof.key, origin: proof.origin },
+	};
+	const neighbor = {
+		tabId: 13,
+		sessionId: SESSION,
+		title: "Neighbor",
+		url: "https://decoy.example.test/",
+	};
+	const previousBounds = window.HTMLElement.prototype.getBoundingClientRect;
+	const previousApi = window.api;
+	const store = PAGE.useCanonicalSessionsStore;
+	const saved = store.getState();
+	window.HTMLElement.prototype.getBoundingClientRect = function () {
+		return this.dataset.tourTag === "browser-content"
+			? { left: 20, top: 40, right: 620, bottom: 450, width: 600, height: 410 }
+			: previousBounds.call(this);
+	};
+	PAGE.setDiscoveredBackendUrl("http://127.0.0.1:1");
+	store.setState({
+		sessions: [{ session_id: SESSION, title: "Owner", locality: "local" }],
+		placementFacts: {},
+	});
+	try {
+		for (const surface of ["row", "detail"])
+			await t.test(surface, async () => {
+				const calls = [];
+				const listeners = new Set();
+				let request;
+				let chrome = {
+					tabs: [tab, neighbor],
+					activeTabId: neighbor.tabId,
+					url: neighbor.url,
+					canGoBack: false,
+					canGoForward: false,
+					handoffLayoutFence: 0,
+					handoffSelection: 1,
+				};
+				const noSubscription = () => () => {};
+				const browser = {
+					state: async () => chrome,
+					onStateChanged: (fn) => {
+						listeners.add(fn);
+						return () => listeners.delete(fn);
+					},
+					onConsentAttention: noSubscription,
+					onConsentChanged: noSubscription,
+					onChord: noSubscription,
+					setChordFocus: async () => {},
+					setContentRect: async () => {},
+					setViewVisible: async () => {},
+					activateTab: async (...args) =>
+						calls.push(["unexpected-activation", ...args]),
+					newTab: async (...args) =>
+						calls.push(["unexpected-new-tab", ...args]),
+					focusPage: async () => calls.push(["unexpected-focus"]),
+					beginHandoff: async (value) => {
+						request = value;
+						calls.push(["begin", value.slot, value.sessionId, value.proof]);
+						return {
+							sequence: value.sequence,
+							slot: value.slot,
+							nonce: "fixture-main",
+						};
+					},
+					presentHandoff: async (token, rect) => {
+						calls.push([
+							"present",
+							token.sequence === request.sequence,
+							token.slot,
+							rect.width > 0,
+						]);
+						chrome = { ...chrome, activeTabId: tab.tabId, url: tab.url };
+						return true;
+					},
+					confirmHandoff: async (reservation) => {
+						calls.push(["confirm"]);
+						chrome = {
+							...chrome,
+							handoffLayoutFence: 2,
+							handoffAcknowledgement: reservation,
+						};
+						for (const fn of listeners) fn();
+						return true;
+					},
+					cancelHandoff: async () => {},
+				};
+				const itemId = `ask:${SESSION}:a-1111`;
+				const view = await mount({
+					openId: surface === "detail" ? itemId : undefined,
+					wide: true,
+					browser,
+					seed: (rows) => {
+						rows[0].browser_handoff = proof;
+					},
+				});
+				try {
+					const action = () =>
+						surface === "detail"
+							? view
+									.card("a-1111")
+									?.querySelector("[data-lo-ask-browser-handoff]")
+							: view.container.querySelector(
+									`[data-notification-row="${itemId}"] [data-lo-ask-browser-handoff]`,
+								);
+					assert.equal(await view.settle(action), true);
+					assert.deepEqual(
+						calls,
+						[],
+						"rendering an outstanding item is not an open",
+					);
+					assert.match(action().textContent, /Open in browser/i);
+					assert.equal(action().tabIndex, 0);
+					if (surface === "row") {
+						action().focus();
+						const enter = new window.KeyboardEvent("keydown", {
+							key: "Enter",
+							bubbles: true,
+							cancelable: true,
+						});
+						await act(async () => action().dispatchEvent(enter));
+						assert.equal(
+							enter.defaultPrevented,
+							false,
+							"grid did not intercept the button's Enter",
+						);
+						assert.equal(
+							view.pane(),
+							null,
+							"Enter did not also open the detail row",
+						);
+					}
+					await view.press(action()); // jsdom does not synthesize native keyboard clicks.
+					assert.equal(
+						await view.settle(() => calls.some(([kind]) => kind === "confirm")),
+						true,
+					);
+					assert.ok(
+						view.container.querySelector('[data-tour-tag="browser-route"]'),
+					);
+					assert.equal(view.pane(), null);
+					assert.equal(chrome.activeTabId, tab.tabId);
+					assert.deepEqual(calls, [
+						["begin", "route", SESSION, proof],
+						["present", true, "route", true],
+						["confirm"],
+					]);
+					assert.deepEqual(view.posts, [], "opening did not answer the Ask");
+				} finally {
+					await view.unmount();
+				}
+			});
+	} finally {
+		window.HTMLElement.prototype.getBoundingClientRect = previousBounds;
+		window.api = previousApi;
+		PAGE.setDiscoveredBackendUrl(null);
+		store.setState(saved);
 	}
 });
 

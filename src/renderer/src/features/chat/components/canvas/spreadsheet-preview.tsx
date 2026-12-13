@@ -12,7 +12,7 @@ import * as XLSX from "xlsx";
 import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
 import { cn } from "@shared/lib/utils";
 import { useCanvasStore } from "@shared/store/canvas-store";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import type {
 	CellStyle,
 	CellValueChangedEvent,
@@ -888,7 +888,6 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 				 */
 				parseFile(payload.text, document.path);
 				setHasUserChanges(false);
-				showSuccessToast(t("ui.canvas.spreadsheet_preview.spreadsheet_saved"));
 			} catch (error) {
 				console.error("Failed to save file:", error);
 				showErrorToast(

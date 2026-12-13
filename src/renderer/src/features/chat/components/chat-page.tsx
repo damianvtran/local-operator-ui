@@ -59,17 +59,8 @@ const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
 		? (signal.snapshot.pairing.cause ?? "unpaired")
 		: null;
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
-import { useHomeDirectory } from "@shared/hooks/use-home-directory";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
-import {
-	dismissSettingsIntent,
-	intentPendingModel,
-	retrySettingsIntent,
-	useModelDescriber,
-	usePickerCataloguePrefetch,
-	useSessionSettingsIntents,
-} from "@shared/hooks/use-settings-intents";
 import { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
 import { useStableCallback } from "@shared/hooks/use-stable-callback";
 import {
@@ -104,18 +95,15 @@ import {
 	sessionUnvalidatedMessage,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { useCanvasStore } from "@shared/store/canvas-store";
-import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
-	type MirroredIntent,
-	noteSupersededOnce,
-} from "@shared/store/settings-intents";
+	canvasSelectionRevision,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
+import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
 	type AskDrawerCloseOptions,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import { formatDirectory } from "@shared/utils/path-utils";
-import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type MutableRefObject,
@@ -128,7 +116,8 @@ import {
 	useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { pairingHasRemedy } from "../../../../../shared/backend-status";
 import { consoleOwnerForView } from "../../../../../shared/console-owner";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
@@ -157,6 +146,12 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
+import {
+	askBrowserHandoffOf,
+	askWindowForeground,
+	openAskBrowserHandoff,
+} from "../ask-browser-handoff";
 import { askBarMinimized } from "../ask-open-policy";
 import {
 	type AskAnswerAttempt,
@@ -165,6 +160,7 @@ import {
 	type AskOutcome,
 	askClaimsEscape,
 	askQueueView,
+	askWithLocalSettle,
 	askRefusalIsOwner,
 	askRefusalSentence,
 	effectiveGate,
@@ -240,11 +236,8 @@ import { openTrace } from "../open-trace";
 import { PickerOutlet } from "../pickers/picker-registry";
 import type { FailureCause } from "../send-recovery";
 import { resolveSessionAskFrame } from "../session-asks";
-import {
-	effortDisplay,
-	effortQueryModel,
-	modelAccessLocality,
-} from "../session-status/session-model";
+import { modelAccessLocality } from "../session-status/session-model";
+import { useSideSendRecovery } from "../side-conversations";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import {
@@ -285,6 +278,10 @@ import {
 } from "./run-details";
 import { useSlashDispatch } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
+import {
+	useComposerSettingsIntents,
+	useSessionEffortEntities,
+} from "./use-session-composer-controls";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
 
@@ -437,6 +434,107 @@ function SessionPanel({
 	 * id the stream carries, never when the panel remounts.
 	 */
 	const streamId = sessionId ?? draft?.warmId;
+	const location = useLocation();
+	const askView = useRef<symbol | null>(null);
+	const autoAttempts = useRef(new Set<string>());
+	const handoffChecks = useRef(new Set<() => void>());
+	const handoffOutcomes = useRef<Record<string, AskOutcome>>({});
+	const recheckHandoff = useCallback(() => {
+		for (const check of handoffChecks.current) check();
+	}, []);
+	useLayoutEffect(() => {
+		if (
+			!sessionId ||
+			draftKey ||
+			(location.pathname !== "/chat" &&
+				location.pathname !== `/chat/${sessionId}`)
+		)
+			return;
+		askView.current = Symbol();
+		const invalidate = () => {
+			askView.current = Symbol();
+			recheckHandoff();
+		};
+		const hidden = () => {
+			if (!askWindowForeground()) invalidate();
+		};
+		const stopSelection = useCanonicalSessionsStore.subscribe(
+			(state, previous) => {
+				if (
+					viewIsOnThisSession(previous, sessionId) &&
+					!viewIsOnThisSession(state, sessionId)
+				)
+					invalidate();
+			},
+		);
+		const stopCanvas = useUiPreferencesStore.subscribe((state, previous) => {
+			if (previous.isRightCanvasOpen && !state.isRightCanvasOpen) invalidate();
+		});
+		window.addEventListener("blur", invalidate);
+		document.addEventListener("visibilitychange", hidden);
+		return () => {
+			askView.current = null;
+			recheckHandoff();
+			stopSelection();
+			stopCanvas();
+			window.removeEventListener("blur", invalidate);
+			document.removeEventListener("visibilitychange", hidden);
+		};
+	}, [draftKey, location.key, location.pathname, recheckHandoff, sessionId]);
+	const captureLiveAsks = useCallback(() => {
+		const view = askView.current;
+		const selection = canvasSelectionRevision();
+		const nativeSelection = readBrowserProjection().state?.handoffSelection;
+		const isCurrent = () =>
+			Boolean(
+				view &&
+					view === askView.current &&
+					canvasSelectionRevision() === selection &&
+					askWindowForeground() &&
+					(nativeSelection === undefined ||
+						readBrowserProjection().state?.handoffSelection ===
+							nativeSelection) &&
+					viewIsOnThisSession(useCanonicalSessionsStore.getState(), sessionId),
+			);
+		if (!sessionId || !isCurrent()) return;
+		return (rows: readonly PendingAsk[], read: () => readonly PendingAsk[]) => {
+			if (!isCurrent()) return;
+			const actionable = rows.filter(
+				(row) =>
+					askBrowserHandoffOf(row, sessionId) &&
+					!autoAttempts.current.has(row.ask_id),
+			);
+			// One winner per accepted flush, never a queue that pops another tab on
+			// dismissal. Manual reopen remains available for every live Ask.
+			for (const row of actionable) autoAttempts.current.add(row.ask_id);
+			const ask = actionable.sort(
+				(a, b) =>
+					(b.created_at ?? 0) - (a.created_at ?? 0) ||
+					a.ask_id.localeCompare(b.ask_id),
+			)[0];
+			if (!ask) return;
+			void openAskBrowserHandoff({
+				sessionId,
+				ask,
+				readAsk: () => {
+					const current = read().find((row) => row.ask_id === ask.ask_id);
+					const outcome = handoffOutcomes.current[ask.ask_id];
+					return current && !outcome?.sending
+						? askWithLocalSettle(current, outcome, sessionId)
+						: undefined;
+				},
+				automatic: {
+					isCurrent,
+					subscribe: (check) => {
+						handoffChecks.current.add(check);
+						return () => {
+							handoffChecks.current.delete(check);
+						};
+					},
+				},
+			});
+		};
+	}, [sessionId]);
 	/*
 	 * Read BEFORE the stream, because the stream is the first thing that needs it:
 	 * the open-frame negotiation is a request flag, and the open is the request
@@ -483,6 +581,7 @@ function SessionPanel({
 			 * answer is there.
 			 */
 			openFrame: desktopFeatureEnabled(panelCapabilities.data, "open_frame"),
+			captureLiveAsks,
 			condensedHistory: desktopFeatureEnabled(
 				panelCapabilities.data,
 				"condensed_history",
@@ -621,6 +720,18 @@ function SessionPanel({
 			useCanonicalSessionsStore.getState().ensureDraftWarm(draftKey);
 	}, [sessionId, warm, draftKey]);
 	const input = useRef<MessageInputHandle>(null);
+	// Use this pane's handle, not a document-wide textarea lookup: another chat
+	// or a picker search field may also have a composer-sized input mounted.
+	const focusAfterPick = useCallback(() => {
+		const state = useCanonicalSessionsStore.getState();
+		if (
+			sessionId
+				? viewIsOnThisSession(state, sessionId)
+				: state.activeDraftKey === draftKey
+		) {
+			input.current?.focusInput({ preventScroll: true });
+		}
+	}, [sessionId, draftKey]);
 	const container = useRef<HTMLDivElement>(null);
 	const cwd = useCanonicalSessionsStore((state) => state.cwd);
 	// Read here rather than threaded from the page, for the same reason as
@@ -746,6 +857,10 @@ function SessionPanel({
 	const [askOutcomes, setAskOutcomes] = useState<Record<string, AskOutcome>>(
 		{},
 	);
+	useLayoutEffect(() => {
+		handoffOutcomes.current = askOutcomes;
+		recheckHandoff();
+	}, [askOutcomes, canonical.frontend, canonical.status, recheckHandoff]);
 	/*
 	 * THE ASKS DRAWER'S ONE FLAG. It does NOT change what the composer does.
 	 *
@@ -1063,6 +1178,19 @@ function SessionPanel({
 	 * render.
 	 */
 	const pendingNow = pendingSendForView(identity);
+	// Promotion keeps the child id. Its displaced sends are not the draft
+	// claim: replay their own wire receipts without touching the editor.
+	const { transcript, undeliveredById } = useSideSendRecovery({
+		sessionId,
+		source: canonical.transcript,
+		blocked: Boolean(
+			admitting ||
+				effectiveGate(canonical.frontend) ||
+				canonical.awaitingHydration ||
+				canonical.missing,
+		),
+		lock: sendLock,
+	});
 	const admitted = useRef<{
 		requestId: string;
 		/*
@@ -1169,6 +1297,8 @@ function SessionPanel({
 		((answered && (turnAlive || !inFlightAfterAdmission)) ||
 			stopped ||
 			Boolean(draft?.error) ||
+			// A rejected promoted retry has no draft.error of its own.
+			undeliveredById?.has(admitted.current.requestId) ||
 			/*
 			 * SCOPED TO THIS CLAIM'S OWN ID, and the scoping is load-bearing rather than
 			 * tidy: `undelivered` is a single slot on the row, and a NEW send on a
@@ -1582,94 +1712,8 @@ function SessionPanel({
 		);
 		return id ?? null;
 	}, [draftKey, sessionId]);
-	/*
-	 * The effort rungs the owner will accept, shared with `EffortPicker`.
-	 *
-	 * Same `queryKey` and same `queryFn` shape as the picker's own `useEntities`
-	 * call, so this is one cache entry rather than a second source of truth -
-	 * which is the entire point, since the two disagreeing is what the strip's
-	 * chip advertised and the picker then denied. Disabled without a session for
-	 * the same reason the strip itself is withheld then.
-	 */
-	const effortEntities = useQuery({
-		queryKey: ["desktop", "entities", sessionId, "effort", ""],
-		queryFn: ({ signal }) =>
-			desktopResult<{ entities: { value: string }[]; current: unknown }>(
-				{
-					op: "commands.entities",
-					sessionId: sessionId as string,
-					command: "effort",
-				},
-				{ signal },
-			),
-		enabled: Boolean(sessionId),
-		staleTime: 15_000,
-	});
-	/*
-	 * Refetch the rung list the moment the owner's spec becomes KNOWN.
-	 *
-	 * The 15s `staleTime` is right for a list that rarely changes, but it is
-	 * measured from the last fetch rather than from the last time the answer
-	 * could have changed - and resolving the spec is exactly when it changes.
-	 * Without this, the very act that gives the model its ladder leaves the
-	 * picker serving the pre-resolution answer for up to 15s, so the chip reads
-	 * `high` while the dialog it opens says the model has no adjustable effort
-	 * (UX round 3, U13).
-	 *
-	 * Keyed on the resolved SELECTOR rather than on the spec object: the
-	 * projection repaints on every token, and an object identity would refetch
-	 * on each one. `specUnresolved` going false is the edge that matters, and it
-	 * happens once per model.
-	 */
+	const effortEntities = useSessionEffortEntities(sessionId, canonical);
 	const queryClient = useQueryClient();
-	/*
-	 * THE SPEC IS READ THROUGH THE HOLD - `frontend ?? heldFrontend` - the same
-	 * fallback the readings strip and the destination pickers already paint from
-	 * (task-17, F3). Reading only `frontend` made every GAP look like the
-	 * unresolved -> resolved edge this effect exists for: a gap drops `frontend`
-	 * to null (the authoritative snapshot is gone until its replacement lands),
-	 * so the model read as `null` for the whole gap and the next snapshot
-	 * restored it - a null -> model transition once per reconnect, each one
-	 * invalidating the effort query and spending a `commands.entities` round
-	 * trip to prove nothing had changed (measured: one refetch per gap->snapshot
-	 * cycle). The hold is dropped by every terminal state and by a real session
-	 * change, so the fallback cannot keep a stale model alive past the point
-	 * where the pane stops describing a stream.
-	 */
-	const resolvedModel = effortQueryModel(
-		canonical.frontend,
-		canonical.heldFrontend,
-	);
-	/*
-	 * Only an actual unresolved -> resolved TRANSITION invalidates.
-	 *
-	 * Gating on `resolvedModel` being truthy fired on mount too, so every warm
-	 * session open - where the model is already resolved at first paint - spent
-	 * a redundant `commands.entities` round trip on a query fetched
-	 * milliseconds earlier and well inside its own staleTime
-	 * (`invalidateQueries` refetches an active query regardless of freshness).
-	 * The previous comment claimed this gated on an edge; it did not, and a
-	 * mount with the value already settled is not one (round 4, R2).
-	 */
-	// `undefined` means "not observed yet". Distinct from `null` (observed, and
-	// unresolved): the FIRST observation seeds the ref without invalidating,
-	// because a query fetched on this same mount is already the answer. Keyed
-	// per session so switching sessions re-arms rather than inheriting.
-	const wasResolved = useRef<
-		{ session: string | null; model: string | null } | undefined
-	>(undefined);
-	useEffect(() => {
-		const previous = wasResolved.current;
-		wasResolved.current = { session: sessionId ?? null, model: resolvedModel };
-		if (!sessionId || !resolvedModel) return;
-		const sameSession = previous?.session === sessionId;
-		// Seed-only on first sight of this session, and no-op when the model has
-		// not actually changed under us.
-		if (!sameSession || previous?.model === resolvedModel) return;
-		void queryClient.invalidateQueries({
-			queryKey: ["desktop", "entities", sessionId, "effort", ""],
-		});
-	}, [sessionId, resolvedModel, queryClient]);
 	/*
 	 * WHETHER THE READINGS WERE DROPPED RATHER THAN NEVER ARRIVED (task-17, U4).
 	 *
@@ -3533,17 +3577,6 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, outcome.status === "sent");
-		/*
-		 * THE RECEIPT (UX round 1, U3). The fleet pane already toasts this act
-		 * (`Answer changed for <conversation>` — the conversation is the fact that
-		 * surface alone knows); here the conversation is the one on screen, so the
-		 * toast names the act and nothing else. Without it the two surfaces disagreed
-		 * about confirming the SAME submit: the pane said so and the drawer said
-		 * nothing, leaving the card's own receipt (below, in `AskPanel`) as the only
-		 * trace on one side and a stale frame on the other.
-		 */
-		if (outcome.status === "sent")
-			showSuccessToast(t("ui.notices.chat.answer_changed"));
 	};
 	/*
 	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
@@ -3574,8 +3607,6 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
-		if (revise && outcome.status === "sent")
-			showSuccessToast(t("ui.notices.chat.answer_changed"));
 	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;
@@ -4357,8 +4388,10 @@ function SessionPanel({
 		() =>
 			!sessionId
 				? { ...canonical, status: "live" as const, error: null }
-				: canonical,
-		[sessionId, canonical],
+				: transcript === canonical.transcript
+					? canonical
+					: { ...canonical, transcript },
+		[sessionId, canonical, transcript],
 	);
 	/*
 	 * THIS MOUNT BEGAN AS A DRAFT WITH NO SESSION (design round 1, D1b and D2).
@@ -4451,6 +4484,7 @@ function SessionPanel({
 			})
 				? ({
 						sessionId,
+						onComposerFocus: focusAfterPick,
 						activeAgent,
 						activeTeam,
 						boundAgent,
@@ -4468,6 +4502,7 @@ function SessionPanel({
 				: undefined,
 		[
 			sessionId,
+			focusAfterPick,
 			identityPending,
 			teamCatalogueEnabled,
 			identityKnown,
@@ -4577,6 +4612,13 @@ function SessionPanel({
 	const windowOpen = useCanonicalSessionsStore((state) =>
 		isSessionUnvalidated(state.validatingSessionId, sessionId),
 	);
+	// A fresh handoff can address the already-active pane without reopening
+	// the normal send gate. It still needs *this* pane's stream result.
+	const validationTicket = useCanonicalSessionsStore((state) =>
+		state.activeSessionId === sessionId && !state.activeDraftKey
+			? state.sessionValidationReceipt?.ticket
+			: undefined,
+	);
 	// A dependency of the held sends' settle effect below: leaving the
 	// conversation is an answer for them (`abandoned`), and it has to be heard in
 	// the commit that moves the view, not only when the pane unmounts.
@@ -4584,16 +4626,25 @@ function SessionPanel({
 		viewIsOnThisSession(state, sessionId),
 	);
 	useEffect(() => {
-		if (!sessionId || !windowOpen) return;
+		if (!sessionId || (!windowOpen && !validationTicket)) return;
 		const store = useCanonicalSessionsStore.getState();
-		if (canonical.status === "live") store.confirmSessionLive(sessionId);
-		else if (canonical.missing) {
-			// Before the store write: `confirmSessionMissing` moves the view off
-			// the session, which the open trace would otherwise read as `left`.
+		if (canonical.missing) {
+			// Record the 404 before closing the open trace's validation window.
 			openTrace.fail(sessionId, "missing");
 			store.confirmSessionMissing(sessionId);
+		} else if (canonical.status === "live") {
+			store.confirmSessionLive(sessionId, canonical.verifiedSessionId);
+		} else if (canonical.status === "unavailable" && validationTicket) {
+			store.endSessionValidation(validationTicket, "refused");
 		}
-	}, [sessionId, windowOpen, canonical.status, canonical.missing]);
+	}, [
+		sessionId,
+		windowOpen,
+		validationTicket,
+		canonical.status,
+		canonical.missing,
+		canonical.verifiedSessionId,
+	]);
 	/*
 	 * The held sends' side of the window (see `send`): each waiter is settled by
 	 * the first observable answer - the window closing (`ready`, or `gone` when
@@ -5151,99 +5202,11 @@ function SessionPanel({
 	const servingLocality = useCanonicalSessionsStore((state) =>
 		modelAccessLocality(state.sessions, sessionId),
 	);
-	/*
-	 * DURABLE SETTINGS INTENTS (`features.settings_intents`). The server applies a
-	 * model/effort/cwd pick in the background; this pane mirrors the slots and
-	 * paints the TARGET at once - the model through the same `pendingModel` slot
-	 * the handle's paint uses, so the band draws both alike. The handle's own
-	 * paint (and its 15 s backstop) is never armed under the capability, because
-	 * the pickers no longer call `paintPendingModel` there; the intent is the
-	 * one source. Without the capability every value below is null and the
-	 * readings are today's.
-	 */
-	const settingsIntentsOn = desktopFeatureEnabled(
+	const { intentModel, settingsIntentsBand } = useComposerSettingsIntents(
+		sessionId,
+		canonical,
 		capabilities.data,
-		"settings_intents",
 	);
-	const intentSlots = useSessionSettingsIntents(
-		settingsIntentsOn ? sessionId : null,
-	);
-	const describeIntentModel = useModelDescriber(settingsIntentsOn);
-	/*
-	 * The cwd chip names the directory the way the directory indicator beside
-	 * it does (`~/...`), through the same shared rule (UX U3): the server's
-	 * absolute path made the chip disagree with the chip next to it and pushed
-	 * the sentence into truncation.
-	 */
-	const homeDirectory = useHomeDirectory();
-	const describeIntentDir = useCallback(
-		(dir: string) => formatDirectory(dir, homeDirectory),
-		[homeDirectory],
-	);
-	usePickerCataloguePrefetch(sessionId);
-	const intentModel = useMemo(
-		() =>
-			settingsIntentsOn
-				? intentPendingModel(intentSlots, describeIntentModel)
-				: null,
-		[settingsIntentsOn, intentSlots, describeIntentModel],
-	);
-	const settingsIntentsBand = useMemo(
-		() =>
-			settingsIntentsOn && sessionId
-				? {
-						slots: intentSlots,
-						describeModel: describeIntentModel,
-						describeDir: describeIntentDir,
-						onRetry: (intent: MirroredIntent) =>
-							void retrySettingsIntent(sessionId, intent),
-						onDismiss: (intent: MirroredIntent) =>
-							void dismissSettingsIntent(sessionId, intent),
-					}
-				: undefined,
-		[
-			settingsIntentsOn,
-			sessionId,
-			intentSlots,
-			describeIntentModel,
-			describeIntentDir,
-		],
-	);
-	/*
-	 * A SUPERSEDED pick - the TUI or the phone changed the setting first - is
-	 * published once and then pruned, so it is told here as a transcript note
-	 * rather than a chip that would vanish on its own. Noted once per request,
-	 * across pane remounts (`noteSupersededOnce` keeps a module-level set).
-	 */
-	useEffect(() => {
-		for (const intent of Object.values(intentSlots)) {
-			if (intent?.state !== "superseded") continue;
-			if (!noteSupersededOnce(intent.request_id)) continue;
-			const inForce =
-				canonical.frontend?.effective_model ??
-				canonical.frontend?.selected_model;
-			if (intent.kind === "model" && inForce) {
-				canonical.addNote(
-					t("ui.chat.settings_intents.superseded_model", {
-						model: describeIntentModel(
-							`${inForce.provider}/${inForce.model_id}`,
-						),
-					}),
-				);
-			} else if (
-				intent.kind === "effort" &&
-				typeof inForce?.reasoning_effort === "string"
-			) {
-				canonical.addNote(
-					t("ui.chat.settings_intents.superseded_effort", {
-						level: effortDisplay(inForce.reasoning_effort),
-					}),
-				);
-			} else {
-				canonical.addNote(t("ui.chat.settings_intents.superseded_other"));
-			}
-		}
-	}, [intentSlots, canonical.addNote, canonical.frontend, describeIntentModel]);
 	const costChannelsEnabled = desktopFeatureEnabled(
 		capabilities.data,
 		"cost_channels",
@@ -5597,16 +5560,17 @@ function SessionPanel({
 							draftSessionId: draft?.sessionId,
 						}) ? (
 							<ChatSplashTarget
+								onComposerFocus={focusAfterPick}
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
-								draftKey={draftKey}
 								deviceSlot={
 									<ChatDeviceSlot
 										sessionId={undefined}
 										draftKey={draftKey ?? undefined}
 										paneCwd={chipCwd}
 										surface="splash"
+										onComposerFocus={focusAfterPick}
 									/>
 								}
 							/>
@@ -5879,6 +5843,7 @@ function SessionPanel({
 					sendError={composerSendError}
 					soundStopConfirmation={soundStopConfirmation}
 					undelivered={undeliveredTurn}
+					undeliveredById={undeliveredById}
 					/*
 					 * The session's readings, straight off the canonical stream, and
 					 * the SAME dispatcher the composer submits through. Routing the

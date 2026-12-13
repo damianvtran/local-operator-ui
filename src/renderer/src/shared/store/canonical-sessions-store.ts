@@ -26,6 +26,8 @@ import {
  */
 import {
 	type ConversationInputState,
+	composerHasUnsentPayload,
+	hasPendingAttachmentIntake,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -33,8 +35,9 @@ import { type PersistStorage, persist } from "zustand/middleware";
 import { t } from "../../../../i18n/messages";
 import {
 	type UnreadCompletionKind,
-	isUnreadAckableCompletion,
-	unreadCompletionKind,
+	retainedReceipt,
+	sidebarReadToken,
+	sidebarUnreadKind,
 } from "../../../../shared/completion-attention";
 import type {
 	SettingsIntent,
@@ -65,6 +68,7 @@ import {
 	type SessionStatusFrameCounts,
 	type SessionTemporaryInfo,
 	mergeCompletionAttention,
+	receiptSettled,
 } from "../../../../shared/desktop-session-contract";
 import type { LaunchTarget } from "../../../../shared/open-session";
 /*
@@ -85,6 +89,10 @@ import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
 import { draftModelForWire } from "../../features/chat/draft-selection";
+import {
+	sameDraftTarget,
+	targetDraftEntryKey,
+} from "../../features/chat/draft-target-entry";
 import {
 	type FailureCause,
 	failureCauseOf,
@@ -114,6 +122,11 @@ import {
 	invokePrewarmSessionStream,
 	readPrewarmDisplayMode,
 } from "../api/local-operator/stream-prewarm-seam";
+import {
+	documentsOf,
+	isChatImageRef,
+	pendingMessageMedia,
+} from "./chat-draft-media";
 
 /**
  * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
@@ -302,6 +315,9 @@ export type CanonicalSessionRow = {
 	last_user_at?: number | null;
 	preview?: string | null;
 	attention?: CompletionAttention;
+	/** Sidebar projection only: the existing inbox and open-question clocks. */
+	agent_unread_at_ms?: number;
+	ask_opened_at_ms?: number;
 	live_state?: string;
 	link_down?: boolean;
 	/**
@@ -1072,12 +1088,6 @@ export type ChatImage =
 			origin_path?: string;
 	  };
 
-function isChatImageRef(
-	image: ChatImage,
-): image is Extract<ChatImage, { digest: string }> {
-	return "digest" in image && typeof image.digest === "string";
-}
-
 /**
  * One uploaded file a message references (contract v1 §1.2).
  *
@@ -1093,27 +1103,6 @@ export type ChatFile = {
 	bytes?: number;
 	path?: string;
 };
-
-/**
- * The echo's view of the files a press uploaded.
- *
- * The id shape matches `extractDocuments`'s (`${recordId}:doc:${n}`), so the
- * optimistic row and the owner's durable row coalesce onto the same keys rather
- * than remounting every file card when the send is confirmed.
- */
-function documentsOf(files: readonly ChatFile[], recordId: string) {
-	return files.map((file, index) => ({
-		id: `${recordId}:doc:${index}`,
-		attachment: file.digest,
-		filename: file.name ?? "Attached file",
-		mimeType: file.mime_type ?? "application/octet-stream",
-		path: file.path ?? null,
-		// The client's FileRef carries no store path (contract §1.2), so an echo
-		// paints without one; the owner's durable row supplies it when it lands.
-		storedPath: null,
-		bytes: file.bytes ?? 0,
-	}));
-}
 
 /**
  * Shown when a send failed with nothing user-facing to say - a runtime
@@ -2809,15 +2798,7 @@ export function resynthesisePendingSend(
 		text: draft.submittedRendered ?? submittedText,
 		/* The press's clock anchor survives with the row; see `PendingSend`. */
 		submittedAt: draft.submittedAt,
-		// The same id shape the press's own paint used, so a later owner row for
-		// this id coalesces with it rather than sitting beside it.
-		images: (draft.submittedImages ?? []).map((image, index) => ({
-			id: `${id}:${index}`,
-			data: isChatImageRef(image) ? null : image.data_b64,
-			attachment: isChatImageRef(image) ? image.digest : null,
-			mimeType: image.mime_type,
-		})),
-		documents: documentsOf(draft.submittedFiles ?? [], id),
+		...pendingMessageMedia(id, draft.submittedImages, draft.submittedFiles),
 	});
 	return true;
 }
@@ -3861,15 +3842,7 @@ export async function admitChatDraft(
 			id: admissionRequestId,
 			submittedAt,
 			text,
-			// Same id shape `extractImages` gives the owner's row, so the coalesced
-			// record keeps its image keys across the swap.
-			images: images.map((image, index) => ({
-				id: `${admissionRequestId}:${index}`,
-				data: isChatImageRef(image) ? null : image.data_b64,
-				attachment: isChatImageRef(image) ? image.digest : null,
-				mimeType: image.mime_type,
-			})),
-			documents: documentsOf(files ?? [], admissionRequestId),
+			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
 		});
 	/*
@@ -4506,7 +4479,12 @@ export async function admitChatDraft(
  * and WHETHER it is a press it has already honoured - and a boolean answers
  * neither (`readAckRearm` on the state states the whole rule).
  */
-export type ReadAckRearm = { sessionId: string; revision: number };
+export type ReadAckRearm = {
+	sessionId: string;
+	revision: number;
+	/** Only valid during this uninterrupted sidebar opening, never on Back. */
+	replyToken?: string;
+};
 
 /**
  * What the read receipt is doing, as the ROW can draw it.
@@ -4514,9 +4492,8 @@ export type ReadAckRearm = { sessionId: string; revision: number };
  * Four states rather than three because the reader has to be able to tell them
  * apart, and the reason the receipt exists is that they were the same screen:
  * `pending` is the app retrying now (a contention budget, the ladder's flat
- * window), `offscreen` is the one state a press cannot repair (the completion's
- * result is not on screen, and the anchor hit test - the definition of shown -
- * refuses until it is), `unsettled` is the ladder's own ceiling, where the app
+ * window), `offscreen` is a passive view waiting for a visible result
+ * or an explicit press of its sidebar mark, `unsettled` is the ladder's own ceiling, where the app
  * is no longer retrying promptly, and `remote` is the pairing's own deferral -
  * the mark lives on another device whose build predates the receipt op, so the
  * state is quiet BY CONSTRUCTION: no ladder budget, no warning, no
@@ -5208,8 +5185,11 @@ type CanonicalSessionsState = {
 	 * field too), so that shape is closed in the same commit.
 	 */
 	validatingSessionId: string | null;
-	/** A close handoff needs positive proof for its own switch, not a cleared gate. */
-	sessionValidationReceipt: { ticket: object; confirmed: boolean } | null;
+	/** A draft handoff needs its own stream receipt, not just a cleared send gate. */
+	sessionValidationReceipt: {
+		ticket: object;
+		status: "pending" | "confirmed" | "refused";
+	} | null;
 	/**
 	 * A pin press that did not survive, held until the user presses again.
 	 *
@@ -5729,9 +5709,14 @@ type CanonicalSessionsState = {
 	 *
 	 * The window's only positive bound now - see `validatingSessionId`. Guarded
 	 * on the id, so a snapshot belonging to an abandoned target cannot vouch for
-	 * the session the user is actually on.
+	 * the session the user is actually on. A setup handoff additionally requires
+	 * the current stream to verify the target's identity; chat liveness alone
+	 * can release the normal send gate, but cannot confirm the handoff receipt.
 	 */
-	confirmSessionLive: (sessionId: string | null) => void;
+	confirmSessionLive: (
+		sessionId: string | null,
+		verifiedSessionId?: string | null,
+	) => void;
 	/**
 	 * The validation window's NEGATIVE bound: the session's own stream answered
 	 * 404, so the conversation is gone. Tombstones it (`forgetSession`) and closes
@@ -5743,6 +5728,11 @@ type CanonicalSessionsState = {
 	 * `missing` state rather than rewriting the catalogue.
 	 */
 	confirmSessionMissing: (sessionId: string | null) => void;
+	/** A terminal stream failure or the end of the waiting caller's own attempt. */
+	endSessionValidation: (
+		ticket: object,
+		outcome: "refused" | "released",
+	) => void;
 	/**
 	 * The operator's own gesture: "I am looking at this conversation now".
 	 *
@@ -5760,12 +5750,10 @@ type CanonicalSessionsState = {
 	 * behind a deep link, a Back, or any external `/chat/<id>` write
 	 * (`chat-page.tsx`'s route effect, `open-conversation.ts`,
 	 * `schedules-page.tsx`). Saying so here rather than leaving the narrower claim
-	 * in place is the honest form of the rule, because what makes all of them
-	 * admissible is what the stamp CANNOT do: it releases a deferral and resets a
-	 * budget, and it touches no attempt gate - readiness, selection, focus and the
-	 * rendered-anchor hit test are all still asked at attempt time. It cannot
-	 * receipt a result nobody was shown, and every one of those paths IS this app
-	 * showing the operator that conversation.
+	 * in place is the honest form of the rule. All opens release the retry wait.
+	 * Only an explicit sidebar activation carries a reply token. It can read
+	 * that exact reply without scrolling to it, but still needs its own live,
+	 * foreground conversation and a confirmed receipt.
 	 *
 	 * ONE RECORD, not a log, for the reason `pinFailure` is one: there is one row
 	 * under the pointer, and a second press replaces the first rather than
@@ -5788,7 +5776,7 @@ type CanonicalSessionsState = {
 	 * whose retry had been pushed out by the shared ladder is what that click has to
 	 * release.
 	 */
-	rearmReadAck: (sessionId: string) => void;
+	rearmReadAck: (sessionId: string, replyToken?: string) => void;
 	/**
 	 * What the read receipt is doing for one conversation, or nothing.
 	 *
@@ -5862,12 +5850,8 @@ type CanonicalSessionsState = {
 	 * is sent only when it is DRAWING an outstanding completion mark
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
-	 * the render is not in it and stays unread, a mark with no token (which names
-	 * no completion) is neither sent nor counted, and a row whose live state has
-	 * taken it over (busy, wedged, a parked gate) is not in the batch at all:
-	 * acknowledging a completion the reader was never shown would clear a mark
-	 * that could then never appear, because an acknowledgement is the only thing
-	 * that clears `unseen`.
+	 * the render is not in it and stays unread. A legacy watermark is excluded.
+	 * A direct reply alongside a gate has its own token; reading it leaves the gate alone.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -5957,16 +5941,19 @@ type CanonicalSessionsState = {
 	openSession: (
 		sessionId: string,
 		validationTicket?: object,
+		replyToken?: string,
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
-	 * Re-stage the pane's ACTIVE draft under a picked identity, carrying the
-	 * box's text across the key flip. See the action's own comment for why the
-	 * flip is a remount and why the text has to move with it (issue #780).
-	 * `undefined` re-stages a bare (default-agent) draft: the New chat header's
-	 * target chip offers "Default agent" as a way back from a picked identity.
+	 * Change the active unsent draft's recipient in place. Only a blank, unused
+	 * box may reopen a saved draft. An explicit `carry` replaces the command with
+	 * its remaining text. An undefined target selects the default agent; null
+	 * means the edit was refused.
 	 */
-	restageDraft: (target: ChatTarget | undefined, carry?: string) => string;
+	restageDraft: (
+		target: ChatTarget | undefined,
+		carry?: string,
+	) => string | null;
 	/**
 	 * The missing-session notice's way out: a fresh new chat, carrying the box the
 	 * dead conversation still held.
@@ -5980,13 +5967,8 @@ type CanonicalSessionsState = {
 	 * new-chat composer, or it is discarded" is a rule about the DRAFT, so it
 	 * lives where drafts and their composer rows already meet.
 	 *
-	 * THE MOVE IS THE WHOLE-ROW ONE (`returnInFlight`), not the text-only flip
-	 * `restageDraft` performs (agent review round 1, R1-1): the box holds chips as
-	 * well as words (`inputByConversation[key].attachments`), and a reader whose
-	 * file followed them to a dead conversation would lose it while the words came
-	 * home. The same primitive carries the retired-draft payload, so "the user's
-	 * payload" answers with one list everywhere. It is a MOVE: the source row is
-	 * deleted, which is what clears the old key.
+	 * `returnInFlight` hands back a send claim from the dead conversation. A
+	 * recipient change on an unsent draft leaves its composer row in place.
 	 *
 	 * AND IT CLEARS THE SELECTION (QA round 1, Q1). Staging alone left
 	 * `activeSessionId` (and the route) naming the dead conversation, so a reload
@@ -6242,47 +6224,13 @@ function mergeRow(
 	};
 }
 
-/**
- * The kind of completion mark a row is DRAWING, or null when it draws none.
- *
- * THE ONE DECISION behind every "unread" word and number on the sidebar: the
- * glyph and its ink, the accessible name's `, unread`, the row's tooltip, and
- * the bulk control's count all ask this function. Two derivations of one fact
- * is precisely how the reported defect happened — the count read
- * `attention.unseen` alone while the glyph read a code as well, so a session
- * that finished a turn and then started another was counted under a control
- * whose row was drawing a spinner, and clicking it acknowledged a completion
- * nobody was ever shown (an acknowledgement is the only thing that clears
- * `unseen`, so that mark could never appear afterwards).
- *
- * IT READS `status.code`, and that is the point rather than a detail. The
- * runtime's `CatalogEntry.shows_completion_mark` (`local_operator/session/
- * catalog.py`) is the single arbiter of "does an unread completion win the
- * glyph, or does live state", and `status_code` is its stable transport
- * spelling: a parked gate publishes `approval`/`answer`, `wedged` and `busy`
- * publish themselves, and the unseen completion publishes `complete` / `error`
- * / `interrupted` only where the mark wins. A row's `status.code` therefore IS
- * that precedence, already decided by the side that owns it — re-deciding it
- * here from `live_state`/`pending`/`unseen` would be a SECOND derivation of one
- * fact, which is the drift this function exists to remove.
- *
- * `unseen` is still read, and it is not redundant: it is a LEVEL, not an edge —
- * true from the moment a turn completes until somebody READS that session,
- * because resuming does not acknowledge it — so the code alone cannot say
- * whether the mark still stands. On its own it is not enough either: that is
- * the defect.
- *
- * `error` and `interrupted` draw marks. They are the "error X indicators" a
- * reader counts, the runtime ranks them as outstanding completions
- * (`session/creation.py::session_category`), and it labels them "Unseen error"
- * / "Unseen interruption" — so they belong on the counted side even though the
- * glyph they carry is their own code's. A code this build does not know draws
- * no mark, and neither does an ABSENT status (a locally created row carries
- * none until the next catalogue read): unknown is not unread.
- */
+/** The sidebar's completion receipt set. Live work and decisions can
+ * coexist with a retained reply. Explicit notifications have a different
+ * item-revision receipt; an open ask is settled by answering, not reading.
+ * Legacy completion watermarks carry no reply provenance. */
 export type UnreadMarkKind = UnreadCompletionKind;
 
-export const unreadMarkKind = unreadCompletionKind;
+export const unreadMarkKind = sidebarUnreadKind;
 
 /**
  * The rows a bulk acknowledgement can NAME, in the store's own terms.
@@ -6309,7 +6257,7 @@ export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
 	const ackable: CanonicalSessionRow[] = [];
 	let unsupported = 0;
 	for (const row of rows) {
-		if (!isUnreadAckableCompletion(row)) continue;
+		if (!unreadMarkKind(row) || !sidebarReadToken(row.attention)) continue;
 		// Discovery can draw these marks, but naming one would refuse the entire
 		// batch. Report them separately from both eligibility and backend outcomes.
 		if (bulkReceiptSessionIdPattern.test(row.session_id)) ackable.push(row);
@@ -6368,8 +6316,10 @@ const mergeAttentionInto = (
 const rearmedReadAck = (
 	current: ReadAckRearm | null,
 	sessionId: string,
+	replyToken?: string,
 ): ReadAckRearm => ({
 	sessionId,
+	...(replyToken ? { replyToken } : {}),
 	revision: (current?.revision ?? 0) + 1,
 });
 
@@ -6736,33 +6686,34 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-/**
- * Move the composer's TEXT from one identity to another, once.
- *
- * THE ONE EXPRESSION for a key flip that must not lose what the user typed
- * (issue #780): the box's value lives under the identity the pane carried, and a
- * flip to a new identity is a remount that reads the NEW key. `carry` is text the
- * caller has already decided survives the gesture (a picker's spliced tail);
- * absent, the box as it stands is carried. A move, never a copy - the source is
- * cleared, so the old key cannot resurrect the words if it is ever opened again
- * (`openDraft`). The target is written only when there is something to write, so
- * a gesture with an empty box does not materialise a row for the new key.
- *
- * TEXT ONLY, deliberately: this is the picker/re-stage flip, where the caller
- * hands over words and the box follows the same draft. A gesture that promises
- * the whole box - the missing notice's way out - uses the store's own
- * whole-row move (`returnInFlight`, see `startNewChat`) rather than growing a
- * second payload rule here (agent review round 1, R1-1).
- */
-function carryComposerText(
-	from: string | null | undefined,
-	to: string,
-	carry?: string,
-): void {
-	const input = useConversationInputStore.getState();
-	const text = carry ?? (from ? input.getCurrentInput(from) : "");
-	if (text) input.setComposerText(to, text);
-	if (from && from !== to) input.setComposerText(from, "");
+function hasDraftChoices(draft: ChatDraft | undefined): boolean {
+	return !!(draft?.model !== undefined || draft?.peer || draft?.temporary);
+}
+
+function canRetargetDraft(
+	draft: ChatDraft | undefined,
+	input: ConversationInputState | undefined,
+): draft is ChatDraft {
+	// Leave send claims and credential-capture text with their owner.
+	return (
+		!!draft &&
+		!(
+			draft.sessionId ||
+			draft.pending ||
+			draft.earlyAdmitted ||
+			draft.admissionAttempted ||
+			input?.inFlight ||
+			input?.volatilePendingText
+		)
+	);
+}
+
+function hasDraftRetry(draft: ChatDraft | undefined): boolean {
+	return !!(
+		draft?.error ||
+		draft?.submittedText !== undefined ||
+		draft?.undelivered
+	);
 }
 
 /**
@@ -7187,14 +7138,30 @@ function buildSessionsById(
 	return map;
 }
 
-function withSyncedSessionsById(
+function withSessionInvariants(
 	state: CanonicalSessionsState,
 	patch: unknown,
 ): unknown {
 	if (patch === state || patch === null || typeof patch !== "object") {
 		return patch;
 	}
-	const record = patch as Partial<CanonicalSessionsState>;
+	let record = patch as Partial<CanonicalSessionsState>;
+	// A native selection or draft can leave the pressed chat without another
+	// openSession. Revoke in that same transition, even for a batched A→B→A.
+	// A new sidebar open supplies its own stamp atomically and wins instead.
+	const press = state.readAckRearm;
+	if (
+		press?.replyToken &&
+		(record.readAckRearm === undefined || record.readAckRearm === press) &&
+		(record.activeDraftKey ||
+			("activeSessionId" in record &&
+				record.activeSessionId !== press.sessionId))
+	) {
+		record = {
+			...record,
+			readAckRearm: { sessionId: press.sessionId, revision: press.revision },
+		};
+	}
 	if (
 		"sessions" in record &&
 		Array.isArray(record.sessions) &&
@@ -7207,7 +7174,7 @@ function withSyncedSessionsById(
 	) {
 		return { ...record, sessionsById: buildSessionsById(record.sessions) };
 	}
-	return patch;
+	return record;
 }
 
 type PersistedCanonicalSessions = Partial<CanonicalSessionsState>;
@@ -7380,11 +7347,11 @@ function createWithSessionsById(
 		const wrapPartial = (partial: unknown): unknown =>
 			typeof partial === "function"
 				? (state: CanonicalSessionsState) =>
-						withSyncedSessionsById(
+						withSessionInvariants(
 							state,
 							(partial as (s: CanonicalSessionsState) => unknown)(state),
 						)
-				: withSyncedSessionsById(get(), partial);
+				: withSessionInvariants(get(), partial);
 		const set: Parameters<CanonicalSessionsCreator>[0] = (
 			partial: unknown,
 			replace?: boolean,
@@ -7396,7 +7363,7 @@ function createWithSessionsById(
 			rawSet(wrapPartial(partial) as never, replace);
 		};
 		const origApiSetState = api.setState;
-		// Keep `sessionsById` synchronized for direct external `setState` calls too.
+		// Direct external `setState` calls must respect the same invariants.
 		api.setState = (partial: unknown, replace?: boolean) => {
 			if (replace === true) {
 				origApiSetState(wrapPartial(partial) as never, true);
@@ -8993,21 +8960,42 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * unconditionally here would let an abandoned target's own snapshot vouch
 			 * for a window the user is no longer waiting in.
 			 */
-			confirmSessionLive: (sessionId) => {
+			confirmSessionLive: (sessionId, verifiedSessionId) => {
 				const state = get();
-				if (!sessionId || state.validatingSessionId !== sessionId) return;
-				const receipt = state.sessionValidationReceipt;
+				if (!sessionId) return;
+				const receipt =
+					verifiedSessionId === sessionId &&
+					state.activeSessionId === sessionId &&
+					!state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				const windowOpen = state.validatingSessionId === sessionId;
+				if (!windowOpen && receipt?.status !== "pending") return;
 				set({
-					validatingSessionId: null,
-					sessionValidationReceipt: receipt && { ...receipt, confirmed: true },
+					...(windowOpen ? { validatingSessionId: null } : {}),
+					...(receipt?.status === "pending"
+						? { sessionValidationReceipt: { ...receipt, status: "confirmed" } }
+						: {}),
 				});
 			},
 			confirmSessionMissing: (sessionId) => {
-				if (!sessionId || get().validatingSessionId !== sessionId) return;
+				const state = get();
+				if (!sessionId) return;
+				const receipt =
+					state.activeSessionId === sessionId && !state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				if (state.validatingSessionId !== sessionId) {
+					if (receipt) get().endSessionValidation(receipt.ticket, "refused");
+					return;
+				}
 				set({
 					validatingSessionId: null,
-					sessionValidationReceipt: null,
-					...forgetSession(get(), sessionId),
+					sessionValidationReceipt: receipt && {
+						...receipt,
+						status: "refused",
+					},
+					...forgetSession(state, sessionId),
 				});
 				/*
 				 * A conversation this window's own stream reported gone must not keep a
@@ -9017,9 +9005,21 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				get().retireDraftsForSession(sessionId);
 			},
-			rearmReadAck: (sessionId) => {
+			endSessionValidation: (ticket, outcome) => {
+				const receipt = get().sessionValidationReceipt;
+				if (receipt?.ticket !== ticket || receipt.status === outcome) return;
+				set({
+					sessionValidationReceipt:
+						outcome === "refused" ? { ...receipt, status: outcome } : null,
+				});
+			},
+			rearmReadAck: (sessionId, replyToken) => {
 				set((state) => ({
-					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+					readAckRearm: rearmedReadAck(
+						state.readAckRearm,
+						sessionId,
+						replyToken,
+					),
 				}));
 			},
 			publishReadAckNotice: (sessionId, kind, reason) => {
@@ -9130,7 +9130,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 				const items = ackable.map((row) => ({
 					sessionId: row.session_id,
-					completionToken: row.attention?.completion_token as string,
+					completionToken: sidebarReadToken(row.attention) as string,
+					...retainedReceipt(row.attention),
 				}));
 				/*
 				 * Nothing unread is not an empty request: `items` has a 1-item floor on
@@ -9151,7 +9152,36 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					op: "attention.seen",
 					items,
 				});
-				get().applyAttentionMany(receipt.read);
+				// A malformed 2xx must not count as a successful read here any
+				// more than on the single-item path. Match by identity, never by
+				// response order, and accept at most one answer per observation.
+				const answers = new Map(
+					receipt.read.map((state) => [state?.conversation_id, state]),
+				);
+				const latest = new Map(
+					get().sessions.map((row) => [row.session_id, row.attention]),
+				);
+				const settled: CompletionAttention[] = [];
+				let rejected = 0;
+				for (const row of ackable) {
+					const state = answers.get(`session/${row.session_id}`);
+					if (!state) continue;
+					const token = sidebarReadToken(row.attention);
+					if (
+						row.attention &&
+						token &&
+						receiptSettled(
+							state,
+							row.session_id,
+							token,
+							row.attention,
+							latest.get(row.session_id),
+						)
+					) {
+						settled.push(state);
+					} else rejected += 1;
+				}
+				get().applyAttentionMany(settled);
 				/*
 				 * WHY THE UNKNOWN BUCKET IS SPLIT: see the action's own docblock above
 				 * (`deferred`) - the subset of `unknown` whose ids this client's state
@@ -9162,9 +9192,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const deferred = receipt.unknown.filter((id) => remote.has(id)).length;
 				return {
 					attempted: items.length,
-					cleared: receipt.read.length,
+					cleared: settled.length,
 					superseded: receipt.superseded.length,
-					unknown: receipt.unknown.length,
+					// Reject only purported successes; leave the owner's deferral
+					// and superseded buckets intact.
+					unknown: receipt.unknown.length + rejected,
 					deferred,
 					unsupported,
 				};
@@ -9173,16 +9205,51 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const target = get().sessions.find(
 					(row) => row.session_id === sessionId,
 				);
-				const completionToken = target?.attention?.completion_token;
-				if (!target || unreadMarkKind(target) === null || !completionToken) {
+				const completionToken = sidebarReadToken(target?.attention);
+				if (
+					!target?.attention ||
+					unreadMarkKind(target) === null ||
+					!completionToken
+				) {
 					return false;
 				}
-				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
-					op: "attention.seen",
-					items: [{ sessionId, completionToken }],
-				});
-				get().applyAttentionMany(receipt.read);
-				return receipt.read.length > 0;
+				// The batch route is local. Only sessions.seen routes a named
+				// remote reply to its owner, like an active view receipt.
+				const request = {
+					sessionId,
+					completionToken,
+					...retainedReceipt(target.attention),
+				};
+				const state = remoteOwnedId(
+					get().sessions,
+					get().placementFacts,
+					sessionId,
+				)
+					? await desktopResult<CompletionAttention>({
+							op: "sessions.seen",
+							...request,
+						})
+					: (
+							await desktopResult<CompletionAttentionAckReceipt>({
+								op: "attention.seen",
+								items: [request],
+							})
+						).read[0];
+				const latest = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				)?.attention;
+				if (
+					!receiptSettled(
+						state,
+						sessionId,
+						completionToken,
+						target.attention,
+						latest,
+					)
+				)
+					return false;
+				get().applyAttention(sessionId, state);
+				return true;
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
 				// Scan before calling `set()` or cloning `state.sessions` so no-op
@@ -9285,7 +9352,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return { ...state, sessions };
 				});
 			},
-			openSession: async (sessionId, validationTicket) => {
+			openSession: async (sessionId, validationTicket, replyToken) => {
 				/*
 				 * RE-SELECTING THE ROW THE VIEW IS ALREADY ON IS A NO-OP.
 				 *
@@ -9317,11 +9384,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * a log; `useCompletionView` is the only reader.
 				 */
 				if (get().activeSessionId === sessionId && !get().activeDraftKey) {
-					// An explicit repeat selection replaces a close intent even though it
-					// does not reopen the send gate or restart the stream.
-					if (get().sessionValidationReceipt)
-						set({ sessionValidationReceipt: null });
-					get().rearmReadAck(sessionId);
+					// A handoff on the active pane still needs its stream's answer. An
+					// ordinary repeat selection supersedes it without reopening the gate.
+					if (validationTicket || get().sessionValidationReceipt)
+						set({
+							sessionValidationReceipt: validationTicket
+								? { ticket: validationTicket, status: "pending" }
+								: null,
+						});
+					get().rearmReadAck(sessionId, replyToken);
 					return true;
 				}
 				/*
@@ -9375,17 +9446,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					activeDraftKey: null,
 					validatingSessionId: sessionId,
 					sessionValidationReceipt: validationTicket
-						? { ticket: validationTicket, confirmed: false }
+						? { ticket: validationTicket, status: "pending" }
 						: null,
 					error: null,
-					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+					readAckRearm: rearmedReadAck(
+						state.readAckRearm,
+						sessionId,
+						replyToken,
+					),
 				}));
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {
-				const stable =
-					!fresh && target ? `draft:${target.kind}:${target.name}` : null;
-				const key = stable ?? `draft:${crypto.randomUUID()}`;
+				const key =
+					!fresh && target
+						? targetDraftEntryKey(get().drafts, target)
+						: `draft:${crypto.randomUUID()}`;
 				const existing = get().drafts[key];
 				/*
 				 * A NEW-CHAT PRESS IS NOT A CONVERSATION, WHICH IS THE WHOLE DEFECT THIS
@@ -9468,47 +9544,49 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}));
 				return key;
 			},
-			/*
-			 * RE-STAGE THE PANE'S DRAFT UNDER A PICKED IDENTITY, CARRYING THE BOX'S
-			 * TEXT (issue #780).
-			 *
-			 * The same act the sidebar's "New chat with <team>" performs through
-			 * `stageDraft({kind, name})` — with one addition the picking pane forces:
-			 * the user is standing ON a draft, mid-composition, and the stage flips
-			 * the pane's identity (`draft:<uuid>` -> `draft:<kind>:<name>`), which is
-			 * a REMOUNT. The composer reads its text from `conversation-input-store`
-			 * under the NEW key, so prose left behind under the old one would vanish
-			 * from the box at the exact moment the user picks their team — the text
-			 * is where it was, but the pane is not (`panelIdentityFor`, "THE FLIP IS
-			 * A REMOUNT").
-			 *
-			 * `carry` is the text the CALLER has already decided survives the
-			 * gesture: the composer's pick splices the command token out and passes
-			 * the rest, the dispatcher passes the tail of `/team <name> <tail>`.
-			 * `undefined` (the picker dialog's pick, which never re-parses the
-			 * draft) carries the box as it stands. The store does not parse drafts.
-			 *
-			 * The source row's text is CLEARED — a move, not a copy: leaving the
-			 * old key holding a token whose command has just been consumed would
-			 * resurrect it the next time that key is opened (`openDraft`). A row the
-			 * stage REUSES (`draft:<kind>:<name>` already exists) keeps its own text
-			 * when nothing is carried, and is overwritten only by text the user is
-			 * looking at right now.
-			 */
 			restageDraft: (target, carry) => {
-				const from = get().activeDraftKey;
-				/*
-				 * NO TARGET IS A FRESH BARE DRAFT, never the source row reused: a
-				 * bare draft's key is a `draft:<uuid>` mint, and `stageDraft()` with
-				 * no target mints one, so "back to the default agent" lands on a row
-				 * that carries no `target` and the first send creates a default
-				 * session (`sessions.create` omits `target`).
-				 */
-				const key = get().stageDraft(target);
-				// The flip is a remount; `carryComposerText` is the one expression that
-				// moves the box with it (its own note carries the why and the source's
-				// clear).
-				carryComposerText(from, key, carry);
+				const state = get();
+				const key = state.activeDraftKey;
+				if (!key) return null;
+				const source = state.drafts[key];
+				const input = useConversationInputStore.getState();
+				const row = input.inputByConversation[key];
+				if (!canRetargetDraft(source, row)) return null;
+
+				if (!sameDraftTarget(source.target, target)) {
+					// A genuinely untouched box may reopen the target's saved draft.
+					// A file picker/read can already own this key before a chip exists.
+					if (
+						target &&
+						carry === undefined &&
+						!hasDraftChoices(source) &&
+						!hasDraftRetry(source) &&
+						!source.warmId &&
+						!draftWarmInFlight.has(key) &&
+						!composerHasUnsentPayload(row) &&
+						!hasPendingAttachmentIntake(key)
+					) {
+						const savedKey = targetDraftEntryKey(state.drafts, target);
+						const saved = state.drafts[savedKey];
+						const savedRow = input.inputByConversation[savedKey];
+						if (
+							canRetargetDraft(saved, savedRow) &&
+							!hasPendingAttachmentIntake(savedKey) &&
+							(hasDraftChoices(saved) || composerHasUnsentPayload(savedRow))
+						)
+							return state.stageDraft(target);
+					}
+
+					// The target changes the create and warm bodies, not the logical
+					// draft. History and async attachment writers keep using `key`.
+					state.updateDraft(key, {
+						target,
+						createRequestId: crypto.randomUUID(),
+						draftRequestId: crypto.randomUUID(),
+						warmId: undefined,
+					});
+				}
+				if (carry !== undefined) input.setComposerText(key, carry);
 				return key;
 			},
 			startNewChat: (from) => {

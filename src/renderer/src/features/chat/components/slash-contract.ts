@@ -433,7 +433,12 @@ export function commandRowSlot(
 export type PickDestination =
 	| {
 			kind: "picker";
-			inline?: { source: string; nameThenMessage: boolean; runs: boolean };
+			inline?: {
+				source: string;
+				nameThenMessage: boolean;
+				runs: boolean;
+				runsBare?: true;
+			};
 	  }
 	| { kind: "machine-panel" }
 	| { kind: "aside" }
@@ -469,8 +474,9 @@ const POINTER_PICK_NEVER_RUNS = new Set([
  * exactly when the list that opens IS the outcome of the gesture, and submitting
  * as well would run a no-op over the list it had just drawn. Here the list
  * sources are `picker-registry`'s `inline` field, so the rule reads: a
- * destination that opens an inline argument list completes, and every other
- * destination runs.
+ * destination that opens an inline argument list on a bare pick completes, and
+ * every other destination runs. An inline source marked `runsBare` opens only
+ * once an argument is typed; its bare command has its own presentation.
  *
  * Keyed off the destination KIND and the list SOURCE, deliberately NOT off the
  * registry's `arguments` field: `/analytics` is `arguments: "optional"` with no
@@ -509,7 +515,9 @@ export function pointerPickRuns(
 ): boolean {
 	if (POINTER_PICK_NEVER_RUNS.has(destination)) return false;
 	if (!entry) return true;
-	return entry.kind !== "picker" || entry.inline === undefined;
+	return (
+		entry.kind !== "picker" || !entry.inline || entry.inline.runsBare === true
+	);
 }
 
 /**

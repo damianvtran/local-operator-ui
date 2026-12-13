@@ -35,6 +35,8 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { SupplementRow } from "./src/renderer/src/features/chat/canonical/supplement-row";',
+			'export { ProviderRecoveryContext } from "./src/renderer/src/features/chat/canonical/provider-recovery";',
+			'export { MemoryRouter } from "react-router-dom";',
 		].join("\n"),
 		resolveDir: ROOT,
 	},
@@ -74,7 +76,9 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(async () => {
 	await unlink(bundlePath);
 });
-const { SupplementRow } = await import(bundlePath.href);
+const { SupplementRow, ProviderRecoveryContext, MemoryRouter } = await import(
+	bundlePath.href
+);
 
 /* ------------------------------- fixtures ------------------------------- */
 
@@ -133,7 +137,30 @@ const textOf = (markup) =>
 
 test("the failed line names the typed cause, and stays bare without one", () => {
 	const failed = { state: "failed", error: "generator:ProviderError" };
-	const withCause = render(supplement({ ...failed, cause: "provider_quota" }));
+	// A writable chat can have a different model than its highlights generator.
+	const withCause = renderToStaticMarkup(
+		h(
+			MemoryRouter,
+			{},
+			h(
+				ProviderRecoveryContext.Provider,
+				{ value: { sessionId: "5ea1face0001" } },
+				h(SupplementRow, {
+					sessionId: "5ea1face0001",
+					record: supplement({
+						...failed,
+						cause: "provider_quota",
+						model: "anthropic/pinned",
+					}),
+				}),
+			),
+		),
+	);
+	assert.ok(withCause.includes('href="/settings?section=providers"'));
+	assert.ok(textOf(withCause).includes("Retry"));
+	assert.ok(textOf(withCause).includes("Details"));
+	assert.ok(!textOf(withCause).includes("Switch model"));
+	assert.ok(!textOf(withCause).includes("Ask agent about failover"));
 	assert.ok(
 		textOf(withCause).includes(
 			"Couldn't prepare highlights — provider limit reached",

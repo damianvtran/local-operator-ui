@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "Видео в очереди",
+    "ui.media_jobs.video.unavailable": "Статус видео недоступен",
+    "ui.media_jobs.video.stop_requested": "Запрошена остановка генерации видео. Провайдер всё ещё может создать видео и списать плату.",
+    "ui.media_jobs.music.save_failed": "Не удалось сохранить аудио. Проверьте статус создания музыки, чтобы получить аудио без повторной оплаты.",
+    "ui.media_jobs.stop_requested": "Запрошена остановка. Провайдер всё ещё может выполнить запрос и списать плату за него."
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "many",
+      "text": "Готово дорожек: 0 из 0"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "one",
+      "text": "Готово дорожек: 0 из 1"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "few",
+      "text": "Готово дорожек: 1 из 2"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "few",
+      "text": "Готово дорожек: 2 из 3"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "many",
+      "text": "Готово дорожек: 3 из 5"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "one",
+      "text": "Готово дорожек: 4 из 21"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "few",
+      "text": "Готово дорожек: 5 из 22"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "Готово дорожек: 1 из 1,5"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "many",
+      "text": "Готово дорожек: 2 из 1 000 000"
+    }
+  ]
+}

@@ -1,7 +1,9 @@
-import { EditorView } from "@codemirror/view";
+import { search, searchKeymap } from "@codemirror/search";
+import { EditorView, keymap } from "@codemirror/view";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { cn } from "@shared/lib/utils";
 import { getCodeMirrorTheme } from "@shared/themes/code-mirror-theme";
+import { getSearchTheme } from "@shared/themes/search-theme";
 import { useAppearanceIsDark } from "@shared/themes/use-resolved-appearance";
 import { loadLanguageExtensions } from "@shared/utils/load-language-extensions";
 import CodeMirror from "@uiw/react-codemirror";
@@ -20,22 +22,32 @@ export function ReadOnlyCanvasText({
 	fileName,
 	privateContent = false,
 	tabStop = false,
+	searchable = false,
 }: {
 	text: string;
 	fileName?: string;
 	privateContent?: boolean;
 	/** A docked reader can focus the source to scroll or select it without a caret. */
 	tabStop?: boolean;
+	/** Enable CodeMirror's Cmd/Ctrl+F find bar inside read-only code views. */
+	searchable?: boolean;
 }) {
 	const isDark = useAppearanceIsDark();
 	const extensions = useMemo(() => {
 		const language = fileName ? loadLanguageExtensions(fileName) : null;
 		return [
 			getCodeMirrorTheme(isDark),
+			...(searchable
+				? [
+						search({ top: true }),
+						keymap.of(searchKeymap),
+						getSearchTheme(isDark),
+					]
+				: []),
 			...(language ? [language] : []),
 			...(tabStop ? [READING_TAB_STOP] : []),
 		];
-	}, [fileName, isDark, tabStop]);
+	}, [fileName, isDark, tabStop, searchable]);
 	return (
 		<div
 			className={cn(
@@ -46,6 +58,7 @@ export function ReadOnlyCanvasText({
 			<CodeMirror
 				value={text}
 				height="100%"
+				className="h-full"
 				theme="none"
 				editable={false}
 				readOnly

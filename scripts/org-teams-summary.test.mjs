@@ -14,21 +14,12 @@
  *
  * 2. THE REAL ROSTER IS MOUNTED (jsdom, the shipped component, a stubbed
  *    transport) and asked the structural questions a frame cannot answer: one
- *    disclosure per row with `aria-expanded`, Pull a SIBLING of the trigger (a
- *    button in a button is invalid and swallows the click), the trigger's name
- *    carrying the description, focus staying on the trigger when a row opens,
- *    Escape closing it back to the trigger, several rows open at once, and - the
- *    reads discipline - ONE `org_teams.list` and ZERO `org_team.get` across
- *    render, hover, focus and expand. Expanding reveals fields the list already
- *    returned; the brief is detail-only and is deliberately not fetched.
+ *    dialog trigger per tile, Add outside it, a bounded accessible description,
+ *    and Escape returning focus. The list supplies the whole roster; previewing
+ *    an organization team must never fetch its private brief.
  *
- * 3. THE SKELETON IS THE ROW'S BOX. jsdom measures no layout, so the height pin
- *    is source-anchored, in the precedent's own shape (`hub-pager.tsx`'s
- *    `min-h-13` and the page's `agent-hub-pager-placeholder`: "change one, change
- *    both"): both are painted from one `ROW_BOX` constant and the skeleton's line
- *    boxes are the settled lines' own type tokens. The measured heights (settled
- *    two-line row 128.47px = skeleton row 128.47px) are in the PR beside the
- *    frames.
+ * 3. LOADING AND SEARCH. A quiet skeleton precedes ordinary organization
+ *    tiles, even when an id matches a public recommendation.
  *
  * 4. THE EVIDENCE TABLE HAS THE STATES. Every story the PR describes is
  *    registered in the capture table and exists as a story.
@@ -40,6 +31,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -81,7 +73,17 @@ await writeFile(mountPath, bundle.outputFiles[0].text);
 after(async () => {
 	await unlink(mountPath).catch(() => {});
 });
+// Radix selects its layout-effect implementation at import time. Importing
+// the roster on the server path would leave the portal permanently unmounted.
+const initialWindow = globalThis.window;
+const initialDocument = globalThis.document;
+const bootstrap = new JSDOM("<!doctype html>", { url: "http://localhost/" });
+globalThis.window = bootstrap.window;
+globalThis.document = bootstrap.window.document;
 const lib = await import(mountPath.href);
+bootstrap.window.close();
+globalThis.window = initialWindow;
+globalThis.document = initialDocument;
 
 /*
  * A date as the i18n formatter layer prints it, in the locale the app is
@@ -368,11 +370,15 @@ const stubTransport = (window, teams) => {
 			request: async (request) => {
 				requests.push(request.control?.operation ?? request.op);
 				if (request.control?.operation === "org_teams.list") {
+					const loaded = await teams;
 					return {
 						status: 200,
 						body: {
 							result: {
-								data: { msg: "Teams listed successfully", result: { teams } },
+								data: {
+									msg: "Teams listed successfully",
+									result: { teams: loaded },
+								},
 							},
 						},
 					};
@@ -416,13 +422,25 @@ const mountRoster = async (teams) => {
 	const previous = {
 		window: globalThis.window,
 		document: globalThis.document,
-		Element: globalThis.Element,
-		navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"),
+		actEnvironment: globalThis.IS_REACT_ACT_ENVIRONMENT,
 	};
 	globalThis.window = dom.window;
 	globalThis.document = dom.window.document;
-	// A browser has `Element` as a global and the component's key handler reads it.
-	globalThis.Element = dom.window.Element;
+	const globals = new Map();
+	for (const key of [
+		"Node",
+		"NodeFilter",
+		"HTMLElement",
+		"Element",
+		"DocumentFragment",
+		"CustomEvent",
+		"HTMLInputElement",
+		"MutationObserver",
+		"getComputedStyle",
+	]) {
+		globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		globalThis[key] = dom.window[key];
+	}
 	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 	const requests = stubTransport(dom.window, teams);
 	const { createRoot } = await import("react-dom/client");
@@ -451,13 +469,18 @@ const mountRoster = async (teams) => {
 		requests,
 		teardown: async () => {
 			await act(async () => root.unmount());
+			// Radix defers focus restoration; keep its CustomEvent in this DOM realm.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			queryClient.clear();
 			dom.window.close();
 			Date.now = previousNow;
 			globalThis.window = previous.window;
 			globalThis.document = previous.document;
-			globalThis.Element = previous.Element;
-			globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+			for (const [key, descriptor] of globals) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else delete globalThis[key];
+			}
+			globalThis.IS_REACT_ACT_ENVIRONMENT = previous.actEnvironment;
 		},
 	};
 };
@@ -496,24 +519,11 @@ const click = async (dom, element) => {
 	});
 };
 
-/**
- * The accessible name, computed the one way jsdom can: the trigger's text with
- * `aria-hidden` subtrees removed - which is what a browser does for a name built
- * from content.
- *
- * M2 (agent review round 1): the separator commas ARE the pause the hidden dots
- * stood for, and deleting them left the suite green, so they are asserted rather
- * than described. M4 (round 2): the same helper is what proves the resting NAME is
- * bounded - the sr-only copy's own length cannot see the visible element losing its
- * `aria-hidden`.
- */
-const accessibleName = (button) => {
-	const clone = button.cloneNode(true);
-	for (const hidden of clone.querySelectorAll('[aria-hidden="true"]')) {
-		hidden.remove();
-	}
-	return clone.textContent;
-};
+// Measure what a role query reads, including aria-describedby and hidden text.
+const require = createRequire(import.meta.url);
+const { computeAccessibleDescription, computeAccessibleName } = createRequire(
+	require.resolve("@storybook/test"),
+)("dom-accessibility-api");
 
 /** A team whose description is far past the expanded ceiling (row (f) of the fixture). */
 const longTeam = () =>
@@ -536,12 +546,12 @@ test("the roster's pull control paints the derived name", async () => {
 	const mounted = await mountRoster([team({ id: "k", name: "data-quality" })]);
 	try {
 		const pull = mounted.document.querySelector(
-			'button[aria-label^="Pull team"]',
+			'button[aria-label^="Add team"]',
 		);
 		assert.ok(pull, "the roster's pull control is rendered");
 		assert.equal(
 			pull.getAttribute("aria-label"),
-			"Pull team Data Quality",
+			"Add team Data Quality",
 			"the derived form, not the hub's key",
 		);
 		/*
@@ -588,7 +598,7 @@ const ROSTER = [
 	}),
 ];
 
-test("each row is one disclosure, Pull is its sibling, and the name carries the description", async () => {
+test("each tile has a named preview, a separate Add and a computed description", async () => {
 	const { document, requests, teardown } = await mountRoster(ROSTER);
 	try {
 		const rows = [
@@ -608,58 +618,31 @@ test("each row is one disclosure, Pull is its sibling, and the name carries the 
 				0,
 				"no button nested in the trigger",
 			);
-			const pull = row.querySelector('button[aria-label^="Pull team"]');
+			const pull = row.querySelector('button[aria-label^="Add team"]');
 			assert.ok(pull, "Pull is present");
 			assert.equal(triggers[0].contains(pull), false, "Pull is a sibling");
 		}
-		const name = accessibleName(rows[0].querySelector("button[aria-expanded]"));
+		const trigger = rows[0].querySelector('button[aria-haspopup="dialog"]');
+		assert.equal(computeAccessibleName(trigger), "Alpha");
+		const description = computeAccessibleDescription(trigger);
 		assert.match(
-			name,
-			/Manager:\s*lead-screener\s*,\s*4 members/,
-			"the composition join is audible",
+			description,
+			/Ana Perez · v1\.2\.0 · Onboarding · updated 3 days ago/,
 		);
+		assert.equal(description.match(/Alpha does the first thing\./g)?.length, 1);
 		assert.match(
-			name,
-			/Ana Perez\s*,\s*updated \d+ days ago/,
-			"and so is the provenance join",
+			description,
+			/Manager: lead-screener · 4 members: screener ×3, analyst/,
 		);
-		assert.match(name, /Alpha/);
-		assert.match(name, /v1\.2\.0/);
-		assert.match(
-			name,
-			/Alpha does the first thing\./,
-			"the description is in the name",
+		assert.doesNotMatch(description, /ana@example\.com/);
+		const sparse = computeAccessibleDescription(
+			rows[1].querySelector('button[aria-haspopup="dialog"]'),
 		);
-		assert.match(name, /Manager:\s*lead-screener/);
-		assert.match(name, /4 members:\s*screener ×3, analyst/);
-		assert.match(
-			name,
-			/Onboarding.*Ana Perez.*updated 3 days ago|updated \d+ days ago/s,
-		);
-		assert.doesNotMatch(name, /ana@example\.com/, "never the email");
-		assert.equal(
-			rows[0].querySelector("button[aria-expanded]").hasAttribute("aria-label"),
-			false,
-			"no triggerLabel: the row's own text is its name",
-		);
-		// Every separator dot is hidden from the name.
-		for (const dot of rows[0].querySelectorAll("span.mx-1\\.5")) {
-			assert.equal(dot.getAttribute("aria-hidden"), "true");
-		}
-
-		// The sparse row: every omission at once, no orphan dots, no placeholders
-		// except the description sentence, no "Invalid Date".
-		const sparse = rows[1].querySelector("button[aria-expanded]").textContent;
 		assert.match(sparse, /No description/);
 		assert.match(sparse, /No members/);
 		assert.doesNotMatch(
 			sparse,
 			/Manager:|Invalid|NaN|No project|Unknown|updated|created|·/,
-		);
-		assert.equal(
-			rows[1].querySelector(".text-ink-dim.text-meta.truncate"),
-			null,
-			"an empty provenance line is not rendered",
 		);
 
 		const list = requests.filter((op) => op === "org_teams.list").length;
@@ -670,197 +653,112 @@ test("each row is one disclosure, Pull is its sibling, and the name carries the 
 	}
 });
 
-test("opening a row is client-only, keeps focus on the trigger, and Escape closes back to it", async () => {
+test("organization previews are client-only and Escape returns from the title or Add", async () => {
 	const { dom, document, requests, teardown } = await mountRoster(ROSTER);
 	try {
-		const rows = [
-			...document.querySelectorAll('[data-testid="org-teams"] > ul > li'),
-		];
-		const [first, second] = rows.map((row) =>
-			row.querySelector("button[aria-expanded]"),
+		const [first, second, third] = document.querySelectorAll(
+			'[data-hub-item] button[aria-haspopup="dialog"]',
 		);
+		const open = async (trigger) => {
+			await click(dom, trigger);
+			assert.equal(trigger.getAttribute("aria-expanded"), "true");
+			const dialog = document.getElementById(
+				trigger.getAttribute("aria-controls"),
+			);
+			assert.equal(dialog.getAttribute("role"), "dialog");
+			assert.ok(document.activeElement === dialog.querySelector("h2"));
+			assert.equal(dialog.querySelector("h3").textContent, "Roster");
+			assert.ok(
+				trigger.compareDocumentPosition(dialog) &
+					dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+			);
+			return dialog;
+		};
+		const close = async (trigger) => {
+			await fire(dom, document.activeElement, "keydown", { key: "Escape" });
+			// Radix returns focus on its unmount task, not in the key handler.
+			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+			assert.equal(trigger.getAttribute("aria-expanded"), "false");
+			assert.ok(!document.querySelector('[role="dialog"]'));
+			assert.ok(document.activeElement === trigger);
+		};
 		const before = requests.length;
-
-		// Hover and focus read nothing.
 		await fire(dom, first, "mouseover");
 		first.focus();
 		assert.equal(requests.length, before);
-
-		await click(dom, first);
-		assert.equal(first.getAttribute("aria-expanded"), "true");
-		assert.equal(
-			document.activeElement,
-			first,
-			"focus stays on the trigger on open",
-		);
-		const panel = document.getElementById(first.getAttribute("aria-controls"));
-		assert.ok(panel, "aria-controls names a real panel");
-		assert.match(panel.textContent, /lead-screener\s*Manager/);
+		const panel = await open(first);
+		assert.match(panel.textContent, /Manager: lead-screener/);
 		assert.match(panel.textContent, /screener\s*Role\s*×3/);
 		assert.match(panel.textContent, /analyst\s*Specialist/);
-		assert.doesNotMatch(panel.textContent, /×1/, "a slot of one prints no ×1");
-		/*
-		 * The body's dates come from the i18n formatter layer (`Intl`, the active
-		 * locale), so the expectation is built from the SAME formatter rather than
-		 * spelling a shape: an English-only literal here pinned the old
-		 * locale-less `d MMM yyyy` back in place. The per-locale proof lives in
-		 * `scripts/org-team-date-locale.test.mjs`.
-		 */
+		assert.doesNotMatch(panel.textContent, /×1/);
 		assert.ok(
 			panel.textContent.includes(
 				`Created ${layerDate(ALPHA.created_date)} · Updated ${layerDate(ALPHA.updated_at)}`,
 			),
-			`the body dates its rows: ${JSON.stringify(panel.textContent)}`,
 		);
-		assert.ok(
-			first.compareDocumentPosition(panel) &
-				dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
-			"the panel follows its trigger in DOM order",
+		const roles = panel.querySelectorAll("li > bdi");
+		assert.equal(roles.length, 2);
+		for (const role of roles)
+			assert.ok(role.classList.contains("text-ink-muted"));
+		const description = document.getElementById(
+			panel.getAttribute("aria-describedby"),
 		);
-		// The description un-clamps in place.
-		const description = first.querySelector(".break-words");
-		assert.match(description.className, /line-clamp-\[12\]/);
+		assert.equal(description.textContent, ALPHA.description);
+		assert.ok(description.hasAttribute("data-text-surface"));
+		assert.match(description.className, /select-text/);
 		assert.match(description.className, /whitespace-pre-line/);
-		assert.doesNotMatch(description.className, /line-clamp-2/);
-
-		/*
-		 * U8/D2 (design + UX round 1): the body is a BLOCK with its own statement,
-		 * not a fifth summary line - a label, and the roster under it.
-		 */
-		assert.match(
-			panel.textContent,
-			/^Members/,
-			"the opened body opens with its label",
+		assert.doesNotMatch(description.className, /line-clamp-/);
+		await close(first);
+		const empty = await open(second);
+		assert.match(empty.textContent, /No members/);
+		empty.querySelector('button[aria-label^="Add team"]').focus();
+		await close(second);
+		const managed = await open(third);
+		assert.match(managed.textContent, /Manager: desk-lead/);
+		assert.equal(managed.textContent.match(/No members/g)?.length, 1);
+		assert.ok(
+			managed.textContent.includes(
+				`Created ${layerDate(ROSTER[2].created_date)}`,
+			),
 		);
-
-		// A second row opens WITHOUT closing the first.
-		await click(dom, second);
-		assert.equal(first.getAttribute("aria-expanded"), "true");
-		assert.equal(second.getAttribute("aria-expanded"), "true");
-		assert.match(
-			document.getElementById(second.getAttribute("aria-controls")).textContent,
-			/No members/,
-			"the row with no roster AND no dates keeps the line: the chevron must not open onto nothing",
-		);
-
-		/*
-		 * U8: the row that has a manager and no members does NOT repeat L3's
-		 * `No members` - its body carries the manager and the dates instead.
-		 */
-		const third = rows[2].querySelector("button[aria-expanded]");
-		await click(dom, third);
-		const thirdPanel = document.getElementById(
-			third.getAttribute("aria-controls"),
-		);
-		assert.match(thirdPanel.textContent, /desk-lead\s*Manager/);
-		assert.doesNotMatch(
-			thirdPanel.textContent,
-			/No members/,
-			"L3 already says it; the body does not repeat it",
-		);
-		assert.match(thirdPanel.textContent, /Created \S+ \S+ \d{4}/);
-
-		/*
-		 * D1: a member name is `ink-muted`, so it does not outshout the description
-		 * it belongs to. `text-ink` here was the defect.
-		 */
-		for (const line of thirdPanel.querySelectorAll("li > span:first-child")) {
-			assert.match(
-				line.className,
-				/text-ink-muted/,
-				`a member line is muted ink - ${line.className}`,
-			);
-			assert.doesNotMatch(line.className, /(^|\s|-)text-ink(\s|$)/);
-		}
-
-		/*
-		 * U5: the description is the row's SELECTABLE text, so a drag across it to
-		 * copy does not toggle the row (the primitive's drag guard reads the marker).
-		 */
-		const selectable = first.querySelector(".break-words");
-		assert.ok(selectable.hasAttribute("data-text-surface"));
-		assert.match(selectable.className, /select-text/);
-
-		/*
-		 * U6: the announcement is bounded at rest. The visible element carries the
-		 * whole 3,000-character string; the sr-only copy the name reads is 240.
-		 */
-		const long = longTeam();
-		assert.ok(long.description.length > 3_000);
-		const { document: longDoc, teardown: longTeardown } = await mountRoster([
-			long,
-		]);
-		try {
-			const trigger = longDoc.querySelector(
-				'[data-testid="org-teams"] button[aria-expanded]',
-			);
-			const srOnly = trigger.querySelector(".sr-only");
-			assert.ok(
-				srOnly.textContent.length <= lib.DESCRIPTION_ANNOUNCE_CHARS + 1,
-				`the resting announcement is bounded - ${srOnly.textContent.length}`,
-			);
-			/*
-			 * M4 (agent review round 2): the bound above measures the sr-only copy
-			 * alone, so it stayed green when the `aria-hidden` on the visible element
-			 * was stripped - and with it stripped the NAME carries the description
-			 * twice: measured 358 -> 3,976 characters on THIS fixture (the review's
-			 * own fixture measured 3,957, and the two differ only in their name,
-			 * composition and provenance lengths). This asserts the property that
-			 * actually matters: the accessible name the reader hears is bounded, so
-			 * removing either half of the pair turns it red.
-			 */
-			const restingName = accessibleName(trigger);
-			assert.ok(
-				restingName.length <= lib.DESCRIPTION_ANNOUNCE_CHARS + 200,
-				`the resting NAME is bounded, not just the copy - ${restingName.length}`,
-			);
-			assert.doesNotMatch(
-				restingName,
-				/END-OF-DESCRIPTION/,
-				"the tail past the bound does not reach the name, so the description is not in it twice",
-			);
-			assert.ok(
-				restingName.length < long.description.length / 4,
-				"the name is the announcement, not the whole description",
-			);
-			assert.ok(
-				trigger.querySelector(".break-words").textContent.length > 3_000,
-				"while the visible element still carries the whole text",
-			);
-		} finally {
-			await longTeardown();
-		}
-
-		// Escape from the trigger, and from Pull, closes to the trigger.
-		first.focus();
-		await fire(dom, first, "keydown", { key: "Escape" });
-		assert.equal(first.getAttribute("aria-expanded"), "false");
-		assert.equal(document.activeElement, first);
-
-		const pull = rows[1].querySelector('button[aria-label^="Pull team"]');
-		pull.focus();
-		await fire(dom, pull, "keydown", { key: "Escape" });
-		assert.equal(second.getAttribute("aria-expanded"), "false");
-		assert.equal(
-			document.activeElement,
-			second,
-			"Escape from Pull returns to the trigger",
-		);
-
-		assert.equal(
-			requests.filter((op) => op === "org_team.get").length,
-			0,
-			"expanding fetches no brief",
-		);
+		await close(third);
+		assert.equal(requests.filter((op) => op === "org_team.get").length, 0);
 		assert.equal(requests.filter((op) => op === "org_teams.list").length, 1);
 	} finally {
 		await teardown();
 	}
 });
 
+test("a long team summary is announced once, bounded on the tile and complete in its dialog", async () => {
+	const long = longTeam();
+	const { dom, document, teardown } = await mountRoster([long]);
+	try {
+		const trigger = document.querySelector(
+			'[data-hub-item] button[aria-haspopup="dialog"]',
+		);
+		assert.equal(computeAccessibleName(trigger), long.name);
+		const summary = computeAccessibleDescription(trigger);
+		const snippet = lib.announcedDescription(long.description, false);
+		assert.ok(snippet.length <= lib.DESCRIPTION_ANNOUNCE_CHARS + 1);
+		assert.ok(summary.includes(snippet));
+		assert.ok(summary.length <= lib.DESCRIPTION_ANNOUNCE_CHARS + 200);
+		assert.doesNotMatch(summary, /END-OF-DESCRIPTION/);
+		assert.ok(
+			long.description.length > 3000 &&
+				trigger.textContent.includes(long.description),
+		);
+		await click(dom, trigger);
+		assert.equal(
+			computeAccessibleDescription(document.querySelector('[role="dialog"]')),
+			long.description,
+		);
+	} finally {
+		await teardown();
+	}
+});
+
 /*
- * M1 (agent review round 1): mounts NEST - the test above mounts a second roster
- * while the first one is live - so the teardown must hand back the clock it
+ * When mounts nest, the inner teardown must hand back the clock it
  * replaced, not the module's real clock. Restoring the constant releases the
  * OUTER mount's pin, and the outer row then reformats its provenance against the
  * wall clock: the same `updated 1 month ago` rot this PR fixes, one nesting level
@@ -883,8 +781,8 @@ test("an inner roster's teardown leaves the outer mount's clock pinned", async (
 		);
 		await click(outer.dom, trigger);
 		assert.match(
-			accessibleName(trigger),
-			/Ana Perez\s*,\s*updated \d+ days ago/,
+			computeAccessibleDescription(trigger),
+			/Ana Perez .*updated 3 days ago/,
 			"the outer mount still reads the fixture's clock after the inner teardown",
 		);
 	} finally {
@@ -946,57 +844,41 @@ test("a language switch repaints the open body's dates", async () => {
 	}
 });
 
-test("the skeleton is painted from the row's own box (change one, change both)", () => {
-	const list = read(`${FEATURE}/components/org-teams-list.tsx`);
-	assert.equal(
-		(list.match(/const ROW_BOX = "px-4 py-3";/g) ?? []).length,
-		1,
-		"the box is one constant",
-	);
-	const skeleton = list.slice(list.indexOf("const TeamRowSkeleton"));
-	const settledRow = list.slice(
-		list.indexOf("{teams.map((team) => ("),
-		list.indexOf("<Disclosure"),
-	);
-	assert.match(settledRow, /ROW_BOX/, "the settled row uses the constant");
-	assert.match(
-		skeleton,
-		// Logical `ps-9`, not `pl-9`: the gutter sits on the chevron's side,
-		// which is the right in an RTL locale (rtl-layout.test.mjs).
-		/cn\(ROW_BOX, "ps-9"\)/,
-		"the skeleton uses it too, plus the chevron gutter",
-	);
-	/*
-	 * The skeleton's line boxes are the settled lines' own: name at `text-body`,
-	 * two description lines at `text-body-sm`, then two `text-meta` lines, with the
-	 * same `mt-1` gaps the summary uses. `1lh` reads the real token, so the two
-	 * cannot drift by a hand-kept number.
-	 */
-	assert.match(skeleton, /h-\[1lh\][^"]*text-body"/);
-	assert.match(skeleton, /mt-1 flex h-\[2lh\][^"]*text-body-sm"/);
-	assert.equal((skeleton.match(/h-\[1lh\][^"]*text-meta"/g) ?? []).length, 2);
-	// Three rows, hidden from assistive tech (the page's own status line says "Loading teams…").
-	assert.equal((list.match(/<TeamRowSkeleton \/>/g) ?? []).length, 3);
-	assert.match(
-		list,
-		/aria-hidden="true"\s+className="flex flex-col divide-y divide-hairline"\s+data-testid="org-teams-loading"/,
-	);
-});
-
-test("the section carries no overflow-hidden and the row keeps its hover and radii", () => {
-	const list = read(`${FEATURE}/components/org-teams-list.tsx`);
-	const section = list.slice(
-		list.indexOf("<section"),
-		list.indexOf('data-testid="org-teams"'),
-	);
-	assert.doesNotMatch(
-		section,
-		/overflow-hidden/,
-		"it would clip the focus outline",
-	);
-	assert.match(list, /hover:bg-elevated first:rounded-t-md last:rounded-b-md/);
-	assert.match(list, /className="mb-6 max-w-4xl rounded-md bg-surface"/);
-	assert.doesNotMatch(list, /flex-wrap/, "Pull never wraps under the text");
+test("the loading roster is quiet and an organization with a pinned id has ordinary searchable rows", async () => {
+	const pending = Promise.withResolvers();
+	const cold = await mountRoster(pending.promise);
+	try {
+		const loading = cold.document.querySelector(
+			'[data-testid="org-teams-loading"]',
+		);
+		assert.equal(loading?.getAttribute("aria-hidden"), "true");
+		assert.equal(
+			loading.querySelectorAll('[data-testid="org-team-skeleton-row"]').length,
+			3,
+		);
+	} finally {
+		await act(async () => pending.resolve([]));
+		await cold.teardown();
+	}
+	const mounted = await mountRoster([
+		ROSTER[0],
+		team({
+			id: "01d2117f-7b78-4687-bcca-249ff10c18ea",
+			name: "software-development",
+			manager: "night-shift",
+		}),
+	]);
+	try {
+		const { document } = mounted;
+		const section = document.querySelector('[data-testid="org-teams"]');
+		assert.doesNotMatch(section.textContent, /Recommended teams/);
+		assert.doesNotMatch(section.className, /overflow-hidden|bg-surface/);
+		assert.equal(section.querySelectorAll("[data-hub-item]").length, 2);
+		assert.match(section.textContent, /Software Development/);
+		assert.equal(section.querySelectorAll('input[type="search"]').length, 1);
+	} finally {
+		await mounted.teardown();
+	}
 });
 
 /* ------------------------------------------------------ the evidence table */

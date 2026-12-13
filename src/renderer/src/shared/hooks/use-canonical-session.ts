@@ -43,6 +43,7 @@ import { applyJobDeltas } from "@features/chat/canonical/job-deltas";
 import {
 	type JournalOrderRead,
 	currentOrderRevision,
+	isEphemeralNestedToolRecord,
 	journalBodyOwedIds,
 	journalFactsNeeded,
 	journalLookupIds,
@@ -74,6 +75,7 @@ import {
 	appendLocalNote,
 	appendPendingUser,
 	applyEvent,
+	applyFrontendTurn,
 	applyHistoryPage,
 	applyHistorySpan,
 	applyJournalOrderMetadata,
@@ -82,6 +84,7 @@ import {
 	applyPeerSourcePayload,
 	clearTranscript,
 	isDurableOwnerRow,
+	isStaleTurnOwner,
 	labelGapCandidates,
 	labelTargetsBehind,
 	labelTargetsBehindIds,
@@ -101,6 +104,7 @@ import {
 	seedCallsMissingLabels,
 	seedSettledCalls,
 	seedWaitingComposes,
+	transcriptForPaint,
 	unsettledEchoIds,
 } from "@features/chat/canonical/transcript-reducer";
 import { isTemporaryDeleted } from "@features/chat/chat-temporary";
@@ -151,6 +155,11 @@ import type {
 import { forgetTurnCollapseOpen } from "@shared/store/turn-collapse-open";
 import { forgetWatchedRun } from "@shared/store/turn-collapse-watched";
 
+type LiveAskDelivery = (
+	rows: readonly PendingAsk[],
+	read: () => readonly PendingAsk[],
+) => void;
+
 const PERF_HUD_CACHE_TTL_MS = 2_000;
 let cachedPerfHud = false;
 let cachedPerfHudAt = -1;
@@ -181,6 +190,7 @@ import {
 	acceptFrontendReplace,
 	isNewerDesktopFrame,
 	mergeCompletionAttention,
+	type PendingAsk,
 } from "../../../../shared/desktop-session-contract";
 import type {
 	CanonicalFrontendState,
@@ -310,6 +320,22 @@ function nonEmptyString(value: unknown): string | null {
 	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** A restamped projection of a known closed turn cannot revive its clock or controls. */
+function turnReadingsForPaint(
+	frontend: CanonicalFrontendState | null,
+	{
+		ownerEpoch,
+		closedGeneration,
+	}: NonNullable<TranscriptState["turnAuthority"]>,
+): CanonicalFrontendState | null {
+	return frontend?.streaming === true &&
+		frontend.epoch === ownerEpoch &&
+		closedGeneration !== undefined &&
+		frontend.generation <= closedGeneration
+		? { ...frontend, streaming: false, activity_started_at: null }
+		: frontend;
+}
+
 /**
  * Retain non-empty `approval_mode` (with its companion provenance/global mode)
  * and non-empty header metadata from a prior/cached frontend when a snapshot
@@ -401,6 +427,8 @@ export type CanonicalSessionStatus =
 
 export type CanonicalSessionView = {
 	status: CanonicalSessionStatus;
+	/** Identity evidence for a handoff, separate from ordinary chat liveness. */
+	verifiedSessionId: string | null;
 	frontend: CanonicalFrontendState | null;
 	/**
 	 * The last AUTHORITATIVE `frontend` this pane painted, held across a
@@ -3015,8 +3043,14 @@ export function useCanonicalSessionStream(
 		condensedHistory?: boolean;
 		displayMode?: DesktopDisplayMode;
 		hideCrossSession?: boolean;
+		sideConversation?: boolean;
+		/** Capture the actual chat view at frame receipt, before rAF (never on replay). */
+		captureLiveAsks?: () => LiveAskDelivery | undefined;
 	} = {},
 ): CanonicalSessionHandle {
+	const captureLiveAsks = useRef(options.captureLiveAsks);
+	captureLiveAsks.current = options.captureLiveAsks;
+	const sideConversation = options.sideConversation === true;
 	const openFrame = options.openFrame === true;
 	const inlineUi = options.inlineUi === true;
 	const journalOrder = options.journalOrder === true;
@@ -3222,6 +3256,7 @@ export function useCanonicalSessionStream(
 				: null;
 		return {
 			status: "connecting",
+			verifiedSessionId: null,
 			frontend: null,
 			// Nothing has been painted yet, so there is no reading to hold: a pane
 			// that has never had a snapshot is genuinely without readings, and a
@@ -3671,6 +3706,7 @@ export function useCanonicalSessionStream(
 				orderRead: JournalOrderRead;
 				connection: number;
 				projection: HistoryProjection;
+				identityVerified: boolean;
 			}
 		>();
 		/*
@@ -3681,6 +3717,12 @@ export function useCanonicalSessionStream(
 		 * only for frames accepted by this guard.
 		 */
 		let acceptedReceipt: { epoch: string; seq: number } | null = null;
+		let askReplayCutoff: (DesktopStreamCursor & { connection: number }) | null =
+			null;
+		const askIngress = new WeakMap<
+			object,
+			{ connection: number; deliver?: LiveAskDelivery }
+		>();
 		/*
 		 * WHETHER A SNAPSHOT'S HISTORY PAGE IS FENCED OUT - THE PAGE, NEVER THE
 		 * FRAME. A snapshot is tagged with the order revision current when it was
@@ -5187,7 +5229,8 @@ export function useCanonicalSessionStream(
 				for (const record of transcript.records) {
 					if (
 						isDurableOwnerRow(record) &&
-						!replayBornIds.current.has(record.id)
+						!replayBornIds.current.has(record.id) &&
+						!isEphemeralNestedToolRecord(record, transcript.journalCallOwners)
 					) {
 						ids.add(record.id);
 						instants.set(
@@ -5471,6 +5514,9 @@ export function useCanonicalSessionStream(
 			let settleIdle = false;
 			let echoBeforeMs = 0;
 			let emptySnapshotCut: EmptySnapshotCut | undefined;
+			let liveAsks:
+				| { rows: PendingAsk[]; deliver: LiveAskDelivery }
+				| undefined;
 			commitView((current) => {
 				// Copy-on-write: keep `current` identity until a view field actually changes.
 				let next = current;
@@ -5509,6 +5555,8 @@ export function useCanonicalSessionStream(
 						 * mark rather than rejecting the reconnect's lower sequence.
 						 */
 						acceptedReceipt = null;
+						askReplayCutoff = null;
+						liveAsks = undefined;
 						// Receipt continuity broke: the authoritative snapshot that follows
 						// is the only thing that can say what happened in the interval, so
 						// painted FRONTEND state is dropped and the view says "reconnecting"
@@ -5529,6 +5577,7 @@ export function useCanonicalSessionStream(
 						// value the pane painted - one line later it is null.
 						next = {
 							...next,
+							verifiedSessionId: null,
 							frontend: null,
 							heldFrontend: next.frontend ?? next.heldFrontend,
 							history: null,
@@ -5569,6 +5618,19 @@ export function useCanonicalSessionStream(
 						reconnectRef.current.deltaResume === true &&
 						seedCursorRef.current.epoch === frame.epoch;
 					if (frame.type === "open") {
+						const source = askIngress.get(frame);
+						askReplayCutoff =
+							source &&
+							source.connection === connectionRef.current &&
+							frame.session_id === sessionId &&
+							Number.isSafeInteger(frame.seq)
+								? {
+										epoch: frame.epoch,
+										seq: frame.seq,
+										connection: source.connection,
+									}
+								: null;
+						liveAsks = undefined;
 						// On a verified zero-snapshot `delta_resume`, seed the high-water
 						// mark at the cached `afterSeq` (never the `open` frame's replay
 						// `cutoff`) so strictly-newer replayed frames `after_seq < seq <=
@@ -5654,6 +5716,7 @@ export function useCanonicalSessionStream(
 							const held = next.frontend ?? next.heldFrontend;
 							next = {
 								...next,
+								verifiedSessionId: null,
 								frontend: null,
 								heldFrontend: held,
 								history: null,
@@ -5724,6 +5787,15 @@ export function useCanonicalSessionStream(
 							next = {
 								...next,
 								status: "live",
+								// Only this subscription's resume of verified paint for the
+								// same room can stand in for a fresh authoritative snapshot.
+								verifiedSessionId:
+									verifiedProbeOpen &&
+									frame.session_id === sessionId &&
+									promoted.session_id === sessionId &&
+									seedPaintRef.current?.verifiedSessionId === sessionId
+										? sessionId
+										: null,
 								stale: false,
 								paintBusy: resumedAttaching
 									? next.paintBusy ||
@@ -5813,6 +5885,14 @@ export function useCanonicalSessionStream(
 							);
 						}
 						if (frame.type === "snapshot") {
+							if (
+								isStaleTurnOwner(
+									next.transcript,
+									frame.payload.frontend.epoch,
+									frame.payload.frontend.sequence,
+								)
+							)
+								continue;
 							next = replaceHistorySource(next);
 							const source = snapshotSources.get(frame);
 							// Per frame, against the transcript as this batch has left it, so
@@ -5968,6 +6048,14 @@ export function useCanonicalSessionStream(
 								// position — a later replay of an older frame is then refused
 								// rather than appended (see the reducer's cursor gate).
 								{ epoch: frame.epoch, seq: frame.seq },
+								{
+									ownerAuthority:
+										!snapshot.cold &&
+										!snapshot.attaching &&
+										Boolean(snapshot.frontend.epoch) &&
+										snapshot.frontend.epoch ===
+											snapshot.frontend.snapshot.epoch,
+								},
 							);
 							if (markHud) {
 								performance.mark("lop:open:seed:end");
@@ -6014,6 +6102,11 @@ export function useCanonicalSessionStream(
 									snapshot.frontend.snapshot.live_events,
 								),
 								status: "live",
+								verifiedSessionId:
+									source?.identityVerified &&
+									source.connection === connectionRef.current
+										? sessionId
+										: null,
 								// The fresh owner has answered; its readings and liveness can
 								// paint immediately, even if history still owes a tail.
 								stale: false,
@@ -6099,6 +6192,7 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloading: false,
 								transcript,
 							};
+							liveAsks = undefined;
 							// Track whether the latest snapshot was cold so the first
 							// subsequent `cold: true -> false` update/replace reconciles any
 							// durable rows written during `[cold_snapshot, bind]`. A direct
@@ -6163,7 +6257,11 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloadFailed: false,
 							};
 						}
-						if (!next.frontend) continue;
+						if (
+							!next.frontend ||
+							isStaleTurnOwner(next.transcript, update.epoch, update.sequence)
+						)
+							continue;
 						// An owner epoch rollover (a cold session's first owner binding,
 						// or a replaced owner) arrives as an update whose changes carry
 						// the NEW epoch and every field. Adopt it wholesale; from then on
@@ -6203,6 +6301,11 @@ export function useCanonicalSessionStream(
 							const mergedFrontend: CanonicalFrontendState = {
 								...next.frontend,
 								...changes,
+								// An omitted seed on a full state cannot attest to rows carried
+								// from the previous projection (possibly a different owner).
+								...(fullState && changes.live_events === undefined
+									? { live_events: [] }
+									: {}),
 								/*
 								 * THE LIVE ROSTER'S DELTA, folded over the roster this view already
 								 * paints. `changes.jobs` (the snapshot's full list) OUTRANKS it when
@@ -6235,6 +6338,68 @@ export function useCanonicalSessionStream(
 								Object.keys(carriedMeta).length > 0
 									? { ...mergedFrontend, ...carriedMeta }
 									: mergedFrontend;
+							// Bind every warm owner, including an update-only cold→warm
+							// transition. Ordinary roster/spend ticks are not lifecycle reads.
+							const transcript =
+								!nextCold &&
+								!nextAttaching &&
+								!update.degraded &&
+								!update.paused &&
+								nextFrontend.epoch === update.epoch &&
+								(fullState ||
+									next.cold ||
+									next.attaching ||
+									next.transcript.turnAuthority?.ownerEpoch !== update.epoch ||
+									"streaming" in changes ||
+									"activity_started_at" in changes ||
+									"generation" in changes ||
+									"active_duration_s" in changes ||
+									"last_turn_outcome" in changes ||
+									"pending_gate" in changes)
+									? applyFrontendTurn(
+											next.transcript,
+											nextFrontend,
+											now,
+											{ epoch: frame.epoch, seq: frame.seq },
+											fullState,
+										)
+									: next.transcript;
+							// A side effect may come only from an accepted live delta on the
+							// verified subscription. A resume can already have frontend state
+							// while replay is still arriving, so "has a snapshot" isn't enough.
+							const source = askIngress.get(frame);
+							if (
+								!fullState &&
+								!rollover &&
+								!next.cold &&
+								!nextAttaching &&
+								!next.liveUpdatesPaused &&
+								!update.degraded &&
+								!update.paused &&
+								next.verifiedSessionId === sessionId &&
+								frame.session_id === sessionId &&
+								source?.deliver &&
+								source.connection === connectionRef.current &&
+								askReplayCutoff?.connection === source.connection &&
+								frame.epoch === askReplayCutoff.epoch &&
+								frame.seq > askReplayCutoff.seq &&
+								Array.isArray(changes.asks) &&
+								(Array.isArray(next.frontend.asks) ||
+									next.frontend.asks_open === 0)
+							) {
+								const previous = Array.isArray(next.frontend.asks)
+									? next.frontend.asks
+									: [];
+								const rows = changes.asks.filter(
+									(row) =>
+										row?.browser_handoff &&
+										!previous.some(
+											(known) =>
+												known?.ask_id === row.ask_id && known.browser_handoff,
+										),
+								);
+								if (rows.length) liveAsks = { rows, deliver: source.deliver };
+							}
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
 							if (rollover) next = replaceHistorySource(next);
@@ -6245,6 +6410,7 @@ export function useCanonicalSessionStream(
 								contextCarried: false,
 								ownerEpoch: rollover ? update.epoch : next.ownerEpoch,
 								frontend: nextFrontend,
+								transcript,
 								attaching: nextAttaching,
 								paintBusy:
 									nextAttaching && nextFrontend.streaming !== true
@@ -6331,6 +6497,7 @@ export function useCanonicalSessionStream(
 						continue;
 					}
 					if (frame.type === "frontend.replace") {
+						liveAsks = undefined;
 						/*
 						 * An accepted move's own authoritative repaint, and the reason it is
 						 * not a delta.
@@ -6341,10 +6508,10 @@ export function useCanonicalSessionStream(
 						 * (and must) reject as stale, leaving a mounted viewer on the
 						 * directory the session has already left (backend review R4).
 						 *
-						 * It replaces the PAINT PROJECTION and nothing else: `history`,
-						 * `transcript`, the durable rows, hydration and the subscription id
-						 * all survive, because this spreads them rather than rebuilding the
-						 * view. `cold` comes from the frame too - it is the facade's ACTUAL
+						 * It replaces the PAINT PROJECTION: history, durable rows, hydration
+						 * and the subscription id all survive. The accepted warm owner can
+						 * still retire an in-memory running claim it says is no longer true.
+						 * `cold` comes from the frame too - it is the facade's ACTUAL
 						 * cold status at publish time, which is what a cold move changes.
 						 *
 						 * Attention still goes through the receipt-revision helper: the paint
@@ -6363,6 +6530,11 @@ export function useCanonicalSessionStream(
 						 */
 						if (
 							next.frontend &&
+							!isStaleTurnOwner(
+								next.transcript,
+								frame.payload.frontend.epoch,
+								frame.payload.frontend.sequence,
+							) &&
 							acceptFrontendReplace(priorCursor, sessionId, frame)
 						) {
 							const replaced = frame.payload.frontend;
@@ -6409,6 +6581,19 @@ export function useCanonicalSessionStream(
 								},
 								ownerEpoch: replaced.epoch,
 								cold: frame.payload.cold,
+								transcript:
+									!frame.payload.cold &&
+									!frame.payload.attaching &&
+									replaced.epoch &&
+									replaced.epoch === replaced.snapshot.epoch
+										? applyFrontendTurn(
+												next.transcript,
+												replaced.snapshot,
+												now,
+												{ epoch: frame.epoch, seq: frame.seq },
+												true,
+											)
+										: next.transcript,
 								...(next.liveUpdatesPaused
 									? {
 											liveUpdatesPaused: false,
@@ -6602,6 +6787,20 @@ export function useCanonicalSessionStream(
 				}
 				return next;
 			});
+			// The fold above is synchronous; validate again against the latest queue
+			// when a delayed browser receipt comes back, not just this batch's rows.
+			const askConnection = connectionRef.current;
+			const readLiveAsks = () => {
+				const latest = viewRef.current;
+				return generationRef.current === generation &&
+					connectionRef.current === askConnection &&
+					latest.status === "live" &&
+					latest.verifiedSessionId === sessionId &&
+					!latest.liveUpdatesPaused
+					? (latest.frontend?.asks ?? [])
+					: [];
+			};
+			liveAsks?.deliver(liveAsks.rows, readLiveAsks);
 			hydratedFromColdRef.current = nextHydratedFromCold;
 			if (warmedFromCold) {
 				// Seed connection proof from already-held durable rows so a warm
@@ -6938,6 +7137,7 @@ export function useCanonicalSessionStream(
 					sessionId,
 					epoch: reconnect.epoch,
 					afterSeq: reconnect.afterSeq,
+					...(sideConversation ? { sideConversation: true } : {}),
 					...(deltaResume ? { deltaResume: true } : {}),
 					openFrame: openFrameRef.current,
 					inlineUi,
@@ -7196,13 +7396,6 @@ export function useCanonicalSessionStream(
 						if (markParse) performance.mark("lop:open:parse:start");
 						const frame = JSON.parse(raw) as DesktopSessionFrame;
 						const parseEnd = event.receipt ? performance.now() : 0;
-						if (frame.type === "snapshot") {
-							snapshotSources.set(frame, {
-								orderRead: sourceRead,
-								connection,
-								projection,
-							});
-						}
 						if (markParse) {
 							performance.mark("lop:open:parse:end");
 							performance.measure(
@@ -7213,6 +7406,28 @@ export function useCanonicalSessionStream(
 							performance.clearMarks("lop:open:parse:start");
 							performance.clearMarks("lop:open:parse:end");
 							performance.clearMeasures("lop:open:parse");
+						}
+						if (frame.type === "snapshot") {
+							const frontend = frame.payload?.frontend?.snapshot;
+							const outerId = frame.session_id;
+							const innerId = frontend?.session_id;
+							// Older projections can omit an ID and still feed the scoped
+							// chat stream. A contradiction cannot paint or move its cursor;
+							// an omission is compatible, but not proof for a draft handoff.
+							if (
+								!frontend ||
+								typeof frontend !== "object" ||
+								(outerId !== undefined && outerId !== sessionId) ||
+								(innerId !== undefined && innerId !== sessionId)
+							)
+								return;
+							snapshotSources.set(frame, {
+								orderRead: sourceRead,
+								connection,
+								projection,
+								identityVerified:
+									outerId === sessionId && innerId === sessionId,
+							});
 						}
 						// Early composer unlock on the exact microtask an admission
 						// signal, matching durable user row, or matching `message_start`
@@ -7368,6 +7583,18 @@ export function useCanonicalSessionStream(
 							clearSnapshotTimer();
 							rechecked = false;
 						}
+						if (
+							frame.type === "open" ||
+							(frame.type === "frontend.update" &&
+								Array.isArray(frame.payload?.changes?.asks))
+						)
+							askIngress.set(frame, {
+								connection,
+								deliver:
+									frame.type === "frontend.update"
+										? captureLiveAsks.current?.()
+										: undefined,
+							});
 						pending.current.push(frame);
 						// One flush per animation frame while the window paints. A
 						// hidden or backgrounded window stops delivering animation
@@ -7675,6 +7902,7 @@ export function useCanonicalSessionStream(
 		// An initial legacy-shaped subscription cannot acquire overlays simply
 		// because the capability poll finished; reopen with the fresh declaration.
 		inlineUi,
+		sideConversation,
 		journalOrder,
 		peerDeclarable,
 		peerScopedNow,
@@ -7832,6 +8060,7 @@ export function useCanonicalSessionStream(
 		}
 		commitView((current) => ({
 			...current,
+			verifiedSessionId: null,
 			frontend: null,
 			/*
 			 * The held readings follow the TRANSCRIPT's rule, not `frontend`'s, and
@@ -8071,6 +8300,12 @@ export function useCanonicalSessionStream(
 						viewRef.current.frontend ??
 						viewRef.current.heldFrontend ??
 						viewRef.current.cachedFrontend,
+					// Preserve the seed's proof on a rapid leave only if the following
+					// delta-resume gate still accepts that same untouched seed.
+					verifiedSessionId:
+						viewRef.current.frontend !== null
+							? viewRef.current.verifiedSessionId
+							: seedPaintRef.current?.verifiedSessionId,
 					openFrame:
 						openFrameFacts(viewRef.current.history) ??
 						viewRef.current.cachedOpenFrame,
@@ -8786,7 +9021,7 @@ export function useCanonicalSessionStream(
 				sessionRef.current === requested && authority.isCurrent();
 			const openingCursor = viewRef.current.transcript.oldestId;
 			const openingStillCurrent = () =>
-				viewRef.current.transcript.hiddenMcpPage === true &&
+				viewRef.current.transcript.hiddenAgentContextPage === true &&
 				viewRef.current.transcript.oldestId === openingCursor;
 			// Single-flight is per VIEW for the same reason `isCurrent` is: a page left
 			// out for a previous visit to this conversation resolves `stale`, and handing
@@ -8911,7 +9146,8 @@ export function useCanonicalSessionStream(
 		cursors: Set<string>;
 	} | null>(null);
 	useEffect(() => {
-		const { hiddenMcpPage, oldestId, hasMore, records } = view.transcript;
+		const { hiddenAgentContextPage, oldestId, hasMore, records } =
+			view.transcript;
 		if (
 			!enabled ||
 			!isSession ||
@@ -8922,7 +9158,7 @@ export function useCanonicalSessionStream(
 			view.historyReadPending ||
 			view.loadingOlder ||
 			view.olderFailed ||
-			!hiddenMcpPage ||
+			!hiddenAgentContextPage ||
 			records.length !== 0 ||
 			!hasMore ||
 			!oldestId ||
@@ -8930,7 +9166,7 @@ export function useCanonicalSessionStream(
 		)
 			return;
 		// An older Core may have filled the authoritative opening with hidden
-		// guidance. The empty pane has no scroll geometry or older-history slot;
+		// agent context. The empty pane has no scroll geometry or older-history slot;
 		// use the normal single flight until a row paints or the raw cursor stops
 		// progressing. Never buy the same cursor twice, even on a cycling reply.
 		const { key } = historyReadAuthority();
@@ -9775,9 +10011,22 @@ export function useCanonicalSessionStream(
 		streamDeclaredNow,
 	]);
 
+	const paintedTranscript = useMemo(
+		() => transcriptForPaint(view.transcript),
+		[view.transcript],
+	);
 	return useMemo(
 		() => ({
 			...view,
+			transcript: paintedTranscript,
+			frontend: turnReadingsForPaint(
+				view.frontend,
+				view.transcript.turnAuthority ?? {},
+			),
+			heldFrontend: turnReadingsForPaint(
+				view.heldFrontend,
+				view.transcript.turnAuthority ?? {},
+			),
 			/*
 			 * Composed here rather than at the consumer, and not stored in the view
 			 * state: it is derived from the hook's own arguments, which the state
@@ -9803,6 +10052,7 @@ export function useCanonicalSessionStream(
 		}),
 		[
 			view,
+			paintedTranscript,
 			enabled,
 			sessionId,
 			isSession,

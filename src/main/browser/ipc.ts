@@ -129,6 +129,7 @@ export interface RegisterBrowserIpcOptions {
 			id: string,
 			decision: MediaPermissionDecision,
 			trusted: boolean,
+			isCurrent: () => boolean,
 		) => Promise<boolean>;
 		/** The system-blocked notice's "Open System Settings" (review U6/D3).
 		 * Takes the notice's tab and id only; main maps it to a fixed pane URL. */
@@ -231,7 +232,10 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-close-tab",
 	"browser-close-tabs",
 	"browser-activate-tab",
-	"browser-present-handoff",
+	"browser-begin-handoff",
+	"browser-present-handoff-v2",
+	"browser-confirm-handoff",
+	"browser-cancel-handoff",
 	"browser-address-history",
 	"browser-address-overlay-project",
 	"browser-navigate",
@@ -280,7 +284,7 @@ export const BROWSER_IPC_CHANNELS = [
 ] as const;
 
 export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
-	function authorizeSender(event: IpcMainInvokeEvent): void {
+	function authorizeSender(event: IpcMainInvokeEvent) {
 		const owner = options.window();
 		if (
 			!owner ||
@@ -291,6 +295,7 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		) {
 			throw new Error("This window cannot use the browser controls.");
 		}
+		return { owner, frame: event.senderFrame };
 	}
 	function authorize(event: IpcMainInvokeEvent): BrowserHost {
 		authorizeSender(event);
@@ -331,10 +336,14 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		};
 	});
 
-	ipcMain.handle("browser-new-tab", async (event, sessionId: unknown) => {
-		const host = authorize(event);
-		return host.newTab(optionalConversationOrThrow(sessionId));
-	});
+	ipcMain.handle(
+		"browser-new-tab",
+		async (event, sessionId: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
+			return host.newTab(optionalConversationOrThrow(sessionId));
+		},
+	);
 
 	ipcMain.handle("browser-reorder-tabs", (event, ids: unknown) => {
 		const host = authorize(event);
@@ -430,10 +439,14 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		});
 	});
 
-	ipcMain.handle("browser-close-tab", (event, tabId: unknown) => {
-		const host = authorize(event);
-		return host.closeTab(numberOrThrow(tabId, "tabId"));
-	});
+	ipcMain.handle(
+		"browser-close-tab",
+		(event, tabId: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
+			return host.closeTab(numberOrThrow(tabId, "tabId"));
+		},
+	);
 
 	ipcMain.handle("browser-close-tabs", (event, intent: unknown) => {
 		const host = authorize(event);
@@ -442,8 +455,13 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 
 	ipcMain.handle(
 		"browser-activate-tab",
-		(event, tabId: unknown, trusted?: unknown) => {
+		(event, tabId: unknown, trusted: unknown, presentation: unknown) => {
 			const host = authorize(event);
+			if (
+				(presentation !== undefined || trusted !== true) &&
+				!host.acceptsBrowserAction(presentation)
+			)
+				return false;
 			const id = numberOrThrow(tabId, "tabId");
 			const state = host.activateTab(id);
 			if (trusted === true) options.onTrustedTabSelection?.(id);
@@ -451,16 +469,42 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		},
 	);
 
-	// Old preload/main pairs cannot mistake a guarded first rect for ordinary
-	// geometry (or for the former selection-only handoff).
+	// Mixed versions have neither a begin nor the v2 rect door. All stages
+	// belong to the shell's exact owner frame, not to a caller-projected URL.
+	ipcMain.handle("browser-begin-handoff", (event, request: unknown) => {
+		const { owner, frame } = authorizeSender(event);
+		return authorize(event).beginBrowserHandoff(
+			frame,
+			request,
+			() => !owner.isDestroyed() && owner.isVisible() && owner.isFocused(),
+		);
+	});
 	ipcMain.handle(
-		"browser-present-handoff",
-		(event, sessionId: unknown, handoff: unknown, rect: unknown) =>
-			authorize(event).presentBrowserHandoff(
-				sessionId,
-				handoff,
+		"browser-present-handoff-v2",
+		(event, token: unknown, rect: unknown) => {
+			const { frame } = authorizeSender(event);
+			return authorize(event).presentBrowserHandoff(
+				frame,
+				token,
 				contentRectOrNull(rect),
-			),
+			);
+		},
+	);
+	ipcMain.handle("browser-confirm-handoff", (event, token: unknown) => {
+		const { frame } = authorizeSender(event);
+		return authorize(event).confirmBrowserHandoff(frame, token);
+	});
+	ipcMain.handle(
+		"browser-cancel-handoff",
+		(event, sequence: unknown, slot: unknown, expectedFence: unknown) => {
+			const { frame } = authorizeSender(event);
+			authorize(event).cancelBrowserHandoff(
+				frame,
+				sequence,
+				slot,
+				expectedFence,
+			);
+		},
 	);
 
 	ipcMain.handle(
@@ -503,8 +547,10 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 			query: unknown,
 			forward: unknown,
 			next: unknown,
+			presentation: unknown,
 		) => {
 			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
 			if (
 				typeof action !== "string" ||
 				!["open", "close", "search", "print", "in", "out", "reset"].includes(
@@ -532,17 +578,28 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 				query,
 				forward,
 				next,
+				presentation,
 			);
 		},
 	);
-	ipcMain.handle("browser-set-chord-focus", (event, focused: unknown) => {
-		const host = authorize(event);
-		if (typeof focused !== "boolean")
-			throw new Error("Browser focus must be a boolean.");
-		host.setChordFocus(focused);
-	});
-	ipcMain.handle("browser-reopen-tab", (event, sessionId: unknown) =>
-		authorize(event).reopenClosed(optionalConversationOrThrow(sessionId)),
+	ipcMain.handle(
+		"browser-set-chord-focus",
+		(event, focused: unknown, fence: unknown) => {
+			const host = authorize(event);
+			if (typeof focused !== "boolean")
+				throw new Error("Browser focus must be a boolean.");
+			if (host.acceptsBrowserLayout(fence)) host.setChordFocus(focused);
+		},
+	);
+	ipcMain.handle(
+		"browser-reopen-tab",
+		(event, sessionId: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			return (
+				host.acceptsBrowserAction(presentation) &&
+				host.reopenClosed(optionalConversationOrThrow(sessionId))
+			);
+		},
 	);
 	ipcMain.handle("browser-approvals-card-open", (event, input: unknown) => {
 		const host = authorize(event);
@@ -559,8 +616,14 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		host.setApprovalsCardContext(input);
 	});
 
-	ipcMain.handle("browser-focus-page", (event) => {
-		authorize(event);
+	ipcMain.handle("browser-focus-page", (event, presentation: unknown) => {
+		const host = authorize(event);
+		if (
+			!host.browserPresentation() ||
+			(presentation !== undefined &&
+				!host.matchesBrowserPresentation(presentation))
+		)
+			return;
 		options.focusPage?.();
 	});
 	// Owner-gated like every browser channel: only the trusted shell that the
@@ -582,31 +645,53 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		return host.goHomeActive();
 	});
 
-	ipcMain.handle("browser-reload", (event, hard: unknown) => {
-		const host = authorize(event);
-		if (hard !== undefined && typeof hard !== "boolean")
-			throw new Error("Hard reload must be a boolean.");
-		return host.reloadActive(hard === true);
-	});
+	ipcMain.handle(
+		"browser-reload",
+		(event, hard: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
+			if (hard !== undefined && typeof hard !== "boolean")
+				throw new Error("Hard reload must be a boolean.");
+			return host.reloadActive(hard === true);
+		},
+	);
 
 	ipcMain.handle("browser-stop", (event) => authorize(event).stopActive());
 
-	ipcMain.handle("browser-history", (event, direction: unknown) => {
-		const host = authorize(event);
-		if (direction !== "back" && direction !== "forward") {
-			throw new Error("History direction must be forward or back.");
-		}
-		return host.historyActive(direction);
-	});
+	ipcMain.handle(
+		"browser-history",
+		(event, direction: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
+			if (direction !== "back" && direction !== "forward") {
+				throw new Error("History direction must be forward or back.");
+			}
+			return host.historyActive(direction);
+		},
+	);
 
-	ipcMain.handle("browser-set-content-rect", (event, rect: unknown) => {
-		const host = authorize(event);
-		return host.setContentRect(contentRectOrNull(rect));
-	});
+	ipcMain.handle(
+		"browser-set-content-rect",
+		(event, rect: unknown, fence: unknown, takeover: unknown) => {
+			const { frame } = authorizeSender(event);
+			return authorize(event).setContentRect(
+				contentRectOrNull(rect),
+				fence,
+				takeover,
+				frame,
+			);
+		},
+	);
 
 	ipcMain.handle(
 		"browser-set-visible",
-		(event, visible: unknown, ownPage: unknown, ownStatePage: unknown) => {
+		(
+			event,
+			visible: unknown,
+			ownPage: unknown,
+			ownStatePage: unknown,
+			fence: unknown,
+		) => {
 			const host = authorize(event);
 			if (typeof visible !== "boolean") {
 				throw new Error("Visibility must be a boolean.");
@@ -625,6 +710,7 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 				visible,
 				ownPage === true,
 				ownStatePage === undefined ? ownPage === true : ownStatePage,
+				fence,
 			);
 		},
 	);
@@ -804,20 +890,25 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 			id: unknown,
 			decision: unknown,
 			trusted: unknown,
+			presentation: unknown,
 		) => {
-			authorize(event);
+			const host = authorize(event);
 			if (typeof id !== "string" || !id) {
 				throw new Error("A pending camera/microphone request id is required.");
 			}
 			if (!isMediaPermissionDecision(decision)) {
 				throw new Error("Unsupported camera/microphone decision.");
 			}
+			const tab = numberOrThrow(tabId, "tabId");
+			if (!host.mediaPermissionForPresentation(tab, id, presentation))
+				return false;
 			return (
 				(await options.mediaPermission?.decide(
-					numberOrThrow(tabId, "tabId"),
+					tab,
 					id,
 					decision,
 					trusted === true,
+					() => host.matchesBrowserPresentation(presentation),
 				)) ?? false
 			);
 		},
@@ -830,16 +921,16 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 	 */
 	ipcMain.handle(
 		"browser-media-permission-open-settings",
-		async (event, tabId: unknown, id: unknown) => {
-			authorize(event);
+		async (event, tabId: unknown, id: unknown, presentation: unknown) => {
+			const host = authorize(event);
 			if (typeof id !== "string" || !id) {
 				throw new Error("A camera/microphone notice id is required.");
 			}
+			const tab = numberOrThrow(tabId, "tabId");
+			if (!host.mediaPermissionForPresentation(tab, id, presentation))
+				return false;
 			return (
-				(await options.mediaPermission?.openSystemSettings(
-					numberOrThrow(tabId, "tabId"),
-					id,
-				)) ?? false
+				(await options.mediaPermission?.openSystemSettings(tab, id)) ?? false
 			);
 		},
 	);

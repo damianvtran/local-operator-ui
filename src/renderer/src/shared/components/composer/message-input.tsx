@@ -175,7 +175,7 @@ import {
 	setDictationActive,
 	useSpeechToTextManager,
 } from "@shared/hooks/use-speech-to-text-manager";
-import { type WithoutParams, isolateLtr, t } from "@shared/i18n";
+import { type WithoutParams, isolateLtr, t, translateRaw } from "@shared/i18n";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
@@ -522,6 +522,8 @@ import type {
 import {
 	pyTrim,
 	replaceSpan,
+	slashArgumentContext,
+	slashContext,
 	slashTokenSpan,
 } from "@features/chat/components/slash-token";
 import { WaveformAnimation } from "@features/chat/components/waveform-animation";
@@ -966,7 +968,7 @@ export type MessageInputProps = {
 	 *
 	 * Called whenever non-empty text or an attachment enters the composer so
 	 * draft warming automatically re-arms after a model/cwd/peer change,
-	 * `restageDraft` (which carries composer text), `retireDraftWarm` (404), or
+	 * a recipient change, `retireDraftWarm` (404), or
 	 * a transient mint failure; the consumer's latches (`useWarmSession` by
 	 * `sessionId` and `ensureDraftWarm` by `warmId` / in-flight mint) make
 	 * repeat calls an O(1) no-op while already warm or warming.
@@ -1203,6 +1205,9 @@ export type MessageInputProps = {
 	 * case byte-identical.
 	 */
 	speechRegistrationId?: string;
+	/** A second live session receives addressed focus without becoming the
+	 * destination of the primary window's unscoped focus requests. */
+	focusScope?: string;
 	/**
 	 * Whether this box may take the caret ON ITS OWN INITIATIVE - the mount, and
 	 * the moments a refused box becomes writable again (a session is picked in the
@@ -1937,6 +1942,8 @@ export const composerHoldsFocusUntouched = (): boolean =>
  * door.
  */
 export type MessageInputHandle = {
+	/** Append only a trusted, editable draft to this pane's own composer. */
+	draftFailoverQuestion: (expectedConversationId: string) => void;
 	focusInput: (options?: { preventScroll?: boolean }) => void;
 	/**
 	 * Focus the working-directory chip and open its menu.
@@ -2128,6 +2135,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			isHydrating = false,
 			transcriptless = false,
 			speechRegistrationId = "message-input",
+			focusScope,
 			autoFocus = true,
 			unavailable = false,
 			mentionsEnabled = false,
@@ -5281,6 +5289,65 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		);
 		const highlighting = highlightPaints(composerRuns);
 
+		const runRename = useCallback(
+			async (
+				command: SlashCommandInvocation,
+				original: { text: string; caret: number },
+				remaining: { text: string; caret: number },
+			) => {
+				if (!onSlashCommand) return;
+				const field = textareaRef.current;
+				const draftRow = () =>
+					conversationId
+						? useConversationInputStore.getState().inputByConversation[
+								conversationId
+							]
+						: undefined;
+				const write = ({ text, caret: at }: typeof original) => {
+					bufferNow.current = text;
+					pendingCaret.current =
+						field?.value === text && field.selectionStart === at ? null : at;
+					setNewMessage(text);
+					setCaret(at);
+				};
+				// A rename owns only its token, never the surrounding draft or chips.
+				// Retire it at the gesture; there is no text write on a successful reply.
+				const beforePick = draftRow();
+				slash.close();
+				write(remaining);
+				const afterPick = draftRow();
+				const outcome = await onSlashCommand(command);
+				if (outcome !== "retained" && outcome !== "not-a-command") return;
+				// Even an edit back to the same string (or a chip change) replaces
+				// the row and makes that edit, not this old request, the owner.
+				if (draftRow() !== afterPick) return;
+				if (
+					field &&
+					field === textareaRef.current &&
+					conversationIdRef.current === conversationId
+				) {
+					if (
+						bufferNow.current === remaining.text &&
+						// A same-tick refusal may precede React committing the clear.
+						(field.value === remaining.text || field.value === original.text)
+					) {
+						write(original);
+					}
+				} else if (
+					conversationId &&
+					afterPick !== beforePick &&
+					afterPick?.currentInput === remaining.text
+				) {
+					// The original field is gone or belongs to another session. Write
+					// only the origin row; its revision also notifies a remounted box.
+					useConversationInputStore
+						.getState()
+						.setComposerText(conversationId, original.text);
+				}
+			},
+			[conversationId, onSlashCommand, setNewMessage, slash.close, textareaRef],
+		);
+
 		/**
 		 * Carry out a plan that is not a plain send, and decide what the box holds
 		 * afterwards.
@@ -5304,6 +5371,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				plan: Exclude<SlashSubmissionPlan, { kind: "send" }>,
 				draft: string,
 				at: number,
+				submitted = draft,
 			) => {
 				/*
 				 * A WIRING GUARD THAT IS NO LONGER VACUOUS (code review round 2, MINOR 5). It used to
@@ -5347,6 +5415,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							command.name === plan.command.name ||
 							command.aliases.includes(plan.command.name),
 					);
+					if (spec?.destination === "session.rename") {
+						await runRename(
+							plan.command,
+							{ text: draft, caret: at },
+							plan.kind === "whole" ? { text: "", caret: 0 } : plan,
+						);
+						return;
+					}
 					const selector = pyTrim(plan.command.args ?? "");
 					if (spec?.destination === "session.model" && selector) {
 						const provider = connectProviderForSelector(
@@ -5442,7 +5518,27 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					);
 					return;
 				}
+				const sideCommand =
+					plan.command.name === "btw" || plan.command.name === "bytheway";
+				const draftRow = () =>
+					conversationId &&
+					useConversationInputStore.getState().inputByConversation[
+						conversationId
+					];
+				const submittedRow = sideCommand && draftRow();
 				const outcome = await runSlashCommand(plan.command);
+				// A side snapshot may await a cold owner. Its receipt owns
+				// the submitted revision, never an edit back to the same words.
+				if (
+					sideCommand &&
+					(draftRow() !== submittedRow ||
+						bufferNow.current !== submitted ||
+						conversationIdRef.current !== conversationId)
+				)
+					return;
+				// The store already replaced the command on this draft's key.
+				// Clearing or restoring the box here would overwrite that edit.
+				if (outcome === "draft-applied") return;
 				if (outcome === "consumed") {
 					const text = plan.kind === "whole" ? "" : plan.text;
 					const next = plan.kind === "whole" ? 0 : plan.caret;
@@ -5570,6 +5666,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				// inline list's rows, whose own `connected` it asks about.
 				slash.commands,
 				slash.argumentList.rows,
+				runRename,
 				// `/tag`'s submit re-opens the list it dismissed; the setter is a
 				// stable callback, but the lint reads it off the object like the rest.
 				slash.reopen,
@@ -6103,6 +6200,54 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					await slash.actOnTagRow(row.row);
 					return;
 				}
+				// Click and unambiguous Enter share the footer's effective registry
+				// disposition. Tab and ambiguous keys still complete instead of running.
+				const shouldRun =
+					disposition.run &&
+					(row.kind === "command"
+						? pointerPickRuns(
+								row.command.destination,
+								slash.effectiveEntry(row.command.destination),
+							)
+						: (slash.inline?.runs ?? false)) &&
+					Boolean(onSlashCommand);
+				if (
+					shouldRun &&
+					row.kind === "command" &&
+					row.command.destination === "session.rename"
+				) {
+					const word = slashContext(newMessage, caret, slash.commandNames);
+					if (!word) return;
+					// The row accepts the bare word, not an argument from any prose on
+					// the same line. Planning from a completed buffer would take that
+					// whole line as the title and bypass the manual form.
+					await runRename(
+						{ name: row.label, args: "" },
+						{ text: newMessage, caret },
+						replaceSpan(newMessage, word.start, word.end, ""),
+					);
+					return;
+				}
+				if (
+					shouldRun &&
+					row.kind === "argument" &&
+					slash.inline?.source === "title-refresh" &&
+					slash.argumentCommand
+				) {
+					const flag = slashArgumentContext(
+						newMessage,
+						slash.argumentWords,
+						caret,
+						slash.commandNames,
+					);
+					if (!flag) return;
+					await runRename(
+						{ name: slash.argumentCommand, args: row.row.value },
+						{ text: newMessage, caret },
+						replaceSpan(newMessage, flag.tokenStart, flag.end, ""),
+					);
+					return;
+				}
 				const completion = completionFor(
 					newMessage,
 					caret,
@@ -6275,46 +6420,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					buffer: completion.text,
 					caret: completion.caret,
 				});
-				/*
-				 * RUN, when the pick named a row that runs and the gate let it through.
-				 * The ambiguity gate is applied by `handleSlashKeyDown` for the keyboard
-				 * and deliberately waived for a pointer click (`editor.py:8040`);
-				 * `runs: false` is honoured here so no `/team` name can ever be run on
-				 * the keystroke that chose it.
-				 *
-				 * The two row kinds answer "does a pick run this?" from different places,
-				 * because they are different questions. An ARGUMENT row's own list
-				 * declares it (`slash.inline.runs`: `/model` runs its choice, `/team` and
-				 * `/theme` never do). A COMMAND row's DESTINATION declares it
-				 * (`pointerPickRuns`), which is the rule that lets a click open a panel
-				 * instead of only completing the word.
-				 *
-				 * That destination rule is the ONE predicate both gestures read, and it is
-				 * read HERE rather than at either caller so a click and an unambiguous
-				 * Enter cannot disagree about whether `/model` runs: the keyboard's own
-				 * answer is the ambiguity gate alone, and a destination with an inline
-				 * list refuses a run on both paths. It is also why `window.close`,
-				 * `transcript.clear` and `session.compact` keep their TWO-Enter path — a
-				 * single keystroke never detaches the app or clears the transcript view,
-				 * which is the behaviour they already had.
-				 *
-				 * THE ENTRY IS THE EFFECTIVE ONE (`slash.effectiveEntry`, resolved against
-				 * the capability answer in the hook), which is what keeps `/login`,
-				 * `/logout` and `/mcp` clicking through to their pickers on a backend that
-				 * does not license the inline lists: the hook reports no inline for them,
-				 * so the destination runs exactly as it did before the lists existed.
-				 * The two `runs: false` sources complete on a click — that flag is the
-				 * pointer's whole floor, and it must stay false (spec §4.1).
-				 */
-				const shouldRun =
-					disposition.run &&
-					(row.kind === "command"
-						? pointerPickRuns(
-								row.command.destination,
-								slash.effectiveEntry(row.command.destination),
-							)
-						: (slash.inline?.runs ?? false)) &&
-					Boolean(onSlashCommand);
 				if (!shouldRun) return;
 				// Run through the SAME plan a submit takes, so a command picked
 				// mid-draft splices out and leaves the prose, and a whole-draft
@@ -6334,7 +6439,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * a pick is a command wherever it sits (the operator's own rule), and the
 				 * buffer's text cannot say which gesture put the token there.
 				 */
-				await applyPlan(plan, newMessage, caret);
+				// The picker already wrote completion.text (including its space).
+				// Preserve the original draft for refusal, but consume only that write.
+				await applyPlan(plan, newMessage, caret, completion.text);
 			},
 			[
 				newMessage,
@@ -6344,6 +6451,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				onSlashCommand,
 				planFor,
 				applyPlan,
+				runRename,
 				stage,
 				// The staged note's promise is conditioned on whether this pane can run
 				// anything yet (UX U5), so the callback reads the dispatcher's own answer
@@ -7195,6 +7303,25 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				submitMessage();
 			},
 			consumeApprovalAnswerDraft,
+			draftFailoverQuestion: (expectedConversationId) => {
+				// Recheck at press time: pane switches can reuse this ref and a masked
+				// input can have claimed the draft since the error was painted.
+				if (
+					!conversationId ||
+					conversationId !== expectedConversationId ||
+					isInputDisabled ||
+					secretAsk ||
+					isArmed(captureRef.current) ||
+					isTyping(captureRef.current)
+				)
+					return;
+				// The same writer as dictation preserves existing text, including during
+				// an outstanding send-clear. This action never submits or quotes the error.
+				appendTranscriptText(
+					translateRaw("ui.chat.canonical.notice.failover_draft"),
+				);
+				focusInput();
+			},
 		}));
 
 		/*
@@ -7214,8 +7341,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const composerNode = useCallback(() => textareaRef.current, [textareaRef]);
 		useEffect(
-			() => registerComposerFocus(focusInput, composerNode),
-			[focusInput, composerNode],
+			() => registerComposerFocus(focusInput, composerNode, focusScope),
+			[focusInput, composerNode, focusScope],
 		);
 
 		/*
@@ -8118,9 +8245,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * body and hand the host a second `false` edge before the `true`.
 		 */
 		useEffect(() => {
-			setDictationActive("message-input", isRecording || isPreparing);
-			return () => setDictationActive("message-input", false);
-		}, [isRecording, isPreparing]);
+			setDictationActive(speechRegistrationId, isRecording || isPreparing);
+			return () => setDictationActive(speechRegistrationId, false);
+		}, [speechRegistrationId, isRecording, isPreparing]);
 		useEffect(() => {
 			onDictationStateChangeRef.current?.(isRecording);
 		}, [isRecording]);
@@ -8331,6 +8458,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * wait below stays as long as it is, but it is no longer silent.
 				 */
 				setIsPreparing(true);
+				let granted: MediaStream | undefined;
 				try {
 					const stream = await navigator.mediaDevices.getUserMedia({
 						audio: true,
@@ -8349,6 +8477,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						}
 						return;
 					}
+					granted = stream;
 					mediaRecorderRef.current = new MediaRecorder(stream);
 					audioChunksRef.current = [];
 
@@ -8423,6 +8552,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * unreachable the moment the ref started being nulled.
 					 */
 				} catch (err) {
+					// Construction or start() can fail AFTER permission was granted.
+					for (const track of granted?.getTracks() ?? []) track.stop();
 					/*
 					 * THE SAME OWNERSHIP GUARD AS THE RESOLVE ARM (convergence round
 					 * 1, MAJOR). A refusal belongs to the press that asked for it: an
@@ -8956,6 +9087,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						!voiceBlocksDictation &&
 						boxOnScreenRef.current,
 				),
+			() => textareaRef.current === document.activeElement,
 		);
 
 		/**
@@ -11084,6 +11216,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										composerPickerHost={composerPickerHost}
 										frontend={sessionStatus.frontend}
 										onCommand={sessionStatus.onCommand}
+										// The control dispatcher also exists while commands are offline.
+										// Consult its locale-scoped registry, not the draft or the model.
+										usageAvailable={
+											slash.available &&
+											slash.commands.some(
+												({ name, destination }) =>
+													name === "usage" && destination === "usage",
+											)
+										}
 										effortEntities={sessionStatus.effortEntities}
 										draft={sessionStatus.draft}
 										onOpenDraftPicker={sessionStatus.onOpenDraftPicker}
@@ -11578,8 +11719,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											if (applied.capture !== captureRef.current)
 												setCapture(applied.capture);
 											// Fire on every non-empty buffer edit so draft warming
-											// re-arms after selection/cwd/peer changes, `restageDraft`
-											// (which carries composer text), `retireDraftWarm` (404),
+											// re-arms after selection/cwd/peer/recipient changes,
+											// `retireDraftWarm` (404),
 											// or a transient mint failure. `useWarmSession` and
 											// `ensureDraftWarm` are latched in O(1), so repeat calls
 											// while already warm or minting are no-ops.
@@ -12020,6 +12161,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							{(isRecording || (isPreparing && micControlShown)) && (
 								<AudioRecordingIndicator
 									isRecording={isRecording}
+									stream={
+										isRecording
+											? (mediaRecorderRef.current?.stream ?? null)
+											: null
+									}
 									preparingLabel={
 										!isRecording && isPreparing
 											? isSmallView

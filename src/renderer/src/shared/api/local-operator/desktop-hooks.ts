@@ -264,6 +264,7 @@ export type DesktopFeature =
 	 * See `local_operator/server/features.py`.
 	 */
 	| "session_tags_auto_tag"
+	| "side_conversations"
 	/**
 	 * PUT AN OPEN QUEUED ASK AWAY from a surface (`{ask_id, dismiss: true,
 	 * reason?}` on the answers route, harness PR #2833 / SA-D5).
@@ -1409,7 +1410,7 @@ export function desktopFeatureEnabled(
  * conversation's own placement, which only the click path can answer about its
  * target (`prewarmSessionStream`'s `remoteOwned`).
  */
-function streamCapabilityFlags(
+export function streamCapabilityFlags(
 	capabilities: DesktopCapabilities | null | undefined,
 ): StreamCapabilityFlags {
 	return {

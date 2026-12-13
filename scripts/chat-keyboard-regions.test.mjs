@@ -340,18 +340,21 @@ const input = (entries) =>
 		entries.map(([key, currentInput]) => [key, { currentInput }]),
 	);
 
-test("only untargeted, unlisted, non-empty drafts become rows", () => {
+test("only non-empty drafts without a listed session or dedicated entry get rows", () => {
 	const rows = mod.untargetedDraftRows(
 		drafts([
 			["draft:one", {}],
 			["draft:two", { sessionId: "s-1" }],
+			["draft:agent:coder", { target: { kind: "agent", name: "coder" } }],
+			// A retargeted draft shares the recipient, not the dedicated slot.
 			["draft:three", { target: { kind: "agent", name: "coder" } }],
 			["draft:four", {}],
 		]),
 		input([
 			["draft:one", "kept"],
 			["draft:two", "a draft that became a session"],
-			["draft:three", "a draft for an agent"],
+			["draft:agent:coder", "a draft in the coder entry"],
+			["draft:three", "kept after retargeting"],
 			// `draft:four` has no input row at all, which is the state a launch
 			// seed writes and the state after a relaunch of an untouched pane.
 		]),
@@ -363,10 +366,41 @@ test("only untargeted, unlisted, non-empty drafts become rows", () => {
 	);
 	assert.deepEqual(
 		rows.map((row) => row.key),
-		["draft:one"],
+		["draft:three", "draft:one"],
 	);
-	assert.equal(rows[0].label, "Draft: kept");
-	assert.equal(rows[0].text, "kept");
+	assert.equal(rows[0].label, "Draft: kept after retargeting");
+	assert.equal(rows[0].text, "kept after retargeting");
+	assert.equal(rows[1].label, "Draft: kept");
+	assert.equal(rows[1].text, "kept");
+});
+
+test("a staged file gives an independent new-chat draft a path-free row", () => {
+	const target = { kind: "agent", name: "coder" };
+	const staged = drafts([
+		["draft:agent:coder", { target }],
+		["draft:three", { target }],
+		["draft:bound", { sessionId: "s-1" }],
+		["send:s-2", {}],
+	]);
+	const fileInput = {
+		currentInput: " \n",
+		attachments: [{ id: "file", path: "/fixture/private-notes.txt" }],
+	};
+	const byConversation = Object.fromEntries(
+		Object.keys(staged).map((key) => [key, fileInput]),
+	);
+	assert.deepEqual(
+		mod.untargetedDraftRows(staged, byConversation, new Set(["s-1"])),
+		[
+			{
+				key: "draft:three",
+				label: "Draft: New chat",
+				title: "New chat",
+				text: "",
+				pending: false,
+			},
+		],
+	);
 });
 
 test("a whitespace-only draft is not a row", () => {

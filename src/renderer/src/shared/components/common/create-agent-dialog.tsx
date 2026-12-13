@@ -53,7 +53,7 @@ export const CreateAgentDialog: FC<CreateAgentDialogProps> = ({
 	const handleAgentHubClick = () => {
 		onClose();
 		setTimeout(() => {
-			navigate("/agent-hub");
+			navigate("/agent-hub", { state: { hubView: "agents" } });
 		}, 200);
 	};
 

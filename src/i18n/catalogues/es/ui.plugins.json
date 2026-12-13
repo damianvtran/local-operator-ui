@@ -41,5 +41,7 @@
 	"ui.plugins.reset_filters": "Restablecer filtros",
 	"ui.plugins.docs_only": "Solo documentación",
 	"ui.plugins.gcloud_setup": "Configurar gcloud en el chat",
-	"ui.plugins.gcloud_note": "Iniciar sesión en Google Cloud CLI no conecta Gmail."
+	"ui.plugins.gcloud_note": "Iniciar sesión en Google Cloud CLI no conecta Gmail.",
+	"ui.plugins.setup_draft_busy": "Ya hay un borrador en el chat de la jefa de gabinete. Termínalo o bórralo y vuelve a intentarlo.",
+	"ui.plugins.setup_with_chief": "Configurar con {name}"
 }

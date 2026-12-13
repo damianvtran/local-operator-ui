@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"session": "5173fbd4-977f-46a0-9ff7-4fd88d350aaf",
+	"instance": "5173fbd4977f-wysiwyg-ur",
+	"date": "2026-12-10",
+	"locale": "ur",
+	"namespace": "ui.canvas",
+	"status": "passed",
+	"result": "clean",
+	"independence": "Independent i18n-auditor session 5173fbd4-977f-46a0-9ff7-4fd88d350aaf; did not author or edit any translation files.",
+	"repo": "damianvtran/local-operator-ui",
+	"source_base": "eb04f3f9cf994fcc45a4ccc5f1a530f51aab8f87",
+	"head": "3fe477b935f3de62e285bb2c562c925a08691923",
+	"references": {
+		"glossary": {
+			"path": "~/local-operator/i18n/glossary.md",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "~/local-operator/i18n/style-guides/ur.md",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	},
+	"sha256": {
+		"en": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+		"ur": "2d32954683d41b82d69ae6d19fe65e0a8888529bed7611b67e9f84c57047e7fd",
+		"en_context": "bd8a0c0eb820f66752a4aab1071d262bff18accfcf288b23031c0d189d0d8efd"
+	},
+	"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935); all 421 prior keys verified unchanged against audited baseline.",
+	"audited_keys": [
+		"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e",
+		"ui.canvas.wysiwyg_markdown_editor.divider"
+	],
+	"audited_values": {
+		"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "ان لائن کوڈ (Ctrl+E)",
+		"ui.canvas.wysiwyg_markdown_editor.divider": "تقسیمی لکیر"
+	},
+	"findings": [],
+	"notes": "Clean: logical RTL order with 0 manual bidi controls, standard Urdu codepoints (U+06A9/U+06CC), matches sibling Ctrl+B/I, 'کوڈ بلاک', 'ان لائن', and ui.settings.appearance.editor.role.hairline ('تقسیمی لکیر'); 423/423 parity, NFC."
+}

@@ -162,9 +162,9 @@ export const closeTimeFocusOutcome = (input: {
  * the caret out of the transcript. It is the same rule from every door; what
  * differs is only whether a gesture asked for the caret.
  */
-export const handCaretToComposer = (): boolean => {
-	const field = composerField();
+export const handCaretToComposer = (sessionId?: string): boolean => {
+	const field = composerField(sessionId);
 	if (!field || field.disabled) return false;
-	focusComposer();
+	focusComposer(sessionId);
 	return document.activeElement === field;
 };

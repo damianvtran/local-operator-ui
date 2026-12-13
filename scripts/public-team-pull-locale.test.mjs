@@ -3,7 +3,11 @@
  * the memoized treatment in English. No layout or live hub coverage is claimed.
  */
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
@@ -80,6 +84,17 @@ const built = await build({
 		},
 	],
 });
+// The gallery resolves WebP assets relative to import.meta.url; a data URL
+// cannot be a base for those paths. The browser bundle is self-contained.
+const bundleDir = await mkdtemp(join(tmpdir(), "team-pull-locale-"));
+const bundleFile = join(bundleDir, "roster.mjs");
+let roster;
+try {
+	await writeFile(bundleFile, built.outputFiles[0].contents);
+	roster = await import(pathToFileURL(bundleFile).href);
+} finally {
+	await rm(bundleDir, { recursive: true, force: true });
+}
 const {
 	React,
 	createRoot,
@@ -89,9 +104,7 @@ const {
 	t,
 	setLocale,
 	registerCatalogue,
-} = await import(
-	`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`
-);
+} = roster;
 after(() => {
 	dom.window.close();
 	globalThis.__orgLocaleTeam = undefined;
@@ -103,6 +116,7 @@ after(() => {
 test("coded public-team-pull refusal changes language after parent locale repaint", async () => {
 	registerCatalogue("fr", {
 		"ui.agents.publication.team_not_found.body": "EQUIPE-ABSENTE-FR",
+		"ui.hub.teams.no_members": "SANS-MEMBRES-FR",
 	});
 	setLocale("en");
 	globalThis.__orgLocaleError = new PublicationError(
@@ -122,7 +136,14 @@ test("coded public-team-pull refusal changes language after parent locale repain
 	const root = createRoot(host);
 	try {
 		await React.act(async () => root.render(React.createElement(Parent)));
-		const pull = host.querySelector("button[aria-label]");
+		// The dialog trigger describes the roster; its sibling performs the Add.
+		const facts = () => {
+			const trigger = host.querySelector('button[aria-haspopup="dialog"]');
+			return document.getElementById(trigger.getAttribute("aria-describedby"))
+				.textContent;
+		};
+		assert.ok(facts().includes(t("ui.hub.teams.no_members")));
+		const pull = host.querySelector('button[aria-label^="Add team"]');
 		assert.ok(pull, "fixture reaches Pull");
 		await React.act(async () => pull.click());
 		const output = () =>
@@ -131,6 +152,7 @@ test("coded public-team-pull refusal changes language after parent locale repain
 			)?.textContent;
 		assert.equal(output(), t("ui.agents.publication.team_not_found.body"));
 		await React.act(async () => setLocale("fr"));
+		assert.ok(facts().includes("SANS-MEMBRES-FR"));
 		assert.equal(
 			output(),
 			"EQUIPE-ABSENTE-FR",

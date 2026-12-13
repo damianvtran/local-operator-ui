@@ -56,16 +56,16 @@ import {
 } from "@features/providers/connect-provider-store";
 import { useProviderStatus } from "@features/providers/use-provider-status";
 import type { AvatarMark } from "@shared/agent-avatar/avatar-presence";
+import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import { SpeechGateScope } from "@shared/components/common/speak-control";
 import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
-import { Button, Tooltip } from "@shared/components/ui";
+import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
-import { useStampNow } from "@shared/hooks/use-calendar-day";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import {
@@ -102,19 +102,9 @@ import {
 	writeWatchedRun,
 } from "@shared/store/turn-collapse-watched";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import {
-	formatCalendarDateTime,
-	formatTurnTimestamp,
-} from "@shared/utils/date-utils";
+import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
-import {
-	CircleAlert,
-	Clock,
-	Info,
-	MessageCircleQuestion,
-	MessageSquareText,
-	TriangleAlert,
-} from "lucide-react";
+import { Clock, MessageCircleQuestion } from "lucide-react";
 import {
 	type FC,
 	type FocusEvent,
@@ -140,7 +130,6 @@ import {
 	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
 import type { SessionFailureNotice } from "../../../../../shared/desktop-stream-notice";
-import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
 import { splitSpokenSummary } from "../../voice/spoken-summary";
 import {
 	SpokenReplyNote,
@@ -156,6 +145,11 @@ import {
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
 import { AskQuestionMarkdown } from "../components/asks/ask-question-markdown";
+import {
+	ChecklistContext,
+	type ChecklistState,
+	createChecklist,
+} from "../components/checklist";
 import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
@@ -192,7 +186,6 @@ import {
 	peerHasDetail,
 	peerIdentityLine,
 	peerName,
-	peerSummary,
 	wakePromptBody,
 	wakeReceiptHeadline,
 } from "../components/trace/receipt-row-model";
@@ -248,11 +241,7 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import {
-	extractInlineQuotes,
-	parseReplies,
-	splitReplyPrefix,
-} from "../utils/reply-utils";
+import { extractInlineQuotes, parseReplies } from "../utils/reply-utils";
 import { type BusyWaitState, busyWaitLabels } from "./busy-wait";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
@@ -281,20 +270,20 @@ import {
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
+import {
+	MediaJobSettlementsContext,
+	jobResultStatus,
+	mediaJobSettlementsOf,
+} from "./media-job-model";
 import { attachedImageLabel, imageLabel, soundLabel } from "./media-label";
 import { jobResultMentionsOutput } from "./mentioned-files";
 import { forkEntryId } from "./message-actions";
 import { AnswerActionRow } from "./message-actions-row";
+import { isMusicGenTool } from "./music-gen-tool";
 import {
 	ConnectedMusicGeneratingCard,
 	useMusicGeneratingView,
 } from "./music-generating-card";
-import {
-	MusicJobSettlementsContext,
-	isMusicGenTool,
-	jobResultStatus,
-	musicJobSettlementsOf,
-} from "./music-generating-model";
 import { MusicResult } from "./music-result";
 import { noticeText } from "./notice-copy";
 import {
@@ -305,11 +294,16 @@ import {
 import type { OpenFrameFacts } from "./open-frame";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
 import {
-	type ProviderErrorAction,
 	providerErrorGuidance,
+	providerFailureClass,
 	radientOutOfCredits,
 	radientOutOfCreditsWording,
 } from "./provider-error-guidance";
+import {
+	ProviderActions,
+	type ProviderRecovery,
+	ProviderRecoveryContext,
+} from "./provider-recovery";
 import { isQuotable } from "./quote-model";
 import { QuoteToolkit } from "./quote-toolkit";
 import { RadientCreditsGuidance } from "./radient-credits-guidance";
@@ -390,7 +384,6 @@ import {
 	ALIGN_WALK_MAX_PAGES,
 	type CollapsePlan,
 	type CollapsedSpanRef,
-	INVOCATION_LUMP_GAP_MS,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -442,6 +435,7 @@ import {
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
+import { VideoResult } from "./video-job-card";
 import { workingActivityHeading } from "./working-line-copy";
 import {
 	type WorkingLineState,
@@ -603,6 +597,7 @@ function quietGroupSpanS(group: {
 const canFoldLiveJobResult = (
 	record: Extract<TranscriptRecord, { kind: "custom" }>,
 ) =>
+	(!record.jobStatus || record.jobStatus === "completed") &&
 	jobResultStatus(record.text) === "completed" &&
 	!jobResultMentionsOutput(record.text);
 
@@ -731,6 +726,8 @@ function planRowIds(runs: readonly RunCollapsePlan[]): Set<string> {
 }
 
 export type CanonicalTranscriptProps = {
+	/** Supplied only by a writable local session. Child and library panes reset it. */
+	providerRecovery?: ProviderRecovery | null;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -1160,6 +1157,8 @@ export type CanonicalTranscriptProps = {
 	 * `UndeliveredTurn` for the copy and control rules.
 	 */
 	undelivered?: UndeliveredTurn | null;
+	/** Independent failed sends can outlive a later draft and its admission. */
+	undeliveredById?: ReadonlyMap<string, UndeliveredTurn>;
 	/**
 	 * Whether a held row's column should show the LATE-HOLD mark
 	 * (`CanonicalSessionView.labelHoldLate`): the hold has outlived
@@ -1324,7 +1323,8 @@ export type UndeliveredTurn = {
 	 */
 	cause?: FailureCause;
 	onSendAgain: () => void;
-	onEdit: () => void;
+	/** Absent when a newer draft owns the editor; only the receipt can be retried. */
+	onEdit?: () => void;
 };
 
 /**
@@ -1567,6 +1567,11 @@ const UserRow = memo(function UserRow({
 	 * The video player's seat is the card's done body.
 	 */
 	const pictures = record.images.filter(isPictureRef);
+	const hasBubble = Boolean(
+		seal || inlineMarkdown.trim() || inlineQuotes.length,
+	);
+	const turnFocus =
+		"group-focus-visible:outline-2 group-focus-visible:outline-accent group-focus-visible:outline-offset-2";
 	/*
 	 * D2's eight-line clamp. The CAP is a class applied whenever the turn is
 	 * collapsed, from the first paint, so a long turn's first painted height IS
@@ -1616,12 +1621,18 @@ const UserRow = memo(function UserRow({
 	 */
 	useEffect(() => {
 		const content = intrinsicBodyRef.current;
-		return content ? observeUserTurnClamp(content, setOverflows) : undefined;
-	}, []);
+		return hasBubble && content
+			? observeUserTurnClamp(content, setOverflows)
+			: undefined;
+	}, [hasBubble]);
 	return (
-		<MessageContainer isUser isSmallView={isSmallView}>
+		<MessageContainer
+			isUser
+			isSmallView={isSmallView}
+			className={cn("group flex-col items-end justify-start gap-1")}
+		>
 			{/*
-			 * The turn is a COLUMN - the bubble's row, then the action line that
+			 * The turn is a COLUMN - media, the bubble's row, then the action line that
 			 * carries the controls and the stamp - and the stamp is a sibling of the
 			 * bubble rather than a line inside it.
 			 *
@@ -1640,7 +1651,98 @@ const UserRow = memo(function UserRow({
 			 * on the bubble because the toolkit's own trigger has to sit inside it
 			 * too; this column keeps the stamp out of it either way.
 			 */}
-			<div className={cn("group flex w-full flex-col items-end gap-1")}>
+			{/* Keep media out of both the bubble's intrinsic width and the
+				    prose selection. The stamp stays one small gap below either. */}
+			{(pictures.length > 0 || Boolean(record.documents?.length)) && (
+				<div
+					data-user-media=""
+					className={cn(
+						"flex max-w-full flex-wrap items-end justify-end gap-2 rounded-sm",
+						hasBubble ? "mb-1" : turnFocus,
+					)}
+				>
+					{record.documents?.map((document, index, documents) => {
+						/*
+						 * Judged by position and origin path as well as digest
+						 * (QA R5 Q2): an inline `.env` under 768 B has no digest,
+						 * and its card offered Open on the real file.
+						 */
+						const verdict = refusalVerdict(refusedAttachments, {
+							messageId: record.id,
+							kind: "document",
+							position: index,
+							count: documents.length,
+							digest: document.attachment,
+							path: document.path,
+						});
+						return (
+							<SentFileCard
+								key={document.id}
+								document={document}
+								remote={remote}
+								placementKnown={placementKnown}
+								sessionId={
+									scope &&
+									!scope.childId &&
+									canMaterialiseAttachment(capable, verdict)
+										? scope.sessionId
+										: null
+								}
+								refused={verdict === false}
+								withheld={verdict === "pending"}
+							/>
+						);
+					})}
+					{pictures.map((image, index) => (
+						/*
+						 * The picture's own handle when the wire carried one (an artifact's
+						 * `name`), else the per-message scheme. THE SCHEME KEEPS ITS
+						 * PER-MESSAGE SCOPE (UX round 1, U1): a conversation-wide counter
+						 * is not available to this render — rows mount and unmount with
+						 * the windowed transcript, so a number spanning it would RENUMBER
+						 * as the reader scrolls, and an unstable name is worse for a
+						 * screen reader than a repeated one. Within a message the
+						 * pictures are numbered; across messages the row grouping is the
+						 * context, and the picture's own handle discriminates wherever
+						 * one travelled with it.
+						 */
+						<CanonicalImage
+							key={image.id}
+							image={image}
+							size="thumbnail"
+							scope={scope}
+							label={userImageLabel(image, index, pictures.length)}
+							/*
+							 * THIS MESSAGE is the group: the reader's own attachments are one
+							 * set, so a press walks the pictures of the turn it belongs
+							 * to and never the conversation's other screenshots.
+							 */
+							group={{
+								images: pictures,
+								index,
+								labelFor: userImageLabel,
+							}}
+							pathActions={userImagePathActions(
+								image,
+								scope,
+								conversationId,
+								remote || !placementKnown,
+								canMaterialiseAttachment(
+									capable,
+									refusalVerdict(refusedAttachments, {
+										messageId: record.id,
+										kind: "image",
+										position: index,
+										count: pictures.length,
+										digest: image.attachment,
+									}),
+								),
+							)}
+						/>
+					))}
+				</div>
+			)}
+			{hasBubble && (
 				<div ref={turnRef} className="group relative flex w-full justify-end">
 					<div
 						/*
@@ -1648,10 +1750,11 @@ const UserRow = memo(function UserRow({
 						 * boundary (D10), so on window glass it takes the derived block
 						 * veil rather than staying an opaque island (`styles/index.css`,
 						 * scoped to canvas coverage - Sidebars only leaves it flat). The
-						 * reply quote and attachment tiles inside stay solid: they are
+						 * reply quote inside and attachment tiles above stay solid: they are
 						 * payload/media, not the block's own fill.
 						 */
 						data-glass-block=""
+						data-user-bubble=""
 						className={cn(
 							// THE FILL IS THE BOUNDARY, NOT AN OUTLINE (D10).
 							//
@@ -1693,7 +1796,7 @@ const UserRow = memo(function UserRow({
 							 * (operator report on the first after-frame: the ring was a
 							 * full-width green rectangle over empty gutter).
 							 */
-							"group-focus-visible:outline-2 group-focus-visible:outline-accent group-focus-visible:outline-offset-2",
+							turnFocus,
 							isSmallView
 								? "max-w-[92%] px-3 py-2.5"
 								: "max-w-[85%] px-3 py-2.5",
@@ -1730,7 +1833,7 @@ const UserRow = memo(function UserRow({
 								!expanded && "max-h-[174px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
-							 * attachments below. An alpha mask dissolves the actual ink
+							 * attachments above. An alpha mask dissolves the actual ink
 							 * over any theme/window glass; an opaque ground overlay would
 							 * paint a false seam on translucent bubbles. The cap remains
 							 * unconditional on first commit; the mask changes no geometry. */
@@ -1749,9 +1852,9 @@ const UserRow = memo(function UserRow({
 								data-lo-user-turn-intrinsic
 							>
 								{/* For legacy `$skill` seal rows (`seal.request` carries only the
-								    post-`</skill>` request), render any leading quotes as inline
-								    chips above the disclosure. Ordinary user turns render their
-								    quotes inline inside `MarkdownRenderer` below. */}
+									    post-`</skill>` request), render any leading quotes as inline
+									    chips above the disclosure. Ordinary user turns render their
+									    quotes inline inside `MarkdownRenderer` below. */}
 								{seal && inlineQuotes.length > 0 && (
 									<div className="mb-1.5 flex flex-wrap gap-1.5">
 										{inlineQuotes.map((quote) => (
@@ -1960,92 +2063,6 @@ const UserRow = memo(function UserRow({
 									: t("ui.chat.user_turn.show_more")}
 							</button>
 						)}
-						{(record.documents?.length ?? 0) > 0 && (
-							<div className={cn("mt-2 flex flex-col gap-1")}>
-								{record.documents?.map((document, index, documents) => {
-									/*
-									 * Judged by position and origin path as well as digest
-									 * (QA R5 Q2): an inline `.env` under 768 B has no digest,
-									 * and its card offered Open on the real file.
-									 */
-									const verdict = refusalVerdict(refusedAttachments, {
-										messageId: record.id,
-										kind: "document",
-										position: index,
-										count: documents.length,
-										digest: document.attachment,
-										path: document.path,
-									});
-									return (
-										<SentFileCard
-											key={document.id}
-											document={document}
-											remote={remote}
-											placementKnown={placementKnown}
-											sessionId={
-												scope &&
-												!scope.childId &&
-												canMaterialiseAttachment(capable, verdict)
-													? scope.sessionId
-													: null
-											}
-											refused={verdict === false}
-											withheld={verdict === "pending"}
-										/>
-									);
-								})}
-							</div>
-						)}
-						{pictures.length > 0 && (
-							<div className={cn("mt-2 flex flex-col gap-2")}>
-								{pictures.map((image, index) => (
-									/*
-									 * The picture's own handle when the wire carried one (an artifact's
-									 * `name`), else the per-message scheme. THE SCHEME KEEPS ITS
-									 * PER-MESSAGE SCOPE (UX round 1, U1): a conversation-wide counter
-									 * is not available to this render — rows mount and unmount with
-									 * the windowed transcript, so a number spanning it would RENUMBER
-									 * as the reader scrolls, and an unstable name is worse for a
-									 * screen reader than a repeated one. Within a message the
-									 * pictures are numbered; across messages the row grouping is the
-									 * context, and the picture's own handle discriminates wherever
-									 * one travelled with it.
-									 */
-									<CanonicalImage
-										key={image.id}
-										image={image}
-										scope={scope}
-										label={userImageLabel(image, index, pictures.length)}
-										/*
-										 * THIS MESSAGE is the group: the reader's own attachments are one
-										 * set, so a press walks the pictures of the turn it belongs
-										 * to and never the conversation's other screenshots.
-										 */
-										group={{
-											images: pictures,
-											index,
-											labelFor: userImageLabel,
-										}}
-										pathActions={userImagePathActions(
-											image,
-											scope,
-											conversationId,
-											remote || !placementKnown,
-											canMaterialiseAttachment(
-												capable,
-												refusalVerdict(refusedAttachments, {
-													messageId: record.id,
-													kind: "image",
-													position: index,
-													count: pictures.length,
-													digest: image.attachment,
-												}),
-											),
-										)}
-									/>
-								))}
-							</div>
-						)}
 					</div>
 					{/*
 					 * `!link.quoteAvailable` is the one-control rule: when the reader's
@@ -2073,131 +2090,132 @@ const UserRow = memo(function UserRow({
 						/>
 					)}
 				</div>
-				{/*
-				 * THE USER TURN'S COPY CONTROL, A ROW UNDER THE MESSAGE THAT TAKES LAYOUT
-				 * SPACE (operator, 2026-10-20: "the user message, it should be a row under
-				 * the user's message that takes up space").
-				 *
-				 * MOUNTED FROM THE COLUMN AND NOT FROM INSIDE `turnRef`: that element is a
-				 * single flex ROW holding the bubble, and a second flow child inside it
-				 * would sit BESIDE the bubble rather than under it. This is the pre-494
-				 * placement restored (`git show 494bd38ee7^`), and the review round's B1
-				 * is what an in-row mount looks like: the control measures 28px wide in the
-				 * bubble's own row. As a child of the `flex-col` column it takes the
-				 * column's `gap-1` (4px) under the bubble and the full row's height.
-				 *
-				 * The row reserves its place at rest and reveals on hover
-				 * (`ACTION_ROW_REVEAL_CLASSES`, opacity-only), so the pointer arriving
-				 * moves nothing and no geometry changes between the idle and hovered
-				 * states - the evidence measures the bubble's and the next row's boxes in
-				 * both.
-				 *
-				 * THE STAMP RIDES THIS LINE AND SITS OUTSIDE THE REVEAL (operator,
-				 * 2026-10-20): every user message carries its own absolute time "at the
-				 * right of the action line, below the message, which is where `10:16 PM`
-				 * already sits", and "the time must not move the icons, and the icons must
-				 * not move the time". `ACTION_ROW_REVEAL_CLASSES` is opacity-only and the
-				 * icons keep their 32px box (`h-8`) and 4px gaps at rest, so the line's
-				 * width is the same before and after the pointer arrives; the wrapper's
-				 * `gap-2` between the icons and the stamp is static for the same reason,
-				 * and the stamps do not animate. The stamp is a SIBLING of the toolbar,
-				 * never inside it, so it is painted at rest and cannot fade with the
-				 * icons.
-				 *
-				 * IT RENDERS FOR EVERY USER MESSAGE WITH A TIME, including one that has no
-				 * words of its own (an attachment-only send): the action row is the
-				 * quotable gate's, the stamp is the message's.
-				 */}
-				<span className={cn("flex h-8 items-center gap-2")}>
-					{isQuotable(record, plainBody) && (
-						<AnswerActionRow
-							kind="user"
-							bodyText={plainBody}
-							revealId={record.id}
-							revealAt={record.ts}
-							/*
-							 * FORK IS OFFERED FROM THE MESSAGE, not only from the sidebar row
-							 * (#739): "fork the conversation from this message on". The entry id
-							 * is `forkEntryId`'s answer for THIS record - the journal entry a cut
-							 * can land at, which is what makes the picker a cut rather than a
-							 * whole-conversation copy. `conversationId` is the picker's subject and
-							 * is deliberately explicit: this transcript can be rendered for a
-							 * conversation that is not the pane's own, and a request must never be
-							 * answered with a substituted conversation.
-							 *
-							 * A transcript mounted with no conversation (the run-details child
-							 * reader) passes neither, so the row offers no Fork there.
-							 */
-							conversationId={conversationId}
-							entryId={forkEntryId(record) ?? undefined}
-						/>
-					)}
-					<TurnTimestamp timestamp={record.ts} scope="turn" />
-				</span>
-				{/*
-				 * THE WAITING LINE, ONE ROW BELOW THE MESSAGE IT IS ABOUT (spec §C).
-				 *
-				 * It says what Enter did while the turn runs - steers, queues, queues then
-				 * steers - and it is drawn ONLY while the backend holds this id in
-				 * `frontend.queued_steering` (`busy-wait.ts`), so it cannot claim a wait that
-				 * is not happening. The mode itself is the client's own record of the press;
-				 * the queue is the owner's fact (`backend session/frontend_state.py`).
-				 *
-				 * NO ICON AND NO LIVE REGION: the connection strip owns the one live region
-				 * (the undelivered line below records the same rule), and the row is a status
-				 * line the reader reaches by reading, not an interruption. It is NOT shown
-				 * beside the undelivered line: a message that failed to be delivered is not
-				 * waiting - the failure sentence is the truth about it and this would
-				 * contradict it.
-				 *
-				 * `data-busy-wait` is the rig's address for the line, the same structural-
-				 * marker rule the undelivered row follows.
-				 *
-				 * `justify-end` PLACES THE BOX; `text-end` ALIGNS WHAT WRAPS INSIDE IT
-				 * (agent review round 1, D1). A sentence long enough to take a second line
-				 * starts that line at the box's start edge - the left in LTR, under the
-				 * bubble rather than under the stamp - because the default `text-align`
-				 * never follows the flex axis. `text-end` is the writing-direction end
-				 * (right in LTR, left in RTL), which is the edge the stamp above it sits
-				 * on, so a wrapped line stays flush with the message it belongs to.
-				 */}
-				{busyWait !== null && undelivered === null && (
-					<div
-						data-busy-wait
-						className={cn(
-							"flex w-full justify-end text-end text-meta text-ink-muted",
-						)}
-					>
-						{t(BUSY_WAIT_KEYS[busyWait])}
-					</div>
+			)}
+			{/*
+			 * THE USER TURN'S COPY CONTROL, A ROW UNDER THE MESSAGE THAT TAKES LAYOUT
+			 * SPACE (operator, 2026-10-20: "the user message, it should be a row under
+			 * the user's message that takes up space").
+			 *
+			 * MOUNTED FROM THE COLUMN AND NOT FROM INSIDE `turnRef`: that element is a
+			 * single flex ROW holding the bubble, and a second flow child inside it
+			 * would sit BESIDE the bubble rather than under it. This is the pre-494
+			 * placement restored (`git show 494bd38ee7^`), and the review round's B1
+			 * is what an in-row mount looks like: the control measures 28px wide in the
+			 * bubble's own row. As a child of the `flex-col` column it takes the
+			 * column's `gap-1` (4px) under the bubble and the full row's height.
+			 *
+			 * The row reserves its place at rest and reveals on hover
+			 * (`ACTION_ROW_REVEAL_CLASSES`, opacity-only), so the pointer arriving
+			 * moves nothing and no geometry changes between the idle and hovered
+			 * states - the evidence measures the bubble's and the next row's boxes in
+			 * both.
+			 *
+			 * THE STAMP RIDES THIS LINE AND SITS OUTSIDE THE REVEAL (operator,
+			 * 2026-10-20): every user message carries its own absolute time "at the
+			 * right of the action line, below the message, which is where `10:16 PM`
+			 * already sits", and "the time must not move the icons, and the icons must
+			 * not move the time". `ACTION_ROW_REVEAL_CLASSES` is opacity-only and the
+			 * icons keep their 32px box (`h-8`) and 4px gaps at rest, so the line's
+			 * width is the same before and after the pointer arrives; the wrapper's
+			 * `gap-2` between the icons and the stamp is static for the same reason,
+			 * and the stamps do not animate. The stamp is a SIBLING of the toolbar,
+			 * never inside it, so it is painted at rest and cannot fade with the
+			 * icons.
+			 *
+			 * IT RENDERS FOR EVERY USER MESSAGE WITH A TIME, including one that has no
+			 * words of its own (an attachment-only send): the action row is the
+			 * quotable gate's, the stamp is the message's.
+			 */}
+			<span className={cn("flex h-8 items-center gap-2")}>
+				{isQuotable(record, plainBody) && (
+					<AnswerActionRow
+						kind="user"
+						bodyText={plainBody}
+						revealId={record.id}
+						revealAt={record.ts}
+						/*
+						 * FORK IS OFFERED FROM THE MESSAGE, not only from the sidebar row
+						 * (#739): "fork the conversation from this message on". The entry id
+						 * is `forkEntryId`'s answer for THIS record - the journal entry a cut
+						 * can land at, which is what makes the picker a cut rather than a
+						 * whole-conversation copy. `conversationId` is the picker's subject and
+						 * is deliberately explicit: this transcript can be rendered for a
+						 * conversation that is not the pane's own, and a request must never be
+						 * answered with a substituted conversation.
+						 *
+						 * A transcript mounted with no conversation (the run-details child
+						 * reader) passes neither, so the row offers no Fork there.
+						 */
+						conversationId={conversationId}
+						entryId={forkEntryId(record) ?? undefined}
+					/>
 				)}
-				{/*
-				 * §F3's LINE, ONE ROW UNDER THE BLOCK IT IS ABOUT.
-				 *
-				 * The sentence is fixed rather than backend-authored: what the app KNOWS
-				 * is that the owner's transcript does not hold this message (or that the
-				 * claim is still open), and both cases are the same instruction to the
-				 * reader - send it again, or take it back to edit. Nothing on the wire
-				 * separates "refused" from "the response was lost" from "the daemon was
-				 * gone", so the line states the one fact every one of them shares.
-				 *
-				 * NO LIVE REGION: the strip owns the connection's one live region and the
-				 * composer states the Send gate; a third announcement of one press is the
-				 * duplication this round removes, and the two controls are ordinary
-				 * buttons the reader reaches by reading the line.
-				 *
-				 * `data-undelivered` is the rig's address for the line
-				 * (`scripts/renderer-driver.mjs`'s `connection-drop` scene reads it), the
-				 * same structural-marker rule the row's own archive press follows.
-				 */}
-				{undelivered !== null && <UndeliveredLine undelivered={undelivered} />}
-			</div>
+				<TurnTimestamp timestamp={record.ts} scope="turn" />
+			</span>
+			{/*
+			 * THE WAITING LINE, ONE ROW BELOW THE MESSAGE IT IS ABOUT (spec §C).
+			 *
+			 * It says what Enter did while the turn runs - steers, queues, queues then
+			 * steers - and it is drawn ONLY while the backend holds this id in
+			 * `frontend.queued_steering` (`busy-wait.ts`), so it cannot claim a wait that
+			 * is not happening. The mode itself is the client's own record of the press;
+			 * the queue is the owner's fact (`backend session/frontend_state.py`).
+			 *
+			 * NO ICON AND NO LIVE REGION: the connection strip owns the one live region
+			 * (the undelivered line below records the same rule), and the row is a status
+			 * line the reader reaches by reading, not an interruption. It is NOT shown
+			 * beside the undelivered line: a message that failed to be delivered is not
+			 * waiting - the failure sentence is the truth about it and this would
+			 * contradict it.
+			 *
+			 * `data-busy-wait` is the rig's address for the line, the same structural-
+			 * marker rule the undelivered row follows.
+			 *
+			 * `justify-end` PLACES THE BOX; `text-end` ALIGNS WHAT WRAPS INSIDE IT
+			 * (agent review round 1, D1). A sentence long enough to take a second line
+			 * starts that line at the box's start edge - the left in LTR, under the
+			 * bubble rather than under the stamp - because the default `text-align`
+			 * never follows the flex axis. `text-end` is the writing-direction end
+			 * (right in LTR, left in RTL), which is the edge the stamp above it sits
+			 * on, so a wrapped line stays flush with the message it belongs to.
+			 */}
+			{busyWait !== null && undelivered === null && (
+				<div
+					data-busy-wait
+					className={cn(
+						"flex w-full justify-end text-end text-meta text-ink-muted",
+					)}
+				>
+					{t(BUSY_WAIT_KEYS[busyWait])}
+				</div>
+			)}
+			{/*
+			 * §F3's LINE, ONE ROW UNDER THE BLOCK IT IS ABOUT.
+			 *
+			 * The sentence is fixed rather than backend-authored: what the app KNOWS
+			 * is that the owner's transcript does not hold this message (or that the
+			 * claim is still open), and both cases are the same instruction to the
+			 * reader - send it again, or take it back to edit. Nothing on the wire
+			 * separates "refused" from "the response was lost" from "the daemon was
+			 * gone", so the line states the one fact every one of them shares.
+			 *
+			 * NO LIVE REGION: the strip owns the connection's one live region and the
+			 * composer states the Send gate; a third announcement of one press is the
+			 * duplication this round removes, and the two controls are ordinary
+			 * buttons the reader reaches by reading the line.
+			 *
+			 * `data-undelivered` is the rig's address for the line
+			 * (`scripts/renderer-driver.mjs`'s `connection-drop` scene reads it), the
+			 * same structural-marker rule the row's own archive press follows.
+			 */}
+			{undelivered !== null && <UndeliveredLine undelivered={undelivered} />}
 		</MessageContainer>
 	);
 });
 
 const AssistantRow = memo(function AssistantRow({
 	record,
+	localImages,
 	isSmallView,
 	revealOnMount,
 	animateStream,
@@ -2209,6 +2227,7 @@ const AssistantRow = memo(function AssistantRow({
 	conversationId,
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
+	localImages: boolean;
 	isSmallView: boolean;
 	revealOnMount: boolean;
 	animateStream: boolean;
@@ -2262,7 +2281,7 @@ const AssistantRow = memo(function AssistantRow({
 	 * words instead of having them moved into a "Replying to" block.
 	 */
 	const { replies, remainingContent } = useMemo(
-		() => parseReplies(record.text),
+		() => parseReplies(record.text, { markdown: true }),
 		[record.text],
 	);
 	/*
@@ -2277,17 +2296,18 @@ const AssistantRow = memo(function AssistantRow({
 		[remainingContent, record.streaming],
 	);
 	const bodyContent = spoken ? spoken.body : remainingContent;
+	// Derive this boundary from the actual split, not a search for visible
+	// words: a quoted task can have exactly the same label as a new one.
+	const bodyStart = record.text.trimEnd().length - remainingContent.length;
 	const inserts = useMemo(() => {
 		if (!record.inlineUi || record.inlineUi.text !== record.text) return;
 		// The wire addresses untrimmed prose. Quotes and surrounding whitespace
 		// do not paint in this Markdown container; neither changes the stored text.
-		const { prefix, rest } = splitReplyPrefix(record.text);
-		const start = prefix.length + rest.length - rest.trimStart().length;
 		return record.inlineUi.widgets.map(({ offset, value }) => ({
-			offset: Math.max(0, Math.min(offset - start, bodyContent.length)),
+			offset: Math.max(0, Math.min(offset - bodyStart, bodyContent.length)),
 			node: <InlineUiHost value={value} />,
 		}));
-	}, [record.inlineUi, record.text, bodyContent.length]);
+	}, [record.inlineUi, record.text, bodyStart, bodyContent.length]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
 	 * renderer is handed `bodyContent` as received: every received character is in
@@ -2436,7 +2456,12 @@ const AssistantRow = memo(function AssistantRow({
 				 * the same component at the same key - so the settle moves no node;
 				 * what settles is exactly what the full parse makes of the same string.
 				 */}
-				{record.streaming && !inserts?.length ? (
+				{!record.streaming &&
+				record.error &&
+				!inserts?.length &&
+				bodyContent ? (
+					<TranscriptNotice text={bodyContent} level="error" />
+				) : record.streaming && !inserts?.length ? (
 					<StreamingMarkdown
 						content={bodyContent}
 						// A joined stream or a receipt gap cannot certify that its text
@@ -2449,12 +2474,20 @@ const AssistantRow = memo(function AssistantRow({
 				) : (
 					<MarkdownRenderer
 						content={bodyContent}
+						checklistSource={record.text}
+						checklistStart={bodyStart}
+						checklistMessageId={
+							record.streaming || record.truncated
+								? undefined
+								: (record.sourceEntryId ?? record.id)
+						}
 						className={cn(refused && "[--md-ink:var(--lo-danger)]")}
 						styleProps={isSmallView ? ROW_BODY_STYLE_SMALL : ROW_BODY_STYLE}
 						// A figure can already own focus and a horizontal scroll position
 						// before completion. Once it exists, the one authoritative parse
 						// owns its slot through end and durable refresh; no DOM handoff.
 						streaming={record.streaming}
+						localImages={localImages && !record.streaming}
 						linkify={!record.streaming}
 						inserts={inserts}
 						// A new message's identity for the link evidence's one re-check,
@@ -2670,25 +2703,6 @@ function DeliveryNote({
 }
 
 /**
- * One tool call as a ledger row.
- *
- * The row itself is `ToolRow`; this decides what goes in each of its columns
- * from a `TranscriptRecord`, and mounts the call's own screenshots underneath.
- *
- * The summary is derived the TUI's way (`summaryFromArgs`) rather than from
- * the first path-like argument, because "the first two identity scalars in
- * argument order" is what makes a `write` row say the filename instead of the
- * first sixty characters of the file. While the model is still DICTATING those
- * arguments there is nothing to summarise yet, so a composing row shows the
- * byte count — the only honest progress signal at that point, and the same one
- * the backend's `ToolCallComposeEvent` docstring names.
- *
- * `intent` is deliberately NOT rendered here. It is the model's account of WHY,
- * and it belongs to the working line at the foot of the transcript; a row that
- * shows both the arguments and the intent states two facts where the TUI states
- * one per surface, and the two immediately start restating each other.
- */
-/**
  * The Team Bridge view of a `bridge` record, or `null` for every other tool.
  *
  * A composing or queued row keeps the generic status words (`composing · 1.2
@@ -2743,8 +2757,6 @@ function BridgeDetail({
 	);
 }
 
-const ASK_INTENT_WHITESPACE = /\s+/g;
-
 const ToolRow = memo(function ToolRow({
 	record,
 	isSmallView,
@@ -2756,7 +2768,6 @@ const ToolRow = memo(function ToolRow({
 	settledSound = false,
 	onInterruptTurn,
 	approvalEpoch: _approvalEpoch = null,
-	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "tool" }>;
 	isSmallView: boolean;
@@ -2780,8 +2791,6 @@ const ToolRow = memo(function ToolRow({
 	settledSound?: boolean;
 	/** The pane's interrupt press, for the card's Cancel; absent = no control. */
 	onInterruptTurn?: () => void;
-	/** True only when rendered inside an expanded `<TurnSummary>` group. */
-	insideGroup?: boolean;
 }) {
 	// memo compares props, but a locale change arrives through the locale store.
 	// Subscribe here so unchanged tool props cannot retain old-language details.
@@ -2836,7 +2845,15 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
-	if (isImageGenTool(record.toolName)) {
+	if (record.video) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<VideoResult receipt={record.video} scope={scope} />
+			</MessageContainer>
+		);
+	}
+	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a
 		 * detached job this press cannot cancel, so the mount passes no
@@ -2902,21 +2919,8 @@ const ToolRow = memo(function ToolRow({
 	const partial = deliveryRowOutcome(record.delivery) === "partial";
 	const bridge = bridgeRowView(record, resolveConversation);
 	const summary = bridge?.summary ?? toolRecordSummary(record);
-	// When the arguments taught us nothing, the summary is the tool's own name,
-	// which the row then drops as a stutter and the object column goes empty.
-	// A row that says nothing about its call is the scannability this port
-	// exists to create, lost — so the OUTPUT's first line stands in. It is a
-	// weaker fact than the arguments (it says what came back rather than what
-	// was asked) and it is deliberately second choice, but it beats a void.
-	//
-	// EXCEPT while the read that will find the arguments is still in flight
-	// (`labelPending`): a joiner's seeded rows all start argument-less, and on
-	// the first frame the stand-in is not a weaker fact but a wrong-looking one
-	// — `bash  … {"text": 200, …` reads as the command that ran. An empty column
-	// is the honest frame while that read is genuinely outstanding — it ends with
-	// the first request's answer or after `LABEL_HOLD_MAX_MS`, whichever comes
-	// first — and then the row either has its arguments or falls back to the
-	// stand-in as before.
+	// Keep the fallback for payload-less rows only. A disclosed result stays
+	// in its own pane; desktop never uses stdout as the title for a command.
 	const derived =
 		!composing && isBareToolName(summary, record.toolName)
 			? outputFallbackLine(record.output, labelPending)
@@ -3113,47 +3117,6 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
-	// Standalone non-error `ask` calls sit between collapsed `<TurnSummary>` bars
-	// in internal episodes (`internalEpisodeBoundary`). Render them in the same
-	// calm dimmed disclosure register as `<TurnSummary>` rather than the
-	// technical left-chevron + icon + duration ledger row (which stays inside
-	// expanded groups and for failed/interrupted calls).
-	const isStandaloneCalmAsk =
-		!insideGroup &&
-		record.toolName.trim().toLowerCase() === "ask" &&
-		!notRun &&
-		!record.isError &&
-		!record.stopped;
-	if (isStandaloneCalmAsk) {
-		const verb = running
-			? t("ui.chat.canonical.tool_row.verb.asked.running")
-			: t("ui.chat.canonical.tool_row.verb.asked.settled");
-		const questionSummary =
-			(record.args ? summaryFromArgs("ask", record.args) : "") ||
-			(record.intent?.replace(ASK_INTENT_WHITESPACE, " ").trim() ?? "");
-		const fullTitle = questionSummary ? `${verb} · ${questionSummary}` : verb;
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure
-					label={
-						questionSummary ? (
-							<>
-								{verb}
-								{" · "}
-								<bdi dir="auto">{questionSummary}</bdi>
-							</>
-						) : (
-							verb
-						)
-					}
-					title={fullTitle}
-				>
-					{details}
-				</CalmReceiptDisclosure>
-				{media}
-			</MessageContainer>
-		);
-	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3167,6 +3130,7 @@ const ToolRow = memo(function ToolRow({
 				 * guess.
 				 */
 				op={toolOp(record.args)}
+				intent={record.intent}
 				summary={summary}
 				/*
 				 * Keyed status copy (`composing`, `queued`, `never sent`) follows the
@@ -3196,12 +3160,9 @@ const ToolRow = memo(function ToolRow({
 							isInterruptedFault(record.notRunKind)
 							? "interrupted"
 							: "not-run"
-						: record.captureOnly
-							? /* A row built only from the host's diff binding proves the
-							     CAPTURE, not the executor's completion: it is a quiet
-							     receipt (no success or failure claim, no announcement),
-							     and its body is the full-diff pager. A live record for the
-							     same call never carries the flag (`bindingRecord`). */
+						: record.captureOnly || outcomeUnconfirmed
+							? /* A capture or a last-seen call without a result is only a
+							     receipt. Paint neither a success nor a failure claim. */
 								"receipt"
 							: running
 								? "running"
@@ -3227,259 +3188,91 @@ const ToolRow = memo(function ToolRow({
 	);
 });
 
-/**
- * The remedy a classified provider failure earns: one quiet control under the
- * row, on the row's own left rail.
- *
- * The same shape the no-provider notice's action already uses - a secondary
- * `sm` button - because a second notice idiom for one register would be the
- * defect the disclosure section of branding.md records. It is a router `Link`
- * rather than a press handler: the destination is a route a reader may want to
- * open in a new tab or copy, and the chat pane has no navigation of its own to
- * reuse.
- */
-const ProviderAction: FC<{ action: ProviderErrorAction }> = ({ action }) => (
-	<div className="mt-1 ps-6">
-		<Button variant="secondary" size="sm" asChild>
-			<SettingsAwareLink to={action.to}>{action.label}</SettingsAwareLink>
-		</Button>
-	</div>
-);
+// Echo only an actual retry instruction, not adjacent diagnostic prose. The
+// full text (including any provider-specific conditions) stays in the details.
+const RETRY_DELAY =
+	/\b(?:please )?(?:try again|retry) in \d+(?:\.\d+)?\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b\.?/i;
+const NETWORK_RETRY = /^(?:please )?try sending the message again\.?$/i;
 
-const NoticeRow = memo(function NoticeRow({
-	record,
-	isSmallView,
-	scope,
-	insideGroup = false,
+/** Present the entire first line of an error in prose. Only additional lines
+ * are a disclosure, unless a specific, actionable summary (quota or a broken
+ * watch) already explains the problem. Then the entire diagnostic is detail. */
+function TranscriptNotice({
+	text,
+	level,
+	provider,
+	category,
+	detail,
+	label,
+	sourceText,
+	connect = false,
 }: {
-	record: Extract<
-		TranscriptRecord,
-		{ kind: "notice" | "compaction" | "custom" }
-	>;
-	isSmallView: boolean;
-	scope: AttachmentScope | null;
-	insideGroup?: boolean;
+	text: string;
+	level: "info" | "warning" | "error";
+	provider?: string | null;
+	category?: string | null;
+	detail?: string | null;
+	label?: string;
+	sourceText?: string;
+	connect?: boolean;
 }) {
-	useI18nLocale();
-	// A custom row and a notice are two registers, and the difference is what
-	// the row is FOR.
-	//
-	// A custom row is a STATEMENT the harness made in the conversation -- a
-	// session incident, a model switch, a relayed message -- and its text IS the
-	// message. Painting its type name and hiding the text behind a chevron is
-	// what made 946 of the operator's own incidents read as the literal string
-	// "session incident": an error row in the info ink, its message visible only
-	// to someone who thought to click. The TUI has never done that
-	// (`tui/widgets/transcript.py::NoticeBlock` paints one wrapping line in the
-	// kind's ink, message in place), and the reducer now decides the level, the
-	// message and the supporting detail for every custom type -- so this row
-	// paints what it is given rather than re-deciding how long is too long.
-	if (record.kind === "custom") {
-		const Icon = record.level === "error" ? CircleAlert : MessageSquareText;
-		const incident = {
-			text: record.text,
-			headline: record.headline,
-			category: record.category,
-			provider: record.provider,
-		};
-		const providerAction = providerErrorGuidance(incident);
-		// A Radient refusal for want of credits is not a rate limit whatever the
-		// relayed label says: the row states the cause, and the guidance below it
-		// reads the account (see `provider-error-guidance.ts`).
-		const wording = radientOutOfCreditsWording(incident);
-		// Standalone non-music, non-error job results use the calm disclosure
-		// register; the technical TraceLine ledger row applies only when revealed
-		// inside an expanded group summary (or for music/error-level rows).
-		if (
-			!insideGroup &&
-			record.customType === "job_result" &&
-			!record.music &&
-			record.level !== "error"
-		) {
-			const jobLabel = jobResultSenderLabel(record);
-			const disclosureLabel = jobLabel
-				? t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
-				: t("ui.chat.canonical.segment.label.job");
-			const headlineText = wording?.headline ?? record.headline;
-			// `relayRow(text)` writes the complete raw text into `record.detail`
-			// whenever a `job_result` spans 3+ lines or >160 chars (`record.detail
-			// === record.text`). Render `record.detail` once in prose ink so we never
-			// stack a duplicated opening line or truncated prefix above it.
-			const detailReplacesHeadline = Boolean(
-				record.detail && record.detail === record.text && !wording?.headline,
-			);
-			const hasBody = Boolean(headlineText || record.detail);
-			return (
-				<MessageContainer isUser={false} isSmallView={isSmallView}>
-					<CalmReceiptDisclosure label={disclosureLabel}>
-						{hasBody ? (
-							detailReplacesHeadline ? (
-								<p
-									className={cn(
-										"whitespace-pre-wrap break-words text-body-sm text-ink",
-									)}
-								>
-									<bdi dir="auto">{record.detail}</bdi>
-								</p>
-							) : (
-								<>
-									{headlineText ? (
-										<p
-											className={cn(
-												"whitespace-pre-wrap break-words text-body-sm text-ink",
-											)}
-										>
-											<bdi dir="auto">{headlineText}</bdi>
-										</p>
-									) : null}
-									{record.detail ? (
-										<p
-											className={cn(
-												"whitespace-pre-wrap break-words text-body-sm text-ink-muted",
-											)}
-										>
-											<bdi dir="auto">{record.detail}</bdi>
-										</p>
-									) : null}
-								</>
-							)
-						) : undefined}
-					</CalmReceiptDisclosure>
-					{providerAction ? (
-						radientOutOfCredits(incident) ? (
-							<RadientCreditsGuidance action={providerAction} />
-						) : (
-							<ProviderAction action={providerAction} />
-						)
-					) : null}
-				</MessageContainer>
-			);
-		}
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<TraceLine
-					// The ledger pitch, so a run does not go ragged wherever a
-					// statement lands in it. The message wraps BELOW that pitch
-					// rather than truncating at it: a clipped sentence costs the
-					// reader the half that says what happened.
-					dense
-					// Keep an explicit statement label even when the payload repeats
-					// "job": omitting it selects the tool fallback, which replaces the
-					// glyph and clips narration even when there is no detail to open.
-					verbOverride={
-						wording?.label ??
-						record.category ??
-						record.customType.replace(/_/g, " ")
-					}
-					// The provider/model the incident names rides the ledger's
-					// machine-voice object column: it is an identifier, not prose, and
-					// "which provider died" is the decision-relevant half for an
-					// operator running several of them.
-					object={record.provider ?? undefined}
-					narration={wording?.headline ?? record.headline}
-					failed={record.level === "error"}
-					wrap
-					glyph={<Icon />}
-					details={
-						/* No extra indent: the disclosure's content box already sits on
-						   the ledger's body edge (x250 in the 1280 column, the same as a
-						   tool row's args block), which was measured in the DOM rather
-						   than read off a frame — see the design round's D4 in the PR
-						   thread. Indenting the paragraph further put it at x270, off
-						   the edge it already shared. */
-						record.detail ? (
-							// `break-words` for the same reason the notice's tail carries
-							// it: `pre-wrap` alone leaves `overflow-wrap: normal`, and an
-							// errno string or a socket path is one unbreakable run.
-							<p className="whitespace-pre-wrap break-words text-body-sm text-ink-muted">
-								{record.detail}
-							</p>
-						) : undefined
-					}
-				/>
-				{providerAction ? (
-					radientOutOfCredits(incident) ? (
-						<RadientCreditsGuidance action={providerAction} />
-					) : (
-						<ProviderAction action={providerAction} />
-					)
-				) : null}
-				{record.music && <MusicResult receipt={record.music} scope={scope} />}
-			</MessageContainer>
-		);
-	}
-	const level = record.kind === "notice" ? record.level : ("info" as const);
-	const Icon =
-		level === "error"
-			? CircleAlert
-			: level === "warning"
-				? TriangleAlert
-				: Info;
-	// Notices are machine voice at the trace tier: one quiet line, the body
-	// (when genuinely long) behind the same disclosure idiom as a tool's output.
-	//
-	// "Long" means a multi-paragraph body worth collapsing, NOT an ordinary
-	// sentence. A notice that is not long renders through `verbOverride`, which
-	// `TraceRow` clipped inside a `truncate` span with no disclosure to open --
-	// so a 100-160 char notice lost its tail with no way to recover it short of
-	// devtools. Every actionable cold-start reason lands there once the renderer
-	// prefixes "The message was not sent: " (115-146 chars), and the half that
-	// was cut is the INSTRUCTION: "…Connect one in Settings > Providers, then
-	// send th…" (QA Q6).
-	//
-	// The fix is to let those wrap in place rather than to hide them behind a
-	// chevron: a notice the user must ACT on should not require a click to
-	// read, and collapsing it merely trades a clipped sentence for an invisible
-	// one. The disclosure is kept for text that is actually bulky.
-	//
-	// And the disclosure carries the REST of the notice, never the notice again:
-	// `details={record.text}` disclosed a verbatim duplicate of the row above it
-	// whenever the opening line was the whole text (a long single-line notice) and
-	// re-read the first line whenever it was not (round 2's D7/Q5/R11/U14). A
-	// notice whose first line IS the whole text now has nothing to disclose and
-	// paints through the static branch, which is the honest affordance: a chevron
-	// that reveals the same bytes promises material it does not add.
-	// Re-resolved on every paint: a notice the renderer worded itself carries its
-	// sentence as an id plus arguments (`notice-copy.ts`), so a language change
-	// reaches a record that is already in state. This row subscribes to the locale.
-	const text = record.kind === "notice" ? noticeText(record) : record.text;
 	const { headline, rest } = splitFirstLine(text);
-	const providerAction = providerErrorGuidance({ text });
+	const incident = { text: sourceText ?? text, headline, provider, category };
+	// A quoted message or a monitor's diff isn't a provider failure. This path
+	// only classifies actual failures and explicitly flagged warnings.
+	const action =
+		level === "info" || label ? null : providerErrorGuidance(incident);
+	const failure = action && providerFailureClass(incident);
+	const quota = failure === "quota" || failure === "rate-limit";
+	const instruction = (rest ?? detail)?.split("\n", 1)[0].trim();
+	const advice = quota
+		? (RETRY_DELAY.exec(headline)?.[0] ??
+			RETRY_DELAY.exec(instruction ?? "")?.[0])
+		: category === "network" && instruction && NETWORK_RETRY.test(instruction)
+			? instruction
+			: null;
+	const wording = action && radientOutOfCreditsWording(incident);
+	const summarized = quota || !!label;
+	const tail = [summarized ? text : rest, detail].filter(Boolean).join("\n");
+	const heading =
+		label ??
+		(failure === "quota"
+			? t("ui.chat.canonical.notice.quota")
+			: level === "warning"
+				? t("ui.chat.canonical.notice.warning")
+				: level === "error"
+					? t("ui.chat.error_block.heading")
+					: null);
 	return (
-		<MessageContainer isUser={false} isSmallView={isSmallView}>
+		<>
 			<TraceLine
-				// Same column as the tool rows, so the same pitch: a notice must not
-				// be the row that makes a run look ragged.
-				dense={!rest}
-				// The row states the notice's OWN opening line, not the word
-				// "Notice": a bulky notice used to render as the literal type name
-				// with the whole body behind the chevron, which is the defect the
-				// operator reported one register down.
-				verbOverride={headline}
+				verbOverride={heading ?? headline}
+				object={provider ?? undefined}
+				narration={
+					failure === "rate-limit"
+						? t("ui.chat.canonical.supplement.cause.provider_quota")
+						: heading && !summarized
+							? (wording?.headline ?? headline)
+							: undefined
+				}
 				failed={level === "error"}
-				// The row carries the whole opening line when it is not collapsed,
-				// so it must not be clipped to the rail width.
+				warning={level === "warning"}
 				wrap
-				glyph={<Icon />}
 				details={
-					rest ? (
-						// `break-words` as well as `pre-wrap`: a notice's own tail can be
-						// an unbreakable run (D7 measured `scrollWidth` 2773 in an 840px
-						// box), and `pre-wrap` alone leaves `overflow-wrap: normal`.
+					tail ? (
 						<p className="whitespace-pre-wrap break-words text-body-sm text-ink-muted">
-							{rest}
+							<bdi dir="auto">{tail}</bdi>
 						</p>
 					) : undefined
 				}
 			/>
-			{/*
-			 * The backend's "No model provider is configured yet" notice names a
-			 * Settings path to type out (design D7). The sentence is kept -- it is
-			 * the backend's -- and gains the action it describes, which opens the
-			 * connect dialog over this conversation instead of navigating away.
-			 */}
-			{NO_PROVIDER_NOTICE.test(text) ? (
-				<div className="mt-1 ps-6">
+			{advice ? (
+				<p className="text-body-sm text-ink-muted">
+					<bdi dir="auto">{advice}</bdi>
+				</p>
+			) : null}
+			{connect ? (
+				<div className="mt-1">
 					<Button
 						variant="secondary"
 						size="sm"
@@ -3489,58 +3282,199 @@ const NoticeRow = memo(function NoticeRow({
 					</Button>
 				</div>
 			) : null}
-			{providerAction ? <ProviderAction action={providerAction} /> : null}
+			{action ? (
+				radientOutOfCredits(incident) ? (
+					<RadientCreditsGuidance action={action} />
+				) : (
+					<ProviderActions action={action} quota={quota} />
+				)
+			) : null}
+		</>
+	);
+}
+
+// This is Core's first delivery header, not a search through a watched diff.
+// `checks` counts polls, not changes; an unfamiliar header earns no count.
+const MONITOR_DELTA =
+	/^\(monitor\) '[^\r\n]+' m\d+(?: \(via [^()\r\n]+\))?: (\d+) changes? at \d\d:\d\d — check \d+\b/;
+
+function receiptOutcome(
+	record: Extract<TranscriptRecord, { kind: "custom" }>,
+): string | null {
+	if (record.customType === "monitor_prompt") {
+		const count = Number(MONITOR_DELTA.exec(record.text)?.[1]);
+		return Number.isSafeInteger(count)
+			? t("ui.shared.unified_diff.changes", { count })
+			: null;
+	}
+	if (record.customType !== "job_result") return null;
+	// Legacy journals only have the frozen header. Never let a positive
+	// fallback mask a failed or cancelled result in either representation.
+	const header = jobResultStatus(record.text);
+	const status =
+		record.jobStatus && record.jobStatus !== "completed"
+			? record.jobStatus
+			: (header ?? record.jobStatus);
+	switch (status) {
+		case "completed":
+			return t("ui.chat.canonical.turn_summary.completed");
+		case "failed":
+			return t("ui.chat.run_details.state.failed", { kind: "job" });
+		case "cancelled":
+			return t("ui.chat.run_details.state.cancelled", { kind: "job" });
+		case "paused":
+			return t("ui.chat.run_details.state.paused", { kind: "job" });
+		default:
+			return null;
+	}
+}
+
+const NoticeRow = memo(function NoticeRow({
+	record,
+	isSmallView,
+	scope,
+}: {
+	record: Extract<
+		TranscriptRecord,
+		{ kind: "notice" | "compaction" | "custom" }
+	>;
+	isSmallView: boolean;
+	scope: AttachmentScope | null;
+}) {
+	useI18nLocale();
+	if (record.kind === "custom") {
+		// The display sentence can contain a failed registration's provider URL.
+		// Only the structured receipt is a player source, even in an open fold.
+		if (record.video) {
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<VideoResult receipt={record.video} scope={scope} />
+				</MessageContainer>
+			);
+		}
+		// Structured hub and Bridge receipts already have dedicated rows. The
+		// remaining receipts include old hub records with no structured payload.
+		if (
+			isInternalReceipt(record) &&
+			record.level !== "error" &&
+			!record.monitorAlert &&
+			!record.music
+		) {
+			const outcome = receiptOutcome(record);
+			const jobLabel =
+				record.customType === "job_result"
+					? (record.jobLabel ?? jobResultSenderLabel(record))
+					: null;
+			const label = jobLabel
+				? outcome
+					? jobLabel
+					: t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
+				: record.customType === "monitor_prompt"
+					? t("ui.chat.canonical.segment.label.monitor")
+					: record.customType === "job_result"
+						? t("ui.chat.canonical.segment.label.job")
+						: t("ui.chat.canonical.segment.label.peer");
+			// relayRow may clip or join lines, and its `detail` is the *whole*
+			// payload when present. Never prepend a second copy of its headline.
+			// Older records can instead carry an independent supporting paragraph.
+			const separateDetail =
+				record.detail && record.detail !== record.text ? record.detail : null;
+			const body = separateDetail
+				? record.headline
+				: record.text || record.headline;
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<CalmReceiptDisclosure
+						label={
+							<>
+								{jobLabel && outcome ? <bdi dir="auto">{label}</bdi> : label}
+								{record.monitorName ? (
+									<>
+										{" · "}
+										<bdi dir="auto">{record.monitorName}</bdi>
+									</>
+								) : null}
+							</>
+						}
+						status={
+							outcome ? (
+								<span className="shrink-0">{` · ${outcome}`}</span>
+							) : undefined
+						}
+						title={[label, record.monitorName, outcome]
+							.filter(Boolean)
+							.join(" · ")}
+					>
+						{body || separateDetail ? (
+							<>
+								{body ? (
+									<p className="whitespace-pre-wrap break-words text-body-sm text-ink">
+										<bdi dir="auto">{body}</bdi>
+									</p>
+								) : null}
+								{separateDetail ? (
+									<p className="whitespace-pre-wrap break-words text-body-sm text-ink-muted">
+										<bdi dir="auto">{separateDetail}</bdi>
+									</p>
+								) : null}
+							</>
+						) : undefined}
+					</CalmReceiptDisclosure>
+				</MessageContainer>
+			);
+		}
+		// A statement is the message, not its machine type. Relay details may
+		// repeat the entire text; split that text only once to avoid a double head.
+		const completeDetail = record.detail && record.detail === record.text;
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<TranscriptNotice
+					text={
+						completeDetail || record.monitorAlert
+							? record.text
+							: record.headline || record.text
+					}
+					sourceText={record.text}
+					detail={completeDetail || record.monitorAlert ? null : record.detail}
+					level={record.monitorAlert ? "warning" : record.level}
+					label={
+						record.monitorAlert
+							? t("ui.chat.canonical.notice.monitor_attention")
+							: undefined
+					}
+					provider={record.monitorAlert ? record.monitorName : record.provider}
+					category={record.category}
+				/>
+				{record.music && <MusicResult receipt={record.music} scope={scope} />}
+			</MessageContainer>
+		);
+	}
+	const text = record.kind === "notice" ? noticeText(record) : record.text;
+	return (
+		<MessageContainer isUser={false} isSmallView={isSmallView}>
+			<TranscriptNotice
+				text={text}
+				level={record.kind === "notice" ? record.level : "info"}
+				connect={NO_PROVIDER_NOTICE.test(text)}
+			/>
 		</MessageContainer>
 	);
 });
 
 // ------------------------------------------------------------- receipts
 
-/**
- * An inbound cross-session message (`lop send` from another session).
- *
- * A ledger row rather than a card, because that is what the TUI draws
- * (`PeerMessageBlock`, `tui/widgets/transcript.py`) and the mobile fold agrees
- * (`mobile/projection.py`): `peer` in the shared name column, the inbound glyph,
- * the sender as the summary. What it replaced was its own card type whose body
- * was the model-facing envelope verbatim — `<peer-session-message from_pid=92064
- * …>` and all.
- *
- * The peer row takes the shared name column and the ink a row with no category
- * takes: `peer` is a glyph in the TUI's table rather than a classified tool, so
- * `toolCategory` files it `plain` and it settles to `ink-muted`. Giving a receipt
- * an accent of its own would make it louder than the calls around it. Its sibling
- * `WakeRow` is the same row in the same register, and for the reason that decides
- * it there: a RECEIPT is not a CALL. `wake` is a `meta` tool in both maps, but
- * those maps are consulted by TOOL CARDS — `_category_element` has one caller
- * (`tool_card.py:3240`, inside `ToolCard`) — while the TUI draws both receipts as
- * blocks that paint icon `dim` / name `muted` and ask the table nothing
- * (`transcript.py:2152-2153`, `:2836-2837`). So both rows settle to the neutral,
- * which is what `rowInk`'s `receipt` branch states once for the pair.
- *
- * The disclosure is offered only when the expansion carries a fact the collapsed
- * row cannot (`peerHasDetail`): a body, or the pid/model the identity line adds
- * to the one-line summary. The TUI's `can_expand()` is unconditional, but it also
- * states the rule this follows — an expansion that delivers nothing is worse than
- * no expansion — and its sibling here already rules the same case static (a wake
- * with no prompt). An all-absent sender used to expand to `another session`: the
- * collapsed summary verbatim, at the cost of a click (design D5, UX U2).
- */
-/** A structured receipt stays agent-to-agent, including historical reply intent. */
-/** Incoming and outgoing Bridge use the same ledger glyph and detail pane.
- * A legacy envelope is retained under Details, never reinterpreted as its body.
- */
+/** The body, provenance and thread metadata all stay behind a single
+ * disclosure. Never interpret an old transport envelope as message prose. */
 const BridgeIncomingRow = memo(function BridgeIncomingRow({
 	record,
 	isSmallView,
 	scope,
-	insideGroup = false,
 	remote = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "custom" }>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
-	insideGroup?: boolean;
+
 	/** Hoisted from `CanonicalTranscriptPane` so bridge rows do not scan `sessions` per write. */
 	remote?: boolean;
 }) {
@@ -3568,19 +3502,16 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 				count: receipt.attachmentCount,
 			})
 		: "";
-	const summary = [received, target, attachments].filter(Boolean).join(" · ");
-	/*
-	 * The open pane's headline says WHERE the message sits as well as who sent
-	 * it: a reply inside a thread reads differently from a top-level post, and the
-	 * body below it is otherwise context-free. The collapsed row keeps its
-	 * shorter summary.
-	 */
+	// A closed row identifies the sender only. Keep the target, thread and
+	// attachment count together in the open pane at every nesting level.
 	const thread = receipt.thread ? t("ui.chat.bridgeReceipt.thread_reply") : "";
 	const detailPane = (
 		<BridgeDetailPane
 			isError={false}
 			view={{
-				headline: [received, target, thread].filter(Boolean).join(" · "),
+				headline: [received, target, thread, attachments]
+					.filter(Boolean)
+					.join(" · "),
 				body: null,
 				/*
 				 * When the read is offered, the body section below owns the
@@ -3632,33 +3563,18 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 				}
 			/>
 		));
-	if (!insideGroup) {
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure
-					label={t("ui.chat.canonical.tool_group.message_from", {
-						name: sender,
-					})}
-				>
-					{detailPane}
-				</CalmReceiptDisclosure>
-				{images.length > 0 ? (
-					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
-				) : null}
-			</MessageContainer>
-		);
-	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<ToolLedgerRow
-				toolName="bridge"
-				verbless
-				summary={summary}
-				outcome="receipt"
-				durationS={null}
-				details={detailPane}
-			/>
-			{images}
+			<CalmReceiptDisclosure
+				label={t("ui.chat.canonical.tool_group.message_from", {
+					name: sender,
+				})}
+			>
+				{detailPane}
+			</CalmReceiptDisclosure>
+			{images.length > 0 ? (
+				<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+			) : null}
 		</MessageContainer>
 	);
 });
@@ -3667,23 +3583,16 @@ const HubRow = memo(function HubRow({
 	record,
 	isSmallView,
 	scope,
-	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "custom" }>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
-	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	const receipt = record.receipt;
 	if (!receipt)
 		return (
-			<NoticeRow
-				record={record}
-				isSmallView={isSmallView}
-				scope={scope}
-				insideGroup={insideGroup}
-			/>
+			<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
 		);
 	/*
 	 * WHO SENT IT, in the reader's words (`docs/SUBAGENT_COMPOSER.md` § 3.2;
@@ -3785,144 +3694,64 @@ const HubRow = memo(function HubRow({
 				label={image.name ?? t("ui.chat.canonical.image_label")}
 			/>
 		));
-	if (!insideGroup) {
-		const senderName = hubSenderName(receipt, {
-			parent: t("ui.chat.run_details.composer.actor_parent"),
-		});
-		const label = senderName
-			? t("ui.chat.canonical.tool_group.message_from", {
-					name: senderName,
-				})
-			: t("ui.chat.canonical.segment.label.peer");
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure label={label}>
-					{detailContent}
-				</CalmReceiptDisclosure>
-				{images.length > 0 ? (
-					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
-				) : null}
-			</MessageContainer>
-		);
-	}
+	const senderName = hubSenderName(receipt, {
+		parent: t("ui.chat.run_details.composer.actor_parent"),
+	});
+	const label = senderName
+		? t("ui.chat.canonical.tool_group.message_from", {
+				name: senderName,
+			})
+		: t("ui.chat.canonical.segment.label.peer");
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<ToolLedgerRow
-				toolName="hub"
-				verbless
-				summary={t("ui.chat.canonical.transcript.hub_from", {
-					name: identity,
-				})}
-				outcome="receipt"
-				durationS={null}
-				details={
-					<div className={cn("flex flex-col gap-2 px-3")}>{detailContent}</div>
-				}
-			/>
-			{images}
+			<CalmReceiptDisclosure label={label}>
+				{detailContent}
+			</CalmReceiptDisclosure>
+			{images.length > 0 ? (
+				<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+			) : null}
 		</MessageContainer>
 	);
 });
 
+/** A peer's name alone is static. Only a body or additional identity facts
+ * justify a clickable disclosure, whether or not the parent is a group. */
 const PeerRow = memo(function PeerRow({
 	record,
 	isSmallView,
-	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "peer" }>;
 	isSmallView: boolean;
-	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	const detail = peerHasDetail(record.sender, record.body);
-	if (!insideGroup) {
-		const { name } = peerName(record.sender);
-		const label = name
-			? t("ui.chat.canonical.tool_group.message_from", { name })
-			: t("ui.chat.canonical.segment.label.peer");
-		// A pid-only sender with no body paints only the generic "Peer message"
-		// label when collapsed, so keep it expandable to expose `pid <N>`.
-		const hasExpandedDetail = detail || Boolean(!name && record.sender.pid);
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure label={label}>
-					{hasExpandedDetail ? (
-						<>
-							<p className={cn("text-body-sm text-ink-muted")}>
-								<bdi dir="auto">{peerIdentityLine(record.sender)}</bdi>
-							</p>
-							{record.body ? (
-								<p
-									className={cn(
-										"whitespace-pre-wrap break-words text-body-sm text-ink",
-									)}
-								>
-									<bdi dir="auto">{record.body}</bdi>
-								</p>
-							) : null}
-						</>
-					) : undefined}
-				</CalmReceiptDisclosure>
-			</MessageContainer>
-		);
-	}
-	if (!detail) {
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<ToolLedgerRow
-					toolName="peer"
-					summary={peerSummary(record.sender, record.body)}
-					outcome="receipt"
-					durationS={null}
-				/>
-			</MessageContainer>
-		);
-	}
+	const { name } = peerName(record.sender);
+	const label = name
+		? t("ui.chat.canonical.tool_group.message_from", { name })
+		: t("ui.chat.canonical.segment.label.peer");
+	// A pid-only sender with no body paints only the generic "Peer message"
+	// label when collapsed, so keep it expandable to expose `pid <N>`.
+	const hasExpandedDetail = detail || Boolean(!name && record.sender.pid);
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<ToolLedgerRow
-				toolName="peer"
-				summary={peerSummary(record.sender, record.body)}
-				outcome="receipt"
-				durationS={null}
-				details={
-					// `px-3` puts this body on the SAME text rail as the pane above it:
-					// a tool expansion's border sits on the glyph rail and its text is
-					// inset by the pane's own padding, so a receipt body left flush sat
-					// 11px left of every other expanded body in the ledger (design D2:
-					// 262 vs 251 at 1280, 112 vs 101 at 560). § 7: one left rail.
-					<div className={cn("flex flex-col gap-2 px-3")}>
-						{/*
-						 * Identity FIRST, body under it — the TUI's order, and it is the
-						 * header that justifies the expansion. `text-ink-muted` is the middle
-						 * step of the TUI's ramp for it (summary `dim` -> identity `muted` ->
-						 * body `fg`); at `dim` it was the same ink as the summary row above it
-						 * and read as a dimmer continuation of the headline rather than as the
-						 * header of the block below.
-						 */}
+			<CalmReceiptDisclosure label={label}>
+				{hasExpandedDetail ? (
+					<>
 						<p className={cn("text-body-sm text-ink-muted")}>
-							{peerIdentityLine(record.sender)}
+							<bdi dir="auto">{peerIdentityLine(record.sender)}</bdi>
 						</p>
-						{/*
-						 * The message as the peer wrote it: real newlines, prose ink, selectable
-						 * (nothing in this subtree sets `select-none`). Not rendered at all for
-						 * an empty body — the TUI drops trailing blanks and refuses to paint a
-						 * separator with nothing under it, because an expansion that promises
-						 * detail and delivers whitespace is worse than one that shows the
-						 * addressing facts alone.
-						 */}
 						{record.body ? (
 							<p
 								className={cn(
 									"whitespace-pre-wrap break-words text-body-sm text-ink",
 								)}
 							>
-								{record.body}
+								<bdi dir="auto">{record.body}</bdi>
 							</p>
 						) : null}
-					</div>
-				}
-			/>
+					</>
+				) : undefined}
+			</CalmReceiptDisclosure>
 		</MessageContainer>
 	);
 });
@@ -4151,19 +3980,14 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
  *
  * The row exists because a wake fires with no user keystroke: before it, a
  * resumed session showed the agent answering a wake with no sign the wake ever
- * fired. Standalone wakes outside an expanded `<TurnSummary>` group use the
- * calm `<CalmReceiptDisclosure>` register (dimmed sans label + inline trailing
- * chevron); technical `<ToolLedgerRow toolName="wake" outcome="receipt">`
- * applies only when revealed inside an expanded group summary.
+ * fired. The original prompt and clock live together in the expanded body.
  */
 const WakeRow = memo(function WakeRow({
 	record,
 	isSmallView,
-	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "wake" }>;
 	isSmallView: boolean;
-	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	const headline = wakeReceiptHeadline(record.text);
@@ -4177,102 +4001,64 @@ const WakeRow = memo(function WakeRow({
 	const fullDateTime = validWakeDate
 		? formatCalendarDateTime(validWakeDate)
 		: "";
-	if (!insideGroup) {
-		const hasDetail = Boolean(headline || prompt);
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure
-					label={t("ui.chat.canonical.segment.label.wake")}
-				>
-					{hasDetail ? (
-						<>
-							{headline || validWakeDate ? (
-								<div
-									className={cn(
-										"flex flex-wrap items-center justify-between gap-2",
-									)}
-								>
-									{headline ? (
-										<p className={cn("text-body-sm text-ink-muted")}>
-											<bdi dir="ltr">{headline}</bdi>
-										</p>
-									) : (
-										<span />
-									)}
-									{validWakeDate ? (
-										<time
-											dateTime={validWakeDate.toISOString()}
-											aria-label={t("ui.chat.canonical.wake.fired_at", {
-												date: fullDateTime,
-											})}
-											title={fullDateTime}
-											className={cn(
-												"shrink-0 text-ink-dim text-meta tabular-nums",
-											)}
-										>
-											<bdi>{fullDateTime}</bdi>
-										</time>
-									) : null}
-								</div>
-							) : null}
-							{prompt ? (
-								<p
-									className={cn(
-										"whitespace-pre-wrap break-words text-body-sm text-ink",
-									)}
-								>
-									<bdi dir="auto">{prompt}</bdi>
-								</p>
-							) : null}
-						</>
-					) : undefined}
-				</CalmReceiptDisclosure>
-			</MessageContainer>
-		);
-	}
+	const hasDetail = Boolean(headline || prompt);
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<ToolLedgerRow
-				toolName="wake"
-				receiptVerb={t("ui.chat.canonical.segment.label.wake")}
-				summary={headline}
-				outcome="receipt"
-				durationS={null}
-				trailingMeta={
-					validWakeDate ? (
-						<time
-							dateTime={validWakeDate.toISOString()}
-							aria-label={t("ui.chat.canonical.wake.fired_at", {
-								date: fullDateTime,
-							})}
-							title={fullDateTime}
-							className={cn(
-								"hidden shrink-0 whitespace-nowrap text-end font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
-							)}
-						>
-							<bdi>
-								{formatTime(validWakeDate, {
+			<CalmReceiptDisclosure
+				label={
+					validWakeDate
+						? t("ui.chat.canonical.wake.fired_at", {
+								date: formatTime(validWakeDate, {
 									hour: "numeric",
 									minute: "2-digit",
-								})}
-							</bdi>
-						</time>
-					) : undefined
+								}),
+							})
+						: t("ui.chat.canonical.segment.label.wake")
 				}
-				details={
-					prompt ? (
-						// `px-3`: the same content rail as every other expanded body in the
-						// ledger — see `PeerRow` above for the measurement.
-						<p
-							className={cn(
-								"whitespace-pre-wrap break-words px-3 text-body-sm text-ink-dim",
-							)}
-						>
-							<bdi dir="auto">{prompt}</bdi>
-						</p>
-					) : undefined
-				}
-			/>
+			>
+				{hasDetail ? (
+					<>
+						{headline || validWakeDate ? (
+							<div
+								className={cn(
+									"flex flex-wrap items-center justify-between gap-2",
+								)}
+							>
+								{headline ? (
+									<p className={cn("text-body-sm text-ink-muted")}>
+										<bdi dir="ltr">{headline}</bdi>
+									</p>
+								) : (
+									<span />
+								)}
+								{validWakeDate ? (
+									<time
+										dateTime={validWakeDate.toISOString()}
+										aria-label={t("ui.chat.canonical.wake.fired_at", {
+											date: fullDateTime,
+										})}
+										title={fullDateTime}
+										className={cn(
+											"shrink-0 text-end text-ink-dim text-meta tabular-nums",
+										)}
+									>
+										<bdi>{fullDateTime}</bdi>
+									</time>
+								) : null}
+							</div>
+						) : null}
+						{prompt ? (
+							<p
+								className={cn(
+									"whitespace-pre-wrap break-words text-body-sm text-ink",
+								)}
+							>
+								<bdi dir="auto">{prompt}</bdi>
+							</p>
+						) : null}
+					</>
+				) : undefined}
+			</CalmReceiptDisclosure>
 		</MessageContainer>
 	);
 });
@@ -4330,9 +4116,9 @@ function recordHasStatefulLocalState(record: TranscriptRecord): boolean {
 		case "custom":
 			return Boolean(
 				record.music ||
+					record.video ||
 					record.receipt ||
-					record.customType === "team_bridge_message" ||
-					(record.customType === "job_result" && record.level !== "error"),
+					(record.level !== "error" && isInternalReceipt(record)),
 			);
 		default:
 			return false;
@@ -4440,9 +4226,8 @@ const atTraceTier = (row: Row): Row => {
  * bar's disclosure, and the FIRST of them must arrive at the trace tier the
  * way `TraceFold` demotes its first row — otherwise it keeps the turn-tier
  * margin it earned as the turn's opener and the expansion re-introduces a
- * 32px step between the bar and the row beneath it (design review round 1,
- * D2: measured 36px box gap / Δ57px centers in the driven app, against the
- * ledger's own 22px pitch). Same `WeakMap` reuse rule as the row helper: an
+ * 32px step between the bar and the row beneath it. Same `WeakMap` reuse
+ * rule as the row helper: an
  * untouched group keeps its identity so this adds no per-render copies.
  */
 const traceTierGroups = new WeakMap<SectionGroup, SectionGroup>();
@@ -4512,7 +4297,6 @@ const TranscriptRow = memo(function TranscriptRow({
 	agentName = null,
 	onInterruptTurn,
 	approvalEpoch = null,
-	insideGroup = false,
 	wakeRhythm = false,
 	remote = false,
 	placementKnown = false,
@@ -4601,13 +4385,6 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * for the card's Cancel. Undefined means no control, by rule.
 	 */
 	onInterruptTurn?: () => void;
-	/**
-	 * True only when this row is mounted inside an expanded `<TurnSummary>`
-	 * group. Standalone top-level peer/hub/bridge/job_result receipts use calm
-	 * `<CalmReceiptDisclosure>`; technical `<ToolLedgerRow>` / `<TraceLine>`
-	 * treatment applies only inside an expanded group summary.
-	 */
-	insideGroup?: boolean;
 	/**
 	 * True for a non-first `wake` row inside an expanded `<TurnSummary>` body:
 	 * steps top spacing from `mt-0.5` (2px) to `mt-2` (8px) for clean visual
@@ -4708,6 +4485,8 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<AssistantRow
 					record={record}
+					// An absent placement is not proof this machine owns the path.
+					localImages={placementKnown && !remote}
 					isSmallView={isSmallView}
 					revealOnMount={enter}
 					animateStream={animateStream}
@@ -4752,7 +4531,6 @@ const TranscriptRow = memo(function TranscriptRow({
 					stopping={stopping}
 					settledSound={settledSound}
 					onInterruptTurn={onInterruptTurn}
-					insideGroup={insideGroup}
 				/>
 			);
 			break;
@@ -4763,46 +4541,23 @@ const TranscriptRow = memo(function TranscriptRow({
 						record={record}
 						isSmallView={isSmallView}
 						scope={scope}
-						insideGroup={insideGroup}
 						remote={bridgeRemote}
 					/>
 				) : record.receipt ? (
-					<HubRow
-						record={record}
-						isSmallView={isSmallView}
-						scope={scope}
-						insideGroup={insideGroup}
-					/>
+					<HubRow record={record} isSmallView={isSmallView} scope={scope} />
 				) : (
-					<NoticeRow
-						record={record}
-						isSmallView={isSmallView}
-						scope={scope}
-						insideGroup={insideGroup}
-					/>
+					<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
 				);
 			break;
 		case "peer":
-			body = (
-				<PeerRow
-					record={record}
-					isSmallView={isSmallView}
-					insideGroup={insideGroup}
-				/>
-			);
+			body = <PeerRow record={record} isSmallView={isSmallView} />;
 			break;
 		case "ask_response":
 		case "ask_timeout":
 			body = <AskCard record={record} isSmallView={isSmallView} />;
 			break;
 		case "wake":
-			body = (
-				<WakeRow
-					record={record}
-					isSmallView={isSmallView}
-					insideGroup={insideGroup}
-				/>
-			);
+			body = <WakeRow record={record} isSmallView={isSmallView} />;
 			break;
 		/*
 		 * The supplement block ("Highlights"): files and sandboxed frames under the
@@ -5070,12 +4825,6 @@ type ChatEntry =
 			 * keeps drawing its own media.
 			 */
 			images: TranscriptImage[];
-			/**
-			 * Epoch-ms timestamp for the quiet temporal-gap anchor rendered above
-			 * this bar when it immediately follows another wake/background bar after
-			 * `> INVOCATION_LUMP_GAP_MS` of idle time.
-			 */
-			wakeGapStampTs?: number;
 	  };
 
 type BarEntry = Extract<ChatEntry, { kind: "bar" }>;
@@ -5087,91 +4836,22 @@ type RenderGroupFn = (
 	suppressClosingLine: boolean,
 	supplementCondensed?: boolean,
 	opensTurn?: boolean,
-	insideGroup?: boolean,
 	wakeRhythm?: boolean,
 ) => JSX.Element | null;
 
 const GAP_PX = {
 	first: 0,
 	trace: 2,
+	consecutiveBar: 8,
 	item: 12,
-	wakeGap: 24,
 	turn: 32,
 } as const;
-/** Cold height contribution of `WakeGapAnchor` (one `text-meta` line + `4px` `gap-1`). */
-const WAKE_GAP_ANCHOR_HEIGHT_PX = 20;
 /**
  * 8px vertical breathing rhythm (`mt-2`) between sequential wake rows inside an
  * expanded `<TurnSummary>` body; resolved through `cn()` so `tailwind-merge`
  * replaces `GAP[row.gap]` cleanly without stacking margins.
  */
 const WAKE_GROUP_ROW_SPACING = "mt-2";
-
-/**
- * Whether a collapsed bar represents a wake invocation (single wake, wake
- * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
- * peer, job, monitor, mixed, ask, and steered bars so `"Wake at <date>"`
- * gap anchors never leak onto non-wake work.
- */
-function isWakeBackgroundBar(segment: SegmentPlan): boolean {
-	if (segment.labelKind?.kind === "wake") return true;
-	if (segment.facts.group?.family === "wake") return true;
-	if (
-		segment.labelKind?.kind === "group" &&
-		segment.labelKind.family === "wake"
-	) {
-		return true;
-	}
-	if (
-		segment.labelKind === null &&
-		segment.facts.group === null &&
-		segment.internal === null &&
-		(segment.afterAnswer || segment.rows[0]?.record.invocationStart === true)
-	) {
-		return true;
-	}
-	return false;
-}
-
-/**
- * Quiet left-aligned timestamp anchor rendered on the slot wrapper above a
- * wake bar when `> 5m` elapsed since the preceding adjacent wake bar (the
- * `24px` air above it comes from `TranscriptEntrySlot`'s `GAP_PX.wakeGap`,
- * never from outer margin on `<TurnSummary>`, per `docs/branding.md` §5).
- */
-const WakeGapAnchor = memo(function WakeGapAnchor({
-	timestamp,
-}: {
-	timestamp: number;
-}) {
-	useI18nLocale();
-	const now = useStampNow();
-	const date = new Date(timestamp);
-	if (Number.isNaN(date.getTime())) return null;
-	const fullDateTime = formatCalendarDateTime(date);
-	return (
-		<Tooltip
-			content={fullDateTime}
-			side="top"
-			align="start"
-			disableHoverableContent
-			delayDuration={1200}
-		>
-			<time
-				dateTime={date.toISOString()}
-				data-wake-gap-stamp=""
-				aria-label={t("ui.chat.canonical.wake.fired_at", {
-					date: fullDateTime,
-				})}
-				className={cn(
-					"block w-fit select-none whitespace-nowrap text-start text-ink-dim text-meta",
-				)}
-			>
-				<bdi>{formatTurnTimestamp(timestamp, now)}</bdi>
-			</time>
-		</Tooltip>
-	);
-});
 
 /**
  * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
@@ -5283,18 +4963,9 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	const { segment } = entry;
 	return (
 		<TranscriptCopyMenu getPayload={getCopyPayload}>
-			<div
-				className={
-					entry.wakeGapStampTs !== undefined
-						? cn("flex flex-col gap-1")
-						: GAP[segment.gap][isSmallView ? 1 : 0]
-				}
-			>
+			<div className={GAP[segment.gap][isSmallView ? 1 : 0]}>
 				{marksHead && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
-				) : null}
-				{entry.wakeGapStampTs !== undefined ? (
-					<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
 				) : null}
 				<TurnSummary
 					recordIds={entry.runIds}
@@ -5373,7 +5044,6 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 									true,
 									false,
 									false,
-									true,
 									index > 0 && child.row.record.kind === "wake",
 								),
 							)
@@ -5530,7 +5200,6 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							agentMark={props.agentMark}
 							agentName={props.agentName}
 							onInterruptTurn={props.onInterruptTurn}
-							insideGroup={false}
 							remote={props.remote}
 							placementKnown={props.placementKnown}
 							bridgeRemote={props.bridgeRemote}
@@ -5616,30 +5285,35 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 	function CanonicalTranscript(props: CanonicalTranscriptProps) {
 		/*
-		 * Settled detached jobs by id, for the music generating card: a fact about
+		 * Settled detached jobs by id, for the media generating cards: a fact about
 		 * the LIST (the settlement is a later row), so it is derived once here and
 		 * read by context rather than threaded through every row's memo props.
 		 */
 		const records = props.transcript.records;
 		const prevSettlementsRef = useRef<{
 			records: readonly TranscriptRecord[];
-			settlements: ReturnType<typeof musicJobSettlementsOf>;
+			settlements: ReturnType<typeof mediaJobSettlementsOf>;
 		} | null>(null);
 		const settlements = useMemo(() => {
 			const prev = prevSettlementsRef.current;
 			if (prev !== null && prev.records.length === records.length) {
-				let customChanged = false;
+				let settlementChanged = false;
 				for (let i = 0; i < records.length; i += 1) {
 					const a = prev.records[i];
 					const b = records[i];
 					if (a === b) continue;
-					// Assistant/user text deltas never carry `jobId` settlements.
-					if (a.kind === "custom" || b.kind === "custom") {
-						customChanged = true;
+					// A status call can settle in place without changing list length.
+					if (
+						a.kind === "custom" ||
+						b.kind === "custom" ||
+						(a.kind === "tool" && a.toolName === "video_status") ||
+						(b.kind === "tool" && b.toolName === "video_status")
+					) {
+						settlementChanged = true;
 						break;
 					}
 				}
-				if (!customChanged) {
+				if (!settlementChanged) {
 					prevSettlementsRef.current = {
 						records,
 						settlements: prev.settlements,
@@ -5647,16 +5321,28 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 					return prev.settlements;
 				}
 			}
-			const next = musicJobSettlementsOf(records);
+			const next = mediaJobSettlementsOf(records);
 			prevSettlementsRef.current = { records, settlements: next };
 			return next;
 		}, [records]);
 		return (
-			<MusicJobSettlementsContext.Provider value={settlements}>
-				<SpeechGateScope>
-					<CanonicalTranscriptPane {...props} />
-				</SpeechGateScope>
-			</MusicJobSettlementsContext.Provider>
+			<ProviderRecoveryContext.Provider
+				value={
+					props.providerRecovery &&
+					props.providerRecovery.sessionId === props.frontend?.session_id &&
+					!props.attachmentScope?.childId &&
+					!props.gate &&
+					props.status === "live"
+						? props.providerRecovery
+						: null
+				}
+			>
+				<MediaJobSettlementsContext.Provider value={settlements}>
+					<SpeechGateScope>
+						<CanonicalTranscriptPane {...props} />
+					</SpeechGateScope>
+				</MediaJobSettlementsContext.Provider>
+			</ProviderRecoveryContext.Provider>
 		);
 	},
 );
@@ -5708,6 +5394,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	conversationId,
 	labelPending,
 	undelivered = null,
+	undeliveredById,
 	labelHoldLate,
 	labelMarked,
 	refusedAttachments = NO_REFUSALS,
@@ -5808,6 +5495,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entriesRef = useRef<HTMLDivElement>(null);
 	/** The measured content column, and the scope the selection toolbar acts in. */
 	const contentRef = useRef<HTMLDivElement>(null);
+	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
 	const virtualCue = useRef<{
 		enabled: boolean;
@@ -5866,6 +5554,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		epoch: number;
 		ids: Set<string>;
 		feedReady: boolean;
+		/** Survives promotion of a local echo to an owner row with the same id. */
+		sentPrompt: string | null;
 	} | null>(null);
 	/*
 	 * Whether this session/epoch has already committed painted rows to the DOM.
@@ -5911,6 +5601,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? remoteOwnedId(state.sessions, state.placementFacts, bridgeSessionId)
 			: false,
 	);
+	const checklist = useMemo(() => {
+		if (!sessionId || mediaScope?.childId || conversationRemote || bridgeRemote)
+			return null;
+		return createChecklist((change) =>
+			desktopResult<ChecklistState>(
+				change
+					? { op: "sessions.checklist.set", sessionId, change }
+					: { op: "sessions.checklist", sessionId },
+			),
+		);
+	}, [sessionId, mediaScope?.childId, conversationRemote, bridgeRemote]);
 	if (recovered.current.session !== conversation) {
 		recovered.current = { session: conversation, anchors: new Set() };
 	}
@@ -6035,18 +5736,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// rebuilt and the `acknowledged` latch inside it is lost, so a reader
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
-	useCompletionView(frontend, status === "live" && !waiting, containerRef);
-	/*
-	 * The checkpoint rail's manifest (design §D5/D10). Keyed on the pane's own
-	 * conversation identity, so a session switch is a fresh read and nothing
-	 * from the previous manifest survives (the hook owns that reset).
-	 *
-	 * The rail is met with the hook's policy rather than a second one: one
-	 * read per conversation, the warm only on the reader's own gestures, the
-	 * poll only while a requested name is pending, and a backend without the
-	 * op degrading to a hidden rail with one warn (`use-checkpoints.ts`).
-	 */
-	const checkpoints = useCheckpoints(sessionId ?? "");
+	useCompletionView(frontend, status === "live", containerRef, waiting);
 	const previousRows = useRef<Row[]>([]);
 	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
 		const prev = previousRows.current;
@@ -6064,6 +5754,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		previousRows.current = next;
 		return { rows: next, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
+	// First Send paints before create, and create can name the pane before its
+	// snapshot. Those echoes belong to this pane but cannot authorize a read.
+	// A peer or a snapshot for a different selection owns neither input.
+	const railBlocked =
+		remote ||
+		conversationRemote ||
+		transcript.journalPeerSource ||
+		(sessionId !== null &&
+			pagingSessionId !== undefined &&
+			pagingSessionId !== sessionId);
+	const checkpoints = useCheckpoints(
+		railBlocked ? "" : (sessionId ?? ""),
+		railBlocked ? undefined : rows,
+		rowsArePureAssistantDelta,
+		transcript.oldestId,
+		undelivered?.recordId,
+	);
 	/*
 	 * WHICH ROWS OPEN AN AGENT TURN, derived from the same list the render walk
 	 * consumes (`agentTurnHeads`, whose header carries the operator request and
@@ -6470,6 +6177,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const collapseRef = useRef<CollapsePlan | null>(null);
 	const transcriptRef = useRef(transcript);
 	transcriptRef.current = transcript;
+	// Read only the open preview's records from the existing index. Passing the
+	// transcript itself would invalidate the memoised rail on every token.
+	const getResidentRecord = useCallback((id: string) => {
+		const { index, records } = transcriptRef.current;
+		const position = index.get(id);
+		return position === undefined ? undefined : records[position];
+	}, []);
 
 	useEffect(() => {
 		void conversation;
@@ -7444,6 +7158,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const showOlderHistory =
 		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	const showOlderHistoryReserve =
+		transcript.records.length > 0 && stale && !missing && !holdFiltering;
 	// A fresh page or local render window can still be only the tail. Read
 	// coverage, not the slot's transient loading/failure state or action visibility.
 	// Without a cache claim, a visible, unproven history cannot claim the start
@@ -7476,6 +7192,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				: "pending";
 	const {
 		slotState,
+		showConversationStart,
+		compactStartSlot,
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
@@ -7483,6 +7201,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		startSlotRef,
+		cachedStartReserve: showOlderHistoryReserve,
+		startMarkerEnabled:
+			showOlderHistory && pageMatchesSelection && !starting && !holdPlaceholder,
 		sessionKey: pagingSessionKey,
 		viewEpoch: transcript.viewEpoch,
 		openingPresentation,
@@ -8193,9 +7915,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * gate advancing on its own schedule may claim focus for its next
 			 * question, the same as after a press into the empty box.
 			 */
-			if (verdict === "focus") focusComposer();
+			if (verdict === "focus") focusComposer(conversationId);
 		},
-		[selectionInsideTranscript],
+		[selectionInsideTranscript, conversationId],
 	);
 
 	/*
@@ -9163,36 +8885,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		const rememberEntries = (result: ChatEntry[]): ChatEntry[] => {
-			// Stamp quiet temporal-gap anchors strictly between adjacent collapsed
-			// wake/background bars separated by > INVOCATION_LUMP_GAP_MS with zero
-			// intervening visible messages, notices, or inline Ask cards.
-			for (let i = 1; i < result.length; i += 1) {
-				const prevEntry = result[i - 1];
-				const currEntry = result[i];
-				if (prevEntry.kind !== "bar" || currEntry.kind !== "bar") continue;
-				if (
-					!isWakeBackgroundBar(prevEntry.segment) ||
-					!isWakeBackgroundBar(currEntry.segment)
-				) {
-					continue;
-				}
-				const prevLastTs =
-					prevEntry.segment.facts.lastTs ??
-					prevEntry.segment.facts.group?.lastTs ??
-					0;
-				const currFirstTs =
-					currEntry.segment.facts.firstTs ??
-					currEntry.segment.facts.group?.firstTs ??
-					currEntry.segment.facts.activeStartedAtMs ??
-					0;
-				if (
-					prevLastTs > 0 &&
-					currFirstTs > 0 &&
-					currFirstTs - prevLastTs > INVOCATION_LUMP_GAP_MS
-				) {
-					result[i] = { ...currEntry, wakeGapStampTs: currFirstTs };
-				}
-			}
 			const groupEntryById = new Map<string, number>();
 			for (let i = 0; i < result.length; i += 1) {
 				const entry = result[i];
@@ -9333,7 +9025,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		key: string;
 		firstId: string;
 		ids: readonly string[];
-		gap: "first" | "trace" | "item" | "wakeGap" | "turn";
+		gap: keyof typeof GAP_PX;
 		type: string;
 		text: string;
 		firstRecord: object | null;
@@ -9363,7 +9055,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	} | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
 	const entryFacts = useMemo<EntryFact[]>(() => {
-		const buildFact = (entry: ChatEntry): EntryFact => {
+		const buildFact = (entry: ChatEntry, index: number): EntryFact => {
 			if (entry.kind === "ask") {
 				const { card } = entry;
 				const record = "record" in card ? card.record : null;
@@ -9413,14 +9105,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
-			const gap =
+			const baseGap =
 				entry.kind === "bar"
-					? entry.wakeGapStampTs !== undefined
-						? "wakeGap"
-						: entry.segment.gap
+					? entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
+			// Compact adjacent disclosures without changing the rhythm around a
+			// message or widening a pair that already has trace-tier spacing.
+			const gap =
+				entry.kind === "bar" &&
+				chatEntries[index - 1]?.kind === "bar" &&
+				GAP_PX[baseGap] > GAP_PX.consecutiveBar
+					? "consecutiveBar"
+					: baseGap;
 			const omitted =
 				group !== null &&
 				group.row.record.kind === "tool" &&
@@ -9480,7 +9178,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
 								)
 								.join(",")
-				}${entry.kind === "bar" && entry.wakeGapStampTs !== undefined ? `:wg=${entry.wakeGapStampTs}` : ""}`,
+				}`,
 				firstId: mountKeyOf(first.record),
 				ids,
 				gap,
@@ -9516,9 +9214,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		) {
 			let patched: EntryFact[] | null = null;
 			for (let i = 0; i < chatEntries.length; i += 1) {
-				if (prev.chatEntries[i] === chatEntries[i]) continue;
+				const entry = chatEntries[i];
+				if (
+					prev.chatEntries[i] === entry &&
+					(entry.kind !== "bar" ||
+						prev.chatEntries[i - 1]?.kind === chatEntries[i - 1]?.kind)
+				) {
+					continue;
+				}
 				if (patched === null) patched = prev.facts.slice();
-				patched[i] = buildFact(chatEntries[i]);
+				patched[i] = buildFact(entry, i);
 			}
 			facts = patched ?? prev.facts;
 		} else {
@@ -9635,8 +9340,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
-			const wakeAnchorHeight =
-				first.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9656,13 +9359,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
-										) +
-										(fact.marksHead ? fact.markHeight : 0) +
-										(fact.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0)),
+										) + (fact.marksHead ? fact.markHeight : 0)),
 							0,
 						),
-				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}${wakeAnchorHeight ? ":wg" : ""}`,
-				estimateMarkHeight: askMark + wakeAnchorHeight,
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimateMarkHeight: askMark,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -9754,6 +9455,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			epoch: transcript.viewEpoch,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 			feedReady: motionFeedReady,
+			sentPrompt: null,
 		};
 		slotExtents.current.clear();
 		previousSlotPlan.current = {
@@ -9798,7 +9500,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// unchanged. The common streaming case (tail row already known) exits in O(1)
 	// with `EMPTY_STRING_SET`, keeping downstream memo inputs stable.
 	let arriving: ReadonlySet<string> = EMPTY_STRING_SET;
-	if (paneIsLive && rows.length > 0) {
+	let sentPrompt = ledger.sentPrompt;
+	if (sentPrompt && !transcript.index.has(sentPrompt)) sentPrompt = null;
+	if (rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
 			lastKnown -= 1;
@@ -9807,9 +9511,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			let next: Set<string> | null = null;
 			for (let i = lastKnown + 1; i < rows.length; i += 1) {
 				const { record } = rows[i];
+				if (record.sourcePrecedes || known.has(mountKeyOf(record))) continue;
+				// The echo can precede the working line. Never infer a send from
+				// liveness, a mounted history row, or another client's message.
+				if (record.kind === "user") {
+					sentPrompt = record.local && i > 0 ? record.id : null;
+				}
 				if (
-					!record.sourcePrecedes &&
-					!known.has(mountKeyOf(record)) &&
+					paneIsLive &&
 					((motionFeedReady && ledger.feedReady) ||
 						(record.kind === "user" && record.local))
 				) {
@@ -9836,6 +9545,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// A reconnect may deliver its catch-up tail in the same commit as
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
+		ledger.sentPrompt = sentPrompt;
 		workingLinePainted.current = {
 			session: foldKey,
 			epoch: transcript.viewEpoch,
@@ -9876,6 +9586,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}, [
 		ledger,
 		known,
+		sentPrompt,
 		motionFeedReady,
 		foldKey,
 		transcript.viewEpoch,
@@ -9886,6 +9597,54 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		domWindow.enabled,
 		domWindow.prefix,
 	]);
+
+	/*
+	 * Give just the newest local send three quarters of the *inner scrollport*.
+	 * A column minimum, not padding: everything from the prompt (including
+	 * its attachments) through the foot consumes that space in normal flow.
+	 * Once full, the column grows naturally; a short answer keeps its place
+	 * on settlement. Neither case writes scrollTop — the reversed tail, the
+	 * existing send/jump action and a reader's history anchor still own it.
+	 *
+	 * Measure only the prefix. The percentage resolves against the scroller's
+	 * content box, so resizing the dock needs no JS. Entries can reflow above
+	 * us (paging, media, folds); observe them, not the column we size. A token
+	 * that doesn't change layout costs no read, and growth below the prompt
+	 * doesn't change the minimum. Use the slot shell after its leading gap but
+	 * outside the animated payload, never a possibly translated bubble.
+	 */
+	useLayoutEffect(() => {
+		const column = contentRef.current;
+		const entries = entriesRef.current;
+		if (!column || !entries || !sentPrompt) return;
+		let prefix: number | undefined;
+		const sync = () => {
+			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
+			if (!slot) {
+				// No longer in the model window (including a retracted echo).
+				column.style.minHeight = "";
+				prefix = undefined;
+				return;
+			}
+			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
+			// Scrolling away can virtualize the prompt. Keep the last minimum
+			// until it remounts rather than changing the range under the reader.
+			if (!shell) return;
+			const top =
+				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
+			if (top === prefix) return;
+			prefix = top;
+			column.style.minHeight = `calc(75% + ${top}px)`;
+		};
+		sync();
+		const observer = new ResizeObserver(sync);
+		observer.observe(entries);
+		if (startSlotRef.current) observer.observe(startSlotRef.current);
+		return () => {
+			observer.disconnect();
+			column.style.minHeight = "";
+		};
+	}, [sentPrompt]);
 
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;
@@ -9985,7 +9744,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		suppressClosingLine: boolean,
 		supplementCondensed = false,
 		opensTurn = false,
-		insideGroup = false,
+
 		wakeRhythm = false,
 	) =>
 		group.row.record.kind === "collapsed_segment" ? null : (
@@ -10018,7 +9777,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					suppressClosingLine ? null : (feet.get(group.row.record.id) ?? null)
 				}
 				closingLineSuppressed={suppressClosingLine}
-				undelivered={undelivered}
+				undelivered={undeliveredById?.get(group.row.record.id) ?? undelivered}
 				answerRail={answerRail}
 				showResponseStamp={responseStamps.has(group.row.record.id)}
 				stopping={stopping === true}
@@ -10028,7 +9787,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				agentMark={agentMark}
 				agentName={agentName}
 				onInterruptTurn={onInterruptTurn}
-				insideGroup={insideGroup}
 				wakeRhythm={wakeRhythm}
 				remote={conversationRemote}
 				placementKnown={conversationPlacementKnown}
@@ -10076,17 +9834,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				text={condenseSentence(entry.segment)}
 				markdown={condenseSentence(entry.segment)}
 			>
-				<div
-					className={
-						entry.wakeGapStampTs !== undefined
-							? cn("flex flex-col gap-1")
-							: GAP[entry.segment.gap][isSmallView ? 1 : 0]
-					}
-				>
+				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
 					{entryAvatar}
-					{entry.wakeGapStampTs !== undefined ? (
-						<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
-					) : null}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
@@ -10227,7 +9976,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										true,
 										false,
 										false,
-										true,
 										index > 0 && child.row.record.kind === "wake",
 									),
 								)
@@ -10423,7 +10171,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				 */}
 				<CheckpointRail
 					sessionId={sessionId ?? ""}
-					checkpoints={checkpoints.checkpoints}
+					checkpoints={checkpoints.railEntries}
+					getResidentRecord={getResidentRecord}
 					building={checkpoints.building}
 					loadedIds={loadedCheckpointIds}
 					activeId={activeCheckpointId}
@@ -10560,7 +10309,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						"relative flex w-full flex-col-reverse [scrollbar-gutter:stable_both-edges] will-change-[scroll-position] [overflow-anchor:auto] [transform:translateZ(0)]",
 						collapsed
 							? "h-0 grow-0 overflow-hidden p-0"
-							: "min-h-0 grow overflow-auto p-4",
+							: "min-h-0 grow overflow-auto px-4 pt-6 pb-4",
 					)}
 				>
 					{perf && (
@@ -10637,7 +10386,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * `styles/index.css`).
 						 */
 						className={cn(
-							"relative flex flex-col",
+							"relative flex flex-col transition-none",
+							sentPrompt && "shrink-0",
 							topAnchor && "mb-auto",
 							CHAT_MEASURE,
 						)}
@@ -10661,22 +10411,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								isSmallView={isSmallView}
 							/>
 						)}
-						{/* Older rows: durable pages, then the local window. One fixed-height
-				    slot for every state of both, so a state change above the oldest
-				    row can never shift the conversation under the reader.
-				
-				    Rendered whenever the transcript has any rows at all, rather than
-				    only while history remains. The previous guard
-				    (`hasMore || hidden > 0 || loading`) was the exact inverse of the
-				    condition that yields `exhausted`, so "Start of conversation" was
-				    copy the product could never show — and reaching the oldest
-				    message unmounted the slot, moving every row below it up by 44px
-				    at that moment. Keeping it mounted is what makes the end of
-				    history a statement instead of an absence, and costs nothing: the
-				    slot is one fixed-height row either way. The statement itself is
-				    gated on proof (`hydrationProven`): an unproven end says "not
-				    loaded" and offers the read again, never the end copy
-				    (remote-load-hydration). */}
+						{/* Durable pages, then the local window, then the proven start.
+						    Omit the empty box in a fresh short view; once the reserve has
+						    been used, keep it independent of the marker's visibility. */}
 						{/* NOT while the paint is cached: a cache entry carries no paging
 				    cursor (its rows are trimmed), which the slot reads as `exhausted`
 				    and says "Start of conversation" over a transcript that may be a
@@ -10687,10 +10424,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				    top of a conversation, and a conversation whose rows are withheld for
 				    a settings answer is not a conversation this pane has painted. The
 				    two land in the same commit, which is the whole point of the hold. */}
-						{transcript.records.length > 0 &&
-							stale &&
-							!missing &&
-							!holdFiltering && <OlderHistorySlotReserve />}
+						{showOlderHistoryReserve && <OlderHistorySlotReserve />}
 						{showOlderHistory && (
 							<OlderHistorySlot
 								/* A new conversation or clear must not inherit the old
@@ -10699,6 +10433,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								 * `${foldKey}:${transcript.viewEpoch}` (D1). */
 								key={`older-history:${pagingSessionKey}:${transcript.viewEpoch}`}
 								state={slotState}
+								showConversationStart={showConversationStart}
+								compactStartSlot={compactStartSlot}
+								slotRef={startSlotRef}
 								/* For a peer's conversation whose history is not yet proven,
 								 * the slot's pending row IS the sync (the `unproven` arm's
 								 * retry, or the warm re-arm's walk), so it says so; once a
@@ -11090,7 +10827,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															undelivered={
 																undelivered?.recordId === rec.id
 																	? undelivered
-																	: null
+																	: (undeliveredById?.get(rec.id) ?? null)
 															}
 															answerRail={answerRail}
 															showResponseStamp={responseStamps.has(rec.id)}
@@ -11456,7 +11193,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	return (
 		<BusyWaitLabels.Provider value={busyWaitByRecord}>
 			<FlagLinesProvider sessionId={sessionId}>
-				{transcriptColumn}
+				<ChecklistContext.Provider value={checklist}>
+					{transcriptColumn}
+				</ChecklistContext.Provider>
 			</FlagLinesProvider>
 		</BusyWaitLabels.Provider>
 	);

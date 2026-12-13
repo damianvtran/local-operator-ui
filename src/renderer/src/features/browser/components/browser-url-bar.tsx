@@ -1952,13 +1952,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						// matching `composer-dock-field` and clearing when tabbing onto Copy URL).
 						"has-[[data-lo-input]:focus-visible]:outline-2 has-[[data-lo-input]:focus-visible]:outline-accent has-[[data-lo-input]:focus-visible]:-outline-offset-1",
 						centerField && "max-w-[740px]",
-						disabled
-							? "bg-sunken"
-							: surfaceGround === "surface"
-								? "bg-elevated"
-								: surfaceGround === "elevated"
-									? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
-									: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
+						disabled && "bg-sunken",
 					)}
 				>
 					<Tooltip content={siteInfoLabel} side="top">
@@ -2057,7 +2051,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 								{displayParts.host}
 							</span>
 							{displayParts.rest && (
-								<span className="min-w-0 text-ink-dim">
+								<span className="min-w-0 text-[color:var(--browser-omnibox-secondary)]">
 									{displayParts.rest}
 								</span>
 							)}

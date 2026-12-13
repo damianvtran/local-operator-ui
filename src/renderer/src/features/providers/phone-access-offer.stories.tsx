@@ -3,14 +3,24 @@
  * column above a stand-in account row, against a stubbed desktop bridge: a
  * signed-in Radient account, a backend that advertises `tunnel_setup` and
  * `tunnel_remedy_kinds`, and a local read that says no phone access exists.
- * Every account and address is fixture data.
+ * The Settings store mounts the actual Phone access block in a small preview
+ * panel: loading unrelated Settings pages would make this fixture depend on
+ * their transports. A fixture quote must be accepted before it reports connected.
  *
  * "Not now" is remembered in localStorage; the frame clears that one key as it
  * renders so a reload after pressing it shows the card again.
  */
 
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+} from "@shared/components/ui";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { FC } from "react";
+import { useSettingsDialogStore } from "../settings/settings-dialog-store";
+import { PhoneAccessBlock } from "./phone-access-block";
 import {
 	PHONE_OFFER_DISMISSED_KEY,
 	PhoneAccessOffer,
@@ -18,7 +28,12 @@ import {
 } from "./phone-access-offer";
 import "../../styles/index.css";
 
-type BridgeRequest = { op?: string; control?: { operation?: string } };
+type BridgeRequest = {
+	op?: string;
+	credentialId?: number;
+	acceptMonthlyPrice?: string;
+	control?: { operation?: string };
+};
 type DesktopResponse = { status: number; body: unknown };
 
 const ok = (result: unknown): DesktopResponse => ({
@@ -50,6 +65,17 @@ const LOCAL_READ = {
 	active_credential_id: null,
 };
 
+const MONTHLY_PRICE = "0.05";
+const VERIFIED = {
+	...LOCAL_READ,
+	step: "complete",
+	configured: true,
+	verified: true,
+	url: "https://phone.fixture.example.test",
+	remedy: null,
+};
+let connected = false;
+
 const bridge = async (request: BridgeRequest): Promise<DesktopResponse> => {
 	switch (request?.op) {
 		case "capabilities":
@@ -60,7 +86,39 @@ const bridge = async (request: BridgeRequest): Promise<DesktopResponse> => {
 				features: { radient: 1, tunnel_setup: 1, tunnel_remedy_kinds: 1 },
 			});
 		case "tunnel.setup.read":
-			return ok(LOCAL_READ);
+			return ok(connected ? VERIFIED : LOCAL_READ);
+		case "tunnel.setup.plan":
+			return ok({
+				...(connected
+					? VERIFIED
+					: {
+							...LOCAL_READ,
+							step: "quote",
+							blocked_on: "quote",
+							ready: true,
+							quote: {
+								monthly_price_usd: MONTHLY_PRICE,
+								positive_balance: true,
+								eligible: false,
+								account_valid: true,
+							},
+							remedy: {
+								...LOCAL_READ.remedy,
+								kind: "accept_quote",
+								text: "Accept only if you agree:",
+							},
+						}),
+				source: "fresh",
+			});
+		case "tunnel.setup.run":
+			if (
+				request.credentialId === LOCAL_READ.credential_id &&
+				request.acceptMonthlyPrice === MONTHLY_PRICE
+			) {
+				connected = true;
+				return ok({ ...VERIFIED, source: "fresh" });
+			}
+			break;
 		case "radient.request":
 			if (request?.control?.operation === "account")
 				return ok({
@@ -120,9 +178,35 @@ const Frame: FC = () => {
 	);
 };
 
+const SettingsPreview: FC = () => {
+	const open = useSettingsDialogStore(
+		(state) => state.open && state.panel === "account",
+	);
+	const close = useSettingsDialogStore((state) => state.closeSettings);
+	return (
+		<Dialog open={open} onOpenChange={(next) => !next && close()}>
+			<DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto">
+				<DialogTitle>Radient account</DialogTitle>
+				<DialogDescription>
+					Settings preview with fixture data.
+				</DialogDescription>
+				<PhoneAccessBlock offerSignIn searchRow="radient.phone-access" />
+			</DialogContent>
+		</Dialog>
+	);
+};
+
 const meta: Meta = {
 	title: "Providers/Phone access offer",
 	parameters: { layout: "fullscreen" },
+	decorators: [
+		(Story) => (
+			<>
+				<Story />
+				<SettingsPreview />
+			</>
+		),
+	],
 };
 export default meta;
 

@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "locale": "vi",
+  "namespace": "ui.media_jobs",
+  "date": "2026-12-12",
+  "instance": "278fc31a19b6-vi",
+  "auditor": "i18n-auditor",
+  "session": "278fc31a19b6",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "None observed",
+  "independent_from_translator": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "ffb9513ab8b8",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "fallback": "None reported in delegation"
+  },
+  "provenance": "Independent consolidated i18n audit. Locale suffix scopes the receipt, not a new reviewer. Translator identity per manager delegation.",
+  "base_revision": "f9bc4c87983990df02e4fcf28f336334acdade93",
+  "scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase.",
+  "keys": [
+    "ui.media_jobs.video.queued",
+    "ui.media_jobs.video.unavailable",
+    "ui.media_jobs.video.stop_requested",
+    "ui.media_jobs.music.partial",
+    "ui.media_jobs.music.save_failed",
+    "ui.media_jobs.stop_requested"
+  ],
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.media_jobs.json",
+    "context": "src/i18n/catalogues/en/ui.media_jobs.context.json",
+    "target": "src/i18n/catalogues/vi/ui.media_jobs.json"
+  },
+  "source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+  "context_sha256": "d605887ade028621a0780aa9e95eaa68a4d8baa76fffb03157e25e4cf6ba13e3",
+  "target_sha256": "d7bff3005ef4e1aaf85c8cf15035b6b9c39deca57993ecd763958502deaaec33",
+  "style_reference": {
+    "repository": "local-operator",
+    "revision": "158fa6cd0d8a35a3190b97c46534753b93919652",
+    "sha256": {
+      "i18n/glossary.md": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "i18n/style-guides/vi.md": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+    }
+  },
+  "status": "passed",
+  "findings": [],
+  "notes": {
+    "review": "Bản nhạc names the playable output. Vẫn có thể leaves completion and charging open. Retrieval avoids paying twice. NFC text.",
+    "execution": "Bundled messages.t/translateRaw via esbuild and Node 24. Checked ICU AST types and every Intl.PluralRules category by total, raw vs display, unknown-locale English fallback, missing ready, unknown key and ~35% pseudo expansion via registerCatalogue. Fractional/million samples stress grammar, not job limits.",
+    "limitations": "No width cap in the sidecar. No app layout, font shaping, provider, billing or approval execution claim."
+  },
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/vi/ui.media_jobs/278fc31a19b6-vi/render.json",
+      "sha256": "d159f6f78ab0cf94a756d2e8cc471a9d1825a6e6c00dd8f67166b1aff17bf709",
+      "kind": "Synthetic formatter results; not a screenshot or a provider transaction"
+    }
+  ],
+  "portable_receipt": "i18n/receipts/278fc31a19b6-vi.json"
+}

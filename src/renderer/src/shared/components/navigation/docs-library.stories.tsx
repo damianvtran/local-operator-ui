@@ -2152,7 +2152,6 @@ const AppShell: FC<{
 														goalHistory={[]}
 														goalHistoryTruncated={false}
 														goalCapable={false}
-														goalPresent={false}
 														onCloseDocument={() => {}}
 														sessionLive={true}
 														codeNeedsAttention={codeNeedsAttention}
@@ -3080,7 +3079,7 @@ export const AgentHub: Story = {
 const AgentHubScene = () => (
 	<PageFrame>
 		<HubHold />
-		<AgentHubPage />
+		<AgentHubPage initialView="agents" />
 	</PageFrame>
 );
 

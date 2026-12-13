@@ -111,6 +111,27 @@
 	}
 }
 
+/* The bars breathe about their own centres, never the SVG's origin. Matching
+ * eased ends make the travelling crest loop without a reset or blank frame. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-music-motif][data-active] rect {
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: lo-music-crest 2.7s ease-in-out infinite;
+	}
+}
+@keyframes lo-music-crest {
+	0%,
+	100% {
+		transform: scaleY(1);
+		opacity: 1;
+	}
+	50% {
+		transform: scaleY(0.48);
+		opacity: 0.62;
+	}
+}
+
 /* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
  * Two grid-stacked layers share one persistent element so active->settled
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
@@ -1020,21 +1041,49 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	margin-block-end: 4px;
 	border-radius: var(--radius-md, 6px);
 }
-/* Opaque `/browser` route omnibox hover (glass off): lifts monotonically on
- * all 41 dark themes (5% ink into elevated; min ΔE00 2.57, 0 recessions,
- * resolving `arcade`'s 1.00:1 no-op) and applies a gentle 2% ink step on all
- * 18 light themes that stays strictly brighter than `surface` (0 polarity flips). */
-html.dark:not([data-glass~="sidebar"]):not([data-glass~="pane"])
-	[data-browser-omnibox][data-surface-ground="surface"]:not(
-		[data-disabled="true"]
-	):not(:has([data-lo-input]:focus-visible)):hover {
-	background-color: color-mix(in srgb, var(--lo-ink) 5%, var(--lo-elevated));
+/* Browser and docked Right Canvas tabs share the outer surface. Mixing toward
+ * ink lifts dark fills and deepens light ones. On the narrow elevated sheet
+ * the extra point keeps selection distinct from row-hover on light palettes. */
+[data-browser-pill-tab],
+[data-right-canvas-strip-surface="header"] [data-right-canvas-tab] {
+	--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 15%, var(--lo-surface));
 }
-html:not(.dark):not([data-glass~="sidebar"]):not([data-glass~="pane"])
-	[data-browser-omnibox][data-surface-ground="surface"]:not(
-		[data-disabled="true"]
-	):not(:has([data-lo-input]:focus-visible)):hover {
-	background-color: color-mix(in srgb, var(--lo-ink) 2%, var(--lo-elevated));
+[data-right-canvas-strip-surface="overlay"] [data-right-canvas-tab] {
+	--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 16%, var(--lo-elevated));
+}
+[data-browser-omnibox] {
+	--browser-omnibox-ground: var(--lo-canvas);
+	--browser-omnibox-rest-weight: 7%;
+	--browser-omnibox-aim-weight: 9%;
+	/* A muted URL path and placeholder must stay readable on the new fill. */
+	--browser-omnibox-secondary: color-mix(
+		in srgb,
+		var(--lo-ink) 30%,
+		var(--lo-ink-dim)
+	);
+}
+[data-browser-omnibox][data-surface-ground="surface"] {
+	--browser-omnibox-ground: var(--lo-surface);
+}
+[data-browser-omnibox][data-surface-ground="elevated"] {
+	--browser-omnibox-ground: var(--lo-elevated);
+}
+[data-browser-omnibox]:not([data-disabled="true"]) {
+	--browser-omnibox-weight: var(--browser-omnibox-rest-weight);
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) var(--browser-omnibox-weight),
+		var(--browser-omnibox-ground)
+	);
+	&:is(:hover, :has([data-lo-input]:focus-visible)) {
+		--browser-omnibox-weight: var(--browser-omnibox-aim-weight);
+	}
+	& [data-lo-input]::placeholder {
+		color: var(--browser-omnibox-secondary);
+	}
+	&:has([data-lo-input]:focus-visible) {
+		outline-color: var(--browser-omnibox-focus, var(--lo-accent));
+	}
 }
 /* The route chrome holds the 40px pill tab strip plus the 40px URL bar on
  * `bg-surface`; reserving both rows while pending keeps 0px vertical shift. */
@@ -1409,7 +1458,7 @@ html:not(.dark):not([data-glass~="sidebar"]):not([data-glass~="pane"])
  * Under reduced motion the global cap gives every element a 0.01 ms
  * `transition-duration`. An element that has not been scrolled yet carries no
  * `data-lo-scrollbar` and so keeps the initial `transition-property: all`. A new
- * chat's first send flips this scroller from `p-0 grow-0` to `p-4 grow`, and the
+ * chat's first send expands this scroller from zero padding to its reading inset, and the
  * transition painted the start value for one frame. Measured on the built app:
  * the echo sat at y 124 for two frames, then 140.
  *
@@ -2702,6 +2751,7 @@ html [data-right-canvas-tab][role="tab"]:focus-visible {
 html [data-browser-pill-tab] button:focus-visible,
 html [data-browser-pill-tab] [role="tab"]:focus-visible {
 	outline-offset: -2px;
+	outline-color: var(--browser-tab-accent, var(--lo-accent));
 }
 /* The pill omnibox owns the unified focus outline via `:has([data-lo-input]:focus-visible)`;
  * clear the inner input's unlayered outline so the pill never renders a double ring. */
@@ -3572,6 +3622,38 @@ html[data-glass~="sidebar"]
 	animation: none;
 }
 
+/* Keep the inline picture inside CanonicalImage from reserving text descent
+ * below its tile. Sent files already use flex; other image rows stay inline. */
+[data-user-media] > .inline-block {
+	display: flex;
+}
+
+/* A quieter version of the dock's top catchlight. Only the image layer:
+ * the bubble and expanded Overview (panel or overlay) keep their fills and glass.
+ * Keep the wash at the top even when a long prompt is expanded. */
+@media (forced-colors: none) {
+	[data-user-bubble],
+	[data-overview-card="expanded"] {
+		background-image: linear-gradient(
+				90deg,
+				transparent,
+				light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 10%)) 36% 60%,
+				transparent
+			),
+			linear-gradient(
+				180deg,
+				light-dark(
+					color-mix(in srgb, var(--lo-ink) 2%, transparent),
+					rgb(255 255 255 / 3%)
+				),
+				transparent 36px
+			);
+		background-position: 9% top, center top;
+		background-size: 61% 1px, 100% 100%;
+		background-repeat: no-repeat;
+	}
+}
+
 .composer-dock-editor {
 	display: flex;
 	flex-direction: column;
@@ -3680,9 +3762,14 @@ html:not([data-glass]):has([data-workspace-inset])
 	--composer-dock-shelf-gloss: 12%;
 }
 
-/* Inset content well — solid mode mirrors `.composer-dock-editor` with full
- * theme `elevated` fill, specular top ridge, soft sheen wash and top highlight. */
-[data-quick-picker] [data-picker-well] {
+/* Inset content well and floating receipts share the composer's short ridge
+ * and faint vertical wash. Beat Sonner's injected background shorthand without
+ * replacing its geometry, transitions or close-button placement. */
+[data-quick-picker] [data-picker-well],
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
 	background-color: var(--lo-elevated);
 	background-image: linear-gradient(
 			90deg,
@@ -3701,6 +3788,40 @@ html:not([data-glass]):has([data-workspace-inset])
 	background-position: 9% top, center top;
 	background-size: 61% 1px, 100% 100%;
 	background-repeat: no-repeat;
+}
+
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
+	border: 0;
+}
+
+/* Sonner resets outlines and supplies a grey focus shadow. Use a theme
+ * outline instead, leaving the card's one overlay shadow intact. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible,
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	box-shadow: none;
+}
+
+@media (forced-colors: active) {
+	[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+	[data-sonner-toaster]
+		[data-sonner-toast][data-styled="true"]
+		[data-close-button] {
+		background-image: none;
+		outline: 1px solid CanvasText;
+	}
+}
+
+[data-quick-picker] [data-picker-well] {
 	box-shadow: inset 0 1px 0
 		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
 }
@@ -4672,67 +4793,70 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Pill omnibox, find pill, and concentric empty-state discs over Window glass:
- * scoped to `/browser`'s outer shell chrome (both `Sidebars only` and `Full app`)
- * and glass panes only (never narrow solid overlay sheets), with a subtle hover
- * step and input-scoped focus deepening. */
+/* Only the two glass bands take a translucent tab fill. The solid elevated
+ * sheet needs the same stronger focus and glyph inks, not the glass fill. */
+:is(
+		html[data-glass~="sidebar"] [data-browser-route-chrome],
+		html[data-glass~="pane"]
+			:is([data-browser-route-chrome], [data-glass-region="pane"]),
+		html[data-glass~="sidebar"] [data-workspace-header],
+		[data-right-canvas-strip-surface="overlay"]
+	) {
+	--browser-glass-accent: color-mix(
+		in srgb,
+		var(--lo-ink) 35%,
+		var(--lo-accent)
+	);
+	&[data-browser-route-chrome] [data-browser-pill-tab],
+	&[data-workspace-header] [data-right-canvas-tab] {
+		--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 11%, transparent);
+	}
+	&[data-browser-route-chrome] [data-browser-pill-tab][data-active="true"],
+	& [data-right-canvas-tab][data-active="true"] {
+		--browser-tab-accent: var(--browser-glass-accent);
+		--browser-tab-ink-dim: color-mix(
+			in srgb,
+			var(--lo-ink) 20%,
+			var(--lo-ink-dim)
+		);
+		/* Canvas also uses ordinary role utilities for the inset focus outline,
+		 * non-browser icons, console/review dots and failed subagent mark. */
+		&[data-right-canvas-tab] {
+			--color-accent: var(--browser-tab-accent);
+			--color-ink-dim: var(--browser-tab-ink-dim);
+			--color-info: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-info));
+			--color-warning: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-warning));
+			--color-danger: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-danger));
+		}
+	}
+	&:where([data-browser-route-chrome], [data-glass-region="pane"])
+		[data-browser-omnibox] {
+		--browser-omnibox-ground: transparent;
+		--browser-omnibox-aim-weight: 8%;
+		--browser-omnibox-secondary: color-mix(
+			in srgb,
+			var(--lo-ink) 55%,
+			var(--lo-ink-dim)
+		);
+		--browser-omnibox-focus: var(--browser-glass-accent);
+	}
+}
+/* Find and the empty-state discs keep their shared glass field treatment. */
 html[data-glass~="sidebar"]
 	[data-browser-route-chrome]
-	:is(
-		[data-browser-omnibox]:not([data-disabled="true"]),
-		[data-browser-find-input]
-	),
+	[data-browser-find-input],
 html[data-glass~="pane"]
 	:is(
 		[data-browser-route-chrome],
 		[data-workspace-browser],
 		[data-glass-region="pane"]
 	)
-	:is(
-		[data-browser-omnibox]:not([data-disabled="true"]),
-		[data-browser-find-input]
-	),
+	[data-browser-find-input],
 html[data-glass~="pane"] [data-workspace-browser] [data-browser-emblem-disc],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-field) * 100%),
-		transparent
-	);
-}
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-omnibox]:not([data-disabled="true"]):hover,
-html[data-glass~="pane"]
-	:is(
-		[data-browser-route-chrome],
-		[data-workspace-browser],
-		[data-glass-region="pane"]
-	)
-	[data-browser-omnibox]:not([data-disabled="true"]):hover {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc((var(--lo-glass-a-field) + 0.03) * 100%),
-		transparent
-	);
-}
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-omnibox]:not([data-disabled="true"]):has(
-		[data-lo-input]:focus-visible
-	),
-html[data-glass~="pane"]
-	:is(
-		[data-browser-route-chrome],
-		[data-workspace-browser],
-		[data-glass-region="pane"]
-	)
-	[data-browser-omnibox]:not([data-disabled="true"]):has(
-		[data-lo-input]:focus-visible
-	) {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
 		transparent
 	);
 }
@@ -5073,21 +5197,6 @@ html[data-glass~="canvas"]
 	[data-tour-tag="files-scroller"]
 	[data-glass-selected] {
 	background-color: var(--color-row-selected);
-}
-/* Active pill tabs in the outer 40px shell top bar (both docked Right Canvas
- * and `/browser` route) use the same translucent selected-row ink veil as the
- * left sidebar's active row so they blend seamlessly over shell glass. */
-html[data-glass~="sidebar"]
-	[data-workspace-header]
-	[data-right-canvas-tab][data-glass-selected],
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-pill-tab][data-glass-selected] {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
-		transparent
-	);
 }
 /*
  * A WELL'S SELECTED SEGMENT ON A PANE'S OWN TRACK (the chat rail's updates
@@ -5930,6 +6039,11 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 /* Share the overlay with the app navigation controls even in a collapsed layout.
  * The sidebar width is the physical distance already spent on that edge. */
 :root [data-desktop-navigation-shell] [data-workspace-header] {
+	/* The shell lane already covers this row. Electron takes the last region
+	 * at each point, so when the sidebar collapses, a second drag rect here
+	 * would reclaim the navigation buttons under the header's padding. Report
+	 * no rect (not `no-drag`, which would also erase the draggable gaps). */
+	-webkit-app-region: initial;
 	--workspace-left-column: var(--workspace-sidebar-w, 0px);
 	--workspace-right-column: 0px;
 	--workspace-header-trailing-extra: max(

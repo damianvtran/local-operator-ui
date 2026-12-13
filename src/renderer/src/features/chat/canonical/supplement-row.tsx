@@ -76,9 +76,12 @@ import {
 	BrokenAttachment,
 	RetryableAttachment,
 } from "../components/message-item/attachment-frame";
+import { CalmReceiptDisclosure } from "../components/trace/calm-receipt-disclosure";
 import type { CanvasPane } from "../utils/canvas-pane";
 import { useCanvasPane } from "../utils/canvas-pane";
 import { fileKind } from "../utils/file-kind";
+import { providerSettingsAction } from "./provider-error-guidance";
+import { ProviderActions } from "./provider-recovery";
 import { SoundPlayer } from "./sound-player";
 import {
 	FileActionsMenu,
@@ -1024,14 +1027,21 @@ export const SupplementRow = memo(function SupplementRow({
 						data-supplement-diagnostic=""
 					>
 						<p>{failureExplanation(record)}</p>
-						{((record.attempts?.length ?? 0) > 0 ||
+						{record.cause === "provider_quota" ? (
+							// Highlights can use a pinned model or their own fallback ladder.
+							// Changing the chat's session model cannot repair that selection.
+							<ProviderActions
+								action={providerSettingsAction()}
+								quota={false}
+							/>
+						) : null}
+						{(record.model ||
+							(record.attempts?.length ?? 0) > 0 ||
 							(record.detail?.length ?? 0) > 0) && (
-							<Disclosure
+							<CalmReceiptDisclosure
 								open={detailsOpen}
 								onOpenChange={setDetailsOpen}
-								rowClassName="min-h-6 py-0"
-								chevronClassName="text-ink-dim"
-								summary={t("ui.chat.canonical.supplement.details.summary")}
+								label={t("ui.chat.canonical.supplement.details.summary")}
 							>
 								<div className="max-h-[min(320px,40vh)] overflow-auto break-words font-mono text-ink-dim">
 									{record.model && (
@@ -1050,7 +1060,7 @@ export const SupplementRow = memo(function SupplementRow({
 										<p key={line}>{diagnosticDisplay(line)}</p>
 									))}
 								</div>
-							</Disclosure>
+							</CalmReceiptDisclosure>
 						)}
 					</div>
 				)}

@@ -1,0 +1,110 @@
+{
+	"schema": 1,
+	"namespace": "ui.hub.pages",
+	"status": "translated",
+	"scope": "Six new messages for adding a team and searching the current page. Translation only; no independent audit or rendered fit verdict.",
+	"recorded_utc": "2026-12-12T19:52:30+00:00",
+	"worktree_base": "3ade472bd5f12549b26163fe723e9b3b6a46def4",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "5b603816655a",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.hub.pages.json",
+		"sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.hub.pages.context.json",
+		"sha256": "17deff86215f9035ed5f5ea6b8692362b32bf0cee600a03b6d79e9d57b38c105"
+	},
+	"reference": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		}
+	},
+	"new_keys": [
+		"ui.hub.pages.teams.sign_in",
+		"ui.hub.pages.teams.add_sign_in",
+		"ui.hub.pages.teams.add_failed",
+		"ui.hub.pages.teams.adding",
+		"ui.hub.pages.teams.added",
+		"ui.hub.pages.teams.page_only"
+	],
+	"revised_keys": [],
+	"unchanged_values_per_locale": 66,
+	"targets": {
+		"es": {
+			"path": "src/i18n/catalogues/es/ui.hub.pages.json",
+			"sha256": "9d5558e1ddc6317f3ad54caebc56c7d347a0802c52ab20a06ed0b74508e62199",
+			"style_guide": {
+				"path": "i18n/style-guides/es.md",
+				"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+			},
+			"key_count": 72
+		},
+		"fr": {
+			"path": "src/i18n/catalogues/fr/ui.hub.pages.json",
+			"sha256": "49f02af8679339b6da466ed3cb70d7c23abc0a1988c69d838a40a6656d6ed069",
+			"style_guide": {
+				"path": "i18n/style-guides/fr.md",
+				"sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+			},
+			"key_count": 72
+		},
+		"hi": {
+			"path": "src/i18n/catalogues/hi/ui.hub.pages.json",
+			"sha256": "c9e58f6be50bda0982af4bc3d000d8999b6fb3835c09ec833b45c14905a26933",
+			"style_guide": {
+				"path": "i18n/style-guides/hi.md",
+				"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+			},
+			"key_count": 72
+		},
+		"ru": {
+			"path": "src/i18n/catalogues/ru/ui.hub.pages.json",
+			"sha256": "8ee32f10cc18c3d3900476ff2970a007a44745c63204522676dce148a4639f33",
+			"style_guide": {
+				"path": "i18n/style-guides/ru.md",
+				"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+			},
+			"key_count": 72
+		},
+		"ur": {
+			"path": "src/i18n/catalogues/ur/ui.hub.pages.json",
+			"sha256": "5d317da1c492609ed7ee10b66de79f6df3f2293cff5d1cf7f95dcf3dc5f3934e",
+			"style_guide": {
+				"path": "i18n/style-guides/ur.md",
+				"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+			},
+			"key_count": 72
+		},
+		"vi": {
+			"path": "src/i18n/catalogues/vi/ui.hub.pages.json",
+			"sha256": "a983b37201041f3f32e54c0954de393969119d6a3aab38e9b7f9db6fc262b886",
+			"style_guide": {
+				"path": "i18n/style-guides/vi.md",
+				"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+			},
+			"key_count": 72
+		},
+		"zh-CN": {
+			"path": "src/i18n/catalogues/zh-CN/ui.hub.pages.json",
+			"sha256": "422d409525dbb2abd9b4111a5b0becd729e8db4f2c3f93411e78add525616742",
+			"style_guide": {
+				"path": "i18n/style-guides/zh-CN.md",
+				"sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+			},
+			"key_count": 72
+		}
+	},
+	"translator_notes": [
+		"Recovery uses the existing Add team action, not pull. The success message interpolates the display name, and the search hint refers only to teams on the current page.",
+		"Bundled desktop t() matched the catalogues for 64 outputs across eight locales, including Latin, Urdu and mixed-script team names. The runtime isolated the Latin name in Urdu.",
+		"No numeric width limits in these six entries. The sign-in recovery sentence is intended to wrap below the row."
+	]
+}

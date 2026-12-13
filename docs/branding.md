@@ -193,8 +193,12 @@ own hover are actually read, and neither was measured before the legibility pass
 which is how `ink-dim` came to sit at 3.91:1 on a selected row in `cyberpunk` with
 every gate green.
 
-**The user message block's fill is a role of its own.** `message-surface` is the
-block's own surface — not a fifth ground and not a state: the fill **is** the block's
+**The user message block's fill is a role of its own.** A static, softer version
+of the Nested dock's top sheen sits over the user text bubble and the expanded
+Overview panel (including its overlay), not sent media or the minimized control.
+It adds no shadow or border, leaves each fill and glass veil intact and drops
+out in forced colours. `message-surface` is the block's own surface — not a
+fifth ground and not a state: the fill **is** the block's
 boundary (the border D10 retired was "the third and loudest mark on the quietest object
 in the transcript"), so it carries a findability floor of its own — **ΔE00 4.0 off the
 canvas** it is drawn on, with a **≥ 2.5 `L*`** step — authored as the first clearing step along
@@ -952,10 +956,10 @@ route inventory and body boundary.
   column ([`RightCanvasTabStrip`](../src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx)
   with `surface="header"`). Tabs render as floating pills separated from close
   by a flexible window-drag spacer; inactive pills rest clear and the active
-  pill marks itself with a quiet `row-selected` tint (on glass, the translucent
-  selected-row ink veil rather than an opaque plate) with no bottom rail or
-  accent underline. When narrow, Right Canvas opens as a solid `bg-elevated`
-  overlay sheet carrying its own inline pill strip (`surface="overlay"`). Native
+  pill shares the Browser route's ink step off `surface` (a translucent ink
+  veil on glass), without a bottom rail or accent underline. When narrow,
+  Right Canvas opens as a solid `bg-elevated` overlay sheet. Its inline pills
+  (`surface="overlay"`) step toward ink from `elevated` instead. Native
   Browser owns its separate outer tab/address chrome (`[data-browser-route-chrome]`)
   and native rounded `WebContentsView` clipping.
 - **Centered conversation inset, left checkpoint ticks, and far-right scrollbar.**
@@ -966,10 +970,18 @@ route inventory and body boundary.
   navigation ticks live on the inline-start edge (`start-3` / `12px`, left in
   LTR, right in RTL) via
   [`CheckpointRail`](../src/renderer/src/features/chat/canonical/checkpoint-rail.tsx):
-  user turns only (zero background turn naming), 12x1.5px dashes on a fixed 8px
-  pitch, quiet ink-disabled to ink-muted hover/active ramp, inward-opening
-  preview tooltip (`side="right"` in LTR, `side="left"` in RTL), hiding cleanly
-  below a 900px chat column. Top and bottom scroll fades appear only while more
+  user turns only (zero background turn naming), 6px dots on a fixed 11px
+  pitch with the full 24px-wide row hittable. Unloaded dots are smaller, the
+  preview dot grows to 8px and the reading position keeps the strongest ink.
+  The inward-opening 288px preview (`side="right"` in LTR, `side="left"` in
+  RTL) separates passive quote chips from the two-line prompt, shows up to
+  three lines of a verified closing answer when resident, and aligns turn and
+  local date/time below. The rail hides below a 900px chat column.
+  Leave 24px above the first message inside the inset. On a local follow-up,
+  keep roughly a quarter of the viewport for context and let the new prompt,
+  answer and activity line fill the rest. A short answer stays in place; a
+  long one follows the native tail without carrying a blank page below it.
+  Top and bottom scroll fades appear only while more
   content can scroll past that edge, clear at endpoints, and never cover the
   composer or controls.
 - **Floating top-right Overview card.**
@@ -1625,7 +1637,7 @@ never bleed past rounded corners or tear against macOS vibrancy.
 On `main`, Notifications paints `data-glass-region="canvas"` directly, docked
 Right Canvas blends on `bg-canvas` when opaque and `data-glass-region="pane"`
 when glass is active (with its outer-bar active tab pill using the translucent
-selected-row ink veil rather than an opaque slab, and narrow Right Canvas
+Browser tab ink veil rather than an opaque slab, and narrow Right Canvas
 overlays rendering solid `bg-elevated`), and the shared Markdown WYSIWYG gates
 `data-glass-plane="clear"` strictly on active glass
 (`data-glass-plane={glassSurface ? "clear" : undefined}`). On `main`, Library
@@ -1775,7 +1787,8 @@ opaque root behind opaque descendants.
 | Well behind blocks | `data-glass-well="clear"` paints nothing | a well-as-ink never sits under a veil |
 | Lane (the Projects board's well and column strip) | `data-glass-lane`: the derived scheme role (`sunken` dark / `surface` light) at a scale of the page alpha, over the page glass | the card's veil is the only ink under its text; a wash that tracks the slider keeps its step at every frosted/clear position instead of one |
 | Segmented-control tracks, bands | ink overlay at 0.05 (`data-glass-well` or `role=tablist`) | a track is a well, not a block |
-| Row hover / selected (nav, list rows, rail, tabs, the active browser tab) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
+| Selected Browser and docked Right Canvas tabs | palette `ink` at 0.11 over the glass | shared stronger step off the outer band, distinct from hover |
+| Row hover / selected (nav, list rows, rail, other tabs) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
 | Text fields, outlined controls, segmented-control tracks | ink overlay at 0.05; `border-control` mixed toward `ink` by `controlMix` | the BORDER carries the 3:1 edge, the fill only lifts it |
 | Focus | `outline`, never a fill; `accent` held 3:1 against the glass ground | unchanged from section 6 |
 | Pressed (`active:bg-sunken`) | stays opaque `sunken` | a sub-200 ms state of the control, not a surface |
@@ -1945,7 +1958,7 @@ equally important**, and the interface must not present them as though they are.
    only thing on screen that needs a decision, and it must be unmissable —
    its own affordance, not a paragraph that happens to end in a question mark.
 2. **The answer.** Prose addressed to the user, at full reading weight.
-3. **What the agent did.** One line per action. Quiet, monospace, subdued ink.
+3. **What the agent did.** One line per action. Quiet, sans-serif, subdued ink.
    Enough to answer "what is it doing?" at a glance and to audit afterwards.
 4. **How it did it** — code, stdout, logs, diffs. Behind a disclosure. Available
    in one click, never shown by default.
@@ -1982,8 +1995,15 @@ equally important**, and the interface must not present them as though they are.
   `· N failed` tally), while preserving the full chronological intent list, step
   count, and duration in the hover tooltip. Receipt-only bars keep their noun
   labels (`Message from <name>`, `Peer messages · 3`, `Wake`, `Job result`).
-  Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed body
-  (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
+  Individual monitors use `Monitor update` and the watch name when known.
+  Consecutive tool-group bars use at most 8px of slot padding; prose and
+  notices keep their usual block spacing. A wake clock belongs to the actual
+  receipt in the expanded details, not a standalone transcript row.
+  Expanding a bar reveals flat activities inside a quiet left-railed body
+  (`ms-1 border-s border-hairline ps-3`), not a second layer of groups.
+  Each action or receipt uses the same muted sans label and inline trailing
+  chevron inside and outside that body. One click opens its own details;
+  an activity with nothing more to show is a static line without a chevron. Streaming
   assistant prose always pins visibly outside collapsed bars, and a lone opening
   receipt with no preceding user row, no closing answer, and no older rows stays
   uncondensed inline so its verdict or request remains readable while any
@@ -2031,8 +2051,14 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   **360**, so a flat 320 would take 89% of the reader's window for one detail.
   The `vh` half is what honours both. The block's own scroll and the `N more
   lines` footer stay, so nothing is unreachable at the short end.
-- A trace line names the action in the **user's** terms and the object in
-  monospace: "Read `invoices/march.csv`", not "Executing Code".
+- Prefer the activity’s actual intent over a raw command or output. Without an
+  intent, use a localized verb and identifying object. Keep monospace for actual
+  machine payloads in the expansion, not the activity label.
+- Warnings and errors explain the problem without a category slug. Show the
+  actionable sentence or a precise summary; keep full diagnostics one click
+  away. Put remedies outside the disclosure. On a writable local chat, quota
+  recovery opens the existing model picker or prepares an editable failover
+  question. It never sends a message or changes settings on its own.
 - Prefer one disclosure idiom app-wide. Two competing expand/collapse patterns
   is a bug, not a style choice.
 - Never show a spinner and a trace line for the same action; the line's own
@@ -2067,8 +2093,10 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   as an aside and the agent's answer read as the document. A cap on the answer
   puts a second left edge in the column, which reads as a mistake rather than as
   a decision. **The user card is an aside by its own width, not by a cap on its
-  text**: the prose inside the card fills it and follows it as a reply quote or
-  an attachment widens it. A measure on the text instead of on the box leaves
+  text**: the prose inside the card fills it and follows it as a reply quote
+  widens it. Sent files and picture thumbnails wrap above the card on the same
+  trailing edge, with an 8px gap. They never widen the card; attachment-only
+  turns have no empty card. A measure on the text instead of on the box leaves
   the words centre-constrained inside a wider card, with equal slack on each
   side — an operator report from 2026-09-16.
   **If a reading measure is ever wanted back on agent output, it must narrow
@@ -2473,25 +2501,38 @@ being fetched and nothing has been painted, the pane shows the cold indicator.
 Never a skeleton **over** painted rows, and never the empty state — the
 indicator is the honest shape of not knowing.
 
-**An arrival must not move anything.** The unseen mark used to be
-`font-semibold` on a row whose title is `flex-1 truncate`, so the marking event
-rewrote the visible string and re-truncated text under the reader's cursor. It
-now lands in the reserved status slot as an **ink step on the existing glyph**:
-the glyph takes `text-success`. A glyph carrying its own meaning — `danger` for a
-failed turn, `warning` for a parked approval — keeps it, since an unread arrival
-must not erase information the user needs. The unread semantic therefore travels
-in the accessible NAME beside the ink: the status slot's screen-reader name gains
-`, unread` exactly when an unseen `complete` takes its `text-success` step, which
-is the case the ink itself carries and the one a reader cannot hear otherwise.
-It is that narrow on purpose — the status slot's own test pins that an
-acknowledged row renders identically to an unacknowledged one for every other
-code, so a name that changed for a `danger` or `warning` row would be a second,
-untrue statement about a turn the user still needs to see. Every OTHER code
-re-inks, including `complete`:
-a session that finished while you were elsewhere is the case the mark was built
-for, and a green check does not distinguish read from unread. A running turn
-keeps its motion, which is a fact about the turn rather than a colour. Layout
-never changes, which is the whole point: the mark is a state, not a redraw.
+**Chat attention.** The default order is **Pinned → Unread → Running →
+Today → Yesterday → This week → Older**. Omit empty sections. Pinned and
+running conversations keep their place, not a second copy in Unread. A reply
+to a person, an outstanding question, or an explicit agent callout belongs
+here; ordinary automation does not. Later background work neither bumps an
+unread answer nor replaces its read target. The Created basis still uses birth.
+
+Only a named, unread reply to a person earns the trailing **6px dot** and
+one spoken “unread”. An ambient completion or legacy status alone is not
+proof of a reply. Use the active theme’s `accent`, including for pinned and
+working rows, with **8px** before the dot and no empty slot on read rows.
+Keep it outside the hover fade. No title weight change, row tint, glow or
+motion. A queued question uses an `ink-muted` question bubble and count, even after reading.
+A question alone does not draw a dot. A blocking approval uses a `warning`
+shield, so even identical theme colours cannot disguise a gate as a queued
+question. A failure owns the `danger` glyph until work or a gate displaces
+it; then the dot carries the unread state independently. In forced colours
+use system ink. Graphics owe ≥3:1 and text ≥4.5:1 at rest, hover and selection.
+
+Opening a row, including the selected row, reads the reply it showed once
+the conversation is live, even if the reply has scrolled away. Passive views
+still need a visible result. A later reply needs its own receipt. An explicit
+notice can promote a row but never draws a chat dot. It stays unread until
+read in Notifications; the row menu opens that conversation’s updates. The
+bulk action names and counts only message receipts, keeps its count at compact
+widths, and explains where to read agent updates. Hiding **Unread** restores
+its rows to their calendar sections; it does not hide those chats.
+
+When a read moves a conversation between sections, retain its selection and
+keyboard focus by ID. Preserve the row under a stationary pointer through
+incidental refreshes, even if a new priority row displaces the last row on a
+full page. Count a held row only once. Scrolling or a new gesture takes precedence.
 
 **A conversation this machine does not have.** One sentence, its meaning, and
 the way out: `This conversation is no longer on this machine.` / `It was

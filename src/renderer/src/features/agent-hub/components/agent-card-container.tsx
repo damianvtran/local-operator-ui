@@ -11,6 +11,8 @@ import { AgentCard } from "./agent-card";
 
 type AgentCardContainerProps = {
 	agent: Agent;
+	onDetails: (expanded: boolean) => void;
+	restorePreview?: boolean;
 	/**
 	 * The viewer's relationship to this agent, read once for the whole page by
 	 * `useAgentStatusesQuery` and passed down.
@@ -49,6 +51,8 @@ type AgentCardContainerProps = {
  */
 export const AgentCardContainer: React.FC<AgentCardContainerProps> = ({
 	agent,
+	onDetails,
+	restorePreview,
 	status,
 	viewerStateKnown = true,
 	orgName = null,
@@ -120,6 +124,8 @@ export const AgentCardContainer: React.FC<AgentCardContainerProps> = ({
 
 	return (
 		<AgentCard
+			onDetails={onDetails}
+			restorePreview={restorePreview}
 			agent={agent}
 			isLiked={isAuthenticated && isLiked}
 			isFavourited={isAuthenticated && isFavourited}

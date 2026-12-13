@@ -5,14 +5,9 @@ import { build, transform } from "esbuild";
 import { JSDOM } from "jsdom";
 
 /*
- * The busy-send delivery path, driven through the SHIPPED composer.
- *
- * Source-regex "wiring" tests pin that the Enter sites call `sendKeyOf`; this
- * file mounts the real `MessageInput`, types text and presses a bound chord,
- * and asserts what the composer handed the page: the `delivery` option. The
- * store half — `admitChatDraft` putting `delivery` on the `sessions.message`
- * body — is the same real path `busy-delivery-desktop.test.mjs` drives, so
- * together they prove chord press -> page -> body without a DOM-only claim.
+ * Slash picks driven through the shipped `MessageInput` in an isolated DOM.
+ * Approval cases count composer dispatches. Rename also mounts the real
+ * dispatcher, picker outlet and header; only the owner's transport is fake.
  *
  * The world is built BEFORE the bundle is imported, because the stores
  * (`zustand/persist`) read `localStorage` at module scope. The rig is cloned
@@ -50,6 +45,7 @@ for (const [key, value] of Object.entries({
 	HTMLButtonElement: window.HTMLButtonElement,
 	Element: window.Element,
 	Node: window.Node,
+	NodeFilter: window.NodeFilter,
 	Event: window.Event,
 	CustomEvent: window.CustomEvent,
 	FocusEvent: window.FocusEvent,
@@ -121,6 +117,28 @@ window.electron = {
 const SESSION = "abcdef123456";
 const COMMANDS = [
 	{
+		name: "btw",
+		description: "Side conversation",
+		aliases: ["bytheway"],
+		arguments: "none",
+		argument_shape: "any",
+		echo: false,
+		consumes_prompt: true,
+		prefixes_text: true,
+		destination: "session.aside",
+		execution: "native",
+	},
+	{
+		name: "usage",
+		description: "Show provider usage quota",
+		aliases: [],
+		arguments: "optional",
+		echo: false,
+		consumes_prompt: false,
+		destination: "usage",
+		execution: "local",
+	},
+	{
 		name: "approvals",
 		description: "Tool approval mode",
 		aliases: [],
@@ -130,13 +148,38 @@ const COMMANDS = [
 		destination: "session.approvals",
 		execution: "owner",
 	},
+	{
+		name: "rename",
+		description: "Rename the conversation",
+		aliases: ["title"],
+		arguments: "optional",
+		argument_shape: "any",
+		echo: false,
+		consumes_prompt: false,
+		destination: "session.rename",
+		execution: "owner",
+	},
+	{
+		name: "resume",
+		description: "Resume a conversation",
+		aliases: [],
+		arguments: "optional",
+		echo: false,
+		consumes_prompt: false,
+		destination: "sessions.resume",
+		execution: "owner",
+	},
 ];
+let ownerCommand;
+
 const answer = (request) => {
 	if (request.op === "config.get")
 		return { values: { hosting: "local", model_name: "mock" } };
 	if (request.op === "capabilities")
 		return { desktop_available: true, features: { commands: 1 } };
 	if (request.op === "commands.list") return { commands: COMMANDS };
+	if (request.op === "usage.get")
+		return { reports: [], source: "cached", fetched_at: 0 };
 	if (request.op === "commands.entities")
 		return { entities: [{ value: "auto" }, { value: "ask" }], current: "ask" };
 	return {};
@@ -148,15 +191,32 @@ globalThis.fetch = async (_url, init) => {
 	} catch {
 		request = {};
 	}
+	const result =
+		request.op === "sessions.command"
+			? await ownerCommand(request)
+			: answer(request);
 	return {
 		ok: true,
 		status: 200,
-		json: async () => ({ status: 200, body: { result: answer(request) } }),
+		json: async () =>
+			result?.result?.fixtureRefusal ?? { status: 200, body: { result } },
 	};
 };
 const bundle = await build({
 	stdin: {
-		contents: `export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx"; export { QueryClient, QueryClientProvider } from "@tanstack/react-query";`,
+		contents: `
+			export { subscriptionSpend } from "./src/renderer/src/features/chat/session-status/spend-basis-fixtures";
+			export { TOOLTIP_DELAY_MS } from "./src/renderer/src/shared/components/ui/tooltip";
+			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
+			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
+			export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";
+			export { PickerOutlet } from "./src/renderer/src/features/chat/pickers/picker-registry";
+			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { t } from "./src/i18n/messages";
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+			export { MemoryRouter } from "react-router-dom";
+			export { Toaster } from "sonner";
+		`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -186,20 +246,33 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { MessageInput, QueryClient, QueryClientProvider } = await import(
-	bundlePath.href
-);
+const {
+	subscriptionSpend,
+	TOOLTIP_DELAY_MS,
+	MessageInput,
+	ChatHeader,
+	useSlashDispatch,
+	PickerOutlet,
+	useConversationInputStore,
+	t,
+	QueryClient,
+	QueryClientProvider,
+	MemoryRouter,
+	Toaster,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const h = React.createElement;
 const client = new QueryClient({
-	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	defaultOptions: {
+		queries: { gcTime: 0, retry: false, refetchOnWindowFocus: false },
+	},
 });
 let root;
-after(() => {
-	root?.unmount();
+after(async () => {
+	await act(async () => root?.unmount());
 	client.clear();
 	for (const id of liveTimers) {
 		clearTimeout(id);
@@ -215,10 +288,10 @@ const settle = async () => {
 		});
 	}
 };
-async function mount() {
+async function mount(sessionStatus, receipt, conversationId = SESSION) {
 	const dispatched = [];
 	const sent = [];
-	root?.unmount();
+	await act(async () => root?.unmount());
 	root = createRoot(window.document.getElementById("root"));
 	await act(async () => {
 		root.render(
@@ -228,14 +301,15 @@ async function mount() {
 				h(MessageInput, {
 					isLoading: false,
 					messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
-					conversationId: SESSION,
+					conversationId,
+					sessionStatus,
 					onSendMessage: async (...args) => {
 						sent.push(args);
 						return true;
 					},
 					onSlashCommand: async (invocation) => {
 						dispatched.push({ name: invocation.name, args: invocation.args });
-						return "consumed";
+						return receipt ?? "consumed";
 					},
 					onCredentialsStored: () => {},
 					paneHasSession: true,
@@ -266,13 +340,14 @@ const type = async (text) => {
 		await settle();
 	}
 };
-const press = async (key) => {
+const press = async (key, options = {}) => {
 	await act(async () => {
 		field().dispatchEvent(
 			new window.KeyboardEvent("keydown", {
 				key,
 				bubbles: true,
 				cancelable: true,
+				...options,
 			}),
 		);
 	});
@@ -297,6 +372,34 @@ const click = async (node) => {
 };
 const popupOpen = () =>
 	window.document.querySelectorAll('[role="option"]').length > 0;
+const slashOption = (id) =>
+	document.querySelector(`[role="option"][id$="-${id}"]`);
+
+for (const word of ["btw", "bytheway"]) {
+	for (const edit of [false, true]) {
+		test(`bare /${word} consumes only its own completion; later edit: ${edit}`, async () => {
+			const pending = Promise.withResolvers();
+			// Drafts survive unmounts; this deliberately abandoned edit must not
+			// become the next fixture's initial composer text.
+			const { dispatched, sent } = await mount(
+				undefined,
+				pending.promise,
+				`side-${word}-${edit}`,
+			);
+			await writeDraft(`/${word}`);
+			await press("Enter");
+			assert.equal(dispatched.length, 1);
+			assert.equal(dispatched[0].args, "");
+			assert.ok(["btw", "bytheway"].includes(dispatched[0].name));
+			assert.equal(field().value.endsWith(" "), true);
+			if (edit) await writeDraft("new words");
+			await act(async () => pending.resolve("consumed"));
+			await settle();
+			assert.equal(field().value, edit ? "new words" : "");
+			assert.deepEqual(sent, []);
+		});
+	}
+}
 
 test("typing `/approvals auto` + Enter dispatches approvals auto once and clears the box", async () => {
 	const { dispatched, sent } = await mount();
@@ -318,6 +421,727 @@ test("clicking the `auto` row dispatches exactly what typing it + Enter does", a
 	assert.equal(sent.length, 0);
 	assert.equal(field().value, "");
 	assert.equal(popupOpen(), false);
+});
+
+const RENAME_SESSION = "deca10000001";
+const OTHER_SESSION = "deca10000002";
+const TITLE = "Initial title";
+const receipt = (text, style = "info") => ({
+	kind: "notice",
+	text,
+	style,
+	data: {},
+});
+const renameRequests = (requests) =>
+	requests.map(({ command, args, sessionId }) => [command, args, sessionId]);
+const ownerRename = async ({ args }) =>
+	args
+		? receipt(`Renamed to ${args}`)
+		: {
+				kind: "native_action",
+				destination: "session.rename",
+				session_id: RENAME_SESSION,
+				args: "",
+				fields: [],
+				data: {},
+			};
+
+function RenameHarness({ canonical, sent, active, switchable }) {
+	const { dispatch, dispatchFromControl, picker } = useSlashDispatch({
+		sessionId: active,
+		canonical,
+		addMessage: () => {},
+		rebind: () => {},
+	});
+	return h(
+		React.Fragment,
+		null,
+		h(ChatHeader, {
+			agentName: active === RENAME_SESSION ? TITLE : "Other title",
+			renameSessionId: active,
+		}),
+		!switchable &&
+			h(ChatHeader, {
+				agentName: "Other title",
+				renameSessionId: OTHER_SESSION,
+			}),
+		!switchable && h(ChatHeader, { agentName: "Draft" }),
+		h(MessageInput, {
+			key: active,
+			isLoading: false,
+			messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
+			conversationId: active,
+			sessionStatus: canonical.frontend.spend_channels && {
+				frontend: canonical.frontend,
+				costChannels: true,
+				onCommand: dispatchFromControl,
+			},
+			paneHasSession: true,
+			onSendMessage: async (text) => {
+				sent.push(text);
+				return true;
+			},
+			onSlashCommand: dispatch,
+		}),
+		h(PickerOutlet, { context: picker }),
+		h(Toaster),
+	);
+}
+
+async function mountRename(
+	respond = ownerRename,
+	{ switchable = false, spendChannels } = {},
+) {
+	const requests = [];
+	const notes = [];
+	const sent = [];
+	ownerCommand = async (request) => {
+		requests.push(request);
+		return { command: request.command, result: await respond(request) };
+	};
+	await act(async () => root?.unmount());
+	const store = useConversationInputStore.getState();
+	for (const id of [RENAME_SESSION, OTHER_SESSION]) {
+		store.setCurrentInput(id, "");
+		store.clearAttachments(id);
+	}
+	const canonical = {
+		status: "live",
+		frontend: {
+			conversation_title: TITLE,
+			spend_channels: spendChannels,
+		},
+		addNote: (text, tone) => notes.push({ text, tone }),
+	};
+	root = createRoot(window.document.getElementById("root"));
+	const switchSession = async (active) => {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						MemoryRouter,
+						{
+							future: { v7_startTransition: true, v7_relativeSplatPath: true },
+						},
+						h(RenameHarness, { canonical, sent, active, switchable }),
+					),
+				),
+			);
+		});
+		await settle();
+	};
+	await switchSession(RENAME_SESSION);
+	return { requests, notes, sent, switchSession };
+}
+
+async function writeDraft(text, caret = text.length) {
+	await act(async () => {
+		field().focus();
+		writeValue(field(), text, caret);
+	});
+	await settle();
+}
+
+const dialog = () => document.querySelector('[role="dialog"]');
+const costTrigger = () => document.querySelector(".composer-dock-cost");
+const costPanel = () =>
+	document.querySelector('[role="dialog"][data-lo-floating]');
+const pointer = async (target, type, relatedTarget = null) => {
+	await act(async () => {
+		target.dispatchEvent(
+			new window.MouseEvent(type, { bubbles: true, relatedTarget }),
+		);
+	});
+	await settle();
+};
+
+// The DOM harness forwards window timers to Node. Keep the pointer dwell on
+// a deterministic clock; React's settle() still uses the original scheduler.
+function hoverClock({ mock }) {
+	mock.timers.enable({ apis: ["setTimeout"] });
+	mock.method(window, "setTimeout", globalThis.setTimeout);
+	mock.method(window, "clearTimeout", globalThis.clearTimeout);
+	return async (ms = TOOLTIP_DELAY_MS) => {
+		await act(async () => mock.timers.tick(ms));
+		await settle();
+	};
+}
+
+test("sweeping over cost never opens it; an explicit click bypasses and cancels the wait", async (ctx) => {
+	await mount({
+		frontend: { cumulative_parent_cost: 3, cost_knowledge: "exact" },
+	});
+	const advance = hoverClock(ctx);
+	const button = costTrigger();
+	// A sweep can leave before React commits the enter event's state change.
+	await act(async () => {
+		button.dispatchEvent(
+			new window.MouseEvent("pointerover", { bubbles: true }),
+		);
+		button.dispatchEvent(
+			new window.MouseEvent("pointerout", {
+				bubbles: true,
+				relatedTarget: field(),
+			}),
+		);
+	});
+	await advance();
+	assert.equal(
+		Boolean(costPanel()),
+		false,
+		"no delayed fly-by after a batched enter and leave",
+	);
+	await pointer(button, "pointerover");
+	assert.equal(costPanel(), null);
+	await advance(TOOLTIP_DELAY_MS - 1);
+	assert.equal(costPanel(), null);
+	await pointer(button, "pointerout", field());
+	await advance();
+	assert.equal(costPanel(), null);
+	await pointer(button, "pointerover");
+	await click(button);
+	assert.ok(costPanel());
+	await click(button);
+	await advance();
+	assert.equal(costPanel(), null);
+});
+
+test("cost hover → breakdown → View usage opens the real machine panel without sending or changing the draft", async (ctx) => {
+	const { requests, sent } = await mountRename(ownerRename, {
+		spendChannels: {
+			...subscriptionSpend,
+			knowledge: "partial",
+			by_funding: {
+				subscription: 11_620_000,
+				extra_credits: 499_999,
+				api_key: 200_000,
+				usage_based: 90_001,
+			},
+			tools: { amount_micro: 790_000, knowledge: "partial" },
+			breakdown: {
+				by_agent: [
+					{ id: "parent", label: "Parent", amount_micro: 790_000 },
+					{ id: "subagents", label: "Subagents", amount_micro: 11_620_000 },
+				],
+				by_source: [
+					{ id: "image", label: "Images", amount_micro: 590_000 },
+					{ id: "search", label: "Search", amount_micro: 200_000 },
+					{ id: "inference", label: "Inference", amount_micro: 11_620_000 },
+				],
+			},
+		},
+	});
+	await writeDraft("Keep this unsent draft");
+	const button = costTrigger();
+	assert.equal(button.textContent, "≥$12.41");
+	const advance = hoverClock(ctx);
+	await pointer(button, "pointerover");
+	await advance();
+	assert.equal(document.activeElement, field(), "hover does not take focus");
+	const panel = costPanel();
+	assert.ok(panel && !panel.classList.contains("pointer-events-none"));
+	assert.ok(panel.classList.contains("overscroll-contain"));
+	const segments = [...panel.querySelectorAll("span[style*='flex-grow']")];
+	assert.deepEqual(
+		segments.map((segment) => Number(segment.style.flexGrow)),
+		[11_620_000, 499_999, 200_000, 90_001],
+	);
+	assert.equal(
+		new Set(segments.map((segment) => segment.parentElement)).size,
+		1,
+	);
+	assert.equal(segments[0].parentElement.getAttribute("aria-hidden"), "true");
+	assert.equal(
+		panel.textContent.split("Includes ≥$0.790 in tools and services").length -
+			1,
+		1,
+	);
+	for (const detail of ["Search", "Images"])
+		assert.ok(!panel.textContent.includes(detail));
+	for (const text of [
+		"Covered by subscriptionNo extra charge$11.62",
+		"Extra credits used$0.500",
+		"Billed via API key$0.200",
+		"Usage-based billing$0.090",
+		"Some usage couldn’t be priced",
+	])
+		assert.ok(panel.textContent.includes(text), text);
+	assert.ok(!panel.textContent.includes("Subagents"));
+	await pointer(button, "pointerout", panel);
+	assert.equal(costPanel(), panel, "crossing to a portal keeps it open");
+	await click(panel.querySelector("button[aria-expanded]"));
+	const groups = [...panel.querySelectorAll("section")];
+	assert.deepEqual(
+		groups.map((section) => section.querySelector("h3").textContent),
+		["By agent", "By activity", "By model and service"],
+	);
+	assert.ok(groups[0].textContent.includes("Parent$0.790Subagents$11.62"));
+	assert.ok(
+		groups[1].textContent.includes("Images$0.590Search$0.200Inference$11.62"),
+	);
+	assert.ok(groups[2].textContent.includes("$0.790"));
+	assert.ok(!panel.textContent.includes("API-equivalent"));
+	const action = panel.querySelector("button:not([aria-expanded])");
+	assert.equal(action.textContent, "View usage");
+	await pointer(panel, "pointerout", action);
+	await click(action);
+	assert.ok(!panel.isConnected);
+	assert.ok(dialog().textContent.includes("Provider usage"));
+	assert.equal(field().value, "Keep this unsent draft");
+	assert.deepEqual(sent, []);
+	assert.deepEqual(requests, [], "no sessions.command POST");
+});
+
+test("a single funding source keeps the estimate and coverage without repeating the total or inventing tools", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				by_funding: { subscription: subscriptionSpend.total_micro },
+				tools: { amount_micro: 0, knowledge: "exact" },
+				rows: [],
+			},
+		},
+		costChannels: true,
+	});
+	await click(costTrigger());
+	const panel = costPanel();
+	assert.ok(
+		panel.textContent.includes(
+			"Estimated usage value$12.41Covered by subscriptionNo extra charge",
+		),
+	);
+	assert.equal(panel.textContent.split("$12.41").length - 1, 1);
+	assert.ok(!panel.textContent.toLowerCase().includes("tools and services"));
+	assert.equal(panel.querySelector("span[style*='flex-grow']"), null);
+});
+
+test("a recovered tool subtotal is not model-only, even before the tracking marker", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				tracked: false,
+				knowledge: "partial",
+				tools: { amount_micro: 790_000, knowledge: "exact" },
+			},
+		},
+		costChannels: true,
+	});
+	await click(costTrigger());
+	const text = costPanel().textContent;
+	assert.ok(text.includes("Includes $0.790 in tools and services"));
+	assert.ok(!text.includes("Model usage only"));
+	assert.ok(text.includes("Some usage couldn’t be priced"));
+});
+
+test("unpriced tool use alone is not an empty session or free usage", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				total_micro: 0,
+				knowledge: "unknown",
+				by_basis: {},
+				children: { total_micro: 0, knowledge: "exact" },
+				rows: [],
+				tools: { amount_micro: null, knowledge: "unknown" },
+			},
+		},
+		costChannels: true,
+	});
+	assert.equal(costTrigger().textContent, "$—");
+	await click(costTrigger());
+	const text = costPanel().textContent;
+	assert.ok(text.includes("Tools and services: price unavailable"));
+	assert.equal(text.toLowerCase().split("price unavailable").length - 1, 1);
+	assert.ok(!text.includes("$0") && !text.includes("No extra charge"));
+});
+
+test("legacy cost works without commands; keyboard activation, Escape and pointer exit dismiss locally", async (ctx) => {
+	await mount({
+		frontend: { cumulative_parent_cost: 3, cost_knowledge: "exact" },
+	});
+	const button = costTrigger();
+	await act(async () => button.focus());
+	// Native buttons dispatch a zero-detail click for a keyboard activation.
+	await click(button);
+	assert.ok(costPanel().textContent.includes("Payment source unknown"));
+	for (const label of ["View usage", "subscription", "API key"]) {
+		assert.ok(!costPanel().textContent.includes(label), label);
+	}
+	await act(async () => {
+		document.activeElement.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
+	await settle();
+	assert.equal(costPanel(), null);
+	assert.equal(document.activeElement, button);
+	const advance = hoverClock(ctx);
+	await pointer(button, "pointerover");
+	await advance();
+	assert.ok(costPanel());
+	await pointer(button, "pointerout", field());
+	assert.equal(costPanel(), null);
+});
+
+test("a channel producer with no funding split keeps unqualified billing and child details", async () => {
+	await mount({
+		frontend: { spend_channels: subscriptionSpend },
+		costChannels: true,
+	});
+	await click(costTrigger());
+	const panel = costPanel();
+	assert.ok(!panel.textContent.toLowerCase().includes("tools and services"));
+	assert.ok(panel.textContent.includes("Billed$0.790"));
+	assert.ok(!panel.textContent.includes("API key"));
+	await click(panel.querySelector("button[aria-expanded]"));
+	assert.ok(panel.textContent.includes("Subagents$11.62"));
+	assert.ok(!panel.textContent.includes("API-equivalent"));
+});
+
+test("a diagonal off a short cost can enter the panel without leaking wheel input", async (ctx) => {
+	const commands = [];
+	await mount({
+		frontend: { cumulative_parent_cost: 1.2, cost_knowledge: "exact" },
+		onCommand: (command) => commands.push(command),
+	});
+	const button = costTrigger();
+	const advance = hoverClock(ctx);
+	await pointer(button, "pointerover");
+	await advance();
+	const panel = costPanel();
+	// jsdom has no layout. These are the Electron short-value repro rects:
+	// aimed straight at View usage, the pointer exited the right edge one
+	// pixel before reaching the panel, over a different DOM target.
+	button.getBoundingClientRect = () => new window.DOMRect(774, 547, 48, 24);
+	panel.getBoundingClientRect = () => new window.DOMRect(622, 429, 320, 118);
+	await act(async () => {
+		button.dispatchEvent(
+			new window.MouseEvent("pointerout", {
+				bubbles: true,
+				relatedTarget: document.body,
+				clientX: 822,
+				clientY: 548,
+			}),
+		);
+	});
+	assert.equal(costPanel(), panel);
+	await pointer(panel, "pointerover");
+	let wheels = 0;
+	const record = () => wheels++;
+	document.addEventListener("wheel", record);
+	try {
+		panel.dispatchEvent(
+			new window.WheelEvent("wheel", { bubbles: true, deltaY: 20 }),
+		);
+		assert.equal(wheels, 0, "the panel owns its wheel");
+		field().dispatchEvent(
+			new window.WheelEvent("wheel", { bubbles: true, deltaY: 20 }),
+		);
+		assert.equal(wheels, 1, "the rest of the page still receives wheel events");
+	} finally {
+		document.removeEventListener("wheel", record);
+	}
+	await pointer(panel, "pointerout", field());
+	assert.equal(costPanel(), null);
+	await act(async () => button.focus());
+	await click(button);
+	assert.equal(document.activeElement.textContent, "View usage");
+	await click(document.activeElement);
+	assert.deepEqual(commands, [{ name: "usage", args: "" }]);
+	assert.equal(costPanel(), null);
+});
+
+const refreshButtons = () => [
+	...document.querySelectorAll("[data-header-rename-automatic]"),
+];
+const refreshRequest = ["rename", "--refresh", RENAME_SESSION];
+const nativeRequest = ["rename", "", RENAME_SESSION];
+
+for (const [label, accept] of [
+	["Enter", () => press("Enter")],
+	["click", () => click(slashOption("cmd-rename"))],
+]) {
+	test(`bare rename ${label} consumes one token and opens the manual form in one gesture`, async () => {
+		const { requests, sent } = await mountRename();
+		await writeDraft("/rename Keep these notes", "/rename".length);
+		assert.ok(slashOption("cmd-rename"));
+		await accept();
+		assert.deepEqual(renameRequests(requests), [nativeRequest]);
+		assert.equal(dialog()?.querySelector("label input")?.value, TITLE);
+		assert.equal(field().value, "Keep these notes");
+		assert.equal(popupOpen(), false);
+		assert.deepEqual(sent, []);
+	});
+}
+
+test("rename preserves the /title alias and literal titles", async () => {
+	const alias = await mountRename();
+	await writeDraft("/title");
+	await press("Enter");
+	assert.deepEqual(renameRequests(alias.requests), [nativeRequest]);
+	assert.ok(dialog());
+	const explicit = await mountRename();
+	await writeDraft("/rename My title");
+	await press("Enter");
+	assert.deepEqual(renameRequests(explicit.requests), [
+		["rename", "My title", RENAME_SESSION],
+	]);
+	assert.equal(dialog(), null);
+	assert.equal(field().value, "");
+	assert.deepEqual(explicit.sent, []);
+});
+
+test("rename row does not run on ambiguous Enter, IME Enter, or Tab", async () => {
+	const { requests, sent } = await mountRename();
+	await writeDraft("/re");
+	assert.ok(slashOption("cmd-rename") && slashOption("cmd-resume"));
+	await press("Enter");
+	assert.equal(field().value, "/re");
+	await writeDraft("/rename");
+	await press("Enter", { isComposing: true });
+	assert.equal(field().value, "/rename");
+	await press("Tab");
+	assert.equal(field().value, "/rename ");
+	assert.deepEqual(requests, []);
+	assert.deepEqual(sent, []);
+	assert.equal(dialog(), null);
+});
+
+test("refresh by pointer clears only the flag token before an owner reply", async () => {
+	const pending = Promise.withResolvers();
+	const { requests, notes, sent } = await mountRename(() => pending.promise);
+	const chip = {
+		id: "draft-chip",
+		path: "file:///fixture.png",
+		name: "fixture.png",
+		mimeType: "image/png",
+	};
+	await act(async () =>
+		useConversationInputStore.getState().addAttachment(RENAME_SESSION, chip),
+	);
+	await writeDraft("/title --\nPrepare the notes", "/title --".length);
+	const flag = slashOption("arg---refresh");
+	assert.ok(flag);
+	try {
+		await click(flag);
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(field().value, "Prepare the notes");
+		assert.equal(popupOpen(), false);
+		assert.equal(notes[0]?.text, t("ui.chat.slash.dispatch.refreshing_title"));
+		const [current, other] = refreshButtons();
+		assert.equal(refreshButtons().length, 2, "the draft has no rename control");
+		assert.equal(current.getAttribute("aria-busy"), "true");
+		assert.equal(other.hasAttribute("aria-busy"), false);
+		await click(current);
+		assert.equal(
+			requests.length,
+			1,
+			"the header cannot duplicate the composer request",
+		);
+		await writeDraft("New draft text");
+	} finally {
+		await act(async () =>
+			pending.resolve(receipt("Title refreshed: Generated title")),
+		);
+	}
+	assert.equal(field().value, "New draft text");
+	assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+	assert.equal(notes.at(-1)?.text, "Title refreshed: Generated title");
+	assert.deepEqual(
+		useConversationInputStore.getState().inputByConversation[RENAME_SESSION]
+			.attachments,
+		[chip],
+	);
+	assert.equal(dialog(), null);
+	assert.deepEqual(sent, []);
+});
+
+for (const editDuringRequest of [false, true]) {
+	test(`Enter on the flag reports refusal and ${editDuringRequest ? "keeps new text" : "restores the untouched command"}`, async () => {
+		const pending = Promise.withResolvers();
+		const { requests, notes } = await mountRename(() => pending.promise);
+		await writeDraft("/rename --refresh");
+		try {
+			await press("Enter");
+			assert.deepEqual(renameRequests(requests), [refreshRequest]);
+			assert.equal(field().value, "");
+			assert.equal(popupOpen(), false);
+			if (editDuringRequest) await writeDraft("Keep my new draft");
+		} finally {
+			await act(async () =>
+				pending.resolve(receipt("The session is still starting…", "warning")),
+			);
+		}
+		assert.equal(notes.at(-1)?.text, "The session is still starting…");
+		assert.equal(
+			field().value,
+			editDuringRequest ? "Keep my new draft" : "/rename --refresh",
+		);
+		assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+	});
+}
+
+test("header refresh keeps focus, de-duplicates same-tick presses and shows an owner error", async () => {
+	const pending = Promise.withResolvers();
+	const { requests } = await mountRename(() => pending.promise);
+	const [button] = refreshButtons();
+	try {
+		await act(async () => {
+			button.focus();
+			button.click();
+			button.click();
+		});
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(document.activeElement, button);
+		assert.equal(button.getAttribute("aria-busy"), "true");
+		assert.equal(
+			button.getAttribute("aria-label"),
+			t("ui.chat.slash.dispatch.refreshing_title"),
+		);
+	} finally {
+		await act(async () =>
+			pending.resolve(receipt("Owner refused title refresh.", "error")),
+		);
+	}
+	await settle();
+	assert.equal(button.hasAttribute("aria-busy"), false);
+	assert.equal(document.activeElement, button);
+	assert.equal(
+		button.getAttribute("aria-label"),
+		t("ui.chat.header.rename_automatically"),
+	);
+	assert.ok(document.body.textContent.includes("Owner refused title refresh."));
+	assert.ok(
+		document.querySelector("[data-header-title]").textContent.includes(TITLE),
+	);
+});
+
+test("a confirmed rename refusal restores only the untouched originating draft after switching", async () => {
+	const command = "/rename Quarterly research notebook";
+	const chip = {
+		id: "new-chip",
+		path: "file:///notes.png",
+		mimeType: "image/png",
+	};
+	const row = (id) =>
+		useConversationInputStore.getState().inputByConversation[id];
+	for (const edit of [
+		"away",
+		"returned",
+		"prose",
+		"attachment",
+		"unconfirmed",
+	]) {
+		const pending = Promise.withResolvers();
+		const { requests, notes, sent, switchSession } = await mountRename(
+			() => pending.promise,
+			{ switchable: true },
+		);
+		// A retained nonempty suffix tests the store's authoritative write, not
+		// just seeding an empty field on mount.
+		const remaining = edit === "away" ? "" : "Keep the surrounding prose";
+		const original = remaining ? `${command}\n${remaining}` : command;
+		await writeDraft(original, command.length);
+		const oldField = field();
+		try {
+			await press("Enter");
+			assert.equal(field().value, remaining);
+			await switchSession(OTHER_SESSION);
+			assert.equal(oldField.isConnected, false);
+			await writeDraft("Second conversation's draft");
+			if (edit !== "away") await switchSession(RENAME_SESSION);
+			if (edit === "prose") await writeDraft("New prose on return");
+			if (edit === "attachment") {
+				await act(async () =>
+					useConversationInputStore
+						.getState()
+						.addAttachment(RENAME_SESSION, chip),
+				);
+			}
+		} finally {
+			const activeElement = document.activeElement;
+			await act(async () =>
+				pending.resolve({
+					fixtureRefusal: {
+						status: edit === "unconfirmed" ? 503 : 422,
+						body: { detail: "Fixture: owner refused the rename." },
+					},
+				}),
+			);
+			assert.equal(document.activeElement, activeElement);
+		}
+		assert.equal(
+			row(OTHER_SESSION).currentInput,
+			"Second conversation's draft",
+		);
+		if (edit === "away") {
+			assert.equal(field().value, "Second conversation's draft");
+			await switchSession(RENAME_SESSION);
+		}
+		const expected =
+			edit === "away" || edit === "returned"
+				? original
+				: edit === "prose"
+					? "New prose on return"
+					: remaining;
+		assert.equal(row(RENAME_SESSION).currentInput, expected, edit);
+		assert.equal(field().value, expected, edit);
+		assert.deepEqual(
+			row(RENAME_SESSION).attachments,
+			edit === "attachment" ? [chip] : [],
+		);
+		assert.ok(notes.at(-1)?.text);
+		assert.deepEqual(renameRequests(requests), [
+			["rename", "Quarterly research notebook", RENAME_SESSION],
+		]);
+		assert.deepEqual(sent, []);
+	}
+});
+
+test("header refresh reports once to a returned-to session, never to the other header or a late return", async () => {
+	for (const returnBeforeReply of [true, false]) {
+		const pending = Promise.withResolvers();
+		const { requests, switchSession } = await mountRename(
+			() => pending.promise,
+			{ switchable: true },
+		);
+		const [trigger] = refreshButtons();
+		const warning = returnBeforeReply
+			? "Fixture: current session declined generation."
+			: "Fixture: offscreen session declined generation.";
+		const notices = () =>
+			[...document.querySelectorAll("[data-sonner-toast]")].filter((toast) =>
+				toast.textContent.includes(warning),
+			);
+		try {
+			await click(trigger);
+			assert.equal(trigger.getAttribute("aria-busy"), "true");
+			await switchSession(OTHER_SESSION);
+			assert.equal(trigger.isConnected, false);
+			assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+			if (returnBeforeReply) {
+				await switchSession(RENAME_SESSION);
+				assert.equal(refreshButtons()[0].getAttribute("aria-busy"), "true");
+			}
+		} finally {
+			await act(async () => pending.resolve(receipt(warning, "warning")));
+		}
+		await settle();
+		assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(notices().length, returnBeforeReply ? 1 : 0);
+		if (!returnBeforeReply) await switchSession(RENAME_SESSION);
+		assert.equal(
+			notices().length,
+			returnBeforeReply ? 1 : 0,
+			"do not replay a settled receipt",
+		);
+	}
 });
 
 /*

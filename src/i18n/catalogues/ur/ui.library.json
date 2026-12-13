@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "ماخذ",
 	"ui.library.tag_category.status": "حالت",
 	"ui.library.tag_category.topic": "موضوع",
-	"ui.library.tag_category.type": "قسم"
+	"ui.library.tag_category.type": "قسم",
+	"ui.library.card.lines": "{count, plural, one {{count} سطر} other {{count} سطریں}}",
+	"ui.library.card.pages": "{count, plural, one {{count} صفحہ} other {{count} صفحات}}",
+	"ui.library.card.sheets": "{count, plural, one {{count} شیٹ} other {{count} شیٹس}}",
+	"ui.library.card.slides": "{count, plural, one {{count} سلائیڈ} other {{count} سلائیڈز}}",
+	"ui.library.librarian.pause": "موقوف کریں",
+	"ui.library.librarian.resume": "بحال کریں",
+	"ui.library.page.clear_search": "تلاش صاف کریں",
+	"ui.library.preview.conversations": "گفتگوئیں",
+	"ui.library.preview.dimensions": "ابعاد",
+	"ui.library.preview.info": "معلومات",
+	"ui.library.preview.info_panel": "اثاثے کی تفصیلات",
+	"ui.library.preview.location": "مقام"
 }

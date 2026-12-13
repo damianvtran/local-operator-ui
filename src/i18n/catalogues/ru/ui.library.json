@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "Источник",
 	"ui.library.tag_category.status": "Статус",
 	"ui.library.tag_category.topic": "Тема",
-	"ui.library.tag_category.type": "Тип"
+	"ui.library.tag_category.type": "Тип",
+	"ui.library.card.lines": "{count, plural, one {{count} строка} few {{count} строки} many {{count} строк} other {{count} строки}}",
+	"ui.library.card.pages": "{count, plural, one {{count} страница} few {{count} страницы} many {{count} страниц} other {{count} страницы}}",
+	"ui.library.card.sheets": "{count, plural, one {{count} лист} few {{count} листа} many {{count} листов} other {{count} листа}}",
+	"ui.library.card.slides": "{count, plural, one {{count} слайд} few {{count} слайда} many {{count} слайдов} other {{count} слайда}}",
+	"ui.library.librarian.pause": "Приостановить",
+	"ui.library.librarian.resume": "Возобновить",
+	"ui.library.page.clear_search": "Очистить поиск",
+	"ui.library.preview.conversations": "Разговоры",
+	"ui.library.preview.dimensions": "Размеры",
+	"ui.library.preview.info": "Сведения",
+	"ui.library.preview.info_panel": "Сведения о файле",
+	"ui.library.preview.location": "Расположение"
 }

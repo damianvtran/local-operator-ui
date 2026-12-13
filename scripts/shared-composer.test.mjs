@@ -183,7 +183,10 @@ for (const [key, value] of Object.entries({
  * visible, and a jsdom document reports itself visible with no focus - left
  * visible they would refetch forever and the process would never exit.
  */
-Object.defineProperty(window.document, "visibilityState", { value: "hidden" });
+Object.defineProperty(window.document, "visibilityState", {
+	value: "hidden",
+	configurable: true,
+});
 Object.defineProperty(window.document, "hidden", { value: true });
 
 /*
@@ -1763,6 +1766,156 @@ test("onDictationStateChange reports the take's start and end", async () => {
 	mic.next = null;
 });
 
+// Discovery is not a permission or capture request. Even a hung discovery
+// must not be a dependency of the first press. Each case has its own native
+// mediaDevices object, like a separate renderer.
+for (const mode of ["pending", "throw", "reject", "unavailable"]) {
+	test(`eligible dictation discovers devices once without gating the mic (${mode})`, async () => {
+		const original = navigator.mediaDevices;
+		const previousApi = window.api;
+		window.api = { desktop: { media: () => assert.fail("no media relay") } };
+		let discoveries = 0;
+		let finish;
+		const pending = new Promise((resolve) => {
+			finish = resolve;
+		});
+		navigator.mediaDevices = {
+			...original,
+			enumerateDevices:
+				mode === "unavailable"
+					? undefined
+					: () => {
+							discoveries += 1;
+							if (mode === "throw") throw new Error("unavailable");
+							if (mode === "reject")
+								return Promise.reject(new Error("unavailable"));
+							return pending;
+						},
+		};
+		const setVisibility = (value) => {
+			Object.defineProperty(document, "visibilityState", {
+				value,
+				configurable: true,
+			});
+			document.dispatchEvent(new window.Event("visibilitychange"));
+		};
+		mic.calls = 0;
+		mic.next = async () => fakeStream();
+		const enabled = {
+			recordingProbe: {
+				canUseRadientSpeech: true,
+				speechBlock: "could-not-check",
+			},
+		};
+		try {
+			const blocked = await mount();
+			setVisibility("visible");
+			assert.equal(discoveries, 0, "no recording capability");
+			setVisibility("hidden");
+			await blocked.rerender(enabled);
+			assert.equal(discoveries, 0, "hidden renderer");
+			setVisibility("visible");
+			await act(async () => root.unmount());
+			const frame = await mount(enabled);
+			assert.equal(discoveries, mode === "unavailable" ? 0 : 1);
+			assert.equal(mic.calls, 0, "no capture before a press");
+			await act(async () => {
+				frame.container.querySelector('[aria-label="Start recording"]').click();
+				assert.equal(mic.calls, 1, "the press requests capture synchronously");
+			});
+			assert.ok(frame.container.querySelector("[data-recording-indicator]"));
+		} finally {
+			finish([]);
+			await act(async () => root.unmount());
+			setVisibility("hidden");
+			navigator.mediaDevices = original;
+			window.api = previousApi;
+			mic.next = null;
+		}
+	});
+}
+
+test("the waveform meters the recorder's one stream and only the recorder stops it", async () => {
+	const { stream, stopped } = stoppingStream();
+	const prototype = window.HTMLCanvasElement.prototype;
+	const context = prototype.getContext;
+	const original = window.AudioContext;
+	let metered;
+	let closes = 0;
+	prototype.getContext = () => ({
+		scale() {},
+		clearRect() {},
+		beginPath() {},
+		roundRect() {},
+		fill() {},
+	});
+	window.AudioContext = class {
+		createAnalyser() {
+			return { getFloatTimeDomainData() {} };
+		}
+		createMediaStreamSource(input) {
+			metered = input;
+			return { connect() {} };
+		}
+		async close() {
+			closes += 1;
+		}
+	};
+	mic.calls = 0;
+	mic.next = async () => stream;
+	try {
+		const frame = await mount({
+			recordingProbe: {
+				canUseRadientSpeech: true,
+				speechBlock: "could-not-check",
+			},
+		});
+		await act(async () =>
+			frame.container.querySelector('[aria-label="Start recording"]').click(),
+		);
+		assert.equal(metered, stream);
+		assert.equal(mic.calls, 1);
+		assert.deepEqual(stopped, []);
+		await act(async () => root.unmount());
+		assert.equal(closes, 1);
+		assert.deepEqual(stopped, ["track"]);
+	} finally {
+		await act(async () => root.unmount());
+		prototype.getContext = context;
+		window.AudioContext = original;
+		mic.next = null;
+	}
+});
+
+test("a failed recorder start closes the granted stream", async () => {
+	const { stream, stopped } = stoppingStream();
+	const original = MediaRecorder.prototype.start;
+	MediaRecorder.prototype.start = () => {
+		throw new Error("synthetic start failure");
+	};
+	mic.next = async () => stream;
+	try {
+		const frame = await mount({
+			recordingProbe: {
+				canUseRadientSpeech: true,
+				speechBlock: "could-not-check",
+			},
+		});
+		await act(async () =>
+			frame.container.querySelector('[aria-label="Start recording"]').click(),
+		);
+		assert.deepEqual(stopped, ["track"]);
+		assert.equal(
+			frame.container.querySelector("[data-preparing-indicator]"),
+			null,
+		);
+	} finally {
+		await act(async () => root.unmount());
+		MediaRecorder.prototype.start = original;
+		mic.next = null;
+	}
+});
+
 /*
  * INSTANT ACKNOWLEDGMENT (operator feedback via Aida, 2026-10-01: the mic
  * "sometimes lags on click"). The acquisition window is the slow part of the
@@ -1837,8 +1990,7 @@ test("the mic acknowledges the press while the stream is still pending, and the 
 		"a second press inside the window does not double the acquisition",
 	);
 
-	/* The indicator's own analyser acquisition resolves too, once recording starts. */
-	mic.next = async () => fakeStream();
+	/* The indicator now borrows this same stream. */
 	await act(async () => {
 		release();
 	});

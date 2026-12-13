@@ -457,6 +457,11 @@
 	"ui.chat.canonical.tool_row.verb.wrote.settled": "لکھا",
 	"ui.chat.canonical.notice.interrupted": "روکی گئی",
 	"ui.chat.canonical.notice.stopped_with_error": "خرابی کے ساتھ رک گئی",
+	"ui.chat.canonical.notice.quota": "فراہم کنندہ کی حدِ استعمال پوری ہو گئی ہے۔",
+	"ui.chat.canonical.notice.ask_failover": "ایجنٹ سے فیل اوور کے بارے میں پوچھیں",
+	"ui.chat.canonical.notice.failover_draft": "کسی دوسرے فراہم کنندہ کا متبادل ماڈل سیٹ اپ کرنے میں میری مدد کریں تاکہ استعمال کی حد پوری ہونے پر وہ کام سنبھال لے۔ کوئی بھی ترتیب بدلنے سے پہلے مجھے دستیاب اختیارات دکھائیں۔",
+	"ui.chat.canonical.notice.warning": "انتباہ",
+	"ui.chat.canonical.notice.monitor_attention": "نگرانی توجہ طلب ہے",
 	"ui.chat.canonical.notice.compaction_not_run": "کمپریشن نہیں چلا: {detail}",
 	"ui.chat.canonical.notice.compaction_not_run_after_colon": "کمپریشن نہیں چلا — {detail}",
 	"ui.chat.canonical.link_toolkit.actions_for": "{name} کے لیے اقدامات",
@@ -551,6 +556,7 @@
 	"ui.chat.canonical.tool_row.detail.deeper_values": "… گہری قدریں نہیں دکھائی گئیں",
 	"ui.chat.canonical.tool_row.detail.more_lines": "{count, plural, one {… مزید {count, number, ::group-off} سطر} other {… مزید {count, number, ::group-off} سطریں}}",
 	"ui.chat.canonical.segment.label.wake": "بیداری",
+	"ui.chat.canonical.segment.label.monitor": "نگرانی کا پیغام",
 	"ui.chat.canonical.segment.label.peer": "ہم مرتبہ پیغام",
 	"ui.chat.canonical.segment.label.job": "جاب کا نتیجہ",
 	"ui.chat.canonical.segment.label.ask": "سوال",
@@ -589,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "{name} کی طرف سے پیغام",
 	"ui.chat.canonical.tool_group.worked_clause": "{duration} تک کام کیا",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {+{count, number, ::group-off} بیداریاں} other {+{count, number, ::group-off} بیداریاں}}",
-	"ui.chat.canonical.wake.fired_at": "بیداری: {date}"
+	"ui.chat.canonical.wake.fired_at": "بیداری: {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "یہ چیک لسٹ اپ ڈیٹ نہیں ہو سکی۔ دوبارہ کوشش کریں۔"
 }

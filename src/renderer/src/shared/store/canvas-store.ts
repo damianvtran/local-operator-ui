@@ -6,7 +6,10 @@ import {
 import type { CanvasDocument } from "@features/chat/types/canvas";
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
-import type { BrowserHandoff } from "../../../../shared/browser-handoff";
+import type {
+	BrowserHandoff,
+	BrowserHandoffReservation,
+} from "../../../../shared/browser-handoff";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 
 let rightCanvasOpenHandler: ((open: boolean) => void) | null = null;
@@ -16,6 +19,24 @@ let rightCanvasOpenHandler: ((open: boolean) => void) | null = null;
  * `ui-preferences-store` when canvas tabs open or empty out, keeping
  * `canvas-store` decoupled from the preferences/sidebar module graph.
  */
+// A press on the same selected tab is still a new choice. Observing only
+// the resulting Zustand row misses that press and can let a delayed Ask win.
+const canvasSelectionListeners = new Set<(conversationId: string) => void>();
+let canvasSelection = 0;
+export const canvasSelectionRevision = () => canvasSelection;
+export function subscribeCanvasSelection(
+	listener: (conversationId: string) => void,
+) {
+	canvasSelectionListeners.add(listener);
+	return () => {
+		canvasSelectionListeners.delete(listener);
+	};
+}
+function choseCanvas(conversationId: string) {
+	canvasSelection += 1;
+	for (const listener of canvasSelectionListeners) listener(conversationId);
+}
+
 export function registerRightCanvasOpenHandler(
 	handler: (open: boolean) => void,
 ): void {
@@ -46,6 +67,8 @@ export type CanvasOwnViewMode = Exclude<CanvasViewMode, "projects">;
 /** Renderer-only receipt. Only `proof` may cross the native presentation IPC. */
 export type CanvasBrowserHandoff = {
 	proof: BrowserHandoff;
+	reservation: BrowserHandoffReservation;
+	cancel: () => void;
 	isEligible: () => boolean;
 	controller: AbortController;
 };
@@ -71,6 +94,15 @@ export type RightCanvasTab =
 			browserHandoff?: CanvasBrowserHandoff;
 	  }
 	| { id: "console"; kind: "console" }
+	| {
+			id: `side:${string}`;
+			kind: "side";
+			sessionId: string;
+			parentId: string;
+			cutEntryId: string | null;
+			firstChildSeq?: number;
+			title?: string;
+	  }
 	| { id: "code-review"; kind: "code-review" }
 	| {
 			id: `project:${string}` | "project:list";
@@ -122,6 +154,24 @@ export const createProjectCanvasTab = (
 	id: projectId === null ? "project:list" : `project:${projectId}`,
 	kind: "project",
 	projectId,
+	...(title ? { title } : {}),
+});
+
+export type SideCanvasTab = Extract<RightCanvasTab, { kind: "side" }>;
+
+export const createSideCanvasTab = (
+	sessionId: string,
+	parentId: string,
+	cutEntryId: string | null,
+	title?: string,
+	firstChildSeq?: number,
+): SideCanvasTab => ({
+	id: `side:${sessionId}`,
+	kind: "side",
+	sessionId,
+	parentId,
+	cutEntryId,
+	...(firstChildSeq !== undefined ? { firstChildSeq } : {}),
 	...(title ? { title } : {}),
 });
 
@@ -275,6 +325,7 @@ function mergeCanvasTabMetadata(
 	if (
 		(existing.kind === "browser" && incoming.kind === "browser") ||
 		(existing.kind === "project" && incoming.kind === "project") ||
+		(existing.kind === "side" && incoming.kind === "side") ||
 		(existing.kind === "subagent" && incoming.kind === "subagent")
 	) {
 		if (incoming.title && incoming.title !== existing.title) {
@@ -594,7 +645,7 @@ export type CanvasStoreState = {
 	openCanvasTab: (
 		conversationId: string,
 		tab: RightCanvasTab,
-		options?: { openCanvas?: boolean },
+		options?: { openCanvas?: boolean; preserveActive?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
 	settleBrowserHandoff: (
@@ -604,7 +655,11 @@ export type CanvasStoreState = {
 		presented: boolean,
 		closeOnCancel?: boolean,
 	) => void;
-	closeCanvasTab: (conversationId: string, tabId: string) => void;
+	closeCanvasTab: (
+		conversationId: string,
+		tabId: string,
+		options?: { closeCanvas?: boolean },
+	) => void;
 	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
 	closeCanvasTabsToRight: (conversationId: string, anchorTabId: string) => void;
 	syncBrowserTabs: (
@@ -947,6 +1002,11 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}));
 			},
 			openCanvasTab: (conversationId, tab, options) => {
+				if (
+					!options?.preserveActive &&
+					!(tab.kind === "browser" && tab.browserHandoff)
+				)
+					choseCanvas(conversationId);
 				set((state) => {
 					const conv = getConversationState(
 						state.conversations,
@@ -957,6 +1017,20 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						conv.activeTabId,
 						tab,
 					);
+					// A delayed side snapshot may finish while another canvas editor
+					// has the caret. Insert the branch without unmounting that editor.
+					if (
+						options?.preserveActive &&
+						tab.kind === "side" &&
+						conv.activeTabId
+					) {
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: { ...conv, tabs },
+							},
+						};
+					}
 					const mode = viewModeForTab(tab);
 					const nextOpenTabs =
 						tab.kind === "document" &&
@@ -1044,6 +1118,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				});
 			},
 			activateCanvasTab: (conversationId, tabId) => {
+				choseCanvas(conversationId);
 				const existing = get().conversations[conversationId];
 				if (!existing) return;
 				const target = existing.tabs.find((tab) => tab.id === tabId);
@@ -1079,7 +1154,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 			},
-			closeCanvasTab: (conversationId, tabId) => {
+			closeCanvasTab: (conversationId, tabId, options) => {
 				const tab = get().conversations[conversationId]?.tabs.find(
 					(candidate) => candidate.id === tabId,
 				);
@@ -1093,6 +1168,8 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					);
 					return;
 				}
+				choseCanvas(conversationId);
+
 				let shouldCloseCanvas = false;
 				set((state) => {
 					const conv = getConversationState(
@@ -1119,11 +1196,12 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						},
 					};
 				});
-				if (shouldCloseCanvas) {
+				if (shouldCloseCanvas && options?.closeCanvas !== false) {
 					rightCanvasOpenHandler?.(false);
 				}
 			},
 			closeOtherCanvasTabs: (conversationId, keepTabId) => {
+				choseCanvas(conversationId);
 				const cancelled = cancelPrunedBrowserHandoff(
 					get(),
 					conversationId,
@@ -1161,6 +1239,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}
 			},
 			closeCanvasTabsToRight: (conversationId, anchorTabId) => {
+				choseCanvas(conversationId);
 				const cancelled = cancelPrunedBrowserHandoff(
 					get(),
 					conversationId,
@@ -1253,6 +1332,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					target.kind !== "document" &&
 					target.kind !== "browser" &&
 					target.kind !== "project" &&
+					target.kind !== "side" &&
 					target.kind !== "subagent"
 				) {
 					return;
@@ -1269,6 +1349,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 							tab.kind === "document" ||
 							tab.kind === "browser" ||
 							tab.kind === "project" ||
+							tab.kind === "side" ||
 							tab.kind === "subagent"
 						) {
 							return { ...tab, title };

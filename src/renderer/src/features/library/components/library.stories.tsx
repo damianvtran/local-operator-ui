@@ -29,13 +29,14 @@ import "../../chat/components/story-electron-shim";
 import sampleMp4Url from "../../../../../../scripts/fixtures/library/sample.mp4?url";
 import samplePptxUrl from "../../../../../../scripts/fixtures/library/sample.pptx?url";
 import type { DesktopLibraryAsset } from "../../../../../shared/desktop-control-contract";
+import { clearLibraryMediaCache } from "../hooks/library-media-cache";
 import { useLibraryAsset } from "../hooks/use-library-queries";
 import {
 	NO_LIBRARY_FILTERS,
 	assetDisplayName,
 	filterAssets,
 } from "../library-model";
-import { LibraryPage } from "./library-page";
+import { LibraryPage, resetLibraryViewMemory } from "./library-page";
 import { LibraryPreview, type LibraryPreviewFocus } from "./library-preview";
 import { VIDEO_CONTROL_BAND_PX } from "./library-viewers";
 
@@ -132,6 +133,7 @@ const ROWS: DesktopLibraryAsset[] = [
 		derived_name: "q4-launch.pptx",
 		kind: "pptx",
 		category: "presentation",
+		highlighted: true,
 		ref: {
 			type: "path",
 			path: "/Users/dana/Documents/q4-launch.pptx",
@@ -142,6 +144,20 @@ const ROWS: DesktopLibraryAsset[] = [
 		},
 		size_bytes: 18_200_000,
 		tags: [tag("t3", "launch", "project")],
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			pages: 12,
+			has_thumbnail: false,
+			meta: {
+				format: "pptx",
+				slide_count: 12,
+				title: "Q4 Product Launch",
+				excerpt:
+					"Blended workspace, instant catalog search, and live previews.",
+			},
+		},
 	}),
 	asset("la_0000000000000023", {
 		name: "March invoices",
@@ -150,6 +166,24 @@ const ROWS: DesktopLibraryAsset[] = [
 		description: "Reconciliation notes for the March invoice run.",
 		tags: [tag("t1", "finance"), tag("t4", "notes")],
 		favorite: true,
+		preview: {
+			state: "ready",
+			mime_type: "text/markdown",
+			pages: null,
+			snippet:
+				"Reconcile the March run against the ledger. Net 30, two currencies, one disputed line.",
+			meta: {
+				format: "markdown",
+				headings: ["March invoices", "Open items"],
+				lines: [
+					"Reconcile the March run against the ledger before close.",
+					"- Net 30 settlement verified across 14 vendors",
+					"- Two currencies (USD, EUR) matched to bank statements",
+					"- One disputed line: INV-2291 (1,240.00 EUR)",
+				],
+				word_count: 284,
+			},
+		},
 	}),
 	asset("la_0000000000000024", {
 		name: "Support call",
@@ -176,6 +210,26 @@ const ROWS: DesktopLibraryAsset[] = [
 		category: "spreadsheet",
 		size_bytes: 96_000,
 		tags: [tag("t1", "finance")],
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			pages: null,
+			meta: {
+				format: "spreadsheet",
+				sheet_name: "Summary",
+				sheet_count: 3,
+				headers: ["Region", "Q3", "Q4", "Delta"],
+				rows: [
+					["NA", "$1.42M", "$1.84M", "+29%"],
+					["EMEA", "$780K", "$940K", "+21%"],
+					["APAC", "$410K", "$525K", "+28%"],
+					["Total", "$2.61M", "$3.31M", "+27%"],
+				],
+				row_count: 42,
+				col_count: 6,
+			},
+		},
 	}),
 	asset("la_0000000000000026", {
 		name: "Payments API",
@@ -187,6 +241,25 @@ const ROWS: DesktopLibraryAsset[] = [
 		size_bytes: 12_800,
 		highlighted: false,
 		organized: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/typescript",
+			pages: null,
+			meta: {
+				format: "code",
+				language: "typescript",
+				lines: [
+					"// Idempotent settlement handler",
+					"export async function settleInvoice(id: string) {",
+					"  const invoice = await ledger.load(id);",
+					"  if (!invoice || invoice.settled) return;",
+					"  const receipt = await gateway.capture(invoice);",
+					"  return ledger.markSettled(id, receipt);",
+					"}",
+				],
+				line_count: 64,
+			},
+		},
 	}),
 ];
 
@@ -302,6 +375,89 @@ const MEDIA_ROWS: DesktopLibraryAsset[] = [
 		duration_s: 2,
 		size_bytes: 2_309,
 	}),
+];
+
+/** Full showcase covering every editorial card kind (portrait/landscape/media). */
+const EDITORIAL_SHOWCASE_ROWS: DesktopLibraryAsset[] = [
+	ROWS[0],
+	asset("la_0000000000000081", {
+		name: "Architecture poster",
+		derived_name: "architecture-poster.png",
+		kind: "image",
+		category: "image",
+		origin: "generated",
+		origin_group: "generated",
+		ref: {
+			type: "artifact",
+			path: null,
+			display_path: "attachments/architecture-poster.png",
+			digest: "abcdef0123456789abcdef0123456789",
+			content_type: "image/png",
+		},
+		width: 900,
+		height: 1320,
+		size_bytes: 1_850_000,
+		highlighted: true,
+	}),
+	ROWS[2],
+	ROWS[4],
+	ROWS[1],
+	asset("la_0000000000000082", {
+		name: "Payments API",
+		derived_name: "payments-api.ts",
+		kind: "code",
+		category: "code",
+		origin: "generated",
+		origin_group: "generated",
+		highlighted: true,
+		size_bytes: 12_800,
+		preview: ROWS[5].preview,
+	}),
+	asset("la_0000000000000083", {
+		name: "Signed MSA",
+		derived_name: "signed-msa-2026.pdf",
+		kind: "pdf",
+		category: "document",
+		origin: "generated",
+		origin_group: "generated",
+		highlighted: true,
+		size_bytes: 640_000,
+		preview: {
+			state: "ready",
+			mime_type: "application/pdf",
+			pages: 11,
+			meta: {
+				format: "pdf",
+				pages: 11,
+				title: "Master Services Agreement",
+				excerpt:
+					"This Master Services Agreement sets forth the terms governing platform access, data residency, and uptime commitments for enterprise workspaces.",
+			},
+		},
+	}),
+	asset("la_0000000000000084", {
+		name: "Release landing page",
+		derived_name: "release-landing.html",
+		kind: "html",
+		category: "document",
+		origin: "generated",
+		origin_group: "generated",
+		highlighted: true,
+		size_bytes: 42_000,
+		preview: {
+			state: "ready",
+			mime_type: "text/html",
+			pages: null,
+			meta: {
+				format: "html",
+				title: "Local Operator Desktop — Release Notes",
+				excerpt:
+					"Introducing the blended-inset Library with live editorial previews, instant-load thumbnail caching, and a distraction-free Markdown studio.",
+			},
+		},
+	}),
+	ROWS[3],
+	MEDIA_ROWS[3],
 ];
 
 /*
@@ -1095,6 +1251,8 @@ const page = (
 	contentReads = 0;
 	thumbnailReads = [];
 	longContent = Boolean(state.longContent);
+	clearLibraryMediaCache();
+	resetLibraryViewMemory();
 	install();
 	try {
 		if (state.view) localStorage.setItem("library-view", state.view);
@@ -1380,7 +1538,7 @@ export const DockedPreviewConstrained1152: Story = {
 	render: () =>
 		page({
 			docked: true,
-			workspaceWidth: 1152,
+			workspaceWidth: 960,
 			route: "/library/assets/la_0000000000000023",
 		}),
 	play: playResizeEnd("640px"),
@@ -1389,10 +1547,10 @@ export const DockedPreviewConstrained1200: Story = {
 	render: () =>
 		page({
 			docked: true,
-			workspaceWidth: 1200,
+			workspaceWidth: 1000,
 			route: "/library/assets/la_0000000000000023",
 		}),
-	play: playResizeEnd("688px"),
+	play: playResizeEnd("680px"),
 };
 /* These two fixtures deliberately KEEP the stored width: cross-document
  * restoration and close/reopen need the real preference read, not a reset. */
@@ -1413,7 +1571,7 @@ export const StandaloneNarrow: Story = {
 	render: () =>
 		page({
 			docked: true,
-			workspaceWidth: 1000,
+			workspaceWidth: 820,
 			route: "/library/assets/la_0000000000000023",
 		}),
 	play: async () => {
@@ -1432,16 +1590,13 @@ export const DockedEmpty: Story = {
 	render: () =>
 		page({
 			docked: true,
-			route: "/library/assets/la_missing",
+			route: "/library",
 		}),
 	play: async () => {
-		await waitFor(() =>
-			expect(
-				document
-					.querySelector("[data-library-dock]")
-					?.getAttribute("data-glass-region"),
-			).toBe("pane"),
-		);
+		await waitFor(() => {
+			expect(document.querySelector("[data-library-dock]")).toBeNull();
+			expect(document.querySelector("[data-library-masonry]")).not.toBeNull();
+		});
 	},
 };
 export const DockedPreviewCompact: Story = {
@@ -2416,17 +2571,25 @@ export const PreviewInlineNameEscape: Story = {
 	},
 };
 
-/** Description editing: the same gesture, multiline, no box. */
+/** Description editing inside the collapsible Info drawer. */
 export const PreviewInlineDescriptionEditing: Story = {
 	render: () => previewPane(ROWS[2]),
 	play: async () => {
 		const user = userEvent.setup();
+		const infoToggle = await waitFor(() => {
+			const node = document.querySelector<HTMLElement>(
+				"[data-library-info-toggle]",
+			);
+			if (!node) throw new Error("info toggle is not mounted");
+			return node;
+		});
+		await user.click(infoToggle);
 		await user.click(await waitFor(() => inlineControl("description")));
 		await waitFor(() => expect(inlineInput("description")).toBeTruthy());
 	},
 };
 
-/** The tag row with nothing in it: the add affordance is the empty state. */
+/** The tag row with nothing in it inside the collapsible Info drawer. */
 export const PreviewInlineEmptyTags: Story = {
 	render: () =>
 		previewPane(
@@ -2437,6 +2600,15 @@ export const PreviewInlineEmptyTags: Story = {
 			}),
 		),
 	play: async () => {
+		const user = userEvent.setup();
+		const infoToggle = await waitFor(() => {
+			const node = document.querySelector<HTMLElement>(
+				"[data-library-info-toggle]",
+			);
+			if (!node) throw new Error("info toggle is not mounted");
+			return node;
+		});
+		await user.click(infoToggle);
 		const row = await waitFor(() => {
 			const found = document.querySelector("[data-inline-tags]");
 			if (!found) throw new Error("the tag row is not mounted");
@@ -2738,5 +2910,78 @@ export const PreviewInlineCommandForAnotherAsset: Story = {
 		);
 		await waitFor(() => expect(inlineInput("name")).toBeTruthy());
 		expect(inlineInput("name")?.value).toBe(assetDisplayName(second));
+	},
+};
+
+/* ---------------------------------------------------------------------------
+ * BLENDED-INSET EDITORIAL SHOWCASE STORIES (Dark, Light, Glass, List, Detail)
+ * --------------------------------------------------------------------------- */
+
+export const EditorialGallery: Story = {
+	render: () => page({ shell: true, rows: EDITORIAL_SHOWCASE_ROWS }),
+};
+
+export const EditorialGalleryLight: Story = {
+	args: { theme: "localOperatorLight" },
+	render: () => page({ shell: true, rows: EDITORIAL_SHOWCASE_ROWS }),
+};
+
+export const EditorialGalleryGlass: Story = {
+	parameters: { glass: true },
+	render: () => page({ shell: true, rows: EDITORIAL_SHOWCASE_ROWS }),
+};
+
+export const EditorialListView: Story = {
+	render: () =>
+		page({ shell: true, rows: EDITORIAL_SHOWCASE_ROWS, view: "list" }),
+};
+
+export const SplitDetailWithInfoDrawer: Story = {
+	render: () =>
+		page({
+			shell: true,
+			rows: EDITORIAL_SHOWCASE_ROWS,
+			route: "/library/assets/la_0000000000000023",
+		}),
+	play: async () => {
+		const user = userEvent.setup();
+		const toggle = await waitFor(() => {
+			const node = document.querySelector<HTMLElement>(
+				"[data-library-info-toggle]",
+			);
+			if (!node) throw new Error("info drawer toggle not mounted");
+			return node;
+		});
+		await user.click(toggle);
+		await waitFor(() =>
+			expect(
+				document.querySelector("[data-library-info-drawer]"),
+			).not.toBeNull(),
+		);
+	},
+};
+
+export const ExpandedDetailWithInfoDrawer: Story = {
+	render: () =>
+		page({
+			shell: true,
+			rows: EDITORIAL_SHOWCASE_ROWS,
+			route: "/library/assets/la_0000000000000023?full=1",
+		}),
+	play: async () => {
+		const user = userEvent.setup();
+		const toggle = await waitFor(() => {
+			const node = document.querySelector<HTMLElement>(
+				"[data-library-info-toggle]",
+			);
+			if (!node) throw new Error("info drawer toggle not mounted");
+			return node;
+		});
+		await user.click(toggle);
+		await waitFor(() =>
+			expect(
+				document.querySelector("[data-library-info-drawer]"),
+			).not.toBeNull(),
+		);
 	},
 };

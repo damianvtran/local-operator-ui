@@ -72,6 +72,8 @@ export interface DriveableWebContents {
 	readonly id: number;
 	readonly debugger: DebuggerLike;
 	isDestroyed(): boolean;
+	/** Real views keep the allocation after a renderer crash. */
+	isCrashed?(): boolean;
 	getURL(): string;
 	getTitle(): string;
 	loadURL(

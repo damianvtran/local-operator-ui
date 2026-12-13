@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -32,6 +33,7 @@ const {
 	overnightTargets,
 	parsePendingInstallMarker,
 	runOvernightCutover,
+	shipItPathInBundle,
 	shipItStatePlist,
 	readOvernightUpdatePreference,
 	writeOvernightUpdatePreference,
@@ -350,18 +352,18 @@ for (const [mode, expected] of Object.entries({
 }
 
 test(
-	"explicit-Quit gate matrix enforces every synchronous invariant and single-use consumption",
+	"explicit-Quit gate matrix: a windowless tick without a private backend stages only, then a clean quit consumes it once",
 	{ skip: process.platform !== "darwin" },
 	async (t) => {
-		const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import(
-			"node:fs"
-		);
+		const { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } =
+			await import("node:fs");
 		const { pathToFileURL } = await import("node:url");
 		const dir = mkdtempSync(join(scratchRoot, "explicit-quit-matrix-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		const bundlePath = join(dir, "Local Operator.app");
 		mkdirSync(join(bundlePath, "Contents", "MacOS"), { recursive: true });
-		const shipItPath = join(dir, "ShipIt");
+		const shipItPath = shipItPathInBundle(bundlePath);
+		mkdirSync(dirname(shipItPath), { recursive: true });
 		writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
 
 		// Bundle UpdateService to a temp .mjs file (not a huge data: URL) with
@@ -371,6 +373,7 @@ test(
 			stdin: {
 				contents: `
 					export { UpdateService } from './src/main/update-service';
+					export { autoUpdater } from 'electron-updater';
 					export { acquireUpdateOperation, currentUpdateOperation } from './src/main/update-operation';
 					export { readPendingInstallMarker, writePendingInstallMarker, clearPendingInstallMarker } from './src/main/update-install';
 				`,
@@ -421,7 +424,10 @@ test(
 									export const dialog = { showMessageBox: async () => ({ response: 0 }) };
 									export const shell = { openExternal: async () => {} };
 									export const net = { isOnline: () => true };
-									export const powerMonitor = { on: () => powerMonitor, removeListener: () => powerMonitor };
+									export const powerMonitor = {
+										on: () => powerMonitor, removeListener: () => powerMonitor,
+										getSystemIdleState: () => 'idle', getSystemIdleTime: () => 7200,
+									};
 								`);
 							}
 							if (args.path === "electron-updater") {
@@ -432,6 +438,7 @@ test(
 										once: () => autoUpdater,
 										removeListener: () => autoUpdater,
 										removeAllListeners: () => autoUpdater,
+										listeners: () => [],
 										checkForUpdates: async () => null,
 										downloadUpdate: async () => [],
 									};
@@ -506,7 +513,7 @@ test(
 			};
 		};
 
-		const runCase = (name, mutate) => {
+		const runCase = async (name, mutate) => {
 			const caseDir = join(dir, `case-${name}`);
 			mkdirSync(caseDir, { recursive: true });
 			globalThis.__loEqPaths = {
@@ -522,6 +529,7 @@ test(
 			setElectron(STAY_CLOSED_SHIPIT_ELECTRON_VERSION);
 			const svc = new mod.UpdateService(null, undefined, {
 				overnightWindowless: () => true,
+				backgroundPrestageInitialDelayMs: 0,
 			});
 			svc.runningBundleProbe = () => bundlePath;
 			svc.runningFromDiskImage = () => null;
@@ -534,7 +542,7 @@ test(
 			svc.stagedQuitApp = makeStaged(`stage-${name}`);
 			let releaseHeld = null;
 			try {
-				releaseHeld = mutate?.(svc, caseDir) ?? null;
+				releaseHeld = (await mutate?.(svc, caseDir)) ?? null;
 				const ok = svc.handoffStagedUpdateForExplicitQuit();
 				const marker = mod.readPendingInstallMarker(caseDir);
 				return {
@@ -550,8 +558,32 @@ test(
 			}
 		};
 
+		// A pre-split environment survives for rollback. Only the old tree, not
+		// the bundle name it shares with a modern install, can still be in use.
+		const legacyHome = join(
+			bundlePath,
+			"Contents",
+			"Resources",
+			"python_aarch64",
+			"bin",
+		);
+		const addLegacyVenv = (home) => {
+			const venv = join(
+				home,
+				"Library",
+				"Application Support",
+				"Local Operator",
+				"local-operator-venv",
+			);
+			mkdirSync(join(venv, "bin"), { recursive: true });
+			writeFileSync(join(venv, "pyvenv.cfg"), `home = ${legacyHome}\n`);
+			symlinkSync(join(legacyHome, "python3"), join(venv, "bin", "python3"));
+		};
+
+		mkdirSync(legacyHome, { recursive: true });
 		// Negative controls
 		for (const [name, mutate] of [
+			["live-legacy-tree", (_s, d) => addLegacyVenv(d)],
 			[
 				"pref-false",
 				(_s, d) => {
@@ -666,14 +698,115 @@ test(
 			],
 			["lease-busy", () => mod.acquireUpdateOperation("app")],
 		]) {
-			const res = runCase(name, mutate);
+			const res = await runCase(name, mutate);
 			assert.equal(res.ok, false, `negative control ${name} must return false`);
 			assert.equal(res.quits, 0, `${name} must not call app.quit()`);
 		}
 
 		// Happy path (must be last because it keeps the "overnight" lease until exit)
-		const happy = runCase("happy");
-		assert.equal(happy.ok, true);
+		rmSync(dirname(legacyHome), { recursive: true });
+		mkdirSync(
+			join(bundlePath, "Contents", "Resources", "python-runtime-seed"),
+			{ recursive: true },
+		);
+		t.mock.timers.enable({
+			apis: ["Date"],
+			now: new Date(2026, 10, 25, 2).getTime(),
+		});
+		const previousResources = process.resourcesPath;
+		process.resourcesPath = join(bundlePath, "Contents", "Resources");
+		t.after(() => {
+			process.resourcesPath = previousResources;
+		});
+		const happy = await runCase("obsolete-legacy-tree", async (svc, home) => {
+			addLegacyVenv(home);
+			svc.discardStagedQuitApp();
+			svc.lastResume = performance.now() - 7_200_000;
+			const actions = [];
+			svc.backendService = {
+				checkIsAutoUpdating: () => false,
+				overnightUpdateInstance: () => null,
+				setAutoUpdating: (v) => actions.push(["hold", v]),
+				stopForOvernightUpdate: async () => actions.push("stop"),
+			};
+			svc.checkForBackendUpdates = async () => actions.push("backend check");
+			svc.getLatestPypiVersion = async () => actions.push("PyPI");
+			svc.freeBytesAt = () => 10 * 1024 ** 3;
+			// Stub native signing/extraction but keep the real artifact check:
+			// the service must verify downloaded bytes against the offered hash.
+			svc.readBundleSeal = async () => ({ seal: { kind: "sealed" } });
+			svc.inspectStagedSignature = async () => null;
+			const artifact = join(home, "update.zip");
+			const bytes = Buffer.from("synthetic artifact");
+			const sha512 = createHash("sha512").update(bytes).digest("base64");
+			const offer = {
+				version: "0.69.0",
+				files: [{ url: "update.zip", size: bytes.length, sha512 }],
+			};
+			mod.autoUpdater.checkForUpdates = async () => {
+				actions.push("desktop check");
+				return {
+					isUpdateAvailable: true,
+					versionInfo: offer,
+					updateInfo: offer,
+				};
+			};
+			mod.autoUpdater.downloadUpdate = async () => {
+				actions.push("download");
+				writeFileSync(artifact, bytes);
+				return [artifact];
+			};
+			svc.stageInstallerHandoff = async (info, intent, options) => {
+				actions.push([intent, options.zipPath]);
+				return {
+					kind: "staged",
+					handoff: makeStaged("from-feed", info.version).handoff,
+				};
+			};
+			writeOvernightUpdatePreference(home, false);
+			await svc.checkScheduledUpdates();
+			writeOvernightUpdatePreference(home, true);
+			const release = mod.acquireUpdateOperation("backend");
+			try {
+				await svc.checkScheduledUpdates();
+			} finally {
+				release();
+			}
+			svc.suspended = true;
+			await svc.checkScheduledUpdates();
+			svc.suspended = false;
+			mod.writePendingInstallMarker(home, {
+				targetVersion: offer.version,
+				artifactPath: artifact,
+				startedAt: new Date().toISOString(),
+				watchdogPid: null,
+				installerPid: 99,
+			});
+			await svc.checkScheduledUpdates();
+			mod.clearPendingInstallMarker(home);
+			assert.deepEqual(
+				actions,
+				[],
+				"disabled, busy, suspended or pending install must not even check",
+			);
+			await svc.checkScheduledUpdates();
+			await svc.backgroundPrestagePromise;
+			assert.deepEqual(actions, [
+				"desktop check",
+				"download",
+				["stay-closed", artifact],
+			]);
+			assert.equal(svc.stagedQuitApp?.targetVersion, offer.version);
+			assert.equal(mod.currentUpdateOperation(), null);
+			assert.equal(mod.readPendingInstallMarker(home), null);
+			assert.equal(globalThis.__loEqQuits, 0);
+			svc.stopOvernightChecks();
+		});
+		assert.equal(
+			happy.ok,
+			true,
+			"an absent interpreter tree cannot be lost in the swap",
+		);
 		assert.equal(
 			happy.secondCall,
 			false,

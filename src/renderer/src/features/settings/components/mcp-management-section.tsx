@@ -4,6 +4,10 @@ import {
 	pluginsQueryKey,
 	usePluginDirectory,
 } from "@features/plugins/plugins-page";
+import {
+	type ProviderSetupController,
+	useProviderSetupController,
+} from "@features/plugins/use-provider-setup";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
@@ -54,6 +58,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -97,16 +102,12 @@ import {
 import { useIntegrations } from "./integrations/use-integrations";
 
 /** The dialog open over the list, if any. */
-type DeclarationTarget = { name: string; identity: string };
+type DeclarationTarget = { name: string; identity: string; grouped: boolean };
 type Dialog = DeclarationTarget &
 	(
 		| { kind: "sign_in"; action: "login" | "reauth" }
 		| { kind: "key"; keyNames: string[] }
 	);
-const declarationTarget = (row: IntegrationRowData): DeclarationTarget => ({
-	name: row.name,
-	identity: visibleIntegrationIdentity(row),
-});
 
 /** The phase a control is worded as when it fails. */
 const PHASE: Record<string, McpFailurePhase> = {
@@ -172,6 +173,7 @@ export const McpManagementSection: FC<ManagementProps> = ({
 		override?.nonce === requestNonce ? override : undefined;
 	const homeOnly = currentOverride?.home ?? home;
 	const focusScope = useRef(false);
+	const setupController = useProviderSetupController();
 	return (
 		<PluginsManagement
 			// A dialog or confirm for one folder must never migrate to the next.
@@ -181,9 +183,11 @@ export const McpManagementSection: FC<ManagementProps> = ({
 			highlightServer={currentOverride ? undefined : highlightServer}
 			requestNonce={requestNonce}
 			focusScope={focusScope}
+			setupController={setupController}
 			onToggleHome={
 				sessionId
 					? () => {
+							setupController.cancel();
 							focusScope.current = true;
 							setOverride({ nonce: requestNonce, home: !homeOnly });
 						}
@@ -198,6 +202,7 @@ const NO_SERVERS: readonly IntegrationRowData[] = [];
 const PluginsManagement: FC<
 	ManagementProps & {
 		focusScope: { current: boolean };
+		setupController: ProviderSetupController;
 		onToggleHome?: () => void;
 	}
 > = ({
@@ -206,6 +211,7 @@ const PluginsManagement: FC<
 	requestNonce,
 	home,
 	focusScope,
+	setupController,
 	onToggleHome,
 }) => {
 	useI18nLocale();
@@ -218,8 +224,21 @@ const PluginsManagement: FC<
 	const operations = document?.operations ?? [];
 	const projectScopeAvailable = document?.project_scope_available ?? false;
 
+	const [confirm, setConfirm] = useState<
+		(DeclarationTarget & NonNullable<RowConfirm>) | null
+	>(null);
+	const [standaloneMenu, setStandaloneMenu] = useState<string | null>(null);
+	const standaloneConfirm = confirm?.grouped ? null : confirm?.identity;
 	const directory = usePluginDirectory({
 		servers,
+		// Reparenting unmounts the whole row, including the menu portal and
+		// Escape owner. Defer only that move, never a live catalogue read.
+		keepStandalone: (row) => {
+			if (!standaloneMenu && !standaloneConfirm) return false;
+			const identity = visibleIntegrationIdentity(row);
+			return identity === standaloneMenu || identity === standaloneConfirm;
+		},
+		setupController,
 		catalogCwd: integrations.catalogCwd,
 		resolvingCwd: integrations.resolvingCwd,
 		catalogManagementAvailable:
@@ -229,14 +248,11 @@ const PluginsManagement: FC<
 	});
 	const { clearFilters } = directory;
 	const visible = directory.visible.flatMap((entry) =>
-		entry.kind === "configured" ? [entry.server] : [],
+		entry.kind === "configured" ? [entry.server] : entry.servers,
 	);
 	const [showAdd, setShowAdd] = useState(false);
 	const [pending, setPending] = useState<string | null>(null);
 	const [failures, setFailures] = useState<Record<string, string>>({});
-	const [confirm, setConfirm] = useState<
-		(DeclarationTarget & NonNullable<RowConfirm>) | null
-	>(null);
 	const [dialog, setDialog] = useState<Dialog | null>(null);
 	const [signIn, setSignIn] = useState<SignInPhase>({ kind: "ready" });
 	const [signInOperation, setSignInOperation] = useState<string | null>(null);
@@ -252,13 +268,58 @@ const PluginsManagement: FC<
 	 * - `rowPrimaryRefs` / `rowOverflowRefs`: the row's two focusable controls;
 	 * - `addSlotRef`: the header's Add integration, the fallback when a list
 	 *   becomes empty;
-	 * - `dialogReturn`: whatever had focus when a dialog opened. A control that
-	 *   still exists when the dialog closes gets focus back; one that does not
-	 *   (a menu item, which Radix unmounts) is skipped, and Radix's own
-	 *   close-auto-focus stands.
+	 * - `dialogReturn`: the opener or its menu trigger. A late grouping can
+	 *   replace that button while the dialog itself still owns focus.
 	 */
 	const rowPrimaryRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 	const rowOverflowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+	const dialogReturn = useRef<HTMLElement | null>(null);
+	// A late shelf can move a focused server into a provider card. React then
+	// replaces the DOM node despite its key. Carry focus across that commit
+	// only, and only between the same action on the same visible declaration.
+	const movingControl = useRef<{
+		identity: string;
+		grouped: boolean;
+		action?: string;
+		opener: boolean;
+	} | null>(null);
+	useLayoutEffect(() => {
+		movingControl.current = null;
+	});
+	const buttonRef =
+		(
+			refs: typeof rowPrimaryRefs,
+			name: string,
+			identity: string,
+			grouped: boolean,
+		) =>
+		(element: HTMLButtonElement | null) => {
+			const previous = refs.current[name];
+			const { activeElement, body } = window.document;
+			if (
+				!element &&
+				previous &&
+				(previous === activeElement || previous === dialogReturn.current)
+			) {
+				movingControl.current = {
+					opener: previous === dialogReturn.current,
+					identity,
+					grouped,
+					action: previous.dataset.integrationAction,
+				};
+			}
+			refs.current[name] = element;
+			const moving = movingControl.current;
+			if (
+				element &&
+				moving?.identity === identity &&
+				moving.grouped !== grouped &&
+				moving.action === element.dataset.integrationAction
+			) {
+				if (moving.opener) dialogReturn.current = element;
+				else if (activeElement === body) element.focus();
+			}
+		};
 	/*
 	 * The row's own `<li>`, by row name: what says whether a pointer press landed
 	 * INSIDE the row whose move is armed (UX round 4, U33; QA round 4, Q-1). The two
@@ -286,7 +347,6 @@ const PluginsManagement: FC<
 	 */
 	const rowMovingAtRef = useRef(0);
 	const addSlotRef = useRef<HTMLButtonElement>(null);
-	const dialogReturn = useRef<HTMLElement | null>(null);
 	const [focusAfterAdd, setFocusAfterAdd] = useState<string | null>(null);
 	/*
 	 * The row a dialog's work belonged to, and how far to wait for its control
@@ -329,7 +389,11 @@ const PluginsManagement: FC<
 		// `window.document`, because this component destructures the CATALOG
 		// document from `useIntegrations` under the same name.
 		const active = window.document.activeElement;
-		dialogReturn.current = active instanceof HTMLElement ? active : null;
+		dialogReturn.current = active?.closest('[role="menu"]')
+			? rowOverflowRefs.current[next.name]
+			: active instanceof HTMLElement
+				? active
+				: null;
 		setDialog(next);
 	}, []);
 
@@ -389,6 +453,16 @@ const PluginsManagement: FC<
 	useEffect(() => {
 		if (dialog && !dialogRow) closeDialog();
 	}, [dialog, dialogRow, closeDialog]);
+	useEffect(() => {
+		// A removed declaration must not re-arm a question if it reappears.
+		if (
+			confirm &&
+			!servers.some(
+				(row) => visibleIntegrationIdentity(row) === confirm.identity,
+			)
+		)
+			setConfirm(null);
+	}, [confirm, servers]);
 
 	useEffect(() => {
 		if (!named) {
@@ -597,8 +671,11 @@ const PluginsManagement: FC<
 		}
 	};
 
-	const onPrimary = (row: IntegrationRowData, action: PrimaryAction) => {
-		const target = declarationTarget(row);
+	const onPrimary = (
+		row: IntegrationRowData,
+		action: PrimaryAction,
+		target: DeclarationTarget,
+	) => {
 		if (!isCurrentDeclaration(target)) return;
 		switch (action.kind) {
 			case "sign_in":
@@ -655,8 +732,11 @@ const PluginsManagement: FC<
 		}
 	};
 
-	const onOverflow = (row: IntegrationRowData, item: OverflowItem) => {
-		const target = declarationTarget(row);
+	const onOverflow = (
+		row: IntegrationRowData,
+		item: OverflowItem,
+		target: DeclarationTarget,
+	) => {
 		if (!isCurrentDeclaration(target)) return;
 		switch (item.kind) {
 			case "remove":
@@ -666,7 +746,7 @@ const PluginsManagement: FC<
 			case "sign_in":
 			case "reauth":
 			case "set_key":
-				onPrimary(row, { kind: item.kind, label: item.label });
+				onPrimary(row, { kind: item.kind, label: item.label }, target);
 				return;
 			case "open_config":
 				openConfig(row);
@@ -722,7 +802,7 @@ const PluginsManagement: FC<
 				control({ action: "remove", name: row.name, scope }),
 			).then(({ operationId, failed }) => {
 				/*
-				 * The toast says what happened (U6). There is deliberately no
+				 * The row disappearing is the receipt. There is deliberately no
 				 * Undo: the row this page holds carries a local command's
 				 * `command` but NOT its arguments or environment, so an Undo
 				 * would restore a server that runs something else - see the PR's
@@ -737,11 +817,6 @@ const PluginsManagement: FC<
 				 */
 				if (failed || operationId !== null) return;
 				void queryClient.invalidateQueries({ queryKey: pluginsQueryKey });
-				showInfoToast(
-					t("ui.settings.integrations.mcp_management_section.removed_name", {
-						name: String(row.name),
-					}),
-				);
 				if (index >= 0) setFocusAfterRemove({ index });
 			});
 			return;
@@ -1154,6 +1229,61 @@ const PluginsManagement: FC<
 		};
 	}, [focusRow]);
 
+	const renderServer = (
+		row: IntegrationRowData,
+		grouped: boolean,
+		nameMode?: "header" | "transport",
+	) => {
+		const identity = visibleIntegrationIdentity(row);
+		const target = { name: row.name, identity, grouped };
+		return (
+			<IntegrationRow
+				key={`config:${identity}`}
+				grouped={grouped}
+				nameMode={nameMode}
+				row={row}
+				operations={operations}
+				memories={integrations.memories}
+				projectScopeAvailable={projectScopeAvailable}
+				highlighted={row.name === named}
+				rowRef={(element) => {
+					// The row's own element, for the pointer rule, and the deep
+					// link's scroll target when this is the named row.
+					rowRefs.current[row.name] = element;
+				}}
+				primaryRef={buttonRef(rowPrimaryRefs, row.name, identity, grouped)}
+				overflowRef={buttonRef(rowOverflowRefs, row.name, identity, grouped)}
+				pending={pending === row.name}
+				failure={failures[row.name] ?? null}
+				confirm={
+					confirm?.name === row.name && confirm.identity === identity
+						? ({ kind: confirm.kind } satisfies RowConfirm)
+						: null
+				}
+				onPrimary={(action) => onPrimary(row, action, target)}
+				onOverflow={(item) => onOverflow(row, item, target)}
+				onMenuInteraction={(active) => {
+					if (grouped) return;
+					if (active) setStandaloneMenu(identity);
+					else
+						setStandaloneMenu((current) =>
+							current === identity ? null : current,
+						);
+				}}
+				onConfirm={() => confirm && onConfirmed(row, confirm.kind)}
+				onCancelConfirm={() => {
+					// Keep puts focus back on the control that asked,
+					// so the next Tab continues from where the reader was.
+					setConfirm(null);
+					window.setTimeout(() => {
+						if (isCurrentDeclaration(target))
+							rowOverflowRefs.current[row.name]?.focus();
+					}, 0);
+				}}
+			/>
+		);
+	};
+
 	return (
 		<section
 			aria-labelledby={heading}
@@ -1335,51 +1465,9 @@ const PluginsManagement: FC<
 						className={pluginGridClass}
 						data-plugins-grid=""
 					>
-						{directory.visible.map((entry) => {
-							if (entry.kind === "discovery")
-								return directory.renderRow(entry.plugin);
-							const row = entry.server;
-							const identity = visibleIntegrationIdentity(row);
-							return (
-								<IntegrationRow
-									key={`config:${identity}`}
-									row={row}
-									operations={operations}
-									memories={integrations.memories}
-									projectScopeAvailable={projectScopeAvailable}
-									highlighted={row.name === named}
-									rowRef={(element) => {
-										// The row's own element, for the pointer rule, and the deep
-										// link's scroll target when this is the named row.
-										rowRefs.current[row.name] = element;
-									}}
-									primaryRef={(element) => {
-										rowPrimaryRefs.current[row.name] = element;
-									}}
-									overflowRef={(element) => {
-										rowOverflowRefs.current[row.name] = element;
-									}}
-									pending={pending === row.name}
-									failure={failures[row.name] ?? null}
-									confirm={
-										confirm?.name === row.name && confirm.identity === identity
-											? ({ kind: confirm.kind } satisfies RowConfirm)
-											: null
-									}
-									onPrimary={(action) => onPrimary(row, action)}
-									onOverflow={(item) => onOverflow(row, item)}
-									onConfirm={() => confirm && onConfirmed(row, confirm.kind)}
-									onCancelConfirm={() => {
-										// Keep puts focus back on the control that asked,
-										// so the next Tab continues from where the reader was.
-										setConfirm(null);
-										window.setTimeout(() => {
-											rowOverflowRefs.current[row.name]?.focus();
-										}, 0);
-									}}
-								/>
-							);
-						})}
+						{directory.visible.map((entry) =>
+							directory.renderEntry(entry, renderServer),
+						)}
 					</ul>
 				) : !showAdd &&
 					!integrations.isLoading &&
@@ -1456,6 +1544,7 @@ const PluginsManagement: FC<
 								 * have no primary of its own afterwards - then its menu is
 								 * the control to land on, which is the rule U12 applies.
 								 */
+								dialogReturn.current = null;
 								setDialog(null);
 								setFocusRow({
 									name: dialog.name,

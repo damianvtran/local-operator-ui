@@ -296,11 +296,9 @@ export const TabMark: FC<{
 					// loading agent tab's spinner `accent` would make the one moving
 					// thing on the strip the loudest, which is the opposite of what an
 					// indeterminate background load should be.
-					tab.loading && !tab.failed
-						? "text-ink-dim"
-						: owned
-							? "text-accent"
-							: "text-ink-dim",
+					owned && (!tab.loading || tab.failed)
+						? "text-[color:var(--browser-tab-accent,var(--lo-accent))]"
+						: "text-[color:var(--browser-tab-ink-dim,var(--lo-ink-dim))]",
 					// The per-tab loading spinner (brief 2.2): it must actually
 					// turn — a static dashed circle reads as a state glyph, not
 					// as progress — and under `prefers-reduced-motion` the global
@@ -1220,7 +1218,6 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 									data-tab-id={tab.tabId}
 									data-browser-pill-tab=""
 									data-active={active ? "true" : undefined}
-									data-glass-selected={active ? "" : undefined}
 									draggable={Boolean(onReorder)}
 									style={
 										lockedWidth !== undefined
@@ -1314,8 +1311,11 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										"group relative flex h-7 max-w-56 shrink-0 items-center gap-1 rounded-full text-body-sm transition-colors duration-fast",
 										floor,
 										active
-											? "bg-elevated font-medium text-ink"
+											? "font-medium text-ink"
 											: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink",
+										active &&
+											dragging !== tab.tabId &&
+											"bg-(--browser-tab-fill)",
 										dragging === tab.tabId &&
 											"bg-row-selected hover:bg-row-selected text-ink",
 										// The tab whose actions menu is open keeps a visible selected treatment.

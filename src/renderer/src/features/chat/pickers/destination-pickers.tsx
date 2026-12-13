@@ -3277,11 +3277,9 @@ export const ProfilePicker: FC<PickerContext & { which: "team" | "agent" }> = ({
 		if (!selected) return;
 		if (draftMode) {
 			/*
-			 * The pick stages the identity on the pane's own draft — the same act
-			 * as the sidebar's "New chat with <team>", with the box's text
-			 * carried across the key flip by `restageDraft` (issue #780) — and
-			 * closes. Nothing is posted: there is no session to address, and the
-			 * create the first send performs carries the target.
+			 * The pick addresses the pane's own draft without moving its composer
+			 * (unlike opening another draft from the sidebar). Nothing is posted:
+			 * the first send's create carries the target.
 			 */
 			useCanonicalSessionsStore
 				.getState()
@@ -4939,16 +4937,9 @@ export const RenamePicker: FC<PickerContext> = ({
 				}
 				const { result } = await command.run("rename", next);
 				/*
-				 * SUCCESS ENDS THE DIALOG, and the receipt becomes a toast: closing is
-				 * otherwise the end of the one confirmation a rename ever prints.
-				 * Failure, warning and a "needs more input" answer keep the dialog and
-				 * its inline reason; an unchanged submit closed above without a write.
-				 *
-				 * THE CLOSE BELONGS TO THE DIALOG THAT IS STILL THERE. The receipt is
-				 * unconditional - it has to survive the dialog - but `onClose` names the
-				 * pane's single slot, so a reader who dismissed this dialog mid-flight
-				 * and opened another picker must not have that one closed by this rename
-				 * (see `closed`).
+				 * The updated title confirms an ordinary rename. If the user already
+				 * dismissed the dialog, surface the late result without closing a
+				 * different picker that may now occupy the same slot.
 				 *
 				 * AND A NON-SUCCESS HAS TO LAND SOMEWHERE TOO (agent review round 1,
 				 * R1-1). The strip that carries a refusal lives inside the dialog, and
@@ -4968,8 +4959,8 @@ export const RenamePicker: FC<PickerContext> = ({
 				 * branch is the only one that speaks.
 				 */
 				if (result.tone === "success") {
-					showSuccessToast(result.text);
-					if (!closed.current) onClose();
+					if (closed.current) showSuccessToast(result.text);
+					else onClose();
 				} else if (closed.current) {
 					if (result.tone === "warning") showWarningToast(result.text);
 					else if (result.tone === "error") showErrorToast(result.text);

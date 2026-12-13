@@ -24,7 +24,6 @@ import {
 	saveCustomTheme,
 	useCustomThemes,
 } from "@shared/themes/custom-theme-store";
-import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
 	ACCENT_FAMILIES,
@@ -616,7 +615,6 @@ export const CustomThemeEditor = ({
 										});
 										for (const hex of Object.values(saved.seeds))
 											rememberColour(hex);
-										showSuccessToast(t("ui.settings.appearance.editor.saved"));
 										onClose();
 									} catch {
 										setError(true);

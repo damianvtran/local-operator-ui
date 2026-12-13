@@ -315,6 +315,7 @@ type SpeechToTextHandler = {
 	priority: SpeechToTextPriority;
 	handler: HoldActionHandler;
 	isActive: () => boolean;
+	isFocused?: () => boolean;
 };
 
 /**
@@ -345,8 +346,9 @@ export class SpeechToTextManager {
 		priority: SpeechToTextPriority,
 		handler: HoldActionHandler,
 		isActive: () => boolean,
+		isFocused?: () => boolean,
 	): void {
-		this.handlers.set(id, { id, priority, handler, isActive });
+		this.handlers.set(id, { id, priority, handler, isActive, isFocused });
 		/*
 		 * RE-READ THE ROW WHENEVER A SURFACE THAT USES THE BINDING COMES UP. The
 		 * stored value can change between mounts (the settings page, `lop config
@@ -430,7 +432,15 @@ export class SpeechToTextManager {
 		const activeHandlers = Array.from(this.handlers.values())
 			.filter((h) => h.isActive())
 			.sort((a, b) => b.priority - a.priority);
-		return activeHandlers[0] ?? null;
+		// Resolve equal-priority editors at the instant of the shortcut, not by
+		// mount order. A higher-priority surface still owns its normal override.
+		const first = activeHandlers[0];
+		if (!first) return null;
+		return (
+			activeHandlers.find(
+				(h) => h.priority === first.priority && h.isFocused?.(),
+			) ?? first
+		);
 	}
 
 	/**
@@ -607,6 +617,46 @@ export class SpeechToTextManager {
 // Global singleton instance
 const speechToTextManager = new SpeechToTextManager();
 
+// Chromium starts its media service lazily. Let an eligible desktop surface pay
+// discovery cost before the first press, without requesting access, opening an
+// input, retaining device information, or making a press wait on this promise.
+// All three dictation hosts register here, including the mini window. The
+// MediaDevices object is stable per renderer; StrictMode and remounts share it.
+const discovered = new WeakSet<MediaDevices>();
+
+function discoverDictationDevices(isActive: () => boolean) {
+	if (
+		typeof window === "undefined" ||
+		typeof window.api?.desktop?.media !== "function" ||
+		typeof MediaRecorder === "undefined"
+	)
+		return;
+	const devices = navigator.mediaDevices;
+	if (
+		!devices ||
+		discovered.has(devices) ||
+		typeof devices.getUserMedia !== "function" ||
+		typeof devices.enumerateDevices !== "function" ||
+		!isActive()
+	)
+		return;
+
+	const discover = () => {
+		if (document.visibilityState !== "visible") return;
+		document.removeEventListener("visibilitychange", discover);
+		if (discovered.has(devices) || !isActive()) return;
+		discovered.add(devices);
+		try {
+			void devices.enumerateDevices().catch(() => undefined);
+		} catch {
+			// Discovery is optional. The real press still owns any refusal.
+		}
+	};
+	if (document.visibilityState === "visible") return discover();
+	document.addEventListener("visibilitychange", discover);
+	return () => document.removeEventListener("visibilitychange", discover);
+}
+
 /**
  * Hook for registering a speech-to-text handler with priority-based dispatch
  *
@@ -634,13 +684,16 @@ export const useSpeechToTextManager = (
 	priority: SpeechToTextPriority,
 	handler: HoldActionHandler,
 	isActive: () => boolean,
+	isFocused?: () => boolean,
 ): void => {
 	const handlerRef = useRef(handler);
 	const isActiveRef = useRef(isActive);
+	const isFocusedRef = useRef(isFocused);
 
 	// Update refs when dependencies change
 	handlerRef.current = handler;
 	isActiveRef.current = isActive;
+	isFocusedRef.current = isFocused;
 
 	const stableHandler = useRef<HoldActionHandler>({
 		start: () => handlerRef.current.start(),
@@ -650,12 +703,17 @@ export const useSpeechToTextManager = (
 		return isActiveRef.current();
 	}, []);
 
+	// Reconsider a surface whose capability arrived after mount. The handler's
+	// own gate, not an account read elsewhere in the app, decides eligibility.
+	useEffect(() => discoverDictationDevices(isActive), [isActive]);
+
 	useEffect(() => {
 		speechToTextManager.register(
 			id,
 			priority,
 			stableHandler.current,
 			stableIsActive,
+			() => isFocusedRef.current?.() ?? false,
 		);
 
 		return () => {

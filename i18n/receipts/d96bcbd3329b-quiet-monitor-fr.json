@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "d96bcbd3329b",
+  "instance": "d96bcbd3329b-quiet-monitor-fr",
+  "model": "openai/gpt-6.3-astra",
+  "model_source": "Session runtime; no fallback indicated.",
+  "date": "2026-12-12",
+  "independent": true,
+  "independence": "One consolidated audit, distinct agent and session from the translator, same reported model. No copy authored or edited; no MT service.",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "a56a2390dd5d",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "provenance": "Translator identity, model and date supplied in the audit brief; no fallback reported."
+  },
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "f9bc4c87983990df02e4fcf28f336334acdade93",
+  "locale": "fr",
+  "namespace": "ui.chat.canonical",
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+  "audited_keys": [
+    "ui.chat.canonical.segment.label.monitor",
+    "ui.chat.canonical.notice.quota",
+    "ui.chat.canonical.notice.warning",
+    "ui.chat.canonical.notice.monitor_attention",
+    "ui.chat.canonical.notice.ask_failover",
+    "ui.chat.canonical.notice.failover_draft"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.canonical.json",
+    "context": "src/i18n/catalogues/en/ui.chat.canonical.context.json",
+    "fr": "src/i18n/catalogues/fr/ui.chat.canonical.json"
+  },
+  "sha256": {
+    "en": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+    "context": "a5dbb176591261044e1c68ba51d9f6a533ec4acf3862a3349118e95657523168",
+    "fr": "d1c48d8fce16b0fc9209687bba8cc937c64f1f286b2ef2349b9404238065f7ba"
+  },
+  "frozen_catalogue_diff_sha256": "9b8db4b9dfaef9896cc5ccc01604083e0cf654eb89f3c8fa7d1d045af71c7de3",
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style": {
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+    }
+  },
+  "linguistic_review": "Surveillance distinguishes the watcher from a screen. Basculement matches the picker. Infinitive action and vous imperatives in the draft; le moindre paramètre covers any setting. Typographic apostrophes preserved.",
+  "meaning": "Neutral usage limit without diagnosis or reset promise; severity is a label. The question asks about failover rather than switching now. The two-sentence user draft requests another provider’s fallback model and options before settings change.",
+  "verification": {
+    "namespace_keys": 597,
+    "direction": "ltr",
+    "delta": "Six keys added to source, sidecar and target. All previous entries unchanged against the base.",
+    "format": "FormatJS: each new value is a single literal. No arguments, plural/select arms, tags or code tokens to preserve. NFC; no manual bidi controls.",
+    "lookup": "Bundled src/i18n/messages.ts and locale.ts in memory with esbuild. After applyCapabilities, t() and translateRaw() matched every audited literal exactly. Unknown-key and English fallback controls passed; six expanded en-XA lookups preserved.",
+    "validators": "Fresh generation, zero duplicate keys in 1836 files, context parity with existing allowance, coverage across 7 targets and 201 namespaces with zero missing keys."
+  },
+  "fit": {
+    "measurement": "CoreText CTLine, macOS system regular 13 pt, rounded up; typographic advances only. No explicit maxCells or maxChars. Provider actions and notices opt into wrapping.",
+    "points": {
+      "notice.ask_failover": 223,
+      "notice.monitor_attention": 130,
+      "notice.quota": 291,
+      "notice.warning": 87,
+      "segment.label.monitor": 149
+    }
+  },
+  "prior_translator_provenance": {
+    "source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+    "target_sha256": "2c841d76190ecc0c7918f3c31b2776e807835ad75cacc0eb1170c19e7537820a",
+    "translator": {
+      "agent": "i18n-translator",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-11-13",
+      "note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+    }
+  },
+  "limits": "Copy and runtime lookup audit, not a live Electron layout, visual RTL, interaction or accessibility test."
+}

@@ -13,6 +13,7 @@
 	"ui.chat.header.new_chat": "Cuộc trò chuyện mới",
 	"ui.chat.header.new_chat_with": "Cuộc trò chuyện mới với {target}",
 	"ui.chat.header.open_run_details": "Mở chi tiết lượt chạy",
+	"ui.chat.header.rename_automatically": "Tự động đổi tên",
 	"ui.chat.header.rename_conversation": "Đổi tên cuộc trò chuyện",
 	"ui.chat.header.restore_conversation": "Khôi phục cuộc trò chuyện",
 	"ui.chat.header.saving_conversation_name": "Đang lưu tên cuộc trò chuyện",

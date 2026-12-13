@@ -42,7 +42,7 @@
 	"ui.providers.phone.action.set_up": {
 		"role": "primary button",
 		"tone": "imperative",
-		"note": "Shown only when no activation is required; sends a run for the selected account."
+		"note": "Labels the first-sign-in offer and its guide title. In Phone access Settings only, the same label sends a run when no activation is required."
 	},
 	"ui.providers.phone.action.sign_in": {
 		"role": "secondary button",
@@ -1011,7 +1011,7 @@
 	"ui.providers.phone.address_alternative": {
 		"role": "label above the phone address",
 		"tone": "neutral",
-		"note": "Introduces the web address as an alternative to the native app: opening it in the phone's browser also works. No trailing colon; the address follows on its own line."
+		"note": "Introduces the web address as an alternative to the native app. Sign in to the same Radient account used for setup. The verified address follows on its own line."
 	},
 	"ui.providers.phone.diagnostics_failed": {
 		"role": "inline error",
@@ -1026,13 +1026,53 @@
 	"ui.providers.phone.offer.body": {
 		"role": "card body",
 		"tone": "reassuring, plain",
-		"note": "Explains the benefit and promises that any monthly price is shown before anything is billed. Nothing is set up or billed from this card."
+		"note": "Introduces the iOS app and phone browser options. The button opens a guide; nothing is set up or billed from this card."
 	},
 	"ui.providers.phone.offer.not_now": {
 		"role": "quiet button",
 		"tone": "neutral",
 		"length": "One or two words",
 		"note": "Dismisses the offer card; remembered for this account on this computer."
+	},
+	"ui.providers.phone.app_store": {
+		"role": "external link",
+		"tone": "short action",
+		"note": "Opens the official Apple App Store listing for Local Operator. Used in the guide and after setup."
+	},
+	"ui.providers.phone.guide.description": {
+		"role": "first-sign-in guide description",
+		"tone": "plain, reassuring",
+		"note": "A Radient tunnel connects both the native app and phone browser to this computer. If activation costs money, Settings shows the exact monthly quote first."
+	},
+	"ui.providers.phone.guide.ios_title": {
+		"role": "heading for the first, recommended option",
+		"tone": "short platform label",
+		"note": "iPhone and iPad are the two devices supported by the Apple listing."
+	},
+	"ui.providers.phone.guide.ios_steps": {
+		"role": "iOS setup instructions",
+		"tone": "plain, step by step",
+		"note": "Download the native app, set up the tunnel on the computer, then use the same Radient account on the phone. Local Operator and Radient are product names."
+	},
+	"ui.providers.phone.guide.android_soon": {
+		"role": "Android availability note",
+		"tone": "plain, short",
+		"note": "The Android app is not publicly released; no date is promised. The phone browser works today."
+	},
+	"ui.providers.phone.guide.browser_title": {
+		"role": "optional instructions disclosure",
+		"tone": "short action",
+		"note": "Reveals how to use the mobile web relay on Android or another device, without the native app."
+	},
+	"ui.providers.phone.guide.browser_steps": {
+		"role": "phone browser setup instructions",
+		"tone": "plain, step by step",
+		"note": "Open the verified address from desktop Settings on the phone, not on the computer. Sign in with the same Radient account used for the tunnel."
+	},
+	"ui.providers.phone.guide.continue": {
+		"role": "primary button",
+		"tone": "short action",
+		"note": "Opens the Phone access section in Settings for either client; it does not activate or bill."
 	},
 	"ui.providers.phone.announce.connected": {
 		"role": "screen-reader announcement",

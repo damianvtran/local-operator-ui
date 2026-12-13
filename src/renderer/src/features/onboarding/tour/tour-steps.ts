@@ -507,6 +507,16 @@ export const guardTourTargets = (
 						// step is no longer ours to show or to skip.
 						if (Shepherd.activeTour !== tour || tour.getCurrentStep() !== self)
 							return;
+						// Both Next from navigation and Back from upload can reach a
+						// still-lazy, Teams-first Hub. Radix selects on focus. Use this
+						// step's existing guard budget, never a second navigation timer.
+						if (step.id === "agent-hub-view" || step.id === "download-agent") {
+							document
+								.querySelector<HTMLButtonElement>(
+									'[data-testid="agent-hub-view-agents"][aria-selected="false"]',
+								)
+								?.focus();
+						}
 						if (present(element as string)) {
 							lastShownIndex.set(tour, index);
 							void (before ?? Promise.resolve()).then(() => resolve());
@@ -1265,10 +1275,10 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "agent-hub-view",
-		// Targets the SidebarContainer in AgentHubPage that wraps AgentCategoriesSidebar
+
 		attachTo: {
-			element: '[data-tour-tag="agent-hub-sidebar-container"]',
-			on: attachSide("right"),
+			element: '[data-tour-tag="agent-hub-category"]',
+			on: "bottom",
 		},
 		title: tourLabel("ui.onboarding.tour.agent_hub_view.title"),
 		text: renderTourBody(TOUR_BODIES.agent_hub_view),

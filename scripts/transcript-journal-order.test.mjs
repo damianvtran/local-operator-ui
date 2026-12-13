@@ -49,21 +49,21 @@ const start = (entries) =>
 
 test("reverse pages use source positions with backwards/equal timestamps, not arrival", () => {
 	let state = start([row("last", 3, 1)]);
-	const custom = row("model", 1, 99, {
+	const custom = row("recovery", 1, 99, {
 		kind: "custom",
-		custom_type: "session_model_switch",
-		details: { text: "model changed" },
+		custom_type: "session_mcp_recovery",
+		details: { text: "MCP server connected again" },
 	});
 	state = R.applyHistoryPage(state, page([custom, row("middle", 2, 99)]), {
 		pagedBefore: "last",
 	});
 	state = R.applyHistoryPage(state, page([row("first", 0, 100)]), {
-		pagedBefore: "model",
+		pagedBefore: "recovery",
 	});
-	assert.deepEqual(ids(state), ["first", "model", "middle", "last"]);
+	assert.deepEqual(ids(state), ["first", "recovery", "middle", "last"]);
 	assert.equal(state.oldestId, "first");
 	state = R.applyHistoryPage(state, page([custom, row("middle", 2, 99)]));
-	assert.deepEqual(ids(state), ["first", "model", "middle", "last"]);
+	assert.deepEqual(ids(state), ["first", "recovery", "middle", "last"]);
 });
 
 test("quiet off-page echo heals from metadata only, survives seal/RPC failure, images stay on id", () => {
@@ -602,7 +602,7 @@ test("equal-ms reverse-page sidecar + overlap + unchanged full reread retains so
 		journal_seq: 2,
 		payload: {
 			kind: "custom",
-			custom_type: "session_model_switch",
+			custom_type: "session_mcp_recovery",
 			details: { text: "sidecar" },
 		},
 	};
@@ -2375,5 +2375,584 @@ test("R1-4: upsert fast path bypasses when rememberJournalCalls updates call slo
 			healedAnchor !== "tool:compose:0" &&
 			anchored.index.has(healedAnchor),
 		`in-place update must self-heal a removed sourceAdmissionAnchor (got ${String(healedAnchor)})`,
+	);
+});
+
+test("ephemeral nested eval sub-calls rank beside their outer eval without poisoning gapSafeCoordinates or appendPendingUser", () => {
+	const hexA = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+	const hexB = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+	assert.equal(R.outerToolCallId("eval-1"), null);
+	assert.equal(R.outerToolCallId("compose:0"), null);
+	assert.equal(R.outerToolCallId(`eval-1:${hexA}`), "eval-1");
+	assert.equal(
+		R.outerToolCallId(`functions.eval:0:${hexA}`),
+		"functions.eval:0",
+	);
+	assert.equal(R.outerToolCallId(`eval-1:${hexA.toUpperCase()}`), null);
+
+	// 1. Live nested eval calls rank beside outer eval (under assistant owner)
+	// and never trap a following user send in appendPendingUser or gapSafeCoordinates.
+	let state = start([
+		row("u0", 0, 100),
+		row("a0", 1, 101, {
+			...msg("a0", "assistant", "Inspecting"),
+			tool_calls: [{ id: "eval-1", name: "eval", arguments: { code: "..." } }],
+		}),
+	]);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "eval-1",
+			tool_name: "eval",
+			args: { code: "tool('read', path='a.ts')" },
+		},
+		102_000,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-1:${hexA}`,
+			tool_name: "read",
+			args: { path: "a.ts" },
+		},
+		102_100,
+	);
+	const nestedRunning = state.records.find(
+		(r) => r.id === `tool:eval-1:${hexA}`,
+	);
+	assert.equal(
+		R.isEphemeralNestedToolRecord(nestedRunning, state.journalCallOwners),
+		true,
+	);
+	assert.equal(
+		R.isLiveOnlyRecord(nestedRunning, state.journalCallOwners),
+		true,
+	);
+	assert.deepEqual(ids(state), [
+		"u0",
+		"a0",
+		"tool:eval-1",
+		`tool:eval-1:${hexA}`,
+	]);
+
+	// Finish nested sub-call and outer eval, then place outer eval via journal_order_ready.
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-1:${hexA}`,
+			tool_name: "read",
+			result: { content: [{ type: "text", text: "ok" }] },
+		},
+		102_200,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_end",
+			tool_call_id: "eval-1",
+			tool_name: "eval",
+			result: { content: [{ type: "text", text: "done" }] },
+		},
+		102_300,
+	);
+	state = R.applyEvent(state, {
+		type: "journal_order_ready",
+		journal_generation: "scope-A",
+		rows: [
+			{ id: "e-eval-1", journal_seq: 2, role: "tool", tool_call_id: "eval-1" },
+		],
+	});
+
+	// appendPendingUser must skip the ephemeral nested sub-call and anchor on tool:eval-1.
+	state = R.appendPendingUser(state, "u1", "Follow-up", [], 103_000);
+	assert.equal(
+		state.records.find((r) => r.id === "u1")?.sourceAdmissionAnchor,
+		"tool:eval-1",
+	);
+
+	// Even if a pre-existing row DID carry an anchor pointing at the ephemeral nested
+	// sub-call, gapSafeCoordinates skips isLiveOnlyRecord and places u1 at seq=3,
+	// then clears its proven sourceAdmissionAnchor.
+	const poisoned = {
+		...state,
+		records: state.records.map((r) =>
+			r.id === "u1"
+				? { ...r, sourceAdmissionAnchor: `tool:eval-1:${hexA}` }
+				: r,
+		),
+	};
+	const settled = R.applyHistoryPage(
+		poisoned,
+		page([
+			row("u1", 3, 103, msg("u1", "user", "Follow-up")),
+			row("a1", 4, 104, msg("a1", "assistant", "Done")),
+		]),
+		{ authoritative: true },
+	);
+	assert.deepEqual(ids(settled), [
+		"u0",
+		"a0",
+		"tool:eval-1",
+		`tool:eval-1:${hexA}`,
+		"u1",
+		"a1",
+	]);
+	assert.equal(
+		settled.records.find((r) => r.id === "u1")?.sourceAdmissionAnchor,
+		undefined,
+		"proven durable user row must clear sourceAdmissionAnchor once gapSafeCoordinates succeeds",
+	);
+
+	// 2. Fallback to placed outer tool when the assistant owner shell is absent,
+	// while a durable diff_binding_v1 keeps its own earlier journal_seq order.
+	let shellState = start([
+		row("u0", 0, 100),
+		row("e-eval-2", 5, 105, {
+			id: "e-eval-2",
+			role: "tool",
+			tool_call_id: "eval-2",
+			tool_name: "eval",
+			content: [{ type: "text", text: "eval ok" }],
+		}),
+		row("a-after", 6, 106, msg("a-after", "assistant", "Later answer")),
+	]);
+	// Append live nested call at tail (verifies tryTailAppendFastPath yields to full sort).
+	shellState = R.applyEvent(
+		shellState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-2:${hexB}`,
+			tool_name: "browser",
+			args: { action: "snapshot" },
+		},
+		107_000,
+	);
+	assert.deepEqual(
+		ids(shellState),
+		["u0", "tool:eval-2", `tool:eval-2:${hexB}`, "a-after"],
+		"live nested eval sub-call must rank beside placed outer tool:eval-2, ahead of later rows",
+	);
+
+	// Durable nested write diff binding (seq=4, emitted before tool:eval-2 at seq=5)
+	// must NOT be classified ephemeral and must rank in strict journal_seq order.
+	const durableBinding = {
+		kind: "tool",
+		id: `tool:eval-2:${hexA}`,
+		ts: 104_000,
+		toolCallId: `eval-2:${hexA}`,
+		toolName: "write",
+		intent: null,
+		args: null,
+		phase: "done",
+		argumentBytes: 0,
+		output: null,
+		isError: false,
+		durationS: null,
+		startedAt: null,
+		endedAt: null,
+		images: [],
+		added: 1,
+		removed: 0,
+		diff: ["+hello"],
+		diffFull: { state: "archived", rows: 1 },
+		captureOnly: true,
+		stopped: false,
+		sourceEntryId: "bind-entry-4",
+		journalSeq: 4,
+		journalGeneration: "scope-A",
+	};
+	assert.equal(
+		R.isEphemeralNestedToolRecord(durableBinding, shellState.journalCallOwners),
+		false,
+	);
+	const orderedWithBinding = R.journalOrderedRecords(shellState, [
+		...shellState.records,
+		durableBinding,
+	]);
+	assert.deepEqual(
+		orderedWithBinding.map((r) => r.id),
+		[
+			"u0",
+			`tool:eval-2:${hexA}`,
+			"tool:eval-2",
+			`tool:eval-2:${hexB}`,
+			"a-after",
+		],
+	);
+});
+
+test("local lane recovers placed sourceAdmissionAnchor cycles while keeping gap safety and strict peer cycles", () => {
+	const base = start([
+		row("u1", 10, 100, msg("u1", "user", "First")),
+		row("a1", 11, 101, msg("a1", "assistant", "Second")),
+		row("u2", 12, 102, msg("u2", "user", "Third")),
+	]);
+	// Inject a cycle between two already-placed rows (u1 <-> u2) in local lane.
+	const cyclicLocal = [
+		{ ...base.records[2], sourceAdmissionAnchor: "u1" },
+		{ ...base.records[1] },
+		{ ...base.records[0], sourceAdmissionAnchor: "u2" },
+	];
+	const recovered = R.journalOrderedRecords(base, cyclicLocal);
+	assert.deepEqual(
+		recovered.map((r) => r.id),
+		["u1", "a1", "u2"],
+		"local lane must recover own coordinates from a cycle of already-placed rows",
+	);
+	assert.equal(recovered[0].sourceAdmissionAnchor, undefined);
+	assert.equal(recovered[2].sourceAdmissionAnchor, undefined);
+
+	// Local lane must still fail closed when a chain reaches an unplaced non-live-only row.
+	const unplacedGap = {
+		kind: "assistant",
+		id: "gap",
+		ts: 99_000,
+		text: "still unplaced",
+		streaming: false,
+		stopReason: null,
+		error: false,
+	};
+	const withGap = R.journalOrderedRecords(base, [
+		unplacedGap,
+		{ ...base.records[0], sourceAdmissionAnchor: "gap" },
+		base.records[1],
+	]);
+	assert.deepEqual(
+		withGap.map((r) => r.id),
+		["a1", "gap", "u1"],
+		"placed row behind an unplaced real predecessor stays held in suffix until gap resolves",
+	);
+
+	// Peer lane preserves its strict fail-closed raw arrival-chain contract on cycles.
+	const peerState = { ...base, journalPeerSource: true };
+	const cyclicPeer = R.journalOrderedRecords(peerState, cyclicLocal);
+	assert.deepEqual(
+		cyclicPeer.map((r) => r.id),
+		["a1", "u2", "u1"],
+		"peer lane keeps strict fail-closed cycle behavior (a1 placed, cyclic u2/u1 remain in suffix)",
+	);
+});
+
+test("session 8bb410a2ba43 replay: nested eval + poisoned user anchor + gen rotation condensed reopen stays strictly ordered with zero stale lookups", () => {
+	const hex1121 = "11210000000000000000000000000001";
+	const hex1131 = "11310000000000000000000000000002";
+
+	// Build a gen-1 session with earlier raw rows, two evals (11:21, 11:31) with
+	// nested sub-calls, 11:39 user (seq=2207), and 11:47 assistant (seq=2543).
+	const earlyRawEntries = Array.from({ length: 20 }, (_, i) =>
+		row(
+			`raw-${i}`,
+			100 + i,
+			1_000 + i,
+			msg(`raw-${i}`, i % 2 === 0 ? "user" : "assistant", `early ${i}`),
+		),
+	);
+	let state = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		page(
+			[
+				...earlyRawEntries,
+				row("a-1121", 2000, 11_210, {
+					...msg("a-1121", "assistant", ""),
+					tool_calls: [{ id: "eval-1121", name: "eval", arguments: {} }],
+				}),
+				row("e-eval-1121", 2001, 11_211, {
+					id: "e-eval-1121",
+					role: "tool",
+					tool_call_id: "eval-1121",
+					tool_name: "eval",
+					content: [{ type: "text", text: "checked rules" }],
+				}),
+				row("a-1131", 2100, 11_310, {
+					...msg("a-1131", "assistant", ""),
+					tool_calls: [{ id: "eval-1131", name: "eval", arguments: {} }],
+				}),
+				row("e-eval-1131", 2101, 11_311, {
+					id: "e-eval-1131",
+					role: "tool",
+					tool_call_id: "eval-1131",
+					tool_name: "eval",
+					content: [{ type: "text", text: "checked mailbox" }],
+				}),
+			],
+			"gen-1",
+			{ has_more: false },
+		),
+		{ authoritative: true },
+	);
+
+	// Live nested eval bars from 11:21 and 11:31 plus 11:39 user send and 11:47 answer.
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-1121:${hex1121}`,
+			tool_name: "browser",
+			intent: "Leaving verified rules unchanged",
+			args: { action: "read" },
+		},
+		11_212_000,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-1121:${hex1121}`,
+			tool_name: "browser",
+			result: { content: [{ type: "text", text: "ok" }] },
+		},
+		11_213_000,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-1131:${hex1131}`,
+			tool_name: "browser",
+			intent: "Confirming exact mailbox in Recently deleted",
+			args: { action: "read" },
+		},
+		11_312_000,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-1131:${hex1131}`,
+			tool_name: "browser",
+			result: { content: [{ type: "text", text: "ok" }] },
+		},
+		11_313_000,
+	);
+	state = R.appendPendingUser(
+		state,
+		"u-1139",
+		"11:39 AM message",
+		[],
+		11_390_000,
+	);
+	state = R.applyHistoryPage(
+		state,
+		page(
+			[
+				row("u-1139", 2207, 11_390, msg("u-1139", "user", "11:39 AM message")),
+				row(
+					"a-1147",
+					2543,
+					11_470,
+					msg("a-1147", "assistant", "11:47 AM answer"),
+				),
+			],
+			"gen-1",
+			{ has_more: false },
+		),
+		{ authoritative: true },
+	);
+
+	// Even if a pre-fix paint cache handed us u-1139 still anchored onto the
+	// 11:31 nested eval bar, same-projection condensed reopen under rotated gen-2
+	// must recover completely.
+	const preFixPoisoned = {
+		...state,
+		records: state.records.map((r) =>
+			r.id === "u-1139"
+				? { ...r, sourceAdmissionAnchor: `tool:eval-1131:${hex1131}` }
+				: r,
+		),
+	};
+	const condensedReopen = R.applyHistoryPage(
+		preFixPoisoned,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-2",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			next_before_id: "raw-0",
+			collapsed_segments: [
+				{
+					id: "seg-span:raw-0",
+					run_key: "a-1147",
+					segment_key: "seg:turn-1147",
+					span_start_id: "raw-0",
+					span_end_id: "e-eval-1131",
+					first_id: "raw-0",
+					first_seq: 100,
+					last_seq: 2101,
+					first_ts: 1_000,
+					last_ts: 11_311,
+					row_count: 24,
+					paintable_count: 22,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: false,
+					quiet_close_id: null,
+					after_answer: false,
+					completed: false,
+					has_narration_rows: false,
+					all_cross_session: false,
+					label_kind: null,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 12,
+					partial: false,
+					complete: true,
+					cross_session_action_count: 0,
+					cross_session_worked_seconds: null,
+					action_buckets: [{ name: "eval", count: 2 }],
+					group: null,
+					internal: null,
+					media: [],
+					media_count: 0,
+					stamp_ts: 11_311,
+					carries_turn_head: true,
+				},
+			],
+			entries: [
+				row("u-1139", 2207, 11_390, msg("u-1139", "user", "11:39 AM message")),
+				row(
+					"a-1147",
+					2543,
+					11_470,
+					msg("a-1147", "assistant", "11:47 AM answer"),
+				),
+				row("u-1313", 2553, 13_130, msg("u-1313", "user", "1:13 PM message")),
+				row(
+					"a-1313",
+					2554,
+					13_131,
+					msg("a-1313", "assistant", "1:13 PM answer"),
+				),
+			],
+		},
+		{ authoritative: true },
+	);
+
+	// Live 1:15 PM running tool arrives on top of the reopened condensed view.
+	const withLiveTool = R.applyEvent(
+		condensedReopen,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "live-1315",
+			tool_name: "bash",
+			args: { command: "echo hi" },
+		},
+		13_150_000,
+	);
+
+	assert.deepEqual(
+		ids(withLiveTool),
+		[
+			"seg-span:raw-0",
+			"u-1139",
+			"a-1147",
+			"u-1313",
+			"a-1313",
+			"tool:live-1315",
+		],
+		"exact 8bb410a2ba43 sequence must render in strict chronological order with zero orphaned nested eval rows",
+	);
+	assert.equal(
+		withLiveTool.records.find((r) => r.id === "u-1139")?.sourceAdmissionAnchor,
+		undefined,
+	);
+	assert.deepEqual(
+		R.journalLookupIds(condensedReopen),
+		[],
+		"generation-rotated condensed reopen must leave zero stale old-gen raw IDs for order_ids lookup",
+	);
+});
+
+test("M2: tryTailAppendFastPath matches full journalOrderedRecords when an orphan nested eval sub-call arrives before tool:<outer>", () => {
+	const hexOrphan = "44444444444444444444444444444444";
+	const base = start([
+		row("u0", 0, 100, msg("u0", "user", "Start")),
+		row("a0", 1, 101, msg("a0", "assistant", "Earlier answer")),
+	]);
+
+	// Orphan nested eval sub-call (args: null) arrives BEFORE tool:eval-late exists.
+	// Using applyEvent exercises tailAppended=true (`tryTailAppendFastPath`).
+	const afterOrphan = R.applyEvent(
+		base,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-late:${hexOrphan}`,
+			tool_name: "read",
+			args: null,
+		},
+		102_000,
+	);
+	const fullAfterOrphan = R.journalOrderedRecords(base, [
+		...base.records,
+		afterOrphan.records.find((r) => r.id === `tool:eval-late:${hexOrphan}`),
+	]);
+	assert.deepEqual(
+		ids(afterOrphan),
+		fullAfterOrphan.map((r) => r.id),
+		"fast-path and full ranker must agree immediately after orphan nested call arrives",
+	);
+
+	// Now a placed later row arrives, followed by placed outer tool:eval-late at an earlier seq=2.
+	// Because the orphan nested call caused `hasDanglingAnchor: true`, the fast path must NOT
+	// mask re-ranking when `tool:eval-late` arrives!
+	const withLater = R.applyHistoryPage(
+		afterOrphan,
+		page(
+			[row("a-later", 5, 105, msg("a-later", "assistant", "Later turn"))],
+			"scope-A",
+			{ has_more: false },
+		),
+		{ authoritative: true },
+	);
+	const outerToolRec = {
+		kind: "tool",
+		id: "tool:eval-late",
+		ts: 102_000,
+		toolCallId: "eval-late",
+		toolName: "eval",
+		intent: null,
+		args: null,
+		phase: "done",
+		argumentBytes: 0,
+		output: "ok",
+		isError: false,
+		durationS: 0.1,
+		startedAt: null,
+		endedAt: 102_100,
+		images: [],
+		added: 0,
+		removed: 0,
+		diff: null,
+		diffFull: null,
+		stopped: false,
+		sourceEntryId: "e-eval-late",
+		journalSeq: 2,
+		journalGeneration: "scope-A",
+	};
+	// Tail-appending outer tool (tailAppended=true) MUST match full ranker (tailAppended=false):
+	// both place `tool:eval-late` at seq=2 and pull the previously-orphaned nested call
+	// right beside it ahead of `a-later` (seq=5).
+	const fastResult = R.journalOrderedRecords(
+		withLater,
+		[...withLater.records, outerToolRec],
+		true,
+	);
+	const fullResult = R.journalOrderedRecords(
+		withLater,
+		[...withLater.records, outerToolRec],
+		false,
+	);
+	assert.deepEqual(
+		fastResult.map((r) => r.id),
+		fullResult.map((r) => r.id),
+		"tail-append fast path must match full journalOrderedRecords identically when outer tool arrives after orphan nested call",
+	);
+	assert.deepEqual(
+		fastResult.map((r) => r.id),
+		["u0", "a0", "tool:eval-late", `tool:eval-late:${hexOrphan}`, "a-later"],
 	);
 });

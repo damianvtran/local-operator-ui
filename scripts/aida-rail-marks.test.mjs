@@ -106,8 +106,8 @@ const bundle = await build({
 	 * `browser-chrome.test.mjs` and `composer-tabs.test.mjs` record the same),
 	 * React kept external so the bundle shares ONE copy with the server
 	 * renderer, `import.meta.env` defined because the app's config loader reads
-	 * it at import time, and `.css`/`.png` loaded empty because a stylesheet and
-	 * the rail's logo carry no assertion here - the full recipe
+	 * it at import time, and `.css`/`.png` loaded empty because stylesheets
+	 * and image assets carry no assertion here - the full recipe
 	 * `browser-chrome.test.mjs` states.
 	 */
 	alias: {
@@ -498,6 +498,7 @@ const mountRail = async ({
 	// errors with `retry: false`) land inside `act` rather than after it.
 	await act(async () => {});
 	return {
+		document: dom.window.document,
 		markup: dom.window.document.body.innerHTML,
 		feedSubscribes: () => feedSubscribes,
 		teardown: async () => {
@@ -616,6 +617,42 @@ test("collapsed: the badge is drawn in the strip too, and the name still carries
  */
 const classesOf = (element) =>
 	(element?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
+
+test("expanded: New chat and More follow the destination rows, including the gap across the scroller", async (t) => {
+	const { document, teardown } = await mountRail({
+		collapsed: false,
+		row: herRow(unseen()),
+	});
+	t.after(teardown);
+	const chat = document.querySelector("[data-new-chat-row]");
+	const more = document.querySelector("[data-sidebar-more]");
+	const list = document.querySelector("[data-sidebar-destinations]");
+	const destination = list.querySelector('[data-tour-tag="nav-item-aida"]');
+	// The action is fixed above the draggable list. Check the gap that actually
+	// separates them, not a gap inside a wrapper containing only New chat.
+	const stack = list
+		.closest("[data-sidebar-destinations-area]")
+		.closest(".flex-col");
+	assert.ok(stack.contains(chat));
+	const gap = (node) => classesOf(node).find((c) => c.startsWith("gap-"));
+	const shape = (button) => ({
+		height: classesOf(button.closest("[data-sidebar-row]") ?? button).find(
+			(c) => c.startsWith("h-"),
+		),
+		inset: classesOf(button).find((c) => c.startsWith("px-")),
+		gap: gap(button),
+		type: classesOf(button).find((c) => c.startsWith("text-body")),
+		icon: button.querySelector("svg").getAttribute("width"),
+	});
+	assert.deepEqual(
+		{ chat: shape(chat), more: shape(more), gap: gap(stack) },
+		{ chat: shape(destination), more: shape(destination), gap: gap(list) },
+	);
+	assert.ok(
+		chat.querySelector(".ms-auto kbd + kbd"),
+		"joined shortcut at inline end",
+	);
+});
 
 const badgePlacement = (markup) => {
 	const doc = new JSDOM(markup).window.document;
@@ -756,6 +793,35 @@ test("expanded, working: the busy mark is drawn, the name states it, and no badg
 		await teardown();
 	}
 });
+
+// Check the mounted tree, not just the first *button*: an empty brand-row
+// wrapper would still spend 40px before the action at either width.
+for (const collapsed of [false, true]) {
+	const rail = collapsed ? "strip" : "shell";
+	test(`${rail}: New chat is first below the titlebar inset`, async () => {
+		const { document, teardown } = await mountRail({
+			collapsed,
+			row: herRow(unseen()),
+		});
+		try {
+			const panel = document.querySelector(
+				`[data-sidebar-${rail}].panel-top-pad`,
+			);
+			const chat = panel?.querySelector(
+				'button[data-tour-tag="nav-item-chat"]',
+			);
+			assert.ok(chat, "New chat is in the padded sidebar");
+			for (let node = chat; node !== panel; node = node.parentElement) {
+				assert.ok(
+					!node.previousElementSibling,
+					"no row or spacer before New chat",
+				);
+			}
+		} finally {
+			await teardown();
+		}
+	});
+}
 
 test("the strip keeps the desktop feed alive (her marks are store-sourced)", async () => {
 	const { feedSubscribes, teardown } = await mountRail({

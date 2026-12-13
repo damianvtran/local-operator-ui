@@ -1,0 +1,48 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "2b07dd17-1228-42cd-9ae2-b159bae64ec9",
+	"instance": "2b07dd171228-library-blended-fr",
+	"model": "google/gemini",
+	"actual_model_source": "self-identified model family (google/gemini); harness did not expose an exact served version string in subagent prompt or environment",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of commit e6415dd6eac3705036a668c9c058cfcf605293ba (12 new keys in ui.library across 7 locales). Did not author or edit any translation catalogue.",
+	"date": "2026-12-10",
+	"branch": "feat/library-blended-redesign",
+	"reviewed_head": "e6415dd6eac3705036a668c9c058cfcf605293ba",
+	"namespace": "ui.library",
+	"locale": "fr",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea); remaining 183 keys verified untouched.",
+	"keys_audited": [
+		"ui.library.card.lines",
+		"ui.library.card.pages",
+		"ui.library.card.sheets",
+		"ui.library.card.slides",
+		"ui.library.librarian.pause",
+		"ui.library.librarian.resume",
+		"ui.library.page.clear_search",
+		"ui.library.preview.conversations",
+		"ui.library.preview.dimensions",
+		"ui.library.preview.info",
+		"ui.library.preview.info_panel",
+		"ui.library.preview.location"
+	],
+	"key_count": 195,
+	"sha256": {
+		"en": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+		"fr": "b9b9b4b1b575bca0e738406eca7645f5dd974f14045c024585ee4cf5cba5820d"
+	},
+	"context_sha256": "cce66245feabcc059b886ea2444ba3ec5778b57ad345fcd6d7fda577f64d2874",
+	"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "~/local-operator/i18n/style-guides/fr.md",
+	"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226",
+	"cognate_confirmations": {
+		"fr:ui.library.preview.conversations": "Confirmed native French plural noun « Conversations » (identical spelling to English, not a stub; consistent with ui.library.card.conversations and ui.mesh.mesh_list.sort_conversations).",
+		"fr:ui.library.preview.dimensions": "Confirmed native French plural noun « Dimensions » (identical spelling to English, standard French UI label for media width×height, not a stub)."
+	},
+	"checked": "195-key parity with en (12 added, 0 modified/removed); valid ICU & fr CLDR plurals (one/many/other with `de` for 1M+); {count} intact; infinitive verbs (Mettre en pause, Reprendre, Effacer la recherche); U+2019 apostrophe in Détails de l’élément; house term élément; confirmed native French cognates Conversations and Dimensions for locale-scoped IDENTICAL_OK; NFC; IntlMessageFormat render & fit verified.",
+	"findings": []
+}

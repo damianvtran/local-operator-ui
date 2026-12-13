@@ -2073,9 +2073,8 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			 * store text only when the revision says the store is the author.
 			 *
 			 * ITS CALLERS TODAY are the agent-config box (`config-composer.tsx` seeds it
-			 * with a starting request and clears it) and the draft restage
-			 * (`restageDraft` in `canonical-sessions-store.ts`, which carries text into
-			 * the staged draft's row and empties the row it came from). Measured
+			 * with a starting request and clears it) and a draft restage that consumes
+			 * a slash command without changing the draft's key. Measured
 			 * consequence before this action existed, from its FIRST caller - the asks
 			 * drawer's draft swap, which no longer exists (design 5.0's R7, retired on
 			 * 2026-10-07 when the main composer stopped answering asks): it wrote
@@ -2108,10 +2107,8 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 							 * KEPT, NOT ZEROED (agent review round 2, N-3): the store's own
 							 * convention, set by `beginInFlight`, is that a disclosure survives
 							 * a box write that does not CONSUME the text it measured
-							 * (`textLeaves ? 0 : row.unredactedChars`). An app-side write moves
-							 * text between rows without sending any, so clearing here told the
-							 * user a plaintext disclosure was gone while the characters it
-							 * described were still on the row.
+							 * (`textLeaves ? 0 : row.unredactedChars`). An app-side edit need
+							 * not send the disclosed text, so the row keeps that count.
 							 */
 							unredactedChars: existing.unredactedChars ?? 0,
 							textRevision: (existing.textRevision ?? 0) + 1,

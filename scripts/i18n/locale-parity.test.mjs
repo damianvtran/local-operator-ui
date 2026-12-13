@@ -50,6 +50,14 @@ const IDENTICAL_OK = new Map([
 		"French cognate « Description », the native label, not an English stub; independently audited in i18n/receipts/d76a8497b66e-tb-edit-fr.json (all 70 target values read across seven locales). Scoped to this locale/key only.",
 	],
 	[
+		"fr:ui.library.preview.conversations",
+		"French cognate « Conversations », the native French plural noun, not an English stub; independently audited by 2b07dd171228-library-blended-fr (0 blocker / 0 major). Scoped to French only.",
+	],
+	[
+		"fr:ui.library.preview.dimensions",
+		"French cognate « Dimensions », the native French plural noun for media dimensions, not an English stub; independently audited by 2b07dd171228-library-blended-fr (0 blocker / 0 major). Scoped to French only.",
+	],
+	[
 		"ui.teamBridge.alerts.more_labels",
 		// `+{count, number}`: the alert card's label-overflow chip, one sign and a
 		// locale-formatted number, no words. The number is localized by ICU; the

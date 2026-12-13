@@ -269,6 +269,79 @@
 	list-style: disc;
 }
 
+.lo-markdown ol.contains-task-list:has(.lo-checklist-row) {
+	padding-inline-start: 0;
+}
+
+.lo-markdown ul.contains-task-list {
+	list-style: none;
+	padding-inline-start: 0;
+}
+
+/* Keep hanging lines in the label column. Only that label, never the whole
+   li, receives completion ink: child items and their links stay independent. */
+.lo-markdown li:has(> .lo-checklist-row, > p > .lo-checklist-row) {
+	list-style: none;
+}
+/* Mixed lists keep real bullets, aligned with the task text. Scope this to
+   assistant checklists; ordinary Markdown elsewhere keeps its own layout. */
+.lo-markdown
+	:is(ul, ol).contains-task-list:has(.lo-checklist-row)
+	> li:not(.task-list-item),
+.lo-markdown li:has(> p > .lo-checklist-row) > p ~ :not(ul, ol),
+.lo-markdown .lo-checklist-note {
+	margin-inline-start: 2.875rem;
+}
+.lo-markdown .lo-checklist-note {
+	display: block;
+}
+.lo-markdown
+	ul.contains-task-list:has(.lo-checklist-row)
+	> li:not(.task-list-item) {
+	list-style: disc;
+}
+.lo-markdown
+	li:has(> .lo-checklist-row, > p > .lo-checklist-row)
+	> :is(ul, ol).contains-task-list {
+	padding-inline-start: 1.875rem;
+}
+.lo-markdown .lo-checklist-row {
+	display: flex;
+	inline-size: fit-content;
+	max-inline-size: 100%;
+	align-items: flex-start;
+	gap: 0.625rem;
+	min-height: 1.75rem;
+	padding-inline-start: 1rem;
+	cursor: pointer;
+	user-select: text;
+}
+.lo-checklist-row > button {
+	line-height: inherit;
+	margin-block-start: max(0px, calc((1lh - 1.25rem) / 2));
+}
+.lo-checklist-row:hover > button {
+	border-color: var(--lo-accent);
+}
+.lo-checklist-row > span {
+	min-inline-size: 0;
+	flex: 1;
+}
+.lo-markdown .lo-checklist-row > span strong {
+	color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lo-checklist-row > span {
+		transition: color var(--duration-fast) var(--ease-out-quart);
+	}
+}
+.lo-checklist-row[data-checked="true"] > span {
+	color: var(--lo-ink-muted);
+	text-decoration: line-through;
+	text-decoration-thickness: 1px;
+	text-decoration-color: var(--lo-ink-dim);
+}
+
 .lo-markdown ol {
 	list-style: decimal;
 }

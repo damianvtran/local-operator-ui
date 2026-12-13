@@ -319,7 +319,7 @@ async function mountHook(
 	};
 }
 
-test("the manifest is read once per conversation and exposes only user checkpoints", async () => {
+test("one manifest supplies user navigation and ordered preview entries", async () => {
 	freshWindow();
 	const u1 = user({ id: "u1", turn: 1 });
 	const u2 = user({ id: "u2", turn: 2, seq: 60 });
@@ -338,7 +338,12 @@ test("the manifest is read once per conversation and exposes only user checkpoin
 		assert.deepEqual(
 			rail.latest().checkpoints,
 			[u1, u2],
-			"agent completion rows are filtered out before reaching useActiveCheckpoint or CheckpointRail",
+			"completion rows never reach useActiveCheckpoint",
+		);
+		assert.deepEqual(
+			rail.latest().railEntries.map(({ id }) => id),
+			["u1", "c1", "u2", "c2"],
+			"the preview retains each closing id in manifest order without another read",
 		);
 		assert.equal(
 			"warm" in rail.latest(),

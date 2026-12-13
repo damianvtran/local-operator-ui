@@ -119,9 +119,9 @@ export default meta;
 type Story = StoryObj;
 
 /**
- * One user row in a pane it does not fill: the row sits just under the
- * "Start of conversation" slot at the TOP of the region, and the space below
- * it belongs to the conversation, not to a scroller holding a gap open.
+ * One user row in a pane it does not fill: the row sits at the TOP of the
+ * region without a start marker. The space below it belongs to the
+ * conversation, not to a scroller holding a gap open.
  */
 export const OneUserRow: Story = {
 	render: () => (

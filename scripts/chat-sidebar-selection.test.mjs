@@ -90,16 +90,13 @@ import { build, transform } from "esbuild";
 
 const ROOT = process.cwd();
 const SIDEBAR = "src/renderer/src/features/chat/components/chat-sidebar.tsx";
+const ENTITY_DRAFT_PREDICATE = /\bconst staged\s*=\s*([^;]+);/;
 const TEMPORARY_GROUP =
 	"src/renderer/src/features/chat/components/sidebar-temporary-group.tsx";
 const SETTINGS_RAIL =
 	"src/renderer/src/features/settings/components/settings-sidebar.tsx";
 const LIBRARY_CARD =
 	"src/renderer/src/features/library/components/library-card.tsx";
-const LIBRARY_FILTER_RAIL =
-	"src/renderer/src/features/library/components/library-filter-rail.tsx";
-const LIBRARY_PAGE =
-	"src/renderer/src/features/library/components/library-page.tsx";
 const read = (relative) => readFileSync(join(ROOT, relative), "utf8");
 /**
  * The sidebar nav's accessible name comes from the English catalogue now: the
@@ -134,9 +131,10 @@ const bundleInto = async (name, contents) => {
 	return import(pathToFileURL(file).href);
 };
 
-const { cn } = await bundleInto(
+const { cn, isTargetDraftEntry } = await bundleInto(
 	"utils",
-	`export { cn } from "./src/renderer/src/shared/lib/utils";`,
+	`export { cn } from "./src/renderer/src/shared/lib/utils";
+	export { isTargetDraftEntry } from "./src/renderer/src/features/chat/draft-target-entry";`,
 );
 
 /**
@@ -347,6 +345,7 @@ const merged = (file, expression, stubs) => {
 	const withDefaults = {
 		menuOpen: true,
 		pinned: true,
+		unreadDot: true,
 		USER_CONTENT_CLASS: "ph-sensitive ph-mask",
 		...stubs,
 	};
@@ -1097,14 +1096,38 @@ test("the ground is passed AFTER the class string that carries the hover step", 
 	}
 });
 
-test("the entity row's current-row predicate is the draft's own target", () => {
-	const source = code.get(SIDEBAR);
-	assert.ok(
-		/const staged = draft\?\.target\?\.kind === kind && draft\.target\.name === name;/.test(
-			source,
-		),
-		"the entity row no longer decides `staged` from the staged draft's kind and name, so the ground can land on an entity the reader is not in",
+test("the entity row highlights only its matching dedicated draft", () => {
+	// Run the shipped predicate and class expression: testing the helper alone
+	// would miss the sidebar ignoring it and highlighting both drafts.
+	const predicate = ENTITY_DRAFT_PREDICATE.exec(sourceOf(SIDEBAR))?.[1];
+	assert.ok(predicate, "could not locate the entity row's staged predicate");
+	// biome-ignore lint/security/noGlobalEval: executes the sidebar's own predicate over fixture state.
+	const isStaged = new Function(
+		"{ draft, kind, name, activeDraftKey, drafts, isTargetDraftEntry }",
+		`return (${predicate});`,
 	);
+	const wrapper = expressionAfter(SIDEBAR, "data-entity-row={key}");
+	const target = { kind: "agent", name: "coder" };
+	const dedicated = "draft:agent:coder";
+	const independent = "draft:00000000-0000-4000-8000-000000000003";
+	const drafts = { [dedicated]: { target }, [independent]: { target } };
+	const highlighted = (activeDraftKey, kind, name) => {
+		const staged = isStaged({
+			draft: drafts[activeDraftKey],
+			kind,
+			name,
+			activeDraftKey,
+			drafts,
+			isTargetDraftEntry,
+		});
+		return carriesGround(
+			merged(SIDEBAR, wrapper, { rowCurrent, entityMenuOpen: false, staged }),
+		);
+	};
+	assert.equal(highlighted(dedicated, "agent", "coder"), true);
+	assert.equal(highlighted(independent, "agent", "coder"), false);
+	assert.equal(highlighted(dedicated, "agent", "reviewer"), false);
+	assert.equal(highlighted(dedicated, "team", "coder"), false);
 });
 
 test("the merge is load-bearing rather than incidental", () => {
@@ -1367,10 +1390,6 @@ test("every selected row in the tree takes the role by import, not by copy", () 
 
 const APP_RAIL =
 	"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx";
-const CATEGORIES_RAIL =
-	"src/renderer/src/features/agent-hub/components/agent-categories-sidebar.tsx";
-const CATEGORIES_COLUMN =
-	"src/renderer/src/features/agent-hub/agent-hub-page.tsx";
 const AGENTS_SIDEBAR =
 	"src/renderer/src/features/agents/components/agents-sidebar.tsx";
 const AGENTS_PAGE =
@@ -1487,10 +1506,8 @@ const ROW_STATE_GROUNDS = [
 	},
 	{
 		/*
-		 * THE SURFACE THIS TABLE WAS WRITTEN FOR. Its `<nav>` was `bg-sunken` and
-		 * the ground now has to come from the row's own element's ANCESTOR, which is
-		 * why this one entry resolves a `cn(...)` rather than a literal: the rail's
-		 * class list is built from `expanded` and the two width constants.
+		 * The expanded shell paints the ground behind the rows. Anchor on that
+		 * panel itself so the check does not depend on which child comes first.
 		 */
 		what: "the one sidebar (the surface that is not the row's own)",
 		rowFile: APP_RAIL,
@@ -1511,40 +1528,15 @@ const ROW_STATE_GROUNDS = [
 		 * row roles in either state and both are resolved here.
 		 */
 		stubs: {
+			DESTINATION_ROW: literalOf(APP_RAIL, "DESTINATION_ROW"),
 			expanded: true,
 			rowState: rowCurrent,
 			held: true,
 			rowDragging,
 			rowDraggingMark,
 		},
-		ground: () =>
-			literalClassAt(
-				APP_RAIL,
-				"flex h-10 shrink-0 items-center gap-1 pe-2 ps-4",
-				"before",
-			),
+		ground: () => literalClassAt(APP_RAIL, 'data-sidebar-shell=""', "after"),
 		groundFile: APP_RAIL,
-	},
-	{
-		/*
-		 * The ground is in ANOTHER FILE, and it is on the column rather than on this
-		 * component: `agent-hub-page.tsx`'s tour-tagged div. The design record this
-		 * change carries names `agent-hub-page.tsx:133` as the page's ground, and
-		 * that line is `AgentCardSkeleton`'s CARD — the page root carries no ground
-		 * at all, and the rows' painted ancestor is this column.
-		 */
-		what: "the agent-hub categories rail",
-		rowFile: CATEGORIES_RAIL,
-		expression: () =>
-			expressionAfter(CATEGORIES_RAIL, "aria-pressed={selected}"),
-		stubs: { selected: true, rowCurrent },
-		ground: () =>
-			literalClassAt(
-				CATEGORIES_COLUMN,
-				'data-tour-tag="agent-hub-sidebar-container"',
-				"before",
-			),
-		groundFile: CATEGORIES_COLUMN,
 	},
 	{
 		what: "the agents sidebar",
@@ -1765,30 +1757,9 @@ const ROW_STATE_GROUNDS = [
 			),
 		groundFile: LIBRARY_CARD,
 	},
-	/* rail: rows are painted on the page-sidebar aside, which owns bg-surface */
-	{
-		what: "the Library filter rail",
-		rowFile: LIBRARY_FILTER_RAIL,
-		expression: () => expressionAfter(LIBRARY_FILTER_RAIL, "const RailRow"),
-		stubs: { active: true, indent: false, rowCurrent },
-		ground: () =>
-			literalClassAt(LIBRARY_PAGE, 'data-glass-region="page-sidebar"', "after"),
-		groundFile: LIBRARY_PAGE,
-	},
-	{
-		/* THE SECOND MOUNT. The same rail is rendered inside the mobile filter
-		 * Sheet, whose shared shell is `bg-elevated`; rows must not be painted on
-		 * it. The content wrapper inside that shell owns `bg-surface`, so the
-		 * mobile mount gets its own ground assertion rather than inheriting the
-		 * desktop aside's. */
-		what: "the Library filter rail inside the mobile sheet",
-		rowFile: LIBRARY_FILTER_RAIL,
-		expression: () => expressionAfter(LIBRARY_FILTER_RAIL, "const RailRow"),
-		stubs: { active: true, indent: false, rowCurrent },
-		ground: () =>
-			literalClassAt(LIBRARY_PAGE, 'data-library-filter-sheet=""', "after"),
-		groundFile: LIBRARY_PAGE,
-	},
+	/* The left Library filter rail and mobile filter sheet were retired into
+	 * `library-filters-popover.tsx`, which paints `bg-accent-wash` on
+	 * `bg-elevated` rather than `rowCurrent`. */
 	{
 		what: "the Overview card quick-open row",
 		rowFile:

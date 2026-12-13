@@ -545,7 +545,11 @@ if (argv[0] === "network") {
   net.createServer((s) => s.end()).listen(port, "127.0.0.1");
   return;
 }
-fs.writeFileSync(path.join(config, "fake-serve-seen.json"), JSON.stringify({
+// Polling tests treat existence as readiness. Snapshot config before creating
+// the staging file, and publish only after the complete receipt is written.
+const seen = path.join(config, "fake-serve-seen.json");
+const staged = seen + "." + process.pid + ".tmp";
+fs.writeFileSync(staged, JSON.stringify({
   argv, port, home: process.env.HOME, config,
   tmpdir: process.env.TMPDIR, gitConfigSystem: process.env.GIT_CONFIG_SYSTEM,
   gitTerminalPrompt: process.env.GIT_TERMINAL_PROMPT, ghConfigDir: process.env.GH_CONFIG_DIR,
@@ -553,6 +557,7 @@ fs.writeFileSync(path.join(config, "fake-serve-seen.json"), JSON.stringify({
   configEntries: fs.readdirSync(config),
   pid: process.pid,
 }));
+fs.renameSync(staged, seen);
 // The standby runtime: detached = its own process group, outside serve's.
 const standby = spawn(process.execPath, ["-e", ${JSON.stringify(CAP_ONLY)}], { detached: true, stdio: "ignore", env: process.env });
 standby.unref();
@@ -736,6 +741,64 @@ function fixturePids(rig, configRoot = join(rig, "config")) {
 		pids.serve = JSON.parse(readFileSync(served, "utf8")).pid;
 	return pids;
 }
+
+test("fake lop publishes the serve receipt only after writing it", () => {
+	const config = join(TREE, "serve-receipt-publication");
+	mkdirSync(config);
+	writeFileSync(join(config, "seed.json"), "{}");
+	const beforeSpawn = new Error("stop before launching the standby");
+	const pid = 12345;
+	// Compile the generated CommonJS body, where the relay's early return is legal.
+	const run = vm.compileFunction(readFileSync(fakeLop(), "utf8"), [], {
+		contextExtensions: [
+			{
+				process: {
+					argv: ["node", "fake-lop", "serve", "--port", "0"],
+					env: { LOCAL_OPERATOR_CONFIG_DIR: config },
+					pid,
+				},
+				setInterval: () => undefined,
+				setTimeout: () => undefined,
+				require(name) {
+					if (name === "node:child_process")
+						return {
+							spawn: () => {
+								throw beforeSpawn;
+							},
+						};
+					const mod = process.getBuiltinModule(name);
+					if (name !== "node:fs") return mod;
+					return {
+						...mod,
+						writeFileSync(file, payload) {
+							// Force the polling reader into the open-before-write window.
+							const fd = mod.openSync(file, "w");
+							try {
+								assert.deepEqual(fixturePids(config, config), {});
+								mod.writeFileSync(fd, payload);
+							} finally {
+								mod.closeSync(fd);
+							}
+						},
+					};
+				},
+			},
+		],
+	});
+	assert.throws(run, (error) => {
+		if (error !== beforeSpawn) throw error;
+		return true;
+	});
+	assert.deepEqual(fixturePids(config, config), { serve: pid });
+	assert.deepEqual(readdirSync(config).sort(), [
+		"fake-serve-seen.json",
+		"seed.json",
+	]);
+	const seen = JSON.parse(
+		readFileSync(join(config, "fake-serve-seen.json"), "utf8"),
+	);
+	assert.deepEqual(seen.configEntries, ["seed.json"]);
+});
 
 const alive = (pid) => {
 	try {

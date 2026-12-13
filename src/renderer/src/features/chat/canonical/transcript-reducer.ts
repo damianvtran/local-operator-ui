@@ -74,8 +74,10 @@ import {
 	wakeIsHidden,
 } from "../components/trace/receipt-row-model";
 import {
+	mediaJobId,
 	preferToolResultDetails,
 	profileWriteDetails,
+	videoDigest,
 } from "../components/trace/tool-result-details";
 import {
 	type SendDeliveryState,
@@ -88,14 +90,16 @@ import {
 } from "../components/trace/tool-row-model";
 import { parseClippedMarker, sameClippedMarker } from "./clipped-row-model";
 import { isHarnessChromeText } from "./harness-chrome";
-import { soundCostCaption } from "./image-gen-card-model";
 import {
 	type JournalOrderRead,
 	type JournalPosition,
 	type SourceCoordinate,
+	isEphemeralNestedToolRecord,
 	isLiveOnlyId,
 	isReusableComposeId,
+	isUnboundNestedToolRecord,
 	journalOrderedRecords,
+	outerToolCallId,
 	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
@@ -112,6 +116,11 @@ import {
 	freezeRecordDeep,
 } from "./record-immutability";
 import { type SkillRow, skillOf } from "./skill-row";
+import {
+	type MediaCost,
+	mediaCost,
+	soundCostCaption,
+} from "./sound-cost-caption";
 import {
 	SUPPLEMENT_CUSTOM_TYPE,
 	type SupplementComponent,
@@ -169,6 +178,65 @@ export type TranscriptImage = {
 	sourceUrl?: string | null;
 };
 
+/** The receipt names the original request even when an observer delivered it.
+ * Never mine a display sentence, URL, or an unrelated attachment for a digest.
+ * Core's `digest` aliases the first item of `digests`, not a second purchase. */
+export type VideoReceipt = {
+	job: string;
+	clip: TranscriptImage | null;
+	cost: MediaCost | null;
+};
+
+const VIDEO_CONTENT_TYPE = /^video\/[a-z0-9.+-]+$/i;
+function videoReceiptOf(
+	details: Record<string, unknown>,
+): VideoReceipt | undefined {
+	const job = mediaJobId(details.job ?? details.job_id);
+	if (
+		!job ||
+		!mediaJobId(details.job_id) ||
+		typeof details.content_type !== "string" ||
+		!VIDEO_CONTENT_TYPE.test(details.content_type) ||
+		(details.media_result !== true && !mediaJobId(details.job)) ||
+		(details.material !== undefined && details.material !== "video")
+	)
+		return undefined;
+	const digest = videoDigest(details);
+	return {
+		job,
+		cost: mediaCost(details.cost_usd, details.billing_basis),
+		clip: digest
+			? {
+					id: `video:${job}:${digest}`,
+					attachment: digest,
+					data: null,
+					kind: "video",
+					mimeType: details.content_type,
+					...(typeof details.duration_s === "number" &&
+					Number.isFinite(details.duration_s) &&
+					details.duration_s > 0
+						? { durationS: details.duration_s }
+						: {}),
+				}
+			: null,
+	};
+}
+
+// A successful cold poll can be the only delivery. Keep it on the tool
+// row, with the same receipt and playback identity as a background result.
+function toolResultFacts(
+	toolName: string,
+	raw: unknown,
+	previous: Record<string, unknown> | null | undefined,
+	failed: boolean,
+) {
+	const details = preferToolResultDetails(toolName, raw, previous);
+	if (toolName !== "video_status" || failed || details?.state !== "completed")
+		return { details };
+	const video = videoReceiptOf({ ...details, job: details.job_id });
+	return { details, video, images: video?.clip ? [video.clip] : [] };
+}
+
 /**
  * One document block of a user message (attachment contract v1 §5).
  *
@@ -224,6 +292,8 @@ export const isPictureRef = (ref: TranscriptImage): boolean =>
  * a decidable question (`TranscriptRecord`'s `frame` field).
  */
 export type DeltaFrame = { epoch: string; seq: number };
+
+type TurnIdentity = { generation: number; ownerEpoch?: string };
 
 /** The § 7 tier a record renders at, decided once here rather than per view. */
 type TranscriptPayloadRecord =
@@ -442,6 +512,8 @@ type TranscriptPayloadRecord =
 			 * new epoch is always accepted.
 			 */
 			frame?: DeltaFrame;
+			/** An idle owner closed the stream without delivering the message's end. */
+			inferredTurnEnd?: TurnIdentity;
 			/** Provider stop reason when settled: refusal/error/aborted change ink. */
 			stopReason: string | null;
 			error: boolean;
@@ -549,6 +621,14 @@ type TranscriptPayloadRecord =
 			 * when the row settles.
 			 */
 			startedAt: number | null;
+			/**
+			 * A closed turn proved no work remains, not how this call ended (or
+			 * whether a last-seen queued call ever ran). Keep the start off the
+			 * running clock so a later real result can still date its completion.
+			 */
+			unconfirmedStart?: number | null;
+			/** Scope a later raw turn verdict to these receipts, not older turns. */
+			unconfirmedTurn?: TurnIdentity & { unstarted: boolean };
 			/** A linked live notice may only belong to a start in the current turn. */
 			liveGeneration?: number;
 			/**
@@ -688,6 +768,7 @@ type TranscriptPayloadRecord =
 			 * it; absent reads exactly as `null`.
 			 */
 			details?: Record<string, unknown> | null;
+			video?: VideoReceipt;
 	  }
 	| {
 			kind: "notice";
@@ -720,12 +801,22 @@ type TranscriptPayloadRecord =
 			/** Display-only Bridge facts; never a model-context admission grant. */
 			bridgeReceipt?: BridgeReceipt;
 			music?: MusicReceipt;
+			video?: VideoReceipt;
+			/** Original generation on receipt-less observer failures. */
+			mediaJobId?: string;
+			/** A watch unable to report changes is a warning, not a routine delivery. */
+			monitorAlert?: true;
+			/** Advisory display name only; never infer it from monitor output. */
+			monitorName?: string;
 			/**
 			 * The detached job a `job_result` row settles (`details.job_id`), so an
-			 * in-chat music generating card can find its own settlement by identity
+			 * in-chat media card can find its own settlement by identity
 			 * rather than by order (`music-generating-model.ts`).
 			 */
 			jobId?: string;
+			/** Newer producers separate the verdict from a free-form job label. */
+			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
+			jobLabel?: string;
 			/** Relayed ask id carried by an `ask_relay` settlement note (`details.ask_id`). */
 			relayAskId?: string;
 			images?: TranscriptImage[];
@@ -1158,6 +1249,20 @@ export type TranscriptState = {
 	echoCandidates?: readonly string[];
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
+	/** Owner generation is scoped separately from the bridge's receipt cursor. */
+	turnAuthority?: {
+		ownerEpoch?: string;
+		retiredOwners?: ReadonlySet<string>;
+		projection?: TurnProjection;
+		/** A mid-turn join may know only a legacy physical generation, not a raw start. */
+		generationFromSeed?: true;
+		/** Latest raw work boundary, not the clock of a frontend projection. */
+		seen?: DeltaFrame;
+		closed?: DeltaFrame;
+		closedGeneration?: number;
+		/** An idle resync withdrew the live claim without proving a logical end. */
+		detached?: DeltaFrame | true;
+	};
 	/** Sparse call IDs; avoid scanning the transcript when no user-action notice exists. */
 	toolActionCalls?: ReadonlySet<string>;
 	/**
@@ -1256,8 +1361,8 @@ export type TranscriptState = {
 	clearedAt?: number;
 	/** Oldest durable entry id; the cursor for `sessions.history` paging. */
 	oldestId: string | null;
-	/** A legacy MCP-only opening can page even before it has a display row. */
-	hiddenMcpPage?: boolean;
+	/** A legacy opening with hidden agent context can page before its first display row. */
+	hiddenAgentContextPage?: boolean;
 	/**
 	 * The instant (ms; 0 = none) of the journal entry `oldestId` names, STORED
 	 * beside it rather than derived from it.
@@ -2945,16 +3050,24 @@ function supersedesRekey(
 
 // ---------------------------------------------------------------- durable
 
-// Older runtimes still include this agent guidance in history and catch-up.
-// MCP health is shown separately in Overview, never inferred from row text.
-const MCP_UNAVAILABLE_CUSTOM_TYPE = "session_mcp_unavailable";
+// Older runtimes still send agent context and successful team re-derivation
+// bookkeeping in history and catch-up. Attachment failures and approvals use
+// other paths, and operator-attributed model changes are peer receipts.
+// Match the wire type, never wording that a user or another notice might quote.
+function isAgentContextType(customType: unknown): boolean {
+	return (
+		customType === "session_mcp_unavailable" ||
+		customType === "session_model_switch" ||
+		customType === "team_rederivation_notice"
+	);
+}
 
-function isMcpGuidanceEntry(
+function isAgentContextEntry(
 	entry: DesktopHistoryPage["entries"][number],
 ): boolean {
 	return (
 		(entry.type === "message" || entry.type === "custom") &&
-		entry.payload?.custom_type === MCP_UNAVAILABLE_CUSTOM_TYPE
+		isAgentContextType(entry.payload?.custom_type)
 	);
 }
 
@@ -3310,11 +3423,9 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
 /**
  * Custom rows whose TEXT is the message, not a payload to disclose.
  *
- * The three types here are the harness telling the reader that something changed
- * mid-session (a model switch, a recovered MCP server, a stored credential).
- * Each is a short statement a reader has to be able to read, and the TUI paints
- * it as a wrapping line for the same reason
- * (`tui/widgets/transcript.py::NoticeBlock`).
+ * The remaining inline types tell the reader about a recovered MCP server or
+ * a stored credential. Model-switch context never reaches this presentation
+ * branch: it is filtered with MCP-unavailable guidance at the entry boundary.
  *
  * `session_incident` takes its own arm before this set is read, and brings a
  * classification and a provider with it.
@@ -3336,7 +3447,6 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
  */
 const INLINE_CUSTOM_TYPES = new Set([
 	"session_mcp_recovery",
-	"session_model_switch",
 	"session_credential",
 ]);
 
@@ -3383,7 +3493,7 @@ const RELAY_INSTRUCTIONS = new Set([
 ]);
 
 /**
- * The bracket the harness prefixes its statement texts with (`[model switch]`).
+ * The bracket the harness prefixes its statement texts with (`[mcp recovery]`).
  *
  * THE `{1,32}` IS A SILENT BEHAVIOUR CHANGE ABOVE 32: a tag longer than that does
  * not strip, so the tag rides into the headline and the row re-quotes its own
@@ -3454,10 +3564,9 @@ function customRow(
 		return { level: "error", ...incidentRow(text, details) };
 	}
 	/*
-	 * The statement's own bracket tag repeats the row's label
-	 * ("session model switch: [model switch] …"), so the headline starts at
-	 * the sentence — and the harness's instruction to the MODEL, which follows
-	 * that sentence, is not a headline at all. A RELAYED payload keeps its
+	 * The statement's own bracket tag repeats the row's label, so the headline
+	 * starts at the sentence — and the harness's instruction to the model, which
+	 * follows that sentence, is not a headline. A relayed payload keeps its
 	 * whole body as the detail, because what makes it bulky is the payload
 	 * itself rather than an instruction appended to a fact.
 	 */
@@ -3470,14 +3579,9 @@ function customRow(
 /**
  * Split a harness statement into the fact and the instruction that follows it.
  *
- * A statement is two things in one string: what changed (`You are now running as
- * X (was Y).`) and what the MODEL is to do about it (`This applies from now on.
- * Capabilities, context window, and tone may differ from the previous model; act
- * as the model you now are.`). Measured over the store, all 231 model-switch rows
- * carry that tail, and painting it inline put a 3-4 line agent-directed block in
- * a one-line ledger, on a row with nothing to disclose. The rule is the same one
- * `incidentRow` applies to an incident's head: the fact is the row, the
- * instruction is what the disclosure is for.
+ * Like an incident, an MCP recovery statement can include instructions to the
+ * model after the fact the reader needs. Keep those in the disclosure rather
+ * than putting an agent-directed paragraph in the one-line ledger.
  */
 function splitStatement(
 	text: string,
@@ -3499,7 +3603,7 @@ function splitStatement(
  *    mid-sentence abbreviation — `e.g. the fast tier`, `(approx. 200k ctx)` — is
  *    not read as a sentence end;
  * 2. a terminator that is preceded only by digits AND opens the text is a list
- *    marker (`1. You are now running as …`), not a sentence end.
+ *    marker (`1. MCP server is connected …`), not a sentence end.
  *
  * This is deliberately not a list of abbreviations, which would be a table to
  * keep in step with English forever. When nothing qualifies there is no split at
@@ -4026,7 +4130,7 @@ function durableRecord(
 	previous?: TranscriptRecord,
 	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
-	if (isMcpGuidanceEntry(entry)) {
+	if (isAgentContextEntry(entry)) {
 		// Drop before the clipped-row fallback can turn it into a placeholder.
 		return null;
 	}
@@ -4407,14 +4511,14 @@ function durableRecordBody(
 				? soundCostCaption(details)
 				: null;
 		const text = settlement ?? String(details.text ?? details.detail ?? "");
-		// A row with nothing to say paints nothing. `trim()` rather than a falsy
-		// test, because a whitespace-only body would otherwise reach `headlineOf`
-		// and produce an empty headline — which is the shape the operator reported
-		// (a row that states nothing but its type name). No producer emits one
-		// today; the gate is here so none can.
-		if (!text.trim()) return null;
 		const music =
 			customType === "job_result" ? musicReceiptOf(details) : undefined;
+		const video =
+			customType === "job_result" && !music
+				? videoReceiptOf(details)
+				: undefined;
+		// Media receipts carry their own visible body even without a sentence.
+		if (!text.trim() && !music && !video) return null;
 		const prevRelayAskId =
 			customType === ASK_RELAY_CUSTOM_TYPE && previous?.kind === "custom"
 				? previous.relayAskId
@@ -4434,12 +4538,42 @@ function durableRecordBody(
 			...(music
 				? { music, images: music.tracks.flatMap((track) => track.images) }
 				: {}),
+			...(video ? { video, images: video.clip ? [video.clip] : [] } : {}),
+			...(customType === "job_result" &&
+			details.media_result === true &&
+			mediaJobId(details.job)
+				? { mediaJobId: String(details.job) }
+				: {}),
 			...(customType === "job_result" &&
 			typeof details.job_id === "string" &&
 			details.job_id.length > 0
 				? { jobId: details.job_id }
 				: {}),
+			...(customType === "job_result" &&
+			(details.job_status === "completed" ||
+				details.job_status === "failed" ||
+				details.job_status === "cancelled" ||
+				details.job_status === "paused")
+				? {
+						jobStatus: details.job_status,
+						jobLabel:
+							typeof details.label === "string"
+								? senderField(details.label) || undefined
+								: undefined,
+					}
+				: {}),
 			...(relayAskId ? { relayAskId } : {}),
+			...(customType === "monitor_prompt" && typeof details.name === "string"
+				? { monitorName: senderField(details.name) || undefined }
+				: {}),
+			// Lifecycle notices and deltas share the custom type. Use the producer's
+			// kind, not words from a watched diff (or notify, which is opt-in on deltas).
+			...(customType === "monitor_prompt" &&
+			(details.kind === "disabled" ||
+				details.kind === "stalled" ||
+				details.kind === "blind")
+				? { monitorAlert: true as const }
+				: {}),
 			...(customType === "team_bridge_message"
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),
@@ -4745,10 +4879,11 @@ function durableRecordBody(
 			// reloaded transcript reads the cancelled/conflict/refusal states from
 			// the same payload the live frames painted them from, and a row whose
 			// page carries no details keeps what it held.
-			details: preferToolResultDetails(
+			...toolResultFacts(
 				String(payload.tool_name ?? ""),
 				providerPayload.details,
 				previous?.kind === "tool" ? (previous.details ?? null) : null,
+				Boolean(payload.is_error) || interrupted,
 			),
 		};
 	}
@@ -5906,6 +6041,9 @@ export function applyHistoryPage(
 		options.pagedBefore !== undefined && state.index.has(options.pagedBefore)
 			? options.pagedBefore
 			: state.records[0]?.id;
+	const generationRotated =
+		previousOrder.journalGeneration !== undefined &&
+		previousOrder.journalGeneration !== state.journalGeneration;
 	const profileHistory = profileHistoryReplacements(
 		page.entries,
 		state.records,
@@ -5926,6 +6064,8 @@ export function applyHistoryPage(
 	let carryInvocationStart = false;
 	const invocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
+		// Keep the raw paging cursor, but never let agent context donate a turn start.
+		if (isAgentContextEntry(entry)) continue;
 		if (clearedView && !isCompactionOutcome(entry, state.clearedAt)) continue;
 		if (entryHasInvocationStart(entry)) carryInvocationStart = true;
 		// A tool row keys by call id, not entry id, so the prior record is looked
@@ -5991,17 +6131,37 @@ export function applyHistoryPage(
 				record = { ...record, sourcePrecedes: precedes };
 			// The owner replaces the sent body, not its live ordering witness. A
 			// partial tail page can know this ordinal while older rows still cannot rank.
+			// Never carry an anchor across a full replacement, nor onto a live-only
+			// projection or ephemeral nested `eval` sub-call; carry any proof fallback
+			// alongside a reusable-compose-slot anchor so `proofPredecessor` stays whole.
 			if (
+				!options.replace &&
+				!generationRotated &&
 				!options.peerSource &&
 				!state.journalPeerSource &&
 				record.kind === "user" &&
 				previous?.kind === "user" &&
-				previous.sourceAdmissionAnchor !== undefined
-			)
-				record = {
-					...record,
-					sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
-				};
+				previous.sourceAdmissionAnchor !== undefined &&
+				!isLiveOnlyId(previous.sourceAdmissionAnchor)
+			) {
+				const anchorTarget =
+					state.records[state.index.get(previous.sourceAdmissionAnchor) ?? -1];
+				if (
+					!anchorTarget ||
+					!isUnboundNestedToolRecord(anchorTarget, state.journalCallOwners)
+				) {
+					record = {
+						...record,
+						sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
+						...(previous.sourceAdmissionProofFallback !== undefined
+							? {
+									sourceAdmissionProofFallback:
+										previous.sourceAdmissionProofFallback,
+								}
+							: {}),
+					};
+				}
+			}
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -6151,9 +6311,6 @@ export function applyHistoryPage(
 							preserveOnReplace?.(record)),
 				)
 			: [];
-	const generationRotated =
-		previousOrder.journalGeneration !== undefined &&
-		previousOrder.journalGeneration !== state.journalGeneration;
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
 	const residentRawIds = new Set<string>();
@@ -6161,9 +6318,23 @@ export function applyHistoryPage(
 	if (!options.replace) {
 		for (const record of backfilled) {
 			if (record.kind === "collapsed_segment") continue;
+			if (isEphemeralNestedToolRecord(record, state.journalCallOwners))
+				continue;
+			// On generation rotation, `hydratedSpans` is reset; old-generation raw
+			// rows belong to the superseded domain and must not suppress the new
+			// generation's `collapsed_segments`.
+			if (
+				generationRotated &&
+				state.journalMode &&
+				record.journalGeneration !== state.journalGeneration
+			) {
+				continue;
+			}
 			residentRawIds.add(record.id);
 			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
 			const seq =
+				(!state.journalMode ||
+					record.journalGeneration === state.journalGeneration) &&
 				typeof record.journalSeq === "number"
 					? record.journalSeq
 					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
@@ -6184,6 +6355,7 @@ export function applyHistoryPage(
 			const previous = state.records[state.index.get(seg.id) ?? -1];
 			if (
 				!options.replace &&
+				!generationRotated &&
 				previous?.kind === "collapsed_segment" &&
 				previous.continuationAfterId !== undefined
 			) {
@@ -6307,7 +6479,8 @@ export function applyHistoryPage(
 		}
 		for (const [key, current] of byId) {
 			if (current.kind !== "collapsed_segment") continue;
-			if (current.continuationAfterId !== undefined) continue;
+			if (!generationRotated && current.continuationAfterId !== undefined)
+				continue;
 			if (incomingSegmentIds.has(key)) continue;
 			if (
 				options.replaceCollapsed === true &&
@@ -6331,8 +6504,16 @@ export function applyHistoryPage(
 					continue;
 				}
 			}
-			const firstSeq = current.firstSeq;
-			const lastSeq = current.lastSeq;
+			const firstSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.firstSeq
+					: undefined;
+			const lastSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.lastSeq
+					: undefined;
 			const overlappedByRaw =
 				incomingIds.has(current.spanStartId) ||
 				incomingRecordIds.has(current.firstId) ||
@@ -6358,6 +6539,7 @@ export function applyHistoryPage(
 			continue;
 		}
 		if (
+			!generationRotated &&
 			current.kind === "collapsed_segment" &&
 			record.kind === "collapsed_segment" &&
 			current.continuationAfterId !== undefined
@@ -6396,6 +6578,389 @@ export function applyHistoryPage(
 		if (!shallowEqual(current, record)) {
 			changed = true;
 			byId.set(record.id, record);
+		}
+	}
+	const prunedOldGenIds = new Set<string>();
+	// On a generation-rotated authoritative condensed snapshot (same-projection
+	// reopen without `replace: true`), prune stale old-generation durable raw
+	// rows and superseded old-gen `collapsed_segment`s within the reloaded
+	// condensed window so they neither linger unplaced in `byId` (inverting
+	// below newest turns) nor duplicate condensed segments after `order_ids`
+	// repair, while strictly preserving genuinely older paged-up continuation
+	// history above the reloaded window and live/provisional/in-flight rows.
+	if (
+		!options.replace &&
+		options.authoritative === true &&
+		!options.peerSource &&
+		!state.journalPeerSource &&
+		page.condensed === true &&
+		collapsedSegments.length > 0 &&
+		generationRotated
+	) {
+		const oldGen = previousOrder.journalGeneration;
+		const baseIndexById = new Map<string, number>();
+		const baseIndexBySourceId = new Map<string, number>();
+		const baseIndexBySpanRef = new Map<string, number>();
+		for (let idx = 0; idx < base.records.length; idx += 1) {
+			const rec = base.records[idx];
+			baseIndexById.set(rec.id, idx);
+			if (
+				rec.sourceEntryId !== undefined &&
+				!baseIndexBySourceId.has(rec.sourceEntryId)
+			) {
+				baseIndexBySourceId.set(rec.sourceEntryId, idx);
+			}
+			if (rec.kind === "collapsed_segment") {
+				if (!baseIndexBySpanRef.has(rec.spanStartId)) {
+					baseIndexBySpanRef.set(rec.spanStartId, idx);
+				}
+				if (!baseIndexBySpanRef.has(rec.spanEndId)) {
+					baseIndexBySpanRef.set(rec.spanEndId, idx);
+				}
+				if (!baseIndexBySpanRef.has(rec.firstId)) {
+					baseIndexBySpanRef.set(rec.firstId, idx);
+				}
+			}
+		}
+		const findBaseIndex = (id: string | undefined): number | undefined => {
+			if (!id) return undefined;
+			return (
+				baseIndexById.get(id) ??
+				baseIndexBySourceId.get(id) ??
+				baseIndexBySpanRef.get(id)
+			);
+		};
+		const oldSeqRangeOf = (
+			rec: TranscriptRecord,
+		): { first: number; last: number } | undefined => {
+			if (rec.kind === "collapsed_segment") {
+				if (
+					rec.journalGeneration === oldGen &&
+					typeof rec.firstSeq === "number"
+				) {
+					return {
+						first: rec.firstSeq,
+						last: typeof rec.lastSeq === "number" ? rec.lastSeq : rec.firstSeq,
+					};
+				}
+				return undefined;
+			}
+			const seq =
+				rec.journalGeneration === oldGen && typeof rec.journalSeq === "number"
+					? rec.journalSeq
+					: (previousOrder.journalPositions?.get(rec.sourceEntryId ?? rec.id)
+							?.seq ?? previousOrder.journalPositions?.get(rec.id)?.seq);
+			return typeof seq === "number" ? { first: seq, last: seq } : undefined;
+		};
+
+		let reloadFloorIndex: number | undefined;
+		let reloadFloorOldSeq: number | undefined;
+		const noteReloadAnchor = (idx: number | undefined): void => {
+			if (idx === undefined) return;
+			if (reloadFloorIndex === undefined || idx < reloadFloorIndex) {
+				reloadFloorIndex = idx;
+			}
+			const range = oldSeqRangeOf(base.records[idx]);
+			if (
+				range !== undefined &&
+				(reloadFloorOldSeq === undefined || range.first < reloadFloorOldSeq)
+			) {
+				reloadFloorOldSeq = range.first;
+			}
+		};
+
+		if (
+			typeof page.next_before_id === "string" &&
+			page.next_before_id.length > 0
+		) {
+			noteReloadAnchor(findBaseIndex(page.next_before_id));
+		}
+		for (const rec of incomingAll) {
+			noteReloadAnchor(findBaseIndex(rec.id));
+			noteReloadAnchor(findBaseIndex(rec.sourceEntryId));
+		}
+
+		const incomingStructuralSegKeys = new Set<string>();
+		const incomingQuietCloseIds = new Set<string>();
+		const segmentOldIndexRanges: Array<{ start: number; end: number }> = [];
+		const shiftedSegmentBaseIndices = new Set<number>();
+
+		for (const seg of collapsedSegments) {
+			if (
+				typeof seg.segment_key === "string" &&
+				(seg.segment_key.startsWith("seg:") ||
+					seg.segment_key.startsWith("qg:"))
+			) {
+				incomingStructuralSegKeys.add(seg.segment_key);
+			}
+			if (typeof seg.run_key === "string" && seg.run_key.length > 0) {
+				const runSegKey = `seg:${seg.run_key}`; // i18n: ignore internal segment key; never rendered
+				incomingStructuralSegKeys.add(runSegKey);
+			}
+			if (
+				typeof seg.quiet_close_id === "string" &&
+				seg.quiet_close_id.length > 0
+			) {
+				incomingQuietCloseIds.add(seg.quiet_close_id);
+			}
+
+			const idxStart =
+				findBaseIndex(seg.span_start_id) ??
+				findBaseIndex(seg.first_id) ??
+				findBaseIndex(seg.id);
+			const idxEnd = findBaseIndex(seg.span_end_id);
+			const idxRun =
+				typeof seg.run_key === "string" && seg.run_key.length > 0
+					? findBaseIndex(seg.run_key)
+					: undefined;
+			noteReloadAnchor(idxStart);
+			noteReloadAnchor(idxEnd);
+
+			if (
+				idxStart !== undefined &&
+				idxEnd !== undefined &&
+				idxStart <= idxEnd
+			) {
+				segmentOldIndexRanges.push({ start: idxStart, end: idxEnd });
+			} else if (
+				idxStart !== undefined &&
+				idxRun !== undefined &&
+				seg.after_answer !== true &&
+				idxStart < idxRun
+			) {
+				segmentOldIndexRanges.push({ start: idxStart, end: idxRun - 1 });
+			}
+
+			// If `span_start_id` shifted (not present in `base.records`) but the
+			// segment's end or `run_key` answer IS present, walk back within the
+			// same turn (bounded by `first_ts..last_ts` and stopping at any
+			// user/prior-turn answer/older continuation boundary) to capture
+			// immediately preceding shifted old-gen segments or hydrated raw rows.
+			const walkFrom =
+				idxEnd !== undefined
+					? idxEnd
+					: idxRun !== undefined && seg.after_answer !== true
+						? idxRun - 1
+						: undefined;
+			const segStartMs =
+				typeof seg.first_ts === "number" && seg.first_ts > 0
+					? Math.round(seg.first_ts * 1000)
+					: undefined;
+			const segEndMs =
+				typeof seg.last_ts === "number" && seg.last_ts > 0
+					? Math.round(seg.last_ts * 1000)
+					: undefined;
+			if (
+				idxStart === undefined &&
+				walkFrom !== undefined &&
+				segStartMs !== undefined &&
+				segEndMs !== undefined
+			) {
+				let spanLow: number | undefined;
+				for (let j = walkFrom; j >= 0; j -= 1) {
+					const rec = base.records[j];
+					if (incomingRecordIds.has(rec.id) || incomingSegmentIds.has(rec.id)) {
+						break;
+					}
+					if (rec.kind === "user") break;
+					if (rec.sourcePrecedes !== undefined) break;
+					const recStart = rec.ts;
+					const recEnd =
+						rec.kind === "collapsed_segment" ? (rec.lastTs ?? rec.ts) : rec.ts;
+					if (recEnd < segStartMs || recStart > segEndMs) {
+						if (recEnd < segStartMs) break;
+						continue;
+					}
+					if (
+						rec.kind === "assistant" &&
+						rec.stopReason === "stop" &&
+						rec.id !== seg.run_key
+					) {
+						break;
+					}
+					spanLow = j;
+					if (rec.kind === "collapsed_segment") {
+						shiftedSegmentBaseIndices.add(j);
+					}
+					noteReloadAnchor(j);
+				}
+				if (spanLow !== undefined && spanLow <= walkFrom) {
+					segmentOldIndexRanges.push({ start: spanLow, end: walkFrom });
+				}
+			}
+		}
+
+		// Match any old-gen `collapsed_segment` sharing a structural key or
+		// quiet_close_id with an incoming segment, and pull `reloadFloorIndex`
+		// back to cover it (while never touching earlier turns).
+		for (let idx = 0; idx < base.records.length; idx += 1) {
+			const rec = base.records[idx];
+			if (rec.kind !== "collapsed_segment") continue;
+			if (incomingSegmentIds.has(rec.id)) continue;
+			if (
+				incomingStructuralSegKeys.has(rec.segmentKey) ||
+				(rec.quietCloseId !== null &&
+					incomingQuietCloseIds.has(rec.quietCloseId))
+			) {
+				shiftedSegmentBaseIndices.add(idx);
+				noteReloadAnchor(idx);
+			}
+		}
+
+		const inSegmentOldRange = (idx: number | undefined): boolean =>
+			idx !== undefined &&
+			segmentOldIndexRanges.some(
+				(range) => idx >= range.start && idx <= range.end,
+			);
+
+		for (const [key, current] of byId) {
+			if (incomingRecordIds.has(key)) continue;
+			const baseIdx = baseIndexById.get(key);
+			const oldRange = oldSeqRangeOf(current);
+			const inReloadedWindow =
+				(baseIdx !== undefined &&
+					reloadFloorIndex !== undefined &&
+					baseIdx >= reloadFloorIndex) ||
+				(oldRange !== undefined &&
+					reloadFloorOldSeq !== undefined &&
+					oldRange.last >= reloadFloorOldSeq);
+
+			if (current.kind === "collapsed_segment") {
+				if (
+					!incomingSegmentIds.has(key) &&
+					current.journalGeneration !== state.journalGeneration &&
+					((!page.has_more && current.journalGeneration !== undefined) ||
+						inReloadedWindow ||
+						(baseIdx !== undefined && shiftedSegmentBaseIndices.has(baseIdx)) ||
+						inSegmentOldRange(baseIdx))
+				) {
+					byId.delete(key);
+					prunedOldGenIds.add(current.id);
+					if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+					if (current.spanStartId) prunedOldGenIds.add(current.spanStartId);
+					if (current.firstId) prunedOldGenIds.add(current.firstId);
+					changed = true;
+				}
+				continue;
+			}
+			if (isLiveOnlyId(current.id)) continue;
+			if (!isDurableOwnerRow(current)) continue;
+			if (current.journalGeneration === state.journalGeneration) continue;
+			if (pageRowIsOlderThanLiveRow(current, options.readWitness)) continue;
+			const currentNewGenSeq =
+				state.journalPositions?.get(current.sourceEntryId ?? current.id)?.seq ??
+				state.journalPositions?.get(current.id)?.seq;
+			const coveredBySegment =
+				inSegmentOldRange(baseIdx) ||
+				collapsedSegments.some(
+					(seg) =>
+						seg.span_start_id === current.id ||
+						seg.span_end_id === current.id ||
+						seg.first_id === current.id ||
+						(current.sourceEntryId !== undefined &&
+							(seg.span_start_id === current.sourceEntryId ||
+								seg.span_end_id === current.sourceEntryId ||
+								seg.first_id === current.sourceEntryId)) ||
+						(typeof seg.first_seq === "number" &&
+							typeof seg.last_seq === "number" &&
+							typeof currentNewGenSeq === "number" &&
+							currentNewGenSeq >= seg.first_seq &&
+							currentNewGenSeq <= seg.last_seq),
+				);
+			if (
+				(current.journalGeneration !== undefined &&
+					(!page.has_more || inReloadedWindow)) ||
+				coveredBySegment
+			) {
+				byId.delete(key);
+				prunedOldGenIds.add(current.id);
+				if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+				changed = true;
+			}
+		}
+	}
+	// Retire orphaned nested `eval` sub-calls:
+	// - Ephemeral sub-calls (`isEphemeralNestedToolRecord`) never persist to
+	//   `transcript.jsonl`, so retire them once their outer `eval` settles in this
+	//   page, is collapsed into a segment, rotates generation, or is absent from
+	//   an authoritative snapshot (once the nested call itself is finished).
+	// - Unbound live nested `write`/`edit` sub-calls (`isUnboundNestedToolRecord`
+	//   with `captureOnly !== true`, i.e. live `diff`/`diffFull` before any
+	//   `diff_binding_v1` entry binds `sourceEntryId`/`journalSeq`) stay visible
+	//   beside an uncollapsed outer `eval`, but retire on generation rotation,
+	//   outer collapse, or finished-without-outer authoritative snapshot so they
+	//   never linger as unrepairable orphans. Durable `diff_binding_v1` records
+	//   carry `sourceEntryId`/`journalSeq`/`captureOnly: true` and are untouched.
+	for (const [key, current] of byId) {
+		if (incomingRecordIds.has(key)) continue;
+		if (current.kind !== "tool") continue;
+		const isEphemeral = isEphemeralNestedToolRecord(
+			current,
+			state.journalCallOwners,
+		);
+		const isUnboundLiveNested =
+			!isEphemeral &&
+			isUnboundNestedToolRecord(current, state.journalCallOwners) &&
+			current.captureOnly !== true;
+		if (!isEphemeral && !isUnboundLiveNested) continue;
+		const outer = outerToolCallId(current.toolCallId);
+		if (outer === null) continue;
+		const outerKey = `tool:${outer}`; // i18n: ignore internal record-index key; never rendered
+		const outerRec = byId.get(outerKey);
+		if (outerRec?.kind === "tool" && outerRec.phase !== "done") continue;
+		const outerOwnerId =
+			state.journalCallOwners?.get(outer) ?? argsByCall.get(outer)?.anchorId;
+		const outerOwnerRec =
+			typeof outerOwnerId === "string" ? byId.get(outerOwnerId) : undefined;
+		const outerSeq =
+			outerRec &&
+			(!state.journalMode ||
+				outerRec.journalGeneration === state.journalGeneration) &&
+			typeof outerRec.journalSeq === "number"
+				? outerRec.journalSeq
+				: (state.journalPositions?.get(outerRec?.sourceEntryId ?? outerKey)
+						?.seq ?? state.journalPositions?.get(outerKey)?.seq);
+		const outerOwnerSeq =
+			typeof outerOwnerId === "string"
+				? outerOwnerRec &&
+					(!state.journalMode ||
+						outerOwnerRec.journalGeneration === state.journalGeneration) &&
+					typeof outerOwnerRec.journalSeq === "number"
+					? outerOwnerRec.journalSeq
+					: (state.journalPositions?.get(
+							outerOwnerRec?.sourceEntryId ?? outerOwnerId,
+						)?.seq ?? state.journalPositions?.get(outerOwnerId)?.seq)
+				: undefined;
+		const outerCoveredBySegment = collapsedSegments.some(
+			(seg) =>
+				seg.first_id === outerKey ||
+				(outerRec?.sourceEntryId !== undefined &&
+					(seg.span_start_id === outerRec.sourceEntryId ||
+						seg.span_end_id === outerRec.sourceEntryId ||
+						seg.first_id === outerRec.sourceEntryId)) ||
+				(typeof outerOwnerId === "string" &&
+					(seg.span_start_id === outerOwnerId ||
+						seg.span_end_id === outerOwnerId ||
+						seg.first_id === outerOwnerId)) ||
+				(typeof seg.first_seq === "number" &&
+					typeof seg.last_seq === "number" &&
+					((typeof outerSeq === "number" &&
+						outerSeq >= seg.first_seq &&
+						outerSeq <= seg.last_seq) ||
+						(typeof outerOwnerSeq === "number" &&
+							outerOwnerSeq >= seg.first_seq &&
+							outerOwnerSeq <= seg.last_seq))),
+		);
+		const retireBecauseOuterAbsent =
+			options.authoritative === true && !outerRec && current.phase === "done";
+		if (
+			(isEphemeral && incomingRecordIds.has(outerKey)) ||
+			generationRotated ||
+			retireBecauseOuterAbsent ||
+			outerCoveredBySegment
+		) {
+			byId.delete(key);
+			changed = true;
 		}
 	}
 	/*
@@ -6487,7 +7052,12 @@ export function applyHistoryPage(
 		// Unchanged by contract, and checked FIRST as it always was: a tail read's
 		// `has_more` describes the session, not this reader's position (review
 		// round 3, R3-5).
-	} else if (options.replace || state.oldestId === null) {
+	} else if (
+		options.replace ||
+		state.oldestId === null ||
+		(prunedOldGenIds.size > 0 &&
+			(!page.has_more || prunedOldGenIds.has(state.oldestId)))
+	) {
 		if (oldestPageId) {
 			oldestId = oldestPageId;
 			oldestTs = firstTs;
@@ -6517,8 +7087,8 @@ export function applyHistoryPage(
 		oldestId !== state.oldestId || oldestTs !== state.oldestTs;
 	// This is provenance for the existing cursor, not a second cursor. An
 	// authoritative legacy page can spend its whole opening budget on filtered
-	// warnings; continuations may also contain other silent journal rows.
-	const hiddenMcpPage =
+	// agent context; continuations may also contain other silent journal rows.
+	const hiddenAgentContextPage =
 		!options.keepPaging &&
 		(cursorMoved || options.replace || options.authoritative)
 			? hasMore &&
@@ -6527,13 +7097,14 @@ export function applyHistoryPage(
 				!page.cursor_missing &&
 				options.statedByOwner !== false &&
 				page.entries.length > 0 &&
-				((options.pagedBefore !== undefined && state.hiddenMcpPage === true) ||
-					page.entries.some(isMcpGuidanceEntry))
-			: state.hiddenMcpPage;
+				((options.pagedBefore !== undefined &&
+					state.hiddenAgentContextPage === true) ||
+					page.entries.some(isAgentContextEntry))
+			: state.hiddenAgentContextPage;
 	if (
 		!changed &&
 		!cursorMoved &&
-		Boolean(state.hiddenMcpPage) === Boolean(hiddenMcpPage) &&
+		Boolean(state.hiddenAgentContextPage) === Boolean(hiddenAgentContextPage) &&
 		state.hasMore === hasMore &&
 		!retiresPass &&
 		released.size === 0
@@ -6596,7 +7167,7 @@ export function applyHistoryPage(
 		oldestId,
 		oldestTs,
 		hasMore,
-		hiddenMcpPage: hiddenMcpPage || undefined,
+		hiddenAgentContextPage: hiddenAgentContextPage || undefined,
 		// Retained even on `replace`: a reseed repaints the rows but does not
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
@@ -6911,9 +7482,9 @@ export function isDurableOwnerRow(record: TranscriptRecord): boolean {
 		case "user":
 			return !record.local && !record.provisional;
 		case "assistant":
-			return !record.streaming;
+			return !record.streaming && record.inferredTurnEnd === undefined;
 		case "tool":
-			return record.phase === "done";
+			return record.phase === "done" && record.unconfirmedStart === undefined;
 		default:
 			return !isLiveOnlyId(record.id);
 	}
@@ -7117,6 +7688,67 @@ function liveMessageId(
 	return typeof id === "string" && id !== "" ? id : null;
 }
 
+function opensTurnWork(event: LiveEvent): boolean {
+	switch (event.type) {
+		case "agent_start":
+		case "tool_execution_start":
+		case "tool_execution_update":
+		case "tool_execution_user_action":
+			return true;
+		case "tool_call_compose":
+			// Finished dictation is still queued work unless it carries a verdict.
+			return !String(event.not_run_reason ?? "").trim();
+		case "message_start":
+		case "message_update":
+			return (
+				(event.message as { role?: unknown } | undefined)?.role === "assistant"
+			);
+		default:
+			return false;
+	}
+}
+
+function beforeTurnFrame(
+	frame: DeltaFrame | null | undefined,
+	witness: DeltaFrame | undefined,
+	allowEqual = false,
+): boolean {
+	return Boolean(
+		frame &&
+			witness &&
+			frame.epoch === witness.epoch &&
+			(frame.seq < witness.seq || (allowEqual && frame.seq === witness.seq)),
+	);
+}
+
+function turnIdentity(state: TranscriptState): TurnIdentity {
+	return {
+		generation: state.generation,
+		ownerEpoch: state.turnAuthority?.ownerEpoch,
+	};
+}
+
+function sameTurn(mark: TurnIdentity | undefined, turn: TurnIdentity): boolean {
+	return (
+		mark?.generation === turn.generation && mark.ownerEpoch === turn.ownerEpoch
+	);
+}
+
+function unconfirmedTool(
+	record: Extract<TranscriptRecord, { kind: "tool" }>,
+	turn: TurnIdentity,
+): TranscriptRecord {
+	return {
+		...record,
+		phase: "done",
+		startedAt: null,
+		durationS: null,
+		endedAt: null,
+		unconfirmedStart: record.startedAt,
+		unconfirmedTurn: { ...turn, unstarted: record.phase !== "running" },
+	};
+}
+
 /**
  * Apply one canonical AgentEvent. Idempotent: replaying an event whose
  * effect is already painted returns the same state.
@@ -7160,6 +7792,55 @@ export function applyEvent(
 ): TranscriptState {
 	let state = initialState;
 	const message = event.message as Record<string, unknown> | undefined;
+	const incoming = options.frame;
+	const startGeneration =
+		event.type === "agent_start"
+			? Number(event.generation ?? state.generation + 1)
+			: undefined;
+	if (
+		startGeneration !== undefined &&
+		(!Number.isSafeInteger(startGeneration) ||
+			(startGeneration <= state.generation &&
+				(!state.turnAuthority?.generationFromSeed ||
+					state.turnAuthority.closedGeneration !== undefined)))
+	)
+		return state;
+	if (incoming && options.seed !== true && opensTurnWork(event)) {
+		const authority = state.turnAuthority;
+		const detached = authority?.detached;
+		// A replay may repair an outcome, but cannot re-open old activity. After
+		// a real end, only a new logical start (or a newer live seed) opens work.
+		if (
+			beforeTurnFrame(incoming, authority?.closed, true) ||
+			beforeTurnFrame(
+				incoming,
+				detached === true ? undefined : detached,
+				true,
+			) ||
+			(event.type === "agent_start"
+				? beforeTurnFrame(incoming, authority?.seen)
+				: authority?.closedGeneration !== undefined &&
+					state.generation <= authority.closedGeneration)
+		)
+			return state;
+		// Track work boundaries, not every token/progress delta. A new raw beat
+		// past the cut can resume a detached view without resetting its clocks.
+		const boundary =
+			event.type !== "message_update" && event.type !== "tool_execution_update";
+		if (
+			detached ||
+			(boundary && !beforeTurnFrame(incoming, authority?.seen, true))
+		) {
+			state = {
+				...state,
+				turnAuthority: {
+					...authority,
+					detached: undefined,
+					seen: advancedFrame(authority?.seen, incoming),
+				},
+			};
+		}
+	}
 	if (event.type === "journal_order_ready") {
 		// Each source-ready fact is a causal wake, even with generic debt already
 		// owed or the same opaque domain. Coalescing by bool/domain here loses a
@@ -7196,7 +7877,6 @@ export function applyEvent(
 	const stateBeforeCalls = state;
 	if (message) state = rememberJournalCalls(state, message);
 	const journalCallsChanged = state !== stateBeforeCalls;
-	const incoming = options.frame;
 	/*
 	 * The settle-only ask mode (see the option's own doc), bound once per fold
 	 * so the compose and start seams below cannot disagree about which fold
@@ -7205,8 +7885,18 @@ export function applyEvent(
 	const queuedAskEngine = options.queuedAskEngine;
 	switch (event.type) {
 		case "agent_start": {
-			const generation = Number(event.generation ?? state.generation + 1);
-			if (generation === state.generation) return state;
+			const generation = startGeneration ?? state.generation + 1;
+			const authority = state.turnAuthority;
+			if (!options.seed && authority) {
+				state = {
+					...state,
+					turnAuthority: {
+						...authority,
+						generationFromSeed: undefined,
+						closedGeneration: undefined,
+					},
+				};
+			}
 			state = retireToolActionNotices(state);
 			/*
 			 * A NEW TURN is one of the ways a compaction claim stops. It cannot
@@ -7277,17 +7967,34 @@ export function applyEvent(
 		}
 		case "agent_end": {
 			const generation = Number(event.generation ?? state.generation);
-			// A superseded end (older generation) must not touch the live turn.
-			if (generation < state.generation) return state;
+			// A superseded end must not touch newer work, even when a reopen restarts
+			// receipt admission from an earlier cursor.
+			const authority = state.turnAuthority;
+			const endedTurn = turnIdentity(state);
+			if (
+				!Number.isSafeInteger(generation) ||
+				(!authority?.generationFromSeed &&
+					state.generation !== 0 &&
+					generation !== state.generation) ||
+				beforeTurnFrame(incoming, authority?.seen)
+			)
+				return state;
 			// Anything still marked streaming at turn end is settled: the owner
 			// sends message_end first, so this only catches an aborted stream.
 			let next = state;
 			for (const record of state.records) {
-				if (record.kind === "assistant" && record.streaming) {
+				if (
+					record.kind === "assistant" &&
+					(record.streaming || sameTurn(record.inferredTurnEnd, endedTurn))
+				) {
 					// If message_end never arrived, only the agent-end's exact row
 					// projection can seal a provisional widget. A tombstone or a
 					// missing/mismatched projection leaves the same prose-only row.
-					const { inlineUi: priorInlineUi, ...base } = record;
+					const {
+						inlineUi: priorInlineUi,
+						inferredTurnEnd: _inferred,
+						...base
+					} = record;
 					const inlineUi = readInlineUi(
 						inlineUiForRow(event.inline_ui, record.id),
 						record.text,
@@ -7316,7 +8023,11 @@ export function applyEvent(
 						stopReason: event.aborted ? "aborted" : record.stopReason,
 					});
 				}
-				if (record.kind === "tool" && record.phase !== "done") {
+				if (
+					record.kind === "tool" &&
+					(record.phase !== "done" ||
+						sameTurn(record.unconfirmedTurn, endedTurn))
+				) {
 					/*
 					 * A call still RUNNING when the turn ends never reported an outcome. On
 					 * an ABORT that is an interrupt, which is its own state; on a clean end
@@ -7334,34 +8045,29 @@ export function applyEvent(
 					 * whole account of it: no duration, because nothing measured one.
 					 */
 					const unstarted =
-						record.phase === "composing" || record.phase === "queued";
+						record.unconfirmedTurn?.unstarted ?? record.phase !== "running";
+					if (!event.aborted && !unstarted) {
+						if (record.phase !== "done")
+							next = upsert(next, unconfirmedTool(record, endedTurn));
+						continue;
+					}
+					const {
+						unconfirmedStart: _start,
+						unconfirmedTurn: _turn,
+						...base
+					} = record;
 					next = upsert(next, {
-						...record,
+						...base,
 						phase: "done",
 						// Settled, however it got here: the clock stops even though no
 						// `_end` ever arrived to report a duration.
 						startedAt: null,
-						/*
-						 * A row that never STARTED has no outcome the turn can grant it: no
-						 * tool received the call, so there is nothing that could have
-						 * succeeded. `stopped` is the ladder's "no verdict" state (`outcome`
-						 * reads it after `isError`), and leaving it false here is what put a
-						 * green tick on such a row at a CLEAN turn end — the tick is the
-						 * ladder's default, so "no outcome" has to be said rather than left
-						 * implicit. The TUI settles every live card through the same
-						 * interrupted state for exactly this reason
-						 * (`_retire_live_tool_cards` -> `mark_interrupted`).
-						 *
-						 * A row that WAS running keeps the historical mapping: an abort is an
-						 * interrupt, and a clean end is a call whose end event was lost —
-						 * which is a separate question from this one and is deliberately not
-						 * moved here.
-						 */
-						stopped: Boolean(event.aborted) || unstarted,
+						stopped: true,
 						neverSent: record.neverSent || unstarted,
 					});
 				}
 			}
+			next = recordTurnEnd(next, generation, incoming, true);
 			return clearPendingInvocationStart(retireToolActionNotices(next));
 		}
 		case "message_start": {
@@ -7972,10 +8678,14 @@ export function applyEvent(
 			 * row the journal does not have; the journal's own entry carries the id
 			 * the next read will paint it under.
 			 */
+			const replace = event.reset === true;
+			// A bounded legacy reset is a replacement page: even a hidden entry
+			// can be its only paging cursor. Let applyHistoryPage drop those rows
+			// from paint while keeping that raw anchor. A merge has no such duty.
 			const identified = rows.filter(
 				(row) =>
 					String(row.id ?? "") !== "" &&
-					row.custom_type !== MCP_UNAVAILABLE_CUSTOM_TYPE,
+					(replace || !isAgentContextType(row.custom_type)),
 			);
 			/*
 			 * THE DECLARED SOURCE-FACT FAMILY (docs/DESKTOP_API.md "Recovery-delta
@@ -8029,6 +8739,8 @@ export function applyEvent(
 				familyGeneration !== undefined &&
 				familyGeneration === state.journalGeneration;
 			const rowIds = identified
+				// Hidden ids in a replacement page are anchors, not owed payloads.
+				.filter((row) => !replace || !isAgentContextType(row.custom_type))
 				.map((row) => String(row.id ?? ""))
 				.filter((id) => id.length > 0 && id.length <= 128);
 			const page: DesktopHistoryPage = {
@@ -8067,10 +8779,10 @@ export function applyEvent(
 			};
 			// `reset` is the producer stating that this replay REPLACES the viewport
 			// rather than extending it (`HistoryDeltaEvent.reset`, "a replay-changing
-			// generation cannot be appended to the old viewport"), and two of the
-			// three producers send the WHOLE history that way: the legacy-owner and
-			// reset paths in `session/attached.py`. Merging those rows as a page
-			// would paint the full transcript at the reader's arrival SECOND — after
+			// generation cannot be appended to the old viewport"). Both the
+			// legacy-owner and reset paths in `session/attached.py` use it, even
+			// for a bounded window. Merging those rows as a page would paint the
+			// replacement transcript at the reader's arrival SECOND — after
 			// every row already on screen — which is the ordering defect this module
 			// exists to prevent, arriving through a different door. Honouring the
 			// flag is the honest reading of the frame and costs one clause; the third
@@ -8090,15 +8802,15 @@ export function applyEvent(
 			// but joins the tail block with them; the page that states the send
 			// still ends the hold and returns everything to owner instants.
 			let next = applyHistoryPage(state, page, {
-				replace: event.reset === true,
-				statedByOwner: event.reset === true,
+				replace,
+				statedByOwner: replace,
 				peerSource: peerLane,
 			});
 			// Live `wake` / `peer` / custom trigger rows arrive through non-reset
 			// `history_delta` right after `agent_start`: consume `pendingInvocationStart`
 			// on the first newly-inserted paintable work/trigger record (or clear it on
 			// a new user row) so the receipt stays attached to its own live invocation.
-			if (event.reset !== true && next.pendingInvocationStart === true) {
+			if (!replace && next.pendingInvocationStart === true) {
 				for (let i = 0; i < next.records.length; i += 1) {
 					const rec = next.records[i];
 					if (state.index.has(rec.id)) continue;
@@ -8199,10 +8911,15 @@ export function applyEvent(
 			// frame and present on that row, and relabelling it from a replayed
 			// announcement would walk a running call back to `queued` (the phone's
 			// `started` guard exists for the same reason).
+			const notRun = String(event.not_run_reason ?? "").trim() || null;
 			if (
 				announced &&
 				announced.phase !== "composing" &&
-				announced.phase !== "queued"
+				announced.phase !== "queued" &&
+				!(
+					notRun &&
+					(announced.unconfirmedTurn?.unstarted || announced.neverSent)
+				)
 			) {
 				// The one case where a call could hold two rows: a later frame already
 				// arrived under the real id, so the announcement beside it is a stale
@@ -8226,8 +8943,6 @@ export function applyEvent(
 			 * often the only one a viewer saw, so the size has to be handed over
 			 * rather than inherited), takes no clock, and is terminal.
 			 */
-			const reason = String(event.not_run_reason ?? "").trim();
-			const notRun = reason || null;
 			/*
 			 * The verdict's own class, which is what tells the INTERRUPTED kinds
 			 * (`skipped`, `aborted`) from the planning faults. A frame from a core that
@@ -8581,6 +9296,12 @@ export function applyEvent(
 				learned === state.argsByCall
 					? state
 					: { ...state, argsByCall: learned };
+			const {
+				unconfirmedStart,
+				unconfirmedTurn: _turn,
+				...resolvedBase
+			} = base;
+			const measuredStart = base.startedAt ?? unconfirmedStart ?? null;
 			const userStoppedAt = options.userStoppedAt ?? null;
 			/*
 			 * The event's own failure claim, ONE expression shared with the paint
@@ -8615,8 +9336,8 @@ export function applyEvent(
 			 */
 			const killedByUserStop =
 				userStoppedAt !== null &&
-				(typeof base.startedAt === "number"
-					? base.startedAt <= userStoppedAt
+				(typeof measuredStart === "number"
+					? measuredStart <= userStoppedAt
 					: claimsFailure);
 			return upsert(seeded, {
 				/*
@@ -8630,7 +9351,7 @@ export function applyEvent(
 				 * truncation. The marker's own range read is the only route to the full
 				 * text, so it survives; the cost is at most a redundant "showing X of Y".
 				 */
-				...base,
+				...resolvedBase,
 				...queuedAskIdentity(
 					event.tool_name ?? base.toolName,
 					result.details,
@@ -8728,9 +9449,8 @@ export function applyEvent(
 				 * a stamp nobody measured is exactly the `0s` claim the fold refuses.
 				 */
 				endedAt:
-					typeof event.duration_s === "number" &&
-					typeof base.startedAt === "number"
-						? base.startedAt + event.duration_s * 1000
+					typeof event.duration_s === "number" && measuredStart !== null
+						? measuredStart + event.duration_s * 1000
 						: null,
 				// The call ended, so the row stops counting and reports the measured
 				// duration instead. Clearing this is what makes the ticking stop.
@@ -8802,17 +9522,11 @@ export function applyEvent(
 				// unable-to-generate results carry it (the conflict pair included),
 				// a success result carries the last live frame's facts forward, and
 				// a budget-stripped frame keeps what the row held.
-				/*
-				 * A PROFILE WRITE KEEPS ITS OWN DETAILS. The progress carrier below drops
-				 * everything that is not progress-shaped, which threw away the saved/queued
-				 * receipt an `agent`/`team` result carries - and the card reads that receipt
-				 * (its `output` is prose). Narrow on purpose: the helper accepts only the
-				 * profile tools' bounded shapes, so no other row's details survive here.
-				 */
-				details: preferToolResultDetails(
+				...toolResultFacts(
 					base.toolName,
 					result.details,
 					base.details,
+					claimsFailure || interruptedFault,
 				),
 			});
 		}
@@ -9163,6 +9877,293 @@ function settlesACall(event: LiveEvent): boolean {
 	return event.type === "tool_execution_end";
 }
 
+type FrontendTurn = Pick<
+	CanonicalFrontendState,
+	| "epoch"
+	| "sequence"
+	| "generation"
+	| "streaming"
+	| "activity_started_at"
+	| "active_duration_s"
+	| "pending_gate"
+	| "live_events"
+> & { last_turn_outcome?: unknown };
+
+type TurnProjection = {
+	sequence: number;
+	generation: number;
+	duration: number | null | undefined;
+	outcome: string | undefined;
+};
+
+function frontendReportsIdle(frontend: FrontendTurn): boolean {
+	return frontend.streaming === false && frontend.pending_gate == null;
+}
+
+export function isStaleTurnOwner(
+	state: TranscriptState,
+	epoch: string,
+	sequence: number,
+): boolean {
+	const prior = state.turnAuthority;
+	return Boolean(
+		prior?.retiredOwners?.has(epoch) ||
+			(prior?.projection &&
+				prior.ownerEpoch === epoch &&
+				sequence < prior.projection.sequence),
+	);
+}
+
+function staleTurnProjection(
+	state: TranscriptState,
+	frontend: FrontendTurn,
+	frame?: DeltaFrame,
+): boolean {
+	const prior = state.turnAuthority;
+	const sameOwner = !prior?.ownerEpoch || prior.ownerEpoch === frontend.epoch;
+	return (
+		isStaleTurnOwner(state, frontend.epoch, frontend.sequence) ||
+		beforeTurnFrame(frame, prior?.seen) ||
+		beforeTurnFrame(frame, prior?.closed) ||
+		(sameOwner && frontend.generation < state.generation)
+	);
+}
+
+function recordTurnEnd(
+	state: TranscriptState,
+	generation: number,
+	frame?: DeltaFrame,
+	raw = false,
+): TranscriptState {
+	const prior = state.turnAuthority;
+	const closedGeneration = Math.max(
+		generation,
+		prior?.projection?.generation ?? 0,
+	);
+	const generationFromSeed = raw ? undefined : prior?.generationFromSeed;
+	if (
+		prior?.closedGeneration === closedGeneration &&
+		state.generation === generation &&
+		prior.generationFromSeed === generationFromSeed &&
+		!prior.detached &&
+		(!frame || beforeTurnFrame(frame, prior.closed, true))
+	)
+		return state;
+	return {
+		...state,
+		generation,
+		turnAuthority: {
+			...prior,
+			detached: undefined,
+			generationFromSeed,
+			closed: advancedFrame(prior?.closed, frame),
+			closedGeneration,
+		},
+	};
+}
+
+function successorLiveRows(frontend: FrontendTurn): Set<string> {
+	const ids = new Set<string>();
+	for (const data of frontend.live_events ?? []) {
+		const event = data as LiveEvent;
+		const id = seededRecordId(event);
+		if (id === null) continue;
+		if (
+			event.type === "tool_execution_end" ||
+			event.type === "message_end" ||
+			(event.type === "tool_call_compose" && !opensTurnWork(event))
+		) {
+			ids.delete(id);
+		} else if (
+			opensTurnWork(event) &&
+			event.type !== "tool_execution_update" &&
+			event.type !== "tool_execution_user_action"
+		) {
+			ids.add(id);
+		}
+	}
+	return ids;
+}
+
+function withoutLiveClaims(
+	state: TranscriptState,
+	turn: TurnIdentity,
+	successor?: { ids: ReadonlySet<string>; generation: number },
+): TranscriptState {
+	let changed = false;
+	const records = state.records.map((record): TranscriptRecord => {
+		if (successor?.ids.has(record.id)) {
+			// A raw start may have been folded with the departed owner's generation.
+			if (
+				record.kind === "tool" &&
+				record.phase === "running" &&
+				record.liveGeneration !== successor.generation
+			) {
+				changed = true;
+				return freezeRecordDeep({
+					...record,
+					liveGeneration: successor.generation,
+				});
+			}
+			return record;
+		}
+		if (record.kind === "tool" && record.phase !== "done") {
+			changed = true;
+			return freezeRecordDeep(unconfirmedTool(record, turn));
+		}
+		if (record.kind === "assistant" && record.streaming) {
+			// No outcome, assembled text or widget receipt was delivered for this row.
+			changed = true;
+			const { inlineUi: _provisional, ...base } = record;
+			return freezeRecordDeep({
+				...base,
+				streaming: false,
+				truncated: record.truncated ?? "interrupted",
+				inferredTurnEnd: turn,
+			});
+		}
+		return record;
+	});
+	// Only values changed; neither a row id nor its position moved.
+	return changed ? { ...state, records } : state;
+}
+
+/** A detached view paints neutral receipts; the actual fold can still resume. */
+export function transcriptForPaint(state: TranscriptState): TranscriptState {
+	if (!state.turnAuthority?.detached) return state;
+	const neutral = withoutLiveClaims(state, turnIdentity(state));
+	return neutral.compacting
+		? { ...neutral, compacting: false, compactingSince: 0 }
+		: neutral;
+}
+
+/** Read only an accepted warm owner projection, never a cold/attaching stand-in. */
+function observeFrontendTurn(
+	state: TranscriptState,
+	frontend: FrontendTurn,
+	frame?: DeltaFrame,
+	resync = false,
+): TranscriptState {
+	if (
+		!frontend.epoch ||
+		!Number.isSafeInteger(frontend.generation) ||
+		frontend.generation < 0 ||
+		staleTurnProjection(state, frontend, frame)
+	)
+		return state;
+	const prior = state.turnAuthority;
+	const ownerChanged = Boolean(
+		prior?.ownerEpoch && prior.ownerEpoch !== frontend.epoch,
+	);
+	const previous = ownerChanged ? undefined : prior?.projection;
+	const projection: TurnProjection = {
+		sequence: frontend.sequence,
+		generation: frontend.generation,
+		duration: frontend.active_duration_s,
+		outcome:
+			typeof frontend.last_turn_outcome === "string"
+				? frontend.last_turn_outcome
+				: undefined,
+	};
+	const advanced = !previous || projection.sequence > previous.sequence;
+	const idle = frontendReportsIdle(frontend);
+	// A physical pass can publish false/null while the same logical turn is
+	// between calls. Only its emitted end increases banked work or changes the
+	// prior outcome. Compare in the same owner AND generation: a new run carries
+	// the old outcome, and a new owner can load a different banked total.
+	const ended =
+		idle &&
+		advanced &&
+		previous?.generation === projection.generation &&
+		((typeof previous.duration === "number" &&
+			Number.isFinite(previous.duration) &&
+			typeof projection.duration === "number" &&
+			Number.isFinite(projection.duration) &&
+			projection.duration > previous.duration) ||
+			(previous.outcome !== undefined &&
+				previous.outcome !== projection.outcome &&
+				(projection.outcome === "completed" ||
+					projection.outcome === "aborted" ||
+					projection.outcome === "error")));
+	if (ownerChanged && prior?.ownerEpoch) {
+		// A retained attach can relay the successor's raw starts before publishing
+		// its full state. Only that accepted live seed can vouch for a row across
+		// the sweep; generation numbers from the two owners are unrelated.
+		const successor =
+			resync && frontend.streaming === true
+				? { ids: successorLiveRows(frontend), generation: frontend.generation }
+				: undefined;
+		const neutral = retireToolActionNotices(
+			withoutLiveClaims(state, turnIdentity(state), successor),
+		);
+		return clearPendingInvocationStart({
+			...neutral,
+			generation: 0,
+			compacting: false,
+			compactingSince: 0,
+			turnAuthority: {
+				ownerEpoch: frontend.epoch,
+				retiredOwners: new Set([
+					...(prior.retiredOwners ?? []),
+					prior.ownerEpoch,
+				]),
+				projection,
+				seen: frame,
+				closed: advancedFrame(prior.closed, frame),
+			},
+		});
+	}
+	let detached = prior?.detached;
+	if (
+		resync &&
+		idle &&
+		frontend.activity_started_at === null &&
+		prior?.closedGeneration === undefined
+	) {
+		// After a full resync, a parked/idle clock can no longer vouch for a
+		// running badge. Do NOT settle rows or consume the invocation marker.
+		if (
+			!detached ||
+			(frame && (detached === true || !beforeTurnFrame(frame, detached, true)))
+		)
+			detached = frame ?? true;
+	} else if (
+		(frontend.streaming === true || frontend.pending_gate != null) &&
+		advanced
+	) {
+		detached = undefined;
+	}
+	if (
+		!ended &&
+		prior?.ownerEpoch === frontend.epoch &&
+		detached === prior.detached &&
+		previous?.sequence === projection.sequence &&
+		previous?.generation === projection.generation &&
+		previous?.duration === projection.duration &&
+		previous?.outcome === projection.outcome
+	)
+		return state;
+	const next: TranscriptState = {
+		...state,
+		turnAuthority: {
+			...prior,
+			ownerEpoch: frontend.epoch,
+			detached,
+			projection,
+		},
+	};
+	if (ended) {
+		const generation = state.generation || frontend.generation;
+		const turn = { generation, ownerEpoch: frontend.epoch };
+		return clearPendingInvocationStart(
+			retireToolActionNotices(
+				recordTurnEnd(withoutLiveClaims(next, turn), generation, frame),
+			),
+		);
+	}
+	return detached && !prior?.detached ? retireToolActionNotices(next) : next;
+}
+
 /**
  * Seed the in-flight turn from a snapshot's `live_events`. Called after the
  * snapshot's history page has been applied so durable rows win.
@@ -9177,13 +10178,10 @@ function settlesACall(event: LiveEvent): boolean {
  *     hours (this harness's own sessions spend hours inside `wait`, and one such
  *     turn's 100 ends reached back past the 100-row page the snapshot carried);
  *     so the seed can name rows OLDER than the conversation's last row;
- *   - `frontend.streaming` is the wire's own statement that a turn is in
- *     flight, and a seed arriving with no turn in flight is not the in-flight
- *     turn it is defined as. The runtime serves exactly that: the desktop bridge
- *     hands over the follower's `frontend_state`, whose `live_events` is emptied
- *     only by a folded `agent_end`, while `refresh_from_session` republishes
- *     `streaming` from the live session and leaves the seed alone — so a viewer
- *     that attaches after a turn ended is handed that turn's seed.
+ *   - `live_events` is an in-flight projection, and modern owners clear it
+ *     at both `agent_end` and idle refresh. A retained payload from an older
+ *     producer can still contain stale starts/updates. An idle owner can carry
+ *     a real verdict for history, but cannot vouch for a running row.
  *
  * Placement therefore follows the frame's own clock where one exists, and a
  * frame that would CREATE a row and states no time is refused outright when no
@@ -9260,11 +10258,53 @@ export function applyLiveSeed(
 	 * cursor gate).
 	 */
 	origin: DeltaFrame | null = null,
+	{ ownerAuthority = true } = {},
 ): TranscriptState {
-	let next = state;
-	const currentActionSeed = frontend.generation >= state.generation;
-	if (frontend.streaming && frontend.generation > next.generation) {
-		next = { ...next, generation: frontend.generation };
+	const frame = origin ?? undefined;
+	if (ownerAuthority && staleTurnProjection(state, frontend, frame))
+		return state;
+	const prior = state.turnAuthority;
+	const ownerChanged =
+		ownerAuthority &&
+		Boolean(
+			prior?.ownerEpoch &&
+				frontend.epoch &&
+				prior.ownerEpoch !== frontend.epoch,
+		);
+	const idle =
+		ownerAuthority &&
+		frontendReportsIdle(frontend) &&
+		frontend.activity_started_at === null;
+	const closedTurn =
+		ownerAuthority &&
+		!ownerChanged &&
+		(beforeTurnFrame(frame, prior?.closed, true) ||
+			(prior?.closedGeneration !== undefined &&
+				frontend.generation <= prior.closedGeneration));
+	let next = ownerAuthority
+		? observeFrontendTurn(state, frontend, frame, true)
+		: state;
+	// If the owner projection was refused, its seed cannot fold under the old owner.
+	if (ownerChanged && next === state) return state;
+	const currentActionSeed =
+		ownerChanged || frontend.generation >= state.generation;
+	const inFlight =
+		frontend.streaming === true && !closedTurn && !next.turnAuthority?.detached;
+	if (
+		inFlight &&
+		ownerAuthority &&
+		(next.generation === 0 ||
+			next.turnAuthority?.closedGeneration !== undefined)
+	) {
+		next = {
+			...next,
+			generation: frontend.generation,
+			turnAuthority: {
+				...next.turnAuthority,
+				closedGeneration: undefined,
+				generationFromSeed: true,
+			},
+		};
 	}
 	// Reopen uses the owner's pending start + notice, not a cached instruction.
 	// An older snapshot cannot withdraw or reassert a newer turn's notice.
@@ -9289,8 +10329,7 @@ export function applyLiveSeed(
 	 */
 	if (next.compacting)
 		next = { ...next, compacting: false, compactingSince: 0 };
-	next = clearPendingInvocationStart(next);
-	const inFlight = frontend.streaming === true;
+	if (inFlight && !prior?.detached) next = clearPendingInvocationStart(next);
 	/*
 	 * The settle-only mode, read from the SAME frontend this seed folds — the
 	 * snapshot is where a viewer learns whether the owner runs the queued
@@ -9305,6 +10344,14 @@ export function applyLiveSeed(
 	const seedStarts = new Set<string>();
 	for (const data of frontend.live_events ?? []) {
 		const event = data as LiveEvent;
+		if (
+			(idle ||
+				closedTurn ||
+				next.turnAuthority?.detached ||
+				(!inFlight && next.turnAuthority?.closedGeneration !== undefined)) &&
+			opensTurnWork(event)
+		)
+			continue;
 		const actionCall = userActionCallId(event);
 		if (
 			actionCall !== null &&
@@ -9313,7 +10360,18 @@ export function applyLiveSeed(
 			continue;
 		let clock = now;
 		const id = seededRecordId(event);
-		if (id !== null && !next.index.has(id)) {
+		const current =
+			id === null ? undefined : next.records[next.index.get(id) ?? -1];
+		// A rollover seed can prove activity, not undo a receipt already on screen
+		// (even the raw-start exception for a never-run tool is not seed evidence).
+		if (
+			ownerChanged &&
+			opensTurnWork(event) &&
+			((current?.kind === "tool" && current.phase === "done") ||
+				(current?.kind === "assistant" && !current.streaming))
+		)
+			continue;
+		if (id !== null && !current) {
 			const stated = seededClock(event, next);
 			if (stated !== null) {
 				clock = stated;
@@ -9342,7 +10400,7 @@ export function applyLiveSeed(
 		// position its text belongs to.
 		next = applyEvent(next, event, clock, {
 			seed: true,
-			seedGeneration: frontend.generation,
+			seedGeneration: next.generation || frontend.generation,
 			queuedAskEngine: queuedEngine,
 			...(origin ? { frame: origin } : {}),
 		});
@@ -9360,6 +10418,24 @@ export function applyLiveSeed(
 	// own durable row is still what ends its hold.
 	const records = withTimeOrder(next.records, statedIds, next);
 	return { ...next, records, index: withIndex(records) };
+}
+
+/** Warm full updates and replacements seed a successor just like a snapshot. */
+export function applyFrontendTurn(
+	state: TranscriptState,
+	frontend: CanonicalFrontendState,
+	now: number,
+	frame: DeltaFrame,
+	resync: boolean,
+): TranscriptState {
+	const owner = state.turnAuthority?.ownerEpoch;
+	return resync &&
+		frontend.streaming === true &&
+		owner &&
+		frontend.epoch &&
+		owner !== frontend.epoch
+		? applyLiveSeed(state, frontend, now, frame)
+		: observeFrontendTurn(state, frontend, frame, resync);
 }
 
 /**
@@ -9750,8 +10826,9 @@ export function pageLabels(
  * other exits.
  */
 export function pageOpensTurn(entries: DesktopHistoryPage["entries"]): boolean {
-	for (const entry of entries) if (entry.payload?.role === "user") return true;
-	return false;
+	return entries.some(
+		(entry) => entry.payload?.role === "user" && !isAgentContextEntry(entry),
+	);
 }
 
 /**
@@ -9986,7 +11063,7 @@ export function clearTranscript(
 	if (
 		state.records.length === 0 &&
 		!state.profileHistoryPending?.length &&
-		!state.hiddenMcpPage
+		!state.hiddenAgentContextPage
 	) {
 		// Explicit clear also wins on an empty pane that has a read in flight.
 		return { ...state, viewEpoch: state.viewEpoch + 1, clearedAt: at };
@@ -9997,6 +11074,7 @@ export function clearTranscript(
 	return {
 		...EMPTY_TRANSCRIPT,
 		generation: state.generation,
+		turnAuthority: state.turnAuthority,
 		// The in-flight pass is a BACKEND fact, not a painted one: clearing the view
 		// does not stop a compaction, so the claim is carried rather than dropped —
 		// which is also what the empty-transcript early return above already does.
@@ -10169,7 +11247,8 @@ export function appendPendingUser(
 			if (
 				isPendingEcho(row) ||
 				isLiveOnlyId(row.id) ||
-				isReusableComposeId(row.id)
+				isReusableComposeId(row.id) ||
+				isUnboundNestedToolRecord(row, state.journalCallOwners)
 			)
 				continue;
 			predecessorId = row.id;

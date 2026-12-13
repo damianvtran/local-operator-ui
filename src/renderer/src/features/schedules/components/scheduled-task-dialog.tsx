@@ -452,11 +452,6 @@ export const ScheduledTaskDialog: FC<ScheduledTaskDialogProps> = ({
 						? { limit: endsRuns }
 						: {}),
 				});
-				showSuccessToast(
-					t("ui.schedules.scheduled_task_dialog.wake_updated_trim", {
-						trim: String(wakePromptHead(prompt.trim())),
-					}),
-				);
 				onClose();
 				return;
 			}
@@ -479,26 +474,18 @@ export const ScheduledTaskDialog: FC<ScheduledTaskDialogProps> = ({
 					: {}),
 			});
 			/*
-			 * The toast names the CONVERSATION, by the head of the prompt that
-			 * became its name: the title is derived, and meeting it first in a toast
-			 * is how it stops being a surprise in the sidebar.
-			 *
 			 * `index_written: false` is a 200 with a caveat - the wake is armed in
 			 * the transcript and the DERIVED index write failed, so the listing this
 			 * dialog just invalidated may answer without it for a moment (the
 			 * reviewer's R7). Saying so beats a row the user cannot find.
 			 */
-			showSuccessToast(
-				created.index_written
-					? t(
-							"ui.schedules.scheduled_task_dialog.scheduled_task_created_trim",
-							{ trim: String(wakePromptHead(prompt.trim())) },
-						)
-					: t(
-							"ui.schedules.scheduled_task_dialog.scheduled_task_created_trim_the_list_may_lag_until_the_index_catc",
-							{ trim: String(wakePromptHead(prompt.trim())) },
-						),
-			);
+			if (!created.index_written)
+				showSuccessToast(
+					t(
+						"ui.schedules.scheduled_task_dialog.scheduled_task_created_trim_the_list_may_lag_until_the_index_catc",
+						{ trim: String(wakePromptHead(prompt.trim())) },
+					),
+				);
 			/*
 			 * The page does not navigate away. The user just made a row on this
 			 * page and should see it arrive; the row is what opens the conversation,

@@ -873,6 +873,14 @@ export function registerDesktopIPC(
 			authorizeNotifications(event);
 			return teamBridgeNotifier.notify(input);
 		});
+		ipcMain.handle("team-bridge:read-targets", (event, owner: unknown) => {
+			authorizeNotifications(event);
+			return teamBridgeNotifier.readTargets(owner);
+		});
+		ipcMain.handle("team-bridge:dismiss-read", (event, receipt: unknown) => {
+			authorizeNotifications(event);
+			teamBridgeNotifier.dismissRead(receipt);
+		});
 		ipcMain.handle("team-bridge:directory", (event, input: unknown) => {
 			authorizeNotifications(event);
 			teamBridgeNotifier.syncDirectory(input);
@@ -978,6 +986,7 @@ export function registerDesktopIPC(
 				condensed?: unknown;
 				displayMode?: unknown;
 				hideCrossSession?: unknown;
+				sideConversation?: unknown;
 			};
 			if (
 				typeof input?.sessionId !== "string" ||
@@ -997,6 +1006,8 @@ export function registerDesktopIPC(
 				(input.displayMode !== undefined &&
 					input.displayMode !== "by-turn" &&
 					input.displayMode !== "by-response") ||
+				(input.sideConversation !== undefined &&
+					typeof input.sideConversation !== "boolean") ||
 				(input.hideCrossSession !== undefined &&
 					typeof input.hideCrossSession !== "boolean") ||
 				(input.orderIds !== undefined &&
@@ -1070,6 +1081,9 @@ export function registerDesktopIPC(
 						| "by-response"
 						| undefined,
 					hideCrossSession: input.hideCrossSession as boolean | undefined,
+					...(input.sideConversation === true
+						? { sideConversation: true }
+						: {}),
 				},
 				(frame) => {
 					if (closed) return;

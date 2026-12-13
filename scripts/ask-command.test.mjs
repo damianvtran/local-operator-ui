@@ -633,8 +633,16 @@ function handoffPress() {
 		placement: () => current.placement,
 		refresh: async () => ({
 			activeTabId: current.activeTabId,
+			handoffSelection: 0,
+			handoffLayoutFence: 0,
 			tabs: current.tab ? [current.tab] : [],
 		}),
+		begin: async ({ sequence, slot }) => ({
+			sequence,
+			slot,
+			nonce: "test-main-reservation",
+		}),
+		cancel: () => {},
 		reveal: async (...args) => {
 			calls.push(["reveal", ...args]);
 			return true;
@@ -1545,5 +1553,71 @@ test("askCommandStillRunnable: the pane's pickup guard, every refusal", () => {
 		],
 	]) {
 		assert.equal(askCommandStillRunnable(reading), false, label);
+	}
+});
+
+test("fresh automatic Ask and browser proof may arrive in either order; later choices cancel", async () => {
+	const restoreVisibility = Object.getOwnPropertyDescriptor(
+		document,
+		"visibilityState",
+	);
+	const restoreFocus = document.hasFocus;
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		value: "visible",
+	});
+	document.hasFocus = () => true;
+	try {
+		for (const mode of [
+			"proof-first",
+			"ask-first",
+			"background",
+			"later-selection",
+			"cancel-after-begin",
+		]) {
+			const { request, services, current, calls } = handoffPress();
+			let paneCurrent = mode !== "background";
+			let invalidate;
+			const cancels = [];
+			request.automatic = {
+				isCurrent: () => paneCurrent,
+				subscribe: (fn) => {
+					invalidate = fn;
+					return () => {};
+				},
+			};
+			services.cancel = (...args) => cancels.push(args);
+			if (mode === "ask-first" || mode === "later-selection") {
+				current.tab = null;
+				services.wait = async (_session, _proof, signal) => {
+					if (mode === "later-selection") {
+						paneCurrent = false;
+						invalidate();
+					}
+					assert.equal(signal.aborted, mode === "later-selection");
+					current.tab = handoffTab();
+					return services.refresh();
+				};
+			}
+			if (mode === "cancel-after-begin")
+				services.begin = async ({ sequence, slot }) => {
+					paneCurrent = false;
+					invalidate();
+					return { sequence, slot, nonce: "late-reservation" };
+				};
+			const expected = mode === "proof-first" || mode === "ask-first";
+			assert.equal(
+				await openAskBrowserHandoff(request, services),
+				expected,
+				mode,
+			);
+			assert.equal(calls.length, Number(expected), mode);
+			assert.equal(cancels.length, Number(mode === "cancel-after-begin"), mode);
+		}
+	} finally {
+		document.hasFocus = restoreFocus;
+		if (restoreVisibility)
+			Object.defineProperty(document, "visibilityState", restoreVisibility);
+		else delete document.visibilityState;
 	}
 });

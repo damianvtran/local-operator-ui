@@ -34,6 +34,7 @@ import { tagHeaderAt, useChatTagDrag } from "@features/chat/use-chat-tag-drag";
  * device half rides the row itself (`chat-remote.ts`).
  */
 import { useMeshNetworks } from "@features/mesh/mesh-store";
+import { useUnreadAgentNotices } from "@features/notifications/notifications-api";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import { VoiceRowMarker } from "@features/voice/voice-indicator";
 import { useVoiceStore } from "@features/voice/voice-store";
@@ -83,6 +84,7 @@ import { useChatSearch } from "@shared/api/local-operator/session-search";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
 import { teamInitials } from "@shared/api/local-operator/team-initials";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
+import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { AgentAvatar, AvatarImage } from "@shared/components/ui/avatar";
 import { Button } from "@shared/components/ui/button";
 import { Checkbox } from "@shared/components/ui/checkbox";
@@ -132,6 +134,7 @@ import {
 	Archive,
 	ArchiveRestore,
 	AtSign,
+	Bell,
 	Bot,
 	CheckCheck,
 	ChevronDown,
@@ -178,6 +181,7 @@ import {
 	useState,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { sidebarReadToken } from "../../../../../shared/completion-attention";
 import { SESSION_SEARCH_MAX_CHARS } from "../../../../../shared/desktop-contract";
 import { AGENT_ROSTER_SEED } from "../../command-palette/palette-search";
 import {
@@ -208,6 +212,7 @@ import {
 	CHAT_LIST_SECTION_LABEL,
 	type ChatListSection,
 	isRunningRow,
+	needsSidebarAttention,
 	relativeTime,
 	relativeTimeSentence,
 	sectionRows,
@@ -324,12 +329,13 @@ import {
 	currentSessionRowId,
 	discardDraftLabel,
 	discardSuccessorIndex,
+	draftInputPresence,
 	liveDraftRow,
-	typedDraftKeys,
 	typedDraftTitle,
 	unsentSessionIds,
 	untargetedDraftRows,
 } from "../draft-rows";
+import { isTargetDraftEntry } from "../draft-target-entry";
 import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
@@ -411,7 +417,7 @@ type PinDragGesture = {
 
 type Props = {
 	selectedConversation?: string;
-	onSelectConversation: (id: string) => void;
+	onSelectConversation: (id: string, replyToken?: string) => void;
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
@@ -814,6 +820,7 @@ export const rowDraggingMark =
 import {
 	type FocusedSlot,
 	type PageAnchor,
+	chatAnchor,
 	firstVisibleRow,
 	holdFocusedRow,
 	holdPageAnchor,
@@ -828,7 +835,9 @@ import {
 import {
 	ChatAsksOutstanding,
 	ChatSessionStatus,
+	UnreadDot,
 	approvalAsksSentence,
+	sessionStatusMark,
 	statusIndicatorReplacesMeta,
 	statusLabelText,
 	withQueuedAskStatuses,
@@ -1082,7 +1091,7 @@ type MemoizedSessionRowProps = {
 	narrowSidebar: boolean;
 	onChatRoute: boolean;
 	locale: string;
-	onSelectConversation: (id: string) => void;
+	onSelectConversation: Props["onSelectConversation"];
 	renderRef: MutableRefObject<SessionRowRenderer>;
 };
 
@@ -1158,9 +1167,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * that is nothing at all, which is the honest answer.
 	 */
 	const fleetAsks = useFleetAsks();
-	const asksBySession = useMemo(
-		() => (fleetAsks.rows === null ? null : fleetAsksBySession(fleetAsks.rows)),
-		[fleetAsks.rows],
+	const { asksBySession, askOpenedAt } = useMemo(() => {
+		const askOpenedAt = new Map<string, number>();
+		return {
+			askOpenedAt,
+			asksBySession:
+				fleetAsks.rows === null
+					? null
+					: fleetAsksBySession(fleetAsks.rows, askOpenedAt),
+		};
+	}, [fleetAsks.rows]);
+	const agentNotices = useUnreadAgentNotices(
+		desktopFeatureEnabled(capabilities.data, "notifications", 1),
 	);
 	/*
 	 * The two store fields the gate reads are subscribed BEFORE it, which is the only
@@ -1688,24 +1706,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const openDraft = useCanonicalSessionsStore((s) => s.openDraft);
 	const discardDraft = useCanonicalSessionsStore((s) => s.discardDraft);
 	const discardDrafts = useCanonicalSessionsStore((s) => s.discardDrafts);
-	/**
-	 * The other half of a draft's identity: the composer's own words.
-	 *
-	 * A draft ROW carries who the conversation is addressed to and which request ids
-	 * its send will use; the text the user typed lives in `conversation-input-store`,
-	 * keyed by the same pane identity. The `Draft:` rows read both, because a row that
-	 * listed a draft without its first line would name nothing the reader could
-	 * recognise (UX round 2, U8).
-	 */
 	/*
-	 * NOT the whole `inputByConversation` map: the composer writes a new one on
-	 * every keystroke, and selecting it re-rendered this entire sidebar per
-	 * keypress (see `typedDraftKeys`). This changes only when a draft crosses
-	 * blank <-> non-blank; each draft row's words follow the text through its
-	 * own `LiveDraftRow` subscription instead.
+	 * The input store holds each draft's text and files under the same pane key.
+	 * Subscribe only to the two presence bits, not the map that is replaced on
+	 * every keystroke. Each `LiveDraftRow` follows changes to its own title.
 	 */
-	const typedDrafts = useConversationInputStore((s) =>
-		typedDraftKeys(s.inputByConversation),
+	const draftPresence = useConversationInputStore((s) =>
+		draftInputPresence(s.inputByConversation),
 	);
 	const markAllRead = useCanonicalSessionsStore((s) => s.markAllRead);
 	const markSessionRead = useCanonicalSessionsStore((s) => s.markSessionRead);
@@ -1721,7 +1728,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * conversation - a receipt waits on one at a time - and the rows ask it whether
 	 * it is theirs (`readAckCopy`, in `../read-ack-notice.ts` with the words).
 	 */
-	const readAckNotice = useCanonicalSessionsStore((s) => s.readAckNotice);
+	const noticeState = useCanonicalSessionsStore((s) => s.readAckNotice);
+	// A legacy view can still run the passive receipt loop, but its retry
+	// or remote-deferral copy must not describe a nonexistent sidebar mark.
+	const readAckNotice =
+		noticeState &&
+		sessions.some(
+			(row) =>
+				row.session_id === noticeState.sessionId &&
+				unreadMarkKind(row) !== null,
+		)
+			? noticeState
+			: null;
 	/**
 	 * The last notice this window has announced.
 	 *
@@ -1895,6 +1913,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * none of this: its new rows land at the foot, below what the reader sees.
 	 */
 	const pageAnchorRef = useRef<PageAnchor | null>(null);
+	const hoveredChat = useRef<PageAnchor | null>(null);
+	const focusedChat = useRef<PageAnchor | null>(null);
 	/*
 	 * THE ARRANGEMENT THE ANCHOR BELONGS TO (PR #1747 R4). A mode switch from the
 	 * popover or a query typed in the header search happens OUTSIDE the scroller,
@@ -1917,7 +1937,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const notePagePointer = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		footPointerRef.current = event.currentTarget;
 	};
-	const releasePageAnchor = () => {
+	const releasePageAnchor = (keepFootSpace = false) => {
+		hoveredChat.current = null;
+		// Never collapse the foot under a pointer press before its click.
+		if (!keepFootSpace)
+			listPanelRef.current?.style.removeProperty("--chat-anchor-space");
 		pageAnchorRef.current = null;
 		footFollowRef.current = false;
 		footPressedRef.current = null;
@@ -2262,7 +2286,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * the tooltip and the accessible name. `markAllReadCopy` owns that copy, and it
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
-	const unreadCopy = markAllReadCopy(sessions);
+	// Notifications have a separate read surface, even on a row with both.
+	const hasAgentNotice = (row: CanonicalSessionRow) =>
+		(agentNotices?.[row.session_id] ?? row.agent_unread_at_ms ?? 0) > 0;
+	// A pinned chat may be held outside the current catalogue page.
+	const noticeScope =
+		sessions.some(hasAgentNotice) ||
+		Object.entries(pinFacts).some(
+			([id, fact]) => fact.pinned && (agentNotices?.[id] ?? 0) > 0,
+		);
+	const unreadCopy = markAllReadCopy(sessions, noticeScope);
+	const shedWidth = markAllReadShedWidth(unreadCopy.label);
 	const raiseBulkReadDeferral = useCanonicalSessionsStore(
 		(s) => s.raiseBulkReadDeferral,
 	);
@@ -2274,7 +2308,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const clearUnread = async () => {
 		setClearingUnread(true);
 		try {
-			const { tone, message } = markAllReadReceipt(await markAllRead());
+			const receipt = markAllReadReceipt(await markAllRead());
+			if (!receipt) return;
+			const { tone, message } = receipt;
 			if (tone === "success") showSuccessToast(message);
 			else showWarningToast(message);
 		} catch (failure) {
@@ -2397,6 +2433,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 */
 			aria-disabled={clearingUnread || undefined}
 			title={unreadCopy.scope}
+			aria-description={
+				noticeScope ? t("ui.chat.sidebar.notice_read_scope") : undefined
+			}
 			onClick={() => {
 				if (clearingUnread) return;
 				void clearUnread();
@@ -2417,7 +2456,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * with `sr-only` below the two-digit row width where it stops fitting (design
 			 * D1, D2-1).
 			 */
-			className="shrink-0 text-ink-dim hover:bg-row-hover"
+			className={cn(
+				"shrink-0 text-ink-dim hover:bg-row-hover",
+				// The ladder estimates average characters. Even wider scripts
+				// must leave the heading its measured 70px plus the 4px gap.
+				noticeScope && "max-w-[calc(100cqi-74px)]",
+			)}
 		>
 			{clearingUnread ? (
 				/*
@@ -2441,12 +2485,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * scope suffix are the whole name, and the tooltip is the description rather
 			 * than the name (review R2-1 / UX U2-1).
 			 */}
-			<span
-				className={cn(
-					"truncate",
-					MARK_ALL_READ_LABEL_SHED[markAllReadShedWidth(unreadCopy.label)],
-				)}
-			>
+			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
 				{unreadCopy.label}
 			</span>
 			{/*
@@ -2877,8 +2916,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * folded cue, `sessionRow`) therefore reads one row.
 	 */
 	const matching = useMemo(
-		() => withQueuedAskStatuses(searchedRows, asksBySession),
-		[searchedRows, asksBySession],
+		() =>
+			withQueuedAskStatuses(
+				searchedRows,
+				asksBySession,
+				askOpenedAt,
+				agentNotices,
+			),
+		[searchedRows, asksBySession, askOpenedAt, agentNotices],
 	);
 	/*
 	 * Whether that answer is a full page rather than the whole answer. The answer
@@ -2935,10 +2980,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * any group under a query - is the filter of the one list the panel holds:
 	 * today's render, unchanged.
 	 */
-	const matchingById = useMemo(
-		() => new Map(matching.map((row) => [row.session_id, row])),
-		[matching],
-	);
+	// Closed, pageable groups may not have a scope page yet. Count only
+	// known conversations in the already-loaded list, never the whole census
+	// and never a fetch per group. Build it on the existing identity pass.
+	const { matchingById, attentionByGroup } = useMemo(() => {
+		const matchingById = new Map<string, CanonicalSessionRow>();
+		const attentionByGroup = new Map<string, number>();
+		for (const row of matching) {
+			matchingById.set(row.session_id, row);
+			const name = row.binding?.team || row.binding?.agent;
+			if (!name || !needsSidebarAttention(row)) continue;
+			const key = catalogueScopeKey(row.binding?.team ? "team" : "agent", name);
+			attentionByGroup.set(key, (attentionByGroup.get(key) ?? 0) + 1);
+		}
+		return { matchingById, attentionByGroup };
+	}, [matching]);
 	const scopeRows = (kind: ChatTarget["kind"], name: string) => {
 		if (!groupPaging) return children(kind, name);
 		const ids = catalogueScopes[catalogueScopeKey(kind, name)]?.ids;
@@ -4144,12 +4200,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => new Set(matching.map((row) => row.session_id)),
 		[matching],
 	);
-	/*
-	 * The text is read from the store at this render rather than subscribed to:
-	 * which rows exist only moves with `typedDrafts` (and `drafts`), and a row's
-	 * words between those renders are `LiveDraftRow`'s to keep current.
-	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `typedDrafts` is the subscription that re-derives the rows when a draft turns blank or non-blank; the text itself is read fresh from the store.
+	/* Read the input snapshot when presence changes, not on every keystroke. */
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `draftPresence` re-derives the rows when text or files arrive or clear; title edits are handled by `LiveDraftRow`.
 	const draftRows = useMemo(
 		() =>
 			untargetedDraftRows(
@@ -4157,7 +4209,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				useConversationInputStore.getState().inputByConversation,
 				listedSessionIds,
 			),
-		[drafts, typedDrafts, listedSessionIds],
+		[drafts, draftPresence, listedSessionIds],
 	);
 	/*
 	 * THE ROWS `Clear all` MAY ACT ON: the listed rows minus the ones whose send hop
@@ -4202,20 +4254,39 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => withholdPastHorizon(rest, horizonMs, view.basis),
 		[rest, horizonMs, view.basis],
 	);
+	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
 	const arranged = useMemo(
 		() =>
-			searchActive ? rest : pageOrder(reachable.rows, view.orderBy, view.basis),
-		[searchActive, rest, reachable.rows, view.orderBy, view.basis],
+			searchActive
+				? rest
+				: pageOrder(reachable.rows, view.orderBy, view.basis, unreadFirst),
+		[searchActive, rest, reachable.rows, view.orderBy, view.basis, unreadFirst],
 	);
+	// Sample the two live targets on refresh, not by rendering on every
+	// pointer move. Only keep rows the arrangement itself still admits.
+	const holdChats =
+		groupBy === "section" &&
+		pageAnchorKeyRef.current === `${groupBy}\u0000${query}`;
+	const hoveredId = holdChats ? hoveredChat.current?.id : undefined;
+	const focusedId = holdChats ? focusedChat.current?.id : undefined;
+	const heldIds = useMemo(() => [hoveredId, focusedId], [hoveredId, focusedId]);
 	const page = useMemo(
 		() =>
 			pageRows(arranged, {
+				heldIds,
 				limit: pageLimit(loads),
 				currentId: selectedConversation,
 				searching: searchActive,
 				withheld: reachable.withheld,
 			}),
-		[arranged, loads, selectedConversation, searchActive, reachable.withheld],
+		[
+			arranged,
+			loads,
+			selectedConversation,
+			searchActive,
+			reachable.withheld,
+			heldIds,
+		],
 	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
 	const pagedRows = useMemo(() => {
@@ -4265,7 +4336,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const footLabel = pageMoreLabel(
 		loads,
 		page.remaining > 0 && !pressFetchesTail
-			? pageReveal(arranged, loads, page.remaining)
+			? pageReveal(arranged, loads, page.remaining, heldIds)
 			: ladderStep,
 	);
 	/*
@@ -4349,8 +4420,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * bins, the row labels and the popover's counts below all read one clock.
 	 */
 	const sectioned = useMemo(
-		() => sectionRows(pagedRows, listNow, view.basis),
-		[pagedRows, listNow, view.basis],
+		() => sectionRows(pagedRows, listNow, view.basis, unreadFirst),
+		[pagedRows, listNow, view.basis, unreadFirst],
 	);
 	const drawnSections = shownSections(view).filter(
 		(key): key is ChatListSection => key !== "pinned" && !isEntitySection(key),
@@ -4371,6 +4442,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const viewCounts: Partial<Record<SidebarSectionKey, number>> = {
 		pinned: pinned.length,
+		unread: sectioned.unread.length,
 		running: sectioned.running.length,
 		today: sectioned.today.length,
 		yesterday: sectioned.yesterday.length,
@@ -4932,6 +5004,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 						announce={announcePinMove}
 						headingId={headingId}
 						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
+						attentionCount={
+							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
+						}
 						disclosure={{
 							collapsed,
 							bodyId,
@@ -5139,7 +5214,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (dropRepeatPress(point, row.session_id)) {
 				return;
 			}
-			onSelectConversation(row.session_id);
+			// Bind the gesture to the reply on the pressed row, not whatever the
+			// catalogue happens to contain after navigation.
+			onSelectConversation(row.session_id, sidebarReadToken(row.attention));
 		};
 		/*
 		 * THE TEAM MARK, AND THE ONE THING THE ROW HAS TO TELL THE SIDEBAR ABOUT IT.
@@ -5222,13 +5299,20 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * the same reason: three consumers hang off it - the button's
 		 * `aria-describedby` list, the clause that id names, and the trigger itself
 		 * - and three copies of the predicate would be three chances to disagree.
-		 * With neither capability the menu does not exist (the withdrawn path
-		 * returns before it), and this is what keeps its clause off that row.
+		 * With no row action the menu does not exist. An explicit notice can
+		 * still provide its own route even when editing is unavailable.
 		 */
+		const noticeHint = hasAgentNotice(row)
+			? t("ui.chat.sidebar.notice_read_scope")
+			: null;
 		const menuEnabled =
-			pinsEnabled || archiveEnabled || tagsAvailable || deleteEnabled;
-		const unseenCompletion = unreadMarkKind(row) === "complete";
+			pinsEnabled ||
+			archiveEnabled ||
+			tagsAvailable ||
+			deleteEnabled ||
+			Boolean(noticeHint);
 		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
+		const { unreadDot, unreadMark } = sessionStatusMark(row);
 		/*
 		 * WHETHER THE MENU OFFERS FORK ON THIS ROW - the one named predicate, read
 		 * once, for the item below. A fork copies a conversation's TRANSCRIPT, and the
@@ -5405,7 +5489,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								: t("ui.chat.sidebar.row.recent")))}
 					{/*
 					 * THE APPROVAL'S ASK COUNT, spoken here because its mark yields the glyph
-					 * to the status bubble (`ChatAsksOutstanding`): the same sentence the
+					 * to the status shield (`ChatAsksOutstanding`): the same sentence the
 					 * `sr-only` name appends, so pointer and screen reader hear one thing.
 					 */}
 					{approvalAsksSentence(row)}
@@ -5414,9 +5498,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{notSent.has(row.session_id)
 						? t("ui.chat.sidebar.row.not_sent_suffix")
 						: ""}
-					{unreadMarkKind(row) !== null
-						? t("ui.chat.sidebar.row.unread_suffix")
-						: ""}
+					{unreadMark !== null ? t("ui.chat.sidebar.row.unread_suffix") : ""}
 					{archived ? t("ui.chat.sidebar.row.archived_suffix") : ""}
 					{/*
 					 * THE BACKGROUND-WORK CLAUSE, from the SAME helper the row's `sr-only`
@@ -5437,6 +5519,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 * `silentRemedyClause` occupies one fact up.
 					 */}
 					{readAck ? ` · ${readAck.clause}` : ""}
+					{noticeHint ? ` · ${noticeHint}` : ""}
 				</span>
 				{/* THE REMOTE ROW'S OTHER CHANNEL (the shared convention): the SAME
 				    fragments the `sr-only` spans beside the title read, drawn as their
@@ -5458,7 +5541,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				/* When the box has no hover fill this button paints it. Keep that
 				   scope separate from launcher buttons, which also use data-chat-row. */
 				data-chat-row
-				data-session-row-button
+				data-session-row-button={row.session_id}
 				/* Named for the driver, which has to OPEN a conversation before the chat
 				   header - and so the right slot's three triggers - exists at all
 				   (`renderer-driver.mjs`'s `browser-pane` scene). A tour tag rather than a
@@ -5486,6 +5569,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					// the row's box with whatever the wrapper carries beside it, and a full-width
 					// button inside a flex wrapper with a sibling is a row that overflows.
 					"min-w-0 grow text-start",
+					// Borrow from the end inset only when the independent dot is
+					// present; ordinary rows should not pay for an empty slot.
+					unreadDot && "gap-2 pe-1",
 					// Only grouped rows participate; keep held feedback through pointer capture.
 					tagDraggable &&
 						(rowTagDrag.armedId === row.session_id
@@ -5599,10 +5685,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<ChatSessionPicture row={row} />
-						<ChatRowTitle
-							text={conversationTitleForDisplay(row.title)}
-							className={unseenCompletion ? "font-medium text-ink" : undefined}
-						/>
+						<ChatRowTitle text={conversationTitleForDisplay(row.title)} />
 					</span>
 					{/*
 					 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
@@ -5712,6 +5795,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									row={row}
 									nowSeconds={listNow / 1000}
 									variant="row"
+									separateDot
 								/>
 							</>
 						) : (
@@ -5736,6 +5820,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					</span>
 				</span>
 				{/* Accessible clauses kept outside the visual fade cluster so screen readers always announce full row metadata. */}
+				{/* Keep the dot clear of the trailing metadata fade and hover
+				    actions. Its sole accessible name remains on the status. */}
+				{unreadDot && <UnreadDot />}
 				{archiveEnabled && archived && (
 					<span className="sr-only">
 						{t("ui.chat.sidebar.row.archived_suffix")}
@@ -5871,6 +5958,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const menuRemedy = menuEnabled ? (
 			<span id={rowMenuClauseId(row.session_id)} className="sr-only">
 				{rowMenuClause(isMac)}
+				{noticeHint ? ` ${noticeHint}` : ""}
 			</span>
 		) : null;
 
@@ -6106,6 +6194,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-session-hover-actions=""
 					className={cn(
 						"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
+						unreadDot && "end-2",
 						"group-hover:pointer-events-auto group-hover:opacity-100",
 						"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
 						"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
@@ -6402,6 +6491,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 		const shown = page.rows;
 		const badge = entityBadge(kind, name, rows);
+		const attentionCount = open ? 0 : (attentionByGroup.get(key) ?? 0);
+		const attentionLabel = attentionCount
+			? t("ui.chat.sidebar.groups.attention", { count: attentionCount })
+			: undefined;
 		const view = groupChatsView({
 			pageable: groupPaging,
 			scope: catalogueScopes[key],
@@ -6436,7 +6529,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}
 		};
 		if (!entityQueryAdmits(name, rows.length, query, displayName)) return null;
-		const staged = draft?.target?.kind === kind && draft.target.name === name;
+		// A separate draft addressed to this team is current in Drafts, not
+		// on the entity row that opens the team's own saved draft.
+		const staged =
+			draft?.target?.kind === kind &&
+			draft.target.name === name &&
+			activeDraftKey !== null &&
+			isTargetDraftEntry(drafts, activeDraftKey);
 		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
 			entityHubFacts(kind, name);
 		const proposalCount = proposalsEnabled
@@ -6500,6 +6599,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-entity-rest-cue=""
 					aria-hidden="true"
 					className={cn(restCueFade, "size-3.5 text-ink-dim")}
+				/>
+			) : attentionCount > 0 ? (
+				<AttentionBadge
+					count={attentionCount}
+					data-entity-rest-cue=""
+					aria-hidden="true"
+					className={restCueFade}
+					title={attentionLabel}
 				/>
 			) : badge > 0 ? (
 				<span
@@ -6602,15 +6709,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 								data-disclosure
 								data-entity-key={key}
 								tabIndex={-1}
-								aria-label={
+								aria-label={[
 									open
 										? t("ui.chat.sidebar.entity.collapse_chats", {
 												name: displayName,
 											})
 										: t("ui.chat.sidebar.entity.expand_chats", {
 												name: displayName,
-											})
-								}
+											}),
+									attentionLabel,
+								]
+									.filter(Boolean)
+									.join(listSeparator())}
 								aria-expanded={open}
 								className={cn(
 									"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
@@ -7125,6 +7235,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 		}
 	};
 	useLayoutEffect(() => {
+		const list = listPanelRef.current;
+		const previous = rowStopRef.current;
+		const anchor = focusedChat.current;
+		// Only restore a detached conversation button. A deliberate move to
+		// the composer, a menu or another row always wins.
+		if (
+			list &&
+			anchor &&
+			previous &&
+			!previous.isConnected &&
+			document.activeElement === document.body
+		) {
+			const target = list.querySelector<HTMLElement>(
+				`[data-sidebar-region="chats"] [data-session-row-button="${CSS.escape(anchor.id)}"]`,
+			);
+			focusedChat.current = null;
+			if (target && !target.closest("[hidden]")) {
+				holdPageAnchor(list, anchor);
+				target.focus({ preventScroll: true });
+			}
+		}
 		applyRowStop(rowStopRef.current);
 	});
 	/*
@@ -7137,6 +7268,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * bubbles from the focused element, which is where the answer is.
 	 */
 	const onRowFocus = (event: ReactFocusEvent<HTMLElement>) => {
+		focusedChat.current = event.target.hasAttribute("data-session-row-button")
+			? chatAnchor(event.target, listPanelRef.current)
+			: null;
 		const row = (event.target as HTMLElement).closest?.(RING_STOPS);
 		/*
 		 * Only a row inside THIS panel moves the stop. Focus arriving on a control
@@ -7745,9 +7879,28 @@ export const ChatSidebar = memo(function ChatSidebar({
 	useLayoutEffect(() => {
 		holdFocusedRow(entityPanelRef.current, entitySlotRef);
 		holdFocusedRow(listPanelRef.current, listSlotRef);
-		if (pageAnchorKeyRef.current !== `${groupBy}\u0000${query}`)
+		const layoutKey = `${groupBy}\u0000${query}`;
+		if (pageAnchorKeyRef.current !== layoutKey) {
 			releasePageAnchor();
-		holdPageAnchor(listPanelRef.current, pageAnchorRef.current);
+			pageAnchorKeyRef.current = layoutKey;
+		}
+		if (pageAnchorRef.current)
+			holdPageAnchor(listPanelRef.current, pageAnchorRef.current);
+		else {
+			const list = listPanelRef.current;
+			const focus = focusedChat.current;
+			// Leave a deliberately scrolled-away cursor alone. The latest
+			// physical pointer movement wins when the two targets differ.
+			const visibleFocus =
+				groupBy === "section" &&
+				list &&
+				focus &&
+				focus.offset >= 0 &&
+				focus.offset < list.clientHeight
+					? focus
+					: null;
+			holdPageAnchor(list, hoveredChat.current ?? visibleFocus);
+		}
 		const fallback = holdPageFoot(
 			listPanelRef.current,
 			footFollowRef.current,
@@ -8516,6 +8669,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * rather than as a second rule here.
 			 */
 			onPointerMove={(event) => {
+				// Track a physical pointer move, not synthetic enters caused by
+				// a refresh shifting a different row under a stationary pointer.
+				if (!event.buttons && event.pointerType !== "touch") {
+					const id = (event.target as Element).closest<HTMLElement>(
+						"[data-session-row-button]",
+					)?.dataset.sessionRowButton;
+					if (id !== hoveredChat.current?.id)
+						hoveredChat.current = chatAnchor(
+							event.target,
+							listPanelRef.current,
+						);
+				}
 				const from = lastPinPress.current;
 				if (
 					from !== null &&
@@ -8540,6 +8705,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				}
 			}}
 			onPointerLeave={() => {
+				hoveredChat.current = null;
+				listPanelRef.current?.style.removeProperty("--chat-anchor-space");
 				lastPinPress.current = null;
 				lastArchivePress.current = null;
 			}}
@@ -8848,8 +9015,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{/*
 					 * THE CLEAR-ALL (operator, same message: "also a subtle clear all
 					 * UX"). It clears EXACTLY the rows this section lists - the keys
-					 * `untargetedDraftRows` produced, never a targeted/agent draft that is
-					 * not on screen here - through ONE store write (`discardDrafts`), and
+					 * `untargetedDraftRows` produced, never a draft represented by its
+					 * own team/agent row - through ONE store write (`discardDrafts`), and
 					 * it is a `data-chat-row` of its own so the arrow walk reaches it from
 					 * the rows above; clearing must not strand the caret, so focus moves
 					 * to the row that takes its place. Hidden with the section, which is
@@ -9061,7 +9228,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 */
 					className="relative"
 				>
-					{sectionLabel(t(SIDEBAR_SECTION_LABEL.pinned))}
+					{sectionLabel(
+						t(SIDEBAR_SECTION_LABEL.pinned),
+						firstSection === null ? markAllReadControl : undefined,
+					)}
 					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
@@ -9322,6 +9492,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			data-chat-region="sidebar"
 			tabIndex={-1}
 			onFocus={onRowFocus}
+			onBlur={(event) => {
+				if (event.target.isConnected) focusedChat.current = null;
+			}}
 			/*
 			 * `relative` IS THE PANEL'S OWN ANCHOR for anything absolutely positioned inside it.
 			 * The archive lane that used to hang off it - a band at the column's foot, sized by the
@@ -9824,6 +9997,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 					/* The edge cues (issue #845): `index.css` masks on this hook. */
 					data-lo-sidebar-edge-cues
 					onScroll={() => {
+						if (focusedChat.current)
+							focusedChat.current = chatAnchor(
+								document.activeElement,
+								listPanelRef.current,
+							);
 						refreshFocusedInside(entityPanelRef.current, entitySlotRef);
 						refreshFocusedInside(listPanelRef.current, listSlotRef);
 						extendCatalogueTail();
@@ -9831,14 +10009,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 					className={cn(
 						"relative min-h-0 flex-1 overflow-y-auto p-1 [overflow-anchor:none] [scrollbar-gutter:stable]",
 						"sidebar-section-stack",
+						"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
 					)}
 					/*
 					 * The reader's own gesture ends the Tag-mode foot's anchor hold
 					 * (`holdPageAnchor`): from here the scroll is theirs.
 					 */
-					onWheel={releasePageAnchor}
-					onPointerDown={releasePageAnchor}
-					onKeyDown={claimDeadSpace}
+					onWheel={() => releasePageAnchor()}
+					onPointerDown={() => releasePageAnchor(true)}
+					onKeyDown={(event) => {
+						hoveredChat.current = null;
+						claimDeadSpace(event);
+					}}
 				>
 					{entityRegion}
 					{pinFailureLine}
@@ -9931,7 +10113,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					const menuUnread = activeMenuRow
 						? markReadEnabled &&
 							unreadMarkKind(activeMenuRow) !== null &&
-							Boolean(activeMenuRow.read_token)
+							Boolean(sidebarReadToken(activeMenuRow.attention))
 						: false;
 					const menuOffersMove =
 						activeMenuRow !== undefined && openSessionMenu !== null
@@ -10071,10 +10253,39 @@ export const ChatSidebar = memo(function ChatSidebar({
 											</span>
 										</DropdownMenuItem>
 									)}
+									{hasAgentNotice(activeMenuRow) && (
+										<DropdownMenuItem
+											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
+												navigate(
+													`/notifications?from=${encodeURIComponent(activeMenuRow.session_id)}`,
+												);
+											}}
+										>
+											<Bell aria-hidden="true" />
+											<span>
+												{t("ui.notifications.drawer.open_in_notifications")}
+											</span>
+										</DropdownMenuItem>
+									)}
 									{menuUnread && (
 										<DropdownMenuItem
 											onSelect={() => {
-												void markSessionRead(activeMenuRow.session_id);
+												void markSessionRead(activeMenuRow.session_id).catch(
+													(failure: unknown) => {
+														if (isRemoteReceiptDeferral(failure))
+															raiseBulkReadDeferral(1);
+														else
+															showWarningToast(
+																t("ui.notices.chat.unread_not_cleared", {
+																	reason: userFacingMessage(
+																		failure,
+																		t("ui.notices.chat.unread_backend_silent"),
+																	),
+																}),
+															);
+													},
+												);
 											}}
 										>
 											<CheckCheck aria-hidden="true" />

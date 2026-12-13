@@ -1,5 +1,6 @@
 import { t } from "@shared/i18n";
 import type { DesktopContextNumbers } from "../../../../../../shared/desktop-contract";
+import type { CanonicalFrontendState } from "../../../../../../shared/desktop-session-contract";
 import type { SlashOutcome } from "../use-picker-backend";
 import { formatContextTokens, formatPercent, formatWindow } from "./formatters";
 
@@ -12,6 +13,19 @@ import { formatContextTokens, formatPercent, formatWindow } from "./formatters";
  * is the reading of that answer — which of its shapes means "here are rows",
  * which means "the owner has no breakdown for you", and how a row becomes a bar.
  */
+
+/** The additional fields on a provider receipt that only this panel needs. */
+type CallUsage = NonNullable<CanonicalFrontendState["last_usage"]> & {
+	context_tokens?: number | null;
+	cache_read_tokens?: number | null;
+};
+
+export type ContextFrontend = Pick<
+	CanonicalFrontendState,
+	"context_tokens" | "context_window" | "context_is_estimate"
+> & {
+	last_usage?: (CallUsage & { cost_components?: CallUsage[] }) | null;
+};
 
 /** The block the owner returns for a routed `/context`. */
 export type ContextBlock = {
@@ -160,14 +174,51 @@ export function itemRows(block: ContextBlock | null): [string, string][] {
 	return block?.items ?? [];
 }
 
+/**
+ * `/context` reports the last call's read count, or zero without a receipt.
+ * The frontend updates independently: only pair that count with a matching
+ * call. At turn end `_aggregate_usage` sums reads across calls, so take BOTH
+ * fields from its final component, never the turn totals or an earlier call.
+ */
+export function lastCacheRead(
+	read: number | undefined,
+	frontend: ContextFrontend | null,
+) {
+	if (read === undefined || !Number.isSafeInteger(read) || read < 0)
+		return null;
+	const countOnly = read > 0 ? { read, total: null, fraction: null } : null;
+	const usage = frontend?.last_usage;
+	let total: number | null | undefined;
+	if (usage === undefined && frontend?.context_is_estimate === false) {
+		// Legacy snapshots exposed only the measured gauge. Without a receipt
+		// a routed zero is indistinguishable from no request at all.
+		if (read === 0) return null;
+		total = frontend.context_tokens;
+	} else {
+		const calls = usage?.cost_components;
+		if (calls !== undefined && !Array.isArray(calls)) return countOnly;
+		const call = calls?.length ? calls.at(-1) : usage;
+		if (call?.cache_read_tokens !== read) return countOnly;
+		// The live gauge can be a post-compaction estimate, or even raw input
+		// tokens excluding cache. Neither can fill a gap in a provider receipt.
+		total = call.context_tokens;
+	}
+	if (
+		total == null ||
+		!Number.isSafeInteger(total) ||
+		total <= 0 ||
+		total < read
+	)
+		return countOnly;
+	return { read, total, fraction: read / total };
+}
+
 /** Section 1's line: the measured half, which carries the word `estimate` when it is one. */
-export function headline(
-	frontend: {
-		context_tokens: number | null;
-		context_window: number | null;
-		context_is_estimate: boolean | null;
-	} | null,
-): { value: string; fraction: number | null; estimated: boolean } {
+export function headline(frontend: ContextFrontend | null): {
+	value: string;
+	fraction: number | null;
+	estimated: boolean;
+} {
 	if (
 		!frontend ||
 		frontend.context_tokens === null ||

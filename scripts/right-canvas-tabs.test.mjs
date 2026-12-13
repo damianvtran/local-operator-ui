@@ -673,8 +673,16 @@ const OVERLAY_ONLY_STRIP =
 	/\{showTabStrip\s*&&\s*\(\s*<RightCanvasTabStrip[\s\S]*?surface="overlay"/;
 const STRIP_TRANSPARENT = /bg-transparent/;
 const STRIP_GLASS_BAND = /data-glass-plane="band"/;
+const ACTIVE_TAB_FILL =
+	/isActive\s*\? "bg-\(--browser-tab-fill\) font-medium text-ink"\s*: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink"/;
+const HEADER_SELECTED_CSS =
+	/\[data-browser-pill-tab\],\s*\[data-right-canvas-strip-surface="header"\] \[data-right-canvas-tab\] \{\s*--browser-tab-fill:[^;]*var\(--lo-surface\)\);/;
+const OVERLAY_SELECTED_CSS =
+	/\[data-right-canvas-strip-surface="overlay"\] \[data-right-canvas-tab\] \{\s*--browser-tab-fill:[^;]*var\(--lo-elevated\)\);/;
 const HEADER_GLASS_SELECTED_CSS =
-	/html\[data-glass~="sidebar"\][\s\S]*?\[data-workspace-header\][\s\S]*?\[data-right-canvas-tab\]\[data-glass-selected\]/;
+	/html\[data-glass~="sidebar"\] \[data-workspace-header\],[^{]*\{[^{}]*&\[data-browser-route-chrome\] \[data-browser-pill-tab\],\s*&\[data-workspace-header\] \[data-right-canvas-tab\] \{\s*--browser-tab-fill:[^;]*transparent\);/;
+const ACTIVE_CANVAS_INKS =
+	/\[data-right-canvas-tab\]\[data-active="true"\] \{[^{}]*&\[data-right-canvas-tab\] \{\s*--color-accent: var\(--browser-tab-accent\);\s*--color-ink-dim: var\(--browser-tab-ink-dim\);/;
 const HEADER_SPLIT_CSS =
 	/\[data-workspace-header\]\[data-workspace-header-split\][\s\S]*?\[data-workspace-header-canvas-tabs\]/;
 
@@ -703,15 +711,21 @@ test("docked right canvas tabs render in outer [data-workspace-header] without s
 		stripSrc.includes('data-titlebar-drag=""'),
 		"header tab strip keeps a flexible window-drag spacer between + and close",
 	);
+	// contrast-contract.mjs measures the CSS mixes. Pin their actual hosts here:
+	// a passing weight on the wrong ground does not describe the painted pill.
+	assert.match(stripSrc, ACTIVE_TAB_FILL);
 	assert.ok(
-		stripSrc.includes("bg-elevated font-medium text-ink"),
-		"docked header active pill steps cleanly above outer surface shell",
+		!stripSrc.includes("data-glass-selected"),
+		"no selected-row glass override",
 	);
-	assert.ok(
-		stripSrc.includes("bg-row-selected font-medium text-ink"),
-		"overlay active pill steps cleanly above solid elevated sheet",
-	);
+	assert.match(cssSrc, HEADER_SELECTED_CSS);
+	assert.match(cssSrc, OVERLAY_SELECTED_CSS);
 	assert.match(cssSrc, HEADER_GLASS_SELECTED_CSS);
+	assert.match(cssSrc, ACTIVE_CANVAS_INKS);
+	assert.ok(
+		stripSrc.includes('"text-on-accent"'),
+		"waiting count uses the measured foreground",
+	);
 	assert.match(cssSrc, HEADER_SPLIT_CSS);
 });
 

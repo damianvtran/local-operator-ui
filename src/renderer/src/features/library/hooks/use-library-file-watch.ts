@@ -83,11 +83,21 @@ export function useLibraryFileWatch(
 	// biome-ignore lint/correctness/useExhaustiveDependencies: path is the reset trigger, not a value the body reads.
 	useEffect(() => {
 		knownMtime.current = null;
-		setState({
-			mtimeMs: null,
-			sizeBytes: null,
-			revision: 0,
-			missing: false,
+		setState((previous) => {
+			if (
+				previous.mtimeMs === null &&
+				previous.sizeBytes === null &&
+				previous.revision === 0 &&
+				!previous.missing
+			) {
+				return previous;
+			}
+			return {
+				mtimeMs: null,
+				sizeBytes: null,
+				revision: 0,
+				missing: false,
+			};
 		});
 	}, [path]);
 
@@ -113,14 +123,30 @@ export function useLibraryFileWatch(
 			 */
 			const missing = answer.exists === false && !answer.error;
 			const mtimeMs = answer.mtimeMs ?? null;
+			const sizeBytes = answer.sizeBytes ?? null;
 			const moved = mtimeMs !== null && mtimeMs !== knownMtime.current;
 			knownMtime.current = mtimeMs;
-			setState((previous) => ({
-				mtimeMs,
-				sizeBytes: answer.sizeBytes ?? null,
-				revision: moved ? previous.revision + 1 : previous.revision,
-				missing,
-			}));
+			/*
+			 * Return `previous` unchanged when nothing moved so the 2 s visible poll
+			 * does not trigger spurious re-renders across the preview & viewers while
+			 * viewing a static file.
+			 */
+			setState((previous) => {
+				if (
+					!moved &&
+					previous.mtimeMs === mtimeMs &&
+					previous.sizeBytes === sizeBytes &&
+					previous.missing === missing
+				) {
+					return previous;
+				}
+				return {
+					mtimeMs,
+					sizeBytes,
+					revision: moved ? previous.revision + 1 : previous.revision,
+					missing,
+				};
+			});
 		} finally {
 			inflight.current = false;
 		}

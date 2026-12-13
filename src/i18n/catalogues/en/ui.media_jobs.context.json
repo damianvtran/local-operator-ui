@@ -1,0 +1,32 @@
+{
+	"ui.media_jobs.video.queued": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "Short status for a video job that is waiting to run. No period."
+	},
+	"ui.media_jobs.video.unavailable": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "No current observation or reliable final receipt. Do not imply failure, cancellation or billing. No period."
+	},
+	"ui.media_jobs.video.stop_requested": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "Explicit request to stop a video job, not a confirmed provider stop or a refund. The video may still finish and the user may be charged."
+	},
+	"ui.media_jobs.music.partial": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "Short status when some requested music tracks are playable. ready is the count ready to play; total is the number requested. Keep both counts, pluralize by total."
+	},
+	"ui.media_jobs.music.save_failed": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "Music was generated but at least one local save failed. Checking the existing job can recover the audio; do not advise buying a new generation."
+	},
+	"ui.media_jobs.stop_requested": {
+		"role": "status",
+		"tone": "neutral",
+		"note": "Stop requested for media other than audio. A provider may still complete the work and charge the user. Do not promise cancellation or refund."
+	}
+}

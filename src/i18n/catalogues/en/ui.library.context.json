@@ -1176,5 +1176,89 @@
 		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
 		"note": "English source: Type. LEGACY tag group id kept by the UI's ordering list; current core ids are format/status, so this is rare. Keep it distinct from the sort option 'Kind'. Small muted header above that category's tag rows in the Tags section; a single noun, no placeholders. Singular, naming the category not a count. The raw category string is printed as a data fallback for a category a newer backend adds that this catalogue does not know.",
 		"length": "English is 4 source characters. Narrow rail header (about 12 characters); keep the same shape and a comparable width."
+	},
+	"ui.library.card.lines": {
+		"role": "Library card preview: compact line count badge on code or text cards",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: {count, plural, one {{count} line} other {{count} lines}}. Dynamic values are bindings; do not translate their names. Plural: ICU plural: keep one/other and the count variable; Russian adds few/many.",
+		"length": "English is 10 source characters at runtime (e.g. '42 lines'). Keep compact for a small card badge.",
+		"placeholders": {
+			"count": "Line count in the source code or text document."
+		}
+	},
+	"ui.library.card.pages": {
+		"role": "Library card preview: compact page count badge on PDF cards",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: {count, plural, one {{count} page} other {{count} pages}}. Dynamic values are bindings; do not translate their names. Plural: ICU plural: keep one/other and the count variable; Russian adds few/many.",
+		"length": "English is 10 source characters at runtime (e.g. '12 pages'). Keep compact for a small card badge.",
+		"placeholders": {
+			"count": "Page count of the PDF document."
+		}
+	},
+	"ui.library.card.sheets": {
+		"role": "Library card preview: compact worksheet count badge on spreadsheet cards",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: {count, plural, one {{count} sheet} other {{count} sheets}}. Dynamic values are bindings; do not translate their names. Plural: ICU plural: keep one/other and the count variable; Russian adds few/many.",
+		"length": "English is 10 source characters at runtime (e.g. '3 sheets'). Keep compact for a small card badge.",
+		"placeholders": {
+			"count": "Number of sheets in the spreadsheet workbook."
+		}
+	},
+	"ui.library.card.slides": {
+		"role": "Library card preview: compact slide count badge on presentation cards",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: {count, plural, one {{count} slide} other {{count} slides}}. Dynamic values are bindings; do not translate their names. Plural: ICU plural: keep one/other and the count variable; Russian adds few/many.",
+		"length": "English is 10 source characters at runtime (e.g. '8 slides'). Keep compact for a small card badge.",
+		"placeholders": {
+			"count": "Slide count in the presentation deck."
+		}
+	},
+	"ui.library.librarian.pause": {
+		"role": "Library Librarian popover: action button to pause background organization",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Pause. Action verb in the Librarian popover.",
+		"length": "English is 5 source characters. Keep concise for a small button."
+	},
+	"ui.library.librarian.resume": {
+		"role": "Library Librarian popover: action button to resume background organization",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Resume. Action verb in the Librarian popover.",
+		"length": "English is 6 source characters. Keep concise for a small button."
+	},
+	"ui.library.page.clear_search": {
+		"role": "Library toolbar: accessible label for the search field's clear button",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Clear search. Aria-label for the X icon inside the Library search box.",
+		"length": "English is 12 source characters. Keep concise."
+	},
+	"ui.library.preview.conversations": {
+		"role": "Library info drawer: section heading listing source conversations for an asset",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Conversations. Heading above clickable links to conversations where this asset appeared.",
+		"length": "English is 13 source characters. Keep concise."
+	},
+	"ui.library.preview.dimensions": {
+		"role": "Library info drawer: field label for media pixel dimensions",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Dimensions. Key label beside width × height in the asset details drawer.",
+		"length": "English is 10 source characters. Keep concise."
+	},
+	"ui.library.preview.info": {
+		"role": "Library preview header: toggle button label and tooltip for the asset details drawer",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Info. Compact label/tooltip on the icon button that toggles the collapsible Info drawer.",
+		"length": "English is 4 source characters. Keep concise."
+	},
+	"ui.library.preview.info_panel": {
+		"role": "Library info drawer: accessible region name for the collapsible details inspector",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Asset details. Aria-label on the collapsible inspector aside inside the Library detail preview.",
+		"length": "English is 13 source characters. Keep concise."
+	},
+	"ui.library.preview.location": {
+		"role": "Library info drawer: field label for the file's display path",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Location. Key label beside the file's path in the asset details drawer.",
+		"length": "English is 8 source characters. Keep concise."
 	}
 }

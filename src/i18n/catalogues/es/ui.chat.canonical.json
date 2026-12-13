@@ -456,6 +456,11 @@
 	"ui.chat.canonical.tool_row.verb.wrote.settled": "Escrito",
 	"ui.chat.canonical.notice.interrupted": "Interrumpido",
 	"ui.chat.canonical.notice.stopped_with_error": "Se detuvo con un error",
+	"ui.chat.canonical.notice.quota": "Se alcanzó el límite de uso del proveedor.",
+	"ui.chat.canonical.notice.ask_failover": "Preguntar al agente por el respaldo",
+	"ui.chat.canonical.notice.failover_draft": "Ayúdame a configurar un modelo de respaldo de otro proveedor para cuando alcance mi límite de uso. Muéstrame las opciones antes de cambiar cualquier ajuste.",
+	"ui.chat.canonical.notice.warning": "Advertencia",
+	"ui.chat.canonical.notice.monitor_attention": "El monitor requiere atención",
 	"ui.chat.canonical.notice.compaction_not_run": "La compactación no se ejecutó: {detail}",
 	"ui.chat.canonical.notice.compaction_not_run_after_colon": "La compactación no se ejecutó — {detail}",
 	"ui.chat.canonical.link_toolkit.actions_for": "Acciones para {name}",
@@ -551,6 +556,7 @@
 	"ui.chat.canonical.tool_row.detail.deeper_values": "… valores más profundos no mostrados",
 	"ui.chat.canonical.tool_row.detail.more_lines": "{count, plural, one {… {count, number, ::group-off} línea más} many {… {count, number, ::group-off} de líneas más} other {… {count, number, ::group-off} líneas más}}",
 	"ui.chat.canonical.segment.label.wake": "Despertar",
+	"ui.chat.canonical.segment.label.monitor": "Aviso de monitorización",
 	"ui.chat.canonical.segment.label.peer": "Mensaje de par",
 	"ui.chat.canonical.segment.label.job": "Resultado de trabajo",
 	"ui.chat.canonical.segment.label.ask": "Consulta",
@@ -589,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "Mensaje de {name}",
 	"ui.chat.canonical.tool_group.worked_clause": "trabajó {duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ despertares} many {{count, number, ::group-off}+ de despertares} other {{count, number, ::group-off}+ despertares}}",
-	"ui.chat.canonical.wake.fired_at": "Despertar el {date}"
+	"ui.chat.canonical.wake.fired_at": "Despertar el {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "No se pudo actualizar esta lista de tareas. Inténtalo de nuevo."
 }

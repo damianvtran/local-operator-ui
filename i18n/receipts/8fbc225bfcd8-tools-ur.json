@@ -1,0 +1,108 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "ur",
+	"namespace": "ui.chat.session_spend",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "8fbc225bfcd8",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator_session": true
+	},
+	"instance": "8fbc225bfcd8-tools-ur",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "2a4cd2bc9a70",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Manager’s translation handoff; no fallback reported."
+	},
+	"base": "c8ae9197a6d49824216e741e521b764de96ae7dd",
+	"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+	"keys_audited": [
+		"ui.chat.session_spend.popup.tools",
+		"ui.chat.session_spend.popup.tools_unpriced"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.session_spend.json",
+		"context": "src/i18n/catalogues/en/ui.chat.session_spend.context.json",
+		"ur": "src/i18n/catalogues/ur/ui.chat.session_spend.json"
+	},
+	"sha256": {
+		"en": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+		"context": "6478b29b10167de427e2b57f19673a9eef9c2843e0c6f0c50871e90c965feb37",
+		"ur": "bed71944452bbf362cdc64d0f4125fa878b94a447aad2f28306271a60a47819a"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	],
+	"prior_audit": {
+		"receipt": "i18n/receipts/8fbc225bfcd8-ur.json",
+		"receipt_sha256": "a63210bc84d0eae459618cf3e0e1237723a6daa31a2438a33e269c73ad8239fa",
+		"unchanged_popup_keys": 18
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audit_notes": [
+		"اس میں and حصہ express the included share. The fallback names only ٹولز اور سروسز. FriBidi --rtl preserved all three USD values, including ≥, under runtime LTR isolation.",
+		"Included in the estimated total, not an additional charge or a credit count. No translation changes required."
+	],
+	"checks": {
+		"catalogue": {
+			"namespace": 52,
+			"unchanged": 50,
+			"added": 2,
+			"rendered": 4,
+			"negativeMissingAmount": 1
+		},
+		"format": "tools: one plain {amount} string. tools_unpriced: no arguments. No select/plural, markup or manual bidi controls. Used t(), isolateLtr() and translateRaw(); missing-amount negative control returned the key.",
+		"priced_samples": [
+			"$1.54",
+			"≥$0.0021",
+			"$0.000045"
+		],
+		"pseudo": {
+			"locale": "en-XA",
+			"keys": 2,
+			"method": "Bracket and duplicate accented vowels in English except ICU arguments"
+		},
+		"text_fit": {
+			"method": "CoreText, system font at 12 and 13 px, 296 px content width. Samples in priced_samples order followed by tools_unpriced. No sidecar limit or oversize token. Text only, not an Electron render.",
+			"fonts": [
+				".AppleSystemUIFont",
+				".SFArabic-Regular"
+			],
+			"max_token_widths": [
+				64,
+				68
+			],
+			"rounded_widths": {
+				"12": [
+					200,
+					222,
+					231,
+					166
+				],
+				"13": [
+					215,
+					239,
+					249,
+					180
+				]
+			}
+		}
+	},
+	"manifest": "i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
+}

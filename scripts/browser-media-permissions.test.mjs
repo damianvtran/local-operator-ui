@@ -704,6 +704,27 @@ test("R2: an OS ask that outlives navigation or tab close answers false and rais
 	}
 });
 
+test("Ask handoff revokes an in-flight permission decision when native ownership changes", async (t) => {
+	const held = heldAsk();
+	const r = rig({ tcc: { audio: "not-determined", video: "granted" } });
+	t.after(r.cleanup);
+	r.media.options.system.ask = held.ask;
+	const answers = r.request(view(22), ["audio"]);
+	let current = true;
+	const pending = r.media.decide(2, r.media.viewFor(2).id, "allow", {
+		trusted: true,
+		isCurrent: () => current,
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	// Same document and allocation, but the native presentation was revoked.
+	current = false;
+	await held.answer(true);
+	await pending;
+	assert.deepEqual(answers, [false]);
+	assert.equal(r.media.viewFor(2), null);
+	assert.equal(r.media.decisions().origins[MEET], undefined);
+});
+
 test("R5: siblings granted after the head's OS ask keep the head's document: a navigation during it denies them, with no stale notice", async (t) => {
 	for (const granted of [true, false]) {
 		const r = rig({ tcc: { audio: "not-determined", video: "granted" } });

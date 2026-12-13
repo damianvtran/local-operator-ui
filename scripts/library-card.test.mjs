@@ -195,9 +195,31 @@ const ENTRY = `
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { LibraryCard } from "./src/renderer/src/features/library/components/library-card";
+import {
+	LibraryCard,
+	LibraryRow,
+	distributeMasonryColumns,
+} from "./src/renderer/src/features/library/components/library-card";
+import { clearLibraryMediaCache } from "./src/renderer/src/features/library/hooks/library-media-cache";
 import { useAudioEngineStore } from "./src/renderer/src/shared/store/audio-engine-store";
 import { useLibraryWaveform } from "./src/renderer/src/features/library/hooks/use-library-queries";
+
+export { clearLibraryMediaCache, distributeMasonryColumns };
+
+export function mountRow(container, asset, actions) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+	});
+	const root = createRoot(container);
+	root.render(
+		createElement(
+			QueryClientProvider,
+			{ client },
+			createElement(LibraryRow, { asset, selected: false, ...actions }),
+		),
+	);
+	return { client, root };
+}
 
 /** Silence the shared element and stop its clock after a case played. */
 export function stopAudio() {
@@ -258,9 +280,15 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { mountCard, mountProbe, stopAudio, WaveformProbe } = await import(
-	bundlePath.href
-);
+const {
+	mountCard,
+	mountRow,
+	mountProbe,
+	stopAudio,
+	WaveformProbe,
+	clearLibraryMediaCache,
+	distributeMasonryColumns,
+} = await import(bundlePath.href);
 after(async () => {
 	stopAudio();
 	await unlink(bundlePath);
@@ -604,4 +632,393 @@ test("a remote audio card reads no bytes on view, only on the play press", async
 		["library.content", "library.waveform"],
 	);
 	assert.ok(card.container.querySelector("[data-sound-player]"));
+});
+
+test("editorial cards render rich visual previews for markdown, code, spreadsheet, pptx, pdf, and html", async () => {
+	clearLibraryMediaCache();
+	MEDIA.length = 0;
+
+	const markdown = asset("la_00000000000000c1", {
+		name: "Q4 Architecture Brief",
+		derived_name: "q4-brief.md",
+		kind: "markdown",
+		category: "document",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/markdown",
+			pages: null,
+			snippet: "Executive summary of blended-inset redesign.",
+			meta: {
+				format: "markdown",
+				headings: ["Executive Summary"],
+				lines: [
+					"Drop the 192px left rail and empty right dock.",
+					"Render rich visual previews directly inside masonry cards.",
+				],
+				word_count: 180,
+			},
+		},
+	});
+	const mdCard = await mount(markdown);
+	assert.ok(
+		mdCard.container.querySelector('[data-library-card-preview="markdown"]'),
+	);
+	assert.ok(mdCard.container.textContent.includes("Executive Summary"));
+	assert.ok(mdCard.container.textContent.includes("Drop the 192px left rail"));
+
+	const code = asset("la_00000000000000c2", {
+		name: "LRU Cache",
+		derived_name: "library-media-cache.ts",
+		kind: "code",
+		category: "code",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/typescript",
+			pages: null,
+			meta: {
+				format: "code",
+				language: "typescript",
+				lines: [
+					"export const MAX_CONCURRENT_THUMBS = 4;",
+					"export function peekLibraryThumbnail(id: string) {",
+				],
+				line_count: 42,
+			},
+		},
+	});
+	const codeCard = await mount(code);
+	assert.ok(
+		codeCard.container.querySelector('[data-library-card-preview="code"]'),
+	);
+	assert.ok(codeCard.container.textContent.includes("typescript"));
+	assert.ok(codeCard.container.textContent.includes("42 lines"));
+	assert.ok(codeCard.container.textContent.includes("MAX_CONCURRENT_THUMBS"));
+
+	const sheet = asset("la_00000000000000c3", {
+		name: "Revenue Forecast",
+		derived_name: "forecast.xlsx",
+		kind: "spreadsheet",
+		category: "spreadsheet",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			pages: null,
+			meta: {
+				format: "spreadsheet",
+				sheet_name: "Q4",
+				sheet_count: 3,
+				headers: ["Region", "ARR", "Growth"],
+				rows: [
+					["North America", "$1.8M", "+24%"],
+					["Europe", "$940K", "+19%"],
+				],
+			},
+		},
+	});
+	const sheetCard = await mount(sheet);
+	assert.ok(
+		sheetCard.container.querySelector(
+			'[data-library-card-preview="spreadsheet"]',
+		),
+	);
+	assert.ok(sheetCard.container.textContent.includes("North America"));
+	assert.ok(sheetCard.container.textContent.includes("3 sheets"));
+
+	const deck = asset("la_00000000000000c4", {
+		name: "Board Update",
+		derived_name: "board-update.pptx",
+		kind: "pptx",
+		category: "presentation",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			pages: 14,
+			has_thumbnail: false,
+			meta: {
+				format: "pptx",
+				slide_count: 14,
+				title: "Q4 Product Strategy",
+				excerpt: "Key launches and customer velocity",
+			},
+		},
+	});
+	const deckCard = await mount(deck);
+	assert.ok(
+		deckCard.container.querySelector('[data-library-card-preview="pptx"]'),
+	);
+	assert.ok(deckCard.container.textContent.includes("Q4 Product Strategy"));
+	assert.ok(deckCard.container.textContent.includes("14 slides"));
+
+	const pdf = asset("la_00000000000000c5", {
+		name: "Signed MSA",
+		derived_name: "signed-msa.pdf",
+		kind: "pdf",
+		category: "document",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "application/pdf",
+			pages: 9,
+			meta: {
+				format: "pdf",
+				pages: 9,
+				title: "Master Services Agreement",
+				excerpt: "This agreement governs the delivery of platform services.",
+			},
+		},
+	});
+	const pdfCard = await mount(pdf);
+	assert.ok(
+		pdfCard.container.querySelector('[data-library-card-preview="pdf"]'),
+	);
+	assert.ok(pdfCard.container.textContent.includes("9 pages"));
+
+	const html = asset("la_00000000000000c6", {
+		name: "Launch Page",
+		derived_name: "launch.html",
+		kind: "html",
+		category: "document",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/html",
+			pages: null,
+			meta: {
+				format: "html",
+				title: "Local Operator 1.0",
+				excerpt: "Your personal agent workspace on macOS and Linux.",
+			},
+		},
+	});
+	const htmlCard = await mount(html);
+	assert.ok(
+		htmlCard.container.querySelector('[data-library-card-preview="html"]'),
+	);
+	assert.ok(htmlCard.container.textContent.includes("Local Operator 1.0"));
+
+	// None of these non-image assets with has_thumbnail !== true should call /thumbnail.
+	assert.equal(
+		MEDIA.filter((op) => op.op === "library.thumbnail").length,
+		0,
+		"non-image cards without has_thumbnail never issue /thumbnail IPC reads",
+	);
+});
+
+test("old-backend graceful degradation: missing preview.meta renders cleanly with zero thumbnail IPC", async () => {
+	clearLibraryMediaCache();
+	MEDIA.length = 0;
+	const legacyDoc = asset("la_00000000000000c9", {
+		name: "Legacy Report",
+		derived_name: "legacy.md",
+		kind: "markdown",
+		category: "document",
+		duration_s: null,
+		description: "",
+		preview: { state: "ready", mime_type: "text/markdown", pages: null },
+	});
+	const card = await mount(legacyDoc);
+	assert.ok(card.container.textContent.includes("Legacy Report"));
+	assert.equal(MEDIA.filter((op) => op.op === "library.thumbnail").length, 0);
+
+	// Compact list row renders in 48px (`h-12`) with localized kind & size.
+	const rowContainer = document.createElement("div");
+	document.body.append(rowContainer);
+	const rowHandle = mountRow(rowContainer, legacyDoc, actions());
+	await settle();
+	const article = rowContainer.querySelector(
+		`[data-library-card-id="${legacyDoc.id}"]`,
+	);
+	assert.ok(article?.className.includes("h-12"));
+	assert.ok(rowContainer.textContent.includes("Markdown"));
+	await act(async () => rowHandle.root.unmount());
+	rowContainer.remove();
+});
+
+test("distributeMasonryColumns preserves left-to-right order and keeps earlier items stable on append", () => {
+	const page1 = [
+		asset("a1", { kind: "markdown" }),
+		asset("a2", { kind: "pptx" }),
+		asset("a3", { kind: "spreadsheet" }),
+		asset("a4", { kind: "image", width: 1600, height: 1000 }),
+		asset("a5", { kind: "code" }),
+		asset("a6", { kind: "pdf" }),
+	];
+	const page2 = [
+		...page1,
+		asset("a7", { kind: "html" }),
+		asset("a8", { kind: "markdown" }),
+		asset("a9", { kind: "image", width: 800, height: 1200 }),
+	];
+	const cols1 = distributeMasonryColumns(page1, 3);
+	const cols2 = distributeMasonryColumns(page2, 3);
+
+	// Every item from page1 stays in its exact column and position after page2 appends.
+	for (let c = 0; c < 3; c += 1) {
+		const ids1 = cols1[c].map((row) => row.id);
+		const ids2Prefix = cols2[c].slice(0, ids1.length).map((row) => row.id);
+		assert.deepEqual(
+			ids2Prefix,
+			ids1,
+			`column ${c} must not reshuffle earlier items when infinite scroll appends`,
+		);
+	}
+});
+
+test("Lane 1 previews.py alignment: title-only pptx/html/pdf does not duplicate snippet as excerpt, and format-only capped meta degrades cleanly", async () => {
+	clearLibraryMediaCache();
+	MEDIA.length = 0;
+
+	// When previews.py extracts a title with no body excerpt, snippet === title.
+	const titleOnlyDeck = asset("la_00000000000000d1", {
+		name: "Deck file",
+		derived_name: "deck.pptx",
+		kind: "pptx",
+		category: "presentation",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			pages: 5,
+			snippet: "Q4 Keynote",
+			has_thumbnail: false,
+			meta: {
+				format: "pptx",
+				slide_count: 5,
+				title: "Q4 Keynote",
+			},
+		},
+	});
+	const deckCard = await mount(titleOnlyDeck);
+	const deckBody = deckCard.container.querySelector(
+		'[data-library-card-preview="pptx"]',
+	);
+	assert.ok(deckBody);
+	assert.equal(
+		deckBody.textContent.split("Q4 Keynote").length - 1,
+		1,
+		"title-only pptx must not repeat snippet equal to meta.title as an excerpt",
+	);
+
+	// _cap_meta defensive fallback: format-only meta without lines/language.
+	const cappedCode = asset("la_00000000000000d2", {
+		name: "Huge script",
+		derived_name: "huge.py",
+		kind: "code",
+		category: "code",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/x-python",
+			pages: null,
+			snippet: null,
+			has_thumbnail: false,
+			meta: { format: "code" },
+		},
+	});
+	const codeCard = await mount(cappedCode);
+	assert.ok(codeCard.container.textContent.includes("Huge script"));
+	assert.equal(MEDIA.filter((op) => op.op === "library.thumbnail").length, 0);
+});
+
+test("Wave 2 regressions: single PPTX slide badge (M2), spreadsheet colCount <= 4 (M3), and honest compact fallback (D6)", async () => {
+	clearLibraryMediaCache();
+	MEDIA.length = 0;
+
+	// M2: PPTX with has_thumbnail=true and unloaded thumbnail must render ONLY ONE slide badge.
+	const pptxWithThumb = asset("la_00000000000000e1", {
+		name: "Board deck",
+		derived_name: "board.pptx",
+		kind: "pptx",
+		category: "presentation",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			pages: 14,
+			has_thumbnail: true,
+			meta: {
+				format: "pptx",
+				slide_count: 14,
+				title: "Board Update",
+				excerpt: "Revenue and retention highlights.",
+			},
+		},
+	});
+	const pptxCard = await mount(pptxWithThumb);
+	const slideBadges = [...pptxCard.container.querySelectorAll("span")].filter(
+		(el) => el.textContent?.trim() === "14 slides",
+	);
+	assert.equal(
+		slideBadges.length,
+		1,
+		"PPTX with has_thumbnail:true must render exactly one slide-count badge while fallback is shown",
+	);
+
+	// M3: Spreadsheet with >4 headers and a 10-column row must clamp CSS grid to 4 columns.
+	const wideSheet = asset("la_00000000000000e2", {
+		name: "Wide ledger",
+		derived_name: "wide.csv",
+		kind: "spreadsheet",
+		category: "spreadsheet",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/csv",
+			pages: null,
+			meta: {
+				format: "spreadsheet",
+				sheet_name: "Ledger",
+				sheet_count: 2,
+				headers: ["A", "B", "C", "D", "E", "F"],
+				rows: [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]],
+			},
+		},
+	});
+	const sheetCard = await mount(wideSheet);
+	const grids = [
+		...sheetCard.container.querySelectorAll('[style*="grid-template-columns"]'),
+	];
+	assert.ok(grids.length >= 2, "header and data rows render CSS grids");
+	for (const grid of grids) {
+		assert.equal(
+			grid.style.gridTemplateColumns,
+			"repeat(4, minmax(0, 1fr))",
+			"SpreadsheetCardBody clamps colCount to 4 even when rows[0] has 10 cells",
+		);
+	}
+
+	// D6: Old-backend doc with no meta/snippet/description collapses to compact 16:9 with real kind + size (no fake skeleton bars).
+	const legacyPdf = asset("la_00000000000000e3", {
+		name: "Quarterly memo",
+		derived_name: "memo-2026.pdf",
+		kind: "pdf",
+		category: "document",
+		duration_s: null,
+		size_bytes: 2048,
+		description: "",
+		preview: { state: "ready", mime_type: "application/pdf", pages: null },
+	});
+	const legacyCard = await mount(legacyPdf);
+	assert.ok(
+		legacyCard.container.innerHTML.includes("aspect-[16/9]"),
+		"fallback doc without preview uses compact 16:9 instead of tall 4:5 skeleton box",
+	);
+	assert.ok(
+		legacyCard.container.textContent.includes("memo-2026.pdf"),
+		"fallback doc renders real filename + size metadata",
+	);
+	assert.equal(
+		legacyCard.container.querySelectorAll(".rounded-full.bg-ink\\/\\[0\\.08\\]")
+			.length,
+		0,
+		"fallback doc renders zero fake skeleton bars",
+	);
 });

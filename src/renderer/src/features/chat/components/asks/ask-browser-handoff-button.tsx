@@ -1,7 +1,4 @@
-import {
-	browserBridge,
-	useBrowserProjectionStore,
-} from "@features/browser/model/browser-projection-store";
+import { useBrowserProjectionStore } from "@features/browser/model/browser-projection-store";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
@@ -13,6 +10,7 @@ import type { PendingAsk } from "../../../../../../shared/desktop-session-contra
 import {
 	type AskBrowserHandoffAction,
 	askBrowserHandoffOf,
+	browserHandoffAvailable,
 	browserTabForHandoff,
 } from "../../ask-browser-handoff";
 import { readAskAgentPlacement } from "../../ask-command-actions";
@@ -23,17 +21,21 @@ export function AskBrowserHandoffButton({
 	action,
 	disabled,
 	className,
+	isolateRowActivation,
 }: {
 	ask: PendingAsk;
 	action?: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
+	isolateRowActivation?: boolean;
 }) {
 	const sessionId = action?.sessionIdOf(ask);
 	if (!action || !sessionId || !askBrowserHandoffOf(ask, sessionId))
 		return null;
 	return (
-		<LiveHandoffButton {...{ ask, action, disabled, className, sessionId }} />
+		<LiveHandoffButton
+			{...{ ask, action, disabled, className, sessionId, isolateRowActivation }}
+		/>
 	);
 }
 
@@ -43,12 +45,14 @@ function LiveHandoffButton({
 	disabled,
 	className,
 	sessionId,
+	isolateRowActivation,
 }: {
 	ask: PendingAsk;
 	action: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
 	sessionId: string;
+	isolateRowActivation?: boolean;
 }) {
 	const { state, readError } = useBrowserProjectionStore();
 	const readLocal = () => readAskAgentPlacement(sessionId).kind === "here";
@@ -65,7 +69,9 @@ function LiveHandoffButton({
 		!target ||
 		!local ||
 		readError !== null ||
-		!browserBridge()?.presentHandoff ||
+		!browserHandoffAvailable() ||
+		state?.handoffSelection === undefined ||
+		state.handoffLayoutFence === undefined ||
 		!browserTabForHandoff(state, sessionId, target)
 	)
 		return null;
@@ -95,10 +101,23 @@ function LiveHandoffButton({
 			)}
 			disabled={disabled || opening}
 			data-lo-ask-browser-handoff=""
-			onClick={() => void handleOpen()}
+			onClick={(event) => {
+				if (isolateRowActivation) event.stopPropagation();
+				void handleOpen();
+			}}
+			onKeyDown={
+				isolateRowActivation
+					? (event) => {
+							// Let the native button generate its click; the grid must not
+							// treat the same Enter or Space as opening/selecting the row.
+							if (event.key === "Enter" || event.key === " ")
+								event.stopPropagation();
+						}
+					: undefined
+			}
 		>
 			<Globe aria-hidden="true" className="shrink-0" />
-			{t("ui.chat.header_menu.open_browser")}
+			{t("ui.chat.canonical.link_actions.open_in_browser")}
 		</Button>
 	);
 }

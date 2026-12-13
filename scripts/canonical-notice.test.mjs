@@ -98,18 +98,20 @@ try {
 // Render through NoticeRow, not TraceLine alone: the regression was the caller
 // omitting verbOverride, which changed the label, glyph AND narration length.
 // In particular a detail-less row has no disclosure to recover a clipped error.
-for (const [name, headline, detail] of [
+for (const [name, headline, detail, expectedCalmLabel] of [
 	...["failed", "completed"].flatMap((outcome) =>
 		[null, "The full supporting job output."].map((detail) => [
 			`${outcome}, ${detail ? "with detail" : "without detail"}`,
 			`background job 'long-verification-job' ${outcome}: ${"Complete diagnostic context must remain readable. ".repeat(3)}END OF RESULT`,
 			detail,
+			`long-verification-job · ${outcome}`,
 		]),
 	),
 	[
 		"ordinary job",
 		"The independent reviewer finished inspecting every requested verification report and found no remaining blockers.",
 		null,
+		"Job result",
 	],
 ]) {
 	/*
@@ -278,8 +280,8 @@ for (const [name, headline, detail] of [
 		],
 		/*
 		 * Q1 - the shape with a SIBLING but still no settled work before it.
-		 * Opening `job_result` rows stay standalone calm disclosures (`Message from
-		 * x`) instead of absorbing into a turn-summary bar.
+		 * Opening `job_result` rows show the name and verdict in a standalone
+		 * disclosure instead of absorbing into a turn-summary bar.
 		 */
 		[
 			"a failed job result beside a tool, opening the run, stays standalone calm",
@@ -290,7 +292,7 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool"),
 			],
-			"Message from x",
+			"x · failed",
 			"UNIQUE-FAIL-HEADLINE",
 		],
 		[
@@ -302,7 +304,7 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool-2"),
 			],
-			"Message from x",
+			"x · completed",
 			"UNIQUE-JOB-HEADLINE",
 		],
 		/*
@@ -383,11 +385,6 @@ for (const [name, headline, detail] of [
 				detail,
 			},
 		]);
-		const expectedCalmLabel = headline.startsWith(
-			"background job 'long-verification-job'",
-		)
-			? "Message from long-verification-job"
-			: "Job result";
 		assert.ok(
 			markup.includes("data-calm-receipt"),
 			"standalone non-music, non-error job_result renders CalmReceiptDisclosure",
@@ -691,7 +688,8 @@ const RADIENT_402 = {
 test("a Radient 402 filed as a rate limit reads as out of credits", () => {
 	const markup = renderRecord(incident(RADIENT_402));
 	const text = markup.replace(/<[^>]*>/g, "");
-	assert.ok(text.includes("billing"), text);
+	assert.ok(text.includes("Error"), text);
+	assert.ok(!text.includes("billing:"), text);
 	assert.ok(
 		text.includes("Out of credits (HTTP 402): insufficient credits"),
 		text,
@@ -708,7 +706,7 @@ test("a Radient 402 filed as a rate limit reads as out of credits", () => {
 	);
 });
 
-test("a non-Radient rate limit renders exactly as before", () => {
+test("a transient rate limit does not claim quota exhaustion or print a category slug", () => {
 	const markup = renderRecord(
 		incident({
 			category: "rate-limit",
@@ -718,8 +716,16 @@ test("a non-Radient rate limit renders exactly as before", () => {
 		}),
 	);
 	const text = markup.replace(/<[^>]*>/g, "");
-	assert.ok(text.includes("rate-limit"), text);
-	assert.ok(text.includes("rate limit or quota exceeded (HTTP 429)"), text);
+	assert.ok(text.includes("provider limit reached"), text);
+	assert.ok(!text.includes("usage limit"), text);
+	assert.ok(!text.includes("rate-limit:"), text);
+	assert.ok(!text.includes("HTTP 429"), text);
+	assert.ok(text.includes("anthropic/claude-opus-5"), text);
+	assert.ok(markup.includes('aria-expanded="false"'));
+	assert.ok(
+		!text.includes("Ask agent about failover"),
+		"no writable composer in this reader",
+	);
 	assert.ok(text.includes("Open provider settings"));
 	assert.ok(!text.includes("Out of credits"));
 	assert.ok(!text.includes("Top up"));
@@ -893,14 +899,14 @@ test("R-MAJOR-1: applyHistoryPage multi-line (3+ lines) and >160-char standalone
 				"3+ line relayRow job_result",
 				"job-multiline",
 				multiLineText,
-				"Message from multi-check",
+				"multi-check · completed",
 				"background job 'multi-check' completed:",
 			],
 			[
 				">160-char relayRow job_result",
 				"job-longline",
 				longSingleLineText,
-				"Message from long-check",
+				"long-check · completed",
 				"background job 'long-check' completed:",
 			],
 		]) {

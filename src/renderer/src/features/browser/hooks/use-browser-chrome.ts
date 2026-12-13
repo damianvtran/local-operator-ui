@@ -8,7 +8,10 @@ import type {
 	AddressHistoryResponse,
 } from "../../../../../shared/browser-address-history";
 import type { BrowserAvailability } from "../../../../../shared/browser-availability";
-import type { BrowserHandoff } from "../../../../../shared/browser-handoff";
+import type {
+	BrowserHandoffReservation,
+	BrowserPresentationIdentity,
+} from "../../../../../shared/browser-handoff";
 import type {
 	MediaPermissionDecision,
 	MediaPermissionView,
@@ -207,6 +210,14 @@ export interface BrowserChromeState {
 	 * facts only; see `src/shared/browser-media-permission.ts`. Optional for a host
 	 * that predates it. */
 	mediaPermission?: MediaPermissionView | null;
+	presentation?: BrowserPresentationIdentity | null;
+	handoffLayoutFence?: number;
+	handoffSelection?: number;
+	handoffPending?: boolean;
+	handoffAcknowledgement?: Pick<
+		BrowserHandoffReservation,
+		"sequence" | "slot"
+	> | null;
 	/** Null while the active tab's last navigation succeeded, is still loading, or
 	 * has no document yet. */
 	navFailure: LoadFailureView | null;
@@ -326,10 +337,14 @@ export { browserBridgeAvailable };
  * A delivery that fails is corrected by the next report; reporting it in the band
  * would put a message there for a transient during a drag.
  */
-function deliverContentRect(rect: ContentRect | null): void {
+function deliverContentRect(
+	rect: ContentRect | null,
+	fence?: number,
+	takeover?: BrowserHandoffReservation,
+): void {
 	lastDeliveredRect = rect;
 	void bridge()
-		?.setContentRect(rect)
+		?.setContentRect(rect, fence, takeover)
 		.catch(() => {});
 }
 
@@ -345,19 +360,13 @@ function deliverContentRect(rect: ContentRect | null): void {
 let lastDeliveredRect: ContentRect | null = null;
 
 export async function deliverHandoffContentRect(
-	sessionId: string,
-	proof: BrowserHandoff,
+	reservation: BrowserHandoffReservation,
 	rect: ContentRect,
 ): Promise<boolean> {
 	const api = bridge();
 	if (!api?.presentHandoff) return false;
 	lastDeliveredRect = rect;
-	const reply = await api.presentHandoff(sessionId, proof, rect);
-	return (
-		reply?.surface === proof.surface &&
-		reply.origin === proof.origin &&
-		reply.key === proof.key
-	);
+	return (await api.presentHandoff(reservation, rect)) === true;
 }
 
 export function lastDeliveredContentRect(): ContentRect | null {
@@ -452,8 +461,14 @@ export interface BrowserChrome {
 	showTabActionsMenu: (
 		request: TabActionsMenuRequest,
 	) => Promise<TabActionsMenuSelection>;
-	newTab: (sessionId?: string | null) => Promise<void>;
-	closeTab: (tabId: number) => Promise<boolean>;
+	newTab: (
+		sessionId?: string | null,
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<void>;
+	closeTab: (
+		tabId: number,
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<boolean>;
 	/**
 	 * Close several tabs as ONE intent (design R5).
 	 *
@@ -472,7 +487,11 @@ export interface BrowserChrome {
 	 * It is the fact, not the message: the message is `error`'s job.
 	 */
 	closeTabs: (intent: CloseTabsIntent) => Promise<boolean>;
-	activateTab: (tabId: number, trusted?: boolean) => Promise<void>;
+	activateTab: (
+		tabId: number,
+		trusted?: boolean,
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<void>;
 	/** `expectedTabId` is the tab the address draft belongs to. Main refuses the
 	 * navigation when that is no longer the active tab, so a commit that raced a
 	 * tab switch cannot load the new tab with the old draft. */
@@ -490,22 +509,36 @@ export interface BrowserChrome {
 	/** Home: return the active tab to the browser's start state. No URL
 	 * travels with it — main owns what the start state is (LOH-13). */
 	home: () => Promise<void>;
-	reload: (hard?: boolean) => Promise<void>;
+	reload: (
+		hard?: boolean,
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<void>;
 	pageControl: (
 		tabId: number,
 		action: "open" | "close" | "search" | "print" | "in" | "out" | "reset",
 		query?: string,
 		forward?: boolean,
 		next?: boolean,
+		presentation?: BrowserPresentationIdentity,
 	) => Promise<void>;
-	reopenTab: (sessionId?: string | null) => Promise<void>;
+	reopenTab: (
+		sessionId?: string | null,
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<void>;
 	stop: () => Promise<void>;
 	/** Ask the host to start again after an exhausted startup (round 1, D1a).
 	 * The recovery half of the `unavailable` state, which otherwise leaves the
 	 * user with no in-product way forward. */
 	retry: () => Promise<void>;
-	history: (direction: "back" | "forward") => Promise<void>;
-	setContentRect: (rect: ContentRect | null) => void;
+	history: (
+		direction: "back" | "forward",
+		presentation?: BrowserPresentationIdentity,
+	) => Promise<void>;
+	setContentRect: (
+		rect: ContentRect | null,
+		fence?: number,
+		takeover?: BrowserHandoffReservation,
+	) => void;
 	/** Hide/show the native view. `ownPage` names WHY it is hidden when it is: the
 	 * renderer is painting one of the browser's own state pages (start page,
 	 * load failure) rather than an overlay covering the content area. Main keeps
@@ -515,6 +548,7 @@ export interface BrowserChrome {
 		visible: boolean,
 		ownPage?: boolean,
 		ownStatePage?: boolean,
+		fence?: number,
 	) => void;
 	respondToConsent: (
 		entryId: string,
@@ -567,9 +601,14 @@ export interface BrowserChrome {
 		id: string,
 		decision: MediaPermissionDecision,
 		trusted: boolean,
-	) => Promise<void>;
+		presentation: BrowserPresentationIdentity,
+	) => Promise<boolean>;
 	/** The system-blocked notice's "Open System Settings" (main picks the pane). */
-	openMediaSystemSettings: (tabId: number, id: string) => Promise<void>;
+	openMediaSystemSettings: (
+		tabId: number,
+		id: string,
+		presentation: BrowserPresentationIdentity,
+	) => Promise<void>;
 }
 
 export interface BrowserProjection {
@@ -805,35 +844,50 @@ export function useBrowserChrome(): BrowserChrome {
 	// any pending non-null frame - which would otherwise be applied AFTER the hide
 	// and put the view back up on a route that no longer exists.
 	const frame = useRef<number | null>(null);
-	const pendingRect = useRef<ContentRect | null>(null);
+	const pendingRect = useRef<{
+		rect: ContentRect;
+		fence?: number;
+		takeover?: BrowserHandoffReservation;
+	} | null>(null);
 
-	const setContentRect = useCallback((rect: ContentRect | null) => {
-		if (rect === null) {
-			if (frame.current !== null) {
-				cancelAnimationFrame(frame.current);
-				frame.current = null;
+	const setContentRect = useCallback(
+		(
+			rect: ContentRect | null,
+			fence?: number,
+			takeover?: BrowserHandoffReservation,
+		) => {
+			if (rect === null) {
+				if (frame.current !== null) {
+					cancelAnimationFrame(frame.current);
+					frame.current = null;
+				}
+				pendingRect.current = null;
+				deliverContentRect(null, fence, takeover);
+				return;
 			}
-			pendingRect.current = null;
-			deliverContentRect(null);
-			return;
-		}
-		pendingRect.current = rect;
-		if (frame.current !== null) return;
-		frame.current = requestAnimationFrame(() => {
-			frame.current = null;
-			const pending = pendingRect.current;
-			pendingRect.current = null;
-			if (pending !== null) deliverContentRect(pending);
-		});
-	}, []);
+			pendingRect.current = { rect, fence, takeover };
+			if (frame.current !== null) return;
+			frame.current = requestAnimationFrame(() => {
+				frame.current = null;
+				const pending = pendingRect.current;
+				pendingRect.current = null;
+				if (pending !== null)
+					deliverContentRect(pending.rect, pending.fence, pending.takeover);
+			});
+		},
+		[],
+	);
 
-	// The hook's own terminal guarantee: whatever the caller's own cleanup order
-	// is, this mount's last word about the rectangle is the hide. It is idempotent
-	// on main's side (`setContentRect(null)` hides a view that is already hidden),
-	// which is what makes it safe to send even when the caller already reported it.
-	// Effect replay keeps the refs alive, so cleanup must also forget the
-	// cancelled frame and pending sample or a fresh setup cannot schedule again.
-	useEffect(() => () => setContentRect(null), [setContentRect]);
+	// Only BrowserSurface's geometry tracker may retract the layout; other
+	// mounts of this hook read chrome and must not hide a successor's viewport.
+	useEffect(
+		() => () => {
+			if (frame.current !== null) cancelAnimationFrame(frame.current);
+			frame.current = null;
+			pendingRect.current = null;
+		},
+		[],
+	);
 
 	/**
 	 * Show or hide the native view.
@@ -850,9 +904,14 @@ export function useBrowserChrome(): BrowserChrome {
 	 * page while a menu is open over it (QA Q3-1).
 	 */
 	const setViewVisible = useCallback(
-		(visible: boolean, ownPage = false, ownStatePage = ownPage) => {
+		(
+			visible: boolean,
+			ownPage = false,
+			ownStatePage = ownPage,
+			fence?: number,
+		) => {
 			void bridge()
-				?.setViewVisible(visible, ownPage, ownStatePage)
+				?.setViewVisible(visible, ownPage, ownStatePage, fence)
 				.catch(() => {
 					// Losing a visibility update corrects itself on the next policy change;
 					// surfacing it would put a message in the band for a race the user cannot
@@ -887,7 +946,8 @@ export function useBrowserChrome(): BrowserChrome {
 				});
 				return outcome;
 			},
-			newTab: (sessionId) => runVoid(() => api?.newTab(sessionId ?? null)),
+			newTab: (sessionId, presentation) =>
+				runVoid(() => api?.newTab(sessionId ?? null, presentation)),
 			showTabActionsMenu: async (request) => {
 				try {
 					return tabActionsMenuSelectionOrNull(
@@ -899,10 +959,17 @@ export function useBrowserChrome(): BrowserChrome {
 					return null;
 				}
 			},
-			closeTab: (tabId) => run(() => api?.closeTab(tabId)),
+			closeTab: async (tabId, presentation) => {
+				if (!api) return false;
+				let accepted = false;
+				const ran = await run(async () => {
+					accepted = (await api.closeTab(tabId, presentation)) !== false;
+				});
+				return ran && accepted;
+			},
 			closeTabs: (intent) => run(() => api?.closeTabs(intent)),
-			activateTab: (tabId, trusted) =>
-				runVoid(() => api?.activateTab(tabId, trusted)),
+			activateTab: (tabId, trusted, presentation) =>
+				runVoid(() => api?.activateTab(tabId, trusted, presentation)),
 			navigate: (url, expectedTabId) => {
 				// Recorded before the intent is sent, KEYED TO THE ACTIVE TAB (F3): the reply
 				// may take a while (the tab has to load), the point of the note is to cover
@@ -953,9 +1020,19 @@ export function useBrowserChrome(): BrowserChrome {
 				);
 				return runVoid(() => api?.home());
 			},
-			reload: (hard) => runVoid(() => api?.reload(hard)),
-			pageControl: (tabId, action, query = "", forward = true, next = false) =>
-				runVoid(() => api?.pageControl(tabId, action, query, forward, next)),
+			reload: (hard, presentation) =>
+				runVoid(() => api?.reload(hard, presentation)),
+			pageControl: (
+				tabId,
+				action,
+				query = "",
+				forward = true,
+				next = false,
+				presentation,
+			) =>
+				runVoid(() =>
+					api?.pageControl(tabId, action, query, forward, next, presentation),
+				),
 			addressHistory: async (request) => {
 				// NOT `run`: a suggestion read's failure is not an ACTION failure.
 				// Putting it in `actionError` would surface an error band for a field
@@ -965,8 +1042,8 @@ export function useBrowserChrome(): BrowserChrome {
 				return api.addressHistory(request);
 			},
 			onStateChanged: (callback) => api?.onStateChanged(callback) ?? (() => {}),
-			reopenTab: (sessionId) =>
-				runVoid(() => api?.reopenTab(sessionId ?? null)),
+			reopenTab: (sessionId, presentation) =>
+				runVoid(() => api?.reopenTab(sessionId ?? null, presentation)),
 			stop: () => {
 				// See `home`: the explicit abandon control releases this tab's note.
 				const tabId = state?.activeTabId ?? null;
@@ -976,7 +1053,8 @@ export function useBrowserChrome(): BrowserChrome {
 				return runVoid(() => api?.stop());
 			},
 			retry: () => runVoid(() => api?.retry()),
-			history: (direction) => runVoid(() => api?.history(direction)),
+			history: (direction, presentation) =>
+				runVoid(() => api?.history(direction, presentation)),
 			setContentRect,
 			setViewVisible,
 			refusedUrl,
@@ -995,10 +1073,28 @@ export function useBrowserChrome(): BrowserChrome {
 				runVoid(() => api?.dismissPasskeyNotice(tabId, at)),
 			dismissPasskeyContinued: (tabId) =>
 				runVoid(() => api?.dismissPasskeyContinued?.(tabId)),
-			decideMediaPermission: (tabId, id, decision, trusted) =>
-				runVoid(() => api?.decideMediaPermission(tabId, id, decision, trusted)),
-			openMediaSystemSettings: (tabId, id) =>
-				runVoid(() => api?.openMediaSystemSettings(tabId, id)),
+			decideMediaPermission: async (
+				tabId,
+				id,
+				decision,
+				trusted,
+				presentation,
+			) => {
+				let accepted = false;
+				await runVoid(async () => {
+					accepted =
+						(await api?.decideMediaPermission(
+							tabId,
+							id,
+							decision,
+							trusted,
+							presentation,
+						)) === true;
+				});
+				return accepted;
+			},
+			openMediaSystemSettings: (tabId, id, presentation) =>
+				runVoid(() => api?.openMediaSystemSettings(tabId, id, presentation)),
 			openPasskeyNotice: (tabId, at) =>
 				runVoid(async () => {
 					const answer = await api?.openPasskeyNotice(tabId, at);

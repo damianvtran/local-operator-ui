@@ -295,6 +295,8 @@ export type InlineArgumentSource = {
 	 * "a name is chosen" is not "run it", it is "ready for the message".
 	 */
 	runs: boolean;
+	/** The bare command runs its own presentation; only a typed argument opens this list. */
+	runsBare?: true;
 	/**
 	 * The capability this list is LICENSED by; absent means unconditional (the
 	 * lists that predate capability negotiation). Resolved through
@@ -383,31 +385,14 @@ export const DESTINATIONS: Record<string, DestinationEntry> = {
 	"session.rename": {
 		kind: "picker",
 		component: RenamePicker,
-		/*
-		 * `/rename` takes free text, so its list cannot be a chooser of titles —
-		 * the app does not know what a conversation should be called. It offers the
-		 * ONE thing a user could not guess: the `--refresh` flag, in a static
-		 * spelling list (`slash-argument-rows.ts`'s `TITLE_REFRESH_ROWS`).
-		 *
-		 * `runs: true`, and this is the second half of the operator's report. The
-		 * row's CLICK must perform the refresh rather than autofill the composer
-		 * and wait for Enter, which is what `runs: true` buys: an argument row's
-		 * click runs when its list says `runs` (`message-input.tsx`'s
-		 * `handleSlashPick`), so the flag reaches the dispatcher as the command's
-		 * argument in one gesture. It is NOT the `/theme` case (`runs: false`):
-		 * there a run opens a DIALOG the user still has to commit, while here the
-		 * run IS the outcome — nothing is left to confirm.
-		 *
-		 * The bare and titled forms are UNTOUCHED by this row. Bare `/rename` still
-		 * presents `RenamePicker` as a form - answered by the BACKEND's empty-args
-		 * rule (a `native_action` for the word with no arguments,
-		 * `local_operator/server/routes/desktop_sessions.py`) and mounted by the
-		 * dispatcher's `isNativeAction` branch; `PRESENT_DIRECTLY` holds
-		 * `session.goal`/`session.context` and no rename - and `/rename some title`
-		 * still sets that title. Only a pick of the flag row changes behaviour,
-		 * because only there is there something to run without a name.
-		 */
-		inline: { source: "title-refresh", nameThenMessage: false, runs: true },
+		// Blank arguments deliberately show no flag list. A bare pick asks the
+		// owner for the manual form; only accepting the flag generates a title.
+		inline: {
+			source: "title-refresh",
+			nameThenMessage: false,
+			runs: true,
+			runsBare: true,
+		},
 	},
 	"session.fork": { kind: "picker", component: ForkPicker },
 	/*
