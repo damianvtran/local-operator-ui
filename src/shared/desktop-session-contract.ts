@@ -1697,6 +1697,8 @@ export type CanonicalFrontendState = {
 	goal_status?: string;
 	/** Opaque compare-and-set revision. Older owners cannot edit in place. */
 	goal_edit_revision?: string | null;
+	/** Only a live owner can compare this slot, including empty and finished states. */
+	goal_control_revision?: string | null;
 	goal_judge?: CanonicalGoalJudge | null;
 	goal_history?: CanonicalGoalHistoryEntry[];
 	goal_history_truncated?: boolean;

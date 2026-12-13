@@ -257,8 +257,14 @@ const active = {
 	goal: "Reconcile the March ledger",
 	goal_status: "active",
 	goal_edit_revision: "revision-A",
+	goal_control_revision: "revision-A",
 };
-const empty = { session_id: sessionId, goal: "", goal_status: "" };
+const empty = {
+	session_id: sessionId,
+	goal: "",
+	goal_status: "",
+	goal_control_revision: "vacant-A",
+};
 const props = (frontend, extra = {}) => ({
 	sessionId,
 	frontend,
@@ -278,7 +284,7 @@ async function mount(t, frontend) {
 	globalThis.__sendGoal = async (request) => {
 		const endpoint = desktopEndpoint(desktopRequestSchema.parse(request));
 		calls.push(endpoint);
-		return { command: request.command, result: await wire.respond() };
+		return { command: request.command, result: await wire.respond(request) };
 	};
 	t.after(async () => {
 		await act(async () => root.unmount());
@@ -400,6 +406,7 @@ test("inline edit keeps its revision and draft, handles IME and Escape, and save
 		...active,
 		goal: "Check May\nand June",
 		goal_edit_revision: "B",
+		goal_control_revision: "B",
 	});
 	assert.equal(field(), null);
 	assert.equal(document.activeElement, button("Edit goal"));
@@ -413,7 +420,11 @@ test("stale frames retain a draft but cannot overwrite a newly armed or differen
 	);
 	await press("Edit goal");
 	await input("new wording");
-	await render({ ...active, goal_edit_revision: "replacement" });
+	await render({
+		...active,
+		goal_edit_revision: "replacement",
+		goal_control_revision: "replacement",
+	});
 	assert.ok(button("Save").disabled);
 	assert.match(host.textContent, /goal changed/);
 	assert.equal(field().value, "new wording");
@@ -467,13 +478,26 @@ test("inline Start validates complete arguments and uses real submission, never 
 	await input(" --clear the backlog ");
 	await press("Start goal");
 	assert.equal(calls.length, 1);
-	assert.equal(calls[0].body.command, "goal");
-	assert.equal(calls[0].body.args, "--clear the backlog");
+	assert.equal(calls[0].body.command, "goal-start");
+	assert.deepEqual(JSON.parse(calls[0].body.args), {
+		expected_revision: "vacant-A",
+		text: "--clear the backlog",
+	});
 	assert.equal(button("Start goal").disabled, true);
 });
 
 test("Stop requires confirmation; finish, dismiss, and clear are distinct", async (t) => {
-	const { press, host, render, calls } = await mount(t, active);
+	const { press, host, render, calls, wire } = await mount(t, active);
+	wire.respond = ({ command }) => ({
+		kind: "notice",
+		data: {
+			type: {
+				"goal-finish": "goal_done",
+				"goal-dismiss": "goal_dismissed",
+				"goal-stop": "goal_cleared",
+			}[command],
+		},
+	});
 	await press("Stop goal");
 	assert.match(host.textContent, /without saving it to history/);
 	await press("Cancel");
@@ -481,13 +505,122 @@ test("Stop requires confirmation; finish, dismiss, and clear are distinct", asyn
 	await press("Finish goal");
 	await render({ ...active, goal_status: "done" });
 	await press("Dismiss the finished goal");
-	await render({ ...active, goal_edit_revision: "B" });
+	await render({
+		...active,
+		goal_edit_revision: "B",
+		goal_control_revision: "B",
+	});
 	await press("Stop goal");
 	await press("Stop goal");
 	assert.deepEqual(
-		calls.map((call) => call.body.args),
-		["done", "dismiss", "clear"],
+		calls.map(({ body }) => [body.command, JSON.parse(body.args)]),
+		[
+			["goal-finish", { expected_revision: "revision-A" }],
+			["goal-dismiss", { expected_revision: "revision-A" }],
+			["goal-stop", { expected_revision: "B" }],
+		],
 	);
+});
+
+test("old, cold, and mismatched owners cannot receive lifecycle controls", async (t) => {
+	const { button, field, calls, render } = await mount(t, {
+		...empty,
+		goal_control_revision: undefined,
+	});
+	assert.equal(field().readOnly, true);
+	assert.equal(button("Start goal").disabled, true);
+	for (const frame of [
+		{ ...active, goal_control_revision: null },
+		{ ...active, goal_control_revision: "other" },
+		{ ...active, goal_status: "done", goal_control_revision: "" },
+		{ ...active, goal_status: "unknown" },
+	]) {
+		await render(frame);
+		for (const name of [
+			"Edit goal",
+			"Stop goal",
+			"Finish goal",
+			"Dismiss the finished goal",
+		]) {
+			assert.equal(button(name), undefined);
+		}
+	}
+	await render(empty, { sessionId: undefined });
+	assert.equal(button("Start goal").disabled, true);
+	assert.equal(calls.length, 0);
+});
+
+test("an intervening edit defeats Stop before the replacement frame arrives", async (t) => {
+	const { host, press, calls, wire, button, render } = await mount(t, active);
+	await press("Stop goal");
+	wire.respond = () => ({ kind: "error", data: { code: "goal_changed" } });
+	await press("Stop goal");
+	assert.deepEqual(JSON.parse(calls[0].body.args), {
+		expected_revision: "revision-A",
+	});
+	assert.match(host.textContent, /goal changed/);
+	assert.equal(button("Stop goal").disabled, true);
+	await render({
+		...active,
+		goal: "New work",
+		goal_edit_revision: "B",
+		goal_control_revision: "B",
+	});
+	assert.doesNotMatch(host.textContent, /goal changed|without saving/);
+	assert.equal(button("Finish goal").disabled, false);
+	assert.equal(calls.length, 1);
+});
+
+test("Start keeps its original slot even across an intervening arm and clear", async (t) => {
+	const { field, button, input, calls, render, key } = await mount(t, empty);
+	await input("First draft");
+	await render({ ...empty, goal_control_revision: "vacant-B" });
+	await input("Updated draft");
+	await key("Enter", { ctrlKey: true });
+	assert.equal(field().value, "Updated draft");
+	assert.equal(button("Start goal").disabled, true);
+	assert.equal(calls.length, 0);
+});
+
+test("an accepted Start with a lost reply replays its original claim before the next frame", async (t) => {
+	const { field, button, input, press, wire, calls } = await mount(t, empty);
+	const admitted = new Set();
+	wire.respond = ({ requestId }) => {
+		if (!admitted.has(requestId)) {
+			admitted.add(requestId);
+			throw Error("lost response after admission");
+		}
+		return {
+			kind: "notice",
+			data: { type: "goal_set" },
+			admission: { status: "admitted" },
+		};
+	};
+	await input("Only one turn");
+	await press("Start goal");
+	assert.equal(calls.length, 1);
+	assert.equal(field().value, "Only one turn");
+	await press("Start goal");
+	assert.equal(admitted.size, 1);
+	assert.equal(calls.length, 2);
+	assert.deepEqual(calls[0].body, calls[1].body);
+	assert.equal(button("Start goal").disabled, true);
+});
+
+test("a definite refusal releases the Start claim; an unadmitted reply never clears the draft", async (t) => {
+	const { field, button, input, press, wire, calls } = await mount(t, empty);
+	await input("Keep this draft");
+	wire.respond = () => ({ kind: "error", data: { code: "goal_invalid" } });
+	await press("Start goal");
+	assert.equal(button("Start goal").disabled, false);
+	wire.respond = () => ({ kind: "notice", data: { type: "goal_set" } });
+	await press("Start goal");
+	assert.notEqual(calls[0].body.request_id, calls[1].body.request_id);
+	assert.equal(field().value, "Keep this draft");
+	wire.respond = () => ({ kind: "error", data: { code: "goal_changed" } });
+	await press("Start goal");
+	assert.equal(field().value, "Keep this draft");
+	assert.equal(button("Start goal").disabled, true);
 });
 
 /* ---------------------------------------------------------------- */

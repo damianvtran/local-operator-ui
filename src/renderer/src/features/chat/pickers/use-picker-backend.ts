@@ -143,7 +143,7 @@ type SendCommand = (request: CommandRequest) => Promise<DesktopCommandReceipt>;
  * from `node --test`. The hook keeps the state; the policy and the classification
  * live here where a suite can count attempts and read the ids that went out.
  *
- * THE REQUEST ID IS MINTED PER DISPATCH, INSIDE THE CALLBACK. That is the one
+ * BUSY RESENDS MINT A REQUEST ID PER DISPATCH, INSIDE THE CALLBACK. That is the one
  * fact the whole repeat rests on: `/v1/desktop/sessions/{id}/commands` claims its
  * receipt WITHOUT `retry_safe` (`desktop_sessions.py`, `desktop_receipts.py`), so
  * a second attempt under the SAME id is answered `409 "Request outcome is
@@ -158,6 +158,8 @@ export async function runSessionCommand(
 		sessionId: string;
 		command: string;
 		args: string;
+		/** Reconcile one identical, unconfirmed manual press against its original receipt. */
+		requestId?: string;
 		/** Opt in only from an explicit owner press selecting Auto for this session. */
 		bridgeAck?: true;
 		/** The caller's own prefix for a failure that never reached the owner. */
@@ -243,7 +245,10 @@ export async function runSessionCommand(
 		return send({
 			op: "sessions.command",
 			sessionId,
-			requestId: uuidv4(),
+			// Busy resends must claim anew; a manual receipt replay must not.
+			...(!resendWhileBusy && input.requestId
+				? { requestId: input.requestId }
+				: { requestId: uuidv4() }),
 			command,
 			args,
 			// Never carry a session-only grant onto another command or the global default.
@@ -310,10 +315,9 @@ export function isSessionCommandUnconfirmed(error: unknown): boolean {
  *
  * The dispatch and its classification are `runSessionCommand` (plain, and
  * therefore testable); this hook adds the strip's state around it. The request
- * id is minted per DISPATCH: a retry of the same intent would normally reuse it,
- * but on `/commands` a reused id meets the receipt journal's indeterminate 409,
- * so the one call that repeats (`options.resendWhileBusy`, the model switch)
- * needs a new id and gets it — the same logical press, re-claimed.
+ * id defaults to a fresh claim per dispatch. An explicit requestId can replay
+ * an unconfirmed manual action, but never a model switch's busy resend: a
+ * reused id there would meet the receipt journal's indeterminate 409.
  */
 export function useSessionCommand(sessionId: string) {
 	const [busy, setBusy] = useState(false);
@@ -343,7 +347,7 @@ export function useSessionCommand(sessionId: string) {
 			 */
 			options?: Pick<
 				Parameters<typeof runSessionCommand>[0],
-				"resendWhileBusy" | "landed" | "bridgeAck"
+				"resendWhileBusy" | "landed" | "bridgeAck" | "requestId"
 			>,
 		): Promise<CommandRun> => {
 			setBusy(true);
@@ -357,6 +361,7 @@ export function useSessionCommand(sessionId: string) {
 					resendWhileBusy: options?.resendWhileBusy,
 					landed: options?.landed,
 					bridgeAck: options?.bridgeAck,
+					requestId: options?.requestId,
 				});
 				// A repeat leaves the control busy for the whole press, so nothing is
 				// reported while the app still has a chance (the policy's own property);

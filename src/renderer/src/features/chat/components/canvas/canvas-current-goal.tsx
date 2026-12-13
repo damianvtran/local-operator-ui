@@ -20,19 +20,13 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { v4 as uuidv4 } from "uuid";
 import {
 	type CanonicalFrontendState,
 	type CanonicalGoalHistoryEntry,
 	goalPresent,
 } from "../../../../../../shared/desktop-session-contract";
-import {
-	GOAL_CLEAR_ARGS,
-	GOAL_COMMAND,
-	GOAL_DISMISS_ARGS,
-	GOAL_DONE_ARGS,
-	GOAL_EDIT_COMMAND,
-	goalStateWord,
-} from "../../pickers/session-commands";
+import { GOAL_CONTROLS, goalStateWord } from "../../pickers/session-commands";
 import {
 	isNativeAction,
 	useSessionCommand,
@@ -40,7 +34,12 @@ import {
 
 export type GoalFrontend = Pick<
 	CanonicalFrontendState,
-	"session_id" | "goal" | "goal_status" | "goal_edit_revision" | "goal_judge"
+	| "session_id"
+	| "goal"
+	| "goal_status"
+	| "goal_edit_revision"
+	| "goal_control_revision"
+	| "goal_judge"
 >;
 
 // Match session/goal.py: whole arguments, not prefixes, are commands. The
@@ -55,8 +54,8 @@ const goalError = (text: string) => {
 	return null;
 };
 
-type Draft = { text: string; revision?: string; conflicted?: boolean };
-type Action = "start" | "edit" | "finish" | "stop" | "dismiss";
+type Draft = { text: string; identity: string; revision?: string };
+type Action = keyof typeof GOAL_CONTROLS;
 
 /** One editor per session, never rebound to a replacement objective. */
 export const CanvasCurrentGoal: FC<{
@@ -69,6 +68,10 @@ export const CanvasCurrentGoal: FC<{
 	const [error, setError] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<string | null>(null);
 	const [awaitingFrame, setAwaitingFrame] = useState<string | null>(null);
+	const [conflict, setConflict] = useState<string | null>(null);
+	const unconfirmedStart = useRef<{ args: string; requestId: string } | null>(
+		null,
+	);
 	const pending = useRef(false);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const objective = useRef<HTMLButtonElement>(null);
@@ -79,21 +82,29 @@ export const CanvasCurrentGoal: FC<{
 	const goal = goalPresent(frontend) ? frontend.goal.trim() : "";
 	const state = goalStateWord(frontend.goal_status, frontend.goal_judge?.state);
 	const done = state === "done";
+	// The lifecycle alone is read-only on old owners and cold checkpoints.
+	// A writable empty slot is as explicit as a writable active or done goal.
+	const slot = frontend.goal_control_revision;
 	const revision =
-		frontend.goal_status === "active" && goal
-			? frontend.goal_edit_revision
+		frontend.goal_status === "active" &&
+		goal &&
+		frontend.goal_edit_revision === slot
+			? slot
 			: null;
-	const identity = JSON.stringify([goal, frontend.goal_status, revision]);
-	const live = Boolean(sessionId && sessionId === frontend.session_id);
+	const identity = JSON.stringify([goal, frontend.goal_status, slot, revision]);
+	const live = Boolean(
+		sessionId &&
+			sessionId === frontend.session_id &&
+			typeof slot === "string" &&
+			slot.trim() &&
+			(goal ? done || revision : frontend.goal_status === ""),
+	);
 	const busy = command.busy || awaitingFrame === identity;
-	const canAct = live && !busy;
+	const canAct = live && !busy && conflict !== identity;
 	const editing = draft !== null || !goal;
 	const confirmingStop = confirming === identity;
 	const text = draft?.text.trim() ?? "";
-	const stale =
-		draft &&
-		(draft.conflicted ||
-			(draft.revision ? draft.revision !== revision : Boolean(goal)));
+	const stale = conflict === identity || (draft && draft.identity !== identity);
 	const validation = goalError(text);
 	const problem = stale
 		? t("ui.canvas.goals_viewer.changed")
@@ -106,7 +117,8 @@ export const CanvasCurrentGoal: FC<{
 	useLayoutEffect(() => {
 		if (awaitingFrame && awaitingFrame !== identity) setAwaitingFrame(null);
 		if (confirming && confirming !== identity) setConfirming(null);
-	}, [identity, awaitingFrame, confirming]);
+		if (conflict && conflict !== identity) setConflict(null);
+	}, [identity, awaitingFrame, confirming, conflict]);
 	useLayoutEffect(() => {
 		if (confirmingStop) cancelStop.current?.focus();
 		else if (editing && draft?.revision) editor.current?.focus();
@@ -135,40 +147,50 @@ export const CanvasCurrentGoal: FC<{
 		if (!canAct || pending.current) return;
 		const writing = action === "edit" || action === "start";
 		if (writing && !canSave) return;
-		const args = {
-			edit: JSON.stringify({ expected_revision: draft?.revision, text }),
-			start: text,
-			finish: GOAL_DONE_ARGS,
-			stop: GOAL_CLEAR_ARGS,
-			dismiss: GOAL_DISMISS_ARGS,
-		}[action];
+		const control = GOAL_CONTROLS[action];
+		const args = JSON.stringify({
+			expected_revision: slot,
+			...(writing ? { text } : {}),
+		});
+		// A lost ack may follow a paid turn. An identical manual retry asks for
+		// its original receipt, never a fresh claim against a delayed frame.
+		const start =
+			action === "start"
+				? unconfirmedStart.current?.args === args
+					? unconfirmedStart.current
+					: { args, requestId: uuidv4() }
+				: null;
 		pending.current = true;
 		setError(null);
 		try {
-			const { outcome, result } = await command.run(
-				action === "edit" ? GOAL_EDIT_COMMAND : GOAL_COMMAND,
+			const { outcome, result, unconfirmed } = await command.run(
+				control.command,
 				args,
+				undefined,
+				start ? { requestId: start.requestId } : undefined,
 			);
+			if (start) unconfirmedStart.current = unconfirmed ? start : null;
 			// A warning, a native-action fallback or a lost reply is not proof of
 			// a write. In particular, never retry an edit as a submitting /goal.
 			if (
 				!outcome ||
 				isNativeAction(outcome) ||
 				result.tone !== "success" ||
-				(action === "edit" && outcome.data.type !== "goal_edited") ||
+				outcome.data.type !== control.receipt ||
 				(action === "start" &&
-					(outcome.data.type !== "goal_set" ||
-						outcome.admission?.status === "failed"))
+					outcome.admission?.status !== "admitted" &&
+					outcome.admission?.status !== "pending")
 			) {
 				// A conflict can arrive before the canonical frame. Even another
 				// keystroke must not turn the obsolete revision into a fresh one.
 				if (
-					draft &&
 					outcome &&
 					!isNativeAction(outcome) &&
 					outcome.data.code === "goal_changed"
 				) {
-					setDraft({ ...draft, conflicted: true });
+					setConflict(identity);
+				} else if (start && unconfirmed) {
+					setError(result.text);
 				} else {
 					setError(
 						{
@@ -233,7 +255,7 @@ export const CanvasCurrentGoal: FC<{
 			className="flex min-w-0 flex-col gap-2 px-3"
 			onKeyDown={editing || confirmingStop ? onKeyDown : undefined}
 		>
-			<div className="flex min-h-7 items-center gap-2 ps-1 text-body-sm text-ink-muted">
+			<div className="flex min-h-8 items-center gap-2 ps-1 text-body-sm text-ink-muted">
 				<Mark
 					aria-hidden
 					className={cn(
@@ -254,7 +276,7 @@ export const CanvasCurrentGoal: FC<{
 								size="icon"
 								aria-label={dismiss}
 								title={dismiss}
-								disabled={busy}
+								disabled={!canAct}
 								onClick={() => void act("dismiss")}
 							>
 								<X aria-hidden />
@@ -268,7 +290,7 @@ export const CanvasCurrentGoal: FC<{
 									size="icon"
 									aria-label={stop}
 									title={stop}
-									disabled={busy}
+									disabled={!canAct}
 									onClick={() => {
 										setError(null);
 										setConfirming(identity);
@@ -282,7 +304,7 @@ export const CanvasCurrentGoal: FC<{
 									size="icon"
 									aria-label={finish}
 									title={finish}
-									disabled={busy}
+									disabled={!canAct}
 									onClick={() => void act("finish")}
 								>
 									<CircleCheck aria-hidden />
@@ -301,10 +323,10 @@ export const CanvasCurrentGoal: FC<{
 					placeholder={t("ui.canvas.goals_viewer.prompt")}
 					value={draft?.text ?? ""}
 					onChange={(event) => {
-						setDraft({ ...draft, text: event.target.value });
+						setDraft({ identity, ...draft, text: event.target.value });
 						setError(null);
 					}}
-					readOnly={!canAct}
+					readOnly={!live || busy}
 					rows={2}
 					className={cn(
 						objectiveClass,
@@ -316,10 +338,10 @@ export const CanvasCurrentGoal: FC<{
 					type="button"
 					ref={objective}
 					title={edit}
-					disabled={busy}
+					disabled={!canAct}
 					onClick={() => {
 						setError(null);
-						setDraft({ text: goal, revision });
+						setDraft({ text: goal, revision, identity });
 					}}
 					className={cn(
 						objectiveClass,

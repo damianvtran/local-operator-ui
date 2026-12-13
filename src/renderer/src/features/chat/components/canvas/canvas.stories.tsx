@@ -986,6 +986,7 @@ const CanvasFrame = ({
 						goal,
 						goal_status: goal ? "active" : "",
 						goal_edit_revision: goal ? "example" : undefined,
+						goal_control_revision: "example",
 					}}
 					onChangeActiveDocument={() => {}}
 					onClose={() => {}}
