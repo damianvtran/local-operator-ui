@@ -88,7 +88,6 @@ import {
 	type CanonicalGoalHistoryEntry,
 	type CanonicalModel,
 	goalCapability,
-	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
 import {
 	useProjectReadsTurnRefresh,
@@ -3761,7 +3760,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									canonical?.view.frontend?.goal_history_truncated === true
 								}
 								goalCapable={goalCapability(canonical?.view.frontend)}
-								goalPresent={goalPresent(canonical?.view.frontend)}
+								goalFrontend={canonical?.view.frontend}
 								onCloseDocument={handleCloseDocument}
 								allowCommandSubmit={allowCommandSubmit}
 								sessionLive={canonical?.turnAlive === true}

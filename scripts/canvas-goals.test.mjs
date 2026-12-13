@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { build } from "esbuild";
-import { createElement } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+
+const dom = new JSDOM("<!doctype html><body></body>", {
+	url: "http://localhost/",
+});
+const { window } = dom;
+const { document } = window;
+Object.assign(globalThis, {
+	window,
+	document,
+	HTMLElement: window.HTMLElement,
+	Node: window.Node,
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
+after(() => dom.window.close());
+const { createRoot } = await import("react-dom/client");
 
 /*
  * The canvas pane's Goals view: the settled-goal rows and the TRUNCATION NOTICE.
@@ -26,16 +42,13 @@ import { createElement } from "react";
 const bundle = await build({
 	stdin: {
 		contents: `
-			import { createElement } from "react";
-			import { renderToStaticMarkup } from "react-dom/server";
 			import {
 				CanvasGoalsViewer,
 				goalHistoryTag,
 			} from "./src/renderer/src/features/chat/components/canvas/canvas-goals-viewer";
 			import { viewSegmentName } from "./src/renderer/src/features/chat/components/canvas/canvas-view-name";
-			export const renderGoals = (props) =>
-				renderToStaticMarkup(createElement(CanvasGoalsViewer, props));
 			export { CanvasGoalsViewer, goalHistoryTag, viewSegmentName };
+			export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -59,15 +72,55 @@ const bundle = await build({
 		"@tanstack/react-query",
 	],
 	loader: { ".css": "empty" },
+	define: { "import.meta.env": "{}" },
+	plugins: [
+		{
+			name: "desktop-boundary",
+			setup(b) {
+				b.onResolve(
+					{
+						filter:
+							/^@shared\/(?:api\/local-operator\/desktop-api|store\/canonical-sessions-store)$/,
+					},
+					({ path }) => ({ path, namespace: "goal-fixture" }),
+				);
+				b.onLoad({ filter: /.*/, namespace: "goal-fixture" }, () => ({
+					contents: `
+			export class DesktopControlError extends Error {}
+			export const desktopResult = request => globalThis.__sendGoal(request);
+			export const withBusyResends = () => { throw Error("must not auto-resend goals"); };
+		`,
+				}));
+			},
+		},
+	],
 	jsx: "automatic",
 	write: false,
 });
-const bundlePath = new URL("./_canvas-goals.bundle.mjs", import.meta.url);
-await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { renderGoals, goalHistoryTag, viewSegmentName } = await import(
-	bundlePath.href
+const bundlePath = new URL(
+	`./_canvas-goals-${process.pid}.bundle.mjs`,
+	import.meta.url,
 );
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+const {
+	CanvasGoalsViewer,
+	goalHistoryTag,
+	viewSegmentName,
+	desktopRequestSchema,
+	desktopEndpoint,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
+
+function renderGoals(properties) {
+	const host = document.createElement("div");
+	const root = createRoot(host);
+	try {
+		act(() => root.render(createElement(CanvasGoalsViewer, properties)));
+		return host.innerHTML;
+	} finally {
+		act(() => root.unmount());
+	}
+}
 
 const entry = (fields) => ({
 	id: fields.id ?? "h1",
@@ -198,40 +251,243 @@ test("an untruncated history says nothing about a cap", () => {
 	assert.doesNotMatch(markup, /capped/);
 });
 
-/* ---------------------------------------------------------------- */
-/* The empty state                                                   */
-/* ---------------------------------------------------------------- */
-
-test("the empty state names the next action rather than the absence", () => {
-	const markup = renderGoals({ entries: [], truncated: false });
-	assert.match(markup, /No goals completed yet/);
-	/*
-	 * THE APP'S OWN SPELLING OF THIS INVITATION (design review round 1, D9): the same
-	 * words the TUI's goal panel uses, so two surfaces invite one act one way.
-	 */
-	assert.match(
-		markup,
-		/No goal set — \/goal &lt;text&gt; to set one\. Finished goals are kept here\./,
-	);
-	// No action button: the next action is typing, not a click.
-	assert.doesNotMatch(markup, /<button/);
+const sessionId = "123456789abc";
+const active = {
+	session_id: sessionId,
+	goal: "Reconcile the March ledger",
+	goal_status: "active",
+	goal_edit_revision: "revision-A",
+};
+const empty = { session_id: sessionId, goal: "", goal_status: "" };
+const props = (frontend, extra = {}) => ({
+	sessionId,
+	frontend,
+	entries: [],
+	truncated: false,
+	...extra,
 });
 
-test("the empty state tells a user with a goal in flight to wait, not to set one", () => {
-	/*
-	 * The other half of D2, pinned rather than only photographed: with `goalPresent`
-	 * true the invitation would be false (the chip two panes over displays that goal)
-	 * and the pane states its own condition instead. The frame
-	 * `canvas-workspace/goal-history-empty-and-capped` paints this band; this cell is
-	 * what fails if the ternary is ever flattened (agent review round 4, R4-4).
-	 */
-	const markup = renderGoals({
-		entries: [],
-		truncated: false,
-		goalPresent: true,
+async function mount(t, frontend) {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const calls = [];
+	const wire = {
+		respond: () => ({ kind: "notice", style: "info", text: "", data: {} }),
+	};
+	globalThis.__sendGoal = async (request) => {
+		const endpoint = desktopEndpoint(desktopRequestSchema.parse(request));
+		calls.push(endpoint);
+		return { command: request.command, result: await wire.respond() };
+	};
+	t.after(async () => {
+		await act(async () => root.unmount());
+		host.remove();
+		globalThis.__sendGoal = undefined;
 	});
-	assert.match(markup, /Goals appear here once they are finished\./);
-	assert.doesNotMatch(markup, /No goal set/);
+	const render = async (frame, extra) =>
+		act(async () =>
+			root.render(createElement(CanvasGoalsViewer, props(frame, extra))),
+		);
+	const field = () => host.querySelector("textarea");
+	const input = async (value) =>
+		act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field(), value);
+			field().dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	const key = async (name, options = {}) =>
+		act(async () => {
+			field().dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					bubbles: true,
+					cancelable: true,
+					key: name,
+					...options,
+				}),
+			);
+		});
+	const button = (name) =>
+		Array.from(host.querySelectorAll("button")).find(
+			(b) => b.title === name || b.textContent === name,
+		);
+	const press = async (name) => act(async () => button(name).click());
+	await render(frontend);
+	return { host, button, press, input, field, key, calls, wire, render };
+}
+
+test("the current goal precedes history, without inventing progress or duplicating a finished row", async (t) => {
+	const { host, button, render } = await mount(t, active);
+	assert.match(host.textContent, /Active.*Reconcile the March ledger/);
+	assert.ok(button("Edit goal").closest(".ph-sensitive.ph-mask"));
+	assert.ok(button("Stop goal") && button("Finish goal"));
+	assert.doesNotMatch(host.textContent, /once they are finished|No goals|%/);
+	await render(
+		{ ...active, goal_judge: { state: "judging" } },
+		{ entries: [entry({ text: "Older work" })], truncated: true },
+	);
+	assert.match(
+		host.textContent,
+		/In progress.*March ledger.*History.*capped.*Older work/,
+	);
+	await render(
+		{ ...active, goal_status: "done", goal: "x".repeat(500) },
+		{
+			entries: [
+				entry({ text: "x".repeat(400) }),
+				entry({ id: "h2", text: "Older work" }),
+			],
+		},
+	);
+	assert.equal(host.textContent.match(/x{400,}/g).join("").length, 500);
+	assert.match(host.textContent, /Every invoice matched.*Older work/);
+	assert.ok(button("Dismiss the finished goal"));
+	assert.equal(button("Edit goal"), undefined);
+	await render({ ...active, goal_edit_revision: undefined });
+	assert.match(host.textContent, /March ledger/);
+	assert.equal(button("Edit goal"), undefined);
+});
+
+test("inline edit keeps its revision and draft, handles IME and Escape, and saves once without /goal", async (t) => {
+	const { host, button, press, input, field, key, calls, wire, render } =
+		await mount(t, active);
+	await press("Edit goal");
+	assert.equal(document.activeElement, field());
+	assert.equal(field().value, active.goal);
+	assert.equal(button("Save").disabled, true);
+	await input("discard");
+	await key("Escape", { isComposing: true });
+	assert.equal(field().value, "discard");
+	await key("Escape");
+	assert.equal(document.activeElement, button("Edit goal"));
+	assert.equal(calls.length, 0);
+	await press("Edit goal");
+	await input("Check May\nand June");
+	await key("Enter", { metaKey: true, isComposing: true });
+	await key("Enter");
+	assert.equal(calls.length, 0);
+	wire.respond = () => {
+		throw Error("lost ack");
+	};
+	await key("Enter", { ctrlKey: true });
+	assert.match(
+		host.querySelector('[role="alert"]').textContent,
+		/Couldn’t save/,
+	);
+	assert.equal(field().value, "Check May\nand June");
+	assert.equal(calls[0].path, `/v1/desktop/sessions/${sessionId}/commands`);
+	assert.equal(calls[0].body.command, "goal-edit");
+	assert.deepEqual(JSON.parse(calls[0].body.args), {
+		text: field().value,
+		expected_revision: "revision-A",
+	});
+	let release;
+	wire.respond = () =>
+		new Promise((resolve) => {
+			release = resolve;
+		});
+	await key("Enter", { metaKey: true });
+	await key("Enter", { metaKey: true });
+	assert.equal(calls.length, 2);
+	assert.ok(button("Save").disabled && button("Cancel").disabled);
+	await act(async () =>
+		release({ kind: "notice", data: { type: "goal_edited" } }),
+	);
+	assert.equal(button("Edit goal").disabled, true);
+	await render({
+		...active,
+		goal: "Check May\nand June",
+		goal_edit_revision: "B",
+	});
+	assert.equal(field(), null);
+	assert.equal(document.activeElement, button("Edit goal"));
+	assert.match(host.textContent, /Check May\nand June/);
+});
+
+test("stale frames retain a draft but cannot overwrite a newly armed or different session goal", async (t) => {
+	const { host, button, press, input, field, key, calls, render } = await mount(
+		t,
+		active,
+	);
+	await press("Edit goal");
+	await input("new wording");
+	await render({ ...active, goal_edit_revision: "replacement" });
+	assert.ok(button("Save").disabled);
+	assert.match(host.textContent, /goal changed/);
+	assert.equal(field().value, "new wording");
+	await key("Enter", { ctrlKey: true });
+	await render(active, { sessionId: "other", entries: [entry({})] });
+	assert.equal(host.textContent, "");
+	assert.equal(field(), null);
+	assert.equal(button("Edit goal"), undefined);
+	assert.equal(calls.length, 0);
+});
+
+test("an owner conflict locks the old revision even before the new frame arrives", async (t) => {
+	const { host, press, button, key, wire, input, field, calls } = await mount(
+		t,
+		active,
+	);
+	wire.respond = () => ({ kind: "error", data: { code: "goal_changed" } });
+	await press("Edit goal");
+	await input("Review the ledger");
+	await press("Save");
+	await input("Review both ledgers");
+	await key("Enter", { metaKey: true });
+	assert.equal(field().value, "Review both ledgers");
+	assert.equal(calls.length, 1);
+	assert.match(host.textContent, /goal changed/);
+	assert.equal(button("Save").disabled, true);
+});
+
+test("inline Start validates complete arguments and uses real submission, never a control alias", async (t) => {
+	const { button, input, press, calls, wire } = await mount(t, empty);
+	for (const invalid of [
+		"  ",
+		"delete",
+		"DONE",
+		"--history",
+		"--bad",
+		"reset",
+		"none",
+		"dismiss",
+		"a".repeat(2001),
+	]) {
+		await input(invalid);
+		assert.equal(button("Start goal").disabled, true);
+	}
+	assert.equal(calls.length, 0);
+	wire.respond = () => ({
+		kind: "notice",
+		data: { type: "goal_set" },
+		admission: { status: "admitted" },
+	});
+	await input(" --clear the backlog ");
+	await press("Start goal");
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].body.command, "goal");
+	assert.equal(calls[0].body.args, "--clear the backlog");
+	assert.equal(button("Start goal").disabled, true);
+});
+
+test("Stop requires confirmation; finish, dismiss, and clear are distinct", async (t) => {
+	const { press, host, render, calls } = await mount(t, active);
+	await press("Stop goal");
+	assert.match(host.textContent, /without saving it to history/);
+	await press("Cancel");
+	assert.equal(calls.length, 0);
+	await press("Finish goal");
+	await render({ ...active, goal_status: "done" });
+	await press("Dismiss the finished goal");
+	await render({ ...active, goal_edit_revision: "B" });
+	await press("Stop goal");
+	await press("Stop goal");
+	assert.deepEqual(
+		calls.map((call) => call.body.args),
+		["done", "dismiss", "clear"],
+	);
 });
 
 /* ---------------------------------------------------------------- */

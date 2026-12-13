@@ -1,3 +1,4 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -6,155 +7,72 @@ import { formatTurnTimestamp } from "@shared/utils/date-utils";
 import { CircleCheck, History } from "lucide-react";
 import type { FC } from "react";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
-import { EmptyState } from "./canvas-empty-state";
+import { CanvasCurrentGoal, type GoalFrontend } from "./canvas-current-goal";
 
-/**
- * The canvas pane's fourth view: the goals this session has settled.
- *
- * IT IS A RECORD, NOT A QUEUE. Every row here is finished — the judge called it
- * done, or the user replaced it — so nothing on this surface has an action, and
- * the omission of a delete control is deliberate rather than unfinished: no
- * command deletes a history row, and adding one would be a new destructive
- * capability on a session-scoped record. `id` is on the wire for the day the
- * operator asks for it; until then a row here is read, not operated.
- *
- * WHY THE FRAME AND NOT A FETCH. The entries ride `frontend.goal_history` rather
- * than arriving from `/goal --history`, because a fetch would bring a loading
- * state, an error state and a second cache to a pane whose job is browsing — and
- * the pane would then be able to disagree with the chip about the same session.
- * The receipt still ships for the typed command and for the TUI, reading the same
- * bounded list.
- */
+/** Current and settled goals come from one frame; no second history fetch or cache. */
 export const CanvasGoalsViewer: FC<{
+	sessionId?: string;
+	frontend?: GoalFrontend | null;
 	entries: CanonicalGoalHistoryEntry[];
-	/**
-	 * The wire dropped entries to stay inside its bound.
-	 *
-	 * CARRIED SEPARATELY FROM `entries` BECAUSE THE LIST CANNOT SHOW IT: a capped
-	 * list and a complete one look identical, so without this flag the pane
-	 * silently under-reports — the exact bug the flag exists to prevent, and the
-	 * reason this is the non-negotiable half of the history ruling. `entries` being
-	 * empty while `truncated` is true is a REAL state (every carried entry could
-	 * have been dropped by a later bound), which is why the two are rendered
-	 * independently rather than one standing in for the other.
-	 */
 	truncated: boolean;
-	/**
-	 * Whether the session has a goal AT ALL (`goalPresent(frontend)`), which is what
-	 * decides the empty state's description.
-	 *
-	 * WHY IT IS NOT `entries.length === 0` ALONE (design review round 2, D2). This
-	 * pane's empty branch fires whenever nothing has SETTLED — including a goal that
-	 * is set and in flight, which is the first state a user reaches after
-	 * `/goal <text>`. The rendered pair was *"No goals completed yet"* over *"No goal
-	 * set — /goal <text> to set one."* while the composer's own chip (`Goal: <text>`)
-	 * sat in the same viewport two panes over: one screen stating both. The title is
-	 * true in both cases and is unchanged; the INVITATION is true only when there is
-	 * no goal, so it is gated on the presence rule the chip and the picker's `Judge`
-	 * row already share rather than on the row count this pane happens to hold.
-	 */
-	goalPresent: boolean;
-}> = ({ entries, truncated, goalPresent }) => {
+}> = ({ sessionId, frontend, entries, truncated }) => {
 	useI18nLocale();
-	if (entries.length === 0 && !truncated) {
-		/*
-		 * THE PANE'S OWN EMPTY STATE, imported rather than restated (design review round
-		 * 1, D7). This box used to be a copy with byte-identical classes; the pixels
-		 * matched and the pane's one empty-state idiom had two writers, which is the
-		 * drift that rule exists to prevent.
-		 *
-		 * THE DESCRIPTION IS THE APP'S OWN INVITATION FOR THIS ACT (design review round
-		 * 1, D9): `no goal set — /goal <text> to set one` is what the TUI's goal panel
-		 * and its `/goal` line already say (`local_operator/session/goal.py`), so the two
-		 * surfaces spell one invitation one way rather than two. Only the leading
-		 * capital differs, which is this pane's register (§ the truncation notice below
-		 * is sentence case for the same reason). The second sentence stays because it is
-		 * the pane's own answer to "what happens to a goal I finish", which the
-		 * invitation does not give.
-		 */
-		return (
-			<EmptyState
-				title={t("ui.canvas.goals_viewer.no_goals_completed_yet")}
-				description={
-					goalPresent
-						? /*
-							 * A goal IS set and has not settled, so the invitation to set one would be
-							 * false and would contradict the chip beside it (D2). The sentence states the
-							 * pane's own condition instead — why this view is empty when a goal exists —
-							 * and it is the same second-half fact the invitation carried, so the two
-							 * strings share their shape rather than inventing a register for the new one.
-							 */
-							t(
-								"ui.canvas.goals_viewer.goals_appear_here_once_they_are_finished",
-							)
-						: t(
-								"ui.canvas.goals_viewer.no_goal_set_goal_text_to_set_one_finished_goals_are_kept_here",
-							)
-				}
-			/>
-		);
-	}
-	/*
-	 * The count in the header counts the ROWS, not the session's history: a pane
-	 * that printed a total it cannot see would be inventing the number the truncation
-	 * flag exists to admit it does not have.
-	 */
+	// A navigation can update the selected session before its frame. Neither
+	// the old draft nor another conversation's history belongs in that gap.
+	if (frontend && sessionId && frontend.session_id !== sessionId) return null;
+	// A done goal stays in the live slot until dismissed. Promote only the newest
+	// matching row (history clips objectives to 400 code points); a repeat of the
+	// same objective further down represents different work and must stay.
+	const latest = entries[0];
+	const finished =
+		frontend?.goal_status === "done" &&
+		latest?.status === "done" &&
+		latest.text === Array.from(frontend.goal.trim()).slice(0, 400).join("")
+			? latest
+			: undefined;
+	const history = finished ? entries.slice(1) : entries;
 	return (
-		<section className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto")}>
-			<div
-				className={cn(
-					"flex items-baseline justify-between gap-2 px-3 pt-2 pb-1",
-				)}
-			>
-				<span className={cn("shrink-0 text-meta text-ink-muted")}>
-					{t("ui.canvas.goals_viewer.goals")}
-				</span>
-				<span
-					className={cn(
-						"min-w-0 flex-1 truncate text-right text-meta text-ink-dim",
-					)}
-				>
-					{/*
-					 * THE COUNT SAYS WHICH COUNT IT IS WHEN THE LIST IS CAPPED (design review round
-					 * 2, D6). In this state the notice beneath says entries were dropped, and `2
-					 * goals` read first is the session's total only by accident — it is the number
-					 * of ROWS. ` shown` is the word the segment's own accessible name already uses
-					 * (`Goals view, 2 goals shown — this list is capped`), so the two agree.
-					 */}
-					{truncated
-						? t("ui.canvas.goals_viewer.count_shown", {
-								count: entries.length,
-							})
-						: t("ui.canvas.goals_viewer.count", { count: entries.length })}
-				</span>
-			</div>
-			{/*
-			 * THE TRUNCATION NOTICE, and it is not the empty state. It says what is
-			 * missing rather than that nothing is here, so a capped list of three
-			 * goals cannot read as a session that completed three goals and no more.
-			 */}
-			{truncated && (
-				/*
-				 * SENTENCE CASE AND A MEASURE (design review round 1's D4 and D10). The notice
-				 * shipped lowercase and unmeasured: *"older settled goals are not carried here
-				 * — this list is capped"* rendered directly beside the empty state's sentence-case
-				 * description, and *"capped"* is the implementation's word where the pane's own
-				 * precedent for a truncation notice is a proper sentence. It starts with a
-				 * capital now, so the pane has ONE notice register, and it takes the pane's own
-				 * measure (`max-w-80`, as the empty state and the other canvas notices do) so at
-				 * the 400px dock floor the sentence does not run the pane's full width.
-				 */
-				<p className={cn("max-w-80 px-3 pb-1 text-meta text-ink-dim")}>
-					{t(
-						"ui.canvas.goals_viewer.older_settled_goals_are_not_carried_here_this_list_is_capped",
-					)}
-				</p>
+		<section
+			className={cn(
+				"flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto py-3",
+				USER_CONTENT_CLASS,
 			)}
-			<ul className={cn("flex flex-col pb-1.5")}>
-				{entries.map((entry) => (
-					<GoalHistoryRow key={entry.id} entry={entry} />
-				))}
-			</ul>
+		>
+			{frontend && (
+				<CanvasCurrentGoal
+					key={frontend.session_id}
+					frontend={frontend}
+					sessionId={sessionId}
+					finished={finished}
+				/>
+			)}
+			{/* A capped list can carry zero entries. The notice is independent of the count. */}
+			{(history.length > 0 || truncated) && (
+				<div className="flex flex-col gap-1">
+					<div className="flex items-baseline justify-between gap-2 px-4 text-meta text-ink-muted">
+						<h3>{t("ui.canvas.goals_viewer.history")}</h3>
+						<span>
+							{truncated
+								? t("ui.canvas.goals_viewer.count_shown", {
+										count: history.length,
+									})
+								: t("ui.canvas.goals_viewer.count", { count: history.length })}
+						</span>
+					</div>
+					{truncated && (
+						<p className="max-w-80 px-4 text-meta text-ink-dim">
+							{t(
+								"ui.canvas.goals_viewer.older_settled_goals_are_not_carried_here_this_list_is_capped",
+							)}
+						</p>
+					)}
+					<ul className="flex flex-col">
+						{history.map((entry) => (
+							<GoalHistoryRow key={entry.id} entry={entry} />
+						))}
+					</ul>
+				</div>
+			)}
 		</section>
 	);
 };

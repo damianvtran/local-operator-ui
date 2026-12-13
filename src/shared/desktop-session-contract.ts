@@ -1695,6 +1695,8 @@ export type CanonicalFrontendState = {
 	 * below; never assume they are there.
 	 */
 	goal_status?: string;
+	/** Opaque compare-and-set revision. Older owners cannot edit in place. */
+	goal_edit_revision?: string | null;
 	goal_judge?: CanonicalGoalJudge | null;
 	goal_history?: CanonicalGoalHistoryEntry[];
 	goal_history_truncated?: boolean;
@@ -1972,7 +1974,7 @@ export const goalCapability = (
  * fields is neither capable nor, on any surface here, able to have one.
  */
 export const goalPresent = (
-	frontend: CanonicalFrontendState | null | undefined,
+	frontend: Pick<CanonicalFrontendState, "goal"> | null | undefined,
 ): boolean => (frontend?.goal ?? "").trim().length > 0;
 export type CanonicalFrontendSync = {
 	state_version: number;
@@ -3077,7 +3079,13 @@ export type DesktopCommandReceipt = {
 				text: string;
 				style: string;
 				data: Record<string, unknown>;
-				admission?: Omit<DesktopAdmission, "command_id"> | null;
+				// Unlike direct messages, action receipts can outlive their bounded
+				// admission wait or carry an explicit admission failure.
+				admission?:
+					| (Omit<DesktopAdmission, "command_id" | "status"> & {
+							status: "admitted" | "pending" | "failed";
+					  })
+					| null;
 		  };
 	replayed?: boolean;
 };

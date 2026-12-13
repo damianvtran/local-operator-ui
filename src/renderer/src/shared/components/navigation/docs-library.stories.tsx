@@ -2152,7 +2152,6 @@ const AppShell: FC<{
 														goalHistory={[]}
 														goalHistoryTruncated={false}
 														goalCapable={false}
-														goalPresent={false}
 														onCloseDocument={() => {}}
 														sessionLive={true}
 														codeNeedsAttention={codeNeedsAttention}

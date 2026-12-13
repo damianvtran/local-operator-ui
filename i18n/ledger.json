@@ -2014,30 +2014,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "f334975fd46cd2b3ff1003d914f5a59831f2be77789935f2792734471e6c3035",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "e20d3cb686ec7d6c4f29f0373712b3ddc86b9f32c44f5539e4dfb0adeed11346",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job b193a292f9e5 / anthropic/claude-opus-5-5; independent audit by i18n-auditor a9ee8572dff0 / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-es",
+					"instance": "84a3528982fa-goals-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-es.json",
-					"receipt_sha256": "a0db84714b0f3b5badfc65d0e3e23f8373f74e3b91d2e31d1296d368a140af50",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-es.json",
+					"receipt_sha256": "f227421d67b1d566ac87ba186b8b7ed0df50337e963b5101072a3f7e8c6ea863",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -2295,6 +2296,29 @@
 							"receipt": "i18n/receipts/mchrome-r1-es.json",
 							"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "f334975fd46cd2b3ff1003d914f5a59831f2be77789935f2792734471e6c3035",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-es.json",
+							"receipt_sha256": "a0db84714b0f3b5badfc65d0e3e23f8373f74e3b91d2e31d1296d368a140af50",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -17233,31 +17257,32 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "787efe782cfa16c654fd1a94c82d84f90b07ecbd9e0f94fc1d04dbc63da50a4d",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "79c531c06495a37ee71fcb257ed40316aa5988dfd0328496dfc8226edc39387b",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job d470fdaf8bde + remediation 8568e64c560b / anthropic/claude-opus-5-5; independent audit by i18n-auditor 16655c1d1913 / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"status": "audited",
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-fr",
+					"instance": "84a3528982fa-goals-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-fr.json",
-					"receipt_sha256": "738f0b68f7746c2c623f60e4dc4d3f2fef790dfe8ee046702fb69bb1ece9e1d5",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-fr.json",
+					"receipt_sha256": "70937f572bd4f65db88d6bda24eb7fb597572d0fda2f595a23bb53b505e7d697",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"superseded": [
@@ -17514,6 +17539,29 @@
 							"receipt": "i18n/receipts/mchrome-r1-fr.json",
 							"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "787efe782cfa16c654fd1a94c82d84f90b07ecbd9e0f94fc1d04dbc63da50a4d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-fr.json",
+							"receipt_sha256": "738f0b68f7746c2c623f60e4dc4d3f2fef790dfe8ee046702fb69bb1ece9e1d5",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -33076,30 +33124,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "5faed912d460ad58abafcc8fd09f8162b4764520883ca0f19ffb731c12e1ec8c",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "607c3a4b66ef9c585107cf03ebcbd2307d07b5e66cb2a8d9c53de2e4ee917519",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job 1b710d2567d8 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 6c6609d4af4d / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-hi",
+					"instance": "84a3528982fa-goals-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-hi.json",
-					"receipt_sha256": "9c69a6863bf26c1c087818b76ec5c581a87f2cdd180ba46bbc17dd34ed4d1f95",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-hi.json",
+					"receipt_sha256": "c292b9d96c0bedcef5532054d05f7a6004a5643b1e9efdc29eba6cd1acd50348",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -33334,6 +33383,29 @@
 							"receipt": "i18n/receipts/mchrome-r1-hi.json",
 							"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "5faed912d460ad58abafcc8fd09f8162b4764520883ca0f19ffb731c12e1ec8c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-hi.json",
+							"receipt_sha256": "9c69a6863bf26c1c087818b76ec5c581a87f2cdd180ba46bbc17dd34ed4d1f95",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -48474,30 +48546,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "72c54b3bd90ecb8cdd20f9cb7ccc28d5d597bcf16e5bb22d103d3c510c685135",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "d75df1fb51ac2c0a3fe349d5161c6916c33d703e0f64e83698eed146e60cd183",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job b74c566beb3f / anthropic/claude-opus-5-5; independent audit by i18n-auditor 2c6807f03acd / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-ru",
+					"instance": "84a3528982fa-goals-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ru.json",
-					"receipt_sha256": "c6a68917ecf7d375ad9fedd947e1be715276c328276ce6e81f2ed702a29bb6bb",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-ru.json",
+					"receipt_sha256": "a961ad2821edbb03f0ba0d4078f6102c819691561c5319fe80e3f3a34b929788",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -48732,6 +48805,29 @@
 							"receipt": "i18n/receipts/mchrome-r1-ru.json",
 							"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "72c54b3bd90ecb8cdd20f9cb7ccc28d5d597bcf16e5bb22d103d3c510c685135",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ru.json",
+							"receipt_sha256": "c6a68917ecf7d375ad9fedd947e1be715276c328276ce6e81f2ed702a29bb6bb",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -63739,30 +63835,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "2d32954683d41b82d69ae6d19fe65e0a8888529bed7611b67e9f84c57047e7fd",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "f5d033a13d3e92c61784517bebd9105815ea2596b6868c7119ace021fc166585",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job f4c12b16ee51 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 13b8374041bd / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-ur",
+					"instance": "84a3528982fa-goals-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ur.json",
-					"receipt_sha256": "5ddde805d6055aa23d6d38c70456f4770fb9c0975eb23c1b16ce0c80379c1f8b",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-ur.json",
+					"receipt_sha256": "d20c99a36c494f9c5e736c715feafa0ac97ebc66fdd86451ef310f021b997b47",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -63998,6 +64095,29 @@
 							"receipt": "i18n/receipts/mchrome-r2-ur.json",
 							"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "2d32954683d41b82d69ae6d19fe65e0a8888529bed7611b67e9f84c57047e7fd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ur.json",
+							"receipt_sha256": "5ddde805d6055aa23d6d38c70456f4770fb9c0975eb23c1b16ce0c80379c1f8b",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -79100,30 +79220,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "d34f0a8963d3c51c7312b02934bf71493b0f85c3f78ca4de006f761b1878c27b",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "cc1cb9c32c4f4bbf3a1ee48e9645182b48e7ff7e68fe64dc0781a048cb21767e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job e33cd1ae2a52 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 38831ad85d10 / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-vi",
+					"instance": "84a3528982fa-goals-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-vi.json",
-					"receipt_sha256": "d5ca6f7934fa54d597ac606344757d931f0d82dcdae96dff1ffc725a762d5788",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-vi.json",
+					"receipt_sha256": "d8a0b1f224dec987319688a96506830663fe0e53a80ad230806ca3e76a0a6890",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -79358,6 +79479,29 @@
 							"receipt": "i18n/receipts/mchrome-r2-vi.json",
 							"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "d34f0a8963d3c51c7312b02934bf71493b0f85c3f78ca4de006f761b1878c27b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-vi.json",
+							"receipt_sha256": "d5ca6f7934fa54d597ac606344757d931f0d82dcdae96dff1ffc725a762d5788",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"
@@ -95159,30 +95303,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.canvas",
-			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
-			"target_sha256": "fc38ffbd6c6f167494415aa56a92ddfea492442f482b03ce3df376166187b18f",
+			"source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+			"target_sha256": "ed5653f10ccaa2c1ff57757670cdb1b27ff5f7c96bec9cb834ba9d5e771ed36f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 B3 translation lane: i18n-translator job 8cbd200f5083 / anthropic/claude-opus-5-5; independent audit by i18n-auditor d555eb73b874 / anthropic/claude-opus-5-5"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Inline goal controls: ebfe69f34890 (job 01922b3858eb); independent audit 84a3528982fa."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "5173fbd4977f-wysiwyg-zh-CN",
+					"instance": "84a3528982fa-goals-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-zh-CN.json",
-					"receipt_sha256": "741ebd67d03997a17c2f041080183622f01c830b0208ac28cdba6c81641fc61c",
-					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
+					"receipt": "i18n/receipts/84a3528982fa-goals-zh-CN.json",
+					"receipt_sha256": "ae4797c4164bfd12b8a839a78b4998fe90f00441d306abb262aa753e85de2f03",
+					"scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+					"note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim."
 				}
 			],
 			"status": "audited",
@@ -95417,6 +95562,29 @@
 							"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
 							"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
 							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+					"target_sha256": "fc38ffbd6c6f167494415aa56a92ddfea492442f482b03ce3df376166187b18f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "5173fbd4977f-wysiwyg-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-zh-CN.json",
+							"receipt_sha256": "741ebd67d03997a17c2f041080183622f01c830b0208ac28cdba6c81641fc61c",
+							"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 						}
 					],
 					"status": "audited"

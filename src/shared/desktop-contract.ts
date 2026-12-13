@@ -3068,7 +3068,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			requestId,
 			command: z
 				.string()
-				.regex(/^\/?[A-Za-z]+$/)
+				.regex(/^(?:\/?[A-Za-z]+|goal-edit)$/)
 				.max(64),
 			args: z.string().max(DESKTOP_MESSAGE_MAX_CHARS).optional(),
 			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),

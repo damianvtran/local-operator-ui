@@ -41,6 +41,7 @@ import { createFile } from "../../utils/file-creation";
 import { getFileTypeFromPath } from "../../utils/file-types";
 import { combinedFileCount } from "./attachment-items";
 import { CanvasContent } from "./canvas-content";
+import type { GoalFrontend } from "./canvas-current-goal";
 import { EmptyState } from "./canvas-empty-state";
 import { CanvasFileViewer } from "./canvas-file-viewer";
 import { CanvasGoalsViewer } from "./canvas-goals-viewer";
@@ -199,12 +200,8 @@ type CanvasProps = {
 	 * non-empty) would be a second reading of one wire fact, and a second reading is a
 	 * second answer.
 	 *
-	 * WHY THIS VIEW IS GATED WHEN THE PANE WOULD MERELY BE EMPTY. The chip's controls
-	 * are gated because sending `done` to an old backend stores the literal word as the
-	 * user's goal (§ 7 of the design record). This is the same gate for the other half
-	 * of the same fact: an old backend has no settled goals to keep, and the empty state
-	 * says *"Finished goals are kept here"* — a promise it cannot honour. Absent is the
-	 * honest answer, and it is absent by the same measurement.
+	 * Sending `done` to an owner that predates the lifecycle would set the literal
+	 * word as an objective. In-place edits have a separate, newer revision gate.
 	 *
 	 * Defaults to `false`, and that direction is deliberate: a caller that has not said
 	 * the backend is capable gets the three shipped segments. Nothing new may be offered
@@ -212,23 +209,8 @@ type CanvasProps = {
 	 */
 	goalCapable?: boolean;
 
-	/**
-	 * Whether the session carries a goal AT ALL — set and in flight, or settled —
-	 * `goalPresent(frontend)` off the same canonical snapshot as the three above.
-	 *
-	 * IT DECIDES THE EMPTY STATE'S DESCRIPTION, NOT WHETHER THE VIEW EXISTS (design
-	 * review round 2, D2). The view's own gate is `goalCapable`; this is the other
-	 * fact the same pane has to tell apart — *nothing has settled yet* is not *no goal
-	 * was ever set* — and only that one is answered by inviting the user to set one.
-	 * Passed as one boolean derived once by this pane's owner for the same reason
-	 * `goalCapable` is: a second reading of `frontend.goal` in here is a second answer
-	 * that can disagree with the chip's.
-	 *
-	 * Defaults to `false` — the no-goal reading — because that is the copy this pane
-	 * already shipped and a caller that has not read a snapshot must not be handed a
-	 * claim about one.
-	 */
-	goalPresent?: boolean;
+	/** From the same canonical frame as its history; no second fetch or cache. */
+	goalFrontend?: GoalFrontend | null;
 	/**
 	 * When hosted inside the unified `RightCanvas`, omit the legacy 40px header,
 	 * `<ViewSwitcher>`, and `<CanvasTabs>` and render the view requested by the
@@ -504,7 +486,7 @@ const CanvasComponent: FC<CanvasProps> = ({
 	goalHistory = EMPTY_GOAL_HISTORY,
 	goalHistoryTruncated = false,
 	goalCapable = false,
-	goalPresent = false,
+	goalFrontend,
 	embedded = false,
 	glassSurface = true,
 	embeddedView,
@@ -710,9 +692,9 @@ const CanvasComponent: FC<CanvasProps> = ({
 	 */
 	const views = canvasViews(goalCapable);
 	const storedView = embeddedView ?? canvasState?.viewMode;
-	const currentView: CanvasViewMode = embeddedView
-		? embeddedView
-		: storedView && views.some((view) => view.value === storedView)
+	// Restored unified tabs are subject to the same capability check as the switcher.
+	const currentView: CanvasViewMode =
+		storedView && views.some((view) => view.value === storedView)
 			? storedView
 			: "documents";
 	/*
@@ -1086,26 +1068,14 @@ const CanvasComponent: FC<CanvasProps> = ({
 					turnTerminal={turnTerminal}
 				/>
 			)}
-			{/*
-			 * The goals view needs NO session id and makes no call: its rows are the
-			 * frame's `goal_history`, already in the snapshot this pane's owner holds.
-			 * That is the whole reason it is a view of the pane rather than a panel that
-			 * fetches — and the reason it renders on a draft pane too, where the honest
-			 * answer is the empty state (a draft has no settled goals yet).
-			 *
-			 * THE PANE IS GATED BY THE SAME DERIVATION AS ITS SEGMENT (UX round 1, U4), and
-			 * that is `currentView` above rather than a condition written here: the active
-			 * view is resolved against `views`, so on a backend without the lifecycle
-			 * `currentView` cannot be `"goals"` at all — no segment, no pane, and no empty
-			 * state promising *"Finished goals are kept here"* about a backend that keeps
-			 * nothing. A second `goalCapable &&` here would be a second gate, which is the
-			 * shape that lets the two disagree.
-			 */}
+			{/* A session switch discards the editor, even when both sessions have the same goal. */}
 			{currentView === "goals" && (
 				<CanvasGoalsViewer
 					entries={goalHistory}
 					truncated={goalHistoryTruncated}
-					goalPresent={goalPresent}
+					key={sessionId}
+					sessionId={sessionId}
+					frontend={goalFrontend}
 				/>
 			)}
 			{currentView === "projects" && (

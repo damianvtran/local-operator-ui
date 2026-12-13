@@ -48,6 +48,9 @@ import type { DesktopLoopState } from "../../../../../shared/desktop-control-con
 /** The owner command that carries the standing goal. */
 export const GOAL_COMMAND = "goal";
 
+/** Never send an edit as a /goal argument: older owners would start a new turn. */
+export const GOAL_EDIT_COMMAND = "goal-edit";
+
 /** The owner command that carries the session's loop. */
 export const LOOP_COMMAND = "loop";
 
