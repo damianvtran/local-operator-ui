@@ -932,6 +932,45 @@ test("a cancelled opening or replacement reply cannot spend the sidebar gesture"
 	}
 });
 
+test("a native selection away and back during connect cannot reuse the sidebar press", async () => {
+	const current = attention({
+		human_unread: {
+			sequence: 1,
+			completion_token: TOKEN,
+			anchor_id: "reply",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	const calls = [];
+	const harness = mount(async (request) => calls.push(request), {
+		anchor: false,
+	});
+	try {
+		harness.seed([row(current)]);
+		const view = frontend({ attention: current });
+		harness.start(view, false);
+		await store.getState().openSession(SESSION, undefined, TOKEN);
+		await harness.tick();
+		assert.equal(calls.length, 0);
+		// Native navigation does not call openSession. Even if React batches
+		// these selections into one render, this is no longer the same open.
+		store.getState().setActiveSession(OTHER);
+		store.getState().setActiveSession(SESSION);
+		harness.render(view, true);
+		await harness.tick();
+		assert.equal(calls.length, 0, "passive return needs a visible reply");
+		assert.equal(rowAttention().human_unread.completion_token, TOKEN);
+		await store.getState().openSession(SESSION, undefined, TOKEN);
+		await harness.tick();
+		assert.equal(calls.length, 1, "a fresh press can still read the reply");
+		await store.getState().openSession(OTHER, undefined, "new-press");
+	} finally {
+		harness.unmount();
+	}
+	assert.equal(store.getState().readAckRearm?.replyToken, "new-press");
+});
+
 test("a later wake cannot acknowledge the earlier reply or rearm itself after the read", async () => {
 	const hidden = attention({
 		completion_token: "wake",

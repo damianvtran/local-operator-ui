@@ -32,6 +32,7 @@ function nativeIndex(): number | undefined {
 }
 
 const BARE_CHAT = /^#\/chat\/?(?:[?#]|$)/;
+const SAVED_CHAT = /^#\/chat\/([^/?#]+)\/?(?:[?#]|$)/;
 
 // A saved-chat deep link already carries its ID. Only bare Chat addresses
 // need renderer-local selection metadata; neither draft keys nor any input text
@@ -97,6 +98,22 @@ export function DesktopNavigationRouter({ children }: { children: ReactNode }) {
 			const saved =
 				action === "pop" ? history.selectionAt(index, address) : undefined;
 			if (saved !== undefined) restoreSelection(saved);
+			// Leaving Chat can keep the session selected, even before a transcript
+			// mounts. End the press at the synchronous route write, not in a reader
+			// cleanup that could also run on reconnect or after a newer press.
+			const press = useCanonicalSessionsStore.getState().readAckRearm;
+			if (
+				press?.replyToken &&
+				!BARE_CHAT.test(address) &&
+				SAVED_CHAT.exec(address)?.[1] !== press.sessionId
+			) {
+				useCanonicalSessionsStore.setState({
+					readAckRearm: {
+						sessionId: press.sessionId,
+						revision: press.revision,
+					},
+				});
+			}
 			history.visit(
 				index,
 				address,

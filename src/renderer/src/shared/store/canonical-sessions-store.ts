@@ -4482,7 +4482,7 @@ export async function admitChatDraft(
 export type ReadAckRearm = {
 	sessionId: string;
 	revision: number;
-	/** Only explicit sidebar activation names the reply the operator saw. */
+	/** Only valid during this uninterrupted sidebar opening, never on Back. */
 	replyToken?: string;
 };
 
@@ -7138,14 +7138,30 @@ function buildSessionsById(
 	return map;
 }
 
-function withSyncedSessionsById(
+function withSessionInvariants(
 	state: CanonicalSessionsState,
 	patch: unknown,
 ): unknown {
 	if (patch === state || patch === null || typeof patch !== "object") {
 		return patch;
 	}
-	const record = patch as Partial<CanonicalSessionsState>;
+	let record = patch as Partial<CanonicalSessionsState>;
+	// A native selection or draft can leave the pressed chat without another
+	// openSession. Revoke in that same transition, even for a batched A→B→A.
+	// A new sidebar open supplies its own stamp atomically and wins instead.
+	const press = state.readAckRearm;
+	if (
+		press?.replyToken &&
+		(record.readAckRearm === undefined || record.readAckRearm === press) &&
+		(record.activeDraftKey ||
+			("activeSessionId" in record &&
+				record.activeSessionId !== press.sessionId))
+	) {
+		record = {
+			...record,
+			readAckRearm: { sessionId: press.sessionId, revision: press.revision },
+		};
+	}
 	if (
 		"sessions" in record &&
 		Array.isArray(record.sessions) &&
@@ -7158,7 +7174,7 @@ function withSyncedSessionsById(
 	) {
 		return { ...record, sessionsById: buildSessionsById(record.sessions) };
 	}
-	return patch;
+	return record;
 }
 
 type PersistedCanonicalSessions = Partial<CanonicalSessionsState>;
@@ -7331,11 +7347,11 @@ function createWithSessionsById(
 		const wrapPartial = (partial: unknown): unknown =>
 			typeof partial === "function"
 				? (state: CanonicalSessionsState) =>
-						withSyncedSessionsById(
+						withSessionInvariants(
 							state,
 							(partial as (s: CanonicalSessionsState) => unknown)(state),
 						)
-				: withSyncedSessionsById(get(), partial);
+				: withSessionInvariants(get(), partial);
 		const set: Parameters<CanonicalSessionsCreator>[0] = (
 			partial: unknown,
 			replace?: boolean,
@@ -7347,7 +7363,7 @@ function createWithSessionsById(
 			rawSet(wrapPartial(partial) as never, replace);
 		};
 		const origApiSetState = api.setState;
-		// Keep `sessionsById` synchronized for direct external `setState` calls too.
+		// Direct external `setState` calls must respect the same invariants.
 		api.setState = (partial: unknown, replace?: boolean) => {
 			if (replace === true) {
 				origApiSetState(wrapPartial(partial) as never, true);

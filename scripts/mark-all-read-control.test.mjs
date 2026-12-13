@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
@@ -248,6 +249,7 @@ const STUB_PATHS = [
 	"@shared/themes",
 ];
 const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
+const ROUTER_MODULE = /^react-router-dom$/;
 
 /**
  * What each stub exports.
@@ -372,6 +374,7 @@ const bundle = await build({
 		contents:
 			'export { ChatSidebar } from "./src/renderer/src/features/chat/components/chat-sidebar";' +
 			' export { openConversation } from "./src/renderer/src/features/chat/open-conversation";' +
+			' export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";' +
 			' export { useCompletionView } from "./src/renderer/src/shared/hooks/use-completion-view";' +
 			' export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";' +
 			' export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";' +
@@ -436,6 +439,13 @@ const bundle = await build({
 		{
 			name: "sidebar-fixture",
 			setup(builder) {
+				// The sidebar's isolated links still use the navigation spy. The
+				// history adapter must share the real HashRouter's context.
+				builder.onResolve({ filter: ROUTER_MODULE }, ({ importer, path }) =>
+					importer.endsWith("desktop-navigation-router.tsx")
+						? { path, external: true }
+						: undefined,
+				);
 				for (const [index, path] of STUB_PATHS.entries()) {
 					builder.onResolve({ filter: STUB_FILTERS[index] }, () => ({
 						path,
@@ -463,6 +473,7 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => {}));
 const {
 	ChatSidebar,
+	DesktopNavigationRouter,
 	openConversation,
 	useCompletionView,
 	useCanonicalSessionsStore: store,
@@ -896,6 +907,101 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 		});
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__agentNotices = undefined;
+		globalThis.__ack = defaultAck;
+	}
+});
+
+test("Back after leaving a connecting chat cannot spend its sidebar press", async (t) => {
+	const { HashRouter, useLocation, useNavigate } = await import(
+		"react-router-dom"
+	);
+	const initial = window.location.href;
+	window.history.replaceState({ idx: 0 }, "", `#/chat/${OTHER}`);
+	store.setState({ activeSessionId: OTHER, activeDraftKey: null });
+	t.mock.getter(
+		DOM.window.Document.prototype,
+		"visibilityState",
+		() => "visible",
+	);
+	t.mock.method(document, "hasFocus", () => true);
+	t.mock.method(window, "setInterval", setInterval);
+	t.mock.method(window, "clearInterval", clearInterval);
+	let navigate;
+	let live = false;
+	const pane = { current: null };
+	function Reader() {
+		// No frontend until the first live frame, and no visible reply on
+		// return. A cleanup tied to the receipt loop would never run here.
+		useCompletionView(
+			live
+				? {
+						session_id: SESSION,
+						attention: { ...unread(SESSION), supported: true },
+					}
+				: null,
+			live,
+			pane,
+		);
+		return null;
+	}
+	function Route() {
+		navigate = useNavigate();
+		return useLocation().pathname === `/chat/${SESSION}`
+			? React.createElement(Reader)
+			: null;
+	}
+	const root = createRoot(document.createElement("div"));
+	const sidebar = await mount(PILE, (id, token) =>
+		openConversation(navigate, id, "sidebar", undefined, token),
+	);
+	const row = () =>
+		sidebar.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	const writes = () => requests.filter(({ op }) => op === "sessions.seen");
+	serve(unread(SESSION, { unseen: false, revision: [4, 4] }));
+	try {
+		await act(async () =>
+			root.render(
+				React.createElement(
+					HashRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					React.createElement(
+						DesktopNavigationRouter,
+						null,
+						React.createElement(Route),
+					),
+				),
+			),
+		);
+		await sidebar.click(row());
+		assert.equal(store.getState().readAckRearm?.replyToken, TOKEN);
+		await act(async () => navigate("/projects"));
+		assert.equal(window.location.hash, "#/projects");
+		live = true;
+		await act(async () => {
+			// Same POP bound as desktop-navigation-router.test.mjs: a failed
+			// traversal must not strand a mounted sidebar with live intervals.
+			const back = once(window, "popstate", {
+				signal: AbortSignal.timeout(500),
+			});
+			navigate(-1);
+			await back;
+		});
+		await settleFrames();
+		assert.equal(window.location.hash, `#/chat/${SESSION}`);
+		assert.equal(writes().length, 0, "Back is not a second press");
+		assert.ok(row().querySelector("[data-unread-dot]"));
+		await sidebar.click(row());
+		await act(async () => window.dispatchEvent(new Event("focus")));
+		await settleFrames();
+		assert.equal(writes().length, 1);
+		assert.equal(writes()[0].completionToken, TOKEN);
+		assert.ok(!row().querySelector("[data-unread-dot]"));
+	} finally {
+		await act(async () => root.unmount());
+		await sidebar.unmount();
+		window.history.replaceState(null, "", initial);
+		store.getState().setActiveSession(null);
+		store.setState({ readAckRearm: null });
 		globalThis.__ack = defaultAck;
 	}
 });
