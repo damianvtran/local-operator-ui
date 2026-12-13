@@ -1134,6 +1134,10 @@ const CHAT_URL_BUILDERS = {
 		count: 2,
 		why: "the rule itself: the switch's own URL, and the refusal's restore",
 	},
+	"src/renderer/src/features/chat/use-sidebar-callout-visit.ts": {
+		count: 1,
+		why: "read-only route check: a retained selection on another page must not retire the pressed session's sidebar callout",
+	},
 	/*
 	 * `onboarding/components/onboarding-modal.tsx` left this table with the
 	 * create-agent step it landed on: its `/chat/${createdAgentId}` was the ONLY
@@ -1159,6 +1163,10 @@ const CHAT_URL_BUILDERS = {
 	"src/renderer/src/features/voice/qwen-voice-controller.tsx": {
 		count: 1,
 		why: "the voice card toast's `Open` action, shown only when the voice session is NOT the one on screen (`showCardToast`), which takes the user to the conversation that is speaking - the Schedules row's case again: the session holding the voice slot may never have been opened in this window",
+	},
+	"src/renderer/src/features/chat/components/session-mention-pill.tsx": {
+		count: 1,
+		why: "inline session-mention pill anchor's hash href for native link semantics; clicks call preventDefault() and navigate atomically through SessionNavigatorProvider -> openConversation",
 	},
 };
 

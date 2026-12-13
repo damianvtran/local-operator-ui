@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "Importing",
 	"ui.settings.imports.availability_full": "full",
 	"ui.settings.imports.availability_metadata_only": "index only",
-	"ui.settings.imports.availability_unsupported": "unsupported"
+	"ui.settings.imports.availability_unsupported": "unsupported",
+	"ui.settings.imports.load_more": "Load older conversations",
+	"ui.settings.imports.loading_more": "Loading older conversations...",
+	"ui.settings.imports.shown_count": "Showing {shown, number} of {total, number}"
 }

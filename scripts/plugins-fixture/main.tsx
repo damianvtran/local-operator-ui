@@ -17,8 +17,9 @@ import { useCanonicalSessionsStore } from "../../src/renderer/src/shared/store/c
 import { useConversationInputStore } from "../../src/renderer/src/shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "../../src/renderer/src/shared/store/ui-preferences-store";
 import {
+	PROJECT,
 	SESSION,
-	catalogue,
+	expandedCatalogue,
 	makeBridge,
 	managedRow,
 	mcpRow,
@@ -43,11 +44,26 @@ const rows =
 		? []
 		: mode === "legacy"
 			? []
-			: catalogue.map((row) =>
+			: expandedCatalogue.map((row) =>
 					row.id === "github"
 						? { ...row, installed: true, enabled: true, server_name: "github" }
 						: row,
 				);
+const connected = (
+	name: string,
+	url: string,
+	toolCount: number,
+	patch: Parameters<typeof mcpRow>[1] = {},
+) =>
+	mcpRow(name, {
+		endpoint: { command: null, url, endpoint_redacted: false },
+		status: "connected",
+		status_basis: "live",
+		tool_count: toolCount,
+		tool_count_basis: "live",
+		actions: ["test", "reauth", "sign_out", "remove"],
+		...patch,
+	});
 const { bridge } = makeBridge({
 	rows,
 	aida: { name: params.get("chief") ?? undefined },
@@ -57,6 +73,28 @@ const { bridge } = makeBridge({
 		mode === "empty"
 			? []
 			: [
+					mcpRow("google-workspace", {
+						transport: "local_command",
+						endpoint: { command: "uvx", url: null, endpoint_redacted: false },
+						status: "connected",
+						status_basis: "live",
+						actions: ["test", "remove"],
+					}),
+					connected("slack", "https://mcp.slack.com/mcp", 18),
+					connected("linear", "https://mcp.linear.app/mcp", 25),
+					connected("posthog", "https://mcp.posthog.com/mcp", 63),
+					connected("hubspot", "https://mcp.hubspot.com/mcp", 14),
+					connected("notion", "https://mcp.notion.com/mcp", 22),
+					mcpRow("minerva-qa", {
+						endpoint: {
+							command: null,
+							url: "https://mcp.qa.gominerva.com/mcp",
+							endpoint_redacted: false,
+						},
+						status: "needs_sign_in",
+						auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+						actions: ["sign_in", "test", "remove"],
+					}),
 					managedRow("github", true),
 					mcpRow("fixture-local-command", { transport: "local_command" }),
 					mcpRow("fixture-import", {
@@ -69,6 +107,33 @@ const { bridge } = makeBridge({
 						actions: ["test"],
 					}),
 				],
+	projectServers:
+		mode === "project"
+			? [
+					mcpRow("project-db", {
+						scope: "project",
+						project_cwd: PROJECT,
+						transport: "local_command",
+						endpoint: { command: "npx", url: null, endpoint_redacted: false },
+						source: {
+							kind: "local-operator",
+							path: `${PROJECT}/.local-operator/mcp.json`,
+							editable: true,
+							owned_scope: "project",
+						},
+						actions: ["test", "remove"],
+					}),
+				]
+			: undefined,
+	signInOutcome:
+		mode === "no-browser"
+			? () => ({ browser_opened: false })
+			: mode === "signin-failed"
+				? () => ({
+						status: "failed",
+						message: "The server rejected the redirect address.",
+					})
+				: undefined,
 	legacySession: {
 		servers: [
 			{
@@ -147,7 +212,11 @@ function SettingsFixturePanel() {
 	const content = (
 		<SettingsPanel id="integrations" active={panel === "integrations"}>
 			<McpManagementSection
-				sessionId={mode === "legacy" ? SESSION : (active ?? undefined)}
+				sessionId={
+					mode === "legacy" || mode === "project"
+						? SESSION
+						: (active ?? undefined)
+				}
 				highlightServer={request?.mcp}
 				requestNonce={request?.nonce}
 			/>

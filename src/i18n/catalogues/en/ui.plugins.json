@@ -18,7 +18,7 @@
 	"ui.plugins.provider_setup_note": "This provider has its own setup and approval requirements.",
 	"ui.plugins.google_verification": "Public Gmail sign-in is unavailable pending Google verification.",
 	"ui.plugins.microsoft_setup": "Set up in chat",
-	"ui.plugins.microsoft_note": "To start setup, the local owner must review and send the draft in a new local chat.",
+	"ui.plugins.microsoft_note": "Connect Outlook mail, calendar, OneDrive, and SharePoint. Review and send the setup draft to start.",
 	"ui.plugins.microsoft_unavailable": "Only the local owner can set up Outlook. A supported backend and a local chat are required.",
 	"ui.plugins.search": "Search plugins",
 	"ui.plugins.clear_search": "Clear search",
@@ -41,6 +41,7 @@
 	"ui.plugins.reset_filters": "Reset filters",
 	"ui.plugins.docs_only": "Documentation only",
 	"ui.plugins.gcloud_setup": "Set up gcloud in chat",
+	"ui.plugins.gcloud_setup_with_chief": "Set up gcloud with {name}",
 	"ui.plugins.gcloud_note": "Signing in to Google Cloud CLI does not connect Gmail.",
 	"ui.plugins.setup_draft_busy": "The chief of staff’s chat already has a draft. Finish or clear it, then try again.",
 	"ui.plugins.setup_with_chief": "Set up with {name}"

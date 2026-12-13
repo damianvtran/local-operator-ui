@@ -94,6 +94,7 @@ import { cn } from "@shared/lib/utils";
 import {
 	CATALOGUE_HEAD_PAGE,
 	LEGACY_CATALOGUE_PAGE,
+	type SidebarCallout,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
@@ -1428,8 +1429,15 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * identity moves, and a switch from this column moves both.
 	 */
 	const handleSelectConversation = useCallback(
-		(id: string, replyToken?: string) =>
-			void openConversation(navigate, id, "sidebar", undefined, replyToken),
+		(id: string, replyToken?: string, callout?: SidebarCallout) =>
+			void openConversation(
+				navigate,
+				id,
+				"sidebar",
+				undefined,
+				replyToken,
+				callout,
+			),
 		[navigate],
 	);
 	const handleStageDraft = useCallback(

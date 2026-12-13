@@ -1205,7 +1205,7 @@ test("the needs-you band is a subset of the running codes", () => {
  * live row beyond it (A1), so a RUNNING row inside the next slice was drawn the
  * moment it fell outside the window - counting it as something a press reveals
  * is the overstatement the review measured (`Show 15 more chats` revealing 14).
- * `pageReveal` is the number the label now names: the rows the press will
+ * `pageReveal.add` is the number the label now names: the rows the press will
  * actually ADD over the rows held.
  */
 const REVEAL_DONE = (index) => ({
@@ -1233,19 +1233,18 @@ test("pageReveal names what a press adds: the review's 14, not the 15 the slice 
 		"remaining counts every withheld row, the live stray excepted",
 	);
 	assert.equal(
-		pageReveal(arranged, 0, page.remaining),
+		pageReveal(arranged, 0).add,
 		14,
 		"the revealed count must subtract the live row the window already drew",
 	);
 });
 
-test("pageReveal is bounded by held rows and states the rung when every slice row is live", () => {
+test("pageReveal is bounded by held rows and skips rungs where every row is live", () => {
 	// Fewer held rows than the slice: the reveal is what is actually there.
 	const rows = Array.from({ length: 12 }, (_, index) => REVEAL_DONE(index));
-	assert.equal(pageReveal(rows, 0, 2), 2);
-	// A slice whose every row is LIVE (so already drawn): the press only moves
-	// the rung, and the sentence falls back to the bounded step - five rows are
-	// still withheld beyond the live band, so the foot still draws.
+	assert.deepEqual(pageReveal(rows, 0), { next: 1, add: 2 });
+	// The first rung is all live work. One press should reach the five
+	// completed rows beyond it, or fetch the tail if the live band ends there.
 	const live = Array.from({ length: 15 }, (_, index) =>
 		A1_BUSY(`rev-live-${String(index).padStart(2, "0")}`, {
 			created_at: (NOW - (10 + (index + 1) / 16) * 3600) / 1000,
@@ -1262,9 +1261,7 @@ test("pageReveal is bounded by held rows and states the rung when every slice ro
 	const arranged = pageOrder(allLive, "recent", "active");
 	const page = pageRows(arranged, { limit: pageLimit(0) });
 	assert.equal(page.remaining, 5, "only the completed band beyond is withheld");
-	assert.equal(
-		pageReveal(arranged, 0, page.remaining),
-		5,
-		"the rung-only fallback is the bounded step",
-	);
+	assert.deepEqual(pageReveal(arranged, 0), { next: 2, add: 5 });
+	const atCursor = arranged.slice(0, 25);
+	assert.deepEqual(pageReveal(atCursor, 0), { next: 2, add: 0 });
 });

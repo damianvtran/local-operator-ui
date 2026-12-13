@@ -236,6 +236,10 @@ const IDENTICAL_OK = new Map([
 		"fr:ui.chat.thread_search.role.agent",
 		"French cognate: the role name for an agent turn is « Agent », same spelling; scoped to fr so other locales still translate it",
 	],
+	[
+		"fr:ui.chat.session_mention.agent",
+		"French glossary cognate « Agent » (glossary.md §2: agent -> agent), the native metadata label inside the inline session-mention hover card, not an English stub; independently audited by 52a5a6831a4b-session-mention-fr (receipt i18n/receipts/52a5a6831a4b-session-mention-fr.json, 0 blocker / 0 major). Scoped to French only.",
+	],
 	/*
 	 * The slash-argument headings the C1/C4 change added (i18n programme). The
 	 * three French words ARE the French UI nouns - « Effort », « Agents »,

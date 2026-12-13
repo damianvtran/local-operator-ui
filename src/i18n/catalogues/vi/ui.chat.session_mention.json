@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "Tác nhân",
+	"ui.chat.session_mention.aria_fallback": "{title}, mở phiên",
+	"ui.chat.session_mention.aria_with_status": "{title}, {status}, mở phiên",
+	"ui.chat.session_mention.click_to_open": "Nhấp để mở phiên",
+	"ui.chat.session_mention.device": "Thiết bị",
+	"ui.chat.session_mention.folder": "Thư mục",
+	"ui.chat.session_mention.session_id": "ID phiên",
+	"ui.chat.session_mention.team": "Nhóm",
+	"ui.chat.session_mention.updated": "Cập nhật"
+}

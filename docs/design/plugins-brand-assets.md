@@ -1,6 +1,6 @@
 # Plugin provider artwork
 
-This inventory covers the 17 provider IDs in the Desktop Plugins catalog. At
+This inventory covers the 47 provider IDs in the Desktop Plugins catalog. At
 operator direction, the catalog uses original, publicly retrievable provider
 artwork to identify the named integrations instead of text abbreviations. The
 marks are decorative: plugin names stay text, and the artwork does not signal
@@ -32,23 +32,53 @@ with its documented artwork and keep the API name explicit.
 
 | Catalog ID | First-party source | Artwork used |
 | --- | --- | --- |
+| `airtable` | [Airtable homepage](https://www.airtable.com/) header inline `<svg viewBox="0 0 200 170">` (`style="shape-rendering:geometricPrecision"`) | Standalone monochrome Airtable isometric mark without wordmark: original dark ink `#181D26` on light and white `#FFFFFF` on dark. |
+| `amplitude` | [Amplitude Docs](https://amplitude.com/docs) → [first-party brand favicon PNG](https://amplitude.com/docs/images/brand/favicon.png) | Signature Amplitude blue circular badge with white wave-A mark in both schemes. |
+| `asana` | [Asana homepage](https://asana.com/) header inline `<svg aria-labelledby="asana-logo-title">` → `path.styles_logo-link__asana-icon__*` | Standalone three-dot coral mark (`#F06A6A`) without wordmark, reused in both schemes. |
 | `atlassian` | [Atlassian-published `@atlaskit/logo` 23.4.0](https://registry.npmjs.org/@atlaskit/logo/-/logo-23.4.0.tgz) | Standalone Atlassian icon and exact per-appearance brand blues from the package, not Jira or Confluence. |
+| `box` | [Box Developer Portal](https://developer.box.com/) → [sidebar brand SVG](https://mintlify.s3.us-west-1.amazonaws.com/box/images/sidebar/box.svg) | Official `#0061D5` rounded square with white `box` mark in both schemes. |
+| `canva` | [Canva homepage](https://www.canva.com/) → [first-party site icon PNG](https://static.canva.com/domain-assets/canva/static/images/android-192x192-2.png) | Full-color teal-to-violet gradient circle with white script C on transparent canvas in both schemes. |
+| `clickup` | [ClickUp Brand Guidelines](https://clickup.com/brand) → [v4 gradient logomark SVG](https://clickup.com/assets/brand/v4/Logomark-gradient.svg) | Standalone ClickUp gradient logomark in both schemes, without wordmark. |
+| `cloudflare` | [Cloudflare homepage](https://www.cloudflare.com/) → [standalone cloud SVG](https://www.cloudflare.com/logo.svg) | Official orange-gold Cloudflare cloud without wordmark, reused in both schemes. |
+| `databricks` | [Databricks Press Kit](https://www.databricks.com/company/newsroom/press-kit) → [standalone icon SVG](https://www.databricks.com/sites/default/files/2024-10/Databricks-Logo-Icon.svg?v=1730232694) | Standalone `#FF3621` stacked diamonds mark in both schemes, without wordmark. |
+| `datadog` | [Datadog Newsroom](https://www.datadoghq.com/newsroom/press-releases/) → [official Logo Assets ZIP](https://corp.dd-static.net/zip/Logo_Assets.zip) | Standalone Bits icon SVGs from the press kit: purple RGB (`dd_icon_rgb.svg`) on light and white (`dd_icon_white.svg`) on dark for dark-canvas legibility. |
+| `docusign` | [DocuSign Brand Site](https://brand.docusign.com/) → [first-party webClip icon PNG](https://cdn.prod.website-files.com/67d160f23e7ffa1df49339fc/67f630081f892ee61553e31f_webClip%20(1).png) | Official 2024 violet and coral overlapping D mark on transparent canvas in both schemes. |
+| `dropbox` | [Dropbox homepage](https://www.dropbox.com/) → [nav icon SVG](https://fjord.dropboxstatic.com/warp/conversion/dropbox/warp/icons/Dropbox-logo-nav.svg?id=d587e174-e284-42e8-a18c-85c0d8e57e9e) | The four unchanged `#0061FE` diamond paths from Dropbox’s nav icon on a transparent canvas without the white container tile, reused in both schemes. |
 | `figma` | [Figma logo kit](https://static.figma.com/uploads/4fbf4d754dbbc027ba1530205f8747cd97d532e5) and [Brand Book](https://static.figma.com/uploads/6645755656177435f83e10b48d9947645b55a033) | Existing mono-line icon: black on light and white on dark, with the source inset. |
+| `fireflies` | [Fireflies.ai homepage](https://fireflies.ai/) → [first-party icon PNG](https://fireflies.ai/icon.png) | Standalone magenta-to-violet gradient F mark on transparent canvas in both schemes (excess transparent margin trimmed to fit 88×88 on 96×96). |
 | `github` | [GitHub Brand Toolkit](https://brand.github.com/foundations/logo) and [GitHub logo kit](https://brand.github.com/GitHub_Logos.zip) | Invertocat artwork without a wordmark: original black on light and white on dark. |
 | `gitlab` | [GitLab Press Kit](https://about.gitlab.com/press/press-kit/) and [RGB logomark SVG](https://about.gitlab.com/images/press/gitlab-logo-500-rgb.svg) | Full-color tanuki in both schemes, without a backing plate. |
 | `google-developer-knowledge` | [Exact Google-published Antigravity Marketplace listing](https://antigravity.google/docs/marketplace/#plugin-official-google-developer-knowledge) and its [Google for Developers chevrons](https://www.gstatic.com/images/branding/productlogos/google_developers/v8/192px.svg) | The artwork Google uses for this exact integration, not a dedicated API logo. Reused in both schemes. |
 | `google-workspace` | [Google Workspace homepage](https://workspace.google.com/) links the [standard gradient G site icon](https://www.gstatic.com/images/branding/googleg_gradient/1x/googleg_gradient_standard_20dp.png); we use [Google’s matching higher-resolution PNG](https://www.gstatic.com/images/branding/googleg_gradient/2x/googleg_gradient_standard_48dp.png) | The compact publisher identity used by the Workspace site, not a bespoke suite logo or a Gmail/Drive substitution. The suite wordmark is about 24×3px in this slot. Reused in both schemes. |
+| `grafana-cloud` | Official [Grafana repository](https://github.com/grafana/grafana) → [standalone Grafana icon SVG](https://raw.githubusercontent.com/grafana/grafana/main/public/img/grafana_icon.svg) | Official orange-gold Grafana swirl mark without wordmark, reused in both schemes. |
+| `granola` | [Granola homepage](https://www.granola.ai/) header inline `<svg viewBox="0 0 5017 1350">` spiral subpath | Standalone Granola spiral mark without wordmark: original `#1E1E1E` on light and `#FFFFFF` on dark, trimmed and centered at 88×88 on 96×96. |
 | `hubspot` | [HubSpot Company News](https://www.hubspot.com/company-news), `.blog-nav-logo-sprocket` → [standalone sprocket SVG](https://www.hubspot.com/hubfs/Media%20Assets/Blog/Navigation/sprocket.svg) | Original orange standalone sprocket in both schemes. The media kit’s full wordmark is not the source of this mark. |
+| `intercom` | [Intercom Sign-in](https://app.intercom.com/admins/sign_in) inline `<svg viewBox="0 0 37 36">` | Standalone Intercom chat-bubble mark without wordmark: original black on light and `#FFFFFF` on dark. |
 | `linear` | [Linear Brand Guidelines](https://linear.app/brand) and [brand assets v3](https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3) | Existing standalone logomark: dark ink on light and white on dark. |
 | `microsoft-365` | [Pinned archive of Microsoft’s 2022 rebrand page](https://web.archive.org/web/20221016005450/https://www.microsoft365.com/): `svg#image-2` before `h1#hero-header` (“Office is becoming Microsoft 365”) | Original gradient Microsoft 365 suite loop in both schemes, not the Copilot mark or corporate Microsoft squares. |
 | `minerva` | [Minerva](https://www.gominerva.com/) and its [MCP announcement](https://www.gominerva.com/post/october-2026-product-updates-screening-improvements-and-mcp); first-party SVG exports containing the [white wing](https://www.gominerva.com/_next/static/media/logo-mark-light.0l5bhiuudme_-.svg) and [dark-purple wing](https://www.gominerva.com/_next/static/media/logo-mark.2j2xu8jguhfqk.svg) | The operator-requested wing only, unchanged: dark purple on light and white on dark. |
+| `miro` | [Miro homepage](https://miro.com/) `link[rel="icon"]` → [first-party icon PNG](https://framerusercontent.com/images/6FBG66PBxjV2QFaDfIdUi5mi9A.png) | Official yellow rounded-square Miro M icon on transparent canvas, reused in both schemes. |
+| `monday` | [monday.com homepage](https://monday.com/) → [standalone symbol SVG](https://dapulse-res.cloudinary.com/image/upload/remote_mondaycom_static/img/monday-logo-2.svg) | Original `#FB275D` / `#FFCC00` / `#00CA72` three-shape mark without its white container `<rect>`, reused in both schemes. |
+| `netlify` | [Netlify homepage](https://www.netlify.com/) → [first-party adaptive icon SVG](https://www.netlify.com/favicon/v2/icon.svg) | Standalone Netlify spark using the SVG’s own light (`#131619`) and dark (`@media (prefers-color-scheme: dark)` → `#FFFFFF`) fills. |
 | `notion` | [Notion product page](https://www.notion.com/product) and [Notion Block Sticker SVG](https://www.notion.com/front-static/shared/logos/block-sticker.svg) | The first-party site asset depicts the same standalone N cube as the masthead. Its original black and white artwork works in both schemes. |
+| `pagerduty` | [PagerDuty homepage](https://www.pagerduty.com/) → [first-party icon SVG](https://www.pagerduty.com/favicon/prod/icon.svg) | Official `#04AC38` green tile with white P monogram, reused in both schemes. |
+| `paypal` | [PayPal Newsroom Media Resources](https://newsroom.paypal-corp.com/media-resources) → [2024 Monogram ZIP](https://newsroom.paypal-corp.com/download/PayPal-Monogram-Logo-2024.zip) | Official 2024 full-color double-P monogram (`PayPal-Monogram-FullColor-RGB.png`) on transparent canvas in both schemes. |
+| `plaid` | [Plaid homepage](https://plaid.com/) → [first-party pinned-tab SVG](https://plaid.com/assets/img/favicons/safari-pinned-tab.svg) | Standalone Plaid woven grid mark without wordmark: original black on light and `#FFFFFF` on dark. |
 | `posthog` | [PostHog square logomarks](https://brand.posthog.com/logo): [gradient PNG](https://brand.posthog.com/logo/posthog-logomark-square.png) and [white PNG](https://brand.posthog.com/logo/posthog-logomark-square-white.png) | Existing square integration logomark: gradient on light and white on dark, not the mascot. |
+| `salesforce` | [Salesforce Newsroom](https://www.salesforce.com/news/) → [first-party cloud SVG](https://www.salesforce.com/news/wp-content/uploads/sites/3/2026/07/salesforce-favicon.svg) | Standalone `#00A1E0` Salesforce cloud without wordmark, reused in both schemes. |
 | `sentry` | [Sentry’s official logo exporter](https://sentry.io/branding/), `div[data-logo-tool][data-glyph]` and the [exporter script](https://sentry.io/_astro/logo-tool.astro_astro_type_script_index_0_lang.DRps0VwO.js?dpl=dpl_7FKjrkBMQiu5vVNszfeZ8KnUhoVd) | Glyph / Transparent / Fit, no added clear space, using the exporter’s dark ink on light and white on dark. |
+| `shopify` | [Shopify Brand Assets](https://www.shopify.com/brand-assets) → [official brand ZIP](https://shopify-assets.shopifycdn.com/static/brand-assets/shopify-brand-assets.zip) | Official standalone green shopping bag glyph (`02-glyph/svg/glyph-color.svg`) in both schemes, without wordmark. |
 | `slack` | [Slack Media Kit](https://slack.com/media-kit) and [Slack homepage](https://slack.com/) → [standalone logo SVG](https://a.slack-edge.com/1f40066/marketing/img/nav/logo.svg) | Multicolor hash in both schemes; no wordmark or Salesforce lockup. |
+| `snowflake` | [Snowflake Newsroom](https://www.snowflake.com/en/news/press-releases/) → [standalone bug SVG](https://www.snowflake.com/content/dam/snowflake-site/general/icons/navigation/nav-icon_snowflake-bug.svg) | Official `#29B5E8` cyan snowflake mark without wordmark, reused in both schemes. |
+| `square` | [Square Press Logo Kit](https://squareup.com/us/en/press/logo) → [official Square Logo ZIP](https://assets.ctfassets.net/2d5q1td6cyxq/3xNJXOyxBSmmJ1lUafqHGJ/0d3bcea3bf9426dbf9a54f424e3d1fab/Square_Logo.zip) | Standalone Square 2025 jewel (501.43×501.43 viewport of the official black and white lockup SVGs): black on light and white on dark. |
 | `stripe` | [Stripe homepage](https://stripe.com/) → [first-party compact brand SVG](https://images.stripeassets.com/fzn2n1nzq965/1hgcBNd12BfT9VLgbId7By/01d91920114b124fb4cf6d448f9f06eb/favicon.svg) | The homepage calls this shape the parallelogram logo; use its original white symbol and blurple plate in both schemes. The link is the site icon, not a substitute from a third-party favicon service or a constructed S. |
 | `supabase` | [Supabase Brand Guidelines](https://supabase.com/brand) and [transparent green icon](https://supabase.com/brand-assets/supabase-icon-green-transparent.png) | Existing `supabase.png`, unchanged and reused in both schemes. |
+| `trello` | [Atlassian-published `@atlaskit/logo` 23.4.0](https://registry.npmjs.org/@atlaskit/logo/-/logo-23.4.0.tgz) (`artifacts/logo-components/trello/icon.js`) | Official Atlassian Trello icon (`#1558BC` rounded tile with white columns), reused in both schemes per `@atlaskit/logo`’s `brand` appearance map. |
 | `vercel` | [Vercel Geist Brand Assets](https://vercel.com/geist/brands.md): [black SVG](https://vercel.com/geist/brands/assets/vercel-symbol-black.svg) and [white SVG](https://vercel.com/geist/brands/assets/vercel-symbol-white.svg) | Standalone Vercel triangle, black on light and white on dark. |
+| `webflow` | [Webflow homepage](https://webflow.com/) → [official blue mark SVG](https://dhygzobemt712.cloudfront.net/Mark/Mark_Logo_Blue.svg) | Standalone `#146EF5` blue W mark without wordmark, reused in both schemes. |
+| `wix` | [Wix Design Assets](https://www.wix.com/about/design-assets) → [official logo ZIP](https://9ab0d111-ec70-4f4c-900e-a9399b76d84c.usrfiles.com/archives/9ab0d1_a1c94e33202642618be2265c769c77b9.zip) | Official Wix SVG wordmarks from the press kit: black ink (`Wix logoW.svg`, for white/light backgrounds) on light and white ink (`Wix logoB.svg`, for black/dark backgrounds) on dark. |
+| `zapier` | [Zapier CDN](https://cdn.zapier.com/zapier/images/logos/zapier-logomark.png) (matching [Zapier Brand Guidelines](https://brand.zapier.com/) App Icon) | Official `#FF4F00` rounded-square logomark with white `zapier`, transparent rounded corners, reused in both schemes. |
+| `zoom` | [Zoom Download & Sign-in](https://zoom.us/download) → [first-party 180×180 site icon PNG](https://st1.zoom.us/zoom-180x180.png) | Official blue circular `zm` icon on transparent canvas, reused in both schemes. |
 
 Artwork remains the property of its respective owners. Keep the provenance
 record with the assets and do not imply permission for reuse on other surfaces.
@@ -136,5 +166,69 @@ is part of the supplied artwork; no renderer background was added.
 | `vercel-on-dark.png` | `vercel-symbol-white.svg` | 96×84, 1,334 B | `b9d0609118db4332f29e69efae32a8992136e3396a556c24467222992d5b6ead` | `bbc7fe91af3d1e36c3460b3ebb796229523871fd29c34535cca34f1d7113e588` |
 | `vercel-on-light.png` | `vercel-symbol-black.svg` | 96×84, 1,044 B | `1c1507a4a4742f992a689fcb6b61ac8c48c62e1110509b68121356154e67ed91` | `812f203d762084666abee524520dfd9ac41bed7e363a6a5051976f7c96f774e0` |
 
-Total: 25 local PNGs (109,093 bytes), covering all 17 catalog IDs in both
-appearances. The nine pre-existing files were left unchanged.
+### Expanded catalog artwork (30 added providers)
+
+First-party sources checked 2026-12-13. Archive SHA-256 digests:
+
+- Datadog `Logo_Assets.zip`: `1c0e257aec1eb350b791b892fd3c484effe0358e59f67fb461fbefd1347926e3`
+- PayPal `PayPal-Monogram-Logo-2024.zip`: `47e65edd9b1932ab8bdb7b4fa741d342fffbafd9ddadffb5bfea9d9a153ab430`
+- Shopify `shopify-brand-assets.zip`: `d2f649cdb708dbf65641355d2795a7800da209218bbdd717c44cac28c54e3e7e`
+- Square `Square_Logo.zip`: `f7a4ff1249cd07994fe8ded18b4d9bf36cbc25c949204c0c651c1b67a98e4a03` (inner `Square_Logo_2025_Black.svg`: `645252c865cb981bce85265ffa79869ce07fde96a0e0857f055e428bc7d094dd`; `Square_Logo_2025_White.svg`: `82c1a213b5c76d4152512e7774774b9382f66c14e00e255bfd411f4d52ff90da`)
+- Wix design-assets ZIP: `1745bbc5e468c3699de707df975d12d76d62ddd9199356d73488ee746edccb52`
+- Atlassian `@atlaskit/logo` 23.4.0 tarball (reused from above): `package/dist/esm/artifacts/logo-components/trello/icon.js` is pinned by `37519ce34e366f08718838c57213fdf2434e74c186e4d7291a17b043818a8713`
+- Granola homepage inline header SVG (`viewBox="0 0 5017 1350"`): `de41e1d214b70b8ca349197f1a6169b7cc90e98dff701b52f1bead345ea4af3b`
+
+Vector inputs were inspected as offline XML and rasterized with `rsvg-convert`
+2.62.3 to at most 96px on the long edge (preserving aspect ratio), then
+re-encoded with ImageMagick 7.1.2-18 (`-strip -define png:compression-level=9
+PNG32:`) as metadata-free 8-bit RGBA. Raster first-party PNGs (`amplitude`,
+`canva`, `docusign`, `fireflies`, `miro`, `paypal`, `zapier`, `zoom`) were
+downsampled with ImageMagick Mitchell filter (`-resize '96x96>'`). Like GitLab
+above, `fireflies` and `granola` were trimmed of excess transparent margin and
+centered within 88×88 on a 96×96 transparent canvas; `dropbox` and `monday`
+omitted their white container `<rect>` elements and trimmed transparent margin
+while keeping natural aspect ratio.
+
+| Bundled PNG | Exact source or extraction (linked above) | Size | Source SHA-256 | Bundled SHA-256 |
+| --- | --- | --- | --- | --- |
+| `airtable-on-dark.png` | Homepage inline geometricPrecision mark SVG, white fill (#FFFFFF) | 96×82, 1,507 B | `ab796d511a27bae19a55f2575db68ca1a7c2267098c500f40d4323f5a7d4e0e8` | `f8ba4b5ff62357ddf9642ea63bc01dc4db3fb38731797adb7b80153a91dd51ed` |
+| `airtable-on-light.png` | Homepage inline geometricPrecision mark SVG (#181D26) | 96×82, 2,061 B | `d1551bf2bb189bd928d19020b43111a8592ad38efaae1c9e4123895a5cd61940` | `9dbb50f3e6d2473fd542b170d3b8ea1f6b7a5f286974eeb0079d22a7c34bca6f` |
+| `amplitude-on-light.png` | `docs/images/brand/favicon.png` (180×180) | 96×96, 6,338 B | `a86c0cd54059860c0e837ebea7f917bc1e7ca1a6ad01dc9781eea436b9a20b5f` | `29f8d4a0e99e828fe8855984d42dba44deeb8138b40260c1fa7ea02f9a9a2310` |
+| `asana-on-light.png` | Homepage header inline `path.styles_logo-link__asana-icon__*` SVG (#F06A6A) | 96×89, 2,437 B | `4dc264ca75700bd3af0c062690fbfbbf6bfbd0104a4703d68faccf6d6369f713` | `c5b03fcc51acd8c5999b3f1a2780042dd6cbc45d7dcb9dbfe8efbe53a50ebd9a` |
+| `box-on-light.png` | Developer portal sidebar `box.svg` (#0061D5) | 96×96, 3,133 B | `e873809e08da591a6e161ff06ff20cb8d0e0c09464a36421b75f2d11130c2884` | `921909a0baacb69f4a32421a88de6a3ebc0fd62347f4a3bd901b3d4f06c048a8` |
+| `canva-on-light.png` | `android-192x192-2.png` | 96×96, 9,131 B | `ede510e40cb6191b2eb42ae7aebe8d0c45a4714eac2c80ab4bacb2d53d54ed4a` | `1064952155541badf9d5e3a110e3083263ef26b2c5cf865e6f3179ecf4e9777b` |
+| `clickup-on-light.png` | `assets/brand/v4/Logomark-gradient.svg` | 96×96, 3,157 B | `a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017` | `e314e99fa4daf45ae19d33b0360a2def6622076e1899d20f0d2222776eca9ee9` |
+| `cloudflare-on-light.png` | `cloudflare.com/logo.svg` | 96×44, 1,591 B | `c9ec1d5d5e4b0924666756a70179395c26b010372f8d7eec3539575281cebf1b` | `024a435ad9e781873993180fb8e1cdb6e8d740eda06b0ca57cff0cbffaa3a002` |
+| `databricks-on-light.png` | `2024-10/Databricks-Logo-Icon.svg` | 85×96, 3,778 B | `7de87fef1567963690991896469ad7ed29e29c57c12c42822fca78e3f09f40e2` | `835287ed3e7a3b78cce33593408122e7738cbce02c4c1516b9383dcbe4c3f306` |
+| `datadog-on-dark.png` | `Logo Assets/DD Vector Logos/Icon/SVG/dd_icon_white.svg` | 85×96, 3,279 B | `846d2ee9685255f043eb26f067bb01b1a1411790f0808b8b137fe2caed271b17` | `115a5803d59df46e8335e5bca3fc4fe32ccb9435baac6b314ce772c55af0e370` |
+| `datadog-on-light.png` | `Logo Assets/DD Vector Logos/Icon/SVG/dd_icon_rgb.svg` | 90×96, 6,084 B | `6152f2da16af0e769dc44d62613eb4129af93796d9ca7dba2d50b4f12d274d90` | `7d7e770208fd17814cbce9890631b9aafc6e0fa90316a846346df07e13f1bc18` |
+| `docusign-on-light.png` | `brand.docusign.com` webClip icon PNG (256×256) | 96×96, 1,420 B | `1a96aa984d83d0bdbf7f500df10671115769dfcf179328b7db8110cef3aa9d3e` | `b6a8ab3342b0ad58a10d95cba6e0f1535b211cda162e7031b40152ca433e5f77` |
+| `dropbox-on-light.png` | `Dropbox-logo-nav.svg` blue diamond paths without container tile | 96×80, 2,294 B | `e2c05d2a02b18dad5859a63a72199f6a4e2650790c74013aaf9155dd9a9cd4ce` | `3545f15ce72044b66a5d5fc2c3f64c5d72332520c77549536c2cc4b741a3cabb` |
+| `fireflies-on-light.png` | `fireflies.ai/icon.png` (512×512, trimmed excess margin, centered 88×88 on 96×96) | 96×96, 4,706 B | `ae4bf3e2208a6e3eebf4b33e469f0eb8fdfb0393a4873cffeb70aa1b1f5bee9d` | `082b2280c1b49777a1b1e68a7e60c6a114a0ccaec78d7ef62664ac1a2cea5241` |
+| `grafana-cloud-on-light.png` | `grafana/grafana` `public/img/grafana_icon.svg` | 93×96, 4,302 B | `50806d5a65779e79f746398570e0fc322d5de55e19f0be87a275963f0947bb5e` | `6925a34700e6fbced26cb3972653032f83b314b5f797a3e22f46d6ded85c41c5` |
+| `granola-on-dark.png` | Homepage header inline spiral subpath SVG, white fill (#FFFFFF) | 96×96, 3,501 B | `adb8a6d9e718c1a21a0a00d9775d95cc7666431040f440255aad3fd68cec0530` | `bfe6a12197de0e887d8eb7be1999eb012b81765356cbc4e2b1cbb41f7e763a63` |
+| `granola-on-light.png` | Homepage header inline spiral subpath SVG (#1E1E1E) | 96×96, 4,551 B | `8fadac9380da65be04d6b8d7cb4f3081fc071ce1d466a89a3009e21b9f4ce650` | `90032925fb0cef819542e108b6061c5b26ad5c90d81da8ad9ac56dfcce6b934e` |
+| `intercom-on-dark.png` | `app.intercom.com/admins/sign_in` inline 37×36 SVG, white fill (#FFFFFF) | 96×96, 1,823 B | `cad96ad5723fda8ae302247ced12dcfac083ca59fa5323d881e0e6c2dd25eb98` | `bda6dd27b1a541f4f6350456dd398f1ca72a659cb1efa639137985f3a4a96270` |
+| `intercom-on-light.png` | `app.intercom.com/admins/sign_in` inline 37×36 SVG (black) | 96×96, 1,607 B | `cdc531213d1a5c5eaeaaf0c7620d79b21f021d16fe2af344de6dc5aa31512599` | `9b6b381339217f49b57058fef3afebeabe68b7164c905029c5d8c9cd9bdf5581` |
+| `miro-on-light.png` | `miro.com` `link[rel="icon"]` PNG (128×128) | 96×96, 5,231 B | `6d1a97e6922fee40efab035b669d1feb74d54074721b968321183a715213b605` | `8150f80d86b7a653551d641453f4fe0a696527fd1c3825d1bdcad410edb9fe25` |
+| `monday-on-light.png` | `remote_mondaycom_static/img/monday-logo-2.svg` without white backing rect | 96×56, 2,763 B | `447bfacf85c11a4ca30fbb1a6631fbff25a7bf0639ab6cfb5234a99ab60017d5` | `a6355244e71203b808564e89a2e3b03191647027978880b7bb153a0a304a1322` |
+| `netlify-on-dark.png` | `favicon/v2/icon.svg` dark media-query fill (#FFFFFF) | 96×96, 1,138 B | `7df36fe6bffba33990216059a13d2ea43580799a991cacf6b9960fea9e762852` | `48b4755f4f0f21eeb0b77fe6b7fc2d6abf6ea0b310d2d2f9c33acdb4b3b95253` |
+| `netlify-on-light.png` | `favicon/v2/icon.svg` light fill (#131619) | 96×96, 1,645 B | `7df36fe6bffba33990216059a13d2ea43580799a991cacf6b9960fea9e762852` | `b24eca5fd3e64b911579a8f9cbeba784f430b5bdf8d88e547131a0bbd099a832` |
+| `pagerduty-on-light.png` | `pagerduty.com/favicon/prod/icon.svg` | 96×96, 1,158 B | `cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291` | `ee9d7ad26097b4210fa9d2bd0a959d2d8c2beb1d0e19fcc5fa13c4e17c279258` |
+| `paypal-on-light.png` | `Monogram/PayPal-Monogram-FullColor-RGB.png` | 80×96, 2,302 B | `defb3ea3cd1f5ac2548c92ed55d4b6a250691f580eb6583fd6300440d6afeb9e` | `3d7ffd838dcad209cc969e6110839c70152223e547e9238255254f31095c4489` |
+| `plaid-on-dark.png` | `assets/img/favicons/safari-pinned-tab.svg`, white fill (#FFFFFF) | 96×96, 2,239 B | `55107d8a99d8236a868c5a9546d133de16cbeadae44483abbae65eea2b431bfa` | `600bf626e80ac4be353e316d56c43d6e75415960ad7a954fc86d7b67316c9a9e` |
+| `plaid-on-light.png` | `assets/img/favicons/safari-pinned-tab.svg` | 96×96, 2,090 B | `4e9187891fd62d9fad057d95503bc508fdc53a5e17b1fd49587d537d978d4d8b` | `deebf2211c9052bb169a4367a252b95f35f25ffd2e27b9c80053c899c85712b5` |
+| `salesforce-on-light.png` | `salesforce-favicon.svg` | 96×96, 1,574 B | `0e47c10118bdcdfe537f7c533dc29bf5451a6eef5be9a85b14dd532728bf7225` | `481912b6045221e37e57633accde5c20e19cfb78bd0a44a596b32030e9661d4b` |
+| `shopify-on-light.png` | `shopify-brand-assets/02-glyph/svg/glyph-color.svg` | 85×96, 3,763 B | `4db7a16ed5734680c24ed2cee13f132f4c9592727014c2e21b1bdc21bf14faee` | `7c58bc5476b12a2087f53f7804d6584e52dde300450ccd1760464c1d11b2cb97` |
+| `snowflake-on-light.png` | `nav-icon_snowflake-bug.svg` | 96×96, 4,561 B | `cfd1b104dfeb76457df026576e5b7ca9481dab96fdd4073350e5ea9eeacb9f44` | `30c35bcdfb7268a524fec01e016c8066bb9bd981bfaa348ed4e69291f8df95e3` |
+| `square-on-dark.png` | `White/Square_Logo_2025_White.svg` jewel viewport (`0 0 501.42 501.42`) | 96×96, 1,007 B | `3ff411a0f86da96588629df09df689d8e52717b4576078bf4d7385dfdb4dfd8d` | `7d08dce3f9ed84e35e489a5dd2b86d81f9037e51a12af2afe024cb90c7d71b03` |
+| `square-on-light.png` | `Black/Square_Logo_2025_Black.svg` jewel viewport (`0 0 501.43 501.43`) | 96×96, 888 B | `f800e1a44e979eae4fed0e6cd3ed1210461424814fcd3ccb646528cbd24a3603` | `76f40a3004b23ee6e1a1f75b8815a20d5793288b48edbdaa1c128b0e4b326587` |
+| `trello-on-light.png` | `@atlaskit/logo` 23.4.0 `artifacts/logo-components/trello/icon.js` render SVG | 96×96, 1,568 B | `b4b59a5ebb1c87a82d996e0ce6fa53bdf557fb2957c880afda73b627a7011bfe` | `046f697133453373805b4bb2e8adaa1a83edcfe8262ff22af23bf6f96549be9c` |
+| `webflow-on-light.png` | `Mark/Mark_Logo_Blue.svg` | 96×60, 1,686 B | `6535b9c9a2b083f3b9603324b01c745b1af096d25cc36f8288233a415456f9aa` | `bd657c672d679a8c8143d7d3cf65b1b5d2dca9a95659fc6cf6c9bdbe4fea5e05` |
+| `wix-on-dark.png` | `WixLogoNew/SVG/Wix logoB.svg` (white ink for dark/black backgrounds) | 96×38, 1,754 B | `aaba8010180c83b94798a8fee848b01651bb62ce7827bb8df1bb951f3ca0423d` | `896fbfd5d1de2a02d097f52926ea863ac5cee816d8cce15f2ebfd6b428a0a404` |
+| `wix-on-light.png` | `WixLogoNew/SVG/Wix logoW.svg` (black ink for light/white backgrounds) | 96×38, 1,616 B | `e9a4e09c0a4a4383c098957cc9d9262aa2b875ce93ea6dc6ac3af213815eb58b` | `0687bc3e0a93f7c431dbdbd6f905f29d57ba59a1bd2a0d34d1dc18133b05bc43` |
+| `zapier-on-light.png` | `cdn.zapier.com/zapier/images/logos/zapier-logomark.png` (1200×1200) | 96×96, 3,155 B | `8e5b4085efef9d074464a8ad1b40c75705160eaab492742674cfde4b099d2e25` | `e278dff6ce8fef1ee3fa2639a03d2165101b47a14af1faf6b9b8ee2e943abd8c` |
+| `zoom-on-light.png` | `st1.zoom.us/zoom-180x180.png` | 96×96, 9,198 B | `40a8a4df3859ee01f662437e3d9fd05a9d798826ac85c2af69e12e2f4a1c7261` | `ee44748c89bd2e51718ffe33e9c36bdca28ee6a82e67f99a67c51bc97dfbe4dc` |
+
+Total: 63 local PNGs (225,129 bytes), covering all 47 catalog IDs in both
+appearances. The 25 pre-existing files (109,093 bytes) were left unchanged.

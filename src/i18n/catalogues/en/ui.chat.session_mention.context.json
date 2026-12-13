@@ -1,0 +1,70 @@
+{
+	"ui.chat.session_mention.agent": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming the agent bound to the referenced conversation.",
+		"length": "One word.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.aria_fallback": {
+		"role": "accessible link name",
+		"tone": "Concise, factual spoken label.",
+		"note": "Accessible name for an inline session-mention pill when the referenced session is not loaded in the local session list. Clicking navigates to that conversation inside the app.",
+		"length": "One concise spoken phrase.",
+		"placeholders": {
+			"title": "Fallback session title from the markdown link label or short session ID, verbatim."
+		}
+	},
+	"ui.chat.session_mention.aria_with_status": {
+		"role": "accessible link name",
+		"tone": "Concise, factual spoken label.",
+		"note": "Accessible name for an inline session-mention pill when live session metadata is loaded. Clicking navigates to that conversation inside the app.",
+		"length": "One concise spoken phrase.",
+		"placeholders": {
+			"title": "Live conversation title (or fallback label), verbatim.",
+			"status": "Already localized spoken session status phrase (e.g. Working, Needs approval, Recent, unread)."
+		}
+	},
+	"ui.chat.session_mention.click_to_open": {
+		"role": "footer hint",
+		"tone": "Concise imperative hint in sentence case, no trailing punctuation.",
+		"note": "Shown at the bottom of the inline session-mention hover card when the session is not in the loaded session list (off-page, archived, or unknown), letting the reader know clicking the pill will open it.",
+		"length": "Three or four words.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.device": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming the remote device that owns a remote conversation.",
+		"length": "One word.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.folder": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming the working directory path of the referenced conversation.",
+		"length": "One word.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.session_id": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming the monospace unique identifier of the referenced session.",
+		"length": "Two words.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.team": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming the team bound to the referenced conversation.",
+		"length": "One word.",
+		"placeholders": {}
+	},
+	"ui.chat.session_mention.updated": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the inline session-mention hover card naming when the referenced conversation was last updated (relative time).",
+		"length": "One word.",
+		"placeholders": {}
+	}
+}

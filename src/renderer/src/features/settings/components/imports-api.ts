@@ -15,6 +15,25 @@ export type ImportSourceName = string;
 export type ImportAvailability = "full" | "metadata_only" | "unsupported";
 export type ImportSessionKind = "conversation" | "subagent";
 
+// Matches IMPORT_SESSIONS_DEFAULT_LIMIT in desktop-contract.ts.
+export const IMPORT_SESSIONS_PAGE_SIZE = 50;
+
+export type ImportSessionsOptions = {
+	includeSubagents?: boolean;
+	limit?: number;
+	cursor?: string;
+	query?: string;
+};
+
+export type ImportSessionsPage = {
+	sessions: ImportSession[];
+	complete: boolean;
+	hasMore: boolean;
+	nextCursor: string | null;
+	totalCount: number | null;
+	paginated: boolean;
+};
+
 export type ImportSource = {
 	source: ImportSourceName;
 	label: string;
@@ -207,6 +226,20 @@ type RawJob = {
 	result?: RawResult;
 };
 
+const mapSession = (session: RawSession): ImportSession => ({
+	source: session.source,
+	sourceId: session.source_id,
+	title: session.title ?? "",
+	cwd: session.cwd ?? "",
+	createdTs: session.created_ts,
+	updatedTs: session.updated_ts,
+	messageCount: session.message_count,
+	compactionCount: session.compaction_count,
+	kind: session.kind,
+	availability: session.availability,
+	parentSourceId: session.parent_source_id,
+});
+
 const mapWarning = (warning: RawWarning): ImportWarning => ({
 	source: warning.source,
 	sessionId: warning.session_id,
@@ -259,11 +292,15 @@ export async function fetchImportSources() {
 	const result = await desktopResult<{
 		sources: RawSource[];
 		supports_source_scoped_batches?: boolean;
+		supports_session_pagination?: boolean;
 	}>({ op: "imports.sources" });
 	return {
 		// Old cores can route memory by bare ID across sources. Only an explicit
 		// opt-in makes a multi-source request safe, even with memory enabled.
 		supportsSourceScopedBatches: result.supports_source_scoped_batches === true,
+		// Only opt into cursor pagination and server-side search when the serving
+		// core explicitly advertises support; legacy cores keep bare GET semantics.
+		supportsSessionPagination: result.supports_session_pagination === true,
 		sources: result.sources.map(
 			(source): ImportSource => ({
 				source: source.source,
@@ -280,32 +317,63 @@ export async function fetchImportSources() {
 
 export async function fetchImportSessions(
 	source: ImportSourceName,
+	options?: boolean | ImportSessionsOptions,
+): Promise<ImportSessionsPage> {
+	const normalized: ImportSessionsOptions =
+		typeof options === "boolean"
+			? { includeSubagents: options }
+			: (options ?? {});
+	const trimmedQuery = normalized.query?.trim();
+	const result = await desktopResult<{
+		sessions: RawSession[];
+		complete?: boolean;
+		has_more?: boolean;
+		next_cursor?: string | null;
+		total_count?: number | null;
+	}>({
+		op: "imports.sessions",
+		source,
+		includeSubagents: normalized.includeSubagents ?? false,
+		...(normalized.limit !== undefined ? { limit: normalized.limit } : {}),
+		...(normalized.cursor ? { cursor: normalized.cursor } : {}),
+		...(trimmedQuery ? { query: trimmedQuery } : {}),
+	});
+	const paginated = typeof result.has_more === "boolean";
+	return {
+		// Legacy cores have no partial-list marker. Only a complete list can prune.
+		complete: result.complete ?? true,
+		sessions: result.sessions.map(mapSession),
+		hasMore: paginated ? result.has_more === true : false,
+		nextCursor:
+			paginated && typeof result.next_cursor === "string" && result.next_cursor
+				? result.next_cursor
+				: null,
+		totalCount:
+			typeof result.total_count === "number" &&
+			Number.isFinite(result.total_count)
+				? result.total_count
+				: null,
+		paginated,
+	};
+}
+
+export async function checkImportSessions(
+	source: ImportSourceName,
+	sessionIds: string[],
 	includeSubagents = false,
 ): Promise<{ sessions: ImportSession[]; complete: boolean }> {
 	const result = await desktopResult<{
 		sessions: RawSession[];
 		complete?: boolean;
 	}>({
-		op: "imports.sessions",
+		op: "imports.check",
 		source,
+		sessionIds,
 		includeSubagents,
 	});
 	return {
-		// Legacy cores have no partial-list marker. Only a complete list can prune.
 		complete: result.complete ?? true,
-		sessions: result.sessions.map((session) => ({
-			source: session.source,
-			sourceId: session.source_id,
-			title: session.title ?? "",
-			cwd: session.cwd ?? "",
-			createdTs: session.created_ts,
-			updatedTs: session.updated_ts,
-			messageCount: session.message_count,
-			compactionCount: session.compaction_count,
-			kind: session.kind,
-			availability: session.availability,
-			parentSourceId: session.parent_source_id,
-		})),
+		sessions: result.sessions.map(mapSession),
 	};
 }
 

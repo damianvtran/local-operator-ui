@@ -98,3 +98,31 @@ export const selectAllWithinCap = (
 	}
 	return { selected: next, capped };
 };
+
+/**
+ * Append an older page while preserving existing row order and identity.
+ * Skipping duplicate `sourceId`s keeps the visible DOM stable if a file's
+ * mtime shifted across the cursor boundary between page fetches.
+ */
+export const mergeSessionPages = (
+	existing: ImportSession[],
+	incoming: ImportSession[],
+): ImportSession[] => {
+	if (!incoming.length) return existing;
+	if (!existing.length) {
+		const seen = new Set<string>();
+		return incoming.filter((row) => {
+			if (seen.has(row.sourceId)) return false;
+			seen.add(row.sourceId);
+			return true;
+		});
+	}
+	const seen = new Set(existing.map((row) => row.sourceId));
+	const appended: ImportSession[] = [];
+	for (const row of incoming) {
+		if (seen.has(row.sourceId)) continue;
+		seen.add(row.sourceId);
+		appended.push(row);
+	}
+	return appended.length ? [...existing, ...appended] : existing;
+};

@@ -101,6 +101,7 @@ import enUiChatRemoteCompute from "./catalogues/en/ui.chat.remote_compute.json";
 import enUiChatResponseActions from "./catalogues/en/ui.chat.response_actions.json";
 import enUiChatRunControls from "./catalogues/en/ui.chat.run_controls.json";
 import enUiChatRunDetails from "./catalogues/en/ui.chat.run_details.json";
+import enUiChatSessionMention from "./catalogues/en/ui.chat.session_mention.json";
 import enUiChatSessionReadout from "./catalogues/en/ui.chat.session_readout.json";
 import enUiChatSessionSpend from "./catalogues/en/ui.chat.session_spend.json";
 import enUiChatSettingsIntents from "./catalogues/en/ui.chat.settings_intents.json";
@@ -304,6 +305,7 @@ import esUiChatRemoteCompute from "./catalogues/es/ui.chat.remote_compute.json";
 import esUiChatResponseActions from "./catalogues/es/ui.chat.response_actions.json";
 import esUiChatRunControls from "./catalogues/es/ui.chat.run_controls.json";
 import esUiChatRunDetails from "./catalogues/es/ui.chat.run_details.json";
+import esUiChatSessionMention from "./catalogues/es/ui.chat.session_mention.json";
 import esUiChatSessionReadout from "./catalogues/es/ui.chat.session_readout.json";
 import esUiChatSessionSpend from "./catalogues/es/ui.chat.session_spend.json";
 import esUiChatSettingsIntents from "./catalogues/es/ui.chat.settings_intents.json";
@@ -507,6 +509,7 @@ import frUiChatRemoteCompute from "./catalogues/fr/ui.chat.remote_compute.json";
 import frUiChatResponseActions from "./catalogues/fr/ui.chat.response_actions.json";
 import frUiChatRunControls from "./catalogues/fr/ui.chat.run_controls.json";
 import frUiChatRunDetails from "./catalogues/fr/ui.chat.run_details.json";
+import frUiChatSessionMention from "./catalogues/fr/ui.chat.session_mention.json";
 import frUiChatSessionReadout from "./catalogues/fr/ui.chat.session_readout.json";
 import frUiChatSessionSpend from "./catalogues/fr/ui.chat.session_spend.json";
 import frUiChatSettingsIntents from "./catalogues/fr/ui.chat.settings_intents.json";
@@ -710,6 +713,7 @@ import hiUiChatRemoteCompute from "./catalogues/hi/ui.chat.remote_compute.json";
 import hiUiChatResponseActions from "./catalogues/hi/ui.chat.response_actions.json";
 import hiUiChatRunControls from "./catalogues/hi/ui.chat.run_controls.json";
 import hiUiChatRunDetails from "./catalogues/hi/ui.chat.run_details.json";
+import hiUiChatSessionMention from "./catalogues/hi/ui.chat.session_mention.json";
 import hiUiChatSessionReadout from "./catalogues/hi/ui.chat.session_readout.json";
 import hiUiChatSessionSpend from "./catalogues/hi/ui.chat.session_spend.json";
 import hiUiChatSettingsIntents from "./catalogues/hi/ui.chat.settings_intents.json";
@@ -913,6 +917,7 @@ import ruUiChatRemoteCompute from "./catalogues/ru/ui.chat.remote_compute.json";
 import ruUiChatResponseActions from "./catalogues/ru/ui.chat.response_actions.json";
 import ruUiChatRunControls from "./catalogues/ru/ui.chat.run_controls.json";
 import ruUiChatRunDetails from "./catalogues/ru/ui.chat.run_details.json";
+import ruUiChatSessionMention from "./catalogues/ru/ui.chat.session_mention.json";
 import ruUiChatSessionReadout from "./catalogues/ru/ui.chat.session_readout.json";
 import ruUiChatSessionSpend from "./catalogues/ru/ui.chat.session_spend.json";
 import ruUiChatSettingsIntents from "./catalogues/ru/ui.chat.settings_intents.json";
@@ -1116,6 +1121,7 @@ import urUiChatRemoteCompute from "./catalogues/ur/ui.chat.remote_compute.json";
 import urUiChatResponseActions from "./catalogues/ur/ui.chat.response_actions.json";
 import urUiChatRunControls from "./catalogues/ur/ui.chat.run_controls.json";
 import urUiChatRunDetails from "./catalogues/ur/ui.chat.run_details.json";
+import urUiChatSessionMention from "./catalogues/ur/ui.chat.session_mention.json";
 import urUiChatSessionReadout from "./catalogues/ur/ui.chat.session_readout.json";
 import urUiChatSessionSpend from "./catalogues/ur/ui.chat.session_spend.json";
 import urUiChatSettingsIntents from "./catalogues/ur/ui.chat.settings_intents.json";
@@ -1319,6 +1325,7 @@ import viUiChatRemoteCompute from "./catalogues/vi/ui.chat.remote_compute.json";
 import viUiChatResponseActions from "./catalogues/vi/ui.chat.response_actions.json";
 import viUiChatRunControls from "./catalogues/vi/ui.chat.run_controls.json";
 import viUiChatRunDetails from "./catalogues/vi/ui.chat.run_details.json";
+import viUiChatSessionMention from "./catalogues/vi/ui.chat.session_mention.json";
 import viUiChatSessionReadout from "./catalogues/vi/ui.chat.session_readout.json";
 import viUiChatSessionSpend from "./catalogues/vi/ui.chat.session_spend.json";
 import viUiChatSettingsIntents from "./catalogues/vi/ui.chat.settings_intents.json";
@@ -1522,6 +1529,7 @@ import zhCNUiChatRemoteCompute from "./catalogues/zh-CN/ui.chat.remote_compute.j
 import zhCNUiChatResponseActions from "./catalogues/zh-CN/ui.chat.response_actions.json";
 import zhCNUiChatRunControls from "./catalogues/zh-CN/ui.chat.run_controls.json";
 import zhCNUiChatRunDetails from "./catalogues/zh-CN/ui.chat.run_details.json";
+import zhCNUiChatSessionMention from "./catalogues/zh-CN/ui.chat.session_mention.json";
 import zhCNUiChatSessionReadout from "./catalogues/zh-CN/ui.chat.session_readout.json";
 import zhCNUiChatSessionSpend from "./catalogues/zh-CN/ui.chat.session_spend.json";
 import zhCNUiChatSettingsIntents from "./catalogues/zh-CN/ui.chat.settings_intents.json";
@@ -1728,6 +1736,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatResponseActions,
 	...enUiChatRunControls,
 	...enUiChatRunDetails,
+	...enUiChatSessionMention,
 	...enUiChatSessionReadout,
 	...enUiChatSessionSpend,
 	...enUiChatSettingsIntents,
@@ -1939,6 +1948,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatResponseActions,
 		...esUiChatRunControls,
 		...esUiChatRunDetails,
+		...esUiChatSessionMention,
 		...esUiChatSessionReadout,
 		...esUiChatSessionSpend,
 		...esUiChatSettingsIntents,
@@ -2144,6 +2154,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatResponseActions,
 		...frUiChatRunControls,
 		...frUiChatRunDetails,
+		...frUiChatSessionMention,
 		...frUiChatSessionReadout,
 		...frUiChatSessionSpend,
 		...frUiChatSettingsIntents,
@@ -2349,6 +2360,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatResponseActions,
 		...hiUiChatRunControls,
 		...hiUiChatRunDetails,
+		...hiUiChatSessionMention,
 		...hiUiChatSessionReadout,
 		...hiUiChatSessionSpend,
 		...hiUiChatSettingsIntents,
@@ -2554,6 +2566,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatResponseActions,
 		...ruUiChatRunControls,
 		...ruUiChatRunDetails,
+		...ruUiChatSessionMention,
 		...ruUiChatSessionReadout,
 		...ruUiChatSessionSpend,
 		...ruUiChatSettingsIntents,
@@ -2759,6 +2772,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatResponseActions,
 		...urUiChatRunControls,
 		...urUiChatRunDetails,
+		...urUiChatSessionMention,
 		...urUiChatSessionReadout,
 		...urUiChatSessionSpend,
 		...urUiChatSettingsIntents,
@@ -2964,6 +2978,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatResponseActions,
 		...viUiChatRunControls,
 		...viUiChatRunDetails,
+		...viUiChatSessionMention,
 		...viUiChatSessionReadout,
 		...viUiChatSessionSpend,
 		...viUiChatSettingsIntents,
@@ -3169,6 +3184,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatResponseActions,
 		...zhCNUiChatRunControls,
 		...zhCNUiChatRunDetails,
+		...zhCNUiChatSessionMention,
 		...zhCNUiChatSessionReadout,
 		...zhCNUiChatSessionSpend,
 		...zhCNUiChatSettingsIntents,
@@ -7019,6 +7035,10 @@ export type MessageParams = {
 	"ui.chat.overview.all_files": { count: number };
 	"ui.chat.overview.asks_delivering": undefined;
 	"ui.chat.overview.browser_waiting": { count: number };
+	"ui.chat.overview.clear_all": undefined;
+	"ui.chat.overview.clear_all_monitors": undefined;
+	"ui.chat.overview.clear_all_wakes": undefined;
+	"ui.chat.overview.clear_all_wakes_confirm": undefined;
 	"ui.chat.overview.console_live": undefined;
 	"ui.chat.overview.console_unseen": undefined;
 	"ui.chat.overview.customize": undefined;
@@ -8533,6 +8553,15 @@ export type MessageParams = {
 	"ui.chat.run_details.wake_cancel.cancelling": undefined;
 	"ui.chat.run_details.wake_cancel.keep": undefined;
 	"ui.chat.run_details.wakes.title": undefined;
+	"ui.chat.session_mention.agent": undefined;
+	"ui.chat.session_mention.aria_fallback": { title: string };
+	"ui.chat.session_mention.aria_with_status": { title: string; status: string };
+	"ui.chat.session_mention.click_to_open": undefined;
+	"ui.chat.session_mention.device": undefined;
+	"ui.chat.session_mention.folder": undefined;
+	"ui.chat.session_mention.session_id": undefined;
+	"ui.chat.session_mention.team": undefined;
+	"ui.chat.session_mention.updated": undefined;
 	"ui.chat.session_readout.access.absent.description_connect": undefined;
 	"ui.chat.session_readout.access.absent.description_remote": undefined;
 	"ui.chat.session_readout.access.absent.title": { label: string };
@@ -11034,6 +11063,7 @@ export type MessageParams = {
 	"ui.hub.teams.pulling": undefined;
 	"ui.hub.teams.recency.created": { when: string };
 	"ui.hub.teams.recency.updated": { when: string };
+	"ui.hub.teams.roster.cycle_note": undefined;
 	"ui.hub.teams.subscription.description": undefined;
 	"ui.hub.teams.subscription.label": undefined;
 	"ui.hub.teams.subscription.load_failed": undefined;
@@ -12547,21 +12577,51 @@ export type MessageParams = {
 	"ui.phone_pairing.setup.title": undefined;
 	"ui.phone_pairing.setup.turn_on": undefined;
 	"ui.phone_pairing.setup.working": { os: string };
+	"ui.plugins.descriptions.airtable": undefined;
+	"ui.plugins.descriptions.amplitude": undefined;
+	"ui.plugins.descriptions.asana": undefined;
 	"ui.plugins.descriptions.atlassian": undefined;
+	"ui.plugins.descriptions.box": undefined;
+	"ui.plugins.descriptions.canva": undefined;
+	"ui.plugins.descriptions.clickup": undefined;
+	"ui.plugins.descriptions.cloudflare": undefined;
+	"ui.plugins.descriptions.databricks": undefined;
+	"ui.plugins.descriptions.datadog": undefined;
+	"ui.plugins.descriptions.docusign": undefined;
+	"ui.plugins.descriptions.dropbox": undefined;
 	"ui.plugins.descriptions.figma": undefined;
+	"ui.plugins.descriptions.fireflies": undefined;
 	"ui.plugins.descriptions.github": undefined;
 	"ui.plugins.descriptions.gitlab": undefined;
 	"ui.plugins.descriptions.google_developer_knowledge": undefined;
+	"ui.plugins.descriptions.grafana_cloud": undefined;
+	"ui.plugins.descriptions.granola": undefined;
 	"ui.plugins.descriptions.hubspot": undefined;
+	"ui.plugins.descriptions.intercom": undefined;
 	"ui.plugins.descriptions.linear": undefined;
 	"ui.plugins.descriptions.minerva": undefined;
+	"ui.plugins.descriptions.miro": undefined;
+	"ui.plugins.descriptions.monday": undefined;
+	"ui.plugins.descriptions.netlify": undefined;
 	"ui.plugins.descriptions.notion": undefined;
+	"ui.plugins.descriptions.pagerduty": undefined;
+	"ui.plugins.descriptions.paypal": undefined;
+	"ui.plugins.descriptions.plaid": undefined;
 	"ui.plugins.descriptions.posthog": undefined;
+	"ui.plugins.descriptions.salesforce": undefined;
 	"ui.plugins.descriptions.sentry": undefined;
+	"ui.plugins.descriptions.shopify": undefined;
 	"ui.plugins.descriptions.slack": undefined;
+	"ui.plugins.descriptions.snowflake": undefined;
+	"ui.plugins.descriptions.square": undefined;
 	"ui.plugins.descriptions.stripe": undefined;
 	"ui.plugins.descriptions.supabase": undefined;
+	"ui.plugins.descriptions.trello": undefined;
 	"ui.plugins.descriptions.vercel": undefined;
+	"ui.plugins.descriptions.webflow": undefined;
+	"ui.plugins.descriptions.wix": undefined;
+	"ui.plugins.descriptions.zapier": undefined;
+	"ui.plugins.descriptions.zoom": undefined;
 	"ui.plugins.category": undefined;
 	"ui.plugins.category.automation": undefined;
 	"ui.plugins.category.cloud_hosting": undefined;
@@ -12582,6 +12642,7 @@ export type MessageParams = {
 	"ui.plugins.empty": undefined;
 	"ui.plugins.gcloud_note": undefined;
 	"ui.plugins.gcloud_setup": undefined;
+	"ui.plugins.gcloud_setup_with_chief": { name: string };
 	"ui.plugins.google_verification": undefined;
 	"ui.plugins.install": undefined;
 	"ui.plugins.install_error": { name: string };
@@ -14350,6 +14411,8 @@ export type MessageParams = {
 	"ui.settings.imports.import_another": undefined;
 	"ui.settings.imports.import_button": { count: number };
 	"ui.settings.imports.importing": undefined;
+	"ui.settings.imports.load_more": undefined;
+	"ui.settings.imports.loading_more": undefined;
 	"ui.settings.imports.loading_preview": undefined;
 	"ui.settings.imports.loading_sessions": { source: string };
 	"ui.settings.imports.loading_sources": undefined;
@@ -14408,6 +14471,7 @@ export type MessageParams = {
 	"ui.settings.imports.session_meta": { messages: number; compactions: number };
 	"ui.settings.imports.session_pending": undefined;
 	"ui.settings.imports.session_updated": { date: string };
+	"ui.settings.imports.shown_count": { shown: number; total: number };
 	"ui.settings.imports.source_heading": undefined;
 	"ui.settings.imports.source_not_found": undefined;
 	"ui.settings.imports.source_sessions": { count: number };

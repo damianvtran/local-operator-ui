@@ -360,6 +360,7 @@ export const PublicTeamsLibrary: FC<{
 														needsSignIn ? onOpenSettings : undefined
 													}
 													team={team}
+													catalogueTeams={teams}
 													pulling={pullingTeamId === team.id}
 													pullPending={pull.isPending}
 													onPull={handlePull}
@@ -403,6 +404,7 @@ export const PublicTeamsLibrary: FC<{
 
 const PublicTeamRow: FC<{
 	team: HubTeamRow;
+	catalogueTeams: readonly HubTeamRow[];
 	featured: boolean;
 	openSettings?: () => void;
 	pulling: boolean;
@@ -419,6 +421,7 @@ const PublicTeamRow: FC<{
 	pullButtonRef: (element: HTMLButtonElement | null) => void;
 }> = ({
 	team,
+	catalogueTeams,
 	featured,
 	openSettings,
 	pulling,
@@ -444,6 +447,7 @@ const PublicTeamRow: FC<{
 		>
 			<TeamGalleryItem
 				team={team}
+				catalogueTeams={catalogueTeams}
 				featured={featured}
 				onPreview={setOpen}
 				actions={

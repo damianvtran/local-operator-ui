@@ -51,8 +51,14 @@ export const useWakeControls = ({
 	sessionId?: string | null;
 }): WakeControls => {
 	const queryClient = useQueryClient();
-	const cancelWake = useMutation<void, Error, string>({
-		mutationFn: (wakeId) => {
+	// A retry or the next write in a snapshot must not follow a new conversation
+	// when React Query updates the observer's options.
+	const cancelWake = useMutation<
+		void,
+		Error,
+		{ sessionId: typeof sessionId; wakeId: string }
+	>({
+		mutationFn: ({ sessionId, wakeId }) => {
 			/*
 			 * The section renders only off a session's own canonical field, so a
 			 * press without a session is unreachable through the app; the guard is
@@ -72,7 +78,7 @@ export const useWakeControls = ({
 		cancel: useCallback(
 			(wakeId: string): Promise<WakeCancelOutcome> =>
 				attemptWakeCancel({
-					run: () => mutateAsync(wakeId),
+					run: () => mutateAsync({ sessionId, wakeId }),
 					/*
 					 * ONE code is the app's own sentence and every other refusal echoes the
 					 * backend verbatim (U4; see `wakeRefusalSentence`).

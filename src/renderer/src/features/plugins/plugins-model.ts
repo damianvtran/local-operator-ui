@@ -50,6 +50,46 @@ const PROVIDER_SETUP_RECIPES = new Map([
 		"google-developer-knowledge",
 		`Set up Google Developer Knowledge MCP using https://developers.google.com/knowledge/mcp. Use my existing Cloud project and ask before enabling the Developer Knowledge API. Use a key restricted to that API only if it can be stored securely. Don't set up Gmail or general Cloud credentials.`, // i18n: ignore model-facing kickoff draft, like native setup requests
 	],
+	[
+		"asana",
+		"Set up Asana MCP using https://developers.asana.com/docs/mcp-server. Use only an Asana-supported client or app flow and limit access to the workspaces and projects I choose.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"box",
+		"Set up Box MCP using https://developer.box.com/guides/box-mcp. Use only a Box-supported app or sign-in flow and ask before requesting broader folder access.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"salesforce",
+		"Set up Salesforce MCP using https://developer.salesforce.com/docs/atlas.en-us.agentforce_development.meta/agentforce_development/mcp_servers_standard.htm. Use an approved Salesforce org and connected app only, and start with read-only access unless I approve writes.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"zoom",
+		"Set up Zoom MCP using https://developers.zoom.us/docs/mcp/. Use only a Zoom-supported app or sign-in flow and limit scopes to the meeting data I choose.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"docusign",
+		`Set up DocuSign MCP using https://developers.docusign.com/docs/. Use an approved DocuSign integration or developer account and don't send or void envelopes without my approval.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"shopify",
+		`Set up Shopify MCP using https://shopify.dev/docs/api/ai-toolkit. Limit access to the specific store and scopes I approve, and don't modify live store settings or orders without asking.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"plaid",
+		"Set up Plaid MCP using https://plaid.com/docs/resources/mcp/. Start with sandbox or read-only diagnostics for my Plaid dashboard and ask before touching production settings.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"pagerduty",
+		"Set up PagerDuty MCP using https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server. Prefer read-only access to incidents and schedules unless I approve write actions.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"snowflake",
+		"Set up Snowflake MCP using https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-mcp. Connect to my chosen Snowflake account and role with read-only access first, and ask before creating or altering database objects.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"databricks",
+		"Set up Databricks MCP using https://docs.databricks.com/aws/en/agents/mcp-tools. Limit access to my chosen workspace, SQL warehouse, or Genie space and ask before running mutating queries.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
 ]);
 
 const GUIDED_SETUP_INSTRUCTIONS = `Follow Local Operator's MCP guide (guide://mcp) and its guides for the browser (guide://browser) or console (guide://console) as needed. Check what's configured without changing it, then do the supported setup yourself. Ask me only when needed for sign-in, approval, or a decision. Never ask for credentials in chat. Verify access without making changes, or tell me what's blocked.`; // i18n: ignore shared model-facing setup request
@@ -95,24 +135,54 @@ type PluginDescriptionKey = Extract<
 // Copy only, keyed by the stable desktop shelf ID, never by a display name or
 // by wire prose that can change with the engine. This map cannot invent a row.
 const DESCRIPTION_KEYS = new Map<string, PluginDescriptionKey>([
+	["airtable", "ui.plugins.descriptions.airtable"],
+	["amplitude", "ui.plugins.descriptions.amplitude"],
+	["asana", "ui.plugins.descriptions.asana"],
 	["atlassian", "ui.plugins.descriptions.atlassian"],
+	["box", "ui.plugins.descriptions.box"],
+	["canva", "ui.plugins.descriptions.canva"],
+	["clickup", "ui.plugins.descriptions.clickup"],
+	["cloudflare", "ui.plugins.descriptions.cloudflare"],
+	["databricks", "ui.plugins.descriptions.databricks"],
+	["datadog", "ui.plugins.descriptions.datadog"],
+	["docusign", "ui.plugins.descriptions.docusign"],
+	["dropbox", "ui.plugins.descriptions.dropbox"],
 	["figma", "ui.plugins.descriptions.figma"],
+	["fireflies", "ui.plugins.descriptions.fireflies"],
 	["github", "ui.plugins.descriptions.github"],
 	["gitlab", "ui.plugins.descriptions.gitlab"],
 	[
 		"google-developer-knowledge",
 		"ui.plugins.descriptions.google_developer_knowledge",
 	],
+	["grafana-cloud", "ui.plugins.descriptions.grafana_cloud"],
+	["granola", "ui.plugins.descriptions.granola"],
 	["hubspot", "ui.plugins.descriptions.hubspot"],
+	["intercom", "ui.plugins.descriptions.intercom"],
 	["linear", "ui.plugins.descriptions.linear"],
 	["minerva", "ui.plugins.descriptions.minerva"],
+	["miro", "ui.plugins.descriptions.miro"],
+	["monday", "ui.plugins.descriptions.monday"],
+	["netlify", "ui.plugins.descriptions.netlify"],
 	["notion", "ui.plugins.descriptions.notion"],
+	["pagerduty", "ui.plugins.descriptions.pagerduty"],
+	["paypal", "ui.plugins.descriptions.paypal"],
+	["plaid", "ui.plugins.descriptions.plaid"],
 	["posthog", "ui.plugins.descriptions.posthog"],
+	["salesforce", "ui.plugins.descriptions.salesforce"],
 	["sentry", "ui.plugins.descriptions.sentry"],
+	["shopify", "ui.plugins.descriptions.shopify"],
 	["slack", "ui.plugins.descriptions.slack"],
+	["snowflake", "ui.plugins.descriptions.snowflake"],
+	["square", "ui.plugins.descriptions.square"],
 	["stripe", "ui.plugins.descriptions.stripe"],
 	["supabase", "ui.plugins.descriptions.supabase"],
+	["trello", "ui.plugins.descriptions.trello"],
 	["vercel", "ui.plugins.descriptions.vercel"],
+	["webflow", "ui.plugins.descriptions.webflow"],
+	["wix", "ui.plugins.descriptions.wix"],
+	["zapier", "ui.plugins.descriptions.zapier"],
+	["zoom", "ui.plugins.descriptions.zoom"],
 ]);
 
 export function pluginDescriptionKey(
@@ -126,11 +196,44 @@ const ALIASES = new Map([
 		"google-workspace",
 		"gmail google calendar drive g suite gsuite gcloud google cloud cli",
 	],
-	["microsoft-365", "outlook office 365 office365 m365 onedrive sharepoint"],
+	[
+		"microsoft-365",
+		"outlook office 365 office365 m365 onedrive sharepoint teams microsoft teams",
+	],
 	["atlassian", "jira confluence"],
 	["google-developer-knowledge", "gdk developer docs"],
 	["github", "git pull request pr"],
 	["gitlab", "git merge request mr"],
+	["cloudflare", "cf workers dns pages r2 kv d1"],
+	["datadog", "dd logs metrics traces monitoring apm incidents"],
+	["asana", "tasks projects portfolios"],
+	["canva", "designs graphics presentations templates"],
+	["dropbox", "cloud storage files folders"],
+	["box", "cloud storage files documents"],
+	["intercom", "support tickets helpdesk chat customers"],
+	["zapier", "workflows zaps automation"],
+	["salesforce", "sfdc crm accounts leads opportunities"],
+	["zoom", "meetings video calls transcripts"],
+	["airtable", "bases tables spreadsheets records"],
+	["monday", "monday.com boards tasks workflows"],
+	["clickup", "tasks docs projects sprints"],
+	["trello", "boards cards kanban lists"],
+	["granola", "meeting notes transcripts"],
+	["fireflies", "fireflies.ai meetings transcripts notes"],
+	["miro", "whiteboard diagrams boards"],
+	["docusign", "esignature agreements contracts envelopes"],
+	["paypal", "payments invoices transactions billing"],
+	["square", "payments pos orders catalog"],
+	["shopify", "ecommerce store products orders"],
+	["plaid", "banking fintech sandbox api"],
+	["webflow", "cms websites pages hosting"],
+	["netlify", "deploys hosting sites"],
+	["wix", "websites cms sites"],
+	["grafana-cloud", "grafana dashboards prometheus loki tempo alerts"],
+	["pagerduty", "incidents oncall on-call alerts schedules"],
+	["snowflake", "sql data warehouse cortex analytics"],
+	["databricks", "spark sql lakehouse genie delta"],
+	["amplitude", "product analytics charts cohorts funnels events"],
 ]);
 
 export type PluginFilters = {
@@ -191,14 +294,54 @@ const MCP_HOSTS = new Map([
 	["mcp.vercel.com", "vercel"],
 	["mcp.figma.com", "figma"],
 	["developerknowledge.googleapis.com", "google-developer-knowledge"],
+	["mcp.cloudflare.com", "cloudflare"],
+	["mcp.datadoghq.com", "datadog"],
+	["mcp.datadoghq.eu", "datadog"],
+	["mcp.us3.datadoghq.com", "datadog"],
+	["mcp.us5.datadoghq.com", "datadog"],
+	["mcp.ap1.datadoghq.com", "datadog"],
+	["mcp.ddog-gov.com", "datadog"],
+	["mcp.asana.com", "asana"],
+	["mcp.canva.com", "canva"],
+	["mcp.dropbox.com", "dropbox"],
+	["mcp.box.com", "box"],
+	["mcp.intercom.com", "intercom"],
+	["mcp.zapier.com", "zapier"],
+	["api.salesforce.com", "salesforce"],
+	["mcp.zoom.us", "zoom"],
+	["mcp.airtable.com", "airtable"],
+	["mcp.monday.com", "monday"],
+	["mcp.clickup.com", "clickup"],
+	["mcp.trello.com", "trello"],
+	["mcp.granola.ai", "granola"],
+	["api.fireflies.ai", "fireflies"],
+	["mcp.miro.com", "miro"],
+	["mcp.docusign.com", "docusign"],
+	["mcp-d.docusign.com", "docusign"],
+	["mcp.paypal.com", "paypal"],
+	["mcp.squareup.com", "square"],
+	["setup.shopify.com", "shopify"],
+	["api.dashboard.plaid.com", "plaid"],
+	["mcp.webflow.com", "webflow"],
+	["mcp.netlify.com", "netlify"],
+	["mcp.wix.com", "wix"],
+	["mcp.grafana.com", "grafana-cloud"],
+	["mcp.pagerduty.com", "pagerduty"],
+	["mcp.eu.pagerduty.com", "pagerduty"],
+	["mcp.amplitude.com", "amplitude"],
 ]);
 
 // Only exact provider spellings and explicit aliases, not the search terms
 // above: a server called "git" or "drive-backup" doesn't belong on a brand.
 const MCP_NAMES = new Map([
-	...[...MCP_HOSTS.values(), "github", "gitlab", "microsoft-365"].map(
-		(id) => [id, id] as const,
-	),
+	...[
+		...MCP_HOSTS.values(),
+		"github",
+		"gitlab",
+		"microsoft-365",
+		"snowflake",
+		"databricks",
+	].map((id) => [id, id] as const),
 	["minerva-qa", "minerva"],
 	["googleworkspace", "google-workspace"],
 	["workspace-mcp", "google-workspace"],
@@ -208,6 +351,11 @@ const MCP_NAMES = new Map([
 	["ms365", "microsoft-365"],
 	["office365", "microsoft-365"],
 	["office-365", "microsoft-365"],
+	["sfdc", "salesforce"],
+	["monday-com", "monday"],
+	["fireflies-ai", "fireflies"],
+	["squareup", "square"],
+	["grafana", "grafana-cloud"],
 ]);
 
 // Require a literal HTTPS authority: no credentials, encoded/lookalike hosts,
@@ -215,6 +363,17 @@ const MCP_NAMES = new Map([
 const MCP_URL = /^https:\/\/[a-z0-9.-]+(?::443)?(?:[/?#]|$)/i;
 const GITLAB_MCP = /^\/api\/v4\/mcp\/?$/;
 const GRAPH_MCP = /^\/(?:v1\.0\/|beta\/)?mcp(?:\/|$)/;
+
+function hasSubdomain(hostname: string, suffix: string): boolean {
+	if (!hostname.endsWith(suffix)) return false;
+	const prefix = hostname.slice(0, -suffix.length);
+	return (
+		prefix.length > 0 &&
+		!prefix.startsWith(".") &&
+		!prefix.endsWith(".") &&
+		!prefix.includes("..")
+	);
+}
 
 function remoteProvider(url: string): string | undefined {
 	if (!MCP_URL.test(url)) return;
@@ -228,6 +387,14 @@ function remoteProvider(url: string): string | undefined {
 			(pathname === "/mcp" || pathname.startsWith("/mcp/"))
 		)
 			return "github";
+		if (hasSubdomain(hostname, ".mcp.cloudflare.com")) return "cloudflare";
+		if (hasSubdomain(hostname, ".snowflakecomputing.com")) return "snowflake";
+		if (
+			hasSubdomain(hostname, ".cloud.databricks.com") ||
+			hasSubdomain(hostname, ".azuredatabricks.net") ||
+			hasSubdomain(hostname, ".gcp.databricks.com")
+		)
+			return "databricks";
 		return MCP_HOSTS.get(hostname);
 	} catch {
 		return;

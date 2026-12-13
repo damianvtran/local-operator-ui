@@ -31,6 +31,11 @@
  * user configured.
  */
 
+import {
+	type McpProbe,
+	fetchMcpProbe,
+} from "@shared/api/local-operator/mcp-list";
+import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import type { WithoutParams } from "@shared/i18n";
@@ -44,10 +49,14 @@ import {
 	LoaderCircle,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SettingsAwareLink } from "../../../settings/components/settings-aware-link";
 import { McpAuthDialog } from "./mcp-auth-dialog";
-import { mcpServerSettingsRoute, mcpSettingsActionLabel } from "./mcp-failure";
+import {
+	mcpFailureActions,
+	mcpServerSettingsRoute,
+	mcpSettingsActionLabel,
+} from "./mcp-failure";
 import {
 	MCP_CONTROL_WORD,
 	type McpServerRow,
@@ -192,11 +201,13 @@ const McpActionLine = ({
 	row,
 	remedy,
 	disabled,
+	busy,
 	onPress,
 }: {
 	row: McpServerRow;
 	remedy: McpRemedyControls;
 	disabled: boolean;
+	busy: boolean;
 	onPress: (row: McpServerRow) => void;
 }) => {
 	/** The key remedy, as the control both the remedy and a refusal can reach. */
@@ -209,6 +220,7 @@ const McpActionLine = ({
 			className="self-start"
 			onClick={() => onPress({ ...row, remedy: { kind: "key" } })}
 		>
+			{busy ? <Spinner size="xs" /> : null}
 			{MCP_CONTROL_WORD.key}
 		</Button>
 	);
@@ -235,10 +247,12 @@ const McpActionLine = ({
 				<Button
 					variant="link"
 					size="sm"
+					disabled={grant.status !== "running" && disabled}
 					onClick={() =>
 						grant.status === "running" ? remedy.cancel(grant.id) : onPress(row)
 					}
 				>
+					{grant.status !== "running" && busy ? <Spinner size="xs" /> : null}
 					{grant.status === "running"
 						? t("ui.chat.run_details.mcp.cancel")
 						: t("ui.chat.run_details.mcp.try_again")}
@@ -289,6 +303,56 @@ const McpActionLine = ({
 			</span>
 		);
 
+	// Direct sign-in / reconnect runs without an open modal, so any classified
+	// failure recorded on the hook must surface inline on the row with recovery.
+	const failure = remedy.failureFor(row.name);
+	if (failure) {
+		const offerSettings = mcpFailureActions({
+			row,
+			phase: failure.phase,
+			cause: failure.cause,
+			keyEntryAvailable: false,
+		}).some((action) => action.kind === "settings");
+		return (
+			<span
+				className={cn("flex min-w-0 flex-wrap items-baseline gap-2 self-start")}
+			>
+				<span
+					role="alert"
+					className={cn("min-w-0 text-danger text-meta leading-4")}
+				>
+					{failure.message}
+				</span>
+				{row.remedy && row.remedy.kind !== "words" ? (
+					<Button
+						variant="link"
+						size="sm"
+						disabled={disabled}
+						className="self-start"
+						data-mcp-remedy={row.remedy.kind}
+						onClick={() => onPress(row)}
+					>
+						{busy ? <Spinner size="xs" /> : null}
+						{t("ui.chat.run_details.mcp.try_again")}
+					</Button>
+				) : null}
+				{offerSettings ? (
+					<Button
+						asChild
+						variant="link"
+						size="sm"
+						className="self-start"
+						data-mcp-failure-action="settings"
+					>
+						<SettingsAwareLink to={mcpServerSettingsRoute(row.name)}>
+							{mcpSettingsActionLabel()}
+						</SettingsAwareLink>
+					</Button>
+				) : null}
+			</span>
+		);
+	}
+
 	if (!row.remedy) return null;
 	if (row.remedy.kind === "words") return words(row.remedy.label);
 	if (row.remedy.kind === "key") return keyControl;
@@ -307,6 +371,7 @@ const McpActionLine = ({
 			data-mcp-remedy={row.remedy.kind}
 			onClick={() => onPress(row)}
 		>
+			{busy ? <Spinner size="xs" /> : null}
 			{MCP_CONTROL_WORD[row.remedy.kind]}
 		</Button>
 	);
@@ -410,6 +475,7 @@ const McpRow = ({
 	paneWidth,
 	remedy,
 	controlDisabled,
+	controlBusy,
 	onPress,
 }: {
 	row: McpServerRow;
@@ -428,6 +494,8 @@ const McpRow = ({
 	 * so a grant started in the TUI or another conversation disables these too.
 	 */
 	controlDisabled: boolean;
+	/** Whether THIS row has a direct probe or remedy request currently in flight. */
+	controlBusy: boolean;
 	onPress: (row: McpServerRow) => void;
 }) => {
 	const Mark = iconFor(row.status);
@@ -602,6 +670,7 @@ const McpRow = ({
 					row={row}
 					remedy={remedy}
 					disabled={controlDisabled}
+					busy={controlBusy}
 					onPress={onPress}
 				/>
 				{row.errorText ? (
@@ -659,7 +728,27 @@ export const RunDetailMcp = ({
 	hideHeader?: boolean;
 }) => {
 	useI18nLocale();
-	const [authTarget, setAuthTarget] = useState<McpServerRow | null>(null);
+	const [authTarget, setAuthTarget] = useState<{
+		row: McpServerRow;
+		initialProbe?: McpProbe;
+		initialProbeError?: unknown;
+	} | null>(null);
+	const [probingName, setProbingName] = useState<string | null>(null);
+	const probeSessionRef = useRef(0);
+	const lastSessionRef = useRef(remedy.sessionId);
+	// Invalidate any in-flight probe when the session changes or the panel unmounts.
+	useEffect(() => {
+		if (lastSessionRef.current === remedy.sessionId) return;
+		lastSessionRef.current = remedy.sessionId;
+		probeSessionRef.current += 1;
+		setProbingName(null);
+	}, [remedy.sessionId]);
+	useEffect(
+		() => () => {
+			probeSessionRef.current += 1;
+		},
+		[],
+	);
 	if (servers.length === 0) return null;
 	const cold = mcpServersAreCold(servers);
 	/*
@@ -670,12 +759,47 @@ export const RunDetailMcp = ({
 	 * from — the TUI, another conversation, or a server this pane no longer lists.
 	 */
 	const disabledFor = (row: McpServerRow) =>
-		grantRunning && row.grant?.status !== "running";
+		(grantRunning && row.grant?.status !== "running") ||
+		probingName !== null ||
+		remedy.pendingName === row.name;
 	const start = (row: McpServerRow) => {
-		if (row.remedy?.kind === "grant" || row.remedy?.kind === "key") {
-			setAuthTarget(row);
+		if (row.remedy?.kind === "key") {
+			setAuthTarget({ row });
 			return;
 		}
+		if (row.remedy?.kind === "grant") {
+			remedy.clearFailure(row.name);
+			if (row.oauthSupported === true) {
+				// Launch browser sign-in right away without an extra confirmation modal.
+				remedy.press(row, "reauth");
+				return;
+			}
+			if (!remedy.sessionId) {
+				setAuthTarget({ row });
+				return;
+			}
+			const sessionId = remedy.sessionId;
+			const token = ++probeSessionRef.current;
+			setProbingName(row.name);
+			void fetchMcpProbe(sessionId, row.name)
+				.then((probe) => {
+					if (probeSessionRef.current !== token) return;
+					if (probe.transport_oauth_supported === true) {
+						remedy.press({ ...row, remedy: { kind: "grant" } }, "reauth");
+						return;
+					}
+					setAuthTarget({ row, initialProbe: probe });
+				})
+				.catch((cause) => {
+					if (probeSessionRef.current !== token) return;
+					setAuthTarget({ row, initialProbeError: cause });
+				})
+				.finally(() => {
+					if (probeSessionRef.current === token) setProbingName(null);
+				});
+			return;
+		}
+		remedy.clearFailure(row.name);
 		remedy.press(row);
 	};
 	return (
@@ -743,14 +867,19 @@ export const RunDetailMcp = ({
 						paneWidth={paneWidth}
 						remedy={remedy}
 						controlDisabled={disabledFor(row)}
+						controlBusy={
+							probingName === row.name || remedy.pendingName === row.name
+						}
 						onPress={start}
 					/>
 				))}
 			</ul>
 			{authTarget ? (
 				<McpAuthDialog
-					row={authTarget}
+					row={authTarget.row}
 					action="reauth"
+					initialProbe={authTarget.initialProbe}
+					initialProbeError={authTarget.initialProbeError}
 					remedy={remedy}
 					onClose={() => setAuthTarget(null)}
 				/>

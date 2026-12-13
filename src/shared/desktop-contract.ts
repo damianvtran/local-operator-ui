@@ -664,6 +664,14 @@ const importSourceName = z
 	.max(16)
 	.regex(/^[a-z][a-z0-9_-]*$/);
 const MAX_IMPORT_SESSIONS = 5000;
+/** Default page size for paginated `imports.sessions` reads. */
+export const IMPORT_SESSIONS_DEFAULT_LIMIT = 50;
+/** Upper bound on one `imports.sessions` page; matches the backend route cap. */
+export const IMPORT_SESSIONS_MAX_LIMIT = 200;
+/** Longest search query `imports.sessions` accepts, in characters. */
+export const IMPORT_SEARCH_MAX_CHARS = 256;
+/** Opaque backward-pagination cursor echoed back to `imports.sessions`. */
+const importSessionsCursor = z.string().min(1).max(512);
 /*
  * A selected-session map keyed by source. The backend caps the whole job at
  * 5,000 rows; the client states the same ceiling so a selection cannot grow a
@@ -1936,6 +1944,20 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("imports.sessions"),
 			source: importSourceName,
+			includeSubagents: z.boolean().optional(),
+			limit: z.number().int().min(1).max(IMPORT_SESSIONS_MAX_LIMIT).optional(),
+			cursor: importSessionsCursor.optional(),
+			query: z.string().max(IMPORT_SEARCH_MAX_CHARS).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("imports.check"),
+			source: importSourceName,
+			sessionIds: z
+				.array(z.string().min(1).max(512))
+				.min(1)
+				.max(MAX_IMPORT_SESSIONS),
 			includeSubagents: z.boolean().optional(),
 		})
 		.strict(),
@@ -8828,6 +8850,7 @@ const INLINE_EDIT_BYTE_BUDGET =
 const IMPORT_OPS: ReadonlySet<string> = new Set([
 	"imports.preview",
 	"imports.start",
+	"imports.check",
 ]);
 
 const MESSAGE_OPS: ReadonlySet<string> = new Set([
@@ -11722,11 +11745,26 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "imports.sessions": {
 			const query = new URLSearchParams({ source: request.source });
 			if (request.includeSubagents) query.set("include_subagents", "true");
+			if (request.limit !== undefined)
+				query.set("limit", String(request.limit));
+			if (request.cursor !== undefined) query.set("cursor", request.cursor);
+			const trimmedQuery = request.query?.trim();
+			if (trimmedQuery) query.set("query", trimmedQuery);
 			return {
 				path: `/v1/desktop/imports/sessions?${query.toString()}`,
 				method: "GET",
 			};
 		}
+		case "imports.check":
+			return {
+				path: "/v1/desktop/imports/sessions/check",
+				method: "POST",
+				body: {
+					source: request.source,
+					session_ids: request.sessionIds,
+					include_subagents: request.includeSubagents ?? false,
+				},
+			};
 		case "imports.preview":
 			return {
 				path: "/v1/desktop/imports/preview",

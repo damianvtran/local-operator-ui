@@ -5,30 +5,8 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
-/*
- * The Monitors cancel interaction, driven on the shipped pane body in a real
- * DOM (jsdom).
- *
- * Why this file exists. The round's findings are about TIME and REMOUNTING,
- * not about a still: whether a refusal survives the canonical re-read's list
- * churn (U2), whether the write's window holds one request per press (U3),
- * whether a receipt's acknowledgement shows before the lagging re-read lands
- * (U4), whether a reopened dialog is clean (U5), and whether a dismissed
- * refusal leaves its record on the row and the next attempt clears it (U8).
- * Source text cannot answer those, and the frames cannot answer the request
- * COUNT; so the cases below mount the REAL `RunDetailsPanel` - the level that
- * owns the interaction, above the section's mount gate - and drive it with a
- * stubbed write.
- *
- * What is faked, and only that: the `controls` object (`useMonitorControls`'s
- * shape), because the wire is not this file's subject. The panel, the section,
- * the dialog, the shared modal, the stores and the primitives are the shipped
- * ones.
- *
- * What it is NOT: evidence about pixels - docs/evidence/chat-run-panel/
- * monitor-cancel-* is that - and not a substitute for the live drive the UX
- * walk performs against a real daemon.
- */
+// Drive the real Overview section above its list gate; only the writer is
+// stubbed. Schedules' companion tests cover the actual request envelope.
 
 // React DOM feature-detects at import time, so the document exists first.
 const DOM = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -74,21 +52,7 @@ for (const key of Object.getOwnPropertyNames(DOM.window)) {
 globalThis.window = DOM.window;
 globalThis.document = DOM.window.document;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-/*
- * The frame loop, queued rather than run (the dismiss harness's reason): rimraf
- * / presence code that waits on a frame must not race a real clock, so frames
- * are drained only when the harness says so (`frame()`, inside `settle`).
- */
-const queuedFrames = [];
-globalThis.requestAnimationFrame = (callback) => {
-	queuedFrames.push(callback);
-	return queuedFrames.length;
-};
-globalThis.cancelAnimationFrame = () => {};
-/** Drain every queued frame, oldest first. */
-const frame = () => {
-	for (const callback of queuedFrames.splice(0)) callback(0);
-};
+
 DOM.window.Element.prototype.scrollIntoView = () => {};
 globalThis.ResizeObserver = class {
 	observe() {}
@@ -114,6 +78,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
+			'export { useScheduleWriter } from "./src/renderer/src/features/chat/components/run-details/use-schedule-cancel";',
 			'export { OverviewMonitorsSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 		].join("\n"),
@@ -139,9 +104,8 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { OverviewMonitorsSection, deriveRunDetails } = await import(
-	bundlePath.href
-);
+const { useScheduleWriter, OverviewMonitorsSection, deriveRunDetails } =
+	await import(bundlePath.href);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -187,14 +151,22 @@ const monitorsOf = (monitors) =>
  */
 const mount = async (initial) => {
 	let props = initial;
-	const element = () =>
-		React.createElement(OverviewMonitorsSection, {
+	const Card = () => {
+		const details = monitorsOf(props.monitors);
+		const writer = useScheduleWriter(props.sessionId, details.monitors, {
+			cancel: props.cancel,
+		});
+		return React.createElement(OverviewMonitorsSection, {
 			enabled: true,
-			details: monitorsOf(props.monitors),
-			monitorControls: { cancel: props.cancel },
+			details,
+			writer,
 			sessionId: props.sessionId,
 		});
-	const container = document.createElement("div");
+	};
+	const element = () => React.createElement(Card);
+	const container = document.createElement("aside");
+	container.dataset.overviewCard = "expanded";
+	container.tabIndex = -1;
 	document.body.append(container);
 	const root = createRoot(container);
 	await act(async () => {
@@ -224,25 +196,17 @@ const mount = async (initial) => {
 	};
 };
 
-/** Flush microtasks and effects until `predicate` holds, bounded. */
-const settle = async (predicate, attempts = 60) => {
-	for (let attempt = 0; attempt < attempts; attempt += 1) {
-		await act(async () => {});
-		await act(async () => frame());
-		if (predicate()) return true;
-	}
-	return false;
-};
+const control = (id) => document.querySelector(`[data-monitor-cancel="${id}"]`);
+const clearAll = () =>
+	document.querySelector('button[aria-label="Clear all monitors"]');
+const toggle = () =>
+	document.querySelector(
+		'[data-overview-section="monitors"] button[aria-expanded]',
+	);
+const refusal = () =>
+	document.querySelector('[data-monitor-cancel-state="refused"]');
+const dialog = () => document.querySelector('dialog[open], [role="dialog"]');
 
-/** The open confirmation, wherever its portal landed. */
-const dialog = () => document.body.querySelector('[role="dialog"]');
-const sentenceIn = (text) => (dialog()?.textContent ?? "").includes(text);
-
-/**
- * Press a control the way a pointer does: focus first (so the dialog's
- * opener-capture sees the trigger, as a real click does in Chromium), then a
- * bubbling click through React's delegated listener.
- */
 const press = async (element) => {
 	element.focus();
 	await act(async () => {
@@ -263,225 +227,201 @@ const deferred = () => {
 
 /* -------------------------------------------------------------------- cases */
 
-test("a refusal survives the list churn: the dialog outlives the section's gate", async () => {
-	/*
-	 * U2, the walked defect: the canonical re-read a cancel fires re-renders
-	 * the pane with an EMPTY monitors list for a frame; ~8 of 34 refusals lost
-	 * their sentence 60-400 ms after it painted (the section unmounted, taking
-	 * a section-owned dialog with it) and the keyboard fell to `<body>`. The
-	 * dialog now lives in the pane body, above the gate: emptying the list must
-	 * drop the ROWS (asserted, so the churn really happened) and leave the
-	 * dialog and its sentence exactly where they were.
-	 */
-	const calls = [];
-	const p = await mount({
-		monitors: [
-			wireMonitor("m1", "deploy queue"),
-			wireMonitor("m2", "loom-pr-1710"),
-		],
-		sessionId: "s1",
-		cancel: async (id) => {
-			calls.push(id);
-			return { ok: false, detail: OWNER_REFUSAL };
-		},
-	});
-	await press(document.querySelector('[data-monitor-cancel="m2"]'));
-	assert.ok(await settle(() => dialog() !== null), "the confirmation opens");
-	await press(dialog().querySelector("[data-confirm-action]"));
-	assert.ok(
-		await settle(() => sentenceIn(OWNER_REFUSAL)),
-		"the refusal renders in the dialog",
-	);
-	assert.deepEqual(
-		calls,
-		["m2"],
-		"one request per press against an answering writer",
-	);
-
-	await p.rerender({ monitors: [] }); // THE CHURN
-	assert.equal(
-		document.querySelector('[data-monitor-cancel="m2"]'),
-		null,
-		"the section's rows are gone",
-	);
-	assert.ok(dialog() !== null, "the dialog is STILL mounted");
-	assert.ok(sentenceIn(OWNER_REFUSAL), "and its sentence is still on screen");
-
-	await p.rerender({
-		monitors: [
-			wireMonitor("m1", "deploy queue"),
-			wireMonitor("m2", "loom-pr-1710"),
-		],
-	});
-	assert.ok(
-		dialog() !== null,
-		"when the rows return the dialog has never left",
-	);
-
-	await p.unmount();
-});
-
-test("a dismissed refusal leaves its record on the row; the next open is clean and clears it", async () => {
-	/*
-	 * U8 + U5 + U2's focus half, in the order a reader meets them: the refusal
-	 * hands the keyboard to Keep, Keep returns it to the row's control, the row
-	 * records the refusal (whole sentence on `title`), and reopening is a FRESH
-	 * question - no stale sentence (U5) and the record cleared (U8).
-	 */
-	const p = await mount({
-		monitors: [wireMonitor("m2", "loom-pr-1710")],
-		sessionId: "s1",
-		cancel: async () => ({ ok: false, detail: OWNER_REFUSAL }),
-	});
-	const trigger = () => document.querySelector('[data-monitor-cancel="m2"]');
-	await press(trigger());
-	assert.ok(await settle(() => dialog() !== null), "the confirmation opens");
-	await press(dialog().querySelector("[data-confirm-action]"));
-	assert.ok(
-		await settle(() => sentenceIn(OWNER_REFUSAL)),
-		"the refusal renders",
-	);
-	assert.equal(
-		document.activeElement,
-		dialog().querySelector("[data-cancel-action]"),
-		"focus moves to Keep on a refusal",
-	);
-
-	await press(dialog().querySelector("[data-cancel-action]"));
-	assert.ok(await settle(() => dialog() === null), "Keep dismisses the dialog");
-	assert.equal(
-		document.activeElement,
-		trigger(),
-		"focus returns to the trigger that asked",
-	);
-	const record = document.querySelector(
-		'[data-monitor-cancel-state="refused"]',
-	);
-	assert.ok(record, "the row records the refusal");
-	assert.equal(
-		record.getAttribute("title"),
-		OWNER_REFUSAL,
-		"with the whole sentence on the title",
-	);
-
-	await press(trigger());
-	assert.ok(await settle(() => dialog() !== null), "it reopens");
-	assert.equal(
-		sentenceIn(OWNER_REFUSAL),
-		false,
-		"no stale sentence before any press (U5)",
-	);
-	assert.equal(
-		document.querySelector('[data-monitor-cancel-state="refused"]'),
-		null,
-		"and the record clears on the next attempt (U8)",
-	);
-
-	await p.unmount();
-});
-
-test("the write's window holds one request and both buttons, and a receipt marks the row", async () => {
-	/*
-	 * U3 + U4: from the press, both footer buttons pend, the confirm swaps to
-	 * `Stopping…` (design round 1, D3: the busy label keeps the confirm's own
-	 * verb - `Stopping…` under `Stop monitor` - rather than turning into a
-	 * different act mid-press), and a re-press reaches nothing - the count
-	 * asserted below is what pins it, so the disabled attributes and the
-	 * handler's `busy` guard are pinned as ONE behaviour rather than two. On the
-	 * receipt the dialog closes and the row acknowledges IMMEDIATELY (U4's
-	 * settling mark), reconciled by the re-read that drops the row.
-	 */
+test("one press writes immediately; an inline refusal survives churn and clears on retry", async (t) => {
+	const monitors = [
+		wireMonitor("m1", "deploy queue"),
+		wireMonitor("m2", "check CI"),
+	];
 	const calls = [];
 	const gate = deferred();
 	const p = await mount({
-		monitors: [wireMonitor("m2", "loom-pr-1710")],
+		monitors,
 		sessionId: "s1",
-		cancel: (id) => {
+		cancel: async (id) => {
+			calls.push(id);
+			return calls.length === 1
+				? { ok: false, detail: OWNER_REFUSAL }
+				: gate.promise;
+		},
+	});
+	t.after(p.unmount);
+	await press(control("m1"));
+	assert.deepEqual(calls, ["m1"]);
+	assert.equal(dialog(), null);
+	assert.equal(document.activeElement, control("m1"));
+	assert.equal(refusal().textContent, OWNER_REFUSAL);
+	assert.equal(refusal().closest("li"), control("m1").closest("li"));
+	await p.rerender({ monitors: [] });
+	assert.equal(control("m1"), null);
+	const card = document.querySelector('[data-overview-card="expanded"]');
+	assert.equal(document.activeElement, card);
+	await p.rerender({ monitors });
+	assert.equal(document.activeElement, card);
+	assert.equal(refusal().textContent, OWNER_REFUSAL);
+	await press(control("m1"));
+	assert.equal(refusal(), null);
+	assert.equal(control("m1").textContent, "Stopping…");
+	assert.equal(control("m1").getAttribute("aria-busy"), "true");
+	assert.ok(control("m1").disabled && clearAll().disabled);
+	await press(control("m1"));
+	await press(clearAll());
+	assert.deepEqual(calls, ["m1", "m1"]);
+	await act(async () => gate.resolve({ ok: true }));
+	assert.equal(control("m1").textContent, "Cancelled");
+	assert.ok(control("m1").disabled);
+	assert.equal(document.activeElement, control("m2"));
+	assert.equal(clearAll(), null, "settling watches cannot be cleared again");
+	await p.rerender({ monitors: [{ ...monitors[0], created_at: NOW_MS }] });
+	assert.equal(
+		control("m1").disabled,
+		false,
+		"a replacement watch is actionable",
+	);
+	assert.equal(clearAll(), null);
+});
+
+test("Clear all takes the whole snapshot once, including overflow, and keeps failures retryable", async (t) => {
+	const monitors = Array.from({ length: 9 }, (_, i) =>
+		wireMonitor(`m${i + 1}`, `queue ${i}`),
+	);
+	const calls = [];
+	const gate = deferred();
+	const p = await mount({
+		monitors,
+		sessionId: "s1",
+		cancel: async (id) => {
+			calls.push(id);
+			if (id === "m1") return gate.promise;
+			return id === "m2" ? { ok: false, detail: OWNER_REFUSAL } : { ok: true };
+		},
+	});
+	t.after(p.unmount);
+	assert.equal(control("m9"), null, "last row is beyond the cap");
+	const header = toggle();
+	assert.equal(clearAll().textContent, "Clear all");
+	assert.equal(header.contains(clearAll()), false);
+	await press(header);
+	assert.equal(clearAll(), null);
+	await press(header);
+	assert.equal(toggle(), header);
+	await press(clearAll());
+	assert.equal(header.getAttribute("aria-expanded"), "true");
+	assert.equal(dialog(), null);
+	assert.ok(clearAll().disabled && control("m2").disabled);
+	await press(clearAll());
+	await press(control("m2"));
+	await p.rerender({
+		monitors: [...monitors, wireMonitor("m10", "new arrival")],
+	});
+	await act(async () => gate.resolve({ ok: true }));
+	assert.deepEqual(
+		calls,
+		monitors.map((row) => row.id),
+	);
+	assert.equal(control("m1").textContent, "Cancelled");
+	assert.equal(control("m2").disabled, false);
+	assert.equal(refusal().textContent, OWNER_REFUSAL);
+	assert.equal(control("m3").textContent, "Cancelled");
+	assert.ok(clearAll(), "one refusal and one new arrival remain");
+	await press(clearAll());
+	assert.deepEqual(calls.slice(monitors.length), ["m2", "m10"]);
+	assert.equal(clearAll(), null);
+});
+
+test("bulk success lands on the card before the last list disappears; an intentional move wins", async (t) => {
+	const monitors = [wireMonitor("m1", "deploy"), wireMonitor("m2", "check")];
+	const p = await mount({
+		monitors,
+		sessionId: "s1",
+		cancel: async () => ({ ok: true }),
+	});
+	t.after(p.unmount);
+	const card = document.querySelector('[data-overview-card="expanded"]');
+	await press(clearAll());
+	assert.equal(document.activeElement, card);
+	await p.rerender({ monitors: [] });
+	assert.equal(document.activeElement, card);
+	const gate = deferred();
+	await p.rerender({
+		monitors: monitors.map((m) => ({ ...m, created_at: NOW_MS })),
+		cancel: () => gate.promise,
+	});
+	await press(control("m1"));
+	const composer = document.createElement("textarea");
+	document.body.append(composer);
+	t.after(() => composer.remove());
+	composer.focus();
+	await act(async () => gate.resolve({ ok: false, detail: OWNER_REFUSAL }));
+	assert.equal(document.activeElement, composer);
+	await p.rerender({ monitors: [] });
+	assert.equal(document.activeElement, composer);
+});
+
+test("a queued monitor cannot follow a recycled handle through navigation", async (t) => {
+	const monitors = [
+		wireMonitor("m1", "deploy"),
+		wireMonitor("m2", "check"),
+		wireMonitor("m3", "logs"),
+	];
+	const calls = [];
+	const gate = deferred();
+	const p = await mount({
+		monitors,
+		sessionId: "s1",
+		cancel: async (id) => {
 			calls.push(id);
 			return gate.promise;
 		},
 	});
-	await press(document.querySelector('[data-monitor-cancel="m2"]'));
-	assert.ok(await settle(() => dialog() !== null), "the confirmation opens");
-	await press(dialog().querySelector("[data-confirm-action]"));
-	assert.ok(
-		await settle(() => calls.length === 1),
-		"the press sends one request",
-	);
-
-	const confirmButton = () => dialog().querySelector("[data-confirm-action]");
-	const keepButton = () => dialog().querySelector("[data-cancel-action]");
-	assert.ok(
-		await settle(
-			() =>
-				confirmButton()?.hasAttribute("disabled") === true &&
-				keepButton()?.hasAttribute("disabled") === true,
-		),
-		"both buttons pend while the write is in flight",
-	);
-	assert.equal(confirmButton().textContent.trim(), "Stopping…");
-	assert.equal(confirmButton().getAttribute("aria-busy"), "true");
-
-	await press(confirmButton());
-	assert.equal(calls.length, 1, "a re-press sends nothing");
-
-	await act(async () => {
-		gate.resolve({ ok: true });
+	t.after(p.unmount);
+	await press(clearAll());
+	await p.rerender({
+		monitors: [
+			monitors[0],
+			{ ...monitors[1], created_at: NOW_MS },
+			monitors[2],
+		],
 	});
-	assert.ok(
-		await settle(() => dialog() === null),
-		"the receipt closes the dialog",
-	);
-	const mark = document.querySelector(
-		'[data-monitor-cancel-state="cancelled"]',
-	);
-	assert.ok(mark, "the row acknowledges the receipt at once");
-	assert.equal(mark.textContent.trim(), "Cancelled");
-	assert.equal(
-		mark.hasAttribute("disabled"),
-		true,
-		"the mark is the control itself, inert",
-	);
-
 	await p.rerender({ monitors: [] });
-	assert.equal(
-		document.querySelector('[data-monitor-cancel-state="cancelled"]'),
-		null,
-		"the re-read dropping the row is what ends the mark",
-	);
-
-	await p.unmount();
+	await p.rerender({ sessionId: "s2", monitors });
+	await act(async () => gate.resolve({ ok: true }));
+	assert.deepEqual(calls, ["m1", "m3"]);
+	await press(toggle());
+	assert.equal(control("m2").disabled, false);
 });
 
-test("a session switch closes the interaction and clears the row records", async () => {
-	/*
-	 * Monitor handles are per-session (`m1`..), so a pending press or a record
-	 * must not be readable against another conversation's list. The reset is
-	 * the guard that makes that true rather than lucky.
-	 */
+test("navigation during a batch does not send old targets or outcomes into the new session", async (t) => {
+	const monitors = [wireMonitor("m1", "deploy"), wireMonitor("m2", "check")];
+	const oldCalls = [];
+	const calls = [];
+	const old = deferred();
+	const current = deferred();
 	const p = await mount({
-		monitors: [wireMonitor("m2", "loom-pr-1710")],
+		monitors,
 		sessionId: "s1",
-		cancel: async () => ({ ok: false, detail: OWNER_REFUSAL }),
+		cancel: async (id) => {
+			oldCalls.push(id);
+			return old.promise;
+		},
 	});
-	await press(document.querySelector('[data-monitor-cancel="m2"]'));
-	assert.ok(await settle(() => dialog() !== null), "the confirmation opens");
-	await press(dialog().querySelector("[data-confirm-action]"));
-	assert.ok(
-		await settle(() => sentenceIn(OWNER_REFUSAL)),
-		"the refusal renders",
-	);
-
-	await p.rerender({ sessionId: "s2" });
-	assert.ok(
-		await settle(() => dialog() === null),
-		"the dialog closes with the session",
-	);
-	assert.equal(
-		document.querySelector('[data-monitor-cancel-state="refused"]'),
-		null,
-		"and the record does not follow it",
-	);
-
-	await p.unmount();
+	t.after(p.unmount);
+	await press(clearAll());
+	await p.rerender({
+		sessionId: "s2",
+		cancel: async (id) => {
+			calls.push(id);
+			return current.promise;
+		},
+	});
+	assert.equal(clearAll(), null, "the new session starts collapsed");
+	await press(toggle());
+	await press(control("m1"));
+	await act(async () => old.resolve({ ok: false, detail: OWNER_REFUSAL }));
+	assert.deepEqual(oldCalls, ["m1", "m2"]);
+	assert.deepEqual(calls, ["m1"]);
+	assert.equal(refusal(), null);
+	assert.equal(control("m1").getAttribute("aria-busy"), "true");
+	await act(async () => current.resolve({ ok: true }));
+	assert.equal(control("m1").textContent, "Cancelled");
+	assert.equal(control("m2").disabled, false);
 });

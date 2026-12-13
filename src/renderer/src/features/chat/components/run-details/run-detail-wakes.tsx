@@ -39,12 +39,10 @@
  * the write, the in-flight window and every record an attempt leaves live in the
  * pane BODY (`use-wake-cancel.ts`), not here: the list churns under the
  * canonical re-read a cancel fires, and a card inside this section died
- * mid-refusal with it when monitors shipped that way. The control column is also
- * where an attempt says what it did: `Cancelled` once a receipt lands and the
- * row waits for the re-read that drops it, and `Cancel refused` after a refused
- * attempt, the whole sentence on `title` — with a ONE-PRESS refusal also
- * rendering that sentence in full on the row, because on the one-click path it
- * has nowhere else to live (the card is the confirm path's home for it).
+ * mid-refusal with it when monitors shipped that way. A receipt marks the
+ * control `Cancelled` until the re-read drops it. Ordinary and bulk refusals
+ * show the full sentence on the row; a single protected refusal stays in the
+ * question that asked.
  *
  * **Nothing here ticks.** The whole section takes the UNTIMED model, like the
  * plan and unlike the roster and the jobs list: a wake carries an absolute local
@@ -353,7 +351,7 @@ const WakeRowAction = ({
 			aria-label={
 				state?.kind === "cancelled" ? undefined : wakeCancelControlLabel(row)
 			}
-			disabled={state?.kind === "cancelled" || state?.kind === "writing"}
+			disabled={cancel.busy || state?.kind === "cancelled"}
 			onClick={(event) => {
 				if (mode === "one-click") {
 					cancel.request(row, { mode: "one-click" });
@@ -510,17 +508,8 @@ export const RunDetailWakes = ({
 									 * drift.
 									 */
 									<WakeManagedNote name={identity.name} />
-								) : state?.kind === "refused" && mode === "one-click" ? (
-									/*
-									 * The one-press refusal's full sentence, ON the row and as its
-									 * own full-width line: there is no card on that path for it to
-									 * live in, and it must be visible without hover and announced
-									 * — `<output>` is the semantic element for that (role
-									 * `status`, a polite live region), and the sentence itself is
-									 * the visible text. It is the ONLY record of the refusal on
-									 * the row (the short tag retired, D5); the control beside it
-									 * is the next attempt.
-									 */
+								) : state?.kind === "refused" ? (
+									/* Each refused write, including a partial Clear all, stays actionable. */
 									<output
 										data-wake-cancel-note=""
 										className={cn(

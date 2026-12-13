@@ -1,0 +1,40 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "52a5a683-1a4b-4b19-b52f-d74891d9c676",
+	"instance": "52a5a6831a4b-session-mention-zh-CN",
+	"model": "Gemini 4 Neon",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of commit c61185dcb80c1811b406692e31e01b593004b129 (all 9 keys in ui.chat.session_mention across 7 locales). Did not author or edit any translation catalogue.",
+	"date": "2026-12-13",
+	"branch": "feat/inline-session-mentions",
+	"reviewed_head": "c61185dcb80c1811b406692e31e01b593004b129",
+	"namespace": "ui.chat.session_mention",
+	"locale": "zh-CN",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb80c1811b406692e31e01b593004b129) against English source, context sidecar, glossary, and zh-CN style guide.",
+	"keys_audited": [
+		"ui.chat.session_mention.agent",
+		"ui.chat.session_mention.aria_fallback",
+		"ui.chat.session_mention.aria_with_status",
+		"ui.chat.session_mention.click_to_open",
+		"ui.chat.session_mention.device",
+		"ui.chat.session_mention.folder",
+		"ui.chat.session_mention.session_id",
+		"ui.chat.session_mention.team",
+		"ui.chat.session_mention.updated"
+	],
+	"key_count": 9,
+	"sha256": {
+		"en": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+		"zh-CN": "9ad824cdfb339ffff128ed556b0abd443f2fdb714a3f377a668aa25ec48600ec"
+	},
+	"context_sha256": "5cb98dc999080c431d6b18f0ecbfdaca1eb5d7899174d1b11b490ee01765611d",
+	"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "~/local-operator/i18n/style-guides/zh-CN.md",
+	"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c",
+	"checked": "9-key parity with en; valid ICU with {title} and {status} intact; glossary terms 智能体, 会话, 设备, 团队 and style-guide 文件夹; full-width comma U+FF0C with zero ASCII space in aria strings; zero space between CJK and Latin in 会话ID per zh-CN.md; terse verb-led 点击打开会话 without 请 or trailing 。 matching ui.chat.attachments.open_title; house 更新时间 matching ui.projects.project_properties.updated; NFC; IntlMessageFormat render and 23rem hover-card slot fit verified.",
+	"findings": []
+}

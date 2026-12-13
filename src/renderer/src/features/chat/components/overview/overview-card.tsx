@@ -66,6 +66,7 @@ import {
 } from "../run-details/run-detail-model";
 import type { McpRemedyControls } from "../run-details/use-mcp-remedy";
 import type { MonitorControls } from "../run-details/use-monitor-controls";
+import { useScheduleWriter } from "../run-details/use-schedule-cancel";
 import type { WakeControls } from "../run-details/use-wake-controls";
 import type { AidaWakeIdentity } from "../run-details/wake-controls-model";
 import { deriveOverviewAttention } from "./overview-attention";
@@ -407,6 +408,19 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 		[runDetails, mcpServers, askView.waiting, expanded],
 	);
 
+	// Keep the writers observing canonical rows even while the sections are
+	// unmounted. Restoring the card must rejoin, not restart, a pending batch.
+	const monitorWriter = useScheduleWriter(
+		sessionId ?? null,
+		runDetails?.monitors ?? [],
+		monitorControls,
+	);
+	const wakeWriter = useScheduleWriter(
+		sessionId ?? null,
+		runDetails?.wakes ?? [],
+		wakeControls,
+	);
+
 	if (displayMode === "hidden") return null;
 
 	if (displayMode === "minimized") {
@@ -621,14 +635,14 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 					enabled={monitorsEnabled}
 					details={runDetails}
 					sessionId={sessionId ?? null}
-					monitorControls={monitorControls}
+					writer={monitorWriter}
 				/>
 
 				<OverviewWakesSection
 					enabled={wakesEnabled}
 					details={runDetails}
 					sessionId={sessionId ?? null}
-					wakeControls={wakeControls}
+					writer={wakeWriter}
 					wakeAida={wakeAida}
 				/>
 

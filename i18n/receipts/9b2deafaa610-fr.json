@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "instance": "9b2deafaa610-fr",
+  "session": "9b2deafa-a610-467a-9fa6-cc487d4c1784",
+  "model": "google/gemini-4-neon",
+  "independence": "Independent read-only audit conducted in session 9b2deafa-a610-467a-9fa6-cc487d4c1784, separate from i18n-translator session 93d3b6db-23d4-451c-830d-a13a539eb7d0.",
+  "locale": "fr",
+  "date": "2026-12-13",
+  "namespace": "ui.hub.teams",
+  "scope": "Delta audit of new key ui.hub.teams.roster.cycle_note across ui.hub.teams.json; all pre-existing keys verified unchanged against HEAD.",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+    "fr": "19b1863fa99a3811f12789d8d7aedb9d419f808e2d77bcb502fa751caad4679d"
+  },
+  "reviewed_keys": [
+    "ui.hub.teams.roster.cycle_note"
+  ],
+  "findings": []
+}

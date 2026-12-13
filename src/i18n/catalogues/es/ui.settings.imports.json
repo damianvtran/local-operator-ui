@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "Importando",
 	"ui.settings.imports.availability_full": "completa",
 	"ui.settings.imports.availability_metadata_only": "solo índice",
-	"ui.settings.imports.availability_unsupported": "no compatible"
+	"ui.settings.imports.availability_unsupported": "no compatible",
+	"ui.settings.imports.load_more": "Cargar conversaciones anteriores",
+	"ui.settings.imports.loading_more": "Cargando conversaciones anteriores…",
+	"ui.settings.imports.shown_count": "Mostrando {shown, number} de {total, number}"
 }

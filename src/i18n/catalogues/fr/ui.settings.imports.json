@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "Importation",
 	"ui.settings.imports.availability_full": "complète",
 	"ui.settings.imports.availability_metadata_only": "index seulement",
-	"ui.settings.imports.availability_unsupported": "non pris en charge"
+	"ui.settings.imports.availability_unsupported": "non pris en charge",
+	"ui.settings.imports.load_more": "Charger les conversations plus anciennes",
+	"ui.settings.imports.loading_more": "Chargement des conversations plus anciennes…",
+	"ui.settings.imports.shown_count": "Affichage de {shown, number} sur {total, number}"
 }

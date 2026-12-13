@@ -252,12 +252,25 @@ export const teamDates = (
 };
 
 /**
- * `Role` / `Specialist` for the two kinds the hub defines; anything else is shown
- * as stored. Read through `t()` at call time so the label follows the locale; the
- * callers re-render on a locale change, which is what makes that visible.
+ * Localized labels for the known roster slot kinds (`role`, `specialist`,
+ * `agent`, `team`, matched case-insensitively after trimming); anything else is
+ * shown as its trimmed raw string, and blank values return `""`. Read through
+ * `t()` at call time so the label follows the locale; the callers re-render on
+ * a locale change, which is what makes that visible.
  */
 export const kindLabel = (kind: string): string => {
-	if (kind === "role") return t("ui.hub.teams.kind.role");
-	if (kind === "specialist") return t("ui.hub.teams.kind.specialist");
-	return kind;
+	const trimmed = (kind ?? "").trim();
+	if (trimmed === "") return "";
+	switch (trimmed.toLowerCase()) {
+		case "role":
+			return t("ui.hub.teams.kind.role");
+		case "specialist":
+			return t("ui.hub.teams.kind.specialist");
+		case "agent":
+			return t("ui.agents.teams.kind.agent");
+		case "team":
+			return t("ui.agents.teams.kind.team");
+		default:
+			return trimmed;
+	}
 };

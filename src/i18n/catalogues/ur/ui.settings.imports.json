@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "درآمد ہو رہی ہے",
 	"ui.settings.imports.availability_full": "مکمل",
 	"ui.settings.imports.availability_metadata_only": "صرف اشاریہ",
-	"ui.settings.imports.availability_unsupported": "غیر معاون"
+	"ui.settings.imports.availability_unsupported": "غیر معاون",
+	"ui.settings.imports.load_more": "پرانی گفتگوئیں لوڈ کریں",
+	"ui.settings.imports.loading_more": "پرانی گفتگوئیں لوڈ ہو رہی ہیں…",
+	"ui.settings.imports.shown_count": "{shown, plural, one {{total, number} میں سے {shown, number} دکھایا جا رہا ہے} other {{total, number} میں سے {shown, number} دکھائے جا رہے ہیں}}"
 }

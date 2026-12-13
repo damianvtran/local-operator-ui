@@ -2,8 +2,8 @@ import {
 	useAidaDisplayName,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
-import { MonitorCancelDialog } from "@features/chat/components/run-details/monitor-cancel-dialog";
 import { useMonitorCancel } from "@features/chat/components/run-details/use-monitor-cancel";
+import { useScheduleWriter } from "@features/chat/components/run-details/use-schedule-cancel";
 import {
 	type AidaWakeIdentity,
 	sessionIsChiefOfStaff,
@@ -28,7 +28,7 @@ import {
  * indexes, and a monitors-only conversation would have no wake row to sit
  * under. The section is read-and-cancel only - arming stays the agent's
  * `monitor` tool - and its rows and cancel are the run pane's own
- * (`MonitorRowView`, `useMonitorCancel`, `MonitorCancelDialog`), so a watch
+ * (`MonitorRowView`, `useMonitorCancel`), so a watch
  * reads and stops the same here as in its conversation.
  *
  * ## Two engines, one page, and why both are here
@@ -153,19 +153,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 
 	const listing = useWakesListing();
 	const monitorsListing = useMonitorsListing();
-	/*
-	 * The pane's cancel interaction, driven by the page's key-splitting controls.
-	 * `sessionId: null` because the hook's only use of it is a reset when the
-	 * pane switches conversation, and this page never switches: its row keys are
-	 * machine-unique (`monitorRowKey`), so no record can be read against the
-	 * wrong session. Owned HERE, above the section, so the confirmation survives
-	 * the re-read that drops a conversation's last watch.
-	 */
-	const monitorControls = useMonitorListingControls();
-	const monitorCancel = useMonitorCancel({
-		sessionId: null,
-		controls: monitorControls,
-	});
 	const queryClient = useQueryClient();
 	/*
 	 * What this page knows about the chief of staff, read from the same shared
@@ -233,6 +220,18 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 		monitorsListing.data?.entries,
 		nowMs,
 	);
+	// This page never switches sessions. Its derived rows already carry
+	// machine-unique session/monitor keys, which the listing controls split.
+	// Keep the writer above the listing's re-read gate so receipts survive it.
+	const monitorControls = useMonitorListingControls();
+	const monitorCancel = useMonitorCancel({
+		sessionId: null,
+		writer: useScheduleWriter(
+			null,
+			monitorRows.flatMap((row) => row.monitors),
+			monitorControls,
+		),
+	});
 
 	const openConversation = (sessionId: string) => {
 		void useCanonicalSessionsStore
@@ -775,11 +774,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 			 * conversation KNOWN to be the chief of staff's puts her name on the
 			 * question and on the button; every other row keeps the neutral wording.
 			 */}
-			{/* The monitor cancel's confirmation: the run pane's own dialog, so the
-			    question, its `Keep` default and an in-dialog refusal read the same
-			    on both surfaces. */}
-			<MonitorCancelDialog {...monitorCancel.dialog} />
-
 			<ConfirmationModal
 				open={pendingCancel !== null}
 				title={wakeConfirmTitle(namedCancel, wakeAida.name)}

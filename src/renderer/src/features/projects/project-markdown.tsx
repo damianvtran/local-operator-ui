@@ -27,11 +27,22 @@
  */
 
 import { cn } from "@shared/lib/utils";
-import type { FC } from "react";
+import type { FC, ReactNode } from "react";
 import { memo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+	type Components,
+	type UrlTransform,
+	defaultUrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MarkdownTable } from "../chat/components/markdown-table";
+import { SessionMentionPill } from "../chat/components/session-mention-pill";
+import { useSessionNavigator } from "../chat/context/session-navigator-context";
+import {
+	extractMentionLabelText,
+	isSessionScheme,
+	parseSessionHref,
+} from "../chat/lib/session-mentions";
 import { remarkTableHtml } from "../chat/utils/remark-table-html";
 import "../chat/components/markdown.css";
 import { useCodeRequestsMap } from "../code-review/code-requests-context";
@@ -42,20 +53,57 @@ import {
 
 const EXTERNAL_HREF = /^(https?:|mailto:)/i;
 
-const ProjectLink: NonNullable<Components["a"]> = ({ href, children }) => {
+const PROJECT_URL_TRANSFORM: UrlTransform = (url, key) => {
+	if (key === "href" && parseSessionHref(url) !== null) return url;
+	return defaultUrlTransform(url);
+};
+
+const ProjectSessionMentionLink: FC<{
+	sessionId: string;
+	children?: ReactNode;
+}> = ({ sessionId, children }) => {
+	const navigateToSession = useSessionNavigator();
+	if (!navigateToSession) {
+		return <span>{children}</span>;
+	}
+	return (
+		<SessionMentionPill
+			sessionId={sessionId}
+			fallbackLabel={extractMentionLabelText(children)}
+		/>
+	);
+};
+
+const ProjectExternalLink: FC<{
+	href: string;
+	children?: ReactNode;
+}> = ({ href, children }) => {
 	const codeRequests = useCodeRequestsMap();
-	if (typeof href === "string" && EXTERNAL_HREF.test(href)) {
-		const pill = resolveCodeRequestPill(href, children, codeRequests);
-		if (pill) {
+	const pill = resolveCodeRequestPill(href, children, codeRequests);
+	if (pill) {
+		return <CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />;
+	}
+	return (
+		<a href={href} target="_blank" rel="noreferrer">
+			{children}
+		</a>
+	);
+};
+
+const ProjectLink: NonNullable<Components["a"]> = ({ href, children }) => {
+	if (typeof href === "string" && isSessionScheme(href)) {
+		const sessionId = parseSessionHref(href);
+		if (sessionId !== null) {
 			return (
-				<CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />
+				<ProjectSessionMentionLink sessionId={sessionId}>
+					{children}
+				</ProjectSessionMentionLink>
 			);
 		}
-		return (
-			<a href={href} target="_blank" rel="noreferrer">
-				{children}
-			</a>
-		);
+		return <span>{children}</span>;
+	}
+	if (typeof href === "string" && EXTERNAL_HREF.test(href)) {
+		return <ProjectExternalLink href={href}>{children}</ProjectExternalLink>;
 	}
 	/*
 	 * The non-external arm deliberately keeps the label as TEXT rather than
@@ -94,6 +142,7 @@ export const ProjectMarkdown: FC<ProjectMarkdownProps> = memo(
 		<div className={cn("lo-markdown", className)}>
 			<ReactMarkdown
 				remarkPlugins={[remarkGfm, remarkTableHtml]}
+				urlTransform={PROJECT_URL_TRANSFORM}
 				components={COMPONENTS}
 			>
 				{children}

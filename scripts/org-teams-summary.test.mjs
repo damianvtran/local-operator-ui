@@ -358,7 +358,10 @@ test("exact dates for the expanded body come from the stored fields", () => {
 test("kinds are labelled, unknown kinds are shown as stored", () => {
 	assert.equal(lib.kindLabel("role"), "Role");
 	assert.equal(lib.kindLabel("specialist"), "Specialist");
+	assert.equal(lib.kindLabel("agent"), "Agent");
+	assert.equal(lib.kindLabel("team"), "Team");
 	assert.equal(lib.kindLabel("mystery"), "mystery");
+	assert.equal(lib.kindLabel("   "), "");
 });
 
 /* -------------------------------------------------------- the mounted roster */
@@ -687,7 +690,15 @@ test("organization previews are client-only and Escape returns from the title or
 		first.focus();
 		assert.equal(requests.length, before);
 		const panel = await open(first);
-		assert.match(panel.textContent, /Manager: lead-screener/);
+		const chart = panel.querySelector('[data-testid="team-roster-org-chart"]');
+		assert.ok(chart, "roster renders the org chart");
+		const managerNode = chart.querySelector('[data-roster-node="manager"]');
+		assert.ok(managerNode, "manager node renders at the top of the org chart");
+		assert.equal(
+			managerNode.querySelector("bdi")?.textContent,
+			"lead-screener",
+		);
+		assert.match(managerNode.textContent, /Manager/);
 		assert.match(panel.textContent, /screener\s*Role\s*×3/);
 		assert.match(panel.textContent, /analyst\s*Specialist/);
 		assert.doesNotMatch(panel.textContent, /×1/);
@@ -696,10 +707,10 @@ test("organization previews are client-only and Escape returns from the title or
 				`Created ${layerDate(ALPHA.created_date)} · Updated ${layerDate(ALPHA.updated_at)}`,
 			),
 		);
-		const roles = panel.querySelectorAll("li > bdi");
+		const roles = chart.querySelectorAll("li bdi");
 		assert.equal(roles.length, 2);
 		for (const role of roles)
-			assert.ok(role.classList.contains("text-ink-muted"));
+			assert.ok(role.parentElement?.classList.contains("text-ink"));
 		const description = document.getElementById(
 			panel.getAttribute("aria-describedby"),
 		);
@@ -710,11 +721,20 @@ test("organization previews are client-only and Escape returns from the title or
 		assert.doesNotMatch(description.className, /line-clamp-/);
 		await close(first);
 		const empty = await open(second);
+		assert.equal(
+			empty.querySelector('[data-testid="team-roster-org-chart"]'),
+			null,
+			"an empty team with no manager omits the sunken chart well",
+		);
 		assert.match(empty.textContent, /No members/);
 		empty.querySelector('button[aria-label^="Add team"]').focus();
 		await close(second);
 		const managed = await open(third);
-		assert.match(managed.textContent, /Manager: desk-lead/);
+		const managedLeader = managed.querySelector(
+			'[data-testid="team-roster-org-chart"] [data-roster-node="manager"]',
+		);
+		assert.equal(managedLeader?.querySelector("bdi")?.textContent, "desk-lead");
+		assert.match(managedLeader?.textContent ?? "", /Manager/);
 		assert.equal(managed.textContent.match(/No members/g)?.length, 1);
 		assert.ok(
 			managed.textContent.includes(

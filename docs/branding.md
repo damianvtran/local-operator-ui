@@ -2502,11 +2502,15 @@ Never a skeleton **over** painted rows, and never the empty state — the
 indicator is the honest shape of not knowing.
 
 **Chat attention.** The default order is **Pinned → Unread → Running →
-Today → Yesterday → This week → Older**. Omit empty sections. Pinned and
-running conversations keep their place, not a second copy in Unread. A reply
-to a person, an outstanding question, or an explicit agent callout belongs
-here; ordinary automation does not. Later background work neither bumps an
-unread answer nor replaces its read target. The Created basis still uses birth.
+Today → Yesterday → This week → Older**. Omit empty sections. While **Unread**
+is shown, conversations with open queued questions lead that section, once,
+even when pinned or running. Place them above optional tag folders, without
+changing the dedicated Tag view. Keep the pin order and work or approval mark.
+On the last answer or expiry, restore the usual pin, running, unread or date
+placement. Otherwise pins and live work keep their place. A reply to a person
+or an explicit agent callout belongs in Unread; ordinary automation does not.
+Later background work neither bumps an unread answer nor replaces its read
+target. The Created basis still uses birth.
 
 Only a named, unread reply to a person earns the trailing **6px dot** and
 one spoken “unread”. An ambient completion or legacy status alone is not
@@ -2523,11 +2527,14 @@ use system ink. Graphics owe ≥3:1 and text ≥4.5:1 at rest, hover and selecti
 Opening a row, including the selected row, reads the reply it showed once
 the conversation is live, even if the reply has scrolled away. Passive views
 still need a visible result. A later reply needs its own receipt. An explicit
-notice can promote a row but never draws a chat dot. It stays unread until
-read in Notifications; the row menu opens that conversation’s updates. The
-bulk action names and counts only message receipts, keeps its count at compact
-widths, and explains where to read agent updates. Hiding **Unread** restores
-its rows to their calendar sections; it does not hide those chats.
+notice can promote a row but never draws a chat dot. Opening the conversation
+also retires that exact promotion in this window once the visit succeeds,
+even without a reply. A later notice promotes again. The notice itself stays
+unread until read in Notifications; the row menu still opens those updates.
+Opening never answers a question. The bulk action names and counts only
+message receipts, keeps its count at compact widths, and explains where to
+read agent updates. Hiding **Unread** restores the usual pin, running or date
+placement; it does not hide those chats.
 
 When a read moves a conversation between sections, retain its selection and
 keyboard focus by ID. Preserve the row under a stationary pointer through

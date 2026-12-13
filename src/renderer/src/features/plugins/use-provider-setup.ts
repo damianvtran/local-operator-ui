@@ -36,7 +36,7 @@ import type {
 	DesktopAidaState,
 	DesktopPlugin,
 } from "../../../../shared/desktop-control-contract";
-import { providerSetupDraft } from "./plugins-model";
+import { pluginChatDraft, providerSetupDraft } from "./plugins-model";
 
 // Aida's session is minted by Core and must fit the canonical Chat route, not
 // be accepted as an arbitrary segment (or an old synthetic agent target).
@@ -109,7 +109,15 @@ export function useProviderSetupController() {
 	}, [key]);
 
 	async function start(plugin: DesktopPlugin, refresh: RefreshAida) {
-		const draft = providerSetupDraft(plugin);
+		const caps = client.getQueryData<DesktopCapabilities>(
+			desktopKeys.capabilities,
+		);
+		const draft =
+			providerSetupDraft(plugin) ??
+			pluginChatDraft(plugin, {
+				outlook: desktopFeatureEnabled(caps, "native_plugins"),
+				gcloud: desktopFeatureEnabled(caps, "gcloud_chat_setup"),
+			});
 		if (!draft || pending.current) return;
 		const { id } = plugin;
 		const daemon = localBackend(client);
