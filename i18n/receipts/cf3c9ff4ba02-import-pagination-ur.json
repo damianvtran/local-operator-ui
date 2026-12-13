@@ -1,0 +1,54 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"date": "2026-12-13",
+	"locale": "ur",
+	"namespace": "ui.settings.imports",
+	"head": "c2c2abd2dedf5823c8652392ee16c7fcff11938a",
+	"comparison_base": "4e844e04e9c2666f5df712da898f353c42a52ae2",
+	"auditor": "i18n-auditor",
+	"session": "cf3c9ff4ba02",
+	"instance": "cf3c9ff4ba02-import-pagination-ur",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"independence": "Independent audit run (conversation cf3c9ff4-ba02-44dd-8f55-9025f2479b97); audited only, authored no catalogue or product edits.",
+	"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count).",
+	"audited_keys": [
+		"ui.settings.imports.load_more",
+		"ui.settings.imports.loading_more",
+		"ui.settings.imports.shown_count"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.settings.imports.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+	"target_path": "src/i18n/catalogues/ur/ui.settings.imports.json",
+	"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+	"context_sha256": "2046be961f8742424a02ef8aab4a124013c59afc37e62cea8eec5ce1a34d6a94",
+	"target_sha256": "628be6f04d6144e4d13870a4bc1a4dd38d68f0865fe743c445157b39c7cce36b",
+	"sha256": {
+		"en": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+		"ur": "628be6f04d6144e4d13870a4bc1a4dd38d68f0865fe743c445157b39c7cce36b"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/glossary.md",
+		"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/style-guides/ur.md",
+		"sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"note": "Respectful imperative and گفتگوئیں match ur corpus; shown_count one/other masculine agrees with adjacent سیشن buttons; no manual bidi controls or forbidden script; fribidi --rtl visual order verified. Catalogue/runtime audit only; no native pixel claim."
+}

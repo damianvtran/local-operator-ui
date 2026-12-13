@@ -1,0 +1,54 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"date": "2026-12-13",
+	"locale": "vi",
+	"namespace": "ui.settings.imports",
+	"head": "c2c2abd2dedf5823c8652392ee16c7fcff11938a",
+	"comparison_base": "4e844e04e9c2666f5df712da898f353c42a52ae2",
+	"auditor": "i18n-auditor",
+	"session": "cf3c9ff4ba02",
+	"instance": "cf3c9ff4ba02-import-pagination-vi",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"independence": "Independent audit run (conversation cf3c9ff4-ba02-44dd-8f55-9025f2479b97); audited only, authored no catalogue or product edits.",
+	"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count).",
+	"audited_keys": [
+		"ui.settings.imports.load_more",
+		"ui.settings.imports.loading_more",
+		"ui.settings.imports.shown_count"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.settings.imports.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+	"target_path": "src/i18n/catalogues/vi/ui.settings.imports.json",
+	"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+	"context_sha256": "2046be961f8742424a02ef8aab4a124013c59afc37e62cea8eec5ce1a34d6a94",
+	"target_sha256": "fdf4c26a5dc7f7498195d729d5e1702aeac3e7b851d70e9f34360d1413cb57da",
+	"sha256": {
+		"en": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+		"vi": "fdf4c26a5dc7f7498195d729d5e1702aeac3e7b851d70e9f34360d1413cb57da"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/glossary.md",
+		"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/style-guides/vi.md",
+		"sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"note": "Unconjugated action, progressive status with … and Đang hiển thị X trên Y match vi guide and ui.community/ui.mesh; NFC and dot-grouped numbers verified at runtime. Catalogue/runtime audit only; no native pixel claim."
+}
