@@ -33,6 +33,8 @@ const shims = {
 	HTMLElement: window.HTMLElement,
 	Node: window.Node,
 	Element: window.Element,
+	// The child scope enables checkpoint lookup. All fixture IDs are selector-safe.
+	CSS: globalThis.CSS ?? { escape: String },
 	SVGElement: window.SVGElement,
 	MouseEvent: window.MouseEvent,
 	KeyboardEvent: window.KeyboardEvent,
@@ -103,6 +105,10 @@ const bundle = await build({
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { paintPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { SideConversationPane } from "./src/renderer/src/features/chat/components/canvas/side-conversation-pane";',
+			'export { sendSideMessage } from "./src/renderer/src/features/chat/side-conversations";',
+			'export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
+			'export { MemoryRouter } from "react-router-dom";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -144,6 +150,10 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	SideConversationPane,
+	sendSideMessage,
+	desktopKeys,
+	MemoryRouter,
 	paintPendingSend,
 	useCanonicalSessionStream,
 } = await import(bundlePath.href);
@@ -229,6 +239,7 @@ const mount = async (t, Pane = CanonicalTranscript) => {
 	});
 	return {
 		container,
+		client,
 		render: async (next) => {
 			await act(async () =>
 				root.render(h(QueryClientProvider, { client }, h(Pane, next))),
@@ -248,6 +259,155 @@ const arrivingTexts = (container) =>
 	[...container.querySelectorAll(ARRIVAL)].map((node) => node.textContent);
 
 /* --------------------------------- tests -------------------------------- */
+
+test("a cold side pane keeps one pending bubble and the parent's sole watch lease", async (t) => {
+	const sessionId = "abc123def789";
+	const tab = {
+		kind: "side",
+		id: `side:${sessionId}`,
+		sessionId,
+		parentId: FRONTEND.session_id,
+		cutEntryId: "hidden",
+		firstChildSeq: 3,
+	};
+	function Side({ open }) {
+		return h(
+			MemoryRouter,
+			null,
+			open && h(SideConversationPane, { rootId: tab.parentId, tab }),
+		);
+	}
+	const { container, client, render } = await mount(t, Side);
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, journal_order: 1 },
+	};
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+	const post = Promise.withResolvers();
+	const leases = [];
+	const inherited = { ...answer("Inherited answer"), journal_seq: 1 };
+	const snapshot = (sequence, childRows = []) => ({
+		frontend: {
+			epoch: "owner",
+			sequence,
+			snapshot: {
+				...FRONTEND,
+				session_id: sessionId,
+				epoch: "owner",
+				sequence,
+				live_events: [],
+				streaming: false,
+			},
+		},
+		history: {
+			entries: [inherited, ...childRows],
+			journal_generation: "side",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	const ok = (result) => ({ status: 200, body: { result } });
+	let id;
+	let receive;
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "capabilities") return ok(capabilities);
+				if (request.op === "sessions.message") {
+					id = request.requestId;
+					return post.promise;
+				}
+				if (request.op === "config.get") return ok({ values: {} });
+				if (request.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (request.op === "sessions.get")
+					return ok({ type: "snapshot", payload: snapshot(2) });
+				if (request.op === "sessions.history") return ok(snapshot(2).history);
+				return ok({});
+			},
+			watchHeartbeat: (beat) => leases.push(beat),
+			releaseWatchHeartbeat: (beat) => leases.push(beat),
+			stream: {
+				subscribe: (_args, onEvent) => {
+					receive = onEvent;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	t.after(() => {
+		post.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+	});
+	const text = "Cold side question";
+	const sent = sendSideMessage(sessionId, text);
+	await render({ open: true });
+	const frame = (seq, type, payload) =>
+		receive({
+			kind: "data",
+			data: JSON.stringify({
+				session_id: sessionId,
+				epoch: "bridge",
+				seq,
+				type,
+				payload,
+			}),
+		});
+	const assertPending = () => {
+		assert.equal(container.querySelector("textarea").value, "");
+		assert.equal(
+			container.querySelectorAll(`[data-record-id="${id}"]`).length,
+			1,
+		);
+		assert.ok(container.textContent.includes(text));
+		assert.ok(container.querySelector("[data-lo-working-line]"));
+		assert.ok(!container.textContent.includes("Inherited answer"));
+	};
+	assertPending();
+	await act(async () => {
+		frame(1, "open", { subscription_id: "a".repeat(32), gap: false });
+		frame(2, "snapshot", snapshot(2));
+		post.resolve(ok({}));
+		await sent;
+	});
+	await flush();
+	assertPending();
+	await act(async () =>
+		frame(3, "event", {
+			type: "message_start",
+			message: { id, role: "user", content: [{ text }] },
+		}),
+	);
+	await flush();
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${id}"]`).length,
+		1,
+	);
+	await act(async () => {
+		frame(4, "open", { subscription_id: "b".repeat(32), gap: true });
+		frame(
+			5,
+			"snapshot",
+			snapshot(5, [
+				{ ...user(text), id, journal_seq: 3 },
+				{ ...answer("Side-only result"), journal_seq: 4 },
+			]),
+		);
+	});
+	await flush();
+	assert.ok(
+		container.textContent.includes("Side-only result"),
+		container.textContent,
+	);
+	assert.ok(!container.textContent.includes("Inherited answer"));
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${id}"]`).length,
+		1,
+	);
+	await render({ open: false });
+	assert.deepEqual(leases, []);
+});
 
 test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {
 	let view;

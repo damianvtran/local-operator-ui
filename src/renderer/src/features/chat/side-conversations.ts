@@ -16,11 +16,16 @@ import {
 } from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { create } from "zustand";
+import {
+	type TranscriptState,
+	appendPendingUser,
+} from "./canonical/transcript-reducer";
 
 export type SideBranch = {
 	session_id: string;
 	parent_id: string;
 	cut_entry_id: string | null;
+	first_child_seq?: number;
 	title?: string;
 };
 
@@ -30,6 +35,7 @@ export const sideTab = (branch: SideBranch) =>
 		branch.parent_id,
 		branch.cut_entry_id,
 		branch.title,
+		branch.first_child_seq,
 	);
 
 export async function listSideConversations(
@@ -39,28 +45,59 @@ export async function listSideConversations(
 		op: "sessions.side.list",
 		sessionId: rootId,
 	});
-	return result.data.branches.map(sideTab);
+	const { branches } = result.data;
+	const rootTitle =
+		useCanonicalSessionsStore.getState().sessionsById[rootId]?.title;
+	const titles = new Map(branches.map((row) => [row.session_id, row.title]));
+	return branches.map((row) =>
+		sideTab(
+			row.title === rootTitle || row.title === titles.get(row.parent_id)
+				? { ...row, title: undefined }
+				: row,
+		),
+	);
 }
 
 // Admission may outlive the tab that started it. Hold the receipt by CHILD id
 // rather than a component ref. The draft itself lives in the regular input
 // store so closing, reopening and promoting all keep the same unsent text.
-type Admission = { text: string; requestId: string; error: string | null };
+type Admission = {
+	text: string;
+	requestId: string;
+	submittedAt: number;
+	accepted: boolean;
+	error: string | null;
+};
 export const useSideAdmissions = create<Record<string, Admission | undefined>>(
 	() => ({}),
 );
 
 export async function sendSideMessage(sessionId: string, text: string) {
 	const previous = useSideAdmissions.getState()[sessionId];
-	if (previous && !previous.error) return;
+	if (previous && !previous.error && !previous.accepted) return;
 	const requestId =
-		previous?.text === text ? previous.requestId : crypto.randomUUID();
-	useSideAdmissions.setState({ [sessionId]: { text, requestId, error: null } });
+		previous?.error && previous.text === text
+			? previous.requestId
+			: crypto.randomUUID();
+	const admission = {
+		text,
+		requestId,
+		submittedAt: Date.now(),
+		accepted: false,
+		error: null,
+	};
+	useSideAdmissions.setState({ [sessionId]: admission });
+	const input = () =>
+		useConversationInputStore.getState().inputByConversation[sessionId];
+	if (input()?.currentInput === text)
+		useConversationInputStore.getState().setComposerText(sessionId, "");
+	// Restore only our own empty row. A later edit (even back to empty) wins.
+	const cleared = input();
 	paintPendingSend(sessionId, {
 		id: requestId,
 		text,
 		images: [],
-		submittedAt: Date.now(),
+		submittedAt: admission.submittedAt,
 	});
 	try {
 		await desktopResult({
@@ -76,10 +113,11 @@ export async function sendSideMessage(sessionId: string, text: string) {
 		// If the owner already echoed this id a lost HTTP acknowledgement
 		// must not invite the user to send the same question a second time.
 		if (retractLocalEcho(sessionId, requestId) !== "owner") {
+			if (input() === cleared && !cleared?.currentInput)
+				useConversationInputStore.getState().setComposerText(sessionId, text);
 			useSideAdmissions.setState({
 				[sessionId]: {
-					text,
-					requestId,
+					...admission,
 					error: userFacingMessage(
 						error,
 						t("ui.chat.canonical.send_failure.generic"),
@@ -89,27 +127,135 @@ export async function sendSideMessage(sessionId: string, text: string) {
 			return;
 		}
 	}
-	const input = useConversationInputStore.getState();
-	if (input.inputByConversation[sessionId]?.currentInput === text)
-		input.setComposerText(sessionId, "");
+	// HTTP acceptance and the SSE/history echo are independent. A cold
+	// snapshot can still replace the optimistic row after the POST resolves.
+	useSideAdmissions.setState({ [sessionId]: { ...admission, accepted: true } });
+}
+
+export function forgetSideAdmission(sessionId: string, requestId: string) {
 	useSideAdmissions.setState((state) => {
+		if (state[sessionId]?.requestId !== requestId) return state;
 		const next = { ...state };
 		delete next[sessionId];
 		return next;
 	}, true);
 }
 
-export async function startSideConversation(
+// The journal ordinal survives display filtering (session_state, condensed
+// spans) and tool:<callId> identities. Never infer “all new” from a missing
+// painted cut. Live rows can trail a known child row before they get ordinals.
+export function sideTranscript(
+	source: TranscriptState,
+	tab: SideCanvasTab,
+	admission?: Admission,
+) {
+	const pending = admission?.error ? undefined : admission;
+	const seqOf = (row: TranscriptState["records"][number]) =>
+		row.journalSeq ??
+		source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq;
+	const boundary = tab.firstChildSeq;
+	const cut =
+		boundary === undefined && tab.cutEntryId
+			? source.records.findIndex(
+					(row) =>
+						row.id === tab.cutEntryId || row.sourceEntryId === tab.cutEntryId,
+				)
+			: -1;
+	const first =
+		boundary === 0
+			? 0
+			: cut >= 0
+				? cut + 1
+				: source.records.findIndex(
+						(row) =>
+							row.id === pending?.requestId ||
+							(boundary !== undefined && (seqOf(row) ?? -1) >= boundary),
+					);
+	const records =
+		first < 0
+			? []
+			: source.records.slice(first).filter((row) => {
+					const seq = seqOf(row);
+					return boundary === undefined || seq === undefined || seq >= boundary;
+				});
+	const atCut = first !== 0 || !source.hasMore;
+	let transcript: TranscriptState = {
+		...source,
+		hasMore: !atCut,
+		records,
+		index: new Map(records.map((record, index) => [record.id, index])),
+	};
+	const echo = pending && records.find((row) => row.id === pending.requestId);
+	const owner = echo?.kind === "user" && !echo.local;
+	if (pending && !echo) {
+		// Hydration may replace a seeded local echo. Project it again by the
+		// same id without writing into the canonical or promoted history.
+		transcript = appendPendingUser(
+			transcript,
+			pending.requestId,
+			pending.text,
+			[],
+			pending.submittedAt,
+		);
+	}
+	return {
+		transcript,
+		atCut,
+		starting: Boolean(pending && !owner),
+		// Until a row has an ordinal, the receipt is its proof of membership.
+		confirmed: owner && seqOf(echo) !== undefined,
+	};
+}
+
+export function sideRootIsCurrent(rootId: string) {
+	const { activeSessionId, activeDraftKey } =
+		useCanonicalSessionsStore.getState();
+	return !activeDraftKey && activeSessionId === rootId;
+}
+
+// A request belongs to one gesture until the owner answers. Concurrent
+// invocations share the whole admission, including its optional first prompt;
+// a lost response retries the same receipt rather than creating a sibling.
+const snapshots = new Map<
+	string,
+	{ id: string; promise?: Promise<SideCanvasTab> }
+>();
+
+export function startSideConversation(
 	rootId: string,
 	parentId: string,
 	question = "",
+): Promise<SideCanvasTab> {
+	const key = JSON.stringify([rootId, parentId, question]);
+	const previous = snapshots.get(key);
+	if (previous?.promise) return previous.promise;
+	const id = previous?.id ?? crypto.randomUUID();
+	const promise = snapshot(rootId, parentId, question, id).then(
+		(tab) => {
+			snapshots.delete(key);
+			return tab;
+		},
+		(error) => {
+			snapshots.set(key, { id });
+			throw error;
+		},
+	);
+	snapshots.set(key, { id, promise });
+	return promise;
+}
+
+async function snapshot(
+	rootId: string,
+	parentId: string,
+	question: string,
+	requestId: string,
 ) {
 	const { data } = await desktopResult<{
 		data: SideBranch & { type: "side_snapshot" };
 	}>({
 		op: "sessions.side.create",
 		sessionId: parentId,
-		requestId: crypto.randomUUID(),
+		requestId,
 	});
 	if (
 		data.type !== "side_snapshot" ||
@@ -118,18 +264,12 @@ export async function startSideConversation(
 		data.parent_id !== parentId
 	)
 		throw new Error(t("ui.canvas.side.open_failed"));
-	const tab = sideTab(data);
+	const tab = sideTab({ ...data, title: question.trim() || undefined });
 	// Never pull focus or open the canvas on another conversation if the
 	// parent was switched while its owner was taking the snapshot.
-	const active =
-		useCanonicalSessionsStore.getState().activeSessionId === rootId;
+	const active = sideRootIsCurrent(rootId);
 	useCanvasStore.getState().openCanvasTab(rootId, tab, { openCanvas: active });
-	if (question) {
-		useConversationInputStore
-			.getState()
-			.setComposerText(tab.sessionId, question);
-		void sendSideMessage(tab.sessionId, question);
-	}
+	if (question) void sendSideMessage(tab.sessionId, question);
 	return tab;
 }
 
@@ -146,27 +286,17 @@ export async function promoteSideConversation(
 	});
 	if (data.type !== "side_promoted" || data.session_id !== tab.sessionId)
 		throw new Error(t("ui.canvas.side.promote_failed"));
+	// Walk the owner's family, not just open tabs: a closed intermediate
+	// branch still moves its whole subtree. Keep closed tabs closed.
+	const descendants = await listSideConversations(tab.sessionId);
+	const moved = new Set(descendants.map((child) => child.sessionId));
 	const canvas = useCanvasStore.getState();
-	// The promoted session now owns its descendants. Move their open tabs
-	// without deleting them or touching unrelated siblings on the old root.
-	const tabs = canvas.conversations[rootId]?.tabs ?? [];
-	const moved = new Set([tab.sessionId]);
-	let changed = true;
-	while (changed) {
-		changed = false;
-		for (const item of tabs) {
-			if (
-				item.kind === "side" &&
-				moved.has(item.parentId) &&
-				!moved.has(item.sessionId)
-			) {
-				moved.add(item.sessionId);
-				canvas.openCanvasTab(tab.sessionId, item, { openCanvas: false });
-				canvas.closeCanvasTab(rootId, item.id);
-				changed = true;
-			}
-		}
+	const options = { closeCanvas: sideRootIsCurrent(rootId) };
+	for (const item of canvas.conversations[rootId]?.tabs ?? []) {
+		if (item.kind !== "side" || !moved.has(item.sessionId)) continue;
+		canvas.openCanvasTab(tab.sessionId, item, { openCanvas: false });
+		canvas.closeCanvasTab(rootId, item.id, options);
 	}
-	canvas.closeCanvasTab(rootId, tab.id);
+	canvas.closeCanvasTab(rootId, tab.id, options);
 	void useCanonicalSessionsStore.getState().fetchSessions();
 }

@@ -5367,6 +5367,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				plan: Exclude<SlashSubmissionPlan, { kind: "send" }>,
 				draft: string,
 				at: number,
+				submitted = draft,
 			) => {
 				/*
 				 * A WIRING GUARD THAT IS NO LONGER VACUOUS (code review round 2, MINOR 5). It used to
@@ -5518,7 +5519,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				// the submitted command, never words typed after the press.
 				if (
 					(plan.command.name === "btw" || plan.command.name === "bytheway") &&
-					(bufferNow.current !== draft ||
+					(bufferNow.current !== submitted ||
 						conversationIdRef.current !== conversationId)
 				)
 					return;
@@ -6425,7 +6426,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * a pick is a command wherever it sits (the operator's own rule), and the
 				 * buffer's text cannot say which gesture put the token there.
 				 */
-				await applyPlan(plan, newMessage, caret);
+				// The picker already wrote completion.text (including its space).
+				// Preserve the original draft for refusal, but consume only that write.
+				await applyPlan(plan, newMessage, caret, completion.text);
 			},
 			[
 				newMessage,

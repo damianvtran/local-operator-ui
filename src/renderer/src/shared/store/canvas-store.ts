@@ -67,6 +67,7 @@ export type RightCanvasTab =
 			sessionId: string;
 			parentId: string;
 			cutEntryId: string | null;
+			firstChildSeq?: number;
 			title?: string;
 	  }
 	| { id: "code-review"; kind: "code-review" }
@@ -130,12 +131,14 @@ export const createSideCanvasTab = (
 	parentId: string,
 	cutEntryId: string | null,
 	title?: string,
+	firstChildSeq?: number,
 ): SideCanvasTab => ({
 	id: `side:${sessionId}`,
 	kind: "side",
 	sessionId,
 	parentId,
 	cutEntryId,
+	...(firstChildSeq !== undefined ? { firstChildSeq } : {}),
 	...(title ? { title } : {}),
 });
 
@@ -573,7 +576,11 @@ export type CanvasStoreState = {
 		options?: { openCanvas?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
-	closeCanvasTab: (conversationId: string, tabId: string) => void;
+	closeCanvasTab: (
+		conversationId: string,
+		tabId: string,
+		options?: { closeCanvas?: boolean },
+	) => void;
 	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
 	closeCanvasTabsToRight: (conversationId: string, anchorTabId: string) => void;
 	syncBrowserTabs: (
@@ -982,7 +989,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 			},
-			closeCanvasTab: (conversationId, tabId) => {
+			closeCanvasTab: (conversationId, tabId, options) => {
 				let shouldCloseCanvas = false;
 				set((state) => {
 					const conv = getConversationState(
@@ -1009,7 +1016,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						},
 					};
 				});
-				if (shouldCloseCanvas) {
+				if (shouldCloseCanvas && options?.closeCanvas !== false) {
 					rightCanvasOpenHandler?.(false);
 				}
 			},

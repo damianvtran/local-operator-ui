@@ -9,6 +9,7 @@ const echoes = new Set();
 const inputByConversation = { root: { currentInput: "main draft" } };
 const store = {
 	activeSessionId: "root",
+	sessionsById: { root: { title: "Parent title" } },
 	inputByConversation,
 	setComposerText(id, text) {
 		inputByConversation[id] = { currentInput: text };
@@ -32,17 +33,20 @@ globalThis.sideFixtures = {
 		echoes.delete(`${id}:${requestId}`);
 		return "retracted";
 	},
-	t: (id) => id,
 };
 globalThis.localStorage = {
 	getItem: () => null,
 	setItem: () => {},
 	removeItem: () => {},
 };
+const FIXTURE_IMPORT =
+	/^@shared\/(?:api\/local-operator\/desktop-api|store\/(?:canonical-sessions|conversation-input)-store|hooks\/use-canonical-session)$/;
+const ALL = /.*/;
 const bundle = await build({
 	stdin: {
 		contents: `
         export * from "./src/renderer/src/features/chat/side-conversations";
+        export { EMPTY_TRANSCRIPT, appendPendingUser } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
         export * from "./src/renderer/src/features/chat/components/slash-local-commands";
         export * from "./src/renderer/src/features/chat/components/slash-submit";
         export * from "./src/renderer/src/shared/store/canvas-store";
@@ -56,20 +60,18 @@ const bundle = await build({
 	write: false,
 	alias: {
 		"@features": resolve(root, "src/renderer/src/features"),
+		"@shared/i18n": resolve(root, "src/i18n"),
 		"@shared": resolve(root, "src/renderer/src/shared"),
 	},
 	plugins: [
 		{
 			name: "side-boundaries",
 			setup(build) {
-				build.onResolve(
-					{
-						filter:
-							/^@shared\/(?:api\/local-operator\/desktop-api|store\/(?:canonical-sessions|conversation-input)-store|hooks\/use-canonical-session|i18n)$/,
-					},
-					(args) => ({ path: args.path, namespace: "fixtures" }),
-				);
-				build.onLoad({ filter: /.*/, namespace: "fixtures" }, () => ({
+				build.onResolve({ filter: FIXTURE_IMPORT }, (args) => ({
+					path: args.path,
+					namespace: "fixtures",
+				}));
+				build.onLoad({ filter: ALL, namespace: "fixtures" }, () => ({
 					contents: `export const {${Object.keys(globalThis.sideFixtures).join(",")}} = globalThis.sideFixtures;`,
 				}));
 			},
@@ -142,10 +144,18 @@ test("open, retry in the same child, branch, close, reopen and promote without t
 				parent_id: sessionId,
 				cut_entry_id: `cut-${next}`,
 			};
-			rows.push(data);
+			rows.push({ ...data, title: "Parent title" });
 			return { data };
 		}
-		if (op === "sessions.side.list") return { data: { branches: rows } };
+		if (op === "sessions.side.list") {
+			const family = new Set([sessionId]);
+			const branches = rows.filter((row) => {
+				if (!family.has(row.parent_id)) return false;
+				family.add(row.session_id);
+				return true;
+			});
+			return { data: { branches } };
+		}
 		if (op === "sessions.side.promote")
 			return { data: { type: "side_promoted", session_id: sessionId } };
 		if (op === "sessions.message" && !fail) return {};
@@ -153,6 +163,7 @@ test("open, retry in the same child, branch, close, reopen and promote without t
 	};
 	const first = await startSideConversation("root", "root", "question");
 	assert.equal(visibility.at(-1), true);
+	assert.equal(first.title, "question");
 	assert.equal(calls[1].sessionId, first.sessionId);
 	assert.equal(calls[1].text, "question");
 	assert.equal(inputByConversation[first.sessionId].currentInput, "question");
@@ -169,16 +180,20 @@ test("open, retry in the same child, branch, close, reopen and promote without t
 	assert.equal(nested.parentId, first.sessionId);
 	const canvas = () => useCanvasStore.getState();
 	assert.equal(canvas().conversations.root.activeTabId, nested.id);
+	const deep = await startSideConversation("root", nested.sessionId);
+	canvas().closeCanvasTab("root", nested.id);
 	canvas().closeCanvasTab("root", first.id);
 	const history = await listSideConversations("root");
-	assert.deepEqual(history, [first, sibling, nested]);
+	const { title, ...savedFirst } = first;
+	assert.equal(title, "question");
+	assert.deepEqual(history, [savedFirst, sibling, nested, deep]);
 	canvas().openCanvasTab("root", history[0]);
 	assert.equal(canvas().conversations.root.tabs.length, 3);
 	await promoteSideConversation("root", first);
 	assert.equal(calls.at(-2).sessionId, first.sessionId);
 	assert.equal(calls.at(-1).op, "refresh");
 	assert.deepEqual(canvas().conversations.root.tabs, [sibling]);
-	assert.deepEqual(canvas().conversations[first.sessionId].tabs, [nested]);
+	assert.deepEqual(canvas().conversations[first.sessionId].tabs, [deep]);
 	assert.equal(store.activeSessionId, "root");
 	assert.equal(inputByConversation.root.currentInput, "main draft");
 	assert.equal(
@@ -187,6 +202,186 @@ test("open, retry in the same child, branch, close, reopen and promote without t
 		).length,
 		0,
 	);
+});
+
+test("an unresolved create coalesces, retries a lost receipt once, then allows another intentional fork", async () => {
+	calls.length = 0;
+	const lost = Promise.withResolvers();
+	const ids = new Map();
+	let first = true;
+	request = ({ op, sessionId, requestId }) => {
+		if (op === "sessions.message") return {};
+		assert.equal(op, "sessions.side.create");
+		if (!ids.has(requestId)) ids.set(requestId, `retry-${ids.size}`);
+		if (first) {
+			first = false;
+			return lost.promise;
+		}
+		return {
+			data: {
+				type: "side_snapshot",
+				session_id: ids.get(requestId),
+				parent_id: sessionId,
+				first_child_seq: 7,
+			},
+		};
+	};
+	const start = () => startSideConversation("retry", "retry", "same");
+	const pending = start();
+	assert.equal(start(), pending);
+	assert.equal(calls.length, 1);
+	lost.reject(new Error("lost response"));
+	await assert.rejects(pending);
+	const [a, b] = await Promise.all([start(), start()]);
+	assert.equal(a, b);
+	assert.equal(a.firstChildSeq, 7);
+	assert.equal(ids.size, 1);
+	assert.deepEqual(
+		calls.map((call) => call.op),
+		["sessions.side.create", "sessions.side.create", "sessions.message"],
+	);
+	assert.notEqual((await start()).sessionId, a.sessionId);
+	assert.equal(ids.size, 2);
+});
+
+for (const staged of [false, true]) {
+	test(`background snapshot and promotion leave global canvas alone (draft: ${staged})`, async () => {
+		const visibility = [];
+		mod.registerRightCanvasOpenHandler((open) => visibility.push(open));
+		const root = `background-${staged}`;
+		store.activeSessionId = root;
+		const ready = Promise.withResolvers();
+		request = ({ op, sessionId }) => {
+			if (op === "sessions.side.create") return ready.promise;
+			if (op === "sessions.side.list") return { data: { branches: [] } };
+			return { data: { type: "side_promoted", session_id: sessionId } };
+		};
+		const pending = startSideConversation(root, root);
+		if (staged) store.activeDraftKey = "new";
+		else store.activeSessionId = "elsewhere";
+		ready.resolve({
+			data: {
+				type: "side_snapshot",
+				session_id: `child-${root}`,
+				parent_id: root,
+			},
+		});
+		const tab = await pending;
+		assert.equal(mod.sideRootIsCurrent(root), false);
+		await promoteSideConversation(root, tab);
+		assert.deepEqual(visibility, []);
+		store.activeSessionId = "root";
+		store.activeDraftKey = null;
+	});
+}
+
+const history = (records, hasMore = false) => ({
+	...mod.EMPTY_TRANSCRIPT,
+	records,
+	hasMore,
+	index: new Map(records.map((record, i) => [record.id, i])),
+});
+const inherited = [
+	{
+		kind: "user",
+		id: "parent-question",
+		journalSeq: 0,
+		text: "parent",
+		images: [],
+	},
+	{ kind: "assistant", id: "answer", journalSeq: 1 },
+	{ kind: "tool", id: "tool:call", sourceEntryId: "result", journalSeq: 2 },
+];
+const side = mod.createSideCanvasTab(
+	"child",
+	"parent",
+	"session_state",
+	undefined,
+	4,
+);
+test("invisible cuts and reduced tool IDs do not leak inherited turns; pages wholly after the cut stay pageable", () => {
+	const child = { kind: "user", id: "own", journalSeq: 4 };
+	const source = history([...inherited, child], true);
+	for (const cutEntryId of ["session_state", "result"]) {
+		const { transcript, atCut } = mod.sideTranscript(source, {
+			...side,
+			cutEntryId,
+		});
+		assert.deepEqual(transcript.records, [child]);
+		assert.equal(transcript.index.get("own"), 0);
+		assert.equal(atCut, true);
+		assert.equal(transcript.hasMore, false);
+	}
+	assert.equal(source.records.length, 4);
+	assert.equal(source.index.get("own"), 3);
+	assert.deepEqual(
+		mod.sideTranscript(history(inherited), side).transcript.records,
+		[],
+	);
+	assert.equal(mod.sideTranscript(history([child], true), side).atCut, false);
+	assert.deepEqual(
+		mod.sideTranscript(
+			history(inherited.map(({ journalSeq, ...row }) => row)),
+			side,
+		).transcript.records,
+		[],
+	);
+});
+
+test("one local bubble survives cold replacement and HTTP acceptance until the owner paints its id", async () => {
+	const post = Promise.withResolvers();
+	request = () => post.promise;
+	store.setComposerText("child", "question");
+	const sent = sendSideMessage("child", "question");
+	assert.equal(inputByConversation.child.currentInput, "");
+	const admission = () => useSideAdmissions.getState().child;
+	const id = admission().requestId;
+	const seeded = mod.appendPendingUser(
+		mod.EMPTY_TRANSCRIPT,
+		id,
+		"question",
+		[],
+	);
+	for (const source of [seeded, history(inherited), mod.EMPTY_TRANSCRIPT]) {
+		const view = mod.sideTranscript(source, side, admission());
+		assert.equal(view.starting, true);
+		assert.deepEqual(
+			view.transcript.records.map((r) => r.text),
+			["question"],
+		);
+		assert.equal(view.transcript.index.get(id), 0);
+	}
+	store.setComposerText("child", "next draft");
+	post.resolve({});
+	await sent;
+	assert.equal(inputByConversation.child.currentInput, "next draft");
+	assert.equal(
+		mod.sideTranscript(history(inherited), side, admission()).starting,
+		true,
+	);
+	const echo = { id, kind: "user", text: "question", journalSeq: 4 };
+	const view = mod.sideTranscript(
+		history([...inherited, echo]),
+		side,
+		admission(),
+	);
+	assert.deepEqual(view.transcript.records, [echo]);
+	assert.equal(view.starting, false);
+	assert.equal(view.confirmed, true);
+	mod.forgetSideAdmission("child", id);
+	assert.equal(admission(), undefined);
+});
+
+test("a refusal never restores over a newer draft", async () => {
+	const post = Promise.withResolvers();
+	request = () => post.promise;
+	store.setComposerText("failed", "original");
+	const sent = sendSideMessage("failed", "original");
+	store.setComposerText("failed", "later");
+	post.reject(new Error("refused"));
+	await sent;
+	assert.equal(inputByConversation.failed.currentInput, "later");
+	assert.ok(useSideAdmissions.getState().failed.error);
 });
 
 test("stale owner receipts never start prompts or normal forks", async () => {

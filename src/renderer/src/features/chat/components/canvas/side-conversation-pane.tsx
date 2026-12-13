@@ -10,7 +10,6 @@ import {
 } from "@shared/api/local-operator/desktop-hooks";
 import { Button, Tooltip } from "@shared/components/ui";
 import { useCanonicalSessionStream } from "@shared/hooks/use-canonical-session";
-import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -40,8 +39,11 @@ import { useCrossSessionVisibility } from "../../canonical/use-cross-session-hid
 import { interruptTurn } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import {
+	forgetSideAdmission,
 	promoteSideConversation,
 	sendSideMessage,
+	sideRootIsCurrent,
+	sideTranscript,
 	startSideConversation,
 	useSideAdmissions,
 } from "../../side-conversations";
@@ -83,7 +85,8 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		displayMode: parseTranscriptDisplayMode(displayMode),
 		hideCrossSession: visibility !== "visible",
 	});
-	useDesktopWatchLease(sessionId, view.subscriptionId);
+	// The primary chat owns the window's single presence lease. The child
+	// needs its own stream and gates, never a second heartbeat or release.
 	const container = useRef<HTMLDivElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const title = view.frontend?.conversation_title;
@@ -95,6 +98,9 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		useConversationInputStore.getState().setComposerText(sessionId, value);
 	const parentTitle = useCanonicalSessionsStore(
 		(s) => s.sessionsById[tab.parentId]?.title,
+	);
+	const rootTitle = useCanonicalSessionsStore(
+		(s) => s.sessionsById[rootId]?.title,
 	);
 	const parentTab = useCanvasStore((s) =>
 		s.conversations[rootId]?.tabs.find(
@@ -109,8 +115,20 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		"branch" | "promote" | "stop" | "answer" | null
 	>(null);
 	const [error, setError] = useState<string | null>(null);
-	const busy = Boolean(action || (pending && !pending.error));
+	const { transcript, atCut, starting, confirmed } = useMemo(
+		() => sideTranscript(view.transcript, tab, pending),
+		[view.transcript, tab, pending],
+	);
+	useEffect(() => {
+		if (confirmed && pending?.accepted)
+			forgetSideAdmission(sessionId, pending.requestId);
+	}, [sessionId, pending, confirmed]);
+	const busy = Boolean(
+		action || starting || (pending && !pending.accepted && !pending.error),
+	);
 	const gate = effectiveGate(view.frontend);
+	// A gate has its own owner receipt and can precede the user echo.
+	const inputBusy = gate ? Boolean(action) : busy;
 	const running = Boolean(
 		view.frontend?.streaming || view.heldFrontend?.streaming,
 	);
@@ -122,31 +140,14 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		[view.frontend],
 	);
 	useEffect(() => {
-		if (title)
+		// The initial fork title can still be the parent's. Keep the question
+		// (or the side fallback) until this branch has its own name.
+		if (title && title !== parent && title !== rootTitle)
 			useCanvasStore.getState().updateCanvasTabTitle(rootId, tab.id, title);
-	}, [rootId, tab.id, title]);
+	}, [rootId, tab.id, title, parent, rootTitle]);
 	useEffect(() => {
 		input.current?.focus({ preventScroll: true });
 	}, []);
-
-	// The fork retains the full paired context for its model and for eventual
-	// promotion. In the side pane start at the divergence, not at the parent's
-	// last answer. A newer page entirely after the boundary is already right.
-	const { transcript, atCut } = useMemo(() => {
-		const source = view.transcript;
-		const cut = tab.cutEntryId ? source.index.get(tab.cutEntryId) : undefined;
-		if (cut === undefined) return { transcript: source, atCut: false };
-		const records = source.records.slice(cut + 1);
-		return {
-			transcript: {
-				...source,
-				hasMore: false,
-				records,
-				index: new Map(records.map((record, index) => [record.id, index])),
-			},
-			atCut: true,
-		};
-	}, [view.transcript, tab.cutEntryId]);
 
 	async function act(kind: "branch" | "promote" | "stop", question = "") {
 		if (busy) return;
@@ -157,7 +158,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 				await startSideConversation(rootId, sessionId, question);
 			} else if (kind === "promote") {
 				await promoteSideConversation(rootId, tab);
-				if (useCanonicalSessionsStore.getState().activeSessionId === rootId)
+				if (sideRootIsCurrent(rootId))
 					await openConversation(navigate, sessionId);
 			} else {
 				await interruptTurn(sessionId, crypto.randomUUID());
@@ -181,7 +182,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	}
 
 	async function answer(send: () => Promise<AnswerOutcome>) {
-		if (busy || lock.held) return;
+		if (action || lock.held) return;
 		setAction("answer");
 		setError(null);
 		try {
@@ -210,7 +211,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		);
 	}
 	async function submit() {
-		if (busy || !draft.trim()) return;
+		if (inputBusy || !draft.trim()) return;
 		setError(null);
 		if (gate) {
 			if (gateIsSecret(gate)) return;
@@ -293,7 +294,9 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						transcript={transcript}
 						gate={gate}
 						waiting={running}
-						starting={Boolean(pending && !pending.error)}
+						starting={starting}
+						startingAfterId={pending?.requestId}
+						startingSince={pending?.submittedAt}
 						stopping={action === "stop"}
 						loadingOlder={view.loadingOlder}
 						olderFailed={view.olderFailed}
@@ -317,7 +320,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						key={gate.request_id}
 						gate={gate}
 						sessionId={sessionId}
-						answering={busy}
+						answering={Boolean(action)}
 						onAnswer={(label) => void answerOption(label)}
 						onAnswerSecret={(value) =>
 							void answer(() =>
@@ -341,7 +344,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						onDraftChange={(id, next) =>
 							setAskDrafts((rows) => ({ ...rows, [id]: next }))
 						}
-						answering={busy}
+						answering={Boolean(action)}
 						onAnswer={(taskId, answers) =>
 							answer(() =>
 								answerQueuedAsk(
@@ -381,7 +384,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 					dir="auto"
 					aria-label={t("ui.canvas.side.placeholder")}
 					placeholder={t("ui.canvas.side.placeholder")}
-					readOnly={busy || gateIsSecret(gate)}
+					readOnly={Boolean(action) || gateIsSecret(gate)}
 					className={cn(
 						"field-sizing-content max-h-36 min-h-12 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-body text-ink placeholder:text-ink-dim focus:outline-none forced-colors:focus:outline",
 						USER_CONTENT_CLASS,
@@ -416,7 +419,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 					<Button
 						variant="primary"
 						size="icon"
-						disabled={busy || !draft.trim() || gateIsSecret(gate)}
+						disabled={inputBusy || !draft.trim() || gateIsSecret(gate)}
 						aria-label={t("ui.canvas.side.send")}
 						onClick={() => void submit()}
 					>
