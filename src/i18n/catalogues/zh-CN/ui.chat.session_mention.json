@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "智能体",
+	"ui.chat.session_mention.aria_fallback": "{title}，打开会话",
+	"ui.chat.session_mention.aria_with_status": "{title}，{status}，打开会话",
+	"ui.chat.session_mention.click_to_open": "点击打开会话",
+	"ui.chat.session_mention.device": "设备",
+	"ui.chat.session_mention.folder": "文件夹",
+	"ui.chat.session_mention.session_id": "会话ID",
+	"ui.chat.session_mention.team": "团队",
+	"ui.chat.session_mention.updated": "更新时间"
+}

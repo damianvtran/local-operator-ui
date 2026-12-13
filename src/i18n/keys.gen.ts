@@ -305,6 +305,7 @@ import esUiChatRemoteCompute from "./catalogues/es/ui.chat.remote_compute.json";
 import esUiChatResponseActions from "./catalogues/es/ui.chat.response_actions.json";
 import esUiChatRunControls from "./catalogues/es/ui.chat.run_controls.json";
 import esUiChatRunDetails from "./catalogues/es/ui.chat.run_details.json";
+import esUiChatSessionMention from "./catalogues/es/ui.chat.session_mention.json";
 import esUiChatSessionReadout from "./catalogues/es/ui.chat.session_readout.json";
 import esUiChatSessionSpend from "./catalogues/es/ui.chat.session_spend.json";
 import esUiChatSettingsIntents from "./catalogues/es/ui.chat.settings_intents.json";
@@ -508,6 +509,7 @@ import frUiChatRemoteCompute from "./catalogues/fr/ui.chat.remote_compute.json";
 import frUiChatResponseActions from "./catalogues/fr/ui.chat.response_actions.json";
 import frUiChatRunControls from "./catalogues/fr/ui.chat.run_controls.json";
 import frUiChatRunDetails from "./catalogues/fr/ui.chat.run_details.json";
+import frUiChatSessionMention from "./catalogues/fr/ui.chat.session_mention.json";
 import frUiChatSessionReadout from "./catalogues/fr/ui.chat.session_readout.json";
 import frUiChatSessionSpend from "./catalogues/fr/ui.chat.session_spend.json";
 import frUiChatSettingsIntents from "./catalogues/fr/ui.chat.settings_intents.json";
@@ -711,6 +713,7 @@ import hiUiChatRemoteCompute from "./catalogues/hi/ui.chat.remote_compute.json";
 import hiUiChatResponseActions from "./catalogues/hi/ui.chat.response_actions.json";
 import hiUiChatRunControls from "./catalogues/hi/ui.chat.run_controls.json";
 import hiUiChatRunDetails from "./catalogues/hi/ui.chat.run_details.json";
+import hiUiChatSessionMention from "./catalogues/hi/ui.chat.session_mention.json";
 import hiUiChatSessionReadout from "./catalogues/hi/ui.chat.session_readout.json";
 import hiUiChatSessionSpend from "./catalogues/hi/ui.chat.session_spend.json";
 import hiUiChatSettingsIntents from "./catalogues/hi/ui.chat.settings_intents.json";
@@ -914,6 +917,7 @@ import ruUiChatRemoteCompute from "./catalogues/ru/ui.chat.remote_compute.json";
 import ruUiChatResponseActions from "./catalogues/ru/ui.chat.response_actions.json";
 import ruUiChatRunControls from "./catalogues/ru/ui.chat.run_controls.json";
 import ruUiChatRunDetails from "./catalogues/ru/ui.chat.run_details.json";
+import ruUiChatSessionMention from "./catalogues/ru/ui.chat.session_mention.json";
 import ruUiChatSessionReadout from "./catalogues/ru/ui.chat.session_readout.json";
 import ruUiChatSessionSpend from "./catalogues/ru/ui.chat.session_spend.json";
 import ruUiChatSettingsIntents from "./catalogues/ru/ui.chat.settings_intents.json";
@@ -1117,6 +1121,7 @@ import urUiChatRemoteCompute from "./catalogues/ur/ui.chat.remote_compute.json";
 import urUiChatResponseActions from "./catalogues/ur/ui.chat.response_actions.json";
 import urUiChatRunControls from "./catalogues/ur/ui.chat.run_controls.json";
 import urUiChatRunDetails from "./catalogues/ur/ui.chat.run_details.json";
+import urUiChatSessionMention from "./catalogues/ur/ui.chat.session_mention.json";
 import urUiChatSessionReadout from "./catalogues/ur/ui.chat.session_readout.json";
 import urUiChatSessionSpend from "./catalogues/ur/ui.chat.session_spend.json";
 import urUiChatSettingsIntents from "./catalogues/ur/ui.chat.settings_intents.json";
@@ -1320,6 +1325,7 @@ import viUiChatRemoteCompute from "./catalogues/vi/ui.chat.remote_compute.json";
 import viUiChatResponseActions from "./catalogues/vi/ui.chat.response_actions.json";
 import viUiChatRunControls from "./catalogues/vi/ui.chat.run_controls.json";
 import viUiChatRunDetails from "./catalogues/vi/ui.chat.run_details.json";
+import viUiChatSessionMention from "./catalogues/vi/ui.chat.session_mention.json";
 import viUiChatSessionReadout from "./catalogues/vi/ui.chat.session_readout.json";
 import viUiChatSessionSpend from "./catalogues/vi/ui.chat.session_spend.json";
 import viUiChatSettingsIntents from "./catalogues/vi/ui.chat.settings_intents.json";
@@ -1523,6 +1529,7 @@ import zhCNUiChatRemoteCompute from "./catalogues/zh-CN/ui.chat.remote_compute.j
 import zhCNUiChatResponseActions from "./catalogues/zh-CN/ui.chat.response_actions.json";
 import zhCNUiChatRunControls from "./catalogues/zh-CN/ui.chat.run_controls.json";
 import zhCNUiChatRunDetails from "./catalogues/zh-CN/ui.chat.run_details.json";
+import zhCNUiChatSessionMention from "./catalogues/zh-CN/ui.chat.session_mention.json";
 import zhCNUiChatSessionReadout from "./catalogues/zh-CN/ui.chat.session_readout.json";
 import zhCNUiChatSessionSpend from "./catalogues/zh-CN/ui.chat.session_spend.json";
 import zhCNUiChatSettingsIntents from "./catalogues/zh-CN/ui.chat.settings_intents.json";
@@ -1941,6 +1948,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatResponseActions,
 		...esUiChatRunControls,
 		...esUiChatRunDetails,
+		...esUiChatSessionMention,
 		...esUiChatSessionReadout,
 		...esUiChatSessionSpend,
 		...esUiChatSettingsIntents,
@@ -2146,6 +2154,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatResponseActions,
 		...frUiChatRunControls,
 		...frUiChatRunDetails,
+		...frUiChatSessionMention,
 		...frUiChatSessionReadout,
 		...frUiChatSessionSpend,
 		...frUiChatSettingsIntents,
@@ -2351,6 +2360,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatResponseActions,
 		...hiUiChatRunControls,
 		...hiUiChatRunDetails,
+		...hiUiChatSessionMention,
 		...hiUiChatSessionReadout,
 		...hiUiChatSessionSpend,
 		...hiUiChatSettingsIntents,
@@ -2556,6 +2566,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatResponseActions,
 		...ruUiChatRunControls,
 		...ruUiChatRunDetails,
+		...ruUiChatSessionMention,
 		...ruUiChatSessionReadout,
 		...ruUiChatSessionSpend,
 		...ruUiChatSettingsIntents,
@@ -2761,6 +2772,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatResponseActions,
 		...urUiChatRunControls,
 		...urUiChatRunDetails,
+		...urUiChatSessionMention,
 		...urUiChatSessionReadout,
 		...urUiChatSessionSpend,
 		...urUiChatSettingsIntents,
@@ -2966,6 +2978,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatResponseActions,
 		...viUiChatRunControls,
 		...viUiChatRunDetails,
+		...viUiChatSessionMention,
 		...viUiChatSessionReadout,
 		...viUiChatSessionSpend,
 		...viUiChatSettingsIntents,
@@ -3171,6 +3184,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatResponseActions,
 		...zhCNUiChatRunControls,
 		...zhCNUiChatRunDetails,
+		...zhCNUiChatSessionMention,
 		...zhCNUiChatSessionReadout,
 		...zhCNUiChatSessionSpend,
 		...zhCNUiChatSettingsIntents,
