@@ -68,6 +68,7 @@ import {
 	FolderOpen,
 	GitPullRequest,
 	Globe,
+	MessagesSquare,
 	PanelRightClose,
 	Plus,
 	Target,
@@ -92,6 +93,7 @@ import {
 	browserTabIdsFromCanvasTabs,
 	captureTabWidthLock,
 } from "./right-canvas-strip-model";
+import { SideConversationMenu } from "./side-conversation-menu";
 
 export { browserTabIdsFromCanvasTabs, captureTabWidthLock };
 
@@ -121,6 +123,8 @@ export function rightCanvasTabLabel(
 			return t("ui.canvas.right_strip.tab.code_review");
 		case "project":
 			return tab.title?.trim() || t("ui.canvas.right_strip.tab.projects");
+		case "side":
+			return tab.title?.trim() || t("ui.canvas.side.title");
 		case "subagent":
 			return (
 				liveSubagent?.label?.trim() ||
@@ -683,6 +687,13 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 							className="size-3.5 shrink-0 text-ink-dim"
 						/>
 					);
+				case "side":
+					return (
+						<MessagesSquare
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-ink-dim"
+						/>
+					);
 				case "variables":
 					return (
 						<Braces
@@ -775,6 +786,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 						<Target aria-hidden="true" />
 						<span>{t("ui.canvas.right_strip.menu.goals")}</span>
 					</DropdownMenuItem>
+					{sessionId && <SideConversationMenu rootId={sessionId} />}
 				</DropdownMenuContent>
 			</DropdownMenu>
 		);

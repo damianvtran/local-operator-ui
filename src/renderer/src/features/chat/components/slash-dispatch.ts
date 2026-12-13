@@ -131,6 +131,7 @@ import {
 	isSessionCommandUnconfirmed,
 } from "../pickers/use-picker-backend";
 import { invalidateApprovalMode } from "../session-status/approval-mode";
+import { startSideConversation } from "../side-conversations";
 import type { Message } from "../types/message";
 import { commandBudgetRefusal } from "../utils/message-budget";
 import {
@@ -721,7 +722,12 @@ export function useSlashDispatch({
 			invocation: SlashCommandInvocation,
 			quickPickerAnchor?: HTMLElement,
 		): Promise<SlashDispatchOutcome> => {
-			const { name: word, args } = invocation;
+			const { name, args } = invocation;
+			const sideEnabled = desktopFeatureEnabled(
+				capabilities.data,
+				"side_conversations",
+			);
+			const word = sideEnabled && name === "bytheway" ? "btw" : name;
 			if (!commandsEnabled) return "not-a-command";
 			const presentation = ++presentationGeneration.current;
 			const commands = commandsQuery.data ?? [];
@@ -1525,6 +1531,17 @@ export function useSlashDispatch({
 			if (entry?.kind === "machine-panel") {
 				presentMachinePanel(spec, args, sessionId);
 				return "consumed";
+			}
+
+			if (entry?.kind === "aside" && sideEnabled) {
+				clearAsideRefusal?.();
+				try {
+					await startSideConversation(sessionId, sessionId, args);
+					return "consumed";
+				} catch {
+					note(t("ui.canvas.side.open_failed"), true);
+					return "retained";
+				}
 			}
 
 			/*

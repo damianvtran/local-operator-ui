@@ -62,6 +62,7 @@ import {
 	rightCanvasPanelId,
 	rightCanvasTabButtonId,
 } from "./right-canvas-tab-strip";
+import { SideConversationPane } from "./side-conversation-pane";
 
 const EMPTY_TABS: readonly RightCanvasTab[] = [];
 const DOCKED_GROUND_STYLE = {
@@ -516,6 +517,13 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 								/>
 							))}
 
+						{activeTab?.kind === "side" && sessionId && (
+							<SideConversationPane
+								key={activeTab.sessionId}
+								tab={activeTab}
+								rootId={sessionId}
+							/>
+						)}
 						{activeTab?.kind === "subagent" && (
 							<RightCanvasSubagentBody
 								key={activeTab.childId}

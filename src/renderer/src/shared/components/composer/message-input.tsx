@@ -5514,6 +5514,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					return;
 				}
 				const outcome = await runSlashCommand(plan.command);
+				// A side snapshot may await a cold owner. Its receipt owns
+				// the submitted command, never words typed after the press.
+				if (
+					(plan.command.name === "btw" || plan.command.name === "bytheway") &&
+					(bufferNow.current !== draft ||
+						conversationIdRef.current !== conversationId)
+				)
+					return;
 				// The store already replaced the command on this draft's key.
 				// Clearing or restoring the box here would overwrite that edit.
 				if (outcome === "draft-applied") return;

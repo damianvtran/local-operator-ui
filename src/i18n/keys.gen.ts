@@ -55,6 +55,7 @@ import enUiBrowserMediaPermission from "./catalogues/en/ui.browser.media_permiss
 import enUiBrowserPresence from "./catalogues/en/ui.browser.presence.json";
 import enUiCanvas from "./catalogues/en/ui.canvas.json";
 import enUiCanvasProjects from "./catalogues/en/ui.canvas.projects.json";
+import enUiCanvasSide from "./catalogues/en/ui.canvas.side.json";
 import enUiChatAnalytics from "./catalogues/en/ui.chat.analytics.json";
 import enUiChatApproval from "./catalogues/en/ui.chat.approval.json";
 import enUiChatAside from "./catalogues/en/ui.chat.aside.json";
@@ -257,6 +258,7 @@ import esUiBrowserMediaPermission from "./catalogues/es/ui.browser.media_permiss
 import esUiBrowserPresence from "./catalogues/es/ui.browser.presence.json";
 import esUiCanvas from "./catalogues/es/ui.canvas.json";
 import esUiCanvasProjects from "./catalogues/es/ui.canvas.projects.json";
+import esUiCanvasSide from "./catalogues/es/ui.canvas.side.json";
 import esUiChatAnalytics from "./catalogues/es/ui.chat.analytics.json";
 import esUiChatApproval from "./catalogues/es/ui.chat.approval.json";
 import esUiChatAside from "./catalogues/es/ui.chat.aside.json";
@@ -459,6 +461,7 @@ import frUiBrowserMediaPermission from "./catalogues/fr/ui.browser.media_permiss
 import frUiBrowserPresence from "./catalogues/fr/ui.browser.presence.json";
 import frUiCanvas from "./catalogues/fr/ui.canvas.json";
 import frUiCanvasProjects from "./catalogues/fr/ui.canvas.projects.json";
+import frUiCanvasSide from "./catalogues/fr/ui.canvas.side.json";
 import frUiChatAnalytics from "./catalogues/fr/ui.chat.analytics.json";
 import frUiChatApproval from "./catalogues/fr/ui.chat.approval.json";
 import frUiChatAside from "./catalogues/fr/ui.chat.aside.json";
@@ -661,6 +664,7 @@ import hiUiBrowserMediaPermission from "./catalogues/hi/ui.browser.media_permiss
 import hiUiBrowserPresence from "./catalogues/hi/ui.browser.presence.json";
 import hiUiCanvas from "./catalogues/hi/ui.canvas.json";
 import hiUiCanvasProjects from "./catalogues/hi/ui.canvas.projects.json";
+import hiUiCanvasSide from "./catalogues/hi/ui.canvas.side.json";
 import hiUiChatAnalytics from "./catalogues/hi/ui.chat.analytics.json";
 import hiUiChatApproval from "./catalogues/hi/ui.chat.approval.json";
 import hiUiChatAside from "./catalogues/hi/ui.chat.aside.json";
@@ -863,6 +867,7 @@ import ruUiBrowserMediaPermission from "./catalogues/ru/ui.browser.media_permiss
 import ruUiBrowserPresence from "./catalogues/ru/ui.browser.presence.json";
 import ruUiCanvas from "./catalogues/ru/ui.canvas.json";
 import ruUiCanvasProjects from "./catalogues/ru/ui.canvas.projects.json";
+import ruUiCanvasSide from "./catalogues/ru/ui.canvas.side.json";
 import ruUiChatAnalytics from "./catalogues/ru/ui.chat.analytics.json";
 import ruUiChatApproval from "./catalogues/ru/ui.chat.approval.json";
 import ruUiChatAside from "./catalogues/ru/ui.chat.aside.json";
@@ -1065,6 +1070,7 @@ import urUiBrowserMediaPermission from "./catalogues/ur/ui.browser.media_permiss
 import urUiBrowserPresence from "./catalogues/ur/ui.browser.presence.json";
 import urUiCanvas from "./catalogues/ur/ui.canvas.json";
 import urUiCanvasProjects from "./catalogues/ur/ui.canvas.projects.json";
+import urUiCanvasSide from "./catalogues/ur/ui.canvas.side.json";
 import urUiChatAnalytics from "./catalogues/ur/ui.chat.analytics.json";
 import urUiChatApproval from "./catalogues/ur/ui.chat.approval.json";
 import urUiChatAside from "./catalogues/ur/ui.chat.aside.json";
@@ -1267,6 +1273,7 @@ import viUiBrowserMediaPermission from "./catalogues/vi/ui.browser.media_permiss
 import viUiBrowserPresence from "./catalogues/vi/ui.browser.presence.json";
 import viUiCanvas from "./catalogues/vi/ui.canvas.json";
 import viUiCanvasProjects from "./catalogues/vi/ui.canvas.projects.json";
+import viUiCanvasSide from "./catalogues/vi/ui.canvas.side.json";
 import viUiChatAnalytics from "./catalogues/vi/ui.chat.analytics.json";
 import viUiChatApproval from "./catalogues/vi/ui.chat.approval.json";
 import viUiChatAside from "./catalogues/vi/ui.chat.aside.json";
@@ -1469,6 +1476,7 @@ import zhCNUiBrowserMediaPermission from "./catalogues/zh-CN/ui.browser.media_pe
 import zhCNUiBrowserPresence from "./catalogues/zh-CN/ui.browser.presence.json";
 import zhCNUiCanvas from "./catalogues/zh-CN/ui.canvas.json";
 import zhCNUiCanvasProjects from "./catalogues/zh-CN/ui.canvas.projects.json";
+import zhCNUiCanvasSide from "./catalogues/zh-CN/ui.canvas.side.json";
 import zhCNUiChatAnalytics from "./catalogues/zh-CN/ui.chat.analytics.json";
 import zhCNUiChatApproval from "./catalogues/zh-CN/ui.chat.approval.json";
 import zhCNUiChatAside from "./catalogues/zh-CN/ui.chat.aside.json";
@@ -1674,6 +1682,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiBrowserPresence,
 	...enUiCanvas,
 	...enUiCanvasProjects,
+	...enUiCanvasSide,
 	...enUiChatAnalytics,
 	...enUiChatApproval,
 	...enUiChatAside,
@@ -1884,6 +1893,7 @@ export const bundledCatalogues: Readonly<
 		...esUiBrowserPresence,
 		...esUiCanvas,
 		...esUiCanvasProjects,
+		...esUiCanvasSide,
 		...esUiChatAnalytics,
 		...esUiChatApproval,
 		...esUiChatAside,
@@ -2088,6 +2098,7 @@ export const bundledCatalogues: Readonly<
 		...frUiBrowserPresence,
 		...frUiCanvas,
 		...frUiCanvasProjects,
+		...frUiCanvasSide,
 		...frUiChatAnalytics,
 		...frUiChatApproval,
 		...frUiChatAside,
@@ -2292,6 +2303,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiBrowserPresence,
 		...hiUiCanvas,
 		...hiUiCanvasProjects,
+		...hiUiCanvasSide,
 		...hiUiChatAnalytics,
 		...hiUiChatApproval,
 		...hiUiChatAside,
@@ -2496,6 +2508,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiBrowserPresence,
 		...ruUiCanvas,
 		...ruUiCanvasProjects,
+		...ruUiCanvasSide,
 		...ruUiChatAnalytics,
 		...ruUiChatApproval,
 		...ruUiChatAside,
@@ -2700,6 +2713,7 @@ export const bundledCatalogues: Readonly<
 		...urUiBrowserPresence,
 		...urUiCanvas,
 		...urUiCanvasProjects,
+		...urUiCanvasSide,
 		...urUiChatAnalytics,
 		...urUiChatApproval,
 		...urUiChatAside,
@@ -2904,6 +2918,7 @@ export const bundledCatalogues: Readonly<
 		...viUiBrowserPresence,
 		...viUiCanvas,
 		...viUiCanvasProjects,
+		...viUiCanvasSide,
 		...viUiChatAnalytics,
 		...viUiChatApproval,
 		...viUiChatAside,
@@ -3108,6 +3123,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiBrowserPresence,
 		...zhCNUiCanvas,
 		...zhCNUiCanvasProjects,
+		...zhCNUiCanvasSide,
 		...zhCNUiChatAnalytics,
 		...zhCNUiChatApproval,
 		...zhCNUiChatAside,
@@ -5255,6 +5271,19 @@ export type MessageParams = {
 	"ui.canvas.projects.unpaired_description": undefined;
 	"ui.canvas.projects.unreachable_description": undefined;
 	"ui.canvas.projects.unreachable_title": undefined;
+	"ui.canvas.side.branch": undefined;
+	"ui.canvas.side.description": undefined;
+	"ui.canvas.side.hint": undefined;
+	"ui.canvas.side.history": undefined;
+	"ui.canvas.side.history_failed": undefined;
+	"ui.canvas.side.new": undefined;
+	"ui.canvas.side.open_failed": undefined;
+	"ui.canvas.side.parent": { name: string };
+	"ui.canvas.side.placeholder": undefined;
+	"ui.canvas.side.promote": undefined;
+	"ui.canvas.side.promote_failed": undefined;
+	"ui.canvas.side.send": undefined;
+	"ui.canvas.side.title": undefined;
 	"ui.chat.analytics.filters.top_level_only": undefined;
 	"ui.chat.analytics.search.clear": undefined;
 	"ui.chat.analytics.search.sessions": undefined;

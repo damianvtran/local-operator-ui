@@ -1,5 +1,24 @@
 import type { SlashCommandMeta } from "./slash-commands";
 
+// The backend still publishes the legacy aside for old clients. On a negotiated
+// desktop only, refine that command rather than inventing new prompt grammar.
+export function withSideConversation(
+	commands: SlashCommandMeta[],
+	enabled: boolean,
+	description: string,
+): SlashCommandMeta[] {
+	if (!enabled) return commands;
+	return commands.map((command) =>
+		command.name === "btw"
+			? {
+					...command,
+					description,
+					aliases: [...new Set([...command.aliases, "bytheway"])],
+				}
+			: command,
+	);
+}
+
 /**
  * The ONE command the desktop owns rather than the backend catalogue.
  *

@@ -1510,6 +1510,21 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 			"POST",
 		],
 		[
+			{ op: "sessions.side.list", sessionId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations`,
+			"GET",
+		],
+		[
+			{ op: "sessions.side.create", sessionId, requestId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations`,
+			"POST",
+		],
+		[
+			{ op: "sessions.side.promote", sessionId, requestId },
+			`/v1/desktop/sessions/${sessionId}/side-conversations/promote`,
+			"POST",
+		],
+		[
 			{ op: "sessions.fork", sessionId, requestId, message: "Continue" },
 			`/v1/desktop/sessions/${sessionId}/fork`,
 			"POST",

@@ -61,6 +61,14 @@ export type RightCanvasTab =
 			title?: string;
 	  }
 	| { id: "console"; kind: "console" }
+	| {
+			id: `side:${string}`;
+			kind: "side";
+			sessionId: string;
+			parentId: string;
+			cutEntryId: string | null;
+			title?: string;
+	  }
 	| { id: "code-review"; kind: "code-review" }
 	| {
 			id: `project:${string}` | "project:list";
@@ -112,6 +120,22 @@ export const createProjectCanvasTab = (
 	id: projectId === null ? "project:list" : `project:${projectId}`,
 	kind: "project",
 	projectId,
+	...(title ? { title } : {}),
+});
+
+export type SideCanvasTab = Extract<RightCanvasTab, { kind: "side" }>;
+
+export const createSideCanvasTab = (
+	sessionId: string,
+	parentId: string,
+	cutEntryId: string | null,
+	title?: string,
+): SideCanvasTab => ({
+	id: `side:${sessionId}`,
+	kind: "side",
+	sessionId,
+	parentId,
+	cutEntryId,
 	...(title ? { title } : {}),
 });
 
@@ -232,6 +256,7 @@ function mergeCanvasTabMetadata(
 	if (
 		(existing.kind === "browser" && incoming.kind === "browser") ||
 		(existing.kind === "project" && incoming.kind === "project") ||
+		(existing.kind === "side" && incoming.kind === "side") ||
 		(existing.kind === "subagent" && incoming.kind === "subagent")
 	) {
 		if (incoming.title && incoming.title !== existing.title) {
@@ -1103,6 +1128,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					target.kind !== "document" &&
 					target.kind !== "browser" &&
 					target.kind !== "project" &&
+					target.kind !== "side" &&
 					target.kind !== "subagent"
 				) {
 					return;
@@ -1119,6 +1145,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 							tab.kind === "document" ||
 							tab.kind === "browser" ||
 							tab.kind === "project" ||
+							tab.kind === "side" ||
 							tab.kind === "subagent"
 						) {
 							return { ...tab, title };
