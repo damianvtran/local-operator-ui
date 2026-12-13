@@ -6039,6 +6039,11 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 /* Share the overlay with the app navigation controls even in a collapsed layout.
  * The sidebar width is the physical distance already spent on that edge. */
 :root [data-desktop-navigation-shell] [data-workspace-header] {
+	/* The shell lane already covers this row. Electron takes the last region
+	 * at each point, so when the sidebar collapses, a second drag rect here
+	 * would reclaim the navigation buttons under the header's padding. Report
+	 * no rect (not `no-drag`, which would also erase the draggable gaps). */
+	-webkit-app-region: initial;
 	--workspace-left-column: var(--workspace-sidebar-w, 0px);
 	--workspace-right-column: 0px;
 	--workspace-header-trailing-extra: max(

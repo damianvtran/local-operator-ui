@@ -27,6 +27,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
+import { lastWinsDragArea } from "./drag-region-probe.mjs";
 
 const css = readFileSync(
 	`${process.cwd()}/src/renderer/src/styles/index.css`,
@@ -142,6 +143,52 @@ const WINDOWED = [
 		"0px",
 	],
 ];
+
+test("the chat header leaves navigation clickable and the adjacent gap draggable after collapse", (t) => {
+	// jsdom drops vendor properties. Cascade the same top-level chrome rules
+	// under a custom property, then fold the boxes in shell layout order.
+	const rules = blocks
+		.filter(({ body }) => body.includes("-webkit-app-region:"))
+		.map(({ prelude, body }) => `${prelude} {${body}}`)
+		.join("\n")
+		.replaceAll("-webkit-app-region", "--region");
+	const { window } = new JSDOM(`<!doctype html>
+		<html data-chrome-mode="integrated" data-chrome-platform="mac">
+		<style>${rules}</style><body><div data-desktop-navigation-shell>
+			<div data-titlebar-lane data-titlebar-drag></div>
+			<div data-desktop-navigation><button></button></div>
+			<header data-workspace-header data-titlebar-drag></header>
+		</div></body></html>`);
+	t.after(() => window.close());
+	const regions = (selector, box) => {
+		const el = window.document.querySelector(selector);
+		const mode = window.getComputedStyle(el).getPropertyValue("--region");
+		return mode === "drag" || mode === "no-drag"
+			? [{ ...box, drag: mode === "drag" }]
+			: [];
+	};
+	// Windowed macOS: the toggle starts at the traffic-light inset. Only
+	// the 56px rail brings the header's padded border box under the toggle.
+	const toggle = { x: 88, y: 6, w: 28, h: 28 };
+	const gap = { ...toggle, x: toggle.x + toggle.w, w: 4 };
+	for (const x of [260, 56]) {
+		const ops = [
+			...regions("[data-titlebar-lane]", { x: 0, y: 0, w: 800, h: 40 }),
+			...regions("button", toggle),
+			...regions("header", { x, y: 0, w: 800 - x, h: 40 }),
+		];
+		assert.equal(
+			lastWinsDragArea(ops, toggle).area,
+			0,
+			`toggle at sidebar width ${x}`,
+		);
+		assert.equal(
+			lastWinsDragArea(ops, gap).area,
+			gap.w * gap.h,
+			`gap at sidebar width ${x}`,
+		);
+	}
+});
 
 test("the full-screen inset is one named 8px step", () => {
 	assert.equal(resolve({}, "--chrome-fullscreen-top"), "8px");
