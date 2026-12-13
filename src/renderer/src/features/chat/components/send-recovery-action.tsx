@@ -381,7 +381,7 @@ export const UndeliveredLineView: FC<{
 	brand?: string;
 	onFix: (recovery: SendRecovery) => void;
 	onSendAgain: () => void;
-	onEdit: () => void;
+	onEdit?: () => void;
 }> = ({
 	sentence,
 	recovery,
@@ -452,13 +452,15 @@ export const UndeliveredLineView: FC<{
 					{t("ui.chat.canonical.transcript.send_again")}
 				</button>
 			)}
-			<button
-				type="button"
-				className={cn("shrink-0 cursor-pointer whitespace-nowrap underline")}
-				onClick={onEdit}
-			>
-				{t("ui.chat.canonical.transcript.edit")}
-			</button>
+			{onEdit && (
+				<button
+					type="button"
+					className={cn("shrink-0 cursor-pointer whitespace-nowrap underline")}
+					onClick={onEdit}
+				>
+					{t("ui.chat.canonical.transcript.edit")}
+				</button>
+			)}
 		</div>
 	);
 };

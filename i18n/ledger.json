@@ -148971,6 +148971,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "52d228f0c3de8349dde5192cbffaf4cc4e64c70b8c61d87675f3892f51a50db4",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-fr.json",
+					"receipt_sha256": "9af97a32ac903cd5ed3f578b418153237794925407088020207f72eb7ebc3998",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "97c0b80d6b195f6b852e6566772cd81c5186459c96b750683a8b7f3602473b3f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-es.json",
+					"receipt_sha256": "f288301b228eda5418bc6199c7a5a703b5fffa22cae019a6a7026d63accd87c7",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "d8c386752aef4fc71bd5d54b4c2695ab9b7fa14e93c8751ac4720412abf22d8c",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-zh-CN.json",
+					"receipt_sha256": "cc38e111253d204b5e8812997a80245c324e20e8dd2c121451e38cb7492ea934",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "68ec238edb42b96874b7aeaeb41978369f8aa046374f61a8fed0e0adefc2c275",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-ru.json",
+					"receipt_sha256": "a39ac54ac84791fce65fa606247e27676c18066cd07632d37ae0738961f2e2bf",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "b9fd21533ac03c80f38de638899c1c71ebd20f93def0379b7d69d4a9750588c5",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-vi.json",
+					"receipt_sha256": "7d8512b36af73eaafbad6af2891fb7fd6b774eff6b4694cf14ba03256245a3be",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "78a740619181be09fe36bca5774badd5721e4a0a43c7b3040815a7e9a7513743",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-ur.json",
+					"receipt_sha256": "0b3ff356ace92191c3c1a40f092cb7732089c06315494d4c6860760eeb3c29a1",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.canvas.side",
+			"source_sha256": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+			"target_sha256": "e983888a0d7cc2a083b8d9e9a38179cc16a0e3a25fc8a2bec9c842278c6c28cc",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "ec23afda93cb-side-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ec23afda93cb-side-hi.json",
+					"receipt_sha256": "1e8e79e39f98438a9121212e6d4c73ba2e3a9a84d421dbc67a647c507694831f",
+					"scope": "All 13 new ui.canvas.side keys and English context",
+					"note": "Independent audit of the new namespace. See i18n/audits/evidence/canvas-side-ec23afda93cb-manifest.json"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

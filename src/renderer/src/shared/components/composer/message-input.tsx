@@ -1205,6 +1205,9 @@ export type MessageInputProps = {
 	 * case byte-identical.
 	 */
 	speechRegistrationId?: string;
+	/** A second live session receives addressed focus without becoming the
+	 * destination of the primary window's unscoped focus requests. */
+	focusScope?: string;
 	/**
 	 * Whether this box may take the caret ON ITS OWN INITIATIVE - the mount, and
 	 * the moments a refused box becomes writable again (a session is picked in the
@@ -2132,6 +2135,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			isHydrating = false,
 			transcriptless = false,
 			speechRegistrationId = "message-input",
+			focusScope,
 			autoFocus = true,
 			unavailable = false,
 			mentionsEnabled = false,
@@ -5367,6 +5371,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				plan: Exclude<SlashSubmissionPlan, { kind: "send" }>,
 				draft: string,
 				at: number,
+				submitted = draft,
 			) => {
 				/*
 				 * A WIRING GUARD THAT IS NO LONGER VACUOUS (code review round 2, MINOR 5). It used to
@@ -5513,7 +5518,24 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					);
 					return;
 				}
+				const sideCommand =
+					plan.command.name === "btw" || plan.command.name === "bytheway";
+				const draftRow = () =>
+					conversationId &&
+					useConversationInputStore.getState().inputByConversation[
+						conversationId
+					];
+				const submittedRow = sideCommand && draftRow();
 				const outcome = await runSlashCommand(plan.command);
+				// A side snapshot may await a cold owner. Its receipt owns
+				// the submitted revision, never an edit back to the same words.
+				if (
+					sideCommand &&
+					(draftRow() !== submittedRow ||
+						bufferNow.current !== submitted ||
+						conversationIdRef.current !== conversationId)
+				)
+					return;
 				// The store already replaced the command on this draft's key.
 				// Clearing or restoring the box here would overwrite that edit.
 				if (outcome === "draft-applied") return;
@@ -6417,7 +6439,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * a pick is a command wherever it sits (the operator's own rule), and the
 				 * buffer's text cannot say which gesture put the token there.
 				 */
-				await applyPlan(plan, newMessage, caret);
+				// The picker already wrote completion.text (including its space).
+				// Preserve the original draft for refusal, but consume only that write.
+				await applyPlan(plan, newMessage, caret, completion.text);
 			},
 			[
 				newMessage,
@@ -7317,8 +7341,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const composerNode = useCallback(() => textareaRef.current, [textareaRef]);
 		useEffect(
-			() => registerComposerFocus(focusInput, composerNode),
-			[focusInput, composerNode],
+			() => registerComposerFocus(focusInput, composerNode, focusScope),
+			[focusInput, composerNode, focusScope],
 		);
 
 		/*
@@ -8221,9 +8245,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * body and hand the host a second `false` edge before the `true`.
 		 */
 		useEffect(() => {
-			setDictationActive("message-input", isRecording || isPreparing);
-			return () => setDictationActive("message-input", false);
-		}, [isRecording, isPreparing]);
+			setDictationActive(speechRegistrationId, isRecording || isPreparing);
+			return () => setDictationActive(speechRegistrationId, false);
+		}, [speechRegistrationId, isRecording, isPreparing]);
 		useEffect(() => {
 			onDictationStateChangeRef.current?.(isRecording);
 		}, [isRecording]);
@@ -9063,6 +9087,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						!voiceBlocksDictation &&
 						boxOnScreenRef.current,
 				),
+			() => textareaRef.current === document.activeElement,
 		);
 
 		/**

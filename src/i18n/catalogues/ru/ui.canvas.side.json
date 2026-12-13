@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Ветка разговора",
+	"ui.canvas.side.history": "Ветки разговора",
+	"ui.canvas.side.new": "Новая ветка разговора",
+	"ui.canvas.side.branch": "Создать ветку отсюда",
+	"ui.canvas.side.promote": "Открыть как обычный разговор",
+	"ui.canvas.side.parent": "Из разговора «{name}»",
+	"ui.canvas.side.hint": "Ветка наследует контекст родительского разговора. В ней доступны инструменты. Чтобы использовать субагентов, откройте ветку как обычный разговор.",
+	"ui.canvas.side.placeholder": "Напишите сообщение в эту ветку",
+	"ui.canvas.side.open_failed": "Не удалось открыть ветку разговора. Повторите попытку.",
+	"ui.canvas.side.promote_failed": "Не удалось открыть ветку как обычный разговор. Повторите попытку.",
+	"ui.canvas.side.description": "Создать ветку разговора на холсте",
+	"ui.canvas.side.send": "Отправить сообщение",
+	"ui.canvas.side.history_failed": "Не удалось загрузить ветки разговора."
+}

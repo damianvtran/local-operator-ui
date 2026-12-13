@@ -508,6 +508,7 @@ const api = {
 					condensed?: boolean;
 					displayMode?: "by-turn" | "by-response";
 					hideCrossSession?: boolean;
+					sideConversation?: boolean;
 				},
 				// The contract's own type rather than a fourth transcription of the
 				// frame: a local copy is where a new field (here `status`, which

@@ -1,0 +1,78 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "ru",
+	"namespace": "ui.canvas.side",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"job": "c01c27aad0ff",
+		"session": "ec23afda93cb",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"fallback": "none observed",
+		"independent_from_translator": true
+	},
+	"instance": "ec23afda93cb-side-ru",
+	"translator": {
+		"agent": "i18n-translator",
+		"job": "b39c91b44fa4",
+		"session": "56c8b5dfb063",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"fallback": "none reported",
+		"provenance": "Job, session and served model per delegating manager; independent sessions, same model."
+	},
+	"base": "321bf21c55ab267a10f84391440b23e2d721a1cf",
+	"head": "12dcdecf84446bc41e92c0b61f786aa8f84545fb",
+	"scope": "New 13-key desktop side conversation namespace: all values, including branch, parent, promotion, retries, and tool/subagent distinction.",
+	"keys_audited": [
+		"ui.canvas.side.title",
+		"ui.canvas.side.history",
+		"ui.canvas.side.new",
+		"ui.canvas.side.branch",
+		"ui.canvas.side.promote",
+		"ui.canvas.side.parent",
+		"ui.canvas.side.hint",
+		"ui.canvas.side.placeholder",
+		"ui.canvas.side.open_failed",
+		"ui.canvas.side.promote_failed",
+		"ui.canvas.side.description",
+		"ui.canvas.side.send",
+		"ui.canvas.side.history_failed"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.canvas.side.json",
+		"context": "src/i18n/catalogues/en/ui.canvas.side.context.json",
+		"ru": "src/i18n/catalogues/ru/ui.canvas.side.json"
+	},
+	"sha256": {
+		"en": "c3837e4e015b07bae99fb967d6dbdcf9f966470daffc73fa9f3d4deebde79d2b",
+		"context": "38e737ffd37304b96b69c93e31dd8abf26676958ed06e32f5dac7f9ad41dabda",
+		"ru": "68ec238edb42b96874b7aeaeb41978369f8aa046374f61a8fed0e0adefc2c275"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"commit": "550fb2c7ff29523a586654a8f04271f2c559f008",
+			"path": "i18n/glossary.md",
+			"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"commit": "550fb2c7ff29523a586654a8f04271f2c559f008",
+			"path": "i18n/style-guides/ru.md",
+			"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+		}
+	],
+	"status": "passed",
+	"findings": [],
+	"review": "Ветка is natural for a branch. The parent question is quoted; the regular conversation and tool versus subagent access stay distinct. Infinitives and polite retry instructions.",
+	"checks": [
+		"English and target read through read_public_copy in the bound worktree, with the English context, core glossary and style guide.",
+		"All 13 values: no markup, commands, plural or select arms. The parent label has exactly one string argument, {name}. No manual bidi controls.",
+		"Duplicate, context, coverage, generator freshness and ICU parity checks passed. Bundled translate/translateRaw verified for every key, including four parent titles, plus expanded fixtures and missing-argument control.",
+		"Compact pane; sidecar supplies no numeric cap. Parent is deliberately ellipsized with a title; hint and input can wrap."
+	],
+	"limits": "Catalogue and localization runtime audit only; UI pixel fit and interaction QA are not certified by this receipt."
+}

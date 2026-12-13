@@ -315,6 +315,7 @@ type SpeechToTextHandler = {
 	priority: SpeechToTextPriority;
 	handler: HoldActionHandler;
 	isActive: () => boolean;
+	isFocused?: () => boolean;
 };
 
 /**
@@ -345,8 +346,9 @@ export class SpeechToTextManager {
 		priority: SpeechToTextPriority,
 		handler: HoldActionHandler,
 		isActive: () => boolean,
+		isFocused?: () => boolean,
 	): void {
-		this.handlers.set(id, { id, priority, handler, isActive });
+		this.handlers.set(id, { id, priority, handler, isActive, isFocused });
 		/*
 		 * RE-READ THE ROW WHENEVER A SURFACE THAT USES THE BINDING COMES UP. The
 		 * stored value can change between mounts (the settings page, `lop config
@@ -430,7 +432,15 @@ export class SpeechToTextManager {
 		const activeHandlers = Array.from(this.handlers.values())
 			.filter((h) => h.isActive())
 			.sort((a, b) => b.priority - a.priority);
-		return activeHandlers[0] ?? null;
+		// Resolve equal-priority editors at the instant of the shortcut, not by
+		// mount order. A higher-priority surface still owns its normal override.
+		const first = activeHandlers[0];
+		if (!first) return null;
+		return (
+			activeHandlers.find(
+				(h) => h.priority === first.priority && h.isFocused?.(),
+			) ?? first
+		);
 	}
 
 	/**
@@ -674,13 +684,16 @@ export const useSpeechToTextManager = (
 	priority: SpeechToTextPriority,
 	handler: HoldActionHandler,
 	isActive: () => boolean,
+	isFocused?: () => boolean,
 ): void => {
 	const handlerRef = useRef(handler);
 	const isActiveRef = useRef(isActive);
+	const isFocusedRef = useRef(isFocused);
 
 	// Update refs when dependencies change
 	handlerRef.current = handler;
 	isActiveRef.current = isActive;
+	isFocusedRef.current = isFocused;
 
 	const stableHandler = useRef<HoldActionHandler>({
 		start: () => handlerRef.current.start(),
@@ -700,6 +713,7 @@ export const useSpeechToTextManager = (
 			priority,
 			stableHandler.current,
 			stableIsActive,
+			() => isFocusedRef.current?.() ?? false,
 		);
 
 		return () => {

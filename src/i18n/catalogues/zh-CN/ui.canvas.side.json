@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "分支对话",
+	"ui.canvas.side.history": "分支对话列表",
+	"ui.canvas.side.new": "新建分支对话",
+	"ui.canvas.side.branch": "从这里创建分支",
+	"ui.canvas.side.promote": "作为普通对话打开",
+	"ui.canvas.side.parent": "来源：{name}",
+	"ui.canvas.side.hint": "分支对话会继承上一级对话的上下文，可以使用工具。要使用子智能体，请将此分支作为普通对话打开。",
+	"ui.canvas.side.placeholder": "在此分支对话中发消息",
+	"ui.canvas.side.open_failed": "无法打开分支对话。请重试。",
+	"ui.canvas.side.promote_failed": "无法将此分支作为普通对话打开。请重试。",
+	"ui.canvas.side.description": "在画布中新建分支对话",
+	"ui.canvas.side.send": "发送消息",
+	"ui.canvas.side.history_failed": "无法加载分支对话列表。"
+}

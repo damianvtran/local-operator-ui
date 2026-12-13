@@ -258,6 +258,27 @@ function prewarmLog() {
 	};
 }
 
+test("side panes neither adopt nor retire the primary subscription's prewarm", async () => {
+	const r = rig();
+	prewarmSessionStream("s1");
+	const side = subscribeDesktopStream(
+		{ sessionId: "s1", sideConversation: true },
+		() => {},
+	);
+	assert.deepEqual(
+		r.calls.map((args) => args.sideConversation),
+		[undefined, true],
+	);
+	assert.equal(r.disposed[0], undefined);
+	const main = subscribeDesktopStream({ sessionId: "s1" }, () => {});
+	assert.equal(r.calls.length, 2, "the primary prewarm remains claimable");
+	await flush();
+	side();
+	assert.equal(r.disposed[1], true);
+	assert.equal(r.disposed[0], undefined);
+	main();
+});
+
 test("the click's prewarm is adopted by the pane instead of a second connection", async () => {
 	const r = rig();
 	prewarmSessionStream("s1");

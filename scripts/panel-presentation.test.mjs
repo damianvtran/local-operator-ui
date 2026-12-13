@@ -479,16 +479,29 @@ test("the shell host asks the store's decision, and acts on every answer", () =>
 	);
 });
 
-test("the pane claims the presentation slot it owns", () => {
+const PRESENTER_SELECTOR =
+	/const claimPresenter = usePanelPresentationStore\(\s*\(state\) => state\.claimPresenter,?\s*\)/;
+const ROOT_CLAIM_EFFECT =
+	/useEffect\(\s*\(\) => \(sideRootId \? undefined : claimPresenter\(\)\),\s*\[claimPresenter, sideRootId\],?\s*\)/;
+const ROOT_REQUEST_SELECTOR =
+	/const panelRequest = usePanelPresentationStore\(\(state\) =>\s*sideRootId \? null : state\.request,?\s*\)/;
+
+test("only the root pane claims the presentation slot and receives requests", () => {
+	const dispatch = code(DISPATCH);
 	assert.match(
-		code(DISPATCH),
-		/usePanelPresentationStore\(\s*\(state\) => state\.claimPresenter,?\s*\)/,
+		dispatch,
+		PRESENTER_SELECTOR,
 		"the dispatcher is the pane's slot owner; it must register the claim",
 	);
 	assert.match(
-		code(DISPATCH),
-		/useEffect\(\(\) => claimPresenter\(\), \[claimPresenter\]\)/,
-		"the claim is released by the effect's own cleanup, so a dead pane cannot hold the slot",
+		dispatch,
+		ROOT_CLAIM_EFFECT,
+		"only the root claims the slot, returning its cleanup on unmount or a change of role",
+	);
+	assert.match(
+		dispatch,
+		ROOT_REQUEST_SELECTOR,
+		"a side pane must not consume a panel request addressed to the root",
 	);
 });
 

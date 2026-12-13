@@ -4117,6 +4117,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			confirmed: z.boolean().optional(),
 		})
 		.strict(),
+	z.object({ op: z.literal("sessions.side.list"), sessionId }).strict(),
+	z
+		.object({ op: z.literal("sessions.side.create"), sessionId, requestId })
+		.strict(),
+	z
+		.object({ op: z.literal("sessions.side.promote"), sessionId, requestId })
+		.strict(),
 	z
 		.object({
 			op: z.literal("sessions.fork"),
@@ -9489,6 +9496,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	// census, and the app re-reads it rather than caching a stale count.
 	"runtimes.list",
 	"sessions.aside.get",
+	"sessions.side.list",
 	// Reads core's display store (and, for old cards, the hub's admitted history)
 	// and writes nothing the reader can see; a timeout gets the read sentence.
 	"sessions.bridgeCardBody",
@@ -10500,6 +10508,7 @@ export type DesktopAPI = {
 				condensed?: boolean;
 				displayMode?: "by-turn" | "by-response";
 				hideCrossSession?: boolean;
+				sideConversation?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;
@@ -13263,6 +13272,18 @@ export function desktopEndpoint(request: DesktopRequest): {
 					value: request.value,
 					confirmed: request.confirmed,
 				},
+			};
+		case "sessions.side.list":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/side-conversations`,
+				method: "GET",
+			};
+		case "sessions.side.create":
+		case "sessions.side.promote":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/side-conversations${request.op === "sessions.side.promote" ? "/promote" : ""}`,
+				method: "POST",
+				body: { request_id: request.requestId },
 			};
 		case "sessions.fork":
 			return {

@@ -249,6 +249,8 @@ export type RelaySubscribeArgs = {
 	condensed?: boolean;
 	displayMode?: "by-turn" | "by-response";
 	hideCrossSession?: boolean;
+	/** Local presentation only. Never sent to the owner as a capability. */
+	sideConversation?: boolean;
 };
 
 export type RelayEvent =
@@ -278,7 +280,7 @@ export type DesktopStreamHandle = {
 export class DesktopStreamRelay {
 	private readonly streams = new Map<string, AbortController>();
 	/** Frame observer for main-owned side effects (notifications). It sees
-	 * every parsed frame before the renderer does, on the same subscription. */
+	 * primary frames before the renderer does, on the same subscription. */
 	private observer:
 		| ((sessionId: string, data: string) => true | undefined)
 		| null = null;
@@ -441,6 +443,7 @@ export class DesktopStreamRelay {
 			args.sessionId,
 			url,
 			controller.signal,
+			args.sideConversation === true,
 			firstPaint,
 			emit,
 		).finally(() => {
@@ -455,6 +458,7 @@ export class DesktopStreamRelay {
 		sessionId: string,
 		url: URL,
 		signal: AbortSignal,
+		sideConversation: boolean,
 		firstPaint: boolean,
 		emit: (event: RelayEvent) => void,
 	): Promise<void> {
@@ -490,7 +494,10 @@ export class DesktopStreamRelay {
 			const reader = response.body.getReader();
 			const decoder = new TextDecoder();
 			const scanner = new SseRecordScanner(MAX_FRAME_BYTES);
-			let snapshotTraced = false;
+			// Hidden children own in-pane gates, not standalone notification
+			// targets. Scope this to the subscription, not the id: promotion
+			// immediately opens a normal observed stream for the very same id.
+			let snapshotTraced = sideConversation;
 			let lastActivity = Date.now();
 			/*
 			 * The silence watchdog, which is the difference between "quiet" and
@@ -548,7 +555,9 @@ export class DesktopStreamRelay {
 						// Reuse the notifier's existing parse/type knowledge. Never parse
 						// content a second time merely to identify a diagnostic frame.
 						const observerAt = snapshotTraced ? 0 : performance.now();
-						const snapshot = this.observer?.(sessionId, data);
+						const snapshot = sideConversation
+							? undefined
+							: this.observer?.(sessionId, data);
 						const observedAt = snapshotTraced ? 0 : performance.now();
 						let receipt: SnapshotReceipt | undefined;
 						if (snapshot === true && !snapshotTraced) {

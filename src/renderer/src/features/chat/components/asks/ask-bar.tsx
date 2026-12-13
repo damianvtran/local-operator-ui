@@ -719,7 +719,7 @@ export const AskBar: FC<AskBarProps> = memo(
 					event.preventDefault();
 					cancelAutoAdvance();
 					onSetExpanded(false);
-					handCaretToComposer();
+					handCaretToComposer(sessionId);
 					return;
 				}
 
@@ -807,6 +807,7 @@ export const AskBar: FC<AskBarProps> = memo(
 				}
 			},
 			[
+				sessionId,
 				expanded,
 				currentStep,
 				cancelAutoAdvance,

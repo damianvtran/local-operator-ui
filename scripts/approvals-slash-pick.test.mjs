@@ -117,6 +117,18 @@ window.electron = {
 const SESSION = "abcdef123456";
 const COMMANDS = [
 	{
+		name: "btw",
+		description: "Side conversation",
+		aliases: ["bytheway"],
+		arguments: "none",
+		argument_shape: "any",
+		echo: false,
+		consumes_prompt: true,
+		prefixes_text: true,
+		destination: "session.aside",
+		execution: "native",
+	},
+	{
 		name: "usage",
 		description: "Show provider usage quota",
 		aliases: [],
@@ -276,7 +288,7 @@ const settle = async () => {
 		});
 	}
 };
-async function mount(sessionStatus) {
+async function mount(sessionStatus, receipt, conversationId = SESSION) {
 	const dispatched = [];
 	const sent = [];
 	await act(async () => root?.unmount());
@@ -289,7 +301,7 @@ async function mount(sessionStatus) {
 				h(MessageInput, {
 					isLoading: false,
 					messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
-					conversationId: SESSION,
+					conversationId,
 					sessionStatus,
 					onSendMessage: async (...args) => {
 						sent.push(args);
@@ -297,7 +309,7 @@ async function mount(sessionStatus) {
 					},
 					onSlashCommand: async (invocation) => {
 						dispatched.push({ name: invocation.name, args: invocation.args });
-						return "consumed";
+						return receipt ?? "consumed";
 					},
 					onCredentialsStored: () => {},
 					paneHasSession: true,
@@ -362,6 +374,32 @@ const popupOpen = () =>
 	window.document.querySelectorAll('[role="option"]').length > 0;
 const slashOption = (id) =>
 	document.querySelector(`[role="option"][id$="-${id}"]`);
+
+for (const word of ["btw", "bytheway"]) {
+	for (const edit of [false, true]) {
+		test(`bare /${word} consumes only its own completion; later edit: ${edit}`, async () => {
+			const pending = Promise.withResolvers();
+			// Drafts survive unmounts; this deliberately abandoned edit must not
+			// become the next fixture's initial composer text.
+			const { dispatched, sent } = await mount(
+				undefined,
+				pending.promise,
+				`side-${word}-${edit}`,
+			);
+			await writeDraft(`/${word}`);
+			await press("Enter");
+			assert.equal(dispatched.length, 1);
+			assert.equal(dispatched[0].args, "");
+			assert.ok(["btw", "bytheway"].includes(dispatched[0].name));
+			assert.equal(field().value.endsWith(" "), true);
+			if (edit) await writeDraft("new words");
+			await act(async () => pending.resolve("consumed"));
+			await settle();
+			assert.equal(field().value, edit ? "new words" : "");
+			assert.deepEqual(sent, []);
+		});
+	}
+}
 
 test("typing `/approvals auto` + Enter dispatches approvals auto once and clears the box", async () => {
 	const { dispatched, sent } = await mount();

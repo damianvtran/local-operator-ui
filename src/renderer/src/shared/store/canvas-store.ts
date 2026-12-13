@@ -61,6 +61,15 @@ export type RightCanvasTab =
 			title?: string;
 	  }
 	| { id: "console"; kind: "console" }
+	| {
+			id: `side:${string}`;
+			kind: "side";
+			sessionId: string;
+			parentId: string;
+			cutEntryId: string | null;
+			firstChildSeq?: number;
+			title?: string;
+	  }
 	| { id: "code-review"; kind: "code-review" }
 	| {
 			id: `project:${string}` | "project:list";
@@ -112,6 +121,24 @@ export const createProjectCanvasTab = (
 	id: projectId === null ? "project:list" : `project:${projectId}`,
 	kind: "project",
 	projectId,
+	...(title ? { title } : {}),
+});
+
+export type SideCanvasTab = Extract<RightCanvasTab, { kind: "side" }>;
+
+export const createSideCanvasTab = (
+	sessionId: string,
+	parentId: string,
+	cutEntryId: string | null,
+	title?: string,
+	firstChildSeq?: number,
+): SideCanvasTab => ({
+	id: `side:${sessionId}`,
+	kind: "side",
+	sessionId,
+	parentId,
+	cutEntryId,
+	...(firstChildSeq !== undefined ? { firstChildSeq } : {}),
 	...(title ? { title } : {}),
 });
 
@@ -232,6 +259,7 @@ function mergeCanvasTabMetadata(
 	if (
 		(existing.kind === "browser" && incoming.kind === "browser") ||
 		(existing.kind === "project" && incoming.kind === "project") ||
+		(existing.kind === "side" && incoming.kind === "side") ||
 		(existing.kind === "subagent" && incoming.kind === "subagent")
 	) {
 		if (incoming.title && incoming.title !== existing.title) {
@@ -545,10 +573,14 @@ export type CanvasStoreState = {
 	openCanvasTab: (
 		conversationId: string,
 		tab: RightCanvasTab,
-		options?: { openCanvas?: boolean },
+		options?: { openCanvas?: boolean; preserveActive?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
-	closeCanvasTab: (conversationId: string, tabId: string) => void;
+	closeCanvasTab: (
+		conversationId: string,
+		tabId: string,
+		options?: { closeCanvas?: boolean },
+	) => void;
 	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
 	closeCanvasTabsToRight: (conversationId: string, anchorTabId: string) => void;
 	syncBrowserTabs: (
@@ -887,6 +919,20 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						conv.activeTabId,
 						tab,
 					);
+					// A delayed side snapshot may finish while another canvas editor
+					// has the caret. Insert the branch without unmounting that editor.
+					if (
+						options?.preserveActive &&
+						tab.kind === "side" &&
+						conv.activeTabId
+					) {
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: { ...conv, tabs },
+							},
+						};
+					}
 					const mode = viewModeForTab(tab);
 					const nextOpenTabs =
 						tab.kind === "document" &&
@@ -957,7 +1003,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 			},
-			closeCanvasTab: (conversationId, tabId) => {
+			closeCanvasTab: (conversationId, tabId, options) => {
 				let shouldCloseCanvas = false;
 				set((state) => {
 					const conv = getConversationState(
@@ -984,7 +1030,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						},
 					};
 				});
-				if (shouldCloseCanvas) {
+				if (shouldCloseCanvas && options?.closeCanvas !== false) {
 					rightCanvasOpenHandler?.(false);
 				}
 			},
@@ -1103,6 +1149,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					target.kind !== "document" &&
 					target.kind !== "browser" &&
 					target.kind !== "project" &&
+					target.kind !== "side" &&
 					target.kind !== "subagent"
 				) {
 					return;
@@ -1119,6 +1166,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 							tab.kind === "document" ||
 							tab.kind === "browser" ||
 							tab.kind === "project" ||
+							tab.kind === "side" ||
 							tab.kind === "subagent"
 						) {
 							return { ...tab, title };

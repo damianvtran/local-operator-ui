@@ -986,6 +986,7 @@ export function registerDesktopIPC(
 				condensed?: unknown;
 				displayMode?: unknown;
 				hideCrossSession?: unknown;
+				sideConversation?: unknown;
 			};
 			if (
 				typeof input?.sessionId !== "string" ||
@@ -1005,6 +1006,8 @@ export function registerDesktopIPC(
 				(input.displayMode !== undefined &&
 					input.displayMode !== "by-turn" &&
 					input.displayMode !== "by-response") ||
+				(input.sideConversation !== undefined &&
+					typeof input.sideConversation !== "boolean") ||
 				(input.hideCrossSession !== undefined &&
 					typeof input.hideCrossSession !== "boolean") ||
 				(input.orderIds !== undefined &&
@@ -1078,6 +1081,9 @@ export function registerDesktopIPC(
 						| "by-response"
 						| undefined,
 					hideCrossSession: input.hideCrossSession as boolean | undefined,
+					...(input.sideConversation === true
+						? { sideConversation: true }
+						: {}),
 				},
 				(frame) => {
 					if (closed) return;

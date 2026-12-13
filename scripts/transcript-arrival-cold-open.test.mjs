@@ -33,6 +33,8 @@ const shims = {
 	HTMLElement: window.HTMLElement,
 	Node: window.Node,
 	Element: window.Element,
+	// The child scope enables checkpoint lookup. All fixture IDs are selector-safe.
+	CSS: globalThis.CSS ?? { escape: String },
 	SVGElement: window.SVGElement,
 	MouseEvent: window.MouseEvent,
 	KeyboardEvent: window.KeyboardEvent,
@@ -56,6 +58,10 @@ const shims = {
 	MutationObserver: window.MutationObserver,
 	NodeFilter: window.NodeFilter,
 	HTMLInputElement: window.HTMLInputElement,
+	HTMLTextAreaElement: window.HTMLTextAreaElement,
+	HTMLButtonElement: window.HTMLButtonElement,
+	InputEvent: window.InputEvent,
+	sessionStorage: window.sessionStorage,
 	IntersectionObserver: class {
 		observe() {}
 		unobserve() {}
@@ -83,6 +89,19 @@ for (const [key, value] of Object.entries(shims)) {
 		value,
 	});
 }
+window.electron = {
+	ipcRenderer: {
+		on: () => () => {},
+		removeListener: () => {},
+		send: () => {},
+		invoke: async (channel) =>
+			channel === "get-platform-info"
+				? { platform: "darwin" }
+				: { canceled: true, filePaths: [] },
+	},
+};
+// ChatPage probes canvas support at import; JSDOM has no drawing surface.
+window.HTMLCanvasElement.prototype.getContext = () => null;
 window.matchMedia ??= shims.matchMedia;
 window.requestAnimationFrame = shims.requestAnimationFrame;
 window.cancelAnimationFrame = shims.cancelAnimationFrame;
@@ -103,11 +122,27 @@ const bundle = await build({
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { paintPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { SideConversationPane } from "./src/renderer/src/features/chat/components/canvas/side-conversation-pane";',
+			'export { ChatPage } from "./src/renderer/src/features/chat/components/chat-page";',
+			'export { sendSideMessage, useFailedSideSends } from "./src/renderer/src/features/chat/side-conversations";',
+			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
+			'export { isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";',
+			'export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
+			'export { MessageInput } from "./src/renderer/src/shared/components/composer";',
+			'export { composerField, focusComposer } from "./src/renderer/src/features/chat/composer-field";',
+			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
+			'export { MemoryRouter, Route, Routes } from "react-router-dom";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
 	format: "esm",
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	platform: "node",
 	write: false,
 	mainFields: ["module", "main"],
@@ -144,10 +179,26 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	SideConversationPane,
+	ChatPage,
+	useFailedSideSends,
+	Route,
+	Routes,
+	MessageInput,
+	composerField,
+	focusComposer,
+	useConversationInputStore,
+	useCanonicalSessionsStore,
+	useUiPreferencesStore,
+	useCanvasStore,
+	useSlashDispatch,
+	isDictationActive,
+	sendSideMessage,
+	desktopKeys,
+	MemoryRouter,
 	paintPendingSend,
 	useCanonicalSessionStream,
-} = await import(bundlePath.href);
-await unlink(bundlePath);
+} = await import(bundlePath.href).finally(() => unlink(bundlePath));
 
 /* ------------------------------- fixtures ------------------------------- */
 
@@ -226,9 +277,11 @@ const mount = async (t, Pane = CanonicalTranscript) => {
 	t.after(async () => {
 		await act(async () => root.unmount());
 		container.remove();
+		client.clear();
 	});
 	return {
 		container,
+		client,
 		render: async (next) => {
 			await act(async () =>
 				root.render(h(QueryClientProvider, { client }, h(Pane, next))),
@@ -248,6 +301,1314 @@ const arrivingTexts = (container) =>
 	[...container.querySelectorAll(ARRIVAL)].map((node) => node.textContent);
 
 /* --------------------------------- tests -------------------------------- */
+
+test("a cold side pane keeps one pending bubble and the parent's sole watch lease", async (t) => {
+	const sessionId = "abc123def789";
+	const tab = {
+		kind: "side",
+		id: `side:${sessionId}`,
+		sessionId,
+		parentId: FRONTEND.session_id,
+		cutEntryId: "hidden",
+		firstChildSeq: 3,
+	};
+	function Side({ open }) {
+		return h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			open && h(SideConversationPane, { rootId: tab.parentId, tab }),
+		);
+	}
+	const { container, client, render } = await mount(t, Side);
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, journal_order: 1 },
+	};
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+	const post = Promise.withResolvers();
+	const leases = [];
+	const inherited = { ...answer("Inherited answer"), journal_seq: 1 };
+	const snapshot = (sequence, childRows = []) => ({
+		frontend: {
+			epoch: "owner",
+			sequence,
+			snapshot: {
+				...FRONTEND,
+				session_id: sessionId,
+				epoch: "owner",
+				sequence,
+				live_events: [],
+				streaming: false,
+			},
+		},
+		history: {
+			entries: [inherited, ...childRows],
+			journal_generation: "side",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	const ok = (result) => ({ status: 200, body: { result } });
+	let id;
+	let receive;
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "capabilities") return ok(capabilities);
+				if (request.op === "sessions.message") {
+					id = request.requestId;
+					return post.promise;
+				}
+				if (request.op === "config.get") return ok({ values: {} });
+				if (request.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (request.op === "sessions.get")
+					return ok({ type: "snapshot", payload: snapshot(2) });
+				if (request.op === "sessions.history") return ok(snapshot(2).history);
+				return ok({});
+			},
+			watchHeartbeat: (beat) => leases.push(beat),
+			releaseWatchHeartbeat: (beat) => leases.push(beat),
+			stream: {
+				subscribe: (_args, onEvent) => {
+					receive = onEvent;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	t.after(() => {
+		post.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+	});
+	const text = "Cold side question";
+	const sent = sendSideMessage(sessionId, text);
+	await render({ open: true });
+	const frame = (seq, type, payload) =>
+		receive({
+			kind: "data",
+			data: JSON.stringify({
+				session_id: sessionId,
+				epoch: "bridge",
+				seq,
+				type,
+				payload,
+			}),
+		});
+	const assertPending = () => {
+		assert.equal(
+			container.querySelector('textarea[role="combobox"]').value,
+			"",
+		);
+		assert.equal(
+			container.querySelectorAll(`[data-record-id="${id}"]`).length,
+			1,
+		);
+		assert.ok(container.textContent.includes(text));
+		assert.ok(container.querySelector("[data-lo-working-line]"));
+		assert.ok(!container.textContent.includes("Inherited answer"));
+	};
+	assertPending();
+	await act(async () => {
+		frame(1, "open", { subscription_id: "a".repeat(32), gap: false });
+		frame(2, "snapshot", snapshot(2));
+		post.resolve(ok({}));
+		await sent;
+	});
+	await flush();
+	assertPending();
+	await act(async () =>
+		frame(3, "event", {
+			type: "message_start",
+			message: { id, role: "user", content: [{ text }] },
+		}),
+	);
+	await flush();
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${id}"]`).length,
+		1,
+	);
+	await act(async () => {
+		frame(4, "open", { subscription_id: "b".repeat(32), gap: true });
+		frame(
+			5,
+			"snapshot",
+			snapshot(5, [
+				{ ...user(text), id, journal_seq: 3 },
+				{ ...answer("Side-only result"), journal_seq: 4 },
+			]),
+		);
+	});
+	await flush();
+	assert.ok(
+		container.textContent.includes("Side-only result"),
+		container.textContent,
+	);
+	assert.ok(!container.textContent.includes("Inherited answer"));
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${id}"]`).length,
+		1,
+	);
+	await render({ open: false });
+	assert.deepEqual(leases, []);
+});
+
+test("only an unchanged submitting editor hands its caret to a new side; failures and dictation remain scoped", async (t) => {
+	const rootId = "12345678ba01";
+	const first = "12345678ba02";
+	const second = "12345678ba03";
+	const prior = useCanonicalSessionsStore.getState();
+	const inputs = useConversationInputStore.getState();
+	const canvas = useCanvasStore.getState();
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+	});
+	const model = {
+		provider: "openai",
+		model_id: "test-model",
+		display_name: "Test model",
+	};
+	const frontend = (id) => ({
+		...FRONTEND,
+		session_id: id,
+		epoch: "owner",
+		sequence: 1,
+		streaming: false,
+		live_events: [],
+		selected_model: model,
+		effective_model: model,
+	});
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, commands: 1, journal_order: 1 },
+	};
+	const commands = [
+		{
+			name: "btw",
+			aliases: [],
+			description: "Side",
+			arguments: "none",
+			argument_shape: "any",
+			echo: false,
+			consumes_prompt: true,
+			prefixes_text: true,
+			destination: "session.aside",
+			execution: "native",
+		},
+	];
+	const ok = (result) => ({ status: 200, body: { result } });
+	const creates = [];
+	const posts = [];
+	let receive;
+	let shortcut;
+	t.mock.method(window.electron.ipcRenderer, "on", (channel, listener) => {
+		if (channel === "start-speech-to-text") shortcut = listener;
+		return () => {};
+	});
+	t.mock.method(window.electron.ipcRenderer, "invoke", async (channel) =>
+		channel === "show-open-dialog"
+			? { canceled: false, filePaths: ["/work/notes.txt", "/work/photo.png"] }
+			: { platform: "darwin" },
+	);
+	// Hold permission acquisition open. The busy mic identifies the editor
+	// that would receive private speech; Escape must release that exact take.
+	const mic = Promise.withResolvers();
+	Object.defineProperty(window.navigator, "mediaDevices", {
+		configurable: true,
+		value: { getUserMedia: () => mic.promise },
+	});
+	window.api = {
+		uploadAttachment: async (source) => ({
+			success: true,
+			attachment: {
+				name: source.name,
+				digest: "f".repeat(64),
+				bytes: 5,
+				mime_type: "text/plain",
+			},
+		}),
+		readFile: async () => ({ success: true, data: "YWJj" }),
+		desktop: {
+			stream: {
+				subscribe(args, fn) {
+					assert.equal(args.sideConversation, true);
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+			request: async (req) => {
+				if (req.op === "capabilities") return ok(capabilities);
+				if (req.op === "commands.list") return ok({ commands });
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.history")
+					return ok(snapshot(req.sessionId, 1, []).history);
+				if (req.op === "sessions.get")
+					return ok({
+						type: "snapshot",
+						payload: snapshot(req.sessionId, 1, []),
+					});
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready", checkpoints: [] } });
+				if (
+					req.op === "sessions.message" ||
+					req.op === "sessions.side.create"
+				) {
+					const flight = Promise.withResolvers();
+					(req.op === "sessions.message" ? posts : creates).push({
+						req,
+						...flight,
+					});
+					return flight.promise;
+				}
+				return ok({});
+			},
+		},
+	};
+	function Pair({ defer }) {
+		const row = useCanvasStore((s) => s.conversations[rootId]);
+		const tab = row?.tabs.find((item) => item.id === row.activeTabId);
+		const slash = useSlashDispatch({
+			paneIdentity: rootId,
+			sessionId: rootId,
+			canonical: { status: "live", frontend: frontend(rootId) },
+			addMessage: () => {},
+			rebind: () => {},
+		});
+		return h(
+			"div",
+			{},
+			h(
+				"section",
+				{ id: "main-editor" },
+				h(MessageInput, {
+					conversationId: rootId,
+					paneHasSession: true,
+					messages: [],
+					isLoading: false,
+					recordingProbe: {
+						canUseRadientSpeech: true,
+						speechBlock: "could-not-check",
+					},
+					onSlashCommand: slash.dispatchFromControl,
+					onSendMessage: () => assert.fail("parent send"),
+				}),
+			),
+			h("input", { id: "other-editor" }),
+			tab && !defer && h(SideConversationPane, { rootId, tab }),
+		);
+	}
+	const Root = (props) =>
+		h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			h(Pair, props),
+		);
+	const { client, container, render } = await mount(t, Root);
+	t.after(() => {
+		mic.resolve({ getTracks: () => [] });
+		Reflect.deleteProperty(window.navigator, "mediaDevices");
+		Reflect.deleteProperty(window, "api");
+		useCanonicalSessionsStore.setState(prior, true);
+		useConversationInputStore.setState(inputs, true);
+		useCanvasStore.setState(canvas, true);
+	});
+	// Keep both probes on the seeded capability instead of refetching through
+	// the fixture's unrelated command transport.
+	client.setDefaultOptions({
+		queries: {
+			retry: false,
+			gcTime: Number.POSITIVE_INFINITY,
+			staleTime: Number.POSITIVE_INFINITY,
+		},
+	});
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+	client.setQueryData(["credentials"], { keys: ["RADIENT_API_KEY"] });
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	const update = async (run) => {
+		await act(async () => {
+			run();
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await flush();
+	};
+	const write = (field, text) =>
+		update(() => {
+			field.focus();
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, text);
+			field.setSelectionRange(text.length, text.length);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	const key = (field, key = "Enter") =>
+		update(() =>
+			field.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key,
+					cancelable: true,
+					bubbles: true,
+				}),
+			),
+		);
+	const open = (id) =>
+		update(() =>
+			creates.at(-1).resolve(
+				ok({
+					data: {
+						type: "side_snapshot",
+						session_id: id,
+						parent_id: creates.at(-1).req.sessionId,
+						first_child_seq: 0,
+						cut_entry_id: null,
+					},
+				}),
+			),
+		);
+	const snapshot = (id, n, entries) => ({
+		frontend: {
+			epoch: "owner",
+			sequence: n,
+			snapshot: { ...frontend(id), sequence: n },
+		},
+		history: {
+			entries,
+			journal_generation: "test",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	const hydrate = (id, n = 2, entries = []) =>
+		update(() => {
+			const frame = (seq, type, payload) =>
+				receive({
+					kind: "data",
+					data: JSON.stringify({
+						session_id: id,
+						epoch: "bridge",
+						seq,
+						type,
+						payload,
+					}),
+				});
+			frame(n - 1, "open", { subscription_id: "a".repeat(32), gap: n > 2 });
+			frame(n, "snapshot", snapshot(id, n, entries));
+		});
+	await render({});
+	const parentEditor = container.querySelector(
+		"#main-editor textarea[role=combobox]",
+	);
+	const side = () => container.querySelector("[data-side-session]");
+	const child = () => side().querySelector("textarea[role=combobox]");
+	await write(parentEditor, "/bytheway");
+	await key(parentEditor);
+	assert.equal(creates.length, 1);
+	await open(first);
+	await hydrate(first);
+	assert.equal(parentEditor.value, "");
+	assert.ok(
+		document.activeElement === child(),
+		"the new branch takes the caret",
+	);
+	const controls = [container.querySelector("#main-editor"), side()].map(
+		(host) => host.querySelector('button[aria-label="Start recording"]'),
+	);
+	assert.deepEqual(
+		controls.map((button) => button?.disabled),
+		[false, false],
+	);
+	for (const [index, field] of [
+		[1, child()],
+		[0, parentEditor],
+	]) {
+		await update(() => field.focus());
+		await update(() => shortcut());
+		assert.equal(controls[index].getAttribute("aria-busy"), "true");
+		assert.equal(controls[1 - index].getAttribute("aria-busy"), null);
+		await key(field, "Escape");
+		assert.equal(controls[index].getAttribute("aria-busy"), null);
+	}
+	await update(() =>
+		side()
+			.querySelector('[data-tour-tag="chat-input-attach-file-button"]')
+			.click(),
+	);
+	await write(child(), "First payload");
+	await key(child());
+	const original = posts[0].req;
+	await write(child(), "Second payload");
+	await update(() =>
+		posts[0].resolve({
+			status: 409,
+			body: { detail: { code: "gate_lock", text: "Answer first" } },
+		}),
+	);
+	const failed = () =>
+		side().querySelector(`[data-record-id="${original.requestId}"]`);
+	assert.ok(failed().textContent.includes("First payload"));
+	assert.ok(failed().textContent.includes("notes.txt"));
+	assert.equal(child().value, "Second payload");
+	await key(child());
+	await update(() => posts[1].resolve(ok({})));
+	const later = {
+		...user(posts[1].req.text),
+		id: posts[1].req.requestId,
+		journal_seq: 1,
+	};
+	await hydrate(first, 4, [later]);
+	await write(child(), "Untouched newer draft");
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	await write(parentEditor, "continue the");
+	await open(second);
+	await hydrate(second);
+	assert.ok(document.activeElement === parentEditor);
+	await write(document.activeElement, "continue the parent task");
+	assert.equal(child().value, "");
+	await update(() =>
+		useCanvasStore.getState().closeCanvasTab(rootId, `side:${second}`),
+	);
+	await hydrate(first, 6, [later]);
+	assert.ok(
+		document.activeElement === parentEditor,
+		"passive tab remount cannot claim the caret",
+	);
+	assert.equal(child().value, "Untouched newer draft");
+	assert.ok(failed().textContent.includes("First payload"));
+	const retry = () =>
+		update(() => side().querySelector("[data-undelivered] button").click());
+	await retry();
+	assert.deepEqual(posts[2].req, original);
+	assert.equal(original.images[0].data_b64, "YWJj");
+	assert.equal(original.files[0].digest, "f".repeat(64));
+	await update(() => posts[2].reject(new Error("transport failed")));
+	assert.ok(failed());
+	await retry();
+	assert.deepEqual(posts[3].req, original);
+	await hydrate(first, 8, [
+		later,
+		{ ...user(original.text), id: original.requestId, journal_seq: 2 },
+	]);
+	await update(() => posts[3].reject(new Error("lost accepted reply")));
+	assert.equal(side().querySelector("[data-undelivered]"), null);
+	assert.equal(child().value, "Untouched newer draft");
+	assert.equal(parentEditor.value, "continue the parent task");
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	const previous = child();
+	await write(previous, "keep this editor mounted");
+	await open("12345678ba05");
+	assert.ok(document.activeElement === previous && previous.isConnected);
+	assert.equal(child().value, "keep this editor mounted");
+	assert.ok(
+		useCanvasStore
+			.getState()
+			.conversations[rootId].tabs.some(
+				(tab) => tab.sessionId === "12345678ba05",
+			),
+	);
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	const submitted = parentEditor.value;
+	await write(parentEditor, "edit in between");
+	await write(parentEditor, submitted);
+	await open("12345678ba06");
+	assert.ok(document.activeElement === parentEditor);
+	assert.equal(
+		parentEditor.value,
+		submitted,
+		"identical text can be a different revision",
+	);
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	const other = container.querySelector("#other-editor");
+	await update(() => other.focus());
+	await open("12345678ba04");
+	assert.ok(document.activeElement === other);
+	await hydrate("12345678ba04");
+	await write(child(), "/btw");
+	await key(child());
+	assert.equal(creates.at(-1).req.sessionId, "12345678ba04");
+	await open("12345678ba07");
+	assert.ok(
+		document.activeElement === child(),
+		"a nested branch inherits the replaced editor's caret",
+	);
+	assert.equal(posts.length, 4);
+	// A side unmount must not clear the parent registration's Escape claim.
+	await update(() => parentEditor.focus());
+	await update(() => shortcut());
+	assert.equal(isDictationActive(), true);
+	await update(() =>
+		useCanvasStore.getState().closeCanvasTab(rootId, "side:12345678ba07"),
+	);
+	assert.equal(isDictationActive(), true);
+	await key(parentEditor, "Escape");
+	assert.equal(isDictationActive(), false);
+	// Snapshot acknowledgement can precede mounting the canvas body.
+	await render({ defer: true });
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	await open("12345678ba08");
+	await write(parentEditor, "after the snapshot");
+	await render({});
+	assert.equal(parentEditor.value, "after the snapshot");
+	assert.ok(
+		document.activeElement === parentEditor,
+		"mount does not own later typing",
+	);
+});
+
+test("side pane uses the live composer and scopes controls, files, busy sends and nested commands to its child", async (t) => {
+	const sessionId = "abc123def890";
+	const rootId = FRONTEND.session_id;
+	const nested = "abc123def891";
+	const tab = {
+		kind: "side",
+		id: `side:${sessionId}`,
+		sessionId,
+		parentId: rootId,
+		cutEntryId: null,
+		firstChildSeq: 0,
+	};
+	const calls = [];
+	const caps = {
+		desktop_available: true,
+		features: {
+			side_conversations: 1,
+			journal_order: 1,
+			commands: 1,
+			settings: 1,
+			input_mode: 1,
+			busy_delivery: 1,
+			session_interrupt: 1,
+			session_move: 2,
+			frontend_replace: 1,
+			references: 1,
+		},
+	};
+	const model = {
+		provider: "openai",
+		model_id: "test-model",
+		display_name: "Test model",
+		reasoning_effort: "low",
+		reasoning_efforts: ["low", "high"],
+	};
+	const commands = [
+		{
+			name: "btw",
+			destination: "session.aside",
+			execution: "native",
+			description: "Side",
+			aliases: [],
+			arguments: "none",
+			argument_shape: "any",
+			echo: false,
+			consumes_prompt: true,
+			prefixes_text: true,
+		},
+		...["model", "effort", "approvals"].map((name) => ({
+			name,
+			destination: `session.${name}`,
+			description: name,
+			aliases: [],
+			arguments: "optional",
+			argument_shape: "any",
+			execution: "owner",
+			echo: false,
+			consumes_prompt: false,
+		})),
+	];
+	const snapshot = (sequence, streaming, entries = []) => ({
+		frontend: {
+			epoch: "owner",
+			sequence,
+			snapshot: {
+				...FRONTEND,
+				session_id: sessionId,
+				cwd: "/project/child",
+				selected_model: model,
+				effective_model: model,
+				epoch: "owner",
+				sequence,
+				live_events: [],
+				streaming,
+			},
+		},
+		history: {
+			entries,
+			journal_generation: "scoped",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	const ok = (result) => ({ status: 200, body: { result } });
+	const digest = "a".repeat(64);
+	let receive;
+	const refused = Promise.withResolvers();
+	const send = Promise.withResolvers();
+	const parentStore = useCanonicalSessionsStore.getState();
+	const input = useConversationInputStore.getState();
+	const prefs = useUiPreferencesStore.getState();
+	const canvas = useCanvasStore.getState();
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+	});
+	input.setComposerText(rootId, "Parent draft");
+	const parentRow =
+		useConversationInputStore.getState().inputByConversation[rootId];
+	useUiPreferencesStore.setState({
+		shortcutBindings: { "composer.send_queue": "primary+enter" },
+	});
+	t.mock.method(window.electron.ipcRenderer, "invoke", async (channel) =>
+		channel === "show-open-dialog"
+			? {
+					canceled: false,
+					filePaths: ["/project/child/notes.txt", "/project/child/photo.png"],
+				}
+			: { platform: "darwin" },
+	);
+	window.api = {
+		uploadAttachment: async (source) => ({
+			success: true,
+			attachment: {
+				name: source.name,
+				digest,
+				bytes: 12,
+				mime_type: "text/plain",
+			},
+		}),
+		readFile: async () => ({ success: true, data: "YWJj" }),
+		desktop: {
+			request: async (request) => {
+				calls.push(request);
+				switch (request.op) {
+					case "capabilities":
+						return ok(caps);
+					case "settings.list":
+						return ok({
+							settings: [{ key: "delivery.busy_default", value: "steer" }],
+						});
+					case "commands.list":
+						return ok({ commands });
+					case "commands.entities":
+						return ok({
+							entities: [{ value: "low" }, { value: "high" }],
+							current: "low",
+						});
+					case "config.get":
+						return ok({ values: {} });
+					case "sessions.checkpoints":
+						return ok({ index: { state: "ready" }, checkpoints: [] });
+					case "sessions.get":
+						return ok({ type: "snapshot", payload: snapshot(1, true) });
+					case "sessions.history":
+						return ok(snapshot(1, true).history);
+					case "sessions.interrupt":
+						return ok({ status: "interrupted" });
+					case "sessions.command":
+						return ok({
+							command: request.command,
+							result: {
+								kind: "notice",
+								text: "Changed",
+								style: "info",
+								data: {},
+							},
+						});
+					case "sessions.message":
+						return request.sessionId === sessionId
+							? calls.filter((r) => r.op === request.op).length === 1
+								? refused.promise
+								: send.promise
+							: ok({});
+					case "sessions.side.create":
+						return ok({
+							data: {
+								type: "side_snapshot",
+								session_id: nested,
+								parent_id: sessionId,
+								cut_entry_id: null,
+							},
+						});
+					default:
+						return ok({});
+				}
+			},
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	// Keep another live editor mounted, just like the real canvas. A global
+	// selector, shared draft key or accidental parent remount is observable here.
+	function Side() {
+		const active = useCanvasStore((s) => s.conversations[rootId]?.activeTabId);
+		return h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			h(
+				"div",
+				{ id: "primary" },
+				h(MessageInput, {
+					conversationId: rootId,
+					messages: [],
+					transcriptless: true,
+					isLoading: false,
+					paneHasSession: true,
+					cwd: FRONTEND.cwd,
+					sessionStatus: {
+						frontend: {
+							...FRONTEND,
+							selected_model: model,
+							effective_model: model,
+						},
+						onCommand: () => assert.fail("parent command"),
+					},
+					onSendMessage: () => assert.fail("parent send"),
+				}),
+			),
+			(!active || active === tab.id) &&
+				h(SideConversationPane, { rootId, tab }),
+		);
+	}
+	const { container, client, render } = await mount(t, Side);
+	t.after(() => {
+		refused.resolve(ok({}));
+		send.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+		useCanonicalSessionsStore.setState(parentStore, true);
+		useConversationInputStore.setState(input, true);
+		useUiPreferencesStore.setState(prefs, true);
+		useCanvasStore.setState(canvas, true);
+	});
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(desktopKeys.settings, {
+		settings: [{ key: "delivery.busy_default", value: "steer" }],
+	});
+	await render({});
+	const frame = (seq, type, payload) =>
+		receive({
+			kind: "data",
+			data: JSON.stringify({
+				session_id: sessionId,
+				epoch: "bridge",
+				seq,
+				type,
+				payload,
+			}),
+		});
+	await act(async () => {
+		frame(1, "open", { subscription_id: "c".repeat(32), gap: false });
+		frame(2, "snapshot", snapshot(2, true));
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+	const primary = container.querySelector("#primary");
+	const parentField = primary.querySelector('textarea[role="combobox"]');
+	assert.equal(parentField.value, "Parent draft");
+	const child = container.querySelector("[data-side-session]");
+	const select = (selector) => {
+		const node = child.querySelector(selector);
+		assert.ok(node, `${selector}: ${child.textContent}`);
+		return node;
+	};
+	const field = select('textarea[role="combobox"]');
+	assert.ok(
+		composerField() === parentField,
+		"the global focus target must remain the parent",
+	);
+	// This fixture mounts an existing tab, not a new-branch gesture.
+	assert.ok(
+		document.activeElement === parentField,
+		"a passive tab leaves the parent caret alone",
+	);
+	await act(async () => focusComposer());
+	assert.ok(document.activeElement === parentField);
+	await act(async () => focusComposer(sessionId));
+	assert.ok(document.activeElement === field);
+	for (const selector of [
+		"[data-lo-composer-shelf]",
+		"[data-lo-composer-rail]",
+		'[data-tour-tag="chat-input-attach-file-button"]',
+		'[data-composer-picker="model"]',
+		'[data-composer-picker="effort"]',
+		"[data-approval-mode-trigger]",
+		'[data-composer-slot="a"]',
+		'[data-composer-slot="b"]',
+	]) {
+		assert.ok(primary.querySelector(selector), selector);
+		select(selector);
+	}
+	select('[data-lo-cwd-chip="editable"][data-lo-cwd-path="/project/child"]');
+	const press = async (key, options = {}) => {
+		const event = new window.KeyboardEvent("keydown", {
+			key,
+			bubbles: true,
+			cancelable: true,
+			...options,
+		});
+		await act(async () => {
+			field.dispatchEvent(event);
+		});
+		await flush();
+		assert.equal(event.defaultPrevented, true, key);
+	};
+	const write = async (text) => {
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, text);
+			field.setSelectionRange(text.length, text.length);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await flush();
+	};
+	const ops = (op) => calls.filter((req) => req.op === op);
+	await press("Escape");
+	assert.deepEqual(
+		ops("sessions.interrupt").map((r) => r.sessionId),
+		[sessionId],
+	);
+	await act(async () => select('[data-composer-picker="model"]').click());
+	await flush();
+	await write("/effort high");
+	await press("Enter");
+	assert.deepEqual(
+		ops("sessions.command").map((r) => [r.sessionId, r.command, r.args]),
+		[
+			[sessionId, "model", ""],
+			[sessionId, "effort", "high"],
+		],
+	);
+	await act(async () =>
+		select('[data-tour-tag="chat-input-attach-file-button"]').click(),
+	);
+	await flush();
+	await write("Child files");
+	await press("Enter", { metaKey: true });
+	const [posted] = ops("sessions.message");
+	assert.ok(posted, container.textContent);
+	assert.deepEqual(
+		[
+			posted.sessionId,
+			posted.text,
+			posted.mode,
+			posted.delivery,
+			posted.inputMode,
+		],
+		[sessionId, "Child files", "steer", "queue", "typed"],
+	);
+	assert.equal(posted.images[0].data_b64, "YWJj");
+	assert.equal(posted.files[0].digest, digest);
+	assert.equal(field.value, "");
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${posted.requestId}"]`).length,
+		1,
+	);
+	await act(async () => {
+		refused.reject(new Error("Connection lost"));
+	});
+	await flush();
+	assert.equal(field.value, "Child files");
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[sessionId]
+			.attachments.length,
+		2,
+	);
+	await press("Enter");
+	// The second press was plain Enter, but replay must keep queue and the same receipt.
+	assert.deepEqual(ops("sessions.message")[1], posted);
+	await write("Next child draft");
+	await act(async () => {
+		send.resolve(ok({}));
+		frame(3, "open", { subscription_id: "d".repeat(32), gap: true });
+		frame(
+			4,
+			"snapshot",
+			snapshot(4, false, [
+				{ ...user(posted.text), id: posted.requestId, journal_seq: 1 },
+			]),
+		);
+	});
+	await flush();
+	assert.equal(field.value, "Next child draft");
+	const gateFrame = snapshot(6, true);
+	gateFrame.frontend.snapshot.pending_gate = {
+		kind: "approval",
+		request_id: "side-approval",
+		title: "Change a file?",
+		detail: "",
+		question_index: 0,
+		options: [],
+	};
+	await act(async () => {
+		frame(5, "open", { subscription_id: "e".repeat(32), gap: true });
+		frame(6, "snapshot", gateFrame);
+	});
+	await flush();
+	await write("yes");
+	await press("Enter");
+	assert.deepEqual(
+		ops("sessions.answer").map((r) => [r.sessionId, r.requestId, r.approved]),
+		[[sessionId, "side-approval", true]],
+	);
+	await act(async () => {
+		frame(7, "open", { subscription_id: "f".repeat(32), gap: true });
+		frame(8, "snapshot", snapshot(8, false));
+	});
+	await flush();
+	await write("/bytheway nested question");
+	await press("Enter");
+	assert.deepEqual(
+		ops("sessions.side.create").map((r) => r.sessionId),
+		[sessionId],
+	);
+	assert.deepEqual(
+		ops("sessions.message").map((r) => [r.sessionId, r.text]),
+		[
+			[sessionId, "Child files"],
+			[sessionId, "Child files"],
+			[nested, "nested question"],
+		],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[rootId].tabs.at(-1).sessionId,
+		nested,
+	);
+	assert.equal(useCanonicalSessionsStore.getState().activeSessionId, rootId);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[rootId],
+		parentRow,
+	);
+	assert.equal(parentField.isConnected, true);
+	assert.equal(parentField.value, "Parent draft");
+	assert.equal(child.isConnected, false);
+	assert.ok(
+		composerField() === parentField,
+		"closing the tab leaves parent focus registered",
+	);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[sessionId]
+			.currentInput,
+		"",
+	);
+	assert.ok(
+		!calls.some(
+			(r) =>
+				(r.sessionId === rootId && r.op.startsWith("sessions.")) ||
+				r.op.startsWith("subagents."),
+		),
+	);
+});
+
+test("same-id promotion keeps each displaced media receipt and leaves the newer ChatPage draft alone", async (t) => {
+	const rootId = FRONTEND.session_id;
+	const sessionId = "abc123def892";
+	const tab = {
+		kind: "side",
+		id: `side:${sessionId}`,
+		sessionId,
+		parentId: rootId,
+		cutEntryId: null,
+		firstChildSeq: 2,
+	};
+	const caps = {
+		desktop_available: true,
+		features: {
+			side_conversations: 1,
+			session_catalogue: 2,
+			session_stream: 1,
+			journal_order: 1,
+			frontend_replace: 1,
+		},
+	};
+	const messages = [];
+	const posts = [];
+	const refused = {
+		status: 409,
+		body: { detail: { code: "gate_lock", text: "A gate needs an answer" } },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const inherited = { ...user("Inherited context"), journal_seq: 1 };
+	const snapshot = (sequence, entries = []) => ({
+		frontend: {
+			epoch: "owner",
+			sequence,
+			snapshot: {
+				...FRONTEND,
+				session_id: sessionId,
+				epoch: "owner",
+				sequence,
+				live_events: [],
+				streaming: false,
+			},
+		},
+		history: {
+			entries: [inherited, ...entries],
+			journal_generation: "promotion",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	let receive;
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+		useFailedSideSends,
+	];
+	const initial = stores.map((store) => store.getState());
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+		fetchSessions: async () => {},
+	});
+	useCanvasStore.getState().openCanvasTab(rootId, tab);
+	t.mock.method(window.electron.ipcRenderer, "invoke", async (channel) =>
+		channel === "show-open-dialog"
+			? {
+					canceled: false,
+					filePaths: [`/work/notes-${messages.length}.txt`, "/work/image.png"],
+				}
+			: { platform: "darwin" },
+	);
+	window.api = {
+		uploadAttachment: async ({ name }) => ({
+			success: true,
+			attachment: {
+				name,
+				digest: (messages.length ? "b" : "a").repeat(32),
+				bytes: 12,
+				mime_type: "text/plain",
+			},
+		}),
+		readFile: async () => ({ success: true, data: "YWJj" }),
+		desktop: {
+			request: async (req) => {
+				switch (req.op) {
+					case "capabilities":
+						return ok(caps);
+					case "config.get":
+						return ok({ values: {} });
+					case "sessions.checkpoints":
+						return ok({ index: { state: "ready" }, checkpoints: [] });
+					case "sessions.get":
+						return ok({ type: "snapshot", payload: snapshot(2) });
+					case "sessions.history":
+						return ok(snapshot(2).history);
+					case "sessions.message": {
+						const post = Promise.withResolvers();
+						messages.push(req);
+						posts.push(post);
+						return post.promise;
+					}
+					case "sessions.side.promote":
+						return ok({
+							data: { type: "side_promoted", session_id: req.sessionId },
+						});
+					case "sessions.side.list":
+						return ok({ data: { branches: [] } });
+					default:
+						return ok({});
+				}
+			},
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	function Surface() {
+		const open = useCanvasStore((s) =>
+			s.conversations[rootId]?.tabs.some((item) => item.id === tab.id),
+		);
+		return h(
+			MemoryRouter,
+			{
+				initialEntries: [`/chat/${rootId}`],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			h(
+				Routes,
+				null,
+				h(Route, {
+					path: `/chat/${rootId}`,
+					element: open && h(SideConversationPane, { rootId, tab }),
+				}),
+				h(Route, { path: "/chat/:agentId", element: h(ChatPage) }),
+			),
+		);
+	}
+	const { container, client, render } = await mount(t, Surface);
+	t.after(() => {
+		for (const post of posts) post.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const run = async (action) => {
+		await act(async () => {
+			action();
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await flush();
+	};
+	const hydrate = (n, entries) =>
+		run(() => {
+			const frame = (seq, type, payload) =>
+				receive({
+					kind: "data",
+					data: JSON.stringify({
+						session_id: sessionId,
+						epoch: "bridge",
+						seq,
+						type,
+						payload,
+					}),
+				});
+			frame(n - 1, "open", { subscription_id: "a".repeat(32), gap: n > 2 });
+			frame(n, "snapshot", snapshot(n, entries));
+		});
+	const field = () => container.querySelector('textarea[role="combobox"]');
+	const write = (text) =>
+		run(() => {
+			const box = field();
+			box.focus();
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(box, text);
+			box.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	const failures = () => container.querySelectorAll("[data-undelivered]");
+	const row = (index) =>
+		container.querySelector(`[data-record-id="${messages[index].requestId}"]`);
+	const attach = () =>
+		run(() =>
+			container
+				.querySelector('[data-tour-tag="chat-input-attach-file-button"]')
+				.click(),
+		);
+	await hydrate(2);
+	assert.ok(!container.textContent.includes("Inherited context"));
+	await write("Lost request");
+	for (const i of [0, 1]) {
+		await attach();
+		await run(() =>
+			field().dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					cancelable: true,
+					bubbles: true,
+				}),
+			),
+		);
+		assert.equal(messages[i].sessionId, sessionId);
+		assert.equal(messages[i].images[0].data_b64, "YWJj");
+		assert.equal(messages[i].files[0].name, `notes-${i}.txt`);
+		await write(i ? "Keep my newer draft" : "Rejected request");
+		await run(() =>
+			i
+				? posts[i].resolve(refused)
+				: posts[i].reject(new Error("Connection lost")),
+		);
+		assert.equal(failures().length, i + 1);
+	}
+	await attach();
+	const checkDraft = () => {
+		assert.equal(field().value, "Keep my newer draft");
+		assert.deepEqual(
+			useConversationInputStore
+				.getState()
+				.inputByConversation[sessionId].attachments.map((chip) => chip.path),
+			["/work/notes-2.txt", "/work/image.png"],
+		);
+	};
+	checkDraft();
+	const promote = [...container.querySelectorAll("button")].find((button) =>
+		button.textContent.includes("Open as full conversation"),
+	);
+	assert.equal(promote.disabled, false);
+	await run(() => promote.click());
+	assert.equal(useCanonicalSessionsStore.getState().activeSessionId, sessionId);
+	assert.equal(container.querySelector("[data-side-session]"), null);
+	await hydrate(2);
+	checkDraft();
+	assert.ok(container.textContent.includes("Inherited context"));
+	assert.equal(
+		failures().length,
+		2,
+		"the full conversation must still expose both retries",
+	);
+	const replay = async (i) => {
+		assert.ok(row(i).textContent.includes(messages[i].text));
+		assert.ok(row(i).textContent.includes(messages[i].files[0].name));
+		assert.ok(
+			row(i)
+				.querySelector("[data-user-media] img")
+				.src.endsWith(messages[i].images[0].data_b64),
+		);
+		const retry = [...row(i).querySelectorAll("button")].find((button) =>
+			button.textContent.includes("Send again"),
+		);
+		assert.equal(retry.getAttribute("aria-disabled"), null, `retry ${i}`);
+		const count = messages.length;
+		await run(() => retry.click());
+		assert.equal(messages.length, count + 1);
+		assert.deepEqual(messages.at(-1), messages[i]);
+		return posts.at(-1);
+	};
+	// A second refusal must re-arm this row, not latch the full page in its
+	// waiting state or push the old media into the user's new draft.
+	const rejected = await replay(0);
+	await run(() => rejected.resolve(refused));
+	assert.equal(failures().length, 2);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	checkDraft();
+	const delivered = [];
+	for (const i of [1, 0]) {
+		const post = await replay(i);
+		delivered.push({
+			...user(messages[i].text),
+			id: messages[i].requestId,
+			journal_seq: delivered.length + 2,
+		});
+		// A lost acknowledgement may precede or follow the owner's row. In
+		// either order its id must retire just that receipt, with no duplicate.
+		const loseAck = () => run(() => post.reject(new Error("Lost ACK")));
+		if (i === 1) {
+			await loseAck();
+			assert.equal(failures().length, 2);
+		}
+		await hydrate(2 + 2 * delivered.length, delivered);
+		if (i === 0) await loseAck();
+		assert.equal(failures().length, i);
+		assert.equal(
+			container.querySelectorAll(`[data-record-id="${messages[i].requestId}"]`)
+				.length,
+			1,
+		);
+		checkDraft();
+	}
+	assert.equal(messages.length, 5);
+	assert.equal(useFailedSideSends.getState()[sessionId], undefined);
+});
 
 test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {
 	let view;

@@ -495,10 +495,11 @@ export const QuestionDock = ({
 		const parked =
 			active === null ||
 			active === document.body ||
-			(composerField() !== null && active === composerField());
+			(composerField(sessionId) !== null &&
+				active === composerField(sessionId));
 		if (!parked) return;
 		cardRef.current?.focus();
-	}, [secretHeld, collapsed]);
+	}, [secretHeld, collapsed, sessionId]);
 	/*
 	 * The rows this card draws: an ask's model-authored set, or the client's own
 	 * approval pair (main's arm, carried into this carrier by the fold). ONE
@@ -662,7 +663,7 @@ export const QuestionDock = ({
 					if (event.nativeEvent.isComposing) return;
 					event.preventDefault();
 					setCollapsedKey(key);
-					focusComposer();
+					focusComposer(sessionId);
 				}}
 				/*
 				 * BOUNDED (see `ask-bounds.tsx`) BY THE CHAT COLUMN, not the window

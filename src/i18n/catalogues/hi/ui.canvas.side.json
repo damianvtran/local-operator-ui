@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "समानांतर बातचीत",
+	"ui.canvas.side.history": "समानांतर बातचीत की सूची",
+	"ui.canvas.side.new": "नई समानांतर बातचीत",
+	"ui.canvas.side.branch": "यहाँ से नई शाखा बनाएँ",
+	"ui.canvas.side.promote": "सामान्य बातचीत के तौर पर खोलें",
+	"ui.canvas.side.parent": "मूल बातचीत: {name}",
+	"ui.canvas.side.hint": "इस समानांतर बातचीत में शुरू से ही मूल बातचीत का संदर्भ रहता है। इसमें टूल इस्तेमाल किए जा सकते हैं। उप-एजेंटों का इस्तेमाल करने के लिए इसे सामान्य बातचीत के तौर पर खोलें।",
+	"ui.canvas.side.placeholder": "इस समानांतर बातचीत में संदेश लिखें",
+	"ui.canvas.side.open_failed": "समानांतर बातचीत नहीं खुल सकी। फिर से कोशिश करें।",
+	"ui.canvas.side.promote_failed": "इसे सामान्य बातचीत के तौर पर नहीं खोला जा सका। फिर से कोशिश करें।",
+	"ui.canvas.side.description": "कैनवस में समानांतर बातचीत शुरू करें",
+	"ui.canvas.side.send": "संदेश भेजें",
+	"ui.canvas.side.history_failed": "समानांतर बातचीत की सूची लोड नहीं हो सकी।"
+}
