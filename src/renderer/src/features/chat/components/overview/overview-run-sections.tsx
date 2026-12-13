@@ -77,9 +77,8 @@ import {
 import { useJobCancel } from "../run-details/use-job-cancel";
 import type { McpRemedyControls } from "../run-details/use-mcp-remedy";
 import { useMonitorCancel } from "../run-details/use-monitor-cancel";
-import type { MonitorControls } from "../run-details/use-monitor-controls";
+import type { ScheduleWriter } from "../run-details/use-schedule-cancel";
 import { useWakeCancel } from "../run-details/use-wake-cancel";
-import type { WakeControls } from "../run-details/use-wake-controls";
 import { WakeCancelPopover } from "../run-details/wake-cancel-popover";
 import type { AidaWakeIdentity } from "../run-details/wake-controls-model";
 import {
@@ -860,7 +859,7 @@ export type OverviewMonitorsSectionProps = {
 	enabled: boolean;
 	details: RunDetails | null;
 	sessionId: string | null;
-	monitorControls: MonitorControls;
+	writer: ScheduleWriter;
 };
 
 /**
@@ -868,11 +867,11 @@ export type OverviewMonitorsSectionProps = {
  * so cancel refusals survive canonical re-read churn.
  */
 export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
-	({ enabled, details, sessionId, monitorControls }) => {
+	({ enabled, details, sessionId, writer }) => {
 		useI18nLocale();
 		const monitorCancel = useMonitorCancel({
 			sessionId,
-			controls: monitorControls,
+			writer,
 		});
 		const [showAll, setShowAll] = useState(false);
 		const [prevSessionId, setPrevSessionId] = useState(sessionId);
@@ -945,7 +944,7 @@ export type OverviewWakesSectionProps = {
 	enabled: boolean;
 	details: RunDetails | null;
 	sessionId: string | null;
-	wakeControls: WakeControls;
+	writer: ScheduleWriter;
 	wakeAida: AidaWakeIdentity;
 };
 
@@ -954,12 +953,12 @@ export type OverviewWakesSectionProps = {
  * so wake confirmation popovers survive canonical re-read churn.
  */
 export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
-	({ enabled, details, sessionId, wakeControls, wakeAida }) => {
+	({ enabled, details, sessionId, writer, wakeAida }) => {
 		useI18nLocale();
 		const wakes = details?.wakes ?? [];
 		const wakeCancel = useWakeCancel({
 			sessionId,
-			controls: wakeControls,
+			writer,
 			identity: wakeAida,
 			wakes,
 		});

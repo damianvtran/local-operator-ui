@@ -35,6 +35,9 @@ globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.Element = dom.window.Element;
 globalThis.Node = dom.window.Node;
 globalThis.NodeFilter = dom.window.NodeFilter;
+// The wake focus handoff watches the DOM; our synthetic ids are selector-safe.
+globalThis.MutationObserver = dom.window.MutationObserver;
+globalThis.CSS = { escape: (value) => String(value) };
 globalThis.Event = dom.window.Event;
 globalThis.CustomEvent = dom.window.CustomEvent;
 globalThis.getComputedStyle = dom.window.getComputedStyle;
@@ -141,6 +144,7 @@ const bundle = await build({
 			} from "./src/renderer/src/features/chat/components/overview/overview-run-sections";
 			export { shouldRestoreComposerFocus } from "./src/renderer/src/features/chat/components/composer-focus";
 			export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
+			export { clearWakeLanding } from "./src/renderer/src/features/chat/components/run-details/use-wake-cancel";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
 			export {
 				OVERVIEW_SECTION_IDS,
@@ -1878,6 +1882,94 @@ test("Files section renders highlights only, hides at 0 highlights, and caps at 
 		false,
 	);
 });
+
+for (const kind of ["monitors", "wakes"]) {
+	test(`${kind}: minimizing cannot unlock a batch or lose its receipts`, async (t) => {
+		mod.useUiPreferencesStore.setState({
+			overviewCardOpen: true,
+			overviewCardMinimized: false,
+			overviewCardSections: {},
+		});
+		t.after(mod.clearWakeLanding);
+		const singular = kind.slice(0, -1);
+		const [first, second] = [1, 2].map((i) => `${kind[0]}${i}`);
+		const nowMs = Date.now();
+		const rows = [first, second].map((id, i) => ({
+			id,
+			name: id,
+			message: id,
+			created_at: nowMs - 1000,
+			next_due_at: nowMs + i,
+		}));
+		const calls = [];
+		let release;
+		const held = new Promise((resolve) => {
+			release = resolve;
+		});
+		const otherCalls = [];
+		const card = (items, sessionId = "session-a") =>
+			createElement(
+				mod.OverviewCard,
+				makeBaseOverviewProps({
+					sessionId,
+					conversationId: sessionId,
+					runDetails: mod.deriveRunDetails({ nowMs, [kind]: items }),
+					[`${singular}Controls`]: {
+						cancel: async (id) => {
+							if (sessionId !== "session-a") {
+								otherCalls.push(id);
+								return { ok: true };
+							}
+							calls.push(id);
+							if (calls.length === 1) return held;
+							return { ok: true };
+						},
+					},
+				}),
+			);
+		const { host, render } = await mountOverview(t, card(rows));
+		const find = (selector) => host.querySelector(selector);
+		const press = (button) =>
+			act(async () => {
+				button.focus();
+				button.click();
+			});
+		const expand = () =>
+			press(find(`[data-overview-section="${kind}"] button[aria-expanded]`));
+		const bulk = () => find(`button[aria-label="Clear all ${kind}"]`);
+		const row = (id) => find(`[data-${singular}-cancel="${id}"]`);
+		await expand();
+		await press(bulk());
+		assert.deepEqual(calls, [first]);
+		await press(find("[data-overview-minimize]"));
+		assert.equal(bulk(), null);
+		await press(find('[data-overview-card="minimized"]'));
+		await expand();
+		assert.ok(bulk().disabled && row(first).disabled && row(second).disabled);
+		await press(bulk());
+		await press(row(second));
+		await render(card(rows, "session-b"));
+		await expand();
+		await press(bulk());
+		assert.deepEqual(otherCalls, [first, second]);
+		await render(card(rows));
+		await expand();
+		assert.ok(bulk().disabled && row(second).disabled);
+		await act(async () => release({ ok: false, detail: "Retry this item" }));
+		assert.deepEqual(calls, [first, second]);
+		assert.ok(row(first).closest("li").textContent.includes("Retry this item"));
+		assert.equal(row(first).disabled, false);
+		assert.equal(row(second).textContent, "Cancelled");
+		assert.equal(bulk(), null);
+		await press(row(first));
+		assert.deepEqual(calls, [first, second, first]);
+		await render(card([]));
+		assert.equal(
+			document.activeElement,
+			find('[data-overview-card="expanded"]'),
+		);
+	});
+}
 
 test("Clear all is scoped to a section and its accessible name includes the visible label in each locale", async (t) => {
 	mod.useUiPreferencesStore.setState({

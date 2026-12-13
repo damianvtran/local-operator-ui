@@ -73,6 +73,7 @@ import type { JobControls } from "./use-job-controls";
 import type { McpRemedyControls } from "./use-mcp-remedy";
 import { useMonitorCancel } from "./use-monitor-cancel";
 import type { MonitorControls } from "./use-monitor-controls";
+import { useScheduleWriter } from "./use-schedule-cancel";
 import { useWakeCancel } from "./use-wake-cancel";
 import type { WakeControls } from "./use-wake-controls";
 import type { AidaWakeIdentity } from "./wake-controls-model";
@@ -302,11 +303,11 @@ const RunPane = ({
 	});
 	const monitorCancelState = useMonitorCancel({
 		sessionId: resolvedSessionId,
-		controls,
+		writer: useScheduleWriter(resolvedSessionId, details.monitors, controls),
 	});
 	const wakeCancelState = useWakeCancel({
 		sessionId: resolvedSessionId,
-		controls: wakeCancel,
+		writer: useScheduleWriter(resolvedSessionId, details.wakes, wakeCancel),
 		identity: wakeAida,
 		wakes: details.wakes,
 	});

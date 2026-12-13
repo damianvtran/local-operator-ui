@@ -78,6 +78,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
+			'export { useScheduleWriter } from "./src/renderer/src/features/chat/components/run-details/use-schedule-cancel";',
 			'export { OverviewMonitorsSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 		].join("\n"),
@@ -103,9 +104,8 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { OverviewMonitorsSection, deriveRunDetails } = await import(
-	bundlePath.href
-);
+const { useScheduleWriter, OverviewMonitorsSection, deriveRunDetails } =
+	await import(bundlePath.href);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -151,14 +151,22 @@ const monitorsOf = (monitors) =>
  */
 const mount = async (initial) => {
 	let props = initial;
-	const element = () =>
-		React.createElement(OverviewMonitorsSection, {
+	const Card = () => {
+		const details = monitorsOf(props.monitors);
+		const writer = useScheduleWriter(props.sessionId, details.monitors, {
+			cancel: props.cancel,
+		});
+		return React.createElement(OverviewMonitorsSection, {
 			enabled: true,
-			details: monitorsOf(props.monitors),
-			monitorControls: { cancel: props.cancel },
+			details,
+			writer,
 			sessionId: props.sessionId,
 		});
-	const container = document.createElement("div");
+	};
+	const element = () => React.createElement(Card);
+	const container = document.createElement("aside");
+	container.dataset.overviewCard = "expanded";
+	container.tabIndex = -1;
 	document.body.append(container);
 	const root = createRoot(container);
 	await act(async () => {
@@ -245,7 +253,10 @@ test("one press writes immediately; an inline refusal survives churn and clears 
 	assert.equal(refusal().closest("li"), control("m1").closest("li"));
 	await p.rerender({ monitors: [] });
 	assert.equal(control("m1"), null);
+	const card = document.querySelector('[data-overview-card="expanded"]');
+	assert.equal(document.activeElement, card);
 	await p.rerender({ monitors });
+	assert.equal(document.activeElement, card);
 	assert.equal(refusal().textContent, OWNER_REFUSAL);
 	await press(control("m1"));
 	assert.equal(refusal(), null);
@@ -315,6 +326,68 @@ test("Clear all takes the whole snapshot once, including overflow, and keeps fai
 	await press(clearAll());
 	assert.deepEqual(calls.slice(monitors.length), ["m2", "m10"]);
 	assert.equal(clearAll(), null);
+});
+
+test("bulk success lands on the card before the last list disappears; an intentional move wins", async (t) => {
+	const monitors = [wireMonitor("m1", "deploy"), wireMonitor("m2", "check")];
+	const p = await mount({
+		monitors,
+		sessionId: "s1",
+		cancel: async () => ({ ok: true }),
+	});
+	t.after(p.unmount);
+	const card = document.querySelector('[data-overview-card="expanded"]');
+	await press(clearAll());
+	assert.equal(document.activeElement, card);
+	await p.rerender({ monitors: [] });
+	assert.equal(document.activeElement, card);
+	const gate = deferred();
+	await p.rerender({
+		monitors: monitors.map((m) => ({ ...m, created_at: NOW_MS })),
+		cancel: () => gate.promise,
+	});
+	await press(control("m1"));
+	const composer = document.createElement("textarea");
+	document.body.append(composer);
+	t.after(() => composer.remove());
+	composer.focus();
+	await act(async () => gate.resolve({ ok: false, detail: OWNER_REFUSAL }));
+	assert.equal(document.activeElement, composer);
+	await p.rerender({ monitors: [] });
+	assert.equal(document.activeElement, composer);
+});
+
+test("a queued monitor cannot follow a recycled handle through navigation", async (t) => {
+	const monitors = [
+		wireMonitor("m1", "deploy"),
+		wireMonitor("m2", "check"),
+		wireMonitor("m3", "logs"),
+	];
+	const calls = [];
+	const gate = deferred();
+	const p = await mount({
+		monitors,
+		sessionId: "s1",
+		cancel: async (id) => {
+			calls.push(id);
+			return gate.promise;
+		},
+	});
+	t.after(p.unmount);
+	await press(clearAll());
+	await p.rerender({
+		monitors: [
+			monitors[0],
+			{ ...monitors[1], created_at: NOW_MS },
+			monitors[2],
+		],
+	});
+	await p.rerender({ monitors: [] });
+	await p.rerender({ sessionId: "s2", monitors });
+	await act(async () => gate.resolve({ ok: true }));
+	assert.deepEqual(calls, ["m1", "m3"]);
+	await press(toggle());
+	assert.equal(control("m2").disabled, false);
 });
 
 test("navigation during a batch does not send old targets or outcomes into the new session", async (t) => {

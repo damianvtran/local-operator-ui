@@ -71,11 +71,11 @@ import {
 import type { WakeRow } from "./run-detail-model";
 import {
 	type ScheduleCancelState,
+	type ScheduleWriter,
 	useScheduleCancel,
 } from "./use-schedule-cancel";
 import {
 	type AidaWakeIdentity,
-	type WakeControls,
 	wakeControlMode,
 	wakeRowKey,
 } from "./wake-controls-model";
@@ -360,19 +360,18 @@ export type WakeCancelInteraction = {
 
 export const useWakeCancel = ({
 	sessionId,
-	controls,
+	writer,
 	identity,
 	wakes,
 }: {
 	sessionId: string | null;
-	controls: WakeControls;
+	writer: ScheduleWriter;
 	identity: AidaWakeIdentity;
 	wakes: readonly WakeRow[];
 }): WakeCancelInteraction => {
-	const { busy, stateFor, write, clearRefusal } = useScheduleCancel<WakeRow>(
+	const { busy, stateFor, write, clearRefusal } = useScheduleCancel(
 		sessionId,
-		controls,
-		wakeRowKey,
+		writer,
 	);
 	const [pending, setPending] = useState<{
 		rows: readonly WakeRow[];

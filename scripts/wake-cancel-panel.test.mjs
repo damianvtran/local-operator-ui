@@ -134,6 +134,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
+			'export { useScheduleWriter } from "./src/renderer/src/features/chat/components/run-details/use-schedule-cancel";',
 			'export { OverviewWakesSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 			// The landing watch lives at MODULE scope (Q7), so a case's hold would
@@ -160,8 +161,12 @@ const bundle = await build({
 const bundlePath = new URL("._wake-cancel-panel.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { OverviewWakesSection, deriveRunDetails, clearWakeLanding } =
-	await import(bundlePath.href);
+const {
+	useScheduleWriter,
+	OverviewWakesSection,
+	deriveRunDetails,
+	clearWakeLanding,
+} = await import(bundlePath.href);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -223,14 +228,20 @@ const mounted = [];
 
 const mount = async (initial) => {
 	let props = initial;
-	const element = () =>
-		React.createElement(OverviewWakesSection, {
+	const Card = () => {
+		const details = wakesOf(props.wakes);
+		const writer = useScheduleWriter(props.sessionId, details.wakes, {
+			cancel: props.cancel,
+		});
+		return React.createElement(OverviewWakesSection, {
 			enabled: true,
-			details: wakesOf(props.wakes),
-			wakeControls: { cancel: props.cancel },
+			details,
+			writer,
 			wakeAida: props.aida ?? UNKNOWN_AIDA,
 			sessionId: props.sessionId,
 		});
+	};
+	const element = () => React.createElement(Card);
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
@@ -364,6 +375,43 @@ test("ordinary Clear all sends one request per wake, including overflow, and lea
 	);
 	assert.equal(clearAll(), null);
 });
+
+for (const protectedBatch of [false, true]) {
+	test(`a ${protectedBatch ? "confirmed" : "one-click"} batch skips a wake replaced after dispatch starts`, async () => {
+		const wakes = [
+			wireWake("w1", "first"),
+			wireWake("w2", "second"),
+			wireWake("w3", "third"),
+		];
+		const gate = deferred();
+		const calls = [];
+		const p = await mount({
+			wakes,
+			sessionId: HER_SESSION,
+			aida: protectedBatch ? RESOLVED_AIDA : UNKNOWN_AIDA,
+			cancel: async (id) => {
+				calls.push(id);
+				return gate.promise;
+			},
+		});
+		await press(clearAll());
+		if (protectedBatch)
+			await press(confirmCard().querySelector("[data-wake-confirm-action]"));
+		assert.deepEqual(calls, ["w1"]);
+		const updated = [
+			wakes[0],
+			wireWake("w2", "replacement", { created_at: NOW_MS }),
+			wakes[2],
+		];
+		await p.rerender({ wakes: updated });
+		await p.rerender({ wakes: [] });
+		await act(async () => gate.resolve({ ok: true }));
+		assert.deepEqual(calls, ["w1", "w3"]);
+		await p.rerender({ wakes: updated });
+		assert.equal(wakeControl("w2").disabled, false);
+		assert.equal(wakeControl("w3").textContent, "Cancelled");
+	});
+}
 
 test("managed wakes never count or receive a cancel; a protected batch asks once and freezes its targets", async () => {
 	const managed = wireWake("aida-cadence", "Managed check-in");

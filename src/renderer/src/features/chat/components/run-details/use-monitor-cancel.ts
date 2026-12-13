@@ -1,8 +1,8 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { MonitorRow } from "./run-detail-model";
-import type { MonitorControls } from "./use-monitor-controls";
 import {
 	type ScheduleCancelState,
+	type ScheduleWriter,
 	useScheduleCancel,
 } from "./use-schedule-cancel";
 
@@ -12,14 +12,12 @@ export type MonitorCancelSection = {
 	busy: boolean;
 };
 
-const monitorKey = (row: MonitorRow) => `${row.id}:${row.createdAt ?? "?"}`;
-
 const cancelControl = (id: string): HTMLElement | null =>
 	document.querySelector<HTMLElement>(`[data-monitor-cancel="${id}"]`);
 
 /**
  * The focus chain after `id`'s control (U1): every later Cancel in the same
- * section, in document order, and that section's fallback heading. Scoped to
+ * section, in document order, then the stable card outside that section. Scoped to
  * the pressed control's `<section>` so a second list elsewhere in the document
  * is never a target; the document is the scope only when there is no section.
  */
@@ -43,8 +41,8 @@ const focusSuccessors = (
 						.map((control) => control.getAttribute("data-monitor-cancel") ?? "")
 						.filter((successor) => successor !== ""),
 		fallback:
+			pressed?.closest<HTMLElement>('[data-overview-card="expanded"]') ??
 			scope.querySelector<HTMLElement>("[data-monitor-focus-fallback]") ??
-			document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
 			document.querySelector<HTMLElement>("[data-run-panel-pane]") ??
 			document.querySelector<HTMLElement>("[data-run-panel-trigger]"),
 	};
@@ -77,28 +75,44 @@ const focusFirstAvailable = (
 
 export const useMonitorCancel = ({
 	sessionId,
-	controls,
+	writer,
 }: {
 	sessionId: string | null;
-	controls: MonitorControls;
+	writer: ScheduleWriter;
 }) => {
-	const { busy, stateFor, write } = useScheduleCancel(
-		sessionId,
-		controls,
-		monitorKey,
-	);
+	const { busy, stateFor, write } = useScheduleCancel(sessionId, writer);
 	const [landing, setLanding] = useState<{
 		sessionId: string | null;
 		ids: string[];
 		fallback: HTMLElement | null;
 	} | null>(null);
 
-	// Wait for the committed receipt: the pressed control may now be disabled
-	// or gone. Never take focus back from a user who moved during the write.
+	// A refused row (or the successor of a successful row) is the best retry
+	// stop, but the next canonical read can still detach it. This hook lives
+	// above that gate: check on each commit, and relinquish on any real move.
+	const held = useRef<{
+		node: Element;
+		sessionId: string | null;
+		fallback: HTMLElement | null;
+	} | null>(null);
 	useLayoutEffect(() => {
+		const active = document.activeElement;
+		const previous = held.current;
+		if (
+			previous &&
+			(previous.sessionId !== sessionId || previous.node !== active)
+		) {
+			held.current = null;
+			if (
+				previous.sessionId === sessionId &&
+				!previous.node.isConnected &&
+				active === document.body
+			) {
+				focusFirstAvailable([], previous.fallback);
+			}
+		}
 		if (!landing || landing.sessionId !== sessionId) return;
 		setLanding(null);
-		const active = document.activeElement;
 		if (
 			!active ||
 			active === document.body ||
@@ -106,15 +120,28 @@ export const useMonitorCancel = ({
 		) {
 			focusFirstAvailable(landing.ids, landing.fallback);
 		}
-	}, [landing, sessionId]);
+		const node = document.activeElement;
+		if (
+			node &&
+			landing.ids.includes(node.getAttribute("data-monitor-cancel") ?? "")
+		) {
+			held.current = { node, sessionId, fallback: landing.fallback };
+		}
+	});
 
 	const request = (rows: readonly MonitorRow[]) => {
 		const first = rows[0];
 		if (!first) return;
 		// Capture successors before the canonical re-read removes the target.
 		const { ids, fallback } = focusSuccessors(first.id);
-		void write(rows, () =>
-			setLanding({ sessionId, ids: [first.id, ...ids], fallback }),
+		void write(rows, (refusal) =>
+			setLanding({
+				sessionId,
+				// A completed batch has no successor. A newly recycled handle
+				// is not the retry control for the watch that was just cleared.
+				ids: rows.length > 1 && refusal === null ? [] : [first.id, ...ids],
+				fallback,
+			}),
 		);
 	};
 	return {

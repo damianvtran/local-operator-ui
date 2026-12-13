@@ -3,6 +3,7 @@ import {
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
 import { useMonitorCancel } from "@features/chat/components/run-details/use-monitor-cancel";
+import { useScheduleWriter } from "@features/chat/components/run-details/use-schedule-cancel";
 import {
 	type AidaWakeIdentity,
 	sessionIsChiefOfStaff,
@@ -152,18 +153,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 
 	const listing = useWakesListing();
 	const monitorsListing = useMonitorsListing();
-	/*
-	 * The pane's cancel interaction, driven by the page's key-splitting controls.
-	 * `sessionId: null` because the hook's only use of it is a reset when the
-	 * pane switches conversation, and this page never switches: its row keys are
-	 * machine-unique (`monitorRowKey`), so no record can be read against the
-	 * wrong session. Keep per-row outcomes above the listing's re-read gate.
-	 */
-	const monitorControls = useMonitorListingControls();
-	const monitorCancel = useMonitorCancel({
-		sessionId: null,
-		controls: monitorControls,
-	});
 	const queryClient = useQueryClient();
 	/*
 	 * What this page knows about the chief of staff, read from the same shared
@@ -231,6 +220,18 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 		monitorsListing.data?.entries,
 		nowMs,
 	);
+	// This page never switches sessions. Its derived rows already carry
+	// machine-unique session/monitor keys, which the listing controls split.
+	// Keep the writer above the listing's re-read gate so receipts survive it.
+	const monitorControls = useMonitorListingControls();
+	const monitorCancel = useMonitorCancel({
+		sessionId: null,
+		writer: useScheduleWriter(
+			null,
+			monitorRows.flatMap((row) => row.monitors),
+			monitorControls,
+		),
+	});
 
 	const openConversation = (sessionId: string) => {
 		void useCanonicalSessionsStore
