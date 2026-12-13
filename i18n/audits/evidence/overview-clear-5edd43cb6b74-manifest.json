@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "date": "2026-12-13",
+  "namespace": "ui.chat.overview",
+  "reviewed_worktree_base": "cd4a48e2cea24c3c38ab640500778f270df45a63",
+  "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.overview/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "Each immutable receipt is the audit record. canonical_record is its logical path, not another copy. Locale suffixes distinguish receipts of a single independent audit session.",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "41aeb0461e70",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": "None reported by the session runtime.",
+    "date": "2026-12-13",
+    "job": "92c23221609f"
+  },
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "5edd43cb6b74",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-13",
+    "independent": true,
+    "fallback": "None indicated by the session runtime."
+  },
+  "guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "records": [
+    {
+      "locale": "fr",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/fr/ui.chat.overview/5edd43cb6b74-overview-fr/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-fr",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-fr.json",
+      "receipt_sha256": "427fc89af25bb6c80651af5b3e536b607adc0673a60aed5f728d084666ab4892",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "es",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/es/ui.chat.overview/5edd43cb6b74-overview-es/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-es",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-es.json",
+      "receipt_sha256": "540c30c372d7588fd2a6e1866dbd15fa0be9733c9172a9a30cd37f832ffa3a30",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/vi/ui.chat.overview/5edd43cb6b74-overview-vi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-vi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-vi.json",
+      "receipt_sha256": "83f1bb986712efb530168ddd72b97fcd754b59ff09cc6a0592adcebc94617345",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/ru/ui.chat.overview/5edd43cb6b74-overview-ru/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-ru",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-ru.json",
+      "receipt_sha256": "034617994eb38c3193533b6fa175a88a322d4a2dbf60c02cb4b17f3f1e1d8ce5",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.chat.overview/5edd43cb6b74-overview-zh-CN/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-zh-CN",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-zh-CN.json",
+      "receipt_sha256": "f6d7b24deacc944c3be090fe0498fb856497cb35500d826bb481abf6aa670594",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/hi/ui.chat.overview/5edd43cb6b74-overview-hi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-hi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-hi.json",
+      "receipt_sha256": "78cd6cfc1eb982020791b4a87dad821cef6979fd0ece0f4c99735b291b3b8a04",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/ur/ui.chat.overview/5edd43cb6b74-overview-ur/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-13",
+      "result": "clean",
+      "instance": "5edd43cb6b74-overview-ur",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/5edd43cb6b74-overview-ur.json",
+      "receipt_sha256": "ccc4b13e727e1ee72c98a7302393e83e54271ad89eb0dff166b3966f614601de",
+      "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+      "note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
+    }
+  ]
+}

@@ -313,6 +313,146 @@ const deferred = () => {
 
 /* -------------------------------------------------------------------- cases */
 
+const clearAll = () =>
+	document.querySelector('button[aria-label="Clear all wakes"]');
+const wakeControl = (id) =>
+	document.querySelector(`[data-wake-cancel="${id}"]`);
+const header = () =>
+	document.querySelector(
+		'[data-overview-section="wakes"] button[aria-expanded]',
+	);
+
+test("ordinary Clear all sends one request per wake, including overflow, and leaves only refusals actionable", async () => {
+	const calls = [];
+	const gate = deferred();
+	const wakes = Array.from({ length: 17 }, (_, i) =>
+		wireWake(`w${i + 1}`, `wake ${i + 1}`),
+	);
+	await mount({
+		wakes,
+		sessionId: "s1",
+		cancel: async (id) => {
+			calls.push(id);
+			if (id === "w1") return gate.promise;
+			return id === "w2" ? { ok: false, detail: OWNER_REFUSAL } : { ok: true };
+		},
+	});
+	const toggle = header();
+	assert.equal(wakeControl("w17"), null);
+	assert.equal(clearAll().textContent, "Clear all");
+	assert.equal(toggle.contains(clearAll()), false);
+	await press(toggle);
+	assert.equal(clearAll(), null);
+	await press(toggle);
+	assert.equal(header(), toggle);
+	await press(clearAll());
+	assert.equal(header().getAttribute("aria-expanded"), "true");
+	assert.equal(confirmCard(), null);
+	assert.ok(clearAll().disabled && wakeControl("w2").disabled);
+	await press(clearAll());
+	await press(wakeControl("w1"));
+	await act(async () => gate.resolve({ ok: true }));
+	assert.deepEqual(
+		calls,
+		wakes.map((row) => row.id),
+	);
+	assert.equal(wakeControl("w1").textContent, "Cancelled");
+	assert.equal(wakeControl("w2").disabled, false);
+	assert.equal(
+		document.querySelector("[data-wake-cancel-note]").textContent,
+		OWNER_REFUSAL,
+	);
+	assert.equal(clearAll(), null);
+});
+
+test("managed wakes never count or receive a cancel; a protected batch asks once and freezes its targets", async () => {
+	const managed = wireWake("aida-cadence", "Managed check-in");
+	const w1 = wireWake("w1", "Deploy");
+	const w2 = wireWake("w2", "Build");
+	const calls = [];
+	const p = await mount({
+		wakes: [managed, w1],
+		sessionId: "s1",
+		cancel: async (id) => {
+			calls.push(id);
+			return id === "w2" ? { ok: false, detail: OWNER_REFUSAL } : { ok: true };
+		},
+	});
+	assert.equal(clearAll(), null, "one unmanaged wake is not a batch");
+	await p.rerender({ wakes: [managed, w1, w2, wireWake("w3", "Old")] });
+	await press(clearAll());
+	assert.deepEqual(calls, []);
+	assert.equal(confirmCard().getAttribute("aria-label"), "Clear all wakes");
+	assert.ok(
+		confirmCard().textContent.includes(
+			"Cancel all unmanaged wakes in this conversation? Managed check-ins will continue.",
+		),
+	);
+	assert.equal(
+		document.activeElement,
+		confirmCard().querySelector("[data-wake-confirm-keep]"),
+	);
+	await press(document.activeElement);
+	assert.deepEqual(calls, []);
+	assert.equal(document.activeElement, clearAll());
+	await press(clearAll());
+	await p.rerender({
+		wakes: [
+			managed,
+			w1,
+			w2,
+			wireWake("w3", "Replacement", { created_at: NOW_MS }),
+			wireWake("w4", "New"),
+		],
+	});
+	await press(confirmCard().querySelector("[data-wake-confirm-action]"));
+	assert.deepEqual(calls, ["w1", "w2"]);
+	assert.equal(confirmCard(), null);
+	assert.equal(wakeControl("w1").textContent, "Cancelled");
+	assert.ok(document.querySelector("[data-wake-managed]"));
+	assert.equal(wakeControl("w2").disabled, false);
+	assert.equal(
+		document.querySelector("[data-wake-cancel-note]").textContent,
+		OWNER_REFUSAL,
+	);
+	assert.equal(wakeControl("w3").disabled, false);
+});
+
+test("resolved chief and unresolved identity both protect bulk; switching sessions retires the question and the old receipt", async () => {
+	const calls = [];
+	const gate = deferred();
+	const p = await mount({
+		wakes: [wireWake("w1", "Build"), wireWake("w2", "Deploy")],
+		sessionId: HER_SESSION,
+		aida: RESOLVED_AIDA,
+		cancel: async (id) => {
+			calls.push(id);
+			return gate.promise;
+		},
+	});
+	await press(clearAll());
+	assert.ok(confirmCard());
+	await p.rerender({
+		sessionId: "s2",
+		aida: { ...UNKNOWN_AIDA, capability: true },
+	});
+	assert.equal(confirmCard(), null);
+	await press(header());
+	await press(clearAll());
+	assert.ok(confirmCard());
+	assert.deepEqual(calls, []);
+	await press(confirmCard().querySelector("[data-wake-confirm-action]"));
+	assert.ok(confirmCard().querySelector("[data-wake-confirm-action]").disabled);
+	await p.rerender({ sessionId: "s3", aida: UNKNOWN_AIDA });
+	await press(header());
+	await act(async () => gate.resolve({ ok: true }));
+	assert.deepEqual(calls, ["w1", "w2"]);
+	assert.equal(wakeControl("w1").disabled, false);
+	assert.equal(wakeControl("w2").disabled, false);
+	assert.equal(confirmCard(), null);
+	assert.ok(clearAll());
+});
+
 test("a one-press write sends one request, opens nothing, and marks the row", async () => {
 	const calls = [];
 	const p = await mount({
@@ -559,6 +699,11 @@ test("a refusal renders inside the confirmation and outlives the churn", async (
 					?.textContent === OWNER_REFUSAL,
 		),
 		"the refusal renders in the card that asked",
+	);
+	assert.equal(
+		document.querySelector("[data-wake-cancel-note]"),
+		null,
+		"one live region for the refusal",
 	);
 	/*
 	 * The refusal hands the keyboard back to the SAFE action: the next Enter must

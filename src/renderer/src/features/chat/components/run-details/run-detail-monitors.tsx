@@ -35,24 +35,9 @@
  * the model's `alerting` flag (disabled, or mid-ladder), so the colour rule
  * lives in one place and the row only paints it.
  *
- * **Rows with one control, and what an attempt leaves behind.** Each row carries
- * a `Cancel monitor` control - VISIBLE AT REST rather than hover-revealed, and
- * at the 24px hit floor (UX review round 1, U6: with the footer sentence retired
- * nothing signalled cancellability, and the revealed control measured 51.6x20
- * px) - which asks the pane body for the confirmation. The dialog and every
- * record it leaves are the BODY's, not this section's: it is the desktop half of
- * the design's cancel-affordance paragraph - the same DELETE
- * `lop monitor cancel` takes - behind one confirmation, and a refusal renders in
- * the dialog that asked (the `delete-conversation-dialog.tsx` rule) rather than
- * vanishing into a toast. WHICH surface owns which state, and why: see
- * `use-monitor-cancel.ts` (the list churns under the re-read a cancel fires, and
- * a section-owned dialog died mid-refusal with it). The control column is also
- * where an attempt says what it did: `Cancelled` once a receipt lands and the row
- * waits for the re-read that drops it (U4), and `Cancel refused` after a refused
- * attempt's sentence was dismissed, the whole sentence on `title`, cleared when
- * the dialog opens on the row again (U8). A conversation a LIVE session owns
- * refuses this route by design and answers the backend's own sentence, shown
- * verbatim; the session's `monitor` tool remains the writer that may touch it.
+ * Cancel writes immediately. The section owner keeps the busy window and
+ * receipts above the list gate; a refusal is readable on its own row, with
+ * the same control available to retry it.
  *
  * **Nothing here ticks.** The whole section takes the UNTIMED model, like the
  * plan and the wakes list: a monitor carries absolute instants (next due, last
@@ -250,83 +235,56 @@ export const MonitorRowView = ({
 						<span className={cn("sr-only")}>{identity}</span>
 					</>
 				)}
-			</div>
-			{/*
-			 * The row's one control, VISIBLE AT REST in the ghost ink (U6) - the pane
-			 * is a management surface now, so the affordance is present rather than
-			 * hidden until hover. It is always in the layout, so the pointer arriving
-			 * moves nothing, and `h-6` (24px) is the HIT floor rather than the row's
-			 * own 20px rhythm: the dense rhythm would sit the control under the
-			 * minimum a pointer may be asked to hit. The danger wash on hover is the
-			 * wake line's own cancel ink, one list over; nothing lifts, and the focus
-			 * ring is the shared Button's own.
-			 *
-			 * The action column can YIELD (`min-w-0 shrink-[3]`) because at the pane's
-			 * 320px floor its content is the row's scarcest space: the refused record
-			 * runs up to its `max-w-40` there, and a `shrink-0` column that size is
-			 * what pushed the facts line out from under itself (design round 1, D1).
-			 * The control itself stays `shrink-0`, so its box never squishes; only
-			 * the record beside it truncates - its whole sentence is on `title`.
-			 *
-			 * The marks never unmount the control, because the dialog restores focus to
-			 * it on close: `Cancelled` is the control itself, disabled, once a receipt
-			 * lands and the row waits for the re-read that drops it (U4) - and that
-			 * word is the row's ONLY acknowledgement of a landed write, so it spends
-			 * `ink-dim` (D2: 5.25:1 dark / 6.14:1 light) instead of the floor-exempt
-			 * `ink-disabled` a dead control wears, while staying non-interactive all
-			 * the same (see the Button's `disabled:text-ink-dim` override); and
-			 * `Cancel refused` sits BESIDE the live control - the next attempt is what
-			 * clears it (U8) - with the whole sentence on `title`.
-			 */}
-			<div className={cn("flex min-w-0 shrink-[3] items-center gap-1.5")}>
 				{cancelState?.kind === "refused" && (
-					<span
-						className={cn("min-w-0 max-w-40 truncate text-meta text-ink-dim")}
-						title={cancelState.detail}
+					<output
+						className="block pt-0.5 text-danger text-meta leading-4 [overflow-wrap:anywhere]"
 						data-monitor-cancel-state="refused"
 					>
-						{t("ui.chat.run_details.monitors.cancel_refused")}
-					</span>
+						{cancelState.detail}
+					</output>
 				)}
-				<Button
-					variant="ghost"
-					size="sm"
-					data-monitor-cancel={row.id}
-					data-monitor-cancel-state={
-						cancelState?.kind === "cancelled" ? "cancelled" : undefined
-					}
-					/*
-					 * The accessible name follows the control's job: an acting control names
-					 * the act and the row, and the disabled `Cancelled` mark lets its own
-					 * visible text be the name instead of being contradicted by the label.
-					 */
-					aria-label={
-						cancelState?.kind === "cancelled"
-							? undefined
-							: t("ui.chat.run_details.monitors.cancel_aria", {
-									name: row.name,
-								})
-					}
-					disabled={cancelState?.kind === "cancelled"}
-					onClick={() => cancel.request(row)}
-					className={cn(
-						"h-6 shrink-0 px-1.5 hover:bg-danger-wash hover:text-danger",
-						/*
-						 * D2: the disabled state of THIS control is not a dead control - it
-						 * is the row's `Cancelled` receipt, the only confirmation the write
-						 * landed, and a receipt is READ rather than operated. The shared
-						 * disabled ink is contractually floor-exempt (1.99:1 dark / 2.96:1
-						 * light) because it marks unavailable CONTROLS; this one spends
-						 * `ink-dim` (5.25:1 / 6.14:1) instead.
-						 */
-						"disabled:text-ink-dim",
-					)}
-				>
-					{cancelState?.kind === "cancelled"
-						? t("ui.chat.run_details.monitors.cancelled")
-						: t("ui.chat.run_details.monitors.cancel")}
-				</Button>
 			</div>
+			<Button
+				variant="ghost"
+				size="sm"
+				data-monitor-cancel={row.id}
+				data-monitor-cancel-state={
+					cancelState?.kind === "cancelled" ? "cancelled" : undefined
+				}
+				/*
+				 * The accessible name follows the control's job: an acting control names
+				 * the act and the row, and the disabled `Cancelled` mark lets its own
+				 * visible text be the name instead of being contradicted by the label.
+				 */
+				aria-label={
+					cancelState?.kind === "cancelled"
+						? undefined
+						: t("ui.chat.run_details.monitors.cancel_aria", {
+								name: row.name,
+							})
+				}
+				disabled={cancel.busy || cancelState?.kind === "cancelled"}
+				aria-busy={cancelState?.kind === "writing"}
+				onClick={() => cancel.request(row)}
+				className={cn(
+					"h-6 shrink-0 px-1.5 hover:bg-danger-wash hover:text-danger",
+					/*
+					 * D2: the disabled state of THIS control is not a dead control - it
+					 * is the row's `Cancelled` receipt, the only confirmation the write
+					 * landed, and a receipt is READ rather than operated. The shared
+					 * disabled ink is contractually floor-exempt (1.99:1 dark / 2.96:1
+					 * light) because it marks unavailable CONTROLS; this one spends
+					 * `ink-dim` (5.25:1 / 6.14:1) instead.
+					 */
+					"disabled:text-ink-dim",
+				)}
+			>
+				{cancelState?.kind === "cancelled"
+					? t("ui.chat.run_details.monitors.cancelled")
+					: cancelState?.kind === "writing"
+						? t("ui.chat.run_details.monitor_cancel.stopping")
+						: t("ui.chat.run_details.monitors.cancel")}
+			</Button>
 		</li>
 	);
 };
@@ -346,14 +304,7 @@ export const RunDetailMonitors = ({
 	 * Nothing here reads the ref; the section is simply where the node exists.
 	 */
 	sectionRef?: Ref<HTMLElement>;
-	/**
-	 * The pane body's cancel interaction (`use-monitor-cancel.ts`), threaded from
-	 * `run-details-panel.tsx`: the confirmation, the write and every record an
-	 * attempt leaves live in the body, above this section's mount gate, because
-	 * the list churns under the canonical re-read a cancel fires and a
-	 * section-owned dialog died mid-refusal with it. The section renders rows and
-	 * asks; it holds no state of its own.
-	 */
+	/** The same immediate cancel and per-row receipts used on Schedules. */
 	cancel: MonitorCancelSection;
 }) => {
 	useI18nLocale();
@@ -411,15 +362,6 @@ export const RunDetailMonitors = ({
 					</li>
 				)}
 			</ul>
-			{/*
-			 * No footer sentence: the stopgap's copy - "To stop a monitor, ask the
-			 * agent to cancel it." - retired WITH the control it stood in for, and a
-			 * refusal that leaves the reader with no move is answered where it
-			 * happens, in the dialog the press opens. That dialog is the pane BODY's
-			 * (`use-monitor-cancel.ts`), not this section's: the list unmounts under
-			 * the canonical re-read a cancel fires, and the body is the level that
-			 * survives it.
-			 */}
 		</section>
 	);
 };

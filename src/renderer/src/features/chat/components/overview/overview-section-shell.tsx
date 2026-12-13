@@ -10,7 +10,7 @@
 
 import { cn } from "@shared/lib/utils";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 
 /** Linger duration before a just-closed section chevron fades back to idle. */
 export const OVERVIEW_CHEVRON_CLOSE_LINGER_MS = 450;
@@ -93,6 +93,7 @@ export const OverviewSectionHeader = ({
 	expanded = true,
 	resetKey,
 	onToggle,
+	action,
 	trailing,
 	"data-overview-mcp-summary": mcpSummary,
 }: {
@@ -105,9 +106,13 @@ export const OverviewSectionHeader = ({
 	 * `true -> false` collapse on navigation never triggers the 450ms close-linger animation. */
 	resetKey?: string | null;
 	onToggle?: () => void;
+	/** A separate control before the chevron. Return null when hidden to
+	 * keep the same toggle mounted while expanding and settling a write. */
+	action?: (titleId: string) => ReactNode;
 	trailing?: ReactNode;
 	"data-overview-mcp-summary"?: "";
 }) => {
+	const titleId = useId();
 	const isCollapsible = Boolean(collapsible && onToggle);
 	const [prevResetKey, setPrevResetKey] = useState(resetKey);
 	const [prevExpanded, setPrevExpanded] = useState(expanded);
@@ -132,7 +137,22 @@ export const OverviewSectionHeader = ({
 
 	if (isCollapsible && onToggle) {
 		const chevronState = expanded ? "open" : justClosed ? "closing" : "idle";
-		return (
+		const withAction = action !== undefined;
+		const control = expanded ? action?.(titleId) : null;
+		const label = (
+			<>
+				<span
+					id={withAction ? titleId : undefined}
+					className="min-w-0 truncate font-medium text-ink-dim text-meta transition-colors duration-fast ease-out-quart group-hover/sechdr:text-ink-muted"
+				>
+					{title}
+				</span>
+				{count !== undefined && count !== null && (
+					<OverviewCountBadge tone={countTone}>{count}</OverviewCountBadge>
+				)}
+			</>
+		);
+		const toggle = (
 			<button
 				type="button"
 				aria-expanded={expanded}
@@ -141,15 +161,21 @@ export const OverviewSectionHeader = ({
 				className={cn(
 					"group/sechdr flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 text-start",
 					"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+					withAction &&
+						"col-span-full row-start-1 grid grid-cols-subgrid gap-0",
 				)}
 			>
-				<span className="min-w-0 truncate font-medium text-ink-dim text-meta transition-colors duration-fast ease-out-quart group-hover/sechdr:text-ink-muted">
-					{title}
-				</span>
-				{count !== undefined && count !== null && (
-					<OverviewCountBadge tone={countTone}>{count}</OverviewCountBadge>
+				{withAction ? (
+					<span className="flex min-w-0 items-center gap-1.5">{label}</span>
+				) : (
+					label
 				)}
-				<span className="ms-auto flex shrink-0 items-center gap-1">
+				<span
+					className={cn(
+						"ms-auto flex shrink-0 items-center gap-1",
+						withAction && "col-start-3",
+					)}
+				>
 					{trailing}
 					<ChevronRight
 						aria-hidden="true"
@@ -165,6 +191,15 @@ export const OverviewSectionHeader = ({
 					/>
 				</span>
 			</button>
+		);
+		if (!withAction) return toggle;
+		// The full-width toggle owns the end chevron in both states. Layer only
+		// the independent action above it; the middle track reserves its width.
+		return (
+			<div className="grid grid-cols-[minmax(0,1fr)_auto_1.75rem] items-center">
+				{toggle}
+				{control && <div className="col-start-2 row-start-1">{control}</div>}
+			</div>
 		);
 	}
 	return (

@@ -154,6 +154,7 @@ const bundle = await build({
 				currentLocale,
 				registerCatalogue,
 				setLocale,
+				t as translate,
 			} from "./src/renderer/src/shared/i18n";
 		`,
 		resolveDir: process.cwd(),
@@ -1173,7 +1174,7 @@ test("loopAffordance stops running loops and keeps settled loops strictly local"
 	);
 });
 
-test("job, monitor, and wake cancel popovers/dialogs stay hoisted outside length > 0 gates", () => {
+test("job and wake cancel popovers stay hoisted outside length > 0 gates", () => {
 	const sections = read(
 		"src/renderer/src/features/chat/components/overview/overview-run-sections.tsx",
 	);
@@ -1181,10 +1182,7 @@ test("job, monitor, and wake cancel popovers/dialogs stay hoisted outside length
 		sections,
 		/const jobCancel = useJobCancel\(\{ sessionId, controls: jobControls \}\);[\s\S]*?<JobCancelPopover \{\.\.\.jobCancel\.popover\} \/>/,
 	);
-	assert.match(
-		sections,
-		/const monitorCancel = useMonitorCancel\(\{[\s\S]*?\}\);[\s\S]*?<MonitorCancelDialog \{\.\.\.monitorCancel\.dialog\} \/>/,
-	);
+
 	assert.match(
 		sections,
 		/const wakeCancel = useWakeCancel\(\{[\s\S]*?\}\);[\s\S]*?<WakeCancelPopover \{\.\.\.wakeCancel\.popover\} \/>/,
@@ -1881,6 +1879,70 @@ test("Files section renders highlights only, hides at 0 highlights, and caps at 
 	);
 });
 
+test("Clear all is scoped to a section and its accessible name includes the visible label in each locale", async (t) => {
+	mod.useUiPreferencesStore.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	const nowMs = Date.now();
+	const runDetails = mod.deriveRunDetails({
+		nowMs,
+		monitors: [1, 2].map((i) => ({
+			id: `m${i}`,
+			name: `watch ${i}`,
+			next_due_at: nowMs + i,
+		})),
+		wakes: [1, 2].map((i) => ({
+			id: `w${i}`,
+			message: `wake ${i}`,
+			next_due_at: nowMs + i,
+		})),
+	});
+	const previous = mod.currentLocale();
+	const { host } = await mountOverview(
+		t,
+		createElement(mod.OverviewCard, makeBaseOverviewProps({ runDetails })),
+	);
+	const kinds = ["monitors", "wakes"];
+	const section = (kind) =>
+		host.querySelector(`[data-overview-section="${kind}"]`);
+	for (const kind of kinds) {
+		assert.equal(section(kind).querySelectorAll("button").length, 1);
+		await act(async () =>
+			section(kind).querySelector("button[aria-expanded]").click(),
+		);
+	}
+	try {
+		for (const { code, status } of JSON.parse(read("i18n/languages.json"))
+			.languages) {
+			if (status !== "source" && status !== "supported") continue;
+			await act(async () => mod.setLocale(code));
+			for (const kind of kinds) {
+				const visible = mod.translate("ui.chat.overview.clear_all");
+				const specific = mod.translate(`ui.chat.overview.clear_all_${kind}`);
+				const button = [...section(kind).querySelectorAll("button")].find(
+					(btn) => btn.textContent === visible,
+				);
+				assert.ok(button, `${code}: ${kind}`);
+				const ids = button.getAttribute("aria-labelledby");
+				if (specific.includes(visible)) {
+					assert.equal(button.getAttribute("aria-label"), specific);
+					assert.equal(ids, null);
+				} else {
+					assert.equal(button.title, specific);
+					assert.deepEqual(
+						ids.split(" ").map((id) => document.getElementById(id).textContent),
+						[visible, mod.translate(`ui.chat.overview.section.${kind}`)],
+					);
+				}
+			}
+		}
+	} finally {
+		await act(async () => mod.setLocale(previous));
+	}
+});
+
 test("Monitors, Wakes, and MCP (including with issues) start collapsed by default and expand on click", async (t) => {
 	const store = mod.useUiPreferencesStore;
 	store.setState({
@@ -2004,6 +2066,16 @@ test("Monitors, Wakes, and MCP (including with issues) start collapsed by defaul
 	assert.equal(monBtn?.getAttribute("aria-expanded"), "true");
 	assert.equal(wakeBtn?.getAttribute("aria-expanded"), "true");
 	assert.equal(mcpBtn?.getAttribute("aria-expanded"), "true");
+	assert.equal(
+		host.querySelector('button[aria-label="Clear all monitors"]'),
+		null,
+		"one monitor has no bulk action",
+	);
+	assert.equal(
+		host.querySelector('button[aria-label="Clear all wakes"]'),
+		null,
+		"one wake has no bulk action",
+	);
 	assert.match(mcpSection.textContent ?? "", /google/);
 	assert.match(mcpSection.textContent ?? "", /MCP · 1 connected/);
 

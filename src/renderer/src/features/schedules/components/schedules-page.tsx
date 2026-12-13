@@ -2,7 +2,6 @@ import {
 	useAidaDisplayName,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
-import { MonitorCancelDialog } from "@features/chat/components/run-details/monitor-cancel-dialog";
 import { useMonitorCancel } from "@features/chat/components/run-details/use-monitor-cancel";
 import {
 	type AidaWakeIdentity,
@@ -28,7 +27,7 @@ import {
  * indexes, and a monitors-only conversation would have no wake row to sit
  * under. The section is read-and-cancel only - arming stays the agent's
  * `monitor` tool - and its rows and cancel are the run pane's own
- * (`MonitorRowView`, `useMonitorCancel`, `MonitorCancelDialog`), so a watch
+ * (`MonitorRowView`, `useMonitorCancel`), so a watch
  * reads and stops the same here as in its conversation.
  *
  * ## Two engines, one page, and why both are here
@@ -158,8 +157,7 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 	 * `sessionId: null` because the hook's only use of it is a reset when the
 	 * pane switches conversation, and this page never switches: its row keys are
 	 * machine-unique (`monitorRowKey`), so no record can be read against the
-	 * wrong session. Owned HERE, above the section, so the confirmation survives
-	 * the re-read that drops a conversation's last watch.
+	 * wrong session. Keep per-row outcomes above the listing's re-read gate.
 	 */
 	const monitorControls = useMonitorListingControls();
 	const monitorCancel = useMonitorCancel({
@@ -775,11 +773,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 			 * conversation KNOWN to be the chief of staff's puts her name on the
 			 * question and on the button; every other row keeps the neutral wording.
 			 */}
-			{/* The monitor cancel's confirmation: the run pane's own dialog, so the
-			    question, its `Keep` default and an in-dialog refusal read the same
-			    on both surfaces. */}
-			<MonitorCancelDialog {...monitorCancel.dialog} />
-
 			<ConfirmationModal
 				open={pendingCancel !== null}
 				title={wakeConfirmTitle(namedCancel, wakeAida.name)}

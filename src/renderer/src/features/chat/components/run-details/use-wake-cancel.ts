@@ -17,39 +17,12 @@
  * section stays presentational: it renders rows from `details` and asks
  * `request` on a press.
  *
- * ## What each piece of state is for
- *
- * - `pending` is the row whose CONFIRMATION is open, carried by VALUE (id,
- *   head, named) like the monitors' dialog carries its refusal by id: the
- *   question is about the row that was pressed, not about whatever the list
- *   holds later. One-click rows never set it — their write starts at the press.
- * - `anchor` is the pressed control's viewport rect, captured at press time.
- *   The popover is anchored to a FROZEN rect rather than to the button, because
- *   the row unmounts under the churn: a live element would take the floating
- *   card with it, and a zeroed rect from a detached node would paint it in the
- *   corner. The pair is what lets the question outlive its row.
- * - `busy` spans the whole write — including the one retry the policy keeps —
- *   and the confirmation refuses every close path while it is set, so a
- *   refusal always lands where it was asked and a second press cannot re-send
- *   (U3; one request per press against an answering writer). A press on any
- *   other row is ignored while it is set: one writer, one attempt.
- * - `refusal` renders in the open confirmation in the danger ink and is cleared
- *   on close AND on open, so reopening a refused row never shows a sentence
- *   about an attempt the reader has not made yet (U5).
- * - `cancelledKeys` is the settling acknowledgement: a receipt of `ok` marks the
- *   row `Cancelled` immediately, and the re-read that drops the row is what
- *   ends the mark (U4's rule, monitors'). A row whose cancel is refused keeps
- *   its place and its own record instead. The key is the handle PLUS the
- *   schedule's `created_at` (`wakeRowKey`), because the backend re-mints the
- *   lowest free handle: a successor `w1` must not inherit its predecessor's
- *   mark (F2 / Q1).
- * - `refusedKeys` is the record a refused attempt leaves on its row — the whole
- *   sentence, drawn as the row's own note line — cleared on the next attempt
- *   against that row (U8's "cleared on the next change"). A ONE-CLICK refusal
- *   has no dialog to hold the sentence, which is why it renders on the row; the
- *   short `Cancel refused` tag that used to sit beside it is retired (design
- *   round 1, D5: one statement, and the control beside it is still the next
- *   attempt).
+ * Ordinary requests write immediately. A protected question freezes both its
+ * opener's viewport rect (the opener can unmount) and the requested targets.
+ * Clear all excludes managed check-ins and follows the same guard as each row.
+ * The shared writer records each outcome by handle + creation time: the backend
+ * can re-mint the lowest free handle during the re-read. A protected single
+ * refusal stays in its question; a mixed batch leaves each refusal on its row.
  *
  * ## Where the keyboard lands after a write (UX round 1, U1-U3)
  *
@@ -88,9 +61,24 @@
  * against another conversation's list.
  */
 import { wakePromptHead } from "@features/schedules/scheduled-task-model";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { WakeRow } from "./run-detail-model";
-import { type WakeControls, wakeRowKey } from "./wake-controls-model";
+import {
+	type ScheduleCancelState,
+	useScheduleCancel,
+} from "./use-schedule-cancel";
+import {
+	type AidaWakeIdentity,
+	type WakeControls,
+	wakeControlMode,
+	wakeRowKey,
+} from "./wake-controls-model";
 
 /*
  * THE LANDING STOPS, resolved from the DOM at the moment an outcome is known.
@@ -332,18 +320,11 @@ export type WakeCancelIntent =
 	/** The chief of staff's: open the confirmation instead of writing. */
 	| { mode: "confirm"; named: boolean; anchor: WakeAnchorRect };
 
-/** What one row's control column shows instead of the plain control. */
-export type WakeRowCancelState =
-	/** The receipt landed; the row awaits the re-read that drops it. */
-	| { kind: "cancelled" }
-	/** The one-press write is in flight (`Cancelling…`, disabled). */
-	| { kind: "writing" }
-	/** A refused attempt, its sentence dismissed; quiet until the next change. */
-	| { kind: "refused"; detail: string };
+export type WakeRowCancelState = ScheduleCancelState;
 
 /** What the section consumes from the pane body. */
 export type WakeCancelSection = {
-	/** Ask to cancel this wake; the pane body owns the confirmation and the write. */
+	busy: boolean;
 	request: (row: WakeRow, intent: WakeCancelIntent) => void;
 	/** The row's cancel state now, or `undefined` for the plain control. */
 	stateFor: (row: WakeRow) => WakeRowCancelState | undefined;
@@ -352,6 +333,7 @@ export type WakeCancelSection = {
 /** The confirmation's props, spread onto `WakeCancelPopover`. */
 export type WakeCancelPopoverProps = {
 	open: boolean;
+	bulk: boolean;
 	named: boolean;
 	name: string;
 	/** The pressed wake's prompt head, by value (`“…” will not fire again.`). */
@@ -372,22 +354,29 @@ export type WakeCancelPopoverProps = {
 export type WakeCancelInteraction = {
 	section: WakeCancelSection;
 	popover: WakeCancelPopoverProps;
+	canClearAll: boolean;
+	clearAll: (button: HTMLButtonElement) => void;
 };
 
 export const useWakeCancel = ({
 	sessionId,
 	controls,
-	name,
+	identity,
+	wakes,
 }: {
 	sessionId: string | null;
 	controls: WakeControls;
-	/** The chief of staff's display name, for the confirmation's copy. */
-	name: string;
+	identity: AidaWakeIdentity;
+	wakes: readonly WakeRow[];
 }): WakeCancelInteraction => {
+	const { busy, stateFor, write, clearRefusal } = useScheduleCancel<WakeRow>(
+		sessionId,
+		controls,
+		wakeRowKey,
+	);
 	const [pending, setPending] = useState<{
-		id: string;
-		/** The row's identity beyond its handle, for the marks (`wakeRowKey`). */
-		key: string;
+		rows: readonly WakeRow[];
+		bulk: boolean;
 		head: string;
 		named: boolean;
 	} | null>(null);
@@ -396,47 +385,13 @@ export const useWakeCancel = ({
 	/*
 	 * A COUNTER rather than a boolean, because the confirmation takes the signal
 	 * as a CHANGE: a second refusal has to move the keyboard back to Keep again,
-	 * and a boolean already true would be no change at all (the monitors' rule).
+	 * and a boolean already true would be no change at all.
 	 */
 	const [refusalSeq, setRefusalSeq] = useState(0);
-	const [busy, setBusy] = useState(false);
-	/*
-	 * The marks are keyed by `wakeRowKey` — the handle PLUS the schedule's
-	 * `created_at` — and not by the bare id. The backend mints the LOWEST FREE
-	 * handle, so a wake cancelled and re-armed in the same conversation comes
-	 * back as the same `w1`; keyed by the handle alone, the successor wore its
-	 * predecessor's `Cancelled` and could not be cancelled (F2 / Q1). The key
-	 * also survives the canonical re-read's churn: the row's key does not move
-	 * while the list is momentarily empty.
-	 */
-	const [cancelledKeys, setCancelledKeys] = useState<ReadonlySet<string>>(
-		new Set(),
-	);
-	const [refusedKeys, setRefusedKeys] = useState<ReadonlyMap<string, string>>(
-		new Map(),
-	);
-	/*
-	 * The latest `pending`, read by the write's continuation after its await:
-	 * a session switch (or any other reset) replaces the state the closure was
-	 * born with, and the outcome must then land nowhere rather than in a list
-	 * that is no longer on screen (the monitors' own note).
-	 */
-	const pendingRef = useRef(pending);
-	useEffect(() => {
-		pendingRef.current = pending;
-	});
-	/*
-	 * The last row a confirmation was opened for, for the focus fallback below.
-	 * The SESSION RESET nulls it: a stale id would otherwise be matched against
-	 * the next conversation's list, whose handles collide by construction
-	 * (`w1`..).
-	 */
+	// Dismissing a bulk question should restore the header action, not a row.
+	const bulkOpener = useRef<HTMLButtonElement | null>(null);
 	const lastPressedIdRef = useRef<string | null>(null);
-	/*
-	 * The same press's KEY (see the marks above): the writing window's predicate
-	 * must not match a re-minted row that inherited the pressed handle.
-	 */
-	const lastPressedKeyRef = useRef<string | null>(null);
+
 	/*
 	 * The ONE-PRESS write's last settled attempt, as the trigger for the focus
 	 * handoff below. A counter, not a boolean: a second attempt on the same row
@@ -444,9 +399,11 @@ export const useWakeCancel = ({
 	 * landing never runs (the `refusalSeq` rule). Distinct from `pending`, which
 	 * this path never sets.
 	 */
-	const [onePress, setOnePress] = useState<{ id: string; seq: number } | null>(
-		null,
-	);
+	const [onePress, setOnePress] = useState<{
+		id: string;
+		sessionId: string | null;
+		seq: number;
+	} | null>(null);
 	/** Focus a resolved landing, and hold it against every churn that can take it. */
 	const landWake = useCallback((id: string, sessionId: string | null) => {
 		const target = wakeCancelLanding(id);
@@ -473,13 +430,10 @@ export const useWakeCancel = ({
 	 * nulls the row id before the fallback can read it (effects run in
 	 * declaration order).
 	 */
-	useEffect(() => {
+	useLayoutEffect(() => {
 		setPending(null);
 		setAnchor(null);
 		setRefusal(null);
-		setBusy(false);
-		setCancelledKeys(new Set());
-		setRefusedKeys(new Map());
 		setOnePress(null);
 		/*
 		 * SESSION-BOUNDARY clear, not unconditional: this effect also runs on
@@ -490,7 +444,7 @@ export const useWakeCancel = ({
 		endWakeLandingWatchUnless(sessionId);
 		pressKeepsFocusRef.current = false;
 		lastPressedIdRef.current = null;
-		lastPressedKeyRef.current = null;
+		bulkOpener.current = null;
 	}, [sessionId]);
 
 	/*
@@ -515,73 +469,69 @@ export const useWakeCancel = ({
 		 */
 		if (pressKeepsFocus) return;
 		if (!wakeFocusFellThrough(document.activeElement, id)) return;
+		if (bulkOpener.current?.isConnected) {
+			bulkOpener.current.focus();
+			return;
+		}
 		landWake(id, sessionId);
 	}, [pending, landWake, sessionId]);
 
-	/** Drop a row's refusal record, if it has one. */
-	const clearRefused = useCallback((key: string) => {
-		setRefusedKeys((map) => {
-			if (!map.has(key)) return map;
-			const next = new Map(map);
-			next.delete(key);
-			return next;
+	const onePressWrite = (rows: readonly WakeRow[]) => {
+		void write(rows, () =>
+			setOnePress((prev) => ({
+				id: rows[0].id,
+				sessionId,
+				seq: (prev?.seq ?? 0) + 1,
+			})),
+		);
+	};
+
+	const request = (row: WakeRow, intent: WakeCancelIntent) => {
+		if (busy || pending) return;
+		bulkOpener.current = null;
+		lastPressedIdRef.current = row.id;
+		setRefusal(null);
+		if (intent.mode === "one-click") {
+			onePressWrite([row]);
+			return;
+		}
+		clearRefusal(row);
+		setPending({
+			rows: [row],
+			bulk: false,
+			head: wakePromptHead(row.message),
+			named: intent.named,
 		});
-	}, []);
+		setAnchor(intent.anchor);
+	};
 
-	/** One attempt's shared tail: mark the row, or record its refusal. */
-	const settle = useCallback(
-		(key: string, ok: boolean, detail: string) => {
-			if (ok) {
-				setCancelledKeys((keys) => new Set(keys).add(key));
-				clearRefused(key);
-				return;
-			}
-			setRefusedKeys((map) => new Map(map).set(key, detail));
-		},
-		[clearRefused],
+	// Classify against the whole list, including managed rows beyond the
+	// disclosure cap. Those rows affect the guard but can never be targets.
+	const context = {
+		sessionId,
+		wakeIds: wakes.map((row) => row.id),
+		aida: identity,
+	};
+	const targets = wakes.filter(
+		(row) =>
+			wakeControlMode(row.id, context) !== "managed" &&
+			stateFor(row)?.kind !== "cancelled",
 	);
-
-	const request = useCallback(
-		(row: WakeRow, intent: WakeCancelIntent) => {
-			if (busy) return;
-			const key = wakeRowKey(row);
-			lastPressedIdRef.current = row.id;
-			lastPressedKeyRef.current = key;
-			/*
-			 * A fresh press is a FRESH question: the previous refusal's sentence
-			 * is cleared (U5) and so is that row's record of it — U8's "cleared on
-			 * the next change", where the next change is the next attempt.
-			 */
-			setRefusal(null);
-			clearRefused(key);
-			if (intent.mode === "one-click") {
-				/*
-				 * THE OPERATOR'S ONE PRESS: no question, one write. The row's own
-				 * state is what reports it — `Cancelling…` while in flight, then
-				 * `Cancelled` or `Cancel refused`.
-				 */
-				setBusy(true);
-				void (async () => {
-					const outcome = await controls.cancel(row.id);
-					setBusy(false);
-					settle(key, outcome.ok, outcome.ok ? "" : outcome.detail);
-					setOnePress((prev) => ({
-						id: row.id,
-						seq: (prev?.seq ?? 0) + 1,
-					}));
-				})();
-				return;
-			}
-			setPending({
-				id: row.id,
-				key,
-				head: wakePromptHead(row.message),
-				named: intent.named,
-			});
-			setAnchor(intent.anchor);
-		},
-		[busy, clearRefused, controls, settle],
-	);
+	const canClearAll = !!sessionId && targets.length > 1;
+	const clearAll = (button: HTMLButtonElement) => {
+		if (!canClearAll || busy || pending) return;
+		if (
+			!targets.some((row) => wakeControlMode(row.id, context) === "confirm")
+		) {
+			onePressWrite(targets);
+			return;
+		}
+		lastPressedIdRef.current = targets[0].id;
+		bulkOpener.current = button;
+		setRefusal(null);
+		setPending({ rows: targets, bulk: true, head: "", named: false });
+		setAnchor(button.getBoundingClientRect());
+	};
 
 	const dismiss = useCallback(
 		(options?: { pressKeepsFocus?: boolean }) => {
@@ -599,39 +549,33 @@ export const useWakeCancel = ({
 		[busy],
 	);
 
-	const confirm = useCallback(() => {
+	const confirm = () => {
 		if (!pending || busy) return;
-		const pressed = pending;
-		setBusy(true);
-		void (async () => {
-			const outcome = await controls.cancel(pressed.id);
-			/*
-			 * The confirmation was reset under the continuation (a session
-			 * switch): the outcome belongs to a list that is no longer on screen,
-			 * and the write itself is already sent — the re-read the controls fire
-			 * reconciles the store either way.
-			 */
-			if (pendingRef.current?.id !== pressed.id) return;
-			setBusy(false);
-			if (outcome.ok) {
-				setCancelledKeys((keys) => new Set(keys).add(pressed.key));
-				clearRefused(pressed.key);
-				setPending(null);
-				setAnchor(null);
-				setRefusal(null);
+		// Never widen a pending bulk question to include newly armed wakes or
+		// a replacement schedule that inherited one of the original handles.
+		const currentKeys = new Set(targets.map(wakeRowKey));
+		const rows = pending.bulk
+			? pending.rows.filter((row) => currentKeys.has(wakeRowKey(row)))
+			: pending.rows;
+		if (!rows.length) {
+			dismiss();
+			return;
+		}
+		void write(rows, (detail) => {
+			if (detail !== null && !pending.bulk) {
+				// The single protected refusal already has a live region in the
+				// question. Don't announce it again underneath the card.
+				clearRefusal(rows[0]);
+				setRefusal(detail);
+				setRefusalSeq((seq) => seq + 1);
 				return;
 			}
-			/*
-			 * A refusal keeps the confirmation OPEN with the backend's own
-			 * sentence — the one surface that can still say what happened — and
-			 * hands the keyboard back to Keep (`refusalSeq`). The row also records
-			 * it, invisible behind the card now, read after a dismissal.
-			 */
-			setRefusedKeys((map) => new Map(map).set(pressed.key, outcome.detail));
-			setRefusal(outcome.detail);
-			setRefusalSeq((seq) => seq + 1);
-		})();
-	}, [pending, busy, controls, clearRefused]);
+			bulkOpener.current = null;
+			setPending(null);
+			setAnchor(null);
+			setRefusal(null);
+		});
+	};
 
 	/*
 	 * THE ONE-PRESS WRITE'S OWN LANDING (U1). Its row may be marked and disabled,
@@ -640,34 +584,20 @@ export const useWakeCancel = ({
 	 * live again and its own control takes the keyboard back (U2).
 	 */
 	useEffect(() => {
-		if (onePress === null) return;
+		if (onePress === null || onePress.sessionId !== sessionId) return;
 		if (!wakeFocusFellThrough(document.activeElement, onePress.id)) return;
 		landWake(onePress.id, sessionId);
 	}, [onePress, landWake, sessionId]);
 
-	const stateFor = useCallback(
-		(row: WakeRow): WakeRowCancelState | undefined => {
-			const key = wakeRowKey(row);
-			if (cancelledKeys.has(key)) return { kind: "cancelled" };
-			/*
-			 * The ONE-PRESS write's in-flight window, which only the row it was
-			 * pressed on shows: a confirmation's in-flight window is the card's (both
-			 * its buttons disable), so `pending !== null` is excluded here.
-			 */
-			if (busy && pending === null && lastPressedKeyRef.current === key)
-				return { kind: "writing" };
-			const detail = refusedKeys.get(key);
-			return detail === undefined ? undefined : { kind: "refused", detail };
-		},
-		[busy, cancelledKeys, pending, refusedKeys],
-	);
-
 	return {
-		section: { request, stateFor },
+		section: { request, stateFor, busy },
+		canClearAll,
+		clearAll,
 		popover: {
 			open: pending !== null && anchor !== null,
+			bulk: pending?.bulk ?? false,
 			named: pending?.named ?? false,
-			name,
+			name: identity.name,
 			head: pending?.head ?? "",
 			anchor,
 			refusal,

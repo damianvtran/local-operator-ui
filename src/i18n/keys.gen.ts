@@ -7019,6 +7019,10 @@ export type MessageParams = {
 	"ui.chat.overview.all_files": { count: number };
 	"ui.chat.overview.asks_delivering": undefined;
 	"ui.chat.overview.browser_waiting": { count: number };
+	"ui.chat.overview.clear_all": undefined;
+	"ui.chat.overview.clear_all_monitors": undefined;
+	"ui.chat.overview.clear_all_wakes": undefined;
+	"ui.chat.overview.clear_all_wakes_confirm": undefined;
 	"ui.chat.overview.console_live": undefined;
 	"ui.chat.overview.console_unseen": undefined;
 	"ui.chat.overview.customize": undefined;

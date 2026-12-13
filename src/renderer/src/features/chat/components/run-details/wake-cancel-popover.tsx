@@ -87,6 +87,7 @@ import {
 
 export const WakeCancelPopover = ({
 	open,
+	bulk,
 	named,
 	name,
 	head,
@@ -104,7 +105,7 @@ export const WakeCancelPopover = ({
 	 * THE OPENING FOCUS, AND THE REFUSAL'S HAND-BACK. The keyboard starts and
 	 * returns on Keep — the safe action — so a refusal's next Enter cannot repeat
 	 * the refused cancel. The signal is a COUNTER so a second refusal is a second
-	 * change (the monitors' `focusCancelSignal` rule).
+	 * change.
 	 */
 	useEffect(() => {
 		if (!open) return;
@@ -171,7 +172,9 @@ export const WakeCancelPopover = ({
 		width: window.innerWidth,
 		height: window.innerHeight,
 	});
-	const title = wakeConfirmTitle(named, name);
+	const title = bulk
+		? t("ui.chat.overview.clear_all_wakes")
+		: wakeConfirmTitle(named, name);
 	return createPortal(
 		/*
 		 * A native `<dialog>` with `open` set: it carries the role the card needs
@@ -190,16 +193,24 @@ export const WakeCancelPopover = ({
 				top: placement.top,
 				bottom: placement.bottom,
 				width: CARD_WIDTH,
+				// Translated bulk actions may wrap onto a second line. Keep the
+				// footer reachable even when the anchor is near a viewport edge.
+				maxHeight: bulk
+					? `calc(100vh - ${placement.top ?? placement.bottom}px - 0.5rem)`
+					: undefined,
 			}}
 			data-lo-floating=""
 			className={cn(
 				"z-50 max-w-[calc(100vw-2rem)] rounded-md bg-elevated p-4",
 				"text-body-sm text-ink shadow-overlay",
+				bulk && "overflow-y-auto",
 			)}
 		>
 			<p className={cn("text-ink")}>{title}</p>
 			<p className={cn("pt-1.5 text-ink-muted")}>
-				{wakeConfirmSentence({ named, name, head })}
+				{bulk
+					? t("ui.chat.overview.clear_all_wakes_confirm")
+					: wakeConfirmSentence({ named, name, head })}
 			</p>
 			{refusal !== null && (
 				/*
@@ -216,7 +227,12 @@ export const WakeCancelPopover = ({
 					{refusal}
 				</output>
 			)}
-			<div className={cn("flex items-center justify-end gap-2 pt-3")}>
+			<div
+				className={cn(
+					"flex items-center justify-end gap-2 pt-3",
+					bulk && "flex-wrap",
+				)}
+			>
 				{/*
 				 * Keep is FIRST in the DOM and takes the card's opening focus, so the
 				 * safe action is the one the keyboard holds; the refusal hands it back
@@ -238,12 +254,18 @@ export const WakeCancelPopover = ({
 					variant="danger"
 					size="sm"
 					data-wake-confirm-action=""
+					className={cn(
+						bulk &&
+							"h-auto min-h-7 max-w-full whitespace-normal [overflow-wrap:anywhere]",
+					)}
 					disabled={busy}
 					onClick={onConfirm}
 				>
 					{busy
 						? t("ui.chat.run_details.wake_cancel.cancelling")
-						: wakeConfirmActionLabel(named)}
+						: bulk
+							? title
+							: wakeConfirmActionLabel(named)}
 				</Button>
 			</div>
 		</dialog>,

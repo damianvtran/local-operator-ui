@@ -15,12 +15,11 @@ import { build } from "esbuild";
  *   is the ordinary case - a press on the SECOND conversation's `m1` must send
  *   the DELETE for that conversation, not the first (the page-wide row key);
  * - a cancel re-reads the listing either way (the pane's converge rule);
- * - a refusal lands in the run pane's own dialog with the backend's sentence,
- *   and the row records it, exactly as in the pane.
+ * - a refusal stays on its row with the backend's sentence, exactly as in the pane.
  *
  * Faked, and only that: the desktop bridge (`window.api.desktop.request`) and
- * the legacy REST read. The page, the hooks, the query layer, the pane's row,
- * its cancel interaction and its dialog are the shipped ones.
+ * the legacy REST read. The page, hooks, query layer, rows and cancel
+ * interaction are the shipped ones.
  */
 
 const pageBundle = await build({
@@ -29,6 +28,7 @@ const pageBundle = await build({
 			'export { SchedulesPage } from "./src/renderer/src/features/schedules/components/schedules-page";',
 			/* The run pane's cancel controls, for the shared-key invalidation (R1-3). */
 			'export { useMonitorControls } from "./src/renderer/src/features/chat/components/run-details/use-monitor-controls";',
+			'export { useWakeControls } from "./src/renderer/src/features/chat/components/run-details/use-wake-controls";',
 			'export { MONITORS_LIST_KEY } from "./src/renderer/src/shared/api/local-operator/monitors-api";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -297,15 +297,7 @@ async function mount({
 	const dialog = () => window.document.body.querySelector('[role="dialog"]');
 	const unmount = async () => {
 		await act(async () => root.unmount());
-		/*
-		 * Radix's FocusScope restores focus on a `setTimeout(0)` after an open
-		 * dialog unmounts, building a `CustomEvent` from the global. Letting that
-		 * timer run HERE keeps it inside the test, before `after()` hands the
-		 * globals back to Node's own (whose events jsdom refuses).
-		 */
-		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		});
+
 		client.clear();
 		container.remove();
 	};
@@ -379,14 +371,17 @@ test("cancelling the second conversation's m1 deletes THAT watch and re-reads th
 	try {
 		const control = '[data-monitor-cancel="bbbbbbbbbbbb/m1"]';
 		assert.ok(await page.settle(() => page.container.querySelector(control)));
-		await page.press(page.container.querySelector(control));
-		assert.ok(
-			await page.settle(() => page.dialog()),
-			"the pane's dialog opens",
-		);
-		assert.ok(page.dialog().textContent.includes("prod-health"));
 		const readsBefore = listReads(page.requests);
-		await page.press(page.dialog().querySelector("[data-confirm-action]"));
+		assert.equal(
+			page.container.querySelector('button[aria-label="Clear all monitors"]'),
+			null,
+		);
+		await page.press(page.container.querySelector(control));
+		assert.equal(
+			page.dialog(),
+			null,
+			"monitor presses are immediate on Schedules too",
+		);
 		assert.ok(
 			await page.settle(
 				() =>
@@ -421,7 +416,7 @@ test("cancelling the second conversation's m1 deletes THAT watch and re-reads th
 	}
 });
 
-test("a refused cancel keeps the dialog open with the backend's sentence", async () => {
+test("a refused monitor cancel reports the backend's sentence inline on the matching session", async () => {
 	const page = await mount({
 		monitors: TWO_M1,
 		cancel: () => ({
@@ -435,13 +430,23 @@ test("a refused cancel keeps the dialog open with the backend's sentence", async
 		const control = '[data-monitor-cancel="aaaaaaaaaaaa/m1"]';
 		assert.ok(await page.settle(() => page.container.querySelector(control)));
 		await page.press(page.container.querySelector(control));
-		assert.ok(await page.settle(() => page.dialog()));
-		await page.press(page.dialog().querySelector("[data-confirm-action]"));
 		assert.ok(
-			await page.settle(() =>
-				(page.dialog()?.textContent ?? "").includes("Nothing was written."),
+			await page.settle(
+				() =>
+					page.container
+						.querySelector(control)
+						?.closest("li")
+						?.querySelector('[data-monitor-cancel-state="refused"]')
+						?.textContent === OWNER_REFUSAL,
 			),
-			"the refusal renders inside the dialog that asked",
+		);
+		assert.equal(page.dialog(), null);
+		assert.equal(page.container.querySelector(control).disabled, false);
+		assert.ok(
+			!page.container
+				.querySelector('[data-monitor-cancel="bbbbbbbbbbbb/m1"]')
+				.closest("li")
+				.textContent.includes(OWNER_REFUSAL),
 		);
 		assert.equal(
 			page.requests.filter((request) => request.op === "monitors.cancel")
@@ -589,8 +594,6 @@ test("after a successful cancel, focus moves to the next Cancel, then the headin
 		assert.ok(await page.settle(() => page.container.querySelector(first)));
 		/* The first watch: the next line's Cancel (here, the next row's) takes focus. */
 		await page.press(page.container.querySelector(first));
-		assert.ok(await page.settle(() => page.dialog()));
-		await page.press(page.dialog().querySelector("[data-confirm-action]"));
 		assert.ok(
 			await page.settle(
 				() =>
@@ -601,8 +604,6 @@ test("after a successful cancel, focus moves to the next Cancel, then the headin
 		);
 		/* The last watch: no Cancel follows, so the section heading takes it. */
 		await page.press(page.container.querySelector(second));
-		assert.ok(await page.settle(() => page.dialog()));
-		await page.press(page.dialog().querySelector("[data-confirm-action]"));
 		assert.ok(
 			await page.settle(
 				() =>
@@ -612,6 +613,52 @@ test("after a successful cancel, focus moves to the next Cancel, then the headin
 		);
 	} finally {
 		await page.unmount();
+	}
+});
+
+test("queued overview writes stay on the pressed conversation after the mutation observer switches", async () => {
+	const requests = [];
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				requests.push(request);
+				return request.op === "monitors.cancel" ? cancelled(request) : ok({});
+			},
+		},
+	};
+	const client = new QueryClient({
+		defaultOptions: { mutations: { gcTime: 0 } },
+	});
+	let controls;
+	const Probe = ({ sessionId }) => {
+		controls = {
+			monitors: PAGE.useMonitorControls({ sessionId }),
+			wakes: PAGE.useWakeControls({ sessionId }),
+		};
+		return null;
+	};
+	const root = createRoot(window.document.createElement("div"));
+	const render = (sessionId) =>
+		act(async () =>
+			root.render(h(QueryClientProvider, { client }, h(Probe, { sessionId }))),
+		);
+	try {
+		await render("aaaaaaaaaaaa");
+		const snapshot = controls;
+		await render("bbbbbbbbbbbb");
+		await act(async () => {
+			await snapshot.monitors.cancel("m1");
+			await snapshot.wakes.cancel("w1");
+			await controls.monitors.cancel("m1");
+		});
+		assert.deepEqual(requests, [
+			{ op: "monitors.cancel", sessionId: "aaaaaaaaaaaa", monitorId: "m1" },
+			{ op: "wakes.remove", sessionId: "aaaaaaaaaaaa", wakeId: "w1" },
+			{ op: "monitors.cancel", sessionId: "bbbbbbbbbbbb", monitorId: "m1" },
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
 	}
 });
 

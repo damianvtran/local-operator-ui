@@ -841,6 +841,8 @@ export type WakeRow = {
  */
 export type MonitorRow = {
 	id: string;
+	/** A replacement watch can reuse a cancelled handle before the list settles. */
+	createdAt: number | null;
 	/** The short label, e.g. `loom-pr-1710`. Never empty on a kept row. */
 	name: string;
 	/** `What to watch for`, verbatim; `""` when the arm carried none. */
@@ -2148,6 +2150,7 @@ const deriveMonitor = (
 		checksRaw !== null && checksRaw > 0 ? Math.floor(checksRaw) : 0;
 	return {
 		id: wireText(record.id) || `monitor-${index}`,
+		createdAt: wireNumber(record.created_at),
 		name,
 		description: wireText(record.description),
 		whenLabel: disabled

@@ -8,8 +8,8 @@
  *   `<SubagentHoverCardBody>` via `useChildRowClock` (zero 1Hz ticks while
  *   unhovered), so untimed sections (`todos`, `monitors`, `wakes`) and
  *   `ChatContent` NEVER re-render on elapsed ticks.
- * - `useJobCancel` + `<JobCancelPopover>`, `useMonitorCancel` +
- *   `<MonitorCancelDialog>`, and `useWakeCancel` + `<WakeCancelPopover>` are
+ * - `useJobCancel` + `<JobCancelPopover>`, `useMonitorCancel`, and
+ *   `useWakeCancel` + `<WakeCancelPopover>` are
  *   hoisted ABOVE each section's `length > 0` gate so cancel confirmations and
  *   refusals survive momentary canonical re-read list churn.
  */
@@ -40,6 +40,7 @@ import {
 	memo,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -50,7 +51,6 @@ import {
 	type JobControls,
 	jobRowCanCancel,
 } from "../run-details/job-controls-model";
-import { MonitorCancelDialog } from "../run-details/monitor-cancel-dialog";
 import { RunDetailMcp } from "../run-details/run-detail-mcp";
 import {
 	type McpServerRow,
@@ -823,6 +823,39 @@ export const OverviewJobsSection: FC<OverviewJobsSectionProps> = memo(
 );
 OverviewJobsSection.displayName = "OverviewJobsSection";
 
+const ClearAllButton = ({
+	label,
+	titleId,
+	busy,
+	onClear,
+}: {
+	label: string;
+	titleId: string;
+	busy: boolean;
+	onClear: (button: HTMLButtonElement) => void;
+}) => {
+	const visible = t("ui.chat.overview.clear_all");
+	const visibleId = useId();
+	// Inflection or word order can remove the visible phrase from the longer
+	// translation. Keep it intact for voice control, followed by the section.
+	const matches = label.includes(visible);
+	return (
+		<Button
+			type="button"
+			variant="ghost"
+			size="sm"
+			aria-label={matches ? label : undefined}
+			aria-labelledby={matches ? undefined : `${visibleId} ${titleId}`}
+			title={matches ? undefined : label}
+			disabled={busy}
+			onClick={(event) => onClear(event.currentTarget)}
+			className="h-6 px-1.5 text-ink-muted text-meta hover:bg-danger-wash hover:text-danger"
+		>
+			<span id={visibleId}>{visible}</span>
+		</Button>
+	);
+};
+
 export type OverviewMonitorsSectionProps = {
 	enabled: boolean;
 	details: RunDetails | null;
@@ -831,7 +864,7 @@ export type OverviewMonitorsSectionProps = {
 };
 
 /**
- * Hoists `useMonitorCancel` + `<MonitorCancelDialog>` ABOVE `monitors.length > 0`
+ * Hoists `useMonitorCancel` ABOVE `monitors.length > 0`
  * so cancel refusals survive canonical re-read churn.
  */
 export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
@@ -852,49 +885,57 @@ export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
 		const visible = showAll
 			? monitors
 			: monitors.slice(0, OVERVIEW_SECTION_ROW_CAP);
-
+		const targets = monitors.filter(
+			(row) => monitorCancel.section.stateFor(row)?.kind !== "cancelled",
+		);
+		if (!enabled || !monitors.length) return null;
 		return (
-			<>
-				{enabled && monitors.length > 0 ? (
-					<OverviewSectionShell sectionId="monitors">
-						<div data-monitor-focus-fallback="" tabIndex={-1}>
-							<OverviewSectionHeader
-								title={t("ui.chat.overview.section.monitors")}
-								count={monitors.length}
-								collapsible
-								expanded={expanded}
-								resetKey={sessionId}
-								onToggle={toggle}
+			<OverviewSectionShell sectionId="monitors">
+				<div data-monitor-focus-fallback="" tabIndex={-1}>
+					<OverviewSectionHeader
+						title={t("ui.chat.overview.section.monitors")}
+						count={monitors.length}
+						action={(titleId) =>
+							sessionId && targets.length > 1 ? (
+								<ClearAllButton
+									titleId={titleId}
+									label={t("ui.chat.overview.clear_all_monitors")}
+									busy={monitorCancel.section.busy}
+									onClear={() => monitorCancel.clearAll(targets)}
+								/>
+							) : null
+						}
+						collapsible
+						expanded={expanded}
+						resetKey={sessionId}
+						onToggle={toggle}
+					/>
+				</div>
+				{expanded && (
+					<div className="flex flex-col">
+						<ul className="flex flex-col">
+							{visible.map((row) => (
+								<MonitorRowView
+									key={row.id}
+									row={row}
+									cancel={monitorCancel.section}
+								/>
+							))}
+						</ul>
+						{monitors.length > OVERVIEW_SECTION_ROW_CAP && (
+							<OverviewDisclosureButton
+								label={
+									showAll
+										? t("ui.chat.overview.show_less")
+										: t("ui.chat.overview.see_all")
+								}
+								ariaExpanded={showAll}
+								onClick={() => setShowAll((prev) => !prev)}
 							/>
-						</div>
-						{expanded && (
-							<div className="flex flex-col">
-								<ul className="flex flex-col">
-									{visible.map((row) => (
-										<MonitorRowView
-											key={row.id}
-											row={row}
-											cancel={monitorCancel.section}
-										/>
-									))}
-								</ul>
-								{monitors.length > OVERVIEW_SECTION_ROW_CAP && (
-									<OverviewDisclosureButton
-										label={
-											showAll
-												? t("ui.chat.overview.show_less")
-												: t("ui.chat.overview.see_all")
-										}
-										ariaExpanded={showAll}
-										onClick={() => setShowAll((prev) => !prev)}
-									/>
-								)}
-							</div>
 						)}
-					</OverviewSectionShell>
-				) : null}
-				<MonitorCancelDialog {...monitorCancel.dialog} />
-			</>
+					</div>
+				)}
+			</OverviewSectionShell>
 		);
 	},
 );
@@ -915,12 +956,13 @@ export type OverviewWakesSectionProps = {
 export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
 	({ enabled, details, sessionId, wakeControls, wakeAida }) => {
 		useI18nLocale();
+		const wakes = details?.wakes ?? [];
 		const wakeCancel = useWakeCancel({
 			sessionId,
 			controls: wakeControls,
-			name: wakeAida.name,
+			identity: wakeAida,
+			wakes,
 		});
-		const wakes = details?.wakes ?? [];
 		const { expanded, toggle } = useSectionCollapsedByDefault(sessionId);
 
 		return (
@@ -930,6 +972,16 @@ export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
 						<OverviewSectionHeader
 							title={t("ui.chat.overview.section.wakes")}
 							count={wakes.length}
+							action={(titleId) =>
+								wakeCancel.canClearAll ? (
+									<ClearAllButton
+										titleId={titleId}
+										label={t("ui.chat.overview.clear_all_wakes")}
+										busy={wakeCancel.section.busy}
+										onClear={wakeCancel.clearAll}
+									/>
+								) : null
+							}
 							collapsible
 							expanded={expanded}
 							resetKey={sessionId}
