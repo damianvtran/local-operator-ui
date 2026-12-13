@@ -228,10 +228,11 @@ export const ImportSettingsSection: FC = () => {
 					const before = selectionRef.current;
 					const reads = await Promise.all(
 						[...before].map(async ([name, ids]) => {
-							const source = found.find(
-								(row) => row.source === name && row.detected,
-							);
-							const read = source
+							const source = found.find((row) => row.source === name);
+							// A failed probe omits its row; only an explicit negative
+							// proves the store disappeared and can clear its picks.
+							if (!source) return null;
+							const read = source.detected
 								? await readSessions(source)
 								: { sessions: [], issue: null };
 							return { name, ids, read };
@@ -239,7 +240,9 @@ export const ImportSettingsSection: FC = () => {
 					);
 					if (!live) return;
 					let next = before;
-					for (const { name, ids, read } of reads) {
+					for (const entry of reads) {
+						if (!entry) continue;
+						const { name, ids, read } = entry;
 						checked.set(name, read);
 						if (read.issue) continue;
 						const available = new Set(

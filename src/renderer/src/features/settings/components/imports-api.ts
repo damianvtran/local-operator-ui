@@ -20,8 +20,9 @@ export type ImportSource = {
 	label: string;
 	root: string;
 	detected: boolean;
-	sessionCount: number;
-	availability: ImportAvailability;
+	// Presence-only discovery has not inspected any conversation bodies.
+	sessionCount: number | null;
+	availability: ImportAvailability | null;
 	detail: string;
 };
 
@@ -123,8 +124,8 @@ type RawSource = {
 	label: string;
 	root: string;
 	detected: boolean;
-	session_count: number;
-	availability: ImportAvailability;
+	session_count: number | null;
+	availability: ImportAvailability | null;
 	detail: string;
 };
 

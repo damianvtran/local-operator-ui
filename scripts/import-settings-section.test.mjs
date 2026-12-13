@@ -445,11 +445,15 @@ const mountBridge = async ({ support, partial = false } = {}) => {
 				switch (request.op) {
 					case "imports.sources":
 						assert.equal(endpoint.method, "GET");
-						assert.equal(endpoint.path, "/v1/desktop/imports/sources");
+						assert.equal(
+							endpoint.path,
+							"/v1/desktop/imports/sources?presence_only=true",
+						);
 						return ok({
 							sources: sources.map(({ sessionCount, ...source }) => ({
 								...source,
-								session_count: sessionCount,
+								session_count: capabilities.support ? null : sessionCount,
+								availability: capabilities.support ? null : source.availability,
 							})),
 							...(capabilities.support === undefined
 								? {}
@@ -775,6 +779,32 @@ test("a failed review is stable and Retry rebuilds it without rescanning stores"
 	assert.equal(calls.preview.length, 2);
 	assert.equal(calls.sources, 1);
 	assert.doesNotMatch(text(host), /Could not build the preview/);
+});
+
+test("Refresh preserves picks on a probe failure but clears a confirmed missing store", async () => {
+	const { mock, calls } = makeMock();
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	await click(row("Claude conversation"));
+	await ready();
+	let found = sources.slice(1);
+	mock.fetchImportSources = async () => ({
+		sources: found,
+		supportsSourceScopedBatches: true,
+	});
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, {
+		omp: ["omp-one"],
+		claude: ["omp-one"],
+	});
+	found = [{ ...sources[0], detected: false }, sources[1]];
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { claude: ["omp-one"] });
 });
 
 test("a short preview cannot start; Refresh reconciles missing IDs on inactive sources", async () => {
