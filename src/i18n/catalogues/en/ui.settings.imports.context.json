@@ -464,5 +464,27 @@
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
 		"note": "Cancelled result summary; processed and selected totals must both be visible."
+	},
+	"ui.settings.imports.load_more": {
+		"role": "Settings import surface",
+		"tone": "Plain, factual sentence case; no exclamation, no blame.",
+		"length": "Short button label below the paginated session list.",
+		"note": "Accessible button fallback for loading the next older page of conversations."
+	},
+	"ui.settings.imports.loading_more": {
+		"role": "Settings import surface",
+		"tone": "Plain, factual sentence case; no exclamation, no blame.",
+		"length": "Short status line below the paginated session list.",
+		"note": "Live status while an older page of conversations is being fetched."
+	},
+	"ui.settings.imports.shown_count": {
+		"role": "Settings import surface",
+		"tone": "Plain, factual sentence case; no exclamation, no blame.",
+		"length": "Compact count beside bulk selection controls.",
+		"note": "Shows how many conversations are currently loaded out of the total available for this source or search.",
+		"placeholders": {
+			"shown": "Number of conversations currently loaded in the list",
+			"total": "Total matching conversations available from the source"
+		}
 	}
 }

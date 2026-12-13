@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "Đang nhập",
 	"ui.settings.imports.availability_full": "đầy đủ",
 	"ui.settings.imports.availability_metadata_only": "chỉ có chỉ mục",
-	"ui.settings.imports.availability_unsupported": "không hỗ trợ"
+	"ui.settings.imports.availability_unsupported": "không hỗ trợ",
+	"ui.settings.imports.load_more": "Tải cuộc trò chuyện cũ hơn",
+	"ui.settings.imports.loading_more": "Đang tải cuộc trò chuyện cũ hơn…",
+	"ui.settings.imports.shown_count": "Đang hiển thị {shown, number} trên {total, number}"
 }

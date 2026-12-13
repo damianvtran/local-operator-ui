@@ -1,0 +1,54 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"date": "2026-12-13",
+	"locale": "zh-CN",
+	"namespace": "ui.settings.imports",
+	"head": "c2c2abd2dedf5823c8652392ee16c7fcff11938a",
+	"comparison_base": "4e844e04e9c2666f5df712da898f353c42a52ae2",
+	"auditor": "i18n-auditor",
+	"session": "cf3c9ff4ba02",
+	"instance": "cf3c9ff4ba02-import-pagination-zh-CN",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"independence": "Independent audit run (conversation cf3c9ff4-ba02-44dd-8f55-9025f2479b97); audited only, authored no catalogue or product edits.",
+	"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count).",
+	"audited_keys": [
+		"ui.settings.imports.load_more",
+		"ui.settings.imports.loading_more",
+		"ui.settings.imports.shown_count"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.settings.imports.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+	"target_path": "src/i18n/catalogues/zh-CN/ui.settings.imports.json",
+	"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+	"context_sha256": "2046be961f8742424a02ef8aab4a124013c59afc37e62cea8eec5ce1a34d6a94",
+	"target_sha256": "3607d503cb6f4661232f91e918cf599177fe11bed3e24e085f6ee3c398196185",
+	"sha256": {
+		"en": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+		"zh-CN": "3607d503cb6f4661232f91e918cf599177fe11bed3e24e085f6ee3c398196185"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/glossary.md",
+		"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "f937f138324024c16a71820983b8719f5b64f8b1",
+		"path": "i18n/style-guides/zh-CN.md",
+		"sha256": "6d9b370681d5d7fa19659240c44965b5804f4a763a2df17b52"
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"note": "Terse Mainland Chinese button/status copy (no 请 on button, two-mark …… ellipsis) and 已显示X/Y ratio (no CJK-digit spaces) match zh-CN guide and sibling progress_count. Catalogue/runtime audit only; no native pixel claim."
+}

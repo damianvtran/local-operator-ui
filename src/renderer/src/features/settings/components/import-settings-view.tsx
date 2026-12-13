@@ -33,7 +33,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Check, Copy, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import type { FC, ReactNode } from "react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
 	ImportOutcome,
 	ImportPreview,
@@ -96,6 +96,13 @@ export type ImportSettingsViewProps = {
 	onRefresh: () => void;
 	selectionNotice: string | null;
 	onCopyPath: (path: string) => Promise<boolean>;
+	hasMore?: boolean;
+	loadingMore?: boolean;
+	loadMoreIssue?: ImportIssue | null;
+	totalCount?: number | null;
+	searching?: boolean;
+	serverFiltered?: boolean;
+	onLoadMore?: () => void;
 };
 
 const stateKey = (value: ImportProgress["state"]) => {
@@ -171,6 +178,23 @@ const sourceLabel = (sources: ImportSource[], name: string): string =>
 
 const rowKey = (source: string, id: string) => JSON.stringify([source, id]);
 
+/** Nearest vertically scrollable ancestor for the lazy-pagination sentinel. */
+const findScrollRoot = (node: HTMLElement | null): HTMLElement | null => {
+	const view = node?.ownerDocument.defaultView;
+	if (!view) return null;
+	let parent = node.parentElement;
+	while (
+		parent &&
+		parent !== node.ownerDocument.body &&
+		parent !== node.ownerDocument.documentElement
+	) {
+		const overflowY = view.getComputedStyle(parent).overflowY;
+		if (overflowY === "auto" || overflowY === "scroll") return parent;
+		parent = parent.parentElement;
+	}
+	return null;
+};
+
 // Stay below the host scroller's 24px top cue rather than masking the action.
 const actionBand =
 	"sticky top-6 z-10 flex min-w-0 flex-col gap-2 bg-canvas py-2";
@@ -192,10 +216,11 @@ const Details: FC<{ children: ReactNode; label?: string }> = ({
 	</details>
 );
 
-const IssueLine: FC<{ issue: ImportIssue; onRetry?: () => void }> = ({
-	issue,
-	onRetry,
-}) => (
+const IssueLine: FC<{
+	issue: ImportIssue;
+	onRetry?: () => void;
+	retryDisabled?: boolean;
+}> = ({ issue, onRetry, retryDisabled }) => (
 	<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 		<p
 			role="alert"
@@ -204,7 +229,13 @@ const IssueLine: FC<{ issue: ImportIssue; onRetry?: () => void }> = ({
 			{issue.message}
 		</p>
 		{onRetry && (
-			<Button variant="ghost" size="sm" onClick={onRetry}>
+			<Button
+				variant="ghost"
+				size="sm"
+				className={actionButton}
+				onClick={onRetry}
+				disabled={retryDisabled}
+			>
 				{t("ui.settings.imports.retry")}
 			</Button>
 		)}
@@ -479,6 +510,13 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		onRefresh,
 		selectionNotice,
 		onCopyPath,
+		hasMore = false,
+		loadingMore = false,
+		loadMoreIssue = null,
+		totalCount = null,
+		searching = false,
+		serverFiltered = false,
+		onLoadMore,
 	} = props;
 	const reviewPaths = result
 		? (
@@ -507,9 +545,56 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 	const selected =
 		(activeSource && selection.get(activeSource)) || EMPTY_IMPORT_IDS;
 	const visibleSessions = useMemo(
-		() => filterSessions(sessions, query),
-		[query, sessions],
+		() => (serverFiltered ? sessions : filterSessions(sessions, query)),
+		[query, serverFiltered, sessions],
 	);
+	const sentinelRef = useRef<HTMLDivElement | null>(null);
+	const listRef = useRef<HTMLUListElement | null>(null);
+	const paginationRef = useRef<HTMLDivElement | null>(null);
+	const pendingFocusRef = useRef<{ prevCount: number } | null>(null);
+	const prevLoadingMoreRef = useRef(loadingMore);
+	const paginationContextRef = useRef({ activeSource, query });
+	if (
+		paginationContextRef.current.activeSource !== activeSource ||
+		paginationContextRef.current.query !== query
+	) {
+		paginationContextRef.current = { activeSource, query };
+		pendingFocusRef.current = null;
+	}
+	const onLoadMoreRef = useRef(onLoadMore);
+	onLoadMoreRef.current = onLoadMore;
+	const handleManualLoadMore = () => {
+		if (!onLoadMore) return;
+		pendingFocusRef.current = { prevCount: visibleSessions.length };
+		// Anchor focus on the footer container before the trigger button unmounts
+		// into the loading status, so keyboard focus never drops to document.body.
+		paginationRef.current?.focus({ preventScroll: true });
+		onLoadMore();
+	};
+	useEffect(() => {
+		const wasLoading = prevLoadingMoreRef.current;
+		prevLoadingMoreRef.current = loadingMore;
+		const pending = pendingFocusRef.current;
+		if (!pending || loadingMore) return;
+		if (visibleSessions.length > pending.prevCount) {
+			pendingFocusRef.current = null;
+			const boxes =
+				listRef.current?.querySelectorAll<HTMLElement>('[role="checkbox"]');
+			boxes?.[pending.prevCount]?.focus();
+			return;
+		}
+		if (loadMoreIssue) {
+			pendingFocusRef.current = null;
+			paginationRef.current?.querySelector<HTMLElement>("button")?.focus();
+			return;
+		}
+		if (wasLoading) {
+			pendingFocusRef.current = null;
+			const boxes =
+				listRef.current?.querySelectorAll<HTMLElement>('[role="checkbox"]');
+			boxes?.[boxes.length - 1]?.focus();
+		}
+	}, [loadingMore, visibleSessions.length, loadMoreIssue]);
 	const canSelectShown = visibleSessions.some(
 		(row) => isImportableSession(row) && !selected.has(row.sourceId),
 	);
@@ -521,6 +606,36 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		locale,
 	);
 	const browseLocked = starting || discovering;
+	const canAutoLoad = Boolean(
+		!progress &&
+			!result &&
+			!discovering &&
+			!sourceIssue &&
+			!sessionIssue &&
+			!loadingSessions &&
+			!searching &&
+			!starting &&
+			visibleSessions.length > 0 &&
+			hasMore &&
+			!loadingMore &&
+			!loadMoreIssue &&
+			onLoadMore,
+	);
+	useEffect(() => {
+		if (!canAutoLoad || typeof IntersectionObserver === "undefined") return;
+		const target = sentinelRef.current;
+		if (!target) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					onLoadMoreRef.current?.();
+				}
+			},
+			{ root: findScrollRoot(target), rootMargin: "240px 0px" },
+		);
+		observer.observe(target);
+		return () => observer.disconnect();
+	}, [canAutoLoad]);
 	const consequences: string[] = [];
 	if (preview && preview.totalMemoryRecords > 0) {
 		consequences.push(
@@ -629,8 +744,13 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 										aria-label={t("ui.settings.imports.search_placeholder")}
 										placeholder={t("ui.settings.imports.search_placeholder")}
 										value={query}
+										maxLength={256}
 										dir={userTextDir(query)}
-										disabled={browseLocked || Boolean(browseIssue)}
+										disabled={
+											browseLocked ||
+											Boolean(sourceIssue) ||
+											(!serverFiltered && Boolean(sessionIssue))
+										}
 										onChange={(event) => onQueryChange(event.target.value)}
 										className="ps-8"
 									/>
@@ -647,25 +767,40 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 							</Button>
 						</div>
 						{active?.detected && !browseIssue && (
-							<div className="flex flex-wrap items-center gap-x-1">
-								<Button
-									variant="ghost"
-									size="sm"
-									className={actionButton}
-									onClick={onSelectAll}
-									disabled={browseLocked || !canSelectShown}
-								>
-									{t("ui.settings.imports.select_all")}
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									className={actionButton}
-									onClick={onClearSelection}
-									disabled={browseLocked || !canClearShown}
-								>
-									{t("ui.settings.imports.clear_all")}
-								</Button>
+							<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+								<div className="flex flex-wrap items-center gap-1">
+									<Button
+										variant="ghost"
+										size="sm"
+										className={actionButton}
+										onClick={onSelectAll}
+										disabled={browseLocked || searching || !canSelectShown}
+									>
+										{t("ui.settings.imports.select_all")}
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										className={actionButton}
+										onClick={onClearSelection}
+										disabled={browseLocked || searching || !canClearShown}
+									>
+										{t("ui.settings.imports.clear_all")}
+									</Button>
+								</div>
+								{totalCount !== null &&
+									hasMore &&
+									totalCount > visibleSessions.length &&
+									!searching &&
+									!loadingSessions &&
+									visibleSessions.length > 0 && (
+										<span className="px-2 text-meta text-ink-muted tabular-nums">
+											{t("ui.settings.imports.shown_count", {
+												shown: visibleSessions.length,
+												total: Math.max(totalCount, visibleSessions.length),
+											})}
+										</span>
+									)}
 							</div>
 						)}
 					</div>
@@ -772,13 +907,15 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								<p className="text-body-sm text-warning">
 									{t("ui.settings.imports.source_not_found")}
 								</p>
-							) : active && loadingSessions ? (
+							) : active &&
+								(loadingSessions ||
+									(searching && visibleSessions.length === 0)) ? (
 								<output className="block text-body-sm text-ink-muted">
 									{t("ui.settings.imports.loading_sessions", {
 										source: active.label,
 									})}
 								</output>
-							) : active && sessions.length === 0 ? (
+							) : active && sessions.length === 0 && !serverFiltered ? (
 								<p className="text-body-sm text-ink-muted">
 									{t("ui.settings.imports.empty_sessions", {
 										source: active.label,
@@ -789,17 +926,68 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 									{t("ui.settings.imports.empty_filter")}
 								</p>
 							) : (
-								<ul className="min-w-0" data-import-sessions>
-									{visibleSessions.map((session) => (
-										<SessionChoice
-											key={rowKey(session.source, session.sourceId)}
-											session={session}
-											checked={selected.has(session.sourceId)}
-											locked={starting}
-											onToggle={() => onToggleSession(session.sourceId)}
+								<>
+									{active && searching && (
+										<output className="block text-body-sm text-ink-muted">
+											{t("ui.settings.imports.loading_sessions", {
+												source: active.label,
+											})}
+										</output>
+									)}
+									<div className="min-w-0">
+										<ul ref={listRef} className="min-w-0" data-import-sessions>
+											{visibleSessions.map((session) => (
+												<SessionChoice
+													key={rowKey(session.source, session.sourceId)}
+													session={session}
+													checked={selected.has(session.sourceId)}
+													locked={starting || searching}
+													onToggle={() => onToggleSession(session.sourceId)}
+												/>
+											))}
+										</ul>
+										<div
+											ref={sentinelRef}
+											aria-hidden="true"
+											className="h-px"
 										/>
-									))}
-								</ul>
+									</div>
+									{!searching && (hasMore || loadingMore || loadMoreIssue) && (
+										<div
+											ref={paginationRef}
+											data-import-pagination
+											tabIndex={-1}
+											className="flex min-h-9 min-w-0 flex-col justify-center gap-1 focus:outline-none"
+										>
+											{loadMoreIssue ? (
+												<>
+													<IssueLine
+														issue={loadMoreIssue}
+														onRetry={handleManualLoadMore}
+														retryDisabled={browseLocked}
+													/>
+													<IssueDetails issue={loadMoreIssue} />
+												</>
+											) : loadingMore ? (
+												<output className="block text-body-sm text-ink-muted">
+													{t("ui.settings.imports.loading_more")}
+												</output>
+											) : hasMore && onLoadMore ? (
+												<div className="flex items-center">
+													<Button
+														variant="ghost"
+														size="sm"
+														className={actionButton}
+														onClick={handleManualLoadMore}
+														disabled={browseLocked}
+													>
+														{t("ui.settings.imports.load_more")}
+													</Button>
+												</div>
+											) : null}
+										</div>
+									)}
+								</>
 							))}
 					</div>
 				</div>

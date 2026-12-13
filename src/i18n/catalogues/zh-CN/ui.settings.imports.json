@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "正在导入",
 	"ui.settings.imports.availability_full": "完整内容",
 	"ui.settings.imports.availability_metadata_only": "仅有索引",
-	"ui.settings.imports.availability_unsupported": "不支持"
+	"ui.settings.imports.availability_unsupported": "不支持",
+	"ui.settings.imports.load_more": "加载更早的对话",
+	"ui.settings.imports.loading_more": "正在加载更早的对话……",
+	"ui.settings.imports.shown_count": "已显示{shown, number}/{total, number}"
 }
