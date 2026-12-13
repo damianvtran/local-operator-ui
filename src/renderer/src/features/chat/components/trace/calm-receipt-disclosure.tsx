@@ -26,6 +26,10 @@ export type CalmReceiptDisclosureProps = {
 	label: ReactNode;
 	/** The verdict stays readable even when the activity label truncates. */
 	status?: ReactNode;
+	/** An independent action on the same line, before the verdict and chevron. */
+	inlineAction?: ReactNode;
+	/** Large, self-anchoring details must mount at their real height. */
+	animate?: boolean;
 	/** Instructions and errors must wrap rather than lose their actionable tail. */
 	wrap?: boolean;
 	/** Native tooltip on the full-width trigger button; defaults to `label` when string. */
@@ -45,6 +49,8 @@ export type CalmReceiptDisclosureProps = {
 export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 	label,
 	status,
+	inlineAction,
+	animate = true,
 	wrap = false,
 	title,
 	children,
@@ -61,6 +67,7 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 	// A flex sibling sits beside the whole paragraph, not its final word.
 	// Keep the mark in the same inline formatting context for wrapping notices.
 	const inlineMark = wrap && !status;
+	const split = hasDetail && !!inlineAction;
 	return (
 		<div
 			data-calm-receipt=""
@@ -72,12 +79,23 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 			<Disclosure
 				disabled={!hasDetail}
 				chevron="inline"
-				animate
+				animate={animate}
 				defaultOpen={defaultOpen}
 				open={open}
 				onOpenChange={onOpenChange}
 				triggerTitle={tooltip}
-				rowClassName={ACTIVITY_ROW_HEIGHT}
+				// A sibling filename contributes no text to the disclosure's name.
+				triggerLabel={split ? tooltip : undefined}
+				inlineAction={
+					split ? (
+						<>
+							{inlineAction}
+							{status}
+						</>
+					) : undefined
+				}
+				// The 24px filename target leaves 4px per side in the 32px row.
+				rowClassName={cn(ACTIVITY_ROW_HEIGHT, inlineAction && "py-1")}
 				triggerClassName={cn(
 					ACTIVITY_ROW_MEASURE,
 					"group/toolgroup rounded-md hover:bg-row-hover-surface",
@@ -106,7 +124,8 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 							{label}
 							{inlineMark ? mark : null}
 						</span>
-						{status}
+						{!split && inlineAction}
+						{!split && status}
 						{inlineMark ? null : mark}
 					</span>
 				)}

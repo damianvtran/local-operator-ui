@@ -198,6 +198,7 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 				)}
 			>
 				<RunChildReader
+					toolCanvasOwner={conversationId}
 					key={row.id}
 					row={row}
 					sessionId={sessionId}
