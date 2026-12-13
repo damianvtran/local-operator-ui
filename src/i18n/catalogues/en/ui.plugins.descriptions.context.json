@@ -1,13 +1,73 @@
 {
+	"ui.plugins.descriptions.airtable": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: airtable. Airtable is a brand name; bases, tables, and records are Airtable concepts."
+	},
+	"ui.plugins.descriptions.amplitude": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: amplitude. Amplitude is a brand name; charts, cohorts, and events are product analytics concepts."
+	},
+	"ui.plugins.descriptions.asana": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: asana. Portfolios group related projects in Asana."
+	},
 	"ui.plugins.descriptions.atlassian": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: atlassian. Jira and Confluence are separate Atlassian products; an issue is a tracked work item. Describes what the connector is for, not what is already connected."
 	},
+	"ui.plugins.descriptions.box": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: box. Box is the cloud file storage provider; keep the brand name unchanged."
+	},
+	"ui.plugins.descriptions.canva": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: canva. Canva is a brand name; designs are visual documents created in Canva."
+	},
+	"ui.plugins.descriptions.clickup": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: clickup. ClickUp is a brand name."
+	},
+	"ui.plugins.descriptions.cloudflare": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: cloudflare. Cloudflare and Workers are product/brand names; DNS is the Domain Name System."
+	},
+	"ui.plugins.descriptions.databricks": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: databricks. Databricks, SQL, and Genie are product/technical names."
+	},
+	"ui.plugins.descriptions.datadog": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: datadog. Logs, metrics, traces, monitors, and incidents are observability concepts."
+	},
+	"ui.plugins.descriptions.docusign": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: docusign. DocuSign is a brand name; envelopes are document packages sent for electronic signature."
+	},
+	"ui.plugins.descriptions.dropbox": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: dropbox. Dropbox is a brand name."
+	},
 	"ui.plugins.descriptions.figma": {
 		"role": "documentation-only plugin row summary",
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: figma. Describe the topic of the linked provider documentation, not tools the app can already use. Components are reusable design elements."
+	},
+	"ui.plugins.descriptions.fireflies": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: fireflies. Refers to meeting recording transcripts, summaries, and follow-up action items."
 	},
 	"ui.plugins.descriptions.github": {
 		"role": "plugin directory row summary",
@@ -24,10 +84,25 @@
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: google-developer-knowledge. The documentation is published by Google for people developing with its products; do not imply an available search tool or an account connection."
 	},
+	"ui.plugins.descriptions.grafana_cloud": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: grafana-cloud. Grafana is a brand name; dashboards, metrics, logs, and alerts are observability features."
+	},
+	"ui.plugins.descriptions.granola": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: granola. Granola is a brand name for a meeting notes app."
+	},
 	"ui.plugins.descriptions.hubspot": {
 		"role": "documentation-only plugin row summary",
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: hubspot. This row links to setup instructions for the provider's customer relationship management product (CRM); the app does not install or connect it here."
+	},
+	"ui.plugins.descriptions.intercom": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: intercom. Intercom is a customer support platform."
 	},
 	"ui.plugins.descriptions.linear": {
 		"role": "plugin directory row summary",
@@ -39,25 +114,75 @@
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: minerva. Minerva is the vendor; risk and compliance are business and regulatory functions. Do not imply expanded permissions."
 	},
+	"ui.plugins.descriptions.miro": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: miro. Miro is a brand name for a digital whiteboard tool."
+	},
+	"ui.plugins.descriptions.monday": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: monday. Keep monday.com unchanged as the brand name."
+	},
+	"ui.plugins.descriptions.netlify": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: netlify. Netlify is a web hosting platform; deploys are published site builds."
+	},
 	"ui.plugins.descriptions.notion": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: notion. Databases and team wikis are Notion content types. Search refers to finding workspace content."
+	},
+	"ui.plugins.descriptions.pagerduty": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: pagerduty. PagerDuty is a brand name; on-call alerts and schedules concern incident response."
+	},
+	"ui.plugins.descriptions.paypal": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: paypal. PayPal is a brand name. Do not imply that installing it moves money."
+	},
+	"ui.plugins.descriptions.plaid": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: plaid. Plaid is a brand name; sandbox refers to Plaid's test environment."
 	},
 	"ui.plugins.descriptions.posthog": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: posthog. Product analytics means analyzing product usage; funnels track steps toward an outcome, and experiments are tests such as A/B tests."
 	},
+	"ui.plugins.descriptions.salesforce": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: salesforce. CRM stands for customer relationship management; accounts and sales pipelines are CRM concepts."
+	},
 	"ui.plugins.descriptions.sentry": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: sentry. Errors and performance issues concern the software being monitored, not this app's own error messages."
 	},
+	"ui.plugins.descriptions.shopify": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: shopify. Shopify is an e-commerce platform brand name."
+	},
 	"ui.plugins.descriptions.slack": {
 		"role": "documentation-only plugin row summary",
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: slack. This row links to provider setup instructions, not a way to install or connect Slack from this app."
+	},
+	"ui.plugins.descriptions.snowflake": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: snowflake. Snowflake and Cortex are product/brand names."
+	},
+	"ui.plugins.descriptions.square": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: square. Square is a commerce and payments brand name; catalog refers to listed items/products."
 	},
 	"ui.plugins.descriptions.stripe": {
 		"role": "plugin directory row summary",
@@ -69,9 +194,34 @@
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: supabase. Describe the topics of the linked documentation; this is not an action to query or change a database."
 	},
+	"ui.plugins.descriptions.trello": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: trello. Trello is a brand name; boards, lists, and cards are Trello workspace items."
+	},
 	"ui.plugins.descriptions.vercel": {
 		"role": "documentation-only plugin row summary",
 		"tone": "one short, plain sentence",
 		"note": "Stable ID: vercel. A deployment is a published build; describe documentation about it, not an available action to deploy."
+	},
+	"ui.plugins.descriptions.webflow": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: webflow. Webflow is a brand name; CMS stands for content management system."
+	},
+	"ui.plugins.descriptions.wix": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: wix. Wix is a website builder brand name."
+	},
+	"ui.plugins.descriptions.zapier": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: zapier. Zapier is an automation platform connecting third-party apps."
+	},
+	"ui.plugins.descriptions.zoom": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: zoom. Zoom is a video conferencing brand name."
 	}
 }

@@ -77,8 +77,9 @@
 		"length": "short"
 	},
 	"ui.plugins.microsoft_note": {
-		"role": "Instruction next to the Microsoft 365 chat button",
-		"note": "The owner must review the draft and send it themselves."
+		"role": "Description under Microsoft 365 before the setup button",
+		"tone": "Plain and direct",
+		"note": "Names Outlook mail, calendar, OneDrive, and SharePoint. The owner must review and send the staged setup draft to start."
 	},
 	"ui.plugins.microsoft_unavailable": {
 		"role": "Note shown instead of a button when native setup cannot run",
@@ -161,9 +162,17 @@
 		"length": "short"
 	},
 	"ui.plugins.gcloud_setup": {
-		"role": "Button on Google Workspace to stage an editable Google Cloud CLI setup draft",
+		"role": "Fallback button on Google Workspace when the chief of staff is unavailable, staging an editable Google Cloud CLI setup draft",
 		"note": "Keep the gcloud executable name unchanged. Opens a new local chat without sending anything. Not a Gmail action.",
 		"length": "short"
+	},
+	"ui.plugins.gcloud_setup_with_chief": {
+		"role": "Button on Google Workspace that opens the chief of staff’s chat and stages an editable Google Cloud CLI setup draft",
+		"note": "Keep the gcloud executable name unchanged. Not a Gmail action.",
+		"length": "short",
+		"placeholders": {
+			"name": "Editable, operator-configured display name of the chief of staff; defaults to Aida. Insert exactly as configured. This is a name, not a role title; do not translate, transliterate, or inflect it."
+		}
 	},
 	"ui.plugins.gcloud_note": {
 		"role": "Clarification next to the gcloud chat button",
@@ -175,8 +184,8 @@
 		"length": "Two short sentences"
 	},
 	"ui.plugins.setup_with_chief": {
-		"role": "Settings Plugins button for guided setup that opens the chief of staff’s chat",
-		"note": "Not for native gcloud or Outlook setup in a new chat, or for Install.",
+		"role": "Settings Plugins button for guided setup (including Microsoft 365 and provider-managed connectors) that opens the chief of staff’s chat",
+		"note": "Not for Install. Opens the chief of staff’s chat with an editable setup draft.",
 		"length": "short",
 		"placeholders": {
 			"name": "Editable, operator-configured display name of the chief of staff; defaults to Aida. Insert exactly as configured. This is a name, not a role title; do not translate, transliterate, or inflect it."

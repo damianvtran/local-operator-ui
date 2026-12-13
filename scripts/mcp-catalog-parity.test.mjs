@@ -480,7 +480,7 @@ test("the payload's rows group and read their scope/source correctly", () => {
 		m
 			.integrationMeta(broken, document_.project_scope_available)
 			.map((part) => part.text),
-		["Local command", "Global", "Imported from Codex CLI"],
+		["Local command", "Imported from Codex CLI"],
 	);
 	// And with no separate project file, the same rows carry no scope word.
 	assert.deepEqual(

@@ -330,13 +330,14 @@ async function fixture(status, run) {
 				),
 			),
 		);
-		// The probe's own press: the same control the operator pressed, clicked
-		// as a real DOM click rather than by forcing the phase into the store.
-		const grant = await settle(
-			() => buttonLabelled(window.document, "Continue in browser"),
-			"the grant state",
+		// Once the probe confirms OAuth, the dialog starts the grant directly
+		// without stopping on an intermediate "Continue in browser" confirmation.
+		await settle(() => pressed.length === 1, "direct sign-in press");
+		assert.equal(
+			buttonLabelled(window.document, "Continue in browser"),
+			null,
+			"direct sign-in must not render an intermediate Continue in browser confirmation",
 		);
-		await act(() => grant.click());
 		await settle(
 			() => SETTLED_SENTENCE.test(dialog().textContent ?? ""),
 			`a settled ${status} operation`,

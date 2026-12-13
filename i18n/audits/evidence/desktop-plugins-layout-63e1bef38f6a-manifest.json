@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "date": "2026-12-13",
+  "status": "audited-source-only",
+  "scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+  "reviewed_worktree_base": "4e844e04e9",
+  "namespace": "ui.plugins",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.plugins.json",
+    "sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.plugins.context.json",
+    "sha256": "5887ca9ad254b08e0ea81910f81c228b74a3ede1504ec7d3795c85c74582026d"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "1a150e84b93f",
+    "model": "Gemini 4 Neon"
+  },
+  "guide_revision": "21d770cbc195934dfda492fc6ed81a0acd22371a",
+  "records": [
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-fr",
+      "locale": "fr",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-fr.json",
+      "receipt_sha256": "4980613b9b5c6f242a6006a0a9d668cf30813bdea60b1014b0588fed9ff8f870",
+      "target_sha256": "004c3f656a26b5d5947af6a3cbc666db5e5b4fa3be602bd5c3f1cc15a58acc9a",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-es",
+      "locale": "es",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-es.json",
+      "receipt_sha256": "3c2b91b4f8de7fe2e825bc96c273c2885afa0b5905ec5c9b53bcf181ebe58936",
+      "target_sha256": "dc2e3cfdf26528234c77326481628129282df934c19857a585db44b471ab6dd9",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-zh-CN",
+      "locale": "zh-CN",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-zh-CN.json",
+      "receipt_sha256": "dcbcc0b3ee1488ef8a30bab2693c0ef447a1af40fecad412954c1c14393c8df3",
+      "target_sha256": "d3208058c7ceba7766c2057f4dca16baf5e6896fd315f6df7650efd1f3d7c5fc",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-ru",
+      "locale": "ru",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-ru.json",
+      "receipt_sha256": "813e92418d8900f3cb25c3e2d9dcee9747c58eea33a12cecbd64a6bbf1caa604",
+      "target_sha256": "9c331764ae922dd08dc002dc99a37cbf4ac93afc1409d96c16bdad6520feb6d1",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-vi",
+      "locale": "vi",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-vi.json",
+      "receipt_sha256": "22919227a8e4fe53b89993b9cac8d0569787596ea668092bb7eef37ac7fea971",
+      "target_sha256": "26138234fac9afff970fd98226b7a053147070d6b300dcb99b0d61d6a3b89628",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-ur",
+      "locale": "ur",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-ur.json",
+      "receipt_sha256": "398328d4b57eec07875de8b75fdbd1c1bd59fcecae46b62189e949690e8254d8",
+      "target_sha256": "0f25cab7338a2669f586e799ca68fa75cc18f4d73657e821859e2ef3f2746050",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "i18n-auditor",
+      "session": "63e1bef38f6a",
+      "model": "Gemini 4 Neon",
+      "instance": "63e1bef38f6a-plugins-hi",
+      "locale": "hi",
+      "receipt": "i18n/receipts/63e1bef38f6a-plugins-hi.json",
+      "receipt_sha256": "96adaac7577d0aaf343bacf265ce4f0f224e76c65a170e4f5a3f3d9ff6a91f9f",
+      "target_sha256": "15545fb6c8f863b47c6f2b756a3460a6affea6ff81d6fea9c2c8142a56924fee",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    }
+  ]
+}

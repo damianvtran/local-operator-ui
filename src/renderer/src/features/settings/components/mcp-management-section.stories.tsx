@@ -59,6 +59,8 @@ const never = () => new Promise<DesktopResponse>(() => undefined);
 
 const installBridge = (handlers: {
 	catalog?: McpCatalog;
+	/** Optional override for catalog GET reads after the initial mount. */
+	onCatalog?: () => Promise<DesktopResponse>;
 	/** What a catalog POST answers with; defaults to the same document. */
 	onControl?: (request: BridgeRequest) => Promise<DesktopResponse>;
 	/** Serve the older session route instead of the catalog. */
@@ -97,6 +99,7 @@ const installBridge = (handlers: {
 				});
 			case "mcp.catalog":
 				if (handlers.loading) return never();
+				if (handlers.onCatalog) return handlers.onCatalog();
 				return ok({ data: current, replayed: false });
 			case "mcp.catalog.control":
 				if (handlers.onControl)
@@ -610,26 +613,9 @@ export const AddFormRefused: Story = {
 	},
 };
 
-/** The sign-in dialog before the press: what WILL happen, nothing claimed yet. */
-export const SignInReady: Story = {
-	render: () => {
-		installBridge({
-			catalog: catalog([NEEDS_SIGN_IN_LINEAR, CONNECTED_NOTION]),
-		});
-		return <Ground />;
-	},
-	play: async () => {
-		await userEvent.click(
-			await screen.findByRole("button", { name: /^Sign in/ }),
-		);
-		await screen.findByText(/opens your browser/);
-	},
-};
-
 /**
- * Signing in, with the backend reporting the browser opened: the row says
- * "Signing in…" and the dialog says the browser opened - only because the
- * operation says so.
+ * Direct sign-in when the backend reports the browser opened: clicking Sign in
+ * starts sign-in immediately with no intermediate confirmation dialog.
  */
 export const SigningIn: Story = {
 	render: () => {
@@ -653,14 +639,11 @@ export const SigningIn: Story = {
 		await userEvent.click(
 			await screen.findByRole("button", { name: /^Sign in/ }),
 		);
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Continue in browser" }),
-		);
-		await screen.findByText(/Your browser opened/);
+		await screen.findByText(/Signing in/);
 	},
 };
 
-/** The launcher could not open a browser: the link, to open by hand. */
+/** The launcher could not open a browser: opens the fallback dialog straight to the link. */
 export const SignInNoBrowser: Story = {
 	render: () => {
 		const running = op("linear", {
@@ -685,14 +668,11 @@ export const SignInNoBrowser: Story = {
 		await userEvent.click(
 			await screen.findByRole("button", { name: /^Sign in/ }),
 		);
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Continue in browser" }),
-		);
 		await screen.findByText(/didn't open/);
 	},
 };
 
-/** A sign-in that failed, with the backend's sanitized reason. */
+/** A direct sign-in that failed: surfaces the backend's sanitized reason inline on the row. */
 export const SignInFailed: Story = {
 	render: () => {
 		const failed = op("linear", {
@@ -716,48 +696,50 @@ export const SignInFailed: Story = {
 		await userEvent.click(
 			await screen.findByRole("button", { name: /^Sign in/ }),
 		);
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Continue in browser" }),
-		);
 		await screen.findByText(/Sign-in didn't finish/);
+		await screen.findByText(/The server rejected the redirect address\./);
 	},
 };
 
-/*
- * The phase a COMPLETED sign-in lands in, which had no rendered state at all
- * (D17, round 2). D3's focus rule sends this phase's lead to `Done`, and the
- * mapping was pinned through the pure `signInFocusTarget` - so a regression in
- * what the frame DRAWS would have reached a user unseen. It also renders the
- * U12 case the walk found: closing it leaves a row with no primary action.
- *
- * The row is the catalog's own document with the operation settled, which is
- * what the page polls while a sign-in runs; the row itself still reads
- * `Needs sign-in` until that read comes back.
- */
+/** A fallback sign-in dialog that settles as complete offers Done and restores row focus. */
 export const SignInDone: Story = {
 	render: () => {
-		const complete = op("linear", { status: "complete" });
+		const runningNoBrowser = op("linear", {
+			status: "running",
+			browser_opened: false,
+			authorization_url: "https://linear.example.com/oauth/authorize",
+		});
+		const complete = op("linear", {
+			id: runningNoBrowser.id,
+			status: "complete",
+		});
+		let started = false;
 		installBridge({
 			catalog: catalog([NEEDS_SIGN_IN_LINEAR, CONNECTED_NOTION]),
-			onControl: async () =>
+			onCatalog: async () =>
 				ok({
+					data: catalog([NEEDS_SIGN_IN_LINEAR, CONNECTED_NOTION], {
+						operations: started ? [complete] : [],
+					}),
+				}),
+			onControl: async () => {
+				started = true;
+				return ok({
 					data: {
 						...catalog([NEEDS_SIGN_IN_LINEAR, CONNECTED_NOTION], {
-							operations: [complete],
+							operations: [runningNoBrowser],
 						}),
-						operation: complete,
+						operation: runningNoBrowser,
 					},
 					replayed: false,
-				}),
+				});
+			},
 		});
 		return <Ground />;
 	},
 	play: async () => {
 		await userEvent.click(
 			await screen.findByRole("button", { name: /^Sign in/ }),
-		);
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Continue in browser" }),
 		);
 		await screen.findByText(/Signed in to linear/);
 		await screen.findByRole("button", { name: "Done" });

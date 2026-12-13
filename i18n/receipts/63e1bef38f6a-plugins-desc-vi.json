@@ -1,0 +1,39 @@
+{
+  "auditor": "i18n-auditor",
+  "instance": "63e1bef38f6a-plugins-desc-vi",
+  "session": "63e1bef38f6a",
+  "model": "Gemini 4 Neon",
+  "independent": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "1a150e84b93f",
+    "model": "Gemini 4 Neon",
+    "provenance": "independent subagent run"
+  },
+  "date": "2026-12-13",
+  "locale": "vi",
+  "namespace": "ui.plugins.descriptions",
+  "status": "passed",
+  "scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+  "base_head": "4e844e04e9",
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.plugins.descriptions.json",
+    "context": "src/i18n/catalogues/en/ui.plugins.descriptions.context.json",
+    "vi": "src/i18n/catalogues/vi/ui.plugins.descriptions.json"
+  },
+  "sha256": {
+    "en": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+    "context": "8ca36e024a0378ec019df969db71cd3f29e5c69bac575c9a0bfe565c9c821a9a",
+    "vi": "a76a94e4ec3e281c417d7dd57a2669f6eade3672bcf687c1318d73966f779ff1"
+  },
+  "guides": {
+    "repo": "local-operator",
+    "revision": "21d770cbc195934dfda492fc6ed81a0acd22371a",
+    "glossary": "i18n/glossary.md",
+    "style": "i18n/style-guides/vi.md"
+  },
+  "audit_notes": [
+    "All 30 new descriptions clean in Wave 1: concise direct Vietnamese, glossary-compliant terms, collision-free website/trang wording, verbatim brands, NFC."
+  ],
+  "findings": []
+}

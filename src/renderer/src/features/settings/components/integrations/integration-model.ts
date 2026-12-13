@@ -655,7 +655,24 @@ export function integrationStatus(
 				detail: null,
 				busy: true,
 			};
-		case "needs_sign_in":
+		case "needs_sign_in": {
+			const needsKey =
+				row.auth.kind === "api_key" || needsKeyFor(row, operations, memory);
+			/*
+			 * When direct browser sign-in fails without a modal open, surface the
+			 * sanitized failure reason right on the row beside the retry action.
+			 */
+			if (!needsKey && lastSignInFailed)
+				return {
+					label: t(
+						"ui.settings.integrations.integration_model.sign_in_didn_t_finish",
+					),
+					tone: "warning",
+					detail:
+						publicSignInReason(lastOperation?.message, offersKey(row)) ??
+						publicRowReason(row.status_reason),
+					busy: false,
+				};
 			return {
 				/*
 				 * "Needs a key" whenever a key is the credential this row is
@@ -664,16 +681,16 @@ export function integrationStatus(
 				 * server - in which case "Needs sign-in" is a claim the row can
 				 * contradict with the button next to it (U3).
 				 */
-				label:
-					row.auth.kind === "api_key" || needsKeyFor(row, operations, memory)
-						? t("ui.settings.integrations.integration_model.needs_a_key")
-						: t("ui.settings.integrations.integration_model.needs_sign_in"),
+				label: needsKey
+					? t("ui.settings.integrations.integration_model.needs_a_key")
+					: t("ui.settings.integrations.integration_model.needs_sign_in"),
 				tone: "warning",
 				// Only the backend's own reason, and only when it says something
 				// the row's own action does not (see `publicRowReason`).
 				detail: publicRowReason(row.status_reason),
 				busy: false,
 			};
+		}
 		case "error":
 			return {
 				label: t("ui.settings.integrations.integration_model.couldn_t_start"),
@@ -757,7 +774,7 @@ export function integrationStatus(
 						"ui.settings.integrations.integration_model.sign_in_didn_t_finish",
 					),
 					tone: "warning",
-					detail: null,
+					detail: publicSignInReason(lastOperation?.message, offersKey(row)),
 					busy: false,
 				};
 			/*
@@ -990,12 +1007,10 @@ export function integrationMeta(
 			),
 			importSource: false,
 		});
-	if (projectScopeAvailable)
+	// Global is the silent default; only call out rows scoped to this project.
+	if (projectScopeAvailable && row.scope === "project")
 		parts.push({
-			text:
-				row.scope === "project"
-					? t("ui.settings.integrations.integration_model.this_project")
-					: t("ui.settings.integrations.integration_model.global"),
+			text: t("ui.settings.integrations.integration_model.this_project"),
 			importSource: false,
 		});
 	const origin = foreignOrigin(row);

@@ -3,6 +3,7 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import {
+	type McpProbe,
 	fetchMcpList,
 	fetchMcpProbe,
 	mcpKeys,
@@ -42,7 +43,6 @@ import type { McpRemedyControls } from "./use-mcp-remedy";
  */
 type Transition =
 	| { kind: "probing" }
-	| { kind: "grant" }
 	| { kind: "running" }
 	| {
 			kind: "notice";
@@ -81,16 +81,23 @@ type Transition =
 export function McpAuthDialog({
 	row: initialRow,
 	action = "login",
+	initialProbe,
+	initialProbeError,
 	remedy,
 	onClose,
 }: {
 	row: McpServerRow;
 	action?: "login" | "reauth";
+	/** Pre-fetched probe answer from a caller that already checked OAuth directly. */
+	initialProbe?: McpProbe;
+	/** Pre-caught probe rejection so attempt 0 renders the classified failure without double-probing. */
+	initialProbeError?: unknown;
 	remedy: McpRemedyControls;
 	onClose: () => void;
 }) {
 	// The dialog is keyed by session/name. Polling must not reset a masked form.
 	const [row] = useState(initialRow);
+	const [authAction] = useState(action);
 	// Locale subscription: `t()` below resolves at render time, and this keeps the
 	// open dialog in the new language when the setting changes under it.
 	useI18nLocale();
@@ -106,88 +113,104 @@ export function McpAuthDialog({
 		enabled: Boolean(sessionId) && state.kind === "running",
 		refetchInterval: state.kind === "running" ? 1000 : false,
 	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the same named probe
+	// biome-ignore lint/correctness/useExhaustiveDependencies: remedy is a fresh object per render and status.data is read only on probe failure; attempt explicitly retries
 	useEffect(() => {
 		if (!sessionId || capabilities.isLoading) return;
 		let active = true;
-		setState({ kind: "probing" });
+		const applyProbe = (probe: McpProbe) => {
+			if (probe.transport_oauth_supported === true) {
+				// Start browser sign-in immediately without an extra confirmation step.
+				remedy.press({ ...row, remedy: { kind: "grant" } }, authAction);
+				setState({ kind: "running" });
+				return;
+			}
+			const keyNames = [
+				...new Set((probe.secret_refs ?? []).map((ref) => ref.id)),
+			];
+			if (
+				keyNames.length &&
+				secure &&
+				probe.key_submission_supported === true
+			) {
+				setState({
+					kind: "key",
+					row: { ...row, keyNames, remedy: { kind: "key" } },
+				});
+				return;
+			}
+			/*
+			 * A probe that ANSWERED is a finding, not a failure: the state is known
+			 * and the sentence states it. The remedies are the config's own, because
+			 * the two the sentence can name — a `${NAME}` reference to add, a backend
+			 * too old to take a key — are both fixed where the config lives, and
+			 * `Reload` is what picks an edited config up without leaving the dialog.
+			 */
+			setState({
+				kind: "notice",
+				severity: "warning",
+				failure: {
+					cause: "unknown",
+					phase: "probe",
+					detail: null,
+					message: !secure
+						? t("ui.chat.run_details.mcp_auth.upgrade")
+						: probe.transport_oauth_supported === false
+							? t("ui.chat.run_details.mcp_auth.no_references")
+							: t("ui.chat.run_details.mcp_auth.unknown_method"),
+				},
+				actions: mcpConfigActions(),
+			});
+		};
+		const applyProbeError = (cause: unknown) => {
+			// The failure path that produced the finding: one classification, which
+			// replaces the backend's sentence with ours and decides which of the
+			// row's remedies are honest to offer from here.
+			//
+			// `grantRunning` comes from the same read this dialog already renders
+			// (`status.data`), because a hardcoded `false` made the ONE cause this
+			// surface can name with certainty unreachable: `mcp/desktop.py` refuses
+			// every action except list/status/cancel while a grant runs, so reopening
+			// this dialog during a sign-in is a refused probe whose cause is already
+			// published in the operations list, and the reader got "refused it without
+			// giving a reason" for a reason the app was holding (review R3).
+			const failure = mcpFailure(
+				"probe",
+				cause,
+				mcpGrantInFlight(status.data?.operations),
+			);
+			setState({
+				kind: "notice",
+				severity: "danger",
+				failure,
+				actions: mcpFailureActions({
+					row,
+					phase: "probe",
+					cause: failure.cause,
+					keyEntryAvailable: secure,
+				}),
+			});
+		};
 		// A fresh probe invalidates the sentence the last press authored: the record
 		// lives on the page, so without this the next open would render a stale
 		// failure under a fresh check.
 		remedy.clearFailure(row.name);
+		if (attempt === 0 && initialProbe) {
+			applyProbe(initialProbe);
+			return;
+		}
+		if (attempt === 0 && initialProbeError !== undefined) {
+			applyProbeError(initialProbeError);
+			return;
+		}
+		setState({ kind: "probing" });
 		void fetchMcpProbe(sessionId, row.name)
 			.then((probe) => {
 				if (!active) return;
-				if (probe.transport_oauth_supported === true) {
-					setState({ kind: "grant" });
-					return;
-				}
-				const keyNames = [
-					...new Set((probe.secret_refs ?? []).map((ref) => ref.id)),
-				];
-				if (
-					keyNames.length &&
-					secure &&
-					probe.key_submission_supported === true
-				) {
-					setState({
-						kind: "key",
-						row: { ...row, keyNames, remedy: { kind: "key" } },
-					});
-					return;
-				}
-				/*
-				 * A probe that ANSWERED is a finding, not a failure: the state is known
-				 * and the sentence states it. The remedies are the config's own, because
-				 * the two the sentence can name — a `${NAME}` reference to add, a backend
-				 * too old to take a key — are both fixed where the config lives, and
-				 * `Reload` is what picks an edited config up without leaving the dialog.
-				 */
-				setState({
-					kind: "notice",
-					severity: "warning",
-					failure: {
-						cause: "unknown",
-						phase: "probe",
-						detail: null,
-						message: !secure
-							? t("ui.chat.run_details.mcp_auth.upgrade")
-							: probe.transport_oauth_supported === false
-								? t("ui.chat.run_details.mcp_auth.no_references")
-								: t("ui.chat.run_details.mcp_auth.unknown_method"),
-					},
-					actions: mcpConfigActions(),
-				});
+				applyProbe(probe);
 			})
 			.catch((cause) => {
 				if (!active) return;
-				// The failure path that produced the finding: one classification, which
-				// replaces the backend's sentence with ours and decides which of the
-				// row's remedies are honest to offer from here.
-				//
-				// `grantRunning` comes from the same read this dialog already renders
-				// (`status.data`), because a hardcoded `false` made the ONE cause this
-				// surface can name with certainty unreachable: `mcp/desktop.py` refuses
-				// every action except list/status/cancel while a grant runs, so reopening
-				// this dialog during a sign-in is a refused probe whose cause is already
-				// published in the operations list, and the reader got "refused it without
-				// giving a reason" for a reason the app was holding (review R3).
-				const failure = mcpFailure(
-					"probe",
-					cause,
-					mcpGrantInFlight(status.data?.operations),
-				);
-				setState({
-					kind: "notice",
-					severity: "danger",
-					failure,
-					actions: mcpFailureActions({
-						row,
-						phase: "probe",
-						cause: failure.cause,
-						keyEntryAvailable: secure,
-					}),
-				});
+				applyProbeError(cause);
 			});
 		return () => {
 			active = false;
@@ -195,11 +218,18 @@ export function McpAuthDialog({
 		/*
 		 * `remedy` is deliberately NOT a dependency: it is a fresh object each render
 		 * and re-arming the probe on it would re-run this effect forever. `attempt` is
-		 * the explicit retry. (The suppression that used to sit here was reported as
-		 * UNUSED - the rule no longer fires on this hook - so the reasoning is kept and
-		 * the directive is not.)
+		 * the explicit retry.
 		 */
-	}, [sessionId, row, capabilities.isLoading, secure, attempt]);
+	}, [
+		sessionId,
+		row,
+		authAction,
+		initialProbe,
+		initialProbeError,
+		capabilities.isLoading,
+		secure,
+		attempt,
+	]);
 	// Placed AFTER every hook, so the guard cannot reorder them between renders.
 	/*
 	 * No conversation, no operation. Both scoped ops address a SESSION, so a
@@ -307,7 +337,7 @@ export function McpAuthDialog({
 			remedy.press({ ...row, remedy: { kind: "reconnect" } });
 			return;
 		}
-		remedy.press({ ...row, remedy: { kind: "grant" } }, action);
+		remedy.press({ ...row, remedy: { kind: "grant" } }, authAction);
 		setState({ kind: "running" });
 	};
 	/*
@@ -340,18 +370,6 @@ export function McpAuthDialog({
 					<SecondaryButton onClick={onClose}>
 						{t("ui.chat.run_details.mcp_auth.close")}
 					</SecondaryButton>
-					{state.kind === "grant" ? (
-						<PrimaryButton
-							onClick={() => {
-								remedy.press({ ...row, remedy: { kind: "grant" } }, action);
-								setState({ kind: "running" });
-							}}
-						>
-							{action === "reauth"
-								? t("ui.chat.run_details.mcp_auth.replace_grant")
-								: t("ui.chat.run_details.mcp_auth.continue_in_browser")}
-						</PrimaryButton>
-					) : null}
 					{state.kind === "notice" ||
 					failure ||
 					(state.kind === "running" && !running && !completed) ? (
@@ -466,14 +484,6 @@ export function McpAuthDialog({
 							</div>
 						) : null}
 					</>
-				) : null}
-				{state.kind === "grant" ? (
-					<p>
-						{t("ui.chat.run_details.mcp_auth.grant_body")}
-						{action === "reauth"
-							? ` ${t("ui.chat.run_details.mcp_auth.replaces_grant")}`
-							: ""}
-					</p>
 				) : null}
 				{state.kind === "running" && !failure ? (
 					<p>
