@@ -4760,6 +4760,104 @@ test("file activities retain the target and signed changes; one disclosure reach
 	assert.ok(container.textContent.includes("+created"));
 });
 
+for (const childId of [null, "0f0f0f0f0f0f"]) {
+	test(`a withheld giant write opens the separate ${childId ? "child" : "parent"} archive on click and reopen`, async (t) => {
+		__resetTurnCollapseOpen();
+		__resetWatchedRuns();
+		const sessionId = "a1b2c3d4e5f6";
+		const original = window.api;
+		t.after(() => {
+			window.api = original;
+		});
+		const requests = [];
+		window.api = {
+			desktop: {
+				request: async (request) => {
+					if (!request.op.endsWith(".diff")) return { status: 404, body: {} };
+					requests.push(request);
+					return {
+						status: 200,
+						body: {
+							result: {
+								state: "archived",
+								start: 0,
+								offset: 0,
+								total_rows: 4,
+								rows: ["--- ", "+++ ", "@@ -0,0 +1 @@", "+redacted"],
+								hunk_header: null,
+								next_start: 3,
+								next_offset: 9,
+								clipped_rows: [],
+							},
+						},
+					};
+				},
+			},
+		};
+		// Core's test_first_and_only_huge_line_is_archived_not_lost: the
+		// first row exceeds the preview budget, not the redacted archive's.
+		const records = [
+			makeUser("files"),
+			makeTool("huge", {
+				toolName: "write",
+				args: { path: "/huge.txt", content: "private input" },
+				diff: [
+					"[output withheld: credential redaction requires a complete bounded diff]",
+				],
+				diffTruncatedRows: 1,
+				diffFull: { state: "archived", rows: 4 },
+			}),
+			makeAssistant("answer", "Done."),
+		];
+		const { container } = await mountReceiptTranscript(
+			t,
+			{
+				...EMPTY_TRANSCRIPT,
+				records,
+				index: new Map(records.map((r, i) => [r.id, i])),
+			},
+			false,
+			childId
+				? { frontend: null, attachmentScope: { sessionId, childId } }
+				: { frontend: { session_id: sessionId, cwd: "/workspace", epoch: 1 } },
+		);
+		await act(async () =>
+			container.querySelector("[data-turn-summary] button").click(),
+		);
+		const row = container.querySelector(
+			'[data-record-id="tool:huge"] [data-calm-receipt]',
+		);
+		const trigger = row.querySelector("button[aria-expanded]");
+		assert.equal(requests.length, 0);
+		for (const count of [1, 2]) {
+			await act(async () => trigger.click());
+			assert.equal(requests.length, count);
+			const request = requests.at(-1);
+			assert.equal(request.op, childId ? "subagents.diff" : "sessions.diff");
+			assert.equal(request.sessionId, sessionId);
+			assert.equal(request.childId ?? null, childId);
+			assert.equal(request.callId, "huge");
+			assert.equal(request.start, 0);
+			assert.equal(request.offset, 0);
+			assert.equal(
+				row.querySelector("[data-diff-history-range]")?.textContent,
+				"Rows 1–2 of 2",
+			);
+			assert.ok(row.textContent.includes("+redacted"));
+			assert.ok(row.querySelector("[data-diff-continues]"));
+			for (const hidden of [
+				"private input",
+				"output withheld",
+				"not available",
+				"Back to preview",
+			])
+				assert.ok(!row.textContent.includes(hidden), hidden);
+			await act(async () => trigger.click());
+			assert.equal(row.querySelector("[data-diff-history]"), null);
+		}
+	});
+}
+
 test("a local filename opens its own Canvas, never the disclosure or an OS fallback", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
@@ -4856,6 +4954,9 @@ test("a local filename opens its own Canvas, never the disclosure or an OS fallb
 				intent: "Checking settings",
 				args: { path: "docs/a file.md" },
 			}),
+			makeTool("long", {
+				args: { path: `docs/${"long-name-".repeat(8)}config.TS` },
+			}),
 			makeTool("gone", { args: { path: "gone.md" } }),
 			makeTool("unsupported", { args: { path: "/file.zip" } }),
 			makeTool("virtual", { args: { path: "skill://virtual/file.ts" } }),
@@ -4876,6 +4977,20 @@ test("a local filename opens its own Canvas, never the disclosure or an OS fallb
 	const primary = read.querySelector("button[aria-expanded]");
 	assert.equal(read.querySelector("button button"), null);
 	assert.ok(primary.textContent.includes("Checking settings"));
+	assert.equal(
+		primary.getAttribute("aria-label"),
+		"Checking settings a file.md",
+	);
+	assert.equal(file(read).textContent, "a file.md");
+	assert.equal(file(read).getAttribute("aria-label"), "a file.md");
+	const long = file(parent("long"));
+	assert.equal(long.querySelector(".shrink-0").textContent, ".TS");
+	assert.equal(long.textContent, long.getAttribute("aria-label"));
+	assert.ok(file(read).classList.contains("focus-visible:outline-offset-0!"));
+	assert.ok(file(read).classList.contains("min-h-6"));
+	assert.ok(file(read).classList.contains("px-1"));
+	assert.ok(primary.parentElement.classList.contains("py-1"));
+	assert.ok(file(read).parentElement.classList.contains("max-w-3/5"));
 	await act(async () => file(read).focus());
 	assert.equal(document.activeElement, file(read));
 	await act(async () => file(read).click());
@@ -4904,6 +5019,8 @@ test("a local filename opens its own Canvas, never the disclosure or an OS fallb
 				toolName: "edit",
 				args: null,
 				details: { path: "/child/only.ts" },
+				diff: ["--- ", "+++ ", "-before"],
+				diffTruncatedRows: 1,
 				added: 1,
 				removed: 1,
 				diffFull: { state: "archived", rows: 4 },
@@ -4927,6 +5044,11 @@ test("a local filename opens its own Canvas, never the disclosure or an OS fallb
 		"no archive fetch until the disclosure itself opens",
 	);
 	const trigger = row.querySelector("button[aria-expanded]");
+	assert.ok(trigger.getAttribute("aria-label").includes("only.ts"));
+	const description = document.getElementById(
+		trigger.getAttribute("aria-describedby"),
+	);
+	assert.ok(description.textContent.includes("+1-1"));
 	await act(async () => trigger.click());
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0].op, "subagents.diff");

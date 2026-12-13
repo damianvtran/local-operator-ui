@@ -748,7 +748,7 @@ export const Disclosure = ({
 					    activity; leave room for the primary control on long names. */}
 					<span
 						id={`${contentId}-action`}
-						className="pointer-events-none inline-flex min-w-0 max-w-3/4 shrink-0 items-center gap-1.5"
+						className="pointer-events-none inline-flex min-w-0 max-w-3/5 shrink-0 items-center gap-1.5"
 					>
 						{inlineAction}
 					</span>

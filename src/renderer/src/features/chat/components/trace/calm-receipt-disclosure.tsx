@@ -84,6 +84,8 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 				open={open}
 				onOpenChange={onOpenChange}
 				triggerTitle={tooltip}
+				// A sibling filename contributes no text to the disclosure's name.
+				triggerLabel={split ? tooltip : undefined}
 				inlineAction={
 					split ? (
 						<>
@@ -92,7 +94,8 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 						</>
 					) : undefined
 				}
-				rowClassName={ACTIVITY_ROW_HEIGHT}
+				// The 24px filename target leaves 4px per side in the 32px row.
+				rowClassName={cn(ACTIVITY_ROW_HEIGHT, inlineAction && "py-1")}
 				triggerClassName={cn(
 					ACTIVITY_ROW_MEASURE,
 					"group/toolgroup rounded-md hover:bg-row-hover-surface",

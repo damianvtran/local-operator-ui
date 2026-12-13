@@ -7,6 +7,7 @@ import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
 import { type ReactNode, memo, useEffect, useState } from "react";
+import { KNOWN_EXTENSIONS, extensionOf } from "../../utils/file-kind";
 import { getFileName } from "../../utils/get-file-name";
 import { CalmReceiptDisclosure } from "./calm-receipt-disclosure";
 import {
@@ -712,12 +713,27 @@ export const ToolRow = memo(function ToolRow({
 			[verbless ? null : verb, summaryHold ? null : summaryText]
 				.filter(Boolean)
 				.join(ask ? " · " : " "));
-	const filename = fileName && <bdi dir="ltr">{fileName}</bdi>;
+	// Keep a recognized extension readable when a narrow line elides the
+	// stem. An arbitrary dotted tail can itself be unbounded, so don't pin it.
+	const extension = fileName && extensionOf(fileName);
+	const suffix =
+		extension && KNOWN_EXTENSIONS.has(extension)
+			? fileName.slice(fileName.lastIndexOf("."))
+			: "";
+	const filename = fileName && (
+		<bdi dir="ltr" className="flex min-w-0">
+			<span className="truncate">
+				{suffix ? fileName.slice(0, -suffix.length) : fileName}
+			</span>
+			{suffix && <span className="shrink-0">{suffix}</span>}
+		</bdi>
+	);
 	const fileAction =
 		filename && onOpenFile ? (
 			<button
 				type="button"
-				className="pointer-events-auto relative min-w-0 cursor-pointer truncate rounded-sm font-sans text-body-sm text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:-outline-offset-2! focus-visible:underline"
+				aria-label={fileName}
+				className="pointer-events-auto relative -mx-0.5 min-h-6 min-w-0 cursor-pointer truncate rounded-sm px-1 font-sans text-body-sm text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-offset-0! focus-visible:underline"
 				title={t("ui.chat.canonical.link_actions.open_in_canvas")}
 				onClick={onOpenFile}
 			>
@@ -739,7 +755,9 @@ export const ToolRow = memo(function ToolRow({
 						{fileIntent ?? verb}
 					</span>
 					{!fileAction && (
-						<span className="max-w-full shrink-0 truncate text-ink-muted">
+						// The label shrink-wraps. Measure against the tool row, not
+						// the label, so even a short verb keeps a fitting name intact.
+						<span className="max-w-[60cqi] shrink-0 truncate text-ink-muted">
 							{filename}
 						</span>
 					)}

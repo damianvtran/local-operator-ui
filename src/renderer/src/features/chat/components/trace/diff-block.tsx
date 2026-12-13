@@ -50,7 +50,7 @@
  * expanded) and otherwise paints what the model hands it.
  *
  * The tool row is already a disclosure: open directly to the full archive
- * or all available inline rows in one bounded, scrolling well. Standalone
+ * or all available inline rows in the transcript scroll. Standalone
  * previews retain the terminal's 40-line toggle. Lines the producer never
  * recorded are a different fact and get a footer, not a toggle
  * (`truncatedRows`); a legacy row whose diff the old core withheld gets one
@@ -59,6 +59,7 @@
 
 import { cn } from "@shared/lib/utils";
 import { type FC, useId, useLayoutEffect, useRef, useState } from "react";
+import { holdDiffAnchor, revealDiffReceipt } from "./diff-anchor";
 import { DiffHistoryPager, type DiffHistoryScope } from "./diff-history";
 import {
 	type DiffFullDescriptor,
@@ -141,15 +142,12 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 	// A descriptor or scope may arrive after the reader opened a live row.
 	// Respect an explicit Back, otherwise follow the best available source.
 	const [wantArchive, setWantArchive] = useState(direct);
-	/*
-	 * Rows exist that the preview does not show: the producer said so
-	 * (`truncatedRows`), or the preview is EMPTY while the core archived the
-	 * diff — the first/only row was too long for the inline budget, so no row
-	 * could be kept inline (`isArchiveOnlyDiffRow`). Either way the descriptor
-	 * decides what the footer offers; with no descriptor an empty preview stays
-	 * the old honest nothing.
-	 */
-	const archiveOnly = diff.length === 0 && Boolean(history?.descriptor);
+	const body = diffBody(diff, { expanded: direct || expanded });
+	// A giant first row can leave either an empty preview or the fixed
+	// withheld receipt. Neither tells us the archive's headers or contents:
+	// the core redacts and validates that record separately.
+	const archiveOnly =
+		(diff.length === 0 || body.withheld) && Boolean(history?.descriptor);
 	const omitted = truncatedRows > 0 || archiveOnly;
 	const descriptor = omitted ? (history?.descriptor ?? null) : null;
 	const pageable =
@@ -164,12 +162,15 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 	 * 10 / design round 4, U7).
 	 */
 	const [noticed, setNoticed] = useState<DiffFullNotice | null>(null);
-	const body = diffBody(diff, { expanded: direct || expanded });
-	const full = wantArchive && !!pageable && !body.withheld;
+	const full = wantArchive && !!pageable;
 	const offer = pageable && !noticed ? pageable : null;
 	const notice: DiffFullNotice | null =
 		noticed ??
 		(descriptor && descriptor.state !== "archived" ? descriptor.state : null);
+	// Without a scoped archive or a more specific reason, keep the single
+	// legacy notice. Never expose the marker or reconstruct from tool inputs.
+	const unavailablePreview =
+		(body.withheld || archiveOnly) && !offer && !notice;
 	const wellId = useId();
 	const wellRef = useRef<HTMLDivElement>(null);
 	const toggleRef = useRef<HTMLButtonElement>(null);
@@ -182,16 +183,13 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 		// scroll ancestors. The archive pager owns its own initial anchor.
 		const well = wellRef.current;
 		if (!direct || full || !well) return;
-		const scroller = well.closest<HTMLElement>(
-			"[data-lo-canonical-transcript]",
-		);
-		if (!scroller) return;
-		const row = well.closest("[data-calm-receipt]") ?? well;
-		const bounds = scroller.getBoundingClientRect();
-		const header = row.getBoundingClientRect().top;
-		const first = well.getBoundingClientRect().top;
-		const start = first - header < bounds.height ? header : first;
-		if (start < bounds.top) scroller.scrollTop += start - bounds.top;
+		return holdDiffAnchor(well, (scroller) => {
+			const first = well.querySelector<HTMLElement>("[data-diff-line]") ?? well;
+			if (revealDiffReceipt(scroller, first)) return;
+			const top =
+				well.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+			if (top < 0) scroller.scrollTop += top;
+		});
 	}, [direct, full]);
 	/*
 	 * The preview is the first rows of the same redacted diff the archive
@@ -248,24 +246,24 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 		}
 		setExpanded((value) => !value);
 	};
+	const backToPreview = () => {
+		setWantArchive(false);
+		// The pressed Back button and its (possibly taller) page are gone.
+		// Return focus to the preview action, or to the inline record itself
+		// if the archive was evicted and the action has been withdrawn.
+		requestAnimationFrame(() => {
+			wellRef.current?.scrollIntoView({ block: "nearest" });
+			(viewFullRef.current ?? toggleRef.current ?? wellRef.current)?.focus({
+				preventScroll: true,
+			});
+		});
+	};
 	return (
 		<div
 			id={wellId}
 			ref={wellRef}
 			tabIndex={direct && noticed ? -1 : undefined}
 			className={cn(
-				// The app's existing sunken well, the same shape `output-block.tsx`
-				// uses for machine voice: `rounded-sm bg-sunken p-3 font-mono
-				// text-mono-sm`, a height ceiling, and the ground as the boundary.
-				//
-				// `border-hairline` is not decoration here and it is not optional:
-				// `sunken` inside a trace sits on `canvas`, and
-				// `scripts/contrast-contract.mjs` records why the two cannot be
-				// separated by luminance in the near-black palettes (obsidian's
-				// canvas is #09090B against a #030307 sunken, ΔE00 1.23) — so the
-				// blocks that live there carry the hairline instead, `output-block`
-				// and `log-block` among them.
-				//
 				// `whitespace-pre-wrap` and no horizontal scroll: a diff line is long
 				// by nature and a horizontal scrollbar inside a disclosure is a
 				// scroll region the reader has to discover, so long lines wrap
@@ -275,47 +273,45 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 				// §E5: one treatment for detail, code and diffs - `sunken`, radius
 				// 10, no border (design round 1, D9).
 				"rounded-md bg-sunken p-3 font-mono text-ink text-mono-sm whitespace-pre-wrap break-words",
-				// The bounded inline well starts at row one even in the transcript's
-				// reverse scroller. The archive keeps its own transcript-sticky nav.
-				direct && (!full || noticed)
-					? "max-h-[min(320px,40vh)] overflow-x-hidden overflow-y-auto"
-					: expanded || full
-						? // EXPANDED (or paging the full diff): no ceiling and no scroll region of its own. The
-							// reader asked for the whole diff, and a 200-line body in a
-							// 740px inner scroller is a scroll-inside-a-scroll they have to
-							// wheel through twice. The well grows and the transcript
-							// scrolls it. `overflow-x-clip` rather than `-hidden` is the
-							// load-bearing choice: `hidden` on one axis turns the other
-							// axis's `visible` into `auto`, which would make the well a
-							// scroll container again — and the `Show less` row's `sticky`
-							// would then pin against a box that never scrolls instead of
-							// the transcript viewport. `clip` does not create a scroll
-							// container (CSS Overflow 3), so the toggle stays reachable at
-							// the bottom of the viewport while any of the well is on
-							// screen.
-							"overflow-x-clip"
-						: // COLLAPSED: the ceiling is DERIVED from the default depth
-							// rather than picked: a diff at `DIFF_EXPAND_MAX_LINES = 40`
-							// shows 40 lines AND the `… N more diff line(s)` toggle under
-							// them, which at `text-mono-sm`'s 0.75rem/1.45 metrics is 41 x
-							// 17.4px plus the 12px padding on each side. A shorter ceiling
-							// hides the toggle that makes the default honest — measured
-							// rather than anticipated: at 720px the capped body clipped
-							// that row by 17px, so the frame said "40 lines" with nothing
-							// saying there were more. The scroll region that remains is for
-							// a WRAPPED body (a 560px column turns 40 lines into 80 rows),
-							// which is the case it was always for.
-							cn(
-								"overflow-y-auto overflow-x-hidden",
-								// One extra 17.4px row when producer truncation is stated:
-								// the footer and toggle must both fit without an inner scroll.
-								// A non-archived descriptor states WHY in one more row.
-								omitted
-									? notice && !noticed
-										? "max-h-[776px]"
-										: "max-h-[758px]"
-									: "max-h-[740px]",
-							),
+				// A direct row open already requested the same natural-height
+				// view as expanding a standalone preview.
+				direct || expanded || full
+					? // EXPANDED (or paging the full diff): no ceiling and no scroll region of its own. The
+						// reader asked for the whole diff, and a 200-line body in a
+						// 740px inner scroller is a scroll-inside-a-scroll they have to
+						// wheel through twice. The well grows and the transcript
+						// scrolls it. `overflow-x-clip` rather than `-hidden` is the
+						// load-bearing choice: `hidden` on one axis turns the other
+						// axis's `visible` into `auto`, which would make the well a
+						// scroll container again — and the `Show less` row's `sticky`
+						// would then pin against a box that never scrolls instead of
+						// the transcript viewport. `clip` does not create a scroll
+						// container (CSS Overflow 3), so the toggle stays reachable at
+						// the bottom of the viewport while any of the well is on
+						// screen.
+						"overflow-x-clip"
+					: // COLLAPSED: the ceiling is DERIVED from the default depth
+						// rather than picked: a diff at `DIFF_EXPAND_MAX_LINES = 40`
+						// shows 40 lines AND the `… N more diff line(s)` toggle under
+						// them, which at `text-mono-sm`'s 0.75rem/1.45 metrics is 41 x
+						// 17.4px plus the 12px padding on each side. A shorter ceiling
+						// hides the toggle that makes the default honest — measured
+						// rather than anticipated: at 720px the capped body clipped
+						// that row by 17px, so the frame said "40 lines" with nothing
+						// saying there were more. The scroll region that remains is for
+						// a WRAPPED body (a 560px column turns 40 lines into 80 rows),
+						// which is the case it was always for.
+						cn(
+							"overflow-y-auto overflow-x-hidden",
+							// One extra 17.4px row when producer truncation is stated:
+							// the footer and toggle must both fit without an inner scroll.
+							// A non-archived descriptor states WHY in one more row.
+							omitted
+								? notice && !noticed
+									? "max-h-[776px]"
+									: "max-h-[758px]"
+								: "max-h-[740px]",
+						),
 				className,
 			)}
 		>
@@ -325,24 +321,8 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 					callId={pageable.callId}
 					headerRows={archiveOnly ? undefined : headerRows}
 					onNotice={setNoticed}
-					onBack={() => {
-						setWantArchive(false);
-						// Back lands on the preview's own top, not wherever the
-						// (possibly taller) page left the transcript, and focus
-						// returns to the control that opened full mode (U1): the
-						// pressed Back button no longer exists.
-						requestAnimationFrame(() => {
-							wellRef.current?.scrollIntoView({ block: "nearest" });
-							// After a notice, the complete inline record has no other button.
-							(
-								viewFullRef.current ??
-								toggleRef.current ??
-								wellRef.current
-							)?.focus({
-								preventScroll: true,
-							});
-						});
-					}}
+					direct={direct}
+					onBack={direct && archiveOnly ? undefined : backToPreview}
 				/>
 			)}
 			{
@@ -350,10 +330,7 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 				// as the oversized case already reads: the reader is never left
 				// with a notice and nothing under it.
 				(!full || noticed) &&
-					(body.withheld ? (
-						// One notice instead of the old core's stand-in plus a column of
-						// blank rows: the diff it stood for was never stored, so there is
-						// nothing to expand and no count worth stating.
+					(unavailablePreview ? (
 						<span className="block text-ink-dim">{diffWithheldLabel()}</span>
 					) : (
 						body.lines.map((line, index) => (
@@ -370,7 +347,7 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 				// Producer truncation is independent of display collapse: disclose
 				// the missing record even before the reader reveals its stored tail.
 				!full &&
-					!body.withheld &&
+					!unavailablePreview &&
 					omitted &&
 					(offer ? (
 						/*
@@ -383,7 +360,7 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 							ref={viewFullRef}
 							data-diff-view-full=""
 							onClick={() => setWantArchive(true)}
-							className={cn(TOGGLE, direct && "sticky -bottom-3 -mb-3 pb-3")}
+							className={cn(TOGGLE, direct && "sticky bottom-0 -mb-3 pb-3")}
 						>
 							<span className="block group-focus-visible/diff-toggle:outline group-focus-visible/diff-toggle:outline-2 group-focus-visible/diff-toggle:outline-accent group-focus-visible/diff-toggle:outline-offset-[-2px]">
 								{diffFullViewLabel(
@@ -395,7 +372,7 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 						</button>
 					) : (
 						<>
-							{truncatedRows > 0 && !noticed && (
+							{truncatedRows > 0 && !noticed && !archiveOnly && (
 								// Never "0 more lines": an archive-only row states only
 								// its descriptor's reason below.
 								<span className="block text-ink-dim">

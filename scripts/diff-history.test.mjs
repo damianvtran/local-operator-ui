@@ -937,6 +937,59 @@ test("archive-only row: empty inline preview still offers the archive, scoped to
 	}
 });
 
+test("direct archive-only receipts never expose a marker, a phantom preview or a second notice", async () => {
+	const before = respond;
+	const marker =
+		"[output withheld: credential redaction requires a complete bounded diff]";
+	try {
+		requests = [];
+		respond = () => ({
+			status: 200,
+			body: {
+				result: {
+					state: "evicted",
+					start: 0,
+					total_rows: 0,
+					rows: [],
+					clipped_rows: [],
+				},
+			},
+		});
+		for (const diff of [[], [marker]]) {
+			const v = await mount({ direct: true, diff, truncatedRows: 1 });
+			try {
+				assert.equal(v.host.textContent, m.diffFullNoticeLabel("evicted"));
+				assert.equal(v.host.querySelector("button"), null);
+			} finally {
+				v.unmount();
+			}
+		}
+		assert.equal(requests.length, 2);
+		const v = await mount({
+			direct: true,
+			diff: [marker],
+			truncatedRows: 1,
+			history: {
+				scope: { sessionId: "a1b2c3d4e5f6", childId: null },
+				callId: "c",
+				descriptor: { state: "withheld" },
+			},
+		});
+		try {
+			assert.equal(v.host.textContent, m.diffFullNoticeLabel("withheld"));
+			assert.equal(
+				requests.length,
+				2,
+				"a withheld descriptor is not an archive",
+			);
+		} finally {
+			v.unmount();
+		}
+	} finally {
+		respond = before;
+	}
+});
+
 test("archive-only row: a non-archived descriptor states its own reason, no count", async () => {
 	requests = [];
 	const v = await mount({
@@ -1022,6 +1075,11 @@ function reverseScrollerModel(v) {
 	return function rect() {
 		const top = (() => {
 			if (this === v.scroller) return SCROLLER_TOP;
+			if (this.hasAttribute("data-calm-receipt"))
+				return (
+					this.querySelector("[data-diff-history]").getBoundingClientRect()
+						.top - 92
+				);
 			const root = this.closest?.("[data-diff-history]");
 			if (!root) return 0;
 			const kids = [...root.children];
@@ -1050,6 +1108,39 @@ function reverseScrollerModel(v) {
 		};
 	};
 }
+
+test("direct archive opening keeps the clicked header and first rows together; Next pins only the page", async () => {
+	const proto = dom.window.HTMLElement.prototype;
+	const oldRect = proto.getBoundingClientRect;
+	const v = await mount(
+		{ direct: true },
+		{
+			wrap: (el) =>
+				h(
+					"div",
+					{ "data-calm-receipt": "" },
+					h(Disclosure, { summary: "Wrote" }, el),
+				),
+		},
+	);
+	proto.getBoundingClientRect = reverseScrollerModel(v);
+	try {
+		await v.click(v.button("Wrote"));
+		const receipt = v.host.querySelector("[data-calm-receipt]");
+		const nav = receipt.querySelector("nav");
+		assert.equal(receipt.getBoundingClientRect().top, 100);
+		assert.equal(nav.getBoundingClientRect().top, 192);
+		assert.ok(v.rows()[0].getBoundingClientRect().top < 900);
+		v.scroller.scrollTop += 336;
+		await new Promise(requestAnimationFrame);
+		assert.equal(receipt.getBoundingClientRect().top, 100);
+		await v.click(v.button("Next"));
+		assert.equal(nav.getBoundingClientRect().top, 116);
+	} finally {
+		proto.getBoundingClientRect = oldRect;
+		v.unmount();
+	}
+});
 
 test("U6: opening and every page move put the page's first row directly under the pinned bar", async () => {
 	const proto = dom.window.HTMLElement.prototype;

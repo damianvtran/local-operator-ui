@@ -2043,8 +2043,12 @@ equally important**, and the interface must not present them as though they are.
   against - and it is the one mark on the row that neither the ledger nor the bars
   share. No card and no ground, as this section forbids. `data-turn-answer` is set
   from the election alone, in both states.
-- **A detail block is capped at `min(320px, 40vh)`, not at a flat 320.** One
-text in the transcript — code, stdout and diffs share the treatment — opens
+- **A full edit or write diff uses the transcript scroll.** The activity itself
+  is the disclosure: open to the first lines with the clicked header in view
+  when space permits. Show all recorded inline rows at natural height, or one
+  bounded archive page with sticky navigation. No nested vertical scroll.
+- **Other detail blocks are capped at `min(320px, 40vh)`, not at a flat 320.**
+  Machine text in the transcript — code and stdout share the treatment — opens
   behind the row's own disclosure, and an open block that fills the scroller
   pushes its own row off-screen. Measured on the AFTER set: at 1380x900 the
   transcript is 692 and 320 is 46% of it, which is right; at 800x600 it is
