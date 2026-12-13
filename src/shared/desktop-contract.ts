@@ -3294,6 +3294,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("sessions.seen"),
 			sessionId,
 			completionToken: z.string().uuid(),
+			human: z.literal(true).optional(),
 		})
 		.strict(),
 	/*
@@ -3330,11 +3331,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 							// name a completion, so it is refused here rather than round-tripped
 							// to answer `unknown` for an item the client should not have sent.
 							completionToken: z.string().uuid(),
+							human: z.literal(true).optional(),
 						})
 						/*
 						 * `.strict()` on the ITEM as well as on the arm, because the
 						 * sibling repository's input model is `extra="forbid"`: without
-						 * it an item carrying a third field is stripped here while the
+						 * it an item carrying an unknown field is stripped here while the
 						 * request is answered 422 on the far side — and in the other
 						 * direction a future caller's extra field would be silently
 						 * dropped rather than refused. The two frozen surfaces now
@@ -12584,7 +12586,10 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/seen`,
 				method: "POST",
-				body: { completion_token: request.completionToken },
+				body: {
+					completion_token: request.completionToken,
+					...(request.human ? { human: true } : {}),
+				},
 			};
 		case "attention.seen":
 			return {
@@ -12602,6 +12607,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 					items: request.items.map((item) => ({
 						session_id: item.sessionId,
 						completion_token: item.completionToken,
+						...(item.human ? { human: true } : {}),
 					})),
 				},
 			};

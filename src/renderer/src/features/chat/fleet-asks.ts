@@ -169,6 +169,7 @@ export const fleetAsksOutstanding = (rows: readonly PendingAsk[]): number =>
  */
 export function fleetAsksBySession(
 	rows: readonly PendingAsk[],
+	openedAt?: Map<string, number>,
 ): Map<string, number> {
 	const counts = new Map<string, number>();
 	for (const row of askQueueView({ asks: [...rows] }).rows) {
@@ -176,6 +177,13 @@ export function fleetAsksBySession(
 		const sessionId = row.ask.session_id;
 		if (typeof sessionId !== "string" || sessionId.length === 0) continue;
 		counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1);
+		const at = row.ask.created_at;
+		if (
+			openedAt &&
+			typeof at === "number" &&
+			at > (openedAt.get(sessionId) ?? 0)
+		)
+			openedAt.set(sessionId, at);
 	}
 	return counts;
 }

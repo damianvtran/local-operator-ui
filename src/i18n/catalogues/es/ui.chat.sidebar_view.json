@@ -17,6 +17,7 @@
 	"ui.chat.sidebar_view.hidden": "{count, plural, one {{count, number, ::group-off} sección oculta} many {{count, number, ::group-off} de secciones ocultas} other {{count, number, ::group-off} secciones ocultas}}",
 	"ui.chat.sidebar_view.section.pinned": "Fijadas",
 	"ui.chat.sidebar_view.section.running": "En curso",
+	"ui.chat.sidebar_view.section.unread": "Sin leer",
 	"ui.chat.sidebar_view.section.today": "Hoy",
 	"ui.chat.sidebar_view.section.yesterday": "Ayer",
 	"ui.chat.sidebar_view.section.week": "Esta semana",

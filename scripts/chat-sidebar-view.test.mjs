@@ -175,6 +175,7 @@ const {
 	pageLimit,
 	pageMoreLabel,
 	pageOrder,
+	pageReveal,
 	pageRows,
 	localHorizonMs,
 	pageFrontierMs,
@@ -1467,6 +1468,61 @@ test("invariant 2: a search reaches past the page and reveals an unloaded match"
  * rows that printed `6d`. The three tests below are the reversal's three
  * clauses: the lift, the clock beneath it, and the running rows' own key.
  */
+test("unread clocks survive ambient activity; Created still sorts by birth", () => {
+	const reply = (id, birth, activity, at) => ({
+		...row(id, activity, "complete"),
+		created_at: birth,
+		attention: {
+			unseen: true,
+			completion_token: "wake",
+			human_unread: {
+				sequence: 2,
+				at_ms: at,
+				completion_token: id,
+				anchor_id: id,
+				kind: "complete",
+			},
+		},
+	});
+	const entries = [reply("older", 20, 1000, 100), reply("newer", 10, 500, 200)];
+	const ids = (basis) =>
+		pageOrder(entries, "active-first", basis).map((item) => item.session_id);
+	assert.deepEqual(ids("active"), ["newer", "older"]);
+	entries[0].updated_at = 2000;
+	assert.deepEqual(ids("active"), ["newer", "older"]);
+	assert.deepEqual(ids("created"), ["older", "newer"]);
+});
+
+test("promotions keep the pointer and keyboard targets beyond the cut, not the intervening rows", () => {
+	const rows = Array.from({ length: 15 }, (_, i) =>
+		row(`s${i}`, 20 - i, "recent"),
+	);
+	const heldIds = ["s8", "s9"];
+	for (const item of rows.slice(10, 13)) item.asks_open = 1;
+	const ordered = pageOrder(rows, "active-first", "active", true);
+	const page = pageRows(ordered, { limit: 10, currentId: "s9", heldIds });
+	assert.deepEqual(page.rows, [...ordered.slice(0, 10), rows[8], rows[9]]);
+	assert.equal(page.lifted, false);
+	assert.equal(page.remaining, 3);
+	assert.equal(pageReveal(ordered, 0, page.remaining, heldIds), 3);
+	const released = pageRows(ordered, { limit: 10 });
+	assert.deepEqual(released.rows, ordered.slice(0, 10));
+	assert.equal(released.remaining, 5);
+});
+
+test("a full page of live rows does not bury Unread, or duplicate a running reply", () => {
+	const live = Array.from({ length: 30 }, (_, i) =>
+		row(`live${i}`, i + 2, "busy"),
+	);
+	const ask = { ...row("ask", 1, "recent"), asks_open: 1 };
+	const ordered = pageOrder([...live, ask], "active-first", "active", true);
+	const { rows, remaining } = pageRows(ordered, { limit: 10 });
+	const sections = sectionRows(rows, Date.now(), "active");
+	assert.deepEqual(sections.unread, [ask]);
+	assert.equal(sections.running.length, 30);
+	assert.equal(remaining, 0);
+});
+
 test("invariant 3: running rows lead, and every row below them is newest-first", () => {
 	const rows = [
 		row("today", SECONDS(1)),
@@ -1624,7 +1680,16 @@ test("reordering moves the section the reader can see, past a hidden one", () =>
 	const moved = moveSection(view, "older", -1);
 	assert.deepEqual(
 		shownSections(moved),
-		["pinned", "running", "today", "older", "yesterday", "agents", "teams"],
+		[
+			"pinned",
+			"unread",
+			"running",
+			"today",
+			"older",
+			"yesterday",
+			"agents",
+			"teams",
+		],
 		"older swaps with yesterday, the neighbour the reader can see, stepping over the hidden week",
 	);
 	assert.equal(
@@ -1681,8 +1746,8 @@ test("a stored order from before YESTERDAY inserts it after Today", () => {
 		hidden: ["today"],
 	});
 	assert.deepEqual(
-		stored.order.slice(0, 5),
-		["pinned", "running", "today", "yesterday", "week"],
+		stored.order.slice(0, 6),
+		["pinned", "unread", "running", "today", "yesterday", "week"],
 		"the new section joins its neighbour rather than the end of the column",
 	);
 	assert.deepEqual(
@@ -1696,11 +1761,17 @@ test("a stored order from before YESTERDAY inserts it after Today", () => {
 	 * the nearest section that did survive, rather than nowhere.
 	 */
 	const lost = parseSidebarView({ order: ["running", "week"] });
-	assert.deepEqual(lost.order.slice(0, 3), ["running", "yesterday", "week"]);
+	assert.deepEqual(lost.order.slice(0, 4), [
+		"unread",
+		"running",
+		"yesterday",
+		"week",
+	]);
 	// An order that never existed gets the canonical order, migration included.
 	assert.deepEqual(parseSidebarView({}).order, DEFAULT_SIDEBAR_VIEW.order);
-	assert.deepEqual(DEFAULT_SIDEBAR_VIEW.order.slice(0, 5), [
+	assert.deepEqual(DEFAULT_SIDEBAR_VIEW.order.slice(0, 6), [
 		"pinned",
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -1717,9 +1788,10 @@ test("a stored order that already has YESTERDAY keeps the place the reader put i
 	const placed = parseSidebarView({
 		order: ["pinned", "yesterday", "running", "today", "week", "older"],
 	});
-	assert.deepEqual(placed.order.slice(0, 7), [
+	assert.deepEqual(placed.order.slice(0, 8), [
 		"pinned",
 		"yesterday",
+		"unread",
 		"running",
 		"today",
 		"week",
@@ -1742,8 +1814,9 @@ test("duplicates and unknown keys are dropped before YESTERDAY is inserted", () 
 	const noisy = parseSidebarView({
 		order: ["pinned", "nonsense", "today", "today", "week", 7],
 	});
-	assert.deepEqual(noisy.order.slice(0, 5), [
+	assert.deepEqual(noisy.order.slice(0, 6), [
 		"pinned",
+		"unread",
 		"today",
 		"yesterday",
 		"week",
@@ -1760,6 +1833,7 @@ test("duplicates and unknown keys are dropped before YESTERDAY is inserted", () 
 		"week",
 		"older",
 		"pinned",
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -1880,7 +1954,8 @@ test("a reorder pair is offered only where a press can land (D1)", () => {
 	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "today", 1), true);
 	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "week", -1), true);
 	// The edges: Pinned above running, the entity region below Older.
-	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "running", -1), false);
+	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "unread", -1), false);
+	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "running", -1), true);
 	assert.equal(canMoveSection(DEFAULT_SIDEBAR_VIEW, "older", 1), false);
 });
 
@@ -2510,7 +2585,10 @@ test("tag mode: the page starts on the held 50-row head without rewriting loads"
 	);
 	assert.match(source, /limit: pageLimit\(loads\),/);
 	assert.match(source, /const next = loads \+ 1;/);
-	assert.match(source, /pageReveal\(arranged, loads, page\.remaining\)/);
+	assert.match(
+		source,
+		/pageReveal\(arranged, loads, page\.remaining, heldIds\)/,
+	);
 	assert.equal(
 		pageLimit(effectiveLoads({ groupBy: "tag", loads: 0 }) + 1),
 		100,

@@ -2501,25 +2501,33 @@ being fetched and nothing has been painted, the pane shows the cold indicator.
 Never a skeleton **over** painted rows, and never the empty state — the
 indicator is the honest shape of not knowing.
 
-**An arrival must not move anything.** The unseen mark used to be
-`font-semibold` on a row whose title is `flex-1 truncate`, so the marking event
-rewrote the visible string and re-truncated text under the reader's cursor. It
-now lands in the reserved status slot as an **ink step on the existing glyph**:
-the glyph takes `text-success`. A glyph carrying its own meaning — `danger` for a
-failed turn, `warning` for a parked approval — keeps it, since an unread arrival
-must not erase information the user needs. The unread semantic therefore travels
-in the accessible NAME beside the ink: the status slot's screen-reader name gains
-`, unread` exactly when an unseen `complete` takes its `text-success` step, which
-is the case the ink itself carries and the one a reader cannot hear otherwise.
-It is that narrow on purpose — the status slot's own test pins that an
-acknowledged row renders identically to an unacknowledged one for every other
-code, so a name that changed for a `danger` or `warning` row would be a second,
-untrue statement about a turn the user still needs to see. Every OTHER code
-re-inks, including `complete`:
-a session that finished while you were elsewhere is the case the mark was built
-for, and a green check does not distinguish read from unread. A running turn
-keeps its motion, which is a fact about the turn rather than a colour. Layout
-never changes, which is the whole point: the mark is a state, not a redraw.
+**Chat attention.** The default order is **Pinned → Unread → Running →
+Today → Yesterday → This week → Older**. Omit empty sections. Pinned and
+running conversations keep their place, not a second copy in Unread. A reply
+to a person, an outstanding question, or an explicit agent callout belongs
+here; ordinary automation does not. Later background work neither bumps an
+unread answer nor replaces its read target. The Created basis still uses birth.
+
+The trailing **6px dot** uses the active theme’s `accent`, including for
+pinned and working rows. Keep it outside the hover fade. The status name says
+“unread” once. No title weight change, row tint, glow or motion. A queued
+question uses an `ink-muted` question bubble and count, even after reading.
+A question alone does not draw a dot. A blocking approval uses a `warning`
+shield, so even identical theme colours cannot disguise a gate as a queued
+question. A failure owns the `danger` glyph until work or a gate displaces
+it; then the dot carries the unread state independently. In forced colours
+use system ink. Graphics owe ≥3:1 and text ≥4.5:1 at rest, hover and selection.
+
+An explicit notice stays unread until read in Notifications. Its row menu
+opens that conversation’s updates. Where notice dots coexist with results,
+the bulk action names and counts only results, keeps its count at compact
+widths, and explains where to read agent updates. Hiding **Unread** restores
+its rows to their calendar sections; it does not hide those chats.
+
+When a read moves a conversation between sections, retain its selection and
+keyboard focus by ID. Preserve the row under a stationary pointer through
+incidental refreshes, even if a new priority row displaces the last row on a
+full page. Count a held row only once. Scrolling or a new gesture takes precedence.
 
 **A conversation this machine does not have.** One sentence, its meaning, and
 the way out: `This conversation is no longer on this machine.` / `It was

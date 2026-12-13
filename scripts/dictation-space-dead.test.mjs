@@ -282,23 +282,29 @@ test("the scroller Space predicate is true only for Space on the scroller itself
 	);
 });
 
+// Stop at the opening tag's end: a descendant or another event handler
+// calling the helper cannot claim Space on the scroller's behalf.
+const SCROLLER_TAG = /data-sidebar-region="scroller"[^<]*?\n\s*>/;
+const SCROLLER_KEY_DOWN =
+	/onKeyDown=\{\(event\) => \{\s*hoveredChat\.current = null;\s*claimDeadSpace\(event\);\s*\}\}/;
+const CLAIM_DEAD_SPACE =
+	/const claimDeadSpace = \(event:[^)]*\) => \{\s*releasePageAnchor\(\);\s*if \(sidebarScrollerSpaceIsDead\(event\)\) event\.preventDefault\(\);\s*\};/;
+
 test("chat-sidebar.tsx wires the scroller predicate onto the scroller region", () => {
 	const source = readFileSync(
 		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
 		"utf8",
 	);
-	const scrollerIndex = source.indexOf('data-sidebar-region="scroller"');
-	assert.ok(scrollerIndex !== -1, "the scroller region exists");
-	const after = source.slice(scrollerIndex, scrollerIndex + 1200);
+	const scroller = source.match(SCROLLER_TAG)?.[0];
+	assert.ok(scroller, "the scroller region exists");
 	assert.match(
-		after,
-		/onKeyDown=\{claimDeadSpace\}/,
-		"the scroller's keydown claims dead space",
+		scroller,
+		SCROLLER_KEY_DOWN,
+		"the scroller's keydown claims dead space after clearing hover",
 	);
-	const helper = source;
-	assert.ok(
-		helper.includes("sidebarScrollerSpaceIsDead(event)") &&
-			helper.includes("claimDeadSpace"),
-		"the handler consults sidebarScrollerSpaceIsDead",
+	assert.match(
+		source,
+		CLAIM_DEAD_SPACE,
+		"only dead Space cancels the default action, not a focused row's Space",
 	);
 });

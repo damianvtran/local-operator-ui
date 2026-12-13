@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -76,6 +76,8 @@ for (const key of Object.getOwnPropertyNames(DOM.window)) {
 globalThis.window = DOM.window;
 globalThis.document = DOM.window.document;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom lacks CSS.escape; fixture conversation IDs are all hex.
+globalThis.CSS ??= { escape: String };
 /*
  * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
  *
@@ -213,6 +215,7 @@ globalThis.__ack = defaultAck;
  * allocation for no reason, which is why this file's other patterns are consts.
  */
 const STUB_PATHS = [
+	"@features/notifications/notifications-api",
 	"@shared/api/local-operator/desktop-hooks",
 	"@shared/api/local-operator/profile-hooks",
 	"@shared/api/local-operator/session-search",
@@ -301,7 +304,7 @@ export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-hooks.ts`,
 	)}
 export const useDesktopCapabilities = () => ({
-	data: { desktop_available: true, features: { completion_ack_bulk: 1, session_catalogue: 2 } },
+	data: { desktop_available: true, features: { completion_ack_bulk: 1, session_catalogue: 2, ...globalThis.__sidebarFeatures } },
 	error: null,
 	isLoading: false,
 	refetch: async () => undefined,
@@ -311,6 +314,8 @@ export const useDesktopCapabilities = () => ({
 export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
+	"@features/notifications/notifications-api":
+		"export const useUnreadAgentNotices = () => globalThis.__agentNotices;",
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	/*
@@ -338,7 +343,7 @@ export const useTeams = () => ({ data: [], error: null, isLoading: false, refetc
 	// the row menu's Fork item reads the route to decide whether to navigate to
 	// `/chat` (#739), and a missing export fails the bundle, not an assertion.
 	"react-router-dom":
-		'export const useNavigate = () => () => undefined;\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
+		'export const useNavigate = () => (path) => globalThis.__sidebarNavigate?.(path);\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
 	"@shared/themes": `export const DEFAULT_THEME = "localOperatorDark";
 export const isThemeName = (id) => id === "localOperatorDark";`,
 	"@shared/hooks/use-canonical-session": `export const echoPendingUser = () => undefined;
@@ -362,6 +367,7 @@ const bundle = await build({
 		contents:
 			'export { ChatSidebar } from "./src/renderer/src/features/chat/components/chat-sidebar";' +
 			' export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";' +
+			' export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";' +
 			/*
 			 * The container that PAINTS a toast, for the one case about the sentence a
 			 * reader gets: the control composes the copy but the app's own container is
@@ -451,6 +457,7 @@ after(() => unlink(bundlePath).catch(() => {}));
 const {
 	ChatSidebar,
 	useCanonicalSessionsStore: store,
+	useUiPreferencesStore: preferences,
 	ThemedToastContainer,
 	UndoToasts,
 	realDesktopResult,
@@ -784,6 +791,455 @@ test("ordinary and held sidebar rows localize empty titles without writing them 
 	}
 });
 
+test("an inbox callout survives pinning and never invents a completion receipt", async () => {
+	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	const pinned = { ...PILE[0], pinned: true, attention: undefined };
+	const harness = await mount([
+		pinned,
+		{ ...PILE[1], attention: unread(OTHER, { human_unread: null }) },
+	]);
+	try {
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="pinned"] [data-unread-dot]',
+			),
+		);
+		assert.equal(harness.control(), null);
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="unread"]'),
+			null,
+		);
+		globalThis.__agentNotices = {};
+		await act(async () => store.setState({ sessions: [pinned] }));
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			0,
+		);
+	} finally {
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		await harness.unmount();
+	}
+});
+
+test("hiding Unread restores dates while a pinned working failure keeps both cues", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	globalThis.__sidebarFeatures = { session_pins: 1 };
+	const now = Date.now();
+	const reply = {
+		sequence: 4,
+		completion_token: TOKEN,
+		anchor_id: "result-1",
+		kind: "complete",
+		at_ms: now,
+	};
+	const harness = await mount([
+		{
+			...PILE[0],
+			pinned: true,
+			status: BUSY,
+			attention: unread(SESSION, {
+				completion_token: "wake",
+				revision: [5, 3],
+				human_unread: { ...reply, kind: "error" },
+			}),
+		},
+		{
+			...PILE[1],
+			updated_at: now / 1000,
+			attention: unread(OTHER, { human_unread: reply }),
+		},
+	]);
+	const section = (id) =>
+		harness.container.querySelector(`[data-chat-section="${id}"]`);
+	try {
+		assert.ok(section("unread"));
+		await act(async () => setChatSidebarView({ ...view, hidden: ["unread"] }));
+		assert.equal(section("unread"), null);
+		assert.ok(
+			section("today").querySelector(
+				`[data-session-row-button="${OTHER}"] [data-unread-dot]`,
+			),
+		);
+		assert.ok(section("pinned").querySelector(".lucide-loader-circle"));
+		assert.ok(section("pinned").querySelector("[data-unread-dot]"));
+		assert.equal(
+			harness.container.querySelectorAll("[data-session-row-button]").length,
+			2,
+		);
+	} finally {
+		await harness.unmount();
+		setChatSidebarView(view);
+		globalThis.__sidebarFeatures = undefined;
+	}
+});
+
+test("a notice on an off-page pin still explains the catalogue read scope", async () => {
+	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
+	globalThis.__agentNotices = { [OTHER]: Date.now() };
+	store.setState({
+		pinFacts: {
+			[OTHER]: {
+				pinned: true,
+				title: "Held pin",
+				updated_at: "2026-01-01T00:00:00Z",
+			},
+		},
+	});
+	const harness = await mount([PILE[0]]);
+	try {
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="pinned"] [data-unread-dot]',
+			),
+		);
+		assert.equal(harness.control().textContent, "Mark all 1 read");
+		assert.ok(
+			harness.control().title.endsWith("Read agent updates in Notifications."),
+		);
+	} finally {
+		await harness.unmount();
+		store.setState({ pinFacts: {} });
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+	}
+});
+
+test("a notice-only row explains the dot and opens its own Notifications without a completion write", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	const navigations = [];
+	globalThis.__sidebarNavigate = (path) => navigations.push(path);
+	serve({ read: [], unknown: [], superseded: [] });
+	const harness = await mount([{ ...PILE[0], attention: undefined }]);
+	try {
+		assert.equal(harness.control(), null);
+		const button = harness.container.querySelector(
+			`[data-session-row-button="${SESSION}"]`,
+		);
+		const description = button
+			.getAttribute("aria-describedby")
+			.split(" ")
+			.map((id) => document.getElementById(id)?.textContent)
+			.join(" ");
+		assert.match(description, /Read agent updates in Notifications\./);
+		const tip = await flyoutLines(button, PILE[0].title);
+		assert.match(tip?.join(" "), /Read agent updates in Notifications\./);
+		await act(async () => {
+			button.focus();
+			button.dispatchEvent(
+				new DOM.window.KeyboardEvent("keydown", {
+					key: "F10",
+					shiftKey: true,
+					bubbles: true,
+				}),
+			);
+		});
+		const items = [...document.querySelectorAll('[role="menuitem"]')];
+		assert.ok(!items.some((item) => item.textContent.includes("Mark as read")));
+		const updates = items.find((item) =>
+			item.textContent.includes("Open in Notifications"),
+		);
+		assert.ok(updates, items.map((item) => item.textContent).join(" | "));
+		await harness.click(updates);
+		assert.deepEqual(navigations, [`/notifications?from=${SESSION}`]);
+		assert.equal(
+			requests.filter(
+				({ op }) => op === "sessions.seen" || op === "attention.seen",
+			).length,
+			0,
+		);
+	} finally {
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__sidebarNavigate = undefined;
+		globalThis.__ack = defaultAck;
+		await harness.unmount();
+	}
+});
+
+test("the default sidebar spells out a cross-section action, not a count beside Unread", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1, session_pins: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	// Four results and one notice in Unread, three more results in Pinned.
+	const reply = {
+		sequence: 4,
+		at_ms: Date.now(),
+		completion_token: TOKEN,
+		anchor_id: "result-1",
+		kind: "complete",
+	};
+	const rows = Array.from({ length: 7 }, (_, index) => {
+		const id = (index + 1).toString(16).padStart(12, "0");
+		return {
+			...PILE[1],
+			session_id: id,
+			pinned: index >= 4,
+			attention: unread(id, { human_unread: reply }),
+		};
+	});
+	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
+	try {
+		const control = harness.control();
+		const section = control.closest('[data-chat-section="unread"]');
+		assert.equal(
+			section.querySelectorAll("[data-session-row-button]").length,
+			5,
+		);
+		// At the 260px default, spell out the action. Below its threshold
+		// shed to the icon, never a bare 7 that could be a section count.
+		const label = control.querySelector("span.truncate");
+		assert.equal(label.textContent, "Mark all 7 read");
+		assert.ok(label.className.includes("@max-[200px]/chatheading:sr-only"));
+		assert.equal(control.textContent, label.textContent);
+		assert.equal(control.getAttribute("aria-label"), null);
+	} finally {
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		await harness.unmount();
+	}
+});
+
+test("mixed dots keep one localized action, explain scope and leave the notice alone", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	const rows = Array.from({ length: 12 }, (_, index) => {
+		const id = (index + 1).toString(16).padStart(12, "0");
+		return { ...PILE[1], session_id: id, attention: unread(id) };
+	});
+	serve({
+		read: rows.map(({ attention }) => ({
+			...attention,
+			unseen: false,
+			revision: [4, 4],
+		})),
+		unknown: [],
+		superseded: [],
+	});
+	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
+	try {
+		const control = harness.control();
+		assert.equal(control.textContent, "Mark all 12 read");
+		assert.match(control.title, /Read agent updates in Notifications\./);
+		assert.equal(
+			control.getAttribute("aria-description"),
+			"Read agent updates in Notifications.",
+		);
+		registerCatalogue(
+			"ru",
+			JSON.parse(
+				await readFile(
+					new URL(
+						"../src/i18n/catalogues/ru/ui.chat.sidebar.json",
+						import.meta.url,
+					),
+					"utf8",
+				),
+			),
+		);
+		await act(async () => setLocale("ru"));
+		const label = control.querySelector("span.truncate");
+		assert.equal(label.textContent, "Отметить прочитанными: 12");
+		assert.ok(label.className.includes("@max-[268px]/chatheading:sr-only"));
+		assert.equal(control.textContent, label.textContent);
+		assert.ok(control.className.includes("max-w-[calc(100cqi-74px)]"));
+		await act(async () => setLocale("en"));
+		await harness.click(control);
+		const sent = requests.find(({ op }) => op === "attention.seen");
+		assert.equal(sent.items.length, 12);
+		assert.ok(!sent.items.some(({ sessionId }) => sessionId === SESSION));
+		assert.equal(harness.control(), null);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+	} finally {
+		await act(async () => setLocale("en"));
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__ack = defaultAck;
+		await harness.unmount();
+	}
+});
+
+test("a full-page promotion retains both the hovered tail and keyboard target through a clamped refresh", async () => {
+	const now = Date.now();
+	const rows = Array.from({ length: 12 }, (_, i) => ({
+		session_id: (i + 1).toString(16).padStart(12, "0"),
+		title: `Row ${i}`,
+		updated_at: now / 1000 - i,
+	}));
+	const harness = await mount(rows);
+	try {
+		const list = harness.container.querySelector(
+			'[data-sidebar-region="scroller"]',
+		);
+		const button = (i) =>
+			list.querySelector(`[data-session-row-button="${rows[i].session_id}"]`);
+		const hovered = button(9);
+		const focused = button(8);
+		assert.ok(hovered && focused && !button(10));
+		let top = 180;
+		let scroll = 80;
+		Object.defineProperties(list, {
+			clientHeight: { value: 160 },
+			scrollTop: {
+				get: () => scroll,
+				set: (value) => {
+					scroll = Math.min(
+						value,
+						80 +
+							(Number.parseFloat(
+								list.style.getPropertyValue("--chat-anchor-space"),
+							) || 0),
+					);
+				},
+			},
+		});
+		hovered.getBoundingClientRect = () => ({
+			top: top - scroll,
+			bottom: top - scroll + 32,
+			height: 32,
+		});
+		await act(async () => focused.focus());
+		hovered.dispatchEvent(
+			new DOM.window.MouseEvent("pointermove", { bubbles: true }),
+		);
+		top += 44;
+		globalThis.__agentNotices = {
+			[rows[10].session_id]: now,
+			[rows[11].session_id]: now,
+		};
+		await act(async () => store.setState({ sessions: [...rows] }));
+		assert.equal(button(9), hovered);
+		assert.equal(document.activeElement, focused);
+		assert.equal(button(8), focused);
+		assert.equal(list.querySelectorAll("[data-session-row-button]").length, 12);
+		assert.equal(hovered.getBoundingClientRect().top, 100);
+		assert.equal(list.style.getPropertyValue("--chat-anchor-space"), "44px");
+		list.dispatchEvent(new DOM.window.WheelEvent("wheel", { bubbles: true }));
+		assert.equal(list.style.getPropertyValue("--chat-anchor-space"), "");
+	} finally {
+		globalThis.__agentNotices = undefined;
+		await harness.unmount();
+	}
+});
+
+test("a stationary pointer holds a live row across an incidental refile", async () => {
+	const harness = await mount([PILE[0], { ...PILE[1], status: BUSY }]);
+	try {
+		const list = harness.container.querySelector(
+			'[data-sidebar-region="scroller"]',
+		);
+		const button = harness.container.querySelector(
+			`[data-session-row-button="${OTHER}"]`,
+		);
+		let top = 140;
+		button.getBoundingClientRect = () => ({
+			top: top - list.scrollTop,
+			bottom: top - list.scrollTop + 32,
+			height: 32,
+		});
+		list.scrollTop = 70;
+		button.dispatchEvent(
+			new DOM.window.MouseEvent("pointermove", { bubbles: true }),
+		);
+		top -= 32;
+		await act(async () =>
+			store
+				.getState()
+				.applyAttention(
+					SESSION,
+					unread(SESSION, { unseen: false, revision: [4, 4] }),
+				),
+		);
+		assert.equal(button.getBoundingClientRect().top, 70);
+		assert.equal(list.scrollTop, 38);
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("Unread precedes Running and focus follows a direct reply into Today", async () => {
+	const now = Date.now();
+	const reply = {
+		sequence: 4,
+		at_ms: now,
+		completion_token: TOKEN,
+		anchor_id: "result-1",
+		kind: "complete",
+	};
+	const direct = {
+		...PILE[0],
+		updated_at: now / 1000,
+		attention: unread(SESSION, { human_unread: reply }),
+	};
+	const busy = {
+		...PILE[1],
+		status: BUSY,
+		attention: unread(OTHER, { human_unread: reply }),
+	};
+	const idle = {
+		...PILE[1],
+		session_id: "444444444444",
+		updated_at: now / 1000,
+		attention: unread("444444444444", { human_unread: null }),
+	};
+	const rows = [busy, idle, direct];
+	const harness = await mount(rows);
+	const sections = () =>
+		[...harness.container.querySelectorAll("[data-chat-section]")].map(
+			(el) => el.dataset.chatSection,
+		);
+	const button = () =>
+		harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	try {
+		assert.deepEqual(sections(), ["unread", "running", "today"]);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			2,
+		);
+		assert.equal(
+			harness.container.querySelectorAll("[data-session-row-button]").length,
+			3,
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="running"] .lucide-loader-circle',
+			),
+		);
+		const previous = button();
+		previous.focus();
+		await act(async () =>
+			store.getState().applyAttention(
+				SESSION,
+				unread(SESSION, {
+					human_unread: null,
+					unseen: false,
+					revision: [4, 4],
+				}),
+			),
+		);
+		assert.deepEqual(sections(), ["running", "today"]);
+		assert.ok(
+			button() !== previous && document.activeElement === button(),
+			"the new row keeps keyboard focus",
+		);
+		assert.equal(button().tabIndex, 0);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+	} finally {
+		await harness.unmount();
+	}
+});
+
 test("the control is a stop in the ↑/↓ walk, before the section's first row", async () => {
 	/*
 	 * THE CONTRACT IS ABOUT THE WALK, NOT ABOUT A COUNT. The tight form this
@@ -930,12 +1386,8 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 			superseded: [],
 			unknown: [],
 		});
-		/*
-		 * The stop the control sat in front of - the section's own first conversation
-		 * row, read the way the walk case above reads it. The app's own hand-off
-		 * targets exactly this element: the first `[data-chat-row]` of the list
-		 * panel once the control has unmounted.
-		 */
+		// Clearing Unread can remove the entire section. Its first conversation
+		// remounts under a date; compare identities, not detached React nodes.
 		const firstRow = harness.sectionFirstRow();
 		assert.ok(firstRow, "the list's first conversation row is missing");
 		const control = harness.control();
@@ -954,15 +1406,20 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 			null,
 			"the control is still rendered with nothing left to clear",
 		);
-		assert.equal(
-			document.activeElement,
-			firstRow,
-			"focus did not land on the list's first row",
+		const firstVisible = harness.container.querySelector(
+			'[data-sidebar-region="chats"] [data-session-row-button]',
 		);
-		assert.notEqual(
-			document.activeElement,
-			document.body,
-			"focus was left on <body>, so the next Tab leaves the list",
+		assert.ok(
+			firstVisible && document.activeElement === firstVisible,
+			"focus did not land on the list's first live row",
+		);
+		assert.equal(
+			firstVisible.dataset.sessionRowButton,
+			firstRow.dataset.sessionRowButton,
+		);
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="unread"]'),
+			null,
 		);
 	} finally {
 		await harness.unmount();

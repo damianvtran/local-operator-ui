@@ -1,0 +1,139 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "ur",
+	"namespace": "ui.chat.sidebar",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "5e6fb1fccc52",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator": true
+	},
+	"instance": "5e6fb1fccc52-d2-ur",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0092edd70bcf",
+		"job": "3287013d3f3a",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Manager confirmed the launch and completed job served this model; no fallback indicated. Two new keys only."
+	},
+	"base": "4c995526cd1d46e22c69477456ffda9514e1ec1f",
+	"source_state": "Uncommitted D2 catalogue delta. File hashes bind the reviewed bytes.",
+	"scope": "D2: two new keys against English and context; 97 existing messages unchanged, not re-audited. Catalogue runtime and text preflight, not product wiring or native UI QA.",
+	"keys_audited": [
+		"ui.chat.sidebar.mark_all_read.results_label",
+		"ui.chat.sidebar.notice_read_scope"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.sidebar.json",
+		"context": "src/i18n/catalogues/en/ui.chat.sidebar.context.json",
+		"ur": "src/i18n/catalogues/ur/ui.chat.sidebar.json"
+	},
+	"sha256": {
+		"en": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+		"context": "989521412bf273428a8280f3347c29a3aadff519daaf74ccca2ed953283b4f9f",
+		"ur": "0b2f4e7a93c1b54ded3a0922892d46716f67e3051d9fb6ec0e483e553fcd049d"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	],
+	"previous_row_translator": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"note": "ui.chat.sidebar.groups.attention only, job a2b1be97bb17. Prior translator metadata is preserved in i18n/receipts/5e6fb1fccc52-attention-ur.json."
+	},
+	"previous_receipt": "i18n/receipts/5e6fb1fccc52-attention-ur.json",
+	"previous_receipt_sha256": "009a85d63b4306562130e47c50b463cb35fee412d15d48941e5f6e97dec1107b",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audit_notes": [
+		"The number is the count of chat results. No promise to clear agent notices or resolve decisions. The separate instruction directs readers to the localized Notifications destination.",
+		"نتیجے / نتائج and پڑھا ہوا / پڑھے ہوئے agree. Respectful پڑھیں points to اطلاعات. Latin digit runs, logical order and Urdu punctuation are intact."
+	],
+	"checks": {
+		"key_parity": true,
+		"added": 2,
+		"unchanged": 97,
+		"normalization": "NFC",
+		"manual_bidi_controls": 0,
+		"icu": "One cardinal count; all locale categories with one # each. Hint is literal, no arguments. No markup or command tokens.",
+		"runtime": "Bundled t() and translateRaw() via esbuild in Node. Each result compared with the selected ICU arm and Intl.NumberFormat. Missing count returned the key.",
+		"counts": [
+			0,
+			1,
+			2,
+			3,
+			4,
+			5,
+			11,
+			12,
+			14,
+			20,
+			21,
+			22,
+			25,
+			101,
+			111,
+			1234,
+			1000000,
+			1500000,
+			2000000,
+			1.5
+		],
+		"examples": {
+			"other": "0 نتائج کو پڑھے ہوئے نشان زد کریں",
+			"one": "1 نتیجے کو پڑھا ہوا نشان زد کریں"
+		},
+		"notification_destination": "اطلاعات",
+		"hint": "ایجنٹس کی اپ ڈیٹس اطلاعات میں پڑھیں۔",
+		"scope_joined_example": "2 نہ پڑھی گئی چیٹس کو پڑھا ہوا نشان زد کریں۔ ایجنٹس کی اپ ڈیٹس اطلاعات میں پڑھیں۔",
+		"pseudo_en_XA": {
+			"hint": "[Reeaad aageent uupdaatees iin Nootiifiicaatiioons.]",
+			"labels": [
+				"[Maark 1 reesuult reeaad]",
+				"[Maark 2 reesuults reeaad]"
+			]
+		},
+		"geometry": {
+			"method": "CoreText system medium 12pt nominal, rounded up. Content thresholds from the existing markAllReadShedWidth function on the translated output. Preflight only, not browser or native frame evidence.",
+			"helper_sha256": "5b59df30068b92fb7a721fe4f53f0ff35499f173cfae6e5287ac2cc3d220a8eb",
+			"samples": {
+				"1": {
+					"width": 158,
+					"threshold": 291
+				},
+				"2": {
+					"width": 167,
+					"threshold": 291
+				},
+				"12": {
+					"width": 173,
+					"threshold": 291
+				},
+				"1234": {
+					"width": 192,
+					"threshold": 291
+				},
+				"1000000": {
+					"width": 218,
+					"threshold": 291
+				}
+			}
+		}
+	},
+	"manifest": "i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+}

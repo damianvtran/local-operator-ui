@@ -6,6 +6,7 @@ import {
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
 import { t } from "../../../../i18n";
+import { sidebarReadToken } from "../../../../shared/completion-attention";
 
 /*
  * The decisions behind the sidebar's bulk read receipt, kept out of the
@@ -70,6 +71,7 @@ export type MarkAllReadCopy = {
 
 export const markAllReadCopy = (
 	rows: CanonicalSessionRow[],
+	hasNotices = false,
 ): MarkAllReadCopy => {
 	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
 	const count = ackable.length;
@@ -92,7 +94,7 @@ export const markAllReadCopy = (
 	 * sentence exists for.
 	 */
 	const tokenless = rows.filter(
-		(row) => unreadMarkKind(row) !== null && !row.attention?.completion_token,
+		(row) => unreadMarkKind(row) !== null && !sidebarReadToken(row.attention),
 	).length;
 	/*
 	 * Each clause is a SENTENCE that carries its own full stop, and the two are joined
@@ -130,20 +132,26 @@ export const markAllReadCopy = (
 					}),
 				})
 			: chats;
+	// Reuse the locale's sentence spacing for both exclusions. An unsupported
+	// ID does carry a token; a notification is not a completion at all.
+	const receiptScope =
+		unsupported > 0
+			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+					chats: scope,
+					tokenless: staysUnread(unsupported),
+				})
+			: scope;
 	return {
 		count,
-		// Read at call time: the sidebar calls `markAllReadCopy` in its render and
-		// subscribes to the locale, so the label follows the language picker.
+		// Keep the count with its verb: a bare catalogue total beside Unread
+		// looks like a section count. Explain the separate notice scope below.
 		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
-		// The existing joiner supplies the locale's sentence spacing. Don't call
-		// unsupported IDs tokenless: they do carry a completion token.
-		scope:
-			unsupported > 0
-				? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-						chats: scope,
-						tokenless: staysUnread(unsupported),
-					})
-				: scope,
+		scope: hasNotices
+			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+					chats: receiptScope,
+					tokenless: t("ui.chat.sidebar.notice_read_scope"),
+				})
+			: receiptScope,
 		nameSuffix:
 			elsewhere > 0
 				? t("ui.chat.sidebar.mark_all_read.name_suffix_elsewhere", {
