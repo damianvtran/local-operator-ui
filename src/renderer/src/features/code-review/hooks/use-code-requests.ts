@@ -2,12 +2,9 @@
  * The Code review pane's data layer: one query, one refresh mutation, and the
  * desktop-feed invalidation that keeps the row list honest.
  *
- * ONE KEY, SHARED BY THREE SURFACES. The pane, the rail item and the composer
- * chip all read the same ledger for the same session, so they read the same
- * key (`["desktop", "code-requests", sessionId]`) through this hook; a fourth
- * spelling of the key is how a rail count and the pane it opens come to
- * disagree. The key module exports it so the refresh mutation and the feed
- * invalidation cannot drift from the reads.
+ * ONE SESSION PREFIX. The pane and mounted inline pills share the full ledger;
+ * closed-drawer badges read the compact summary sub-key. The refresh mutation
+ * and feed invalidate both together, without making a badge load the full list.
  *
  * FRESHNESS (design record §D.5). Three writers, and none of them is a timer
  * the app forgot about:
@@ -32,7 +29,10 @@
  * older backend and paint an error the user cannot act on.
  */
 
-import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
+import {
+	backendErrorKind,
+	retryDesktopQuery,
+} from "@shared/api/local-operator/backend-error";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
@@ -41,8 +41,8 @@ import {
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { hashKey, useMutation, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type {
 	DesktopCodeRequestRefreshReceipt,
 	DesktopCodeRequestRow,
@@ -64,6 +64,12 @@ export const codeRequestsKeys = {
 	sessionSummary: (sessionId: string) =>
 		["desktop", "code-requests", sessionId, "summary"] as const,
 };
+
+// Follow the lifetime of this client's session query, including remounts, but
+// never carry a watermark or a refusal across cache eviction or client changes.
+const feedRevisions = new WeakMap<object, number>();
+const refusedReads = new WeakSet<object>();
+const LEDGER_STALE_MS = 10_000;
 
 export type CodeRequestsPoll = {
 	/**
@@ -192,42 +198,103 @@ export function useCodeRequests(
 	sessionId: string | null,
 	poll: CodeRequestsPoll,
 ) {
+	useCodeRequestsFeedInvalidation(sessionId);
+	const { query, refused, enabled } = useCodeRequestsQuery(sessionId, poll);
+	// Keep the tracked result intact on ordinary transcript renders. Only
+	// the enabled session reader may offer a retry after a sticky refusal.
+	const result: typeof query & { retryRefused?: typeof query.refetch } =
+		refused && enabled ? { ...query, retryRefused: query.refetch } : query;
+	return result;
+}
+
+/**
+ * A conversation already watches the feed through useCodeRequests above. A
+ * conversation with inline chips can observe the full ledger without a second
+ * invalidator replaying the last frame.
+ */
+export function useCodeRequestsQuery(
+	sessionId: string | null,
+	poll: CodeRequestsPoll,
+) {
 	const { client, provided } = useOptionalQueryClient();
 	const capabilities = useDesktopCapabilities();
 	const capable = desktopFeatureEnabled(capabilities.data, "code_requests");
 	const summaryOnly = poll.summaryOnly ?? !poll.visible;
-	useCodeRequestsFeedInvalidation(sessionId, provided);
-	return useQuery(
+	const enabled = codeRequestsEnabled({
+		sessionId,
+		capable,
+		pollEnabled: poll.enabled ?? true,
+		provided,
+	});
+	const queryKey = summaryOnly
+		? codeRequestsKeys.sessionSummary(sessionId ?? "")
+		: codeRequestsKeys.session(sessionId ?? "");
+	// This also runs on transcript renders. Address the exact key rather than
+	// scanning the client's entire cache for every streamed delta.
+	const ledger = () => client.getQueryCache().get(hashKey(queryKey));
+	const query = useQuery(
 		{
-			queryKey: summaryOnly
-				? codeRequestsKeys.sessionSummary(sessionId ?? "")
-				: codeRequestsKeys.session(sessionId ?? ""),
-			enabled: codeRequestsEnabled({
-				sessionId,
-				capable,
-				pollEnabled: poll.enabled ?? true,
-				provided,
-			}),
-			queryFn: ({ signal }) =>
-				desktopResult<DesktopCodeRequestsList>(
-					{
-						op: "code_requests.list",
-						sessionId: sessionId ?? "",
-						...(summaryOnly ? { summaryOnly: true } : {}),
-					},
-					{ signal },
-				),
+			queryKey,
+			enabled,
+			subscribed: enabled,
+			queryFn: async ({ signal }) => {
+				const entry = ledger();
+				try {
+					const data = await desktopResult<DesktopCodeRequestsList>(
+						{
+							op: "code_requests.list",
+							sessionId: sessionId ?? "",
+							...(summaryOnly ? { summaryOnly: true } : {}),
+						},
+						{ signal },
+					);
+					if (
+						entry &&
+						!signal.aborted &&
+						(data.session_id == null || data.session_id === sessionId)
+					) {
+						refusedReads.delete(entry);
+					}
+					return data;
+				} catch (error) {
+					// A retry clears failureReason; don't resurrect the preceding
+					// successful read until the desktop accepts a new one.
+					if (
+						entry &&
+						!signal.aborted &&
+						backendErrorKind(error) === "unauthorized"
+					) {
+						refusedReads.add(entry);
+						if (summaryOnly && sessionId) {
+							// Session access was refused. A later compact success
+							// cannot vouch for cached detail omitted from that sample.
+							// Expire it without starting a read until there is demand.
+							const full = client
+								.getQueryCache()
+								.get(hashKey(codeRequestsKeys.session(sessionId)));
+							if (full?.state.data) {
+								refusedReads.add(full);
+								full.invalidate();
+							}
+						}
+					}
+					throw error;
+				}
+			},
 			// Keep rail/chip counts and attention dot steady across the
 			// `sessionSummary` -> `session` key transition when opening the drawer.
 			placeholderData:
 				!summaryOnly && sessionId
-					? () =>
-							client.getQueryData<DesktopCodeRequestsList>(
-								codeRequestsKeys.sessionSummary(sessionId),
-							)
+					? () => {
+							const key = codeRequestsKeys.sessionSummary(sessionId);
+							const sample = client.getQueryCache().get(hashKey(key));
+							if (sample && !refusedReads.has(sample)) {
+								return client.getQueryData<DesktopCodeRequestsList>(key);
+							}
+						}
 					: undefined,
 			retry: retryDesktopQuery,
-			staleTime: 10_000,
+			staleTime: LEDGER_STALE_MS,
 			refetchInterval: (query) =>
 				intervalFor(
 					query.state.data as DesktopCodeRequestsList | undefined,
@@ -237,6 +304,17 @@ export function useCodeRequests(
 		},
 		client,
 	);
+	const entry = ledger();
+	return {
+		enabled,
+		query,
+		available: capable && provided,
+		feedRevision: entry && feedRevisions.get(entry),
+		refused:
+			backendErrorKind(query.failureReason) === "unauthorized" ||
+			(entry && refusedReads.has(entry)),
+		stale: useCallback(() => entry?.isStaleByTime(LEDGER_STALE_MS), [entry]),
+	};
 }
 
 /**
@@ -253,10 +331,7 @@ export function useCodeRequests(
  */
 const CODE_REQUESTS_FEED_PICK = ["codeRequestsRevision"] as const;
 
-function useCodeRequestsFeedInvalidation(
-	sessionId: string | null,
-	provided: boolean,
-) {
+function useCodeRequestsFeedInvalidation(sessionId: string | null) {
 	// Only re-render when code_requests frames arrive, not on every feed tick.
 	const { codeRequestsRevision } = useDesktopFeed({
 		pick: CODE_REQUESTS_FEED_PICK,
@@ -267,7 +342,7 @@ function useCodeRequestsFeedInvalidation(
 	 * invalidation against a client nobody reads - `provided` false
 	 * short-circuits the client read and the effect.
 	 */
-	const { client: queryClient } = useOptionalQueryClient();
+	const { client: queryClient, provided } = useOptionalQueryClient();
 	const applied = useRef<{ sessionId: string; revision: number } | null>(null);
 	useEffect(() => {
 		if (!provided) return;
@@ -278,7 +353,18 @@ function useCodeRequestsFeedInvalidation(
 		);
 		if (next === applied.current) return;
 		applied.current = next;
-		if (!sessionId) return;
+		if (!sessionId || !next) return;
+		// Invalidation joins a first GET that has no cached data. Its eventual
+		// success clears isInvalidated even when it predates this frame.
+		const full = queryClient
+			.getQueryCache()
+			.get(hashKey(codeRequestsKeys.session(sessionId)));
+		if (full) {
+			feedRevisions.set(
+				full,
+				Math.max(feedRevisions.get(full) ?? 0, next.revision),
+			);
+		}
 		void queryClient.invalidateQueries({
 			queryKey: codeRequestsKeys.session(sessionId),
 		});
