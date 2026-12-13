@@ -80,6 +80,7 @@ mkdirSync(CACHE, { recursive: true });
 const bundle = await build({
 	stdin: {
 		contents: `
+			export { ChecklistContext, createChecklist } from "./src/renderer/src/features/chat/components/checklist";
 			export { MarkdownRenderer, StreamingMarkdown } from "./src/renderer/src/features/chat/components/markdown-renderer";
 			export { ProjectMarkdown } from "./src/renderer/src/features/projects/project-markdown";
 			export { TeamBridgeMarkdown } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
@@ -121,6 +122,8 @@ const bundle = await build({
 const bundlePath = resolve(CACHE, "streaming-markdown-parity.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const {
+	ChecklistContext,
+	createChecklist,
 	MarkdownRenderer,
 	StreamingMarkdown,
 	ProjectMarkdown,
@@ -1130,6 +1133,275 @@ test("a closed block asks once per spelling; the open tail and every delta ask n
 			"when the tail's own block closes it is scanned once, like any closed block",
 		);
 	} finally {
+		dom.restore();
+	}
+});
+
+test("assistant checklist: repeated rows stay independent across the Markdown cache", async () => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	const content =
+		"# Packing list\n- [ ] Tea\n- [x] Coffee\n- [X] Coffee\n  - [ ] **Cup** [link](https://example.test)\n- bullet\n\n```md\n- [ ] Code\n```\n- [ ] 🍵";
+	const changes = [];
+	let state = { revision: 0, items: {} };
+	const store = createChecklist(async (change) => {
+		if (change) {
+			changes.push(change);
+			state = {
+				revision: 1,
+				items: { second: { 3: { ...change, revision: 1 } } },
+			};
+		}
+		return state;
+	});
+	try {
+		await act(async () =>
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					...["first", "second"].map((checklistMessageId) =>
+						createElement(MarkdownRenderer, {
+							content,
+							checklistMessageId,
+							key: checklistMessageId,
+						}),
+					),
+				),
+			),
+		);
+		const controls = [...container.querySelectorAll('[role="checkbox"]')];
+		assert.equal(controls.length, 10);
+		const states = () =>
+			controls.map((node) => node.getAttribute("aria-checked") === "true");
+		assert.deepEqual(states(), [
+			false,
+			true,
+			true,
+			false,
+			false,
+			false,
+			true,
+			true,
+			false,
+			false,
+		]);
+		const labels = container.querySelectorAll("label.lo-checklist-row");
+		assert.equal(labels.length, controls.length);
+		assert.equal(
+			labels[2].textContent.trim(),
+			"Coffee",
+			"a child label is not part of its parent",
+		);
+		assert.ok(
+			controls.every((node) => node.classList.contains("rounded-full")),
+		);
+		assert.equal(container.querySelectorAll("label a").length, 2);
+		const selection = dom.window.getSelection();
+		selection.selectAllChildren(labels[0]);
+		await act(async () => labels[0].click());
+		selection.removeAllRanges();
+		assert.equal(changes.length, 0, "a text selection must not toggle a task");
+		await act(async () =>
+			container.querySelectorAll("label strong")[1].click(),
+		);
+		assert.equal(labels[8].dataset.checked, "true");
+		assert.equal(labels[3].dataset.checked, "false");
+		assert.deepEqual(changes, [
+			{
+				message_id: "second",
+				index: 3,
+				source: "1a9c9c70",
+				checked: true,
+				expected_revision: 0,
+			},
+		]);
+		assert.deepEqual(states(), [
+			false,
+			true,
+			true,
+			false,
+			false,
+			false,
+			true,
+			true,
+			true,
+			false,
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("assistant checklist: GFM eligibility and indices stay tied to the whole projected answer", async () => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const changes = [];
+	dom.window.api = {
+		desktop: {
+			request: async ({ op, change }) => {
+				if (op === "sessions.checklist.set") changes.push(change);
+				else if (op !== "sessions.checklist")
+					return { status: 404, body: null };
+				return { status: 200, body: { result: { revision: 0, items: {} } } };
+			},
+		},
+	};
+	const cases = [
+		{
+			text: "- ```md\n  - [x] ExampleInItem\n  ```\n- [ ] RealItem",
+			labels: ["RealItem"],
+			source: "a35b6a98",
+		},
+		{
+			text: "- normal\n\n      - [x] indented_example\n\n- [ ] Actual",
+			labels: ["Actual"],
+			source: "6bd8bde1",
+		},
+		{
+			text: "- [ ] Parent\n  continuation\n    - [ ] Nested",
+			labels: ["Parent", "Nested"],
+			source: "367eb71c",
+		},
+		{
+			text: "    - [ ] Example\n\n- [ ] Work",
+			labels: ["Work"],
+			source: "6ab4e564",
+		},
+		{
+			text: "<reply-to>Old plan\n- [ ] Tea\n</reply-to>\n\n- [ ] Tea\n- [x] Coffee",
+			labels: ["Tea", "Coffee"],
+			source: "401d3990",
+		},
+	];
+	try {
+		for (const [i, { text, labels, source }] of cases.entries()) {
+			const id = `answer-${i}`;
+			const sessionId = "aa0000000001";
+			const message = { id, role: "assistant", tool_calls: [], content: [] };
+			const streaming = applyEvent(
+				EMPTY_TRANSCRIPT,
+				{ type: "message_start", message },
+				1,
+			);
+			const transcript = applyEvent(
+				streaming,
+				{
+					type: "message_end",
+					message: { ...message, content: [{ type: "text", text }] },
+				},
+				2,
+			);
+			await act(async () =>
+				root.render(
+					createElement(
+						QueryClientProvider,
+						{ client },
+						createElement(CanonicalTranscript, {
+							transcript,
+							frontend: { session_id: sessionId },
+							conversationId: sessionId,
+							gate: null,
+							waiting: false,
+							starting: false,
+							loadingOlder: false,
+							onLoadOlder: async () => true,
+							containerRef: React.createRef(),
+							isSmallView: false,
+							status: "live",
+							failure: null,
+							awaitingHydration: false,
+							onReconnect: () => {},
+						}),
+					),
+				),
+			);
+			const rows = [...container.querySelectorAll("label.lo-checklist-row")];
+			assert.equal(rows.length, labels.length, text);
+			for (const [n, row] of rows.entries())
+				assert.ok(
+					row.textContent.trim().startsWith(labels[n]),
+					row.textContent,
+				);
+			assert.equal(
+				container.querySelectorAll('input[type="checkbox"][disabled]').length,
+				0,
+			);
+			await act(async () =>
+				rows
+					.filter((row) => row.dataset.checked === "false")
+					.at(-1)
+					.click(),
+			);
+			assert.deepEqual(changes.at(-1), {
+				message_id: id,
+				index: 1,
+				source,
+				checked: true,
+				expected_revision: 0,
+			});
+		}
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		dom.restore();
+	}
+});
+
+test("assistant checklist: retry the first read once per conversation and retain usable state on poll failures", async (t) => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let reads = 0;
+	const changes = [];
+	const store = createChecklist(async (change) => {
+		if (change) {
+			changes.push(change);
+			if (changes.length === 1) throw new Error("rejected");
+		} else if (++reads !== 2) throw new Error("offline");
+		return { revision: 0, items: {} };
+	});
+	try {
+		await act(async () =>
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					...["a", "b"].map((checklistMessageId) =>
+						createElement(MarkdownRenderer, {
+							key: checklistMessageId,
+							checklistMessageId,
+							content: "- [ ] Tea",
+						}),
+					),
+				),
+			),
+		);
+		const checkbox = container.querySelector('[role="checkbox"]');
+		assert.equal(checkbox.disabled, true);
+		assert.equal(
+			container.querySelectorAll("output.lo-checklist-note").length,
+			1,
+		);
+		for (let i = 0; i < 3; i++) await act(async () => t.mock.timers.tick(1500));
+		assert.equal(reads, 4);
+		assert.equal(checkbox.disabled, false);
+		assert.equal(container.querySelectorAll(".lo-checklist-note").length, 0);
+		await act(async () => checkbox.click());
+		assert.equal(checkbox.getAttribute("aria-checked"), "false");
+		assert.equal(container.querySelectorAll('[role="alert"]').length, 1);
+		await act(async () => checkbox.click());
+		assert.equal(changes.length, 2);
+		assert.equal(container.querySelectorAll('[role="alert"]').length, 0);
+	} finally {
+		await act(async () => root.unmount());
 		dom.restore();
 	}
 });

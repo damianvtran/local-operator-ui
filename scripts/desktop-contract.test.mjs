@@ -3472,6 +3472,32 @@ test("a ledger read outlives the old control budget and still answers", async ()
 	}
 });
 
+test("a checklist reads and sets presentation state through the session route", async () => {
+	const sessionId = "123456abcdef";
+	const change = {
+		message_id: "answer",
+		index: 3,
+		source: "1a9c9c70",
+		checked: false,
+		expected_revision: 1,
+	};
+	for (const op of ["sessions.checklist", "sessions.checklist.set"]) {
+		const write = op === "sessions.checklist.set";
+		const response = await requestDesktop(
+			{ op, sessionId, ...(write ? { change } : {}) },
+			url,
+			token,
+		);
+		assert.equal(response.status, 200);
+		assert.equal(
+			seen.at(-1).path,
+			`/v1/desktop/sessions/${sessionId}/checklist`,
+		);
+		assert.equal(seen.at(-1).method, write ? "PUT" : "GET");
+		if (write) assert.deepEqual(JSON.parse(seen.at(-1).body), change);
+	}
+});
+
 test("a pin press sends the desired state to the session's own route", async () => {
 	const sessionId = "123456abcdef";
 	const count = seen.length;

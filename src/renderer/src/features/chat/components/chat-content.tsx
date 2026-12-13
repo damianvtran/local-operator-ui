@@ -1,4 +1,4 @@
-import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
+import { ConversationCodeRequestsProvider } from "@features/code-review/conversation-code-requests-provider";
 import {
 	summarizeCodeRequests,
 	useCodeRequests,
@@ -227,7 +227,7 @@ import { QuestionDock } from "./trace/question-dock";
 
 /**
  * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
- * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * `ConversationCodeRequestsProvider` preserves memoized context identity
  * across streaming deltas on drafts, older backends, and initial load.
  */
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
@@ -2327,7 +2327,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			sessionLive: false,
 			summaryOnly: !codeReviewTabOpen,
 		});
-		const codeRequestsData = codeRequestsQuery.data;
+		const codeRequestsData =
+			!codeRequestsQuery.retryRefused &&
+			(codeRequestsQuery.data?.session_id == null ||
+				codeRequestsQuery.data.session_id === sessionId)
+				? codeRequestsQuery.data
+				: undefined;
 		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
 		const codeSummary = useMemo(
 			() => summarizeCodeRequests(codeRequestsData),
@@ -3779,12 +3784,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			</div>
 		);
 		return (
-			<CodeRequestsProvider rows={codeRows}>
+			<ConversationCodeRequestsProvider
+				rows={codeRows}
+				sessionId={sessionId}
+				revision={codeRequestsData?.revision}
+				retryRefused={codeRequestsQuery.retryRefused}
+			>
 				<ChatWorkspace header={workspaceHeader}>
 					{workspaceNotice}
 					{paneRow}
 				</ChatWorkspace>
-			</CodeRequestsProvider>
+			</ConversationCodeRequestsProvider>
 		);
 	},
 );
