@@ -284,6 +284,47 @@ export const Populated: Story = {
 	render: () => <Frame overrides={{}} />,
 };
 
+export const Paginated: Story = {
+	render: () => (
+		<Frame
+			overrides={{
+				hasMore: true,
+				totalCount: 142,
+				onLoadMore: noop,
+			}}
+		/>
+	),
+};
+
+export const LoadingMore: Story = {
+	render: () => (
+		<Frame
+			overrides={{
+				hasMore: true,
+				loadingMore: true,
+				totalCount: 142,
+				onLoadMore: noop,
+			}}
+		/>
+	),
+};
+
+export const LoadMoreError: Story = {
+	render: () => (
+		<Frame
+			overrides={{
+				hasMore: true,
+				totalCount: 142,
+				loadMoreIssue: {
+					message: "Could not read omp sessions.",
+					detail: "Cursor expired before the next page could be read.",
+				},
+				onLoadMore: noop,
+			}}
+		/>
+	),
+};
+
 const mixedSelection: ImportSettingsViewProps["selection"] = new Map([
 	["claude", new Set(["omp-2f1a"])],
 	["omp", new Set(["omp-2f1a"])],

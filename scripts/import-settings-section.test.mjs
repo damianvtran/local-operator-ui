@@ -71,8 +71,11 @@ const bundle = await build({
 					contents: `
 							import * as actual from "./src/renderer/src/features/settings/components/imports-api";
 							const mock = () => globalThis.__importMock ?? actual;
+							export const IMPORT_SESSIONS_PAGE_SIZE = actual.IMPORT_SESSIONS_PAGE_SIZE;
 							export const fetchImportSources = (...args) => mock().fetchImportSources(...args);
 							export const fetchImportSessions = (...args) => mock().fetchImportSessions(...args);
+							export const checkImportSessions = (...args) =>
+								(mock().checkImportSessions ?? actual.checkImportSessions)(...args);
 							export const previewImport = (...args) => mock().previewImport(...args);
 							export const startImport = (...args) => mock().startImport(...args);
 							export const fetchImportJob = (...args) => mock().fetchImportJob(...args);
@@ -1058,4 +1061,588 @@ test("Import more resets the collection; selecting the same IDs requires a new r
 	await ready();
 	assert.equal(calls.preview.length, 2);
 	assert.deepEqual(calls.preview[0], calls.preview[1]);
+});
+
+const thirdSession = {
+	...sessions[0],
+	sourceId: "omp-three",
+	title: "Third conversation",
+	updatedTs: 1_759_900_000,
+};
+const fourthSession = {
+	...sessions[0],
+	sourceId: "omp-four",
+	title: "Fourth conversation",
+	updatedTs: 1_759_800_000,
+};
+const claudeOlder = {
+	...claudeSession,
+	sourceId: "claude-old",
+	title: "Older Claude conversation",
+	updatedTs: 1_759_700_000,
+};
+
+test("paginated load fetches limit=50, appends older pages with dedupe, and recovers from load-more errors", async () => {
+	const sessionCalls = [];
+	let failPage2 = true;
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			sessionCalls.push({ source, options });
+			if (source === "omp" && !options?.cursor) {
+				return {
+					sessions: [sessions[0], secondSession],
+					complete: true,
+					hasMore: true,
+					nextCursor: "cur-2",
+					totalCount: 4,
+					paginated: true,
+				};
+			}
+			if (source === "omp" && options?.cursor === "cur-2") {
+				if (failPage2) {
+					failPage2 = false;
+					throw new Error("cursor read failed");
+				}
+				return {
+					// Include secondSession again to verify boundary deduplication.
+					sessions: [secondSession, thirdSession, fourthSession],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 4,
+					paginated: true,
+				};
+			}
+			return {
+				sessions: [claudeSession],
+				complete: true,
+				hasMore: false,
+				nextCursor: null,
+				totalCount: 1,
+				paginated: true,
+			};
+		},
+	});
+	await mounted(mock);
+	assert.deepEqual(sessionCalls, [{ source: "omp", options: { limit: 50 } }]);
+	assert.match(text(host), /Showing 2 of 4/);
+	assert.ok(buttonContaining("Load older conversations"));
+
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(
+		() =>
+			text(host.querySelector("[data-import-pagination]")).includes(
+				"Could not read omp sessions",
+			),
+		"load-more error",
+	);
+	// Existing rows stay visible and selectable even while page 2 failed.
+	assert.ok(row("First conversation"));
+	await selectFirst();
+	await ready();
+	assert.equal(importButton().disabled, false);
+
+	await click(
+		buttonContaining("Retry") &&
+			[...host.querySelectorAll("[data-import-pagination] button")].find(
+				(node) => text(node).includes("Retry"),
+			),
+	);
+	await waitFor(() => row("Fourth conversation"), "page 2 recovered");
+	const titles = [
+		...host.querySelectorAll('[data-import-sessions] [role="checkbox"]'),
+	].map(
+		(box) =>
+			document.getElementById(box.getAttribute("aria-labelledby"))?.textContent,
+	);
+	assert.deepEqual(titles, [
+		"First conversation",
+		"Second conversation",
+		"Third conversation",
+		"Fourth conversation",
+	]);
+	assert.equal(buttonContaining("Load older conversations"), undefined);
+	assert.doesNotMatch(text(host), /Showing 4 of 4/);
+	assert.deepEqual(sessionCalls.slice(1), [
+		{ source: "omp", options: { limit: 50, cursor: "cur-2" } },
+		{ source: "omp", options: { limit: 50, cursor: "cur-2" } },
+	]);
+});
+
+test("server-side search debounces, discards stale replies, supports search pagination, and restores browse pages with zero fetches", async () => {
+	const sessionCalls = [];
+	const slowOld = deferred();
+	const { mock, calls } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			sessionCalls.push({ source, options });
+			if (options?.query === "old") {
+				return slowOld.promise;
+			}
+			if (options?.query === "older") {
+				if (options.cursor === "search-2") {
+					return {
+						sessions: [fourthSession],
+						complete: true,
+						hasMore: false,
+						nextCursor: null,
+						totalCount: 2,
+						paginated: true,
+					};
+				}
+				return {
+					sessions: [thirdSession],
+					complete: true,
+					hasMore: true,
+					nextCursor: "search-2",
+					totalCount: 2,
+					paginated: true,
+				};
+			}
+			if (options?.query === "none") {
+				return {
+					sessions: [],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 0,
+					paginated: true,
+				};
+			}
+			if (options?.cursor === "cur-2") {
+				return {
+					sessions: [thirdSession],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 3,
+					paginated: true,
+				};
+			}
+			return {
+				sessions: [sessions[0], secondSession],
+				complete: true,
+				hasMore: true,
+				nextCursor: "cur-2",
+				totalCount: 3,
+				paginated: true,
+			};
+		},
+	});
+	await mounted(mock);
+	// Load page 2 of browse so we can confirm clearing search restores all 3 rows without refetching.
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Third conversation"), "browse page 2");
+	assert.equal(sessionCalls.length, 2);
+
+	// Rapid typing debounces before firing.
+	await setFilter("o");
+	assert.match(text(host), /Reading omp sessions/);
+	assert.doesNotMatch(text(host), /No sessions match/);
+	assert.equal(buttonContaining("Select all shown").disabled, true);
+	await setFilter("ol");
+	await setFilter("old");
+	await waitFor(
+		() => sessionCalls.some((c) => c.options?.query === "old"),
+		"debounced old search",
+	);
+	assert.equal(
+		sessionCalls.filter((c) => c.options?.query).length,
+		1,
+		"intermediate keystrokes were debounced",
+	);
+
+	// Change query while "old" is still in flight; then resolve "old" late.
+	await setFilter("older");
+	await waitFor(() => row("Third conversation"), "newer search result");
+	await act(async () =>
+		slowOld.resolve({
+			sessions: [sessions[0]],
+			complete: true,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 1,
+			paginated: true,
+		}),
+	);
+	assert.equal(
+		row("First conversation"),
+		undefined,
+		"stale search response did not overwrite newer search",
+	);
+	assert.ok(row("Third conversation"));
+	assert.match(text(host), /Showing 1 of 2/);
+
+	// Paginate within active search.
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Fourth conversation"), "search page 2");
+	assert.deepEqual(sessionCalls.at(-1), {
+		source: "omp",
+		options: { limit: 50, cursor: "search-2", query: "older" },
+	});
+	// Select a result found only via search, then clear search.
+	await click(row("Fourth conversation"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { omp: ["omp-four"] });
+
+	// Empty server search renders empty_filter (not empty_sessions).
+	await setFilter("none");
+	await waitFor(() => text(host).includes("No sessions match"), "empty search");
+	assert.doesNotMatch(text(host), /No sessions found for omp/);
+
+	// Clearing search restores browse pages 1+2 with zero extra fetches.
+	const countBeforeClear = sessionCalls.length;
+	await setFilter("");
+	await waitFor(() => row("First conversation"), "restored browse");
+	assert.ok(row("Second conversation"));
+	assert.ok(row("Third conversation"));
+	assert.equal(sessionCalls.length, countBeforeClear);
+});
+
+test("Refresh reconciles older-page active and inactive selections via imports.check in O(K)", async () => {
+	const sessionCalls = [];
+	const checkCalls = [];
+	let checkMode = "present";
+	const { mock, calls } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			sessionCalls.push({ source, options });
+			if (source === "omp") {
+				if (options?.cursor === "omp-p2") {
+					return {
+						sessions: [thirdSession],
+						complete: true,
+						hasMore: false,
+						nextCursor: null,
+						totalCount: 2,
+						paginated: true,
+					};
+				}
+				return {
+					sessions: [sessions[0]],
+					complete: true,
+					hasMore: true,
+					nextCursor: "omp-p2",
+					totalCount: 2,
+					paginated: true,
+				};
+			}
+			if (options?.cursor === "claude-p2") {
+				return {
+					sessions: [claudeOlder],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 2,
+					paginated: true,
+				};
+			}
+			return {
+				sessions: [claudeSession],
+				complete: true,
+				hasMore: true,
+				nextCursor: "claude-p2",
+				totalCount: 2,
+				paginated: true,
+			};
+		},
+		checkImportSessions: async (source, sessionIds) => {
+			checkCalls.push({ source, sessionIds });
+			if (checkMode === "throw" && source === "omp") {
+				throw new Error("check failed");
+			}
+			if (checkMode === "incomplete" && source === "omp") {
+				return { sessions: [], complete: false };
+			}
+			if (checkMode === "missing" && source === "claude") {
+				return { sessions: [], complete: true };
+			}
+			return {
+				sessions: [source === "omp" ? thirdSession : claudeOlder].filter((r) =>
+					sessionIds.includes(r.sourceId),
+				),
+				complete: true,
+			};
+		},
+	});
+	await mounted(mock);
+	// Load page 2 on omp and select older row (omp-three).
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Third conversation"), "omp page 2");
+	await click(row("Third conversation"));
+	await ready();
+	// Switch to Claude, load page 2, and select older row (claude-old).
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "claude page 1");
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Older Claude conversation"), "claude page 2");
+	await click(row("Older Claude conversation"));
+	await ready();
+	// Switch back to omp so omp is active and claude is inactive.
+	await chooseSource("omp");
+	await waitFor(() => row("First conversation"), "back to omp");
+
+	sessionCalls.length = 0;
+	checkCalls.length = 0;
+
+	// Refresh 1: both older-page picks verified via imports.check; claude NOT browsed!
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(sessionCalls, [{ source: "omp", options: { limit: 50 } }]);
+	assert.deepEqual(
+		checkCalls.sort((a, b) => a.source.localeCompare(b.source)),
+		[
+			{ source: "claude", sessionIds: ["claude-old"] },
+			{ source: "omp", sessionIds: ["omp-three"] },
+		],
+	);
+	assert.deepEqual(calls.preview.at(-1).sessionIds, {
+		claude: ["claude-old"],
+		omp: ["omp-three"],
+	});
+
+	// Switching to claude lazily loads claude page 1 (Refresh did not cache empty list).
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "lazy claude page 1");
+	assert.deepEqual(sessionCalls.at(-1), {
+		source: "claude",
+		options: { limit: 50 },
+	});
+	await chooseSource("omp");
+	await waitFor(() => row("First conversation"), "omp again");
+
+	// Refresh 2: incomplete check retains omp-three and blocks import.
+	checkMode = "incomplete";
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read omp sessions"),
+		"incomplete check notice",
+	);
+	assert.equal(row("Third conversation").getAttribute("aria-checked"), "true");
+	assert.equal(importButton().disabled, true);
+
+	// Refresh 3: check throws on omp -> still retained and blocked.
+	checkMode = "throw";
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read omp sessions"),
+		"thrown check notice",
+	);
+	assert.equal(row("Third conversation").getAttribute("aria-checked"), "true");
+	assert.equal(importButton().disabled, true);
+
+	// Refresh 4: omp recovers and claude-old is confirmed missing -> prunes claude-old only!
+	checkMode = "missing";
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { omp: ["omp-three"] });
+});
+
+test("legacy bridge never sends pagination params or imports.check; paginated bridge wires both cleanly", async () => {
+	const endpoints = [];
+	let paginatedCore = false;
+	dom.window.api = {
+		desktop: {
+			request: async (raw) => {
+				const request = desktopRequestSchema.parse(raw);
+				const endpoint = desktopEndpoint(request);
+				endpoints.push({ op: request.op, endpoint });
+				switch (request.op) {
+					case "imports.sources":
+						return ok({
+							sources: sources.map(({ sessionCount, ...source }) => ({
+								...source,
+								session_count: paginatedCore ? null : sessionCount,
+								availability: paginatedCore ? null : source.availability,
+							})),
+							supports_source_scoped_batches: true,
+							...(paginatedCore ? { supports_session_pagination: true } : {}),
+						});
+					case "imports.sessions": {
+						const all = wireSessions.filter(
+							(row) => row.source === request.source,
+						);
+						if (!paginatedCore) {
+							return ok({ sessions: all });
+						}
+						const filtered = request.query
+							? all.filter((row) =>
+									row.title.toLowerCase().includes(request.query.toLowerCase()),
+								)
+							: all;
+						if (request.cursor === "p2") {
+							return ok({
+								sessions: filtered.slice(1),
+								complete: true,
+								has_more: false,
+								next_cursor: null,
+								total_count: filtered.length,
+							});
+						}
+						return ok({
+							sessions: filtered.slice(0, 1),
+							complete: true,
+							has_more: filtered.length > 1,
+							next_cursor: filtered.length > 1 ? "p2" : null,
+							total_count: filtered.length,
+						});
+					}
+					case "imports.check":
+						return ok({
+							sessions: wireSessions.filter(
+								(row) =>
+									row.source === request.source &&
+									request.sessionIds.includes(row.source_id),
+							),
+							complete: true,
+						});
+					case "imports.preview":
+						return ok({
+							total_sessions: Object.values(endpoint.body.session_ids).flat()
+								.length,
+							total_messages: 4,
+							message_counts_estimated: true,
+							total_compactions: 0,
+							total_memory_records: 0,
+							projected_memory_tokens: 0,
+							projected_global_tokens: 0,
+							warnings: [],
+							instruction_review_paths: [],
+						});
+					default:
+						throw new Error(`Unexpected op: ${request.op}`);
+				}
+			},
+		},
+	};
+	// 1. Legacy core: bare GET, client-side filter, no imports.check.
+	await mounted();
+	assert.deepEqual(
+		endpoints
+			.filter((e) => e.op === "imports.sessions")
+			.map((e) => e.endpoint.path),
+		["/v1/desktop/imports/sessions?source=omp"],
+	);
+	await setFilter("Second");
+	assert.ok(row("Second conversation"));
+	assert.equal(row("First conversation"), undefined);
+	assert.equal(
+		endpoints.filter((e) => e.op === "imports.sessions").length,
+		1,
+		"legacy search stays client-side",
+	);
+	await click(row("Second conversation"));
+	await ready();
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.equal(
+		endpoints.some((e) => e.op === "imports.check"),
+		false,
+		"legacy core never receives imports.check",
+	);
+
+	// 2. Upgrade to modern paginated core on next Refresh.
+	endpoints.length = 0;
+	paginatedCore = true;
+	await setFilter("");
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(
+		endpoints
+			.filter((e) => e.op === "imports.sessions")
+			.map((e) => e.endpoint.path),
+		["/v1/desktop/imports/sessions?source=omp&limit=50"],
+	);
+	assert.deepEqual(
+		endpoints.filter((e) => e.op === "imports.check").map((e) => e.endpoint),
+		[
+			{
+				path: "/v1/desktop/imports/sessions/check",
+				method: "POST",
+				body: {
+					source: "omp",
+					session_ids: ["omp-two"],
+					include_subagents: false,
+				},
+			},
+		],
+	);
+});
+
+test("rapid source switches do not clobber each other; load-more dedupes concurrent triggers and handles partial page 2", async () => {
+	const slowPage2 = deferred();
+	const slowClaude = deferred();
+	let page2Calls = 0;
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "claude") return slowClaude.promise;
+			if (options?.cursor === "cur-2") {
+				page2Calls += 1;
+				return slowPage2.promise;
+			}
+			return {
+				sessions: [sessions[0], secondSession],
+				complete: true,
+				hasMore: true,
+				nextCursor: "cur-2",
+				totalCount: 4,
+				paginated: true,
+			};
+		},
+	});
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	// Same-frame double click on Load older conversations fires only 1 fetch.
+	const more = buttonContaining("Load older conversations");
+	await act(async () => {
+		more.click();
+		more.click();
+	});
+	assert.equal(page2Calls, 1);
+	// Switch to Claude while omp page 2 is pending, then switch back before Claude settles.
+	await chooseSource("Claude Code");
+	await chooseSource("omp");
+	// Resolve Claude after switching away -> ignored; resolve omp page 2 as partial (`complete: false`).
+	await act(async () => {
+		slowClaude.resolve({
+			sessions: [claudeSession],
+			complete: true,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 1,
+			paginated: true,
+		});
+		slowPage2.resolve({
+			sessions: [thirdSession],
+			complete: false,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 3,
+			paginated: true,
+		});
+	});
+	await waitFor(() => row("Third conversation"), "partial page 2 landed");
+	assert.ok(row("First conversation"));
+	assert.match(text(host), /Could not read omp sessions/);
+	// Verified page-1 selection stays importable despite partial page 2.
+	assert.equal(importButton().disabled, false);
 });

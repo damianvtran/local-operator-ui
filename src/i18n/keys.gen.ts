@@ -14350,6 +14350,8 @@ export type MessageParams = {
 	"ui.settings.imports.import_another": undefined;
 	"ui.settings.imports.import_button": { count: number };
 	"ui.settings.imports.importing": undefined;
+	"ui.settings.imports.load_more": undefined;
+	"ui.settings.imports.loading_more": undefined;
 	"ui.settings.imports.loading_preview": undefined;
 	"ui.settings.imports.loading_sessions": { source: string };
 	"ui.settings.imports.loading_sources": undefined;
@@ -14408,6 +14410,7 @@ export type MessageParams = {
 	"ui.settings.imports.session_meta": { messages: number; compactions: number };
 	"ui.settings.imports.session_pending": undefined;
 	"ui.settings.imports.session_updated": { date: string };
+	"ui.settings.imports.shown_count": { shown: number; total: number };
 	"ui.settings.imports.source_heading": undefined;
 	"ui.settings.imports.source_not_found": undefined;
 	"ui.settings.imports.source_sessions": { count: number };

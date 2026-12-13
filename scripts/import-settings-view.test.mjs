@@ -74,9 +74,9 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { ImportSettingsView } from "./src/renderer/src/features/settings/components/import-settings-view";
-			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, importSelectionScope } from "./src/renderer/src/features/settings/components/imports-model";
-			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
-			export { fetchImportSources, previewImport, startImport, fetchImportJob } from "./src/renderer/src/features/settings/components/imports-api";
+			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, importSelectionScope, mergeSessionPages } from "./src/renderer/src/features/settings/components/imports-model";
+			export { desktopEndpoint, desktopRequestSchema, desktopRequestByteBudget, IMPORT_SESSIONS_DEFAULT_LIMIT, IMPORT_SESSIONS_MAX_LIMIT, IMPORT_SEARCH_MAX_CHARS } from "./src/shared/desktop-contract";
+			export { fetchImportSources, fetchImportSessions, checkImportSessions, previewImport, startImport, fetchImportJob, IMPORT_SESSIONS_PAGE_SIZE } from "./src/renderer/src/features/settings/components/imports-api";
 		`,
 		loader: "tsx",
 		resolveDir: ROOT,
@@ -98,12 +98,20 @@ const {
 	MAX_IMPORT_SESSIONS,
 	selectAllWithinCap,
 	importSelectionScope,
+	mergeSessionPages,
 	desktopEndpoint,
 	desktopRequestSchema,
+	desktopRequestByteBudget,
+	IMPORT_SESSIONS_DEFAULT_LIMIT,
+	IMPORT_SESSIONS_MAX_LIMIT,
+	IMPORT_SEARCH_MAX_CHARS,
 	fetchImportSources,
+	fetchImportSessions,
+	checkImportSessions,
 	previewImport,
 	startImport,
 	fetchImportJob,
+	IMPORT_SESSIONS_PAGE_SIZE,
 } = await import(`file://${bundlePath}`);
 
 const React = await import("react");
@@ -952,4 +960,392 @@ test("the API client maps the control-plane envelope and keeps the request expli
 	assert.equal(requests[1].requireSourceScopedBatches, true);
 	assert.equal(requests[2].requireSourceScopedBatches, true);
 	Reflect.deleteProperty(globalThis.window, "api");
+});
+
+test("mergeSessionPages appends older rows and deduplicates boundary overlaps", () => {
+	const page1 = [sessions[0], sessions[1]];
+	const older = { ...sessions[0], sourceId: "omp-three", title: "Older chat" };
+	const merged = mergeSessionPages(page1, [sessions[1], older, older]);
+	assert.deepEqual(
+		merged.map((row) => row.sourceId),
+		["omp-one", "omp-two", "omp-three"],
+	);
+	assert.equal(mergeSessionPages(page1, [sessions[0]]), page1);
+	assert.equal(mergeSessionPages(page1, []), page1);
+	assert.deepEqual(
+		mergeSessionPages([], [older, older]).map((row) => row.sourceId),
+		["omp-three"],
+	);
+});
+
+test("desktop contract validates and serializes paginated imports.sessions and imports.check", () => {
+	assert.equal(IMPORT_SESSIONS_DEFAULT_LIMIT, IMPORT_SESSIONS_PAGE_SIZE);
+	assert.equal(
+		desktopRequestByteBudget("imports.check"),
+		desktopRequestByteBudget("imports.start"),
+	);
+	assert.ok(
+		desktopRequestByteBudget("imports.check") >
+			desktopRequestByteBudget("imports.sessions"),
+	);
+	assert.deepEqual(
+		desktopEndpoint({
+			op: "imports.sessions",
+			source: "omp",
+			limit: 50,
+			cursor: "cur_123",
+			query: "  hello world  ",
+			includeSubagents: true,
+		}),
+		{
+			path: "/v1/desktop/imports/sessions?source=omp&include_subagents=true&limit=50&cursor=cur_123&query=hello+world",
+			method: "GET",
+		},
+	);
+	assert.deepEqual(
+		desktopEndpoint({
+			op: "imports.sessions",
+			source: "omp",
+			query: "   ",
+		}),
+		{
+			path: "/v1/desktop/imports/sessions?source=omp",
+			method: "GET",
+		},
+	);
+	assert.deepEqual(
+		desktopEndpoint({
+			op: "imports.check",
+			source: "claude",
+			sessionIds: ["s1", "s2"],
+		}),
+		{
+			path: "/v1/desktop/imports/sessions/check",
+			method: "POST",
+			body: {
+				source: "claude",
+				session_ids: ["s1", "s2"],
+				include_subagents: false,
+			},
+		},
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "omp",
+			limit: IMPORT_SESSIONS_MAX_LIMIT,
+			cursor: "c".repeat(512),
+			query: "q".repeat(IMPORT_SEARCH_MAX_CHARS),
+		}).success,
+		true,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "omp",
+			limit: IMPORT_SESSIONS_MAX_LIMIT + 1,
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "omp",
+			limit: 0,
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "omp",
+			cursor: "",
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "omp",
+			query: "q".repeat(IMPORT_SEARCH_MAX_CHARS + 1),
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.check",
+			source: "omp",
+			sessionIds: ["a"],
+		}).success,
+		true,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.check",
+			source: "omp",
+			sessionIds: [],
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.check",
+			source: "omp",
+			sessionIds: Array(MAX_IMPORT_SESSIONS + 1).fill("a"),
+		}).success,
+		false,
+	);
+});
+
+test("imports API parses pagination metadata, supports legacy boolean arg, and maps imports.check", async () => {
+	const requests = [];
+	globalThis.window.api = {
+		desktop: {
+			request: async (request) => {
+				requests.push(request);
+				if (request.op === "imports.sources") {
+					return {
+						status: 200,
+						body: {
+							result: {
+								sources: [],
+								supports_source_scoped_batches: true,
+								supports_session_pagination: true,
+							},
+						},
+					};
+				}
+				if (request.op === "imports.sessions") {
+					if (request.includeSubagents) {
+						return {
+							status: 200,
+							body: {
+								result: {
+									sessions: [],
+								},
+							},
+						};
+					}
+					return {
+						status: 200,
+						body: {
+							result: {
+								sessions: [
+									{
+										source: "omp",
+										source_id: "omp-1",
+										title: "Recent",
+										cwd: "/work",
+										created_ts: 100,
+										updated_ts: 200,
+										message_count: 3,
+										compaction_count: 0,
+										kind: "conversation",
+										availability: "full",
+										parent_source_id: null,
+									},
+								],
+								complete: true,
+								has_more: true,
+								next_cursor: "cur-2",
+								total_count: 90,
+							},
+						},
+					};
+				}
+				return {
+					status: 200,
+					body: {
+						result: {
+							sessions: [
+								{
+									source: "omp",
+									source_id: "omp-99",
+									title: "Old",
+									cwd: null,
+									created_ts: 10,
+									updated_ts: 20,
+									message_count: null,
+									compaction_count: 0,
+									kind: "conversation",
+									availability: "full",
+									parent_source_id: null,
+								},
+							],
+							complete: true,
+						},
+					},
+				};
+			},
+		},
+	};
+	try {
+		const discovery = await fetchImportSources();
+		assert.equal(discovery.supportsSessionPagination, true);
+		const page = await fetchImportSessions("omp", {
+			limit: 50,
+			cursor: "cur-1",
+			query: "  recent ",
+		});
+		assert.equal(page.paginated, true);
+		assert.equal(page.hasMore, true);
+		assert.equal(page.nextCursor, "cur-2");
+		assert.equal(page.totalCount, 90);
+		assert.equal(page.sessions[0].sourceId, "omp-1");
+		const legacy = await fetchImportSessions("omp", true);
+		assert.equal(legacy.paginated, false);
+		assert.equal(legacy.hasMore, false);
+		assert.equal(legacy.nextCursor, null);
+		assert.equal(legacy.totalCount, null);
+		const checked = await checkImportSessions("omp", ["omp-99"]);
+		assert.equal(checked.complete, true);
+		assert.equal(checked.sessions[0].sourceId, "omp-99");
+		assert.deepEqual(requests[1], {
+			op: "imports.sessions",
+			source: "omp",
+			includeSubagents: false,
+			limit: 50,
+			cursor: "cur-1",
+			query: "recent",
+		});
+		assert.deepEqual(requests[2], {
+			op: "imports.sessions",
+			source: "omp",
+			includeSubagents: true,
+		});
+		assert.deepEqual(requests[3], {
+			op: "imports.check",
+			source: "omp",
+			sessionIds: ["omp-99"],
+			includeSubagents: false,
+		});
+	} finally {
+		Reflect.deleteProperty(globalThis.window, "api");
+	}
+});
+
+test("view renders pagination controls, shown count, searching state, load-more errors, and auto-loads on intersection", async () => {
+	const observers = [];
+	const originalIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class FakeIntersectionObserver {
+		constructor(callback, options) {
+			this.callback = callback;
+			this.options = options;
+			this.targets = [];
+			this.disconnected = false;
+			observers.push(this);
+		}
+		observe(target) {
+			this.targets.push(target);
+		}
+		disconnect() {
+			this.disconnected = true;
+		}
+	};
+	try {
+		scrollIntoViewCalls = 0;
+		scrollTopWrites = 0;
+		const loadMoreCalls = [];
+		const { host, click, root } = await render({
+			hasMore: true,
+			totalCount: 120,
+			onLoadMore: () => loadMoreCalls.push("load-more"),
+		});
+		assert.equal(
+			host.querySelector('input[type="search"]').getAttribute("maxlength"),
+			"256",
+		);
+		assert.match(host.textContent, /Showing 2 of 120/);
+		assert.equal(observers.length, 1);
+		assert.equal(observers[0].options.rootMargin, "240px 0px");
+		await act(async () => {
+			observers[0].callback([{ isIntersecting: true }]);
+		});
+		assert.equal(loadMoreCalls.length, 1);
+		await click(buttonByText(host, "Load older conversations"));
+		assert.equal(loadMoreCalls.length, 2);
+		assert.equal(scrollIntoViewCalls, 0);
+		assert.equal(scrollTopWrites, 0);
+		await act(async () => root.unmount());
+		assert.equal(observers[0].disconnected, true);
+
+		const loadingFrame = await render({
+			hasMore: true,
+			loadingMore: true,
+			totalCount: 120,
+			onLoadMore: () => loadMoreCalls.push("ignored"),
+		});
+		assert.match(loadingFrame.host.textContent, /Loading older conversations/);
+		assert.equal(
+			buttonByText(loadingFrame.host, "Load older conversations"),
+			undefined,
+		);
+
+		const errorFrame = await render({
+			hasMore: true,
+			totalCount: 120,
+			loadMoreIssue: {
+				message: "Could not read omp sessions.",
+				detail: "cursor expired",
+			},
+			onLoadMore: () => loadMoreCalls.push("retry"),
+		});
+		assert.equal(rowBoxes(errorFrame.host).length, 2);
+		assert.match(errorFrame.host.textContent, /Could not read omp sessions/);
+		await errorFrame.click(
+			buttonByText(
+				errorFrame.host.querySelector("[data-import-pagination]"),
+				"Retry",
+			),
+		);
+		assert.equal(loadMoreCalls.at(-1), "retry");
+
+		const searchingFrame = await render({
+			query: "abc",
+			searching: true,
+			serverFiltered: true,
+			totalCount: 120,
+			hasMore: true,
+		});
+		assert.match(searchingFrame.host.textContent, /Reading omp sessions/);
+		assert.doesNotMatch(searchingFrame.host.textContent, /No sessions match/);
+		assert.doesNotMatch(searchingFrame.host.textContent, /Showing 2 of 120/);
+		assert.equal(
+			buttonByText(searchingFrame.host, "Select all shown").disabled,
+			true,
+		);
+		assert.equal(
+			buttonByText(searchingFrame.host, "Clear shown").disabled,
+			true,
+		);
+
+		const emptySearchFrame = await render({
+			sessions: [],
+			query: "missing",
+			serverFiltered: true,
+		});
+		assert.match(emptySearchFrame.host.textContent, /No sessions match/);
+		assert.doesNotMatch(
+			emptySearchFrame.host.textContent,
+			/No sessions found for omp/,
+		);
+
+		const failedSearchFrame = await render({
+			sessions: [],
+			query: "boom",
+			serverFiltered: true,
+			sessionIssue: { message: "Could not read omp sessions." },
+		});
+		assert.equal(
+			failedSearchFrame.host.querySelector('input[type="search"]').disabled,
+			false,
+			"search input stays editable when a server search fails",
+		);
+	} finally {
+		if (originalIO === undefined) {
+			Reflect.deleteProperty(globalThis, "IntersectionObserver");
+		} else {
+			globalThis.IntersectionObserver = originalIO;
+		}
+	}
 });

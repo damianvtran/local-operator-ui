@@ -33,7 +33,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Check, Copy, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import type { FC, ReactNode } from "react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
 	ImportOutcome,
 	ImportPreview,
@@ -96,6 +96,13 @@ export type ImportSettingsViewProps = {
 	onRefresh: () => void;
 	selectionNotice: string | null;
 	onCopyPath: (path: string) => Promise<boolean>;
+	hasMore?: boolean;
+	loadingMore?: boolean;
+	loadMoreIssue?: ImportIssue | null;
+	totalCount?: number | null;
+	searching?: boolean;
+	serverFiltered?: boolean;
+	onLoadMore?: () => void;
 };
 
 const stateKey = (value: ImportProgress["state"]) => {
@@ -170,6 +177,23 @@ const sourceLabel = (sources: ImportSource[], name: string): string =>
 	sources.find((source) => source.source === name)?.label ?? name;
 
 const rowKey = (source: string, id: string) => JSON.stringify([source, id]);
+
+/** Nearest vertically scrollable ancestor for the lazy-pagination sentinel. */
+const findScrollRoot = (node: HTMLElement | null): HTMLElement | null => {
+	const view = node?.ownerDocument.defaultView;
+	if (!view) return null;
+	let parent = node.parentElement;
+	while (
+		parent &&
+		parent !== node.ownerDocument.body &&
+		parent !== node.ownerDocument.documentElement
+	) {
+		const overflowY = view.getComputedStyle(parent).overflowY;
+		if (overflowY === "auto" || overflowY === "scroll") return parent;
+		parent = parent.parentElement;
+	}
+	return null;
+};
 
 // Stay below the host scroller's 24px top cue rather than masking the action.
 const actionBand =
@@ -479,6 +503,13 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		onRefresh,
 		selectionNotice,
 		onCopyPath,
+		hasMore = false,
+		loadingMore = false,
+		loadMoreIssue = null,
+		totalCount = null,
+		searching = false,
+		serverFiltered = false,
+		onLoadMore,
 	} = props;
 	const reviewPaths = result
 		? (
@@ -507,9 +538,12 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 	const selected =
 		(activeSource && selection.get(activeSource)) || EMPTY_IMPORT_IDS;
 	const visibleSessions = useMemo(
-		() => filterSessions(sessions, query),
-		[query, sessions],
+		() => (serverFiltered ? sessions : filterSessions(sessions, query)),
+		[query, serverFiltered, sessions],
 	);
+	const sentinelRef = useRef<HTMLDivElement | null>(null);
+	const onLoadMoreRef = useRef(onLoadMore);
+	onLoadMoreRef.current = onLoadMore;
 	const canSelectShown = visibleSessions.some(
 		(row) => isImportableSession(row) && !selected.has(row.sourceId),
 	);
@@ -521,6 +555,36 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		locale,
 	);
 	const browseLocked = starting || discovering;
+	const canAutoLoad = Boolean(
+		!progress &&
+			!result &&
+			!discovering &&
+			!sourceIssue &&
+			!sessionIssue &&
+			!loadingSessions &&
+			!searching &&
+			!starting &&
+			visibleSessions.length > 0 &&
+			hasMore &&
+			!loadingMore &&
+			!loadMoreIssue &&
+			onLoadMore,
+	);
+	useEffect(() => {
+		if (!canAutoLoad || typeof IntersectionObserver === "undefined") return;
+		const target = sentinelRef.current;
+		if (!target) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					onLoadMoreRef.current?.();
+				}
+			},
+			{ root: findScrollRoot(target), rootMargin: "240px 0px" },
+		);
+		observer.observe(target);
+		return () => observer.disconnect();
+	}, [canAutoLoad]);
 	const consequences: string[] = [];
 	if (preview && preview.totalMemoryRecords > 0) {
 		consequences.push(
@@ -629,8 +693,13 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 										aria-label={t("ui.settings.imports.search_placeholder")}
 										placeholder={t("ui.settings.imports.search_placeholder")}
 										value={query}
+										maxLength={256}
 										dir={userTextDir(query)}
-										disabled={browseLocked || Boolean(browseIssue)}
+										disabled={
+											browseLocked ||
+											Boolean(sourceIssue) ||
+											(!serverFiltered && Boolean(sessionIssue))
+										}
 										onChange={(event) => onQueryChange(event.target.value)}
 										className="ps-8"
 									/>
@@ -653,7 +722,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 									size="sm"
 									className={actionButton}
 									onClick={onSelectAll}
-									disabled={browseLocked || !canSelectShown}
+									disabled={browseLocked || searching || !canSelectShown}
 								>
 									{t("ui.settings.imports.select_all")}
 								</Button>
@@ -662,10 +731,22 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 									size="sm"
 									className={actionButton}
 									onClick={onClearSelection}
-									disabled={browseLocked || !canClearShown}
+									disabled={browseLocked || searching || !canClearShown}
 								>
 									{t("ui.settings.imports.clear_all")}
 								</Button>
+								{totalCount !== null &&
+									hasMore &&
+									!searching &&
+									!loadingSessions &&
+									visibleSessions.length > 0 && (
+										<span className="ms-auto text-meta text-ink-muted tabular-nums">
+											{t("ui.settings.imports.shown_count", {
+												shown: visibleSessions.length,
+												total: totalCount,
+											})}
+										</span>
+									)}
 							</div>
 						)}
 					</div>
@@ -772,13 +853,13 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								<p className="text-body-sm text-warning">
 									{t("ui.settings.imports.source_not_found")}
 								</p>
-							) : active && loadingSessions ? (
+							) : active && (loadingSessions || searching) ? (
 								<output className="block text-body-sm text-ink-muted">
 									{t("ui.settings.imports.loading_sessions", {
 										source: active.label,
 									})}
 								</output>
-							) : active && sessions.length === 0 ? (
+							) : active && sessions.length === 0 && !serverFiltered ? (
 								<p className="text-body-sm text-ink-muted">
 									{t("ui.settings.imports.empty_sessions", {
 										source: active.label,
@@ -789,17 +870,52 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 									{t("ui.settings.imports.empty_filter")}
 								</p>
 							) : (
-								<ul className="min-w-0" data-import-sessions>
-									{visibleSessions.map((session) => (
-										<SessionChoice
-											key={rowKey(session.source, session.sourceId)}
-											session={session}
-											checked={selected.has(session.sourceId)}
-											locked={starting}
-											onToggle={() => onToggleSession(session.sourceId)}
-										/>
-									))}
-								</ul>
+								<>
+									<ul className="min-w-0" data-import-sessions>
+										{visibleSessions.map((session) => (
+											<SessionChoice
+												key={rowKey(session.source, session.sourceId)}
+												session={session}
+												checked={selected.has(session.sourceId)}
+												locked={starting}
+												onToggle={() => onToggleSession(session.sourceId)}
+											/>
+										))}
+									</ul>
+									<div ref={sentinelRef} aria-hidden="true" className="h-1" />
+									{(hasMore || loadingMore || loadMoreIssue) && (
+										<div
+											data-import-pagination
+											className="flex min-h-8 min-w-0 flex-col justify-center gap-1 pt-1"
+										>
+											{loadMoreIssue ? (
+												<>
+													<IssueLine
+														issue={loadMoreIssue}
+														onRetry={onLoadMore}
+													/>
+													<IssueDetails issue={loadMoreIssue} />
+												</>
+											) : loadingMore ? (
+												<output className="block py-1 text-body-sm text-ink-muted">
+													{t("ui.settings.imports.loading_more")}
+												</output>
+											) : hasMore && onLoadMore ? (
+												<div className="flex items-center">
+													<Button
+														variant="ghost"
+														size="sm"
+														className={actionButton}
+														onClick={onLoadMore}
+														disabled={browseLocked}
+													>
+														{t("ui.settings.imports.load_more")}
+													</Button>
+												</div>
+											) : null}
+										</div>
+									)}
+								</>
 							))}
 					</div>
 				</div>
