@@ -8,17 +8,18 @@
  * `codeRows` already lives (`ChatContent`, mirroring `CanvasPaneProvider`) lets
  * the trigger use the rows already on hand without threading props through the
  * transcript's memoised rows. Those rows may be just the compact attention
- * subset. Only the open card reads the full ledger, and only in a conversation;
+ * subset. Mounted conversation pills can share a session ledger for the rest;
  * surfaces without a session still make zero requests.
  */
 
 import type { FC, ReactNode } from "react";
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import type { DesktopCodeRequestRow } from "../../../../shared/desktop-contract";
 import {
 	type ParsedCodeRequestUrl,
 	alternatePublicHost,
 	canonicalCodeRequestKey,
+	lookupCodeRequestRow,
 } from "./code-request-url";
 
 /**
@@ -125,8 +126,34 @@ type PreviewProps = {
 export type InlinePreviewProps = PreviewProps & {
 	parsed: ParsedCodeRequestUrl;
 };
-type PreviewReader = (props: InlinePreviewProps) => ReactNode;
+type PreviewReader = {
+	observe: () => () => void;
+	intent: () => void;
+	rows?: ReadonlyMap<string, DesktopCodeRequestRow>;
+	refused: boolean;
+	render: (props: InlinePreviewProps) => ReactNode;
+};
 const PreviewContext = createContext<PreviewReader | null>(null);
+
+/** Register actual collapsed anchors, not markdown URLs or whole transcripts.
+ * Demand depends on the compact sample, never the answer it enables: using
+ * the latter would turn every successful read back off. */
+export function useInlineCodeRequest(
+	parsed: ParsedCodeRequestUrl,
+	compact: DesktopCodeRequestRow | null,
+) {
+	const preview = useContext(PreviewContext);
+	const observe = preview?.observe;
+	const missing =
+		!compact || compact.stale || compact.fetch_state === "pending";
+	useEffect(() => (missing ? observe?.() : undefined), [missing, observe]);
+	return {
+		row: preview?.refused
+			? null
+			: (lookupCodeRequestRow(parsed, preview?.rows) ?? compact),
+		intent: preview?.intent,
+	};
+}
 
 /** Only mounted inside Radix's open portal. Keeping the reader on the chat
  * side of this boundary means standalone markdown doesn't import the desktop
@@ -137,6 +164,6 @@ export const CodeRequestPreview: FC<
 > = ({ parsed, ...props }) => {
 	const read = useContext(PreviewContext);
 	return read && parsed
-		? read({ ...props, parsed })
+		? read.render({ ...props, parsed })
 		: props.children(props.row, false);
 };

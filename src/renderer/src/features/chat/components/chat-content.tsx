@@ -10,6 +10,7 @@ import { useNotificationsEnabled } from "@features/notifications/notifications-a
 import { useProviderStatus } from "@features/providers/use-provider-status";
 import { sessionAgentTarget } from "@shared/agent-avatar/agent-avatar-meta";
 import type { AvatarMark } from "@shared/agent-avatar/avatar-presence";
+import { backendErrorKind } from "@shared/api/local-operator/backend-error";
 import {
 	desktopFeatureEnabled,
 	desktopFeatureState,
@@ -2327,7 +2328,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			sessionLive: false,
 			summaryOnly: !codeReviewTabOpen,
 		});
-		const codeRequestsData = codeRequestsQuery.data;
+		const codeRequestsRefused =
+			backendErrorKind(codeRequestsQuery.error) === "unauthorized";
+		const codeRequestsData =
+			!codeRequestsRefused &&
+			(codeRequestsQuery.data?.session_id == null ||
+				codeRequestsQuery.data.session_id === sessionId)
+				? codeRequestsQuery.data
+				: undefined;
 		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
 		const codeSummary = useMemo(
 			() => summarizeCodeRequests(codeRequestsData),
@@ -3779,7 +3787,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			</div>
 		);
 		return (
-			<ConversationCodeRequestsProvider rows={codeRows} sessionId={sessionId}>
+			<ConversationCodeRequestsProvider
+				rows={codeRows}
+				sessionId={sessionId}
+				revision={codeRequestsData?.revision}
+				refused={codeRequestsRefused}
+			>
 				<ChatWorkspace header={workspaceHeader}>
 					{workspaceNotice}
 					{paneRow}

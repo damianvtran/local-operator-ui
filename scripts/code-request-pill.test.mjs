@@ -239,7 +239,7 @@ const renderInto = (element) => {
 
 const unmountAll = async () => {
 	await act(async () => {
-		await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+		await new Promise((resolveTick) => setImmediate(resolveTick));
 	});
 	while (mountedRoots.length > 0) {
 		const { root, container } = mountedRoots.pop();
@@ -715,7 +715,11 @@ function Conversation({ sessionId, content, streaming }) {
 	});
 	return React.createElement(
 		ConversationCodeRequestsProvider,
-		{ sessionId, rows: ledger.data?.rows ?? [] },
+		{
+			sessionId,
+			rows: ledger.data?.rows ?? [],
+			revision: ledger.data?.revision,
+		},
 		React.createElement(streaming ? StreamingMarkdown : MarkdownRenderer, {
 			content,
 		}),
@@ -739,7 +743,9 @@ function previewLedger(t, list, capable = true) {
 							codeRequestsKeys.sessionSummary(request.sessionId),
 						)
 					: await list(request);
-				return { status: 200, body: { result } };
+				return typeof result === "number"
+					? { status: result, body: {} }
+					: { status: 200, body: { result } };
 			},
 			feed: {
 				subscribe: (listener) => {
@@ -807,7 +813,9 @@ test("conversation hover resolves a merged GitHub PR absent from the compact led
 	const container = renderInto(chat(sessionId, `[#2176](${row.url})`));
 	const pill = container.querySelector("a[data-lo-code-request-pill]");
 	assert.ok(pill);
-	assert.deepEqual(calls, []);
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	assert.ok(pill.getAttribute("aria-label").includes("Merged"));
 	const card = await openPreview(pill, true);
 	assert.ok(card.textContent.includes(row.summary.title), card.textContent);
 	assert.ok(card.textContent.includes(row.summary.body_excerpt));
@@ -816,7 +824,8 @@ test("conversation hover resolves a merged GitHub PR absent from the compact led
 	const full = client
 		.getQueryCache()
 		.find({ queryKey: codeRequestsKeys.session(sessionId) });
-	assert.equal(full.getObserversCount(), 0);
+	assert.equal(full.getObserversCount(), 1);
+	assert.equal(pill.dataset.codeRequestState, "merged");
 	assert.ok((await openPreview(pill)).textContent.includes(row.summary.title));
 	assert.deepEqual(calls, [{ op: "code_requests.list", sessionId }]);
 	assert.deepEqual(
@@ -857,10 +866,8 @@ test("a streaming GitLab link missing from nonempty compact and cached rows foll
 	const container = renderInto(
 		chat(sessionId, `${mr.url}\n\nNext paragraph.`, [unrelated], true),
 	);
-	assert.deepEqual(calls, []);
-	const card = await openPreview(
-		container.querySelector("a[data-lo-code-request-pill]"),
-	);
+	const trigger = container.querySelector("a[data-lo-code-request-pill]");
+	const card = await openPreview(trigger);
 	assert.ok(card.textContent.includes("Fetching"), card.textContent);
 	assert.ok(!card.textContent.includes(unrelated.summary.title));
 	act(() => revise("other", 1));
@@ -871,13 +878,14 @@ test("a streaming GitLab link missing from nonempty compact and cached rows foll
 	assert.ok(card.textContent.includes(mr.summary.title), card.textContent);
 	assert.ok(card.textContent.includes(mr.summary.body_excerpt));
 	assert.ok(card.textContent.includes("Closed"));
+	assert.equal(trigger.dataset.codeRequestState, "closed");
 	assert.equal(calls.filter((request) => !request.summaryOnly).length, 2);
 	act(() => window.dispatchEvent(new window.Event("scroll")));
 	await act(async () => revise(sessionId, 3));
 	assert.equal(
 		calls.filter((request) => !request.summaryOnly).length,
-		2,
-		"no closed-card observer",
+		3,
+		"the mounted trigger follows the feed after dismissal",
 	);
 });
 
@@ -918,6 +926,273 @@ test("a delayed scan gets a bounded follow-up without a feed frame, and preserve
 		t.mock.timers.reset();
 	}
 });
+
+// Flush TanStack's batched notification separately from each IPC / timer step.
+function previewClock(t) {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	t.after(() => t.mock.timers.reset());
+	return async (ms = 0) => {
+		await act(async () => t.mock.timers.tick(ms));
+		await act(async () => t.mock.timers.tick(0));
+	};
+}
+
+for (const status of [401, 403]) {
+	test(`desktop ${status} hides retained full and compact detail until a successful read`, async (t) => {
+		const tick = previewClock(t);
+		const row = makeRow();
+		const session = "abc123def456";
+		let answer = { rows: [row] };
+		const { chat, calls } = previewLedger(t, () => answer);
+		const pill = renderInto(
+			chat(session, row.url, status === 401 ? [] : [row]),
+		).querySelector("a");
+		const hover = async () => {
+			act(() =>
+				pill.dispatchEvent(
+					new window.MouseEvent("pointerover", { bubbles: true }),
+				),
+			);
+			await tick(300);
+			return document.querySelector("[data-lo-floating]");
+		};
+		const dismiss = () =>
+			act(() => window.dispatchEvent(new window.Event("scroll")));
+		assert.ok((await hover()).textContent.includes(row.summary.title));
+		dismiss();
+		await tick(11_000);
+		answer = status;
+		const refused = await hover();
+		await tick(1_000); // retryDesktopQuery
+		assert.equal(calls.length, 3);
+		assert.ok(
+			refused.textContent.includes("Open in browser"),
+			refused.textContent,
+		);
+		assert.ok(!refused.textContent.includes(row.summary.title));
+		assert.equal(pill.dataset.codeRequestState, "link-only");
+		assert.ok(!pill.getAttribute("aria-label").includes(row.summary.title));
+		dismiss();
+		const next = Promise.withResolvers();
+		answer = next.promise;
+		const reopened = await hover();
+		assert.ok(!reopened.textContent.includes(row.summary.title));
+		next.resolve({ rows: [row] });
+		await tick();
+		assert.ok(reopened.textContent.includes(row.summary.title));
+		assert.equal(pill.dataset.codeRequestState, "open");
+	});
+}
+
+for (const sampled of [true, false]) {
+	test(`a late first GET cannot supersede a newer frame (compact match: ${sampled})`, async (t) => {
+		const tick = previewClock(t);
+		const row = makeRow();
+		const session = "abc123def456";
+		const first = Promise.withResolvers();
+		const second = Promise.withResolvers();
+		let reads = 0;
+		const { chat, client, revise } = previewLedger(t, () =>
+			++reads === 1 ? first.promise : second.promise,
+		);
+		const pill = renderInto(chat(session, row.url)).querySelector("a");
+		act(() => pill.focus());
+		await tick(300);
+		const card = document.querySelector("[data-lo-floating]");
+		act(() => {
+			client.setQueryData(codeRequestsKeys.sessionSummary(session), {
+				summary_only: true,
+				revision: sampled ? 2 : 1, // omitted case must rely on the frame
+				rows: sampled ? [row] : [],
+			});
+			revise(session, 2);
+		});
+		await tick();
+		assert.equal(card.textContent.includes(row.summary.title), sampled);
+		const old = makeRow({
+			link_only: true,
+			fetch_state: "unauthenticated",
+			reason: "Obsolete denial",
+			summary: null,
+		});
+		first.resolve({ revision: 1, rows: [old] });
+		await tick();
+		assert.ok(!card.textContent.includes(old.reason), card.textContent);
+		assert.equal(card.textContent.includes(row.summary.title), sampled);
+		assert.equal(reads, 2);
+		second.resolve({ revision: 2, rows: [row] });
+		await tick();
+		assert.ok(card.textContent.includes(row.summary.title), card.textContent);
+		await tick(SCAN_POLL_MS * 4);
+		assert.equal(reads, 2);
+	});
+}
+
+test("a mounted chip, streamed miss, scan and pending row progress once without feed or fallback flicker", async (t) => {
+	const tick = previewClock(t);
+	const row = makeRow();
+	const session = "abc123def456";
+	const scan = Promise.withResolvers();
+	const answers = [
+		{ scan_state: "ready", rows: [] },
+		scan.promise,
+		{
+			scan_state: "ready",
+			rows: [
+				makeRow({ link_only: true, fetch_state: "pending", summary: null }),
+			],
+		},
+		{ scan_state: "ready", rows: [row] },
+	];
+	const { chat, calls, client } = previewLedger(t, () => answers.shift());
+	const pill = renderInto(chat(session, row.url)).querySelector("a");
+	act(() => pill.focus());
+	await tick(120);
+	assert.equal(calls.length, 1);
+	assert.equal(
+		client
+			.getQueryCache()
+			.find({ queryKey: codeRequestsKeys.session(session) })
+			.getObserversCount(),
+		1,
+	);
+	assert.equal(document.querySelector("[data-lo-floating]"), null);
+	await tick(180);
+	const card = document.querySelector("[data-lo-floating]");
+	assert.equal(calls.length, 1);
+	assert.ok(card.textContent.includes("Open in browser"));
+	await tick(SCAN_POLL_MS);
+	assert.equal(calls.length, 2);
+	assert.ok(card.textContent.includes("Open in browser"), card.textContent);
+	scan.resolve({ scan_state: "refreshing", rows: [] });
+	await tick();
+	await tick(SCAN_POLL_MS);
+	assert.ok(card.textContent.includes("Fetching"), card.textContent);
+	await tick(SCAN_POLL_MS);
+	assert.ok(card.textContent.includes(row.summary.title), card.textContent);
+	await tick(SCAN_POLL_MS * 4);
+	assert.equal(calls.length, 4);
+});
+
+test("one shared read colors mounted states, with no idle or prose-only reads", async (t) => {
+	const tick = previewClock(t);
+	const session = "abc123def456";
+	const cases = [
+		["merged", "git-merge", "success", true],
+		["closed", "git-pull-request-closed", "danger", true],
+		["open", "git-pull-request", "info"],
+		["draft", "git-pull-request-draft", "warning", true],
+		["unknown", "link-2", "ink-dim"],
+		["pending", "clock-3", "ink-dim"],
+	];
+	const rows = cases.map(([state, , , draft], i) => {
+		const row = makeRow({ number: 2176 + i });
+		row.url = row.url.replace("2176", String(row.number));
+		row.key = parseCodeRequestUrl(row.url).key;
+		row.summary.draft = Boolean(draft);
+		row.summary.state = state === "draft" ? "open" : state;
+		if (state === "pending") {
+			row.summary = null;
+			row.link_only = true;
+			row.fetch_state = state;
+		}
+		return row;
+	});
+	const { chat, calls, client } = previewLedger(t, () => ({ rows }));
+	const container = renderInto(chat(session, `[read more](${rows[0].url})`));
+	const { root } = mountedRoots.at(-1);
+	const full = () =>
+		client
+			.getQueryCache()
+			.find({ queryKey: codeRequestsKeys.session(session) });
+	assert.equal(full()?.getObserversCount() ?? 0, 0);
+	act(() => root.render(chat(session, rows[0].url, [rows[0]])));
+	assert.equal(calls.length, 0, "already in the compact sample");
+	const content = Array(7)
+		.fill(rows.map((row) => row.url).join(" "))
+		.join("\n\n");
+	act(() => root.render(chat(session, content)));
+	await tick();
+	const pills = container.querySelectorAll("a[data-lo-code-request-pill]");
+	assert.equal(pills.length, rows.length * 7);
+	for (const [i, pill] of pills.entries()) {
+		const [state, shape, tone] = cases[i % cases.length];
+		assert.equal(pill.dataset.codeRequestState, state);
+		const icon = pill.querySelector("svg");
+		assert.ok(icon.classList.contains(`lucide-${shape}`), icon.outerHTML);
+		assert.ok(icon.classList.contains(`text-${tone}`));
+		assert.ok(pill.classList.contains("text-ink"));
+		assert.ok(
+			pill
+				.getAttribute("aria-label")
+				.toLowerCase()
+				.includes(state === "pending" ? "fetching" : state),
+		);
+	}
+	assert.equal(full().getObserversCount(), 1);
+	await tick(SCAN_POLL_MS * 15);
+	act(() => root.render(chat("def456abc123", "Plain prose.")));
+	await tick();
+	assert.equal(full().getObserversCount(), 0);
+	assert.deepEqual(calls, [{ op: "code_requests.list", sessionId: session }]);
+});
+
+test("a stale catch-up does not loop or show an obsolete summary", async (t) => {
+	const tick = previewClock(t);
+	const row = makeRow();
+	const session = "abc123def456";
+	const { chat, client, calls } = previewLedger(t, () => ({
+		revision: 1,
+		rows: [row],
+	}));
+	const view = chat(session, row.url);
+	client.setQueryData(codeRequestsKeys.sessionSummary(session), {
+		revision: 2,
+		rows: [],
+	});
+	const pill = renderInto(view).querySelector("a");
+	act(() => pill.focus());
+	await tick(300);
+	await tick();
+	await tick(SCAN_POLL_MS * 15);
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+	assert.ok(!document.body.textContent.includes(row.summary.title));
+	assert.equal(calls.length, 2);
+});
+
+for (const y of [122, 402, 660]) {
+	test(`a delayed preview at y=${y} starts on the side that can fit the summary`, async (t) => {
+		const tick = previewClock(t);
+		const row = makeRow();
+		const pending = Promise.withResolvers();
+		const { chat, calls } = previewLedger(t, () => pending.promise);
+		const pill = renderInto(chat("abc123def456", row.url)).querySelector("a");
+		const { innerHeight } = window;
+		window.innerHeight = 720;
+		// jsdom has no layout: supply both dimensions Radix uses for collisions.
+		Object.defineProperties(document.documentElement, {
+			clientHeight: { configurable: true, value: window.innerHeight },
+			clientWidth: { configurable: true, value: window.innerWidth },
+		});
+		t.after(() => {
+			window.innerHeight = innerHeight;
+			Reflect.deleteProperty(document.documentElement, "clientHeight");
+			Reflect.deleteProperty(document.documentElement, "clientWidth");
+		});
+		pill.getBoundingClientRect = () => new DOMRect(240, y, 74, 18);
+		act(() => pill.focus());
+		await tick(300);
+		const card = document.querySelector("[data-lo-floating]");
+		const side = y === 660 ? "top" : "bottom";
+		assert.equal(card.dataset.side, side);
+		assert.ok(card.textContent.includes("Fetching"));
+		pending.resolve({ rows: [row] });
+		await tick();
+		assert.ok(card.textContent.includes(row.summary.title));
+		assert.equal(card.dataset.side, side);
+		assert.equal(calls.length, 1);
+	});
+}
 
 test("switching conversations drops the previous session's detail even for the same URL", async (t) => {
 	const row = makeRow();
