@@ -7874,7 +7874,7 @@ const loadUpdateServiceModule = async ({
 			 * pass while the function the app calls answered something else.
 			 */
 			contents:
-				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation"; export { INSTALLER_TOKEN, STAY_CLOSED_SHIPIT_ELECTRON_VERSION } from "./src/main/update-shipit";',
+				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export { runtimeIdentity } from "./src/main/backend/managed-python"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation"; export { INSTALLER_TOKEN, STAY_CLOSED_SHIPIT_ELECTRON_VERSION } from "./src/main/update-shipit";',
 			resolveDir: process.cwd(),
 		},
 		bundle: true,
@@ -8750,8 +8750,33 @@ test(
 				return makeFakeStage(info.version);
 			};
 
-			// 1. Daytime pre-stage succeeds silently and releases the lease
-			await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+			// 1. A silent offer must pre-stage even with a rollback venv pointing
+			// into the still-installed app, but only once the old tree is gone.
+			const support = fixture.service.managedSupportRoot(home);
+			const [legacy] = fixture.service.legacyVenvPaths(support);
+			const tree = join(bundlePath, "Contents", "Resources", "python_aarch64");
+			mkdirSync(legacy, { recursive: true });
+			mkdirSync(tree, { recursive: true });
+			writeFileSync(
+				join(legacy, "pyvenv.cfg"),
+				`home = ${join(tree, "bin")}\n`,
+			);
+			const offer = { version: "0.69.0" };
+			await service.maybePrestageDesktopUpdate(offer);
+			assert.equal(stageCalls, 0, "even a partial legacy tree must defer");
+			rmdirSync(tree);
+			const previousCheck = globalThis.__loTestAppCheck;
+			try {
+				globalThis.__loTestAppCheck = async () => ({
+					isUpdateAvailable: true,
+					versionInfo: offer,
+					updateInfo: offer,
+				});
+				assert.equal(await service.checkForUpdates(true), "available");
+				await service.backgroundPrestagePromise;
+			} finally {
+				globalThis.__loTestAppCheck = previousCheck;
+			}
 			assert.deepEqual(
 				sent,
 				[],
@@ -8787,25 +8812,29 @@ test(
 			//    and restores it when backend returns "deferred"
 			service.overnightAllowed = () => true;
 			service.mainWindow = null;
+			let overnightVersion = "0.70.0";
 			service.checkForUpdates = async () => {
-				service.lastUpdateInfo = { version: "0.70.0" };
+				service.lastUpdateInfo = { version: overnightVersion };
 				return "available";
 			};
 			service.getLatestPypiVersion = async () => "0.1.0";
-			const managedRoot = join(
-				home,
-				"Library",
-				"Application Support",
-				"Local Operator",
-				"managed-python",
-				"packaged",
-			);
-			const genId = "a".repeat(64);
+			// Use a readable selection with the real runtime identity. A pointer
+			// alone silently defers before reuse and makes an intact stage vacuous.
+			const managedRoot = join(support, "managed-python", "packaged");
+			const runtime = join(managedRoot, "runtimes", "fixture");
+			mkdirSync(join(runtime, "bin"), { recursive: true });
+			writeFileSync(join(runtime, "bin", "python3"), "fixture");
+			const genId = fixture.service.runtimeIdentity(runtime, process.arch);
 			const genName = `${genId}-11111111`;
 			const fakeRuntime = join(managedRoot, "runtimes", genName);
 			const fakeVenv = join(managedRoot, "environments", genName);
-			mkdirSync(fakeRuntime, { recursive: true });
-			mkdirSync(fakeVenv, { recursive: true });
+			renameSync(runtime, fakeRuntime);
+			mkdirSync(join(fakeVenv, "bin"), { recursive: true });
+			writeFileSync(join(fakeVenv, "bin", "local-operator"), "fixture");
+			writeFileSync(
+				join(fakeVenv, "pyvenv.cfg"),
+				`home = ${join(fakeRuntime, "bin")}\n`,
+			);
 			const selJson = JSON.stringify({
 				format: 1,
 				runtimeId: genId,
@@ -8816,14 +8845,25 @@ test(
 			writeFileSync(join(fakeVenv, "environment-ready.json"), selJson);
 			writeFileSync(join(managedRoot, "selected-environment.json"), selJson);
 			backend.getVenvPath = () => fakeVenv;
-			let overnightPrepareCalls = 0;
-			service.prepareOvernightApp = async () => {
-				overnightPrepareCalls++;
-				return null;
+			let overnightDownloads = 0;
+			service.downloadAppUpdate = async () => {
+				overnightDownloads++;
+				return [join(dir, `cached-${overnightVersion}.zip`)];
 			};
+			let stops = 0;
+			backend.stopForOvernightUpdate = async () => {
+				stops++;
+				return "deferred";
+			};
+			mkdirSync(tree);
 			await service.tryOvernightUpdate();
+			assert.equal(stops, 0, "reuse must recheck before stopping the backend");
+			assert.equal(service.stagedQuitApp?.handoff.stagingRoot, secondStageRoot);
+			rmdirSync(tree);
+			await service.tryOvernightUpdate();
+			assert.equal(stops, 1, "a stale reference must allow the stop request");
 			assert.equal(
-				overnightPrepareCalls,
+				overnightDownloads,
 				0,
 				"overnight cutover must reuse intact stagedQuitApp without re-staging",
 			);
@@ -8833,6 +8873,17 @@ test(
 				"stagedQuitApp must be restored when backend defers",
 			);
 			assert.equal(existsSync(secondStageRoot), true);
+
+			// A newer offer needs fresh preparation, under the same live guard.
+			overnightVersion = "0.70.1";
+			mkdirSync(tree);
+			await service.tryOvernightUpdate();
+			assert.equal(overnightDownloads, 0);
+			assert.equal(stops, 1);
+			rmdirSync(tree);
+			await service.tryOvernightUpdate();
+			assert.equal(overnightDownloads, 1);
+			assert.equal(stops, 2);
 			service.mainWindow = { webContents, isDestroyed: () => false };
 			backend.getVenvPath = () => join(dir, "unmanaged-venv");
 

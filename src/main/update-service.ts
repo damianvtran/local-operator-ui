@@ -125,6 +125,7 @@ import {
 import { setupFailureCause } from "./backend/setup-failure-causes";
 import {
 	legacyEnvironmentReport,
+	legacyEnvironmentsAllowAppUpdate,
 	legacyVenvPaths,
 	managedSupportRoot,
 	managedVenvPath,
@@ -3183,8 +3184,7 @@ export class UpdateService {
 			!bundlePath ||
 			!app.isInApplicationsFolder() ||
 			this.runningFromDiskImage() !== null ||
-			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
-				0
+			!legacyEnvironmentsAllowAppUpdate(managedSupportRoot(app.getPath("home")))
 		)
 			return;
 		const shipItPath = shipItPathInBundle(bundlePath);
@@ -3435,7 +3435,13 @@ export class UpdateService {
 		)
 			return;
 		const instance = backend.overnightUpdateInstance();
-		if (!instance) return;
+		if (!instance) {
+			// No private stop channel means no cutover. Still discover desktop
+			// releases for a later explicit quit, just as with an open window.
+			// The combined check can repair backend drift; it is not licensed here.
+			if (currentUpdateOperation() === null) await this.checkForUpdates(true);
+			return;
+		}
 		const release = acquireUpdateOperation("overnight");
 		if (!release) return;
 		// These are the same main-side holds the manual updater and reconnect
@@ -3476,6 +3482,11 @@ export class UpdateService {
 			const enoughSpace = () =>
 				(this.freeBytesAt(managedPythonRoot(options)) ?? 0) >=
 				APP_OWNED_PUBLISH_HEADROOM_BYTES;
+			// Check before detaching a cached stage as well as on a fresh download.
+			// A rollback may have restored the old runtime since pre-staging.
+			const cutoverAllowed = () =>
+				allowed() &&
+				(!targets.app || legacyEnvironmentsAllowAppUpdate(options.support));
 			let reusedStagedQuitApp: StagedQuitApp | null = null;
 			let lastStopResult: IdleStopResult | null = null;
 			await runOvernightCutover<
@@ -3484,7 +3495,7 @@ export class UpdateService {
 					intent: "stay-closed";
 				}
 			>(targets, {
-				allowed,
+				allowed: cutoverAllowed,
 				stageApp: (version) => {
 					if (
 						this.stagedQuitApp?.targetVersion === version &&
@@ -3502,7 +3513,7 @@ export class UpdateService {
 						});
 					}
 					return appInfo?.version === version
-						? this.prepareOvernightApp(appInfo, allowed)
+						? this.prepareOvernightApp(appInfo, cutoverAllowed)
 						: Promise.resolve(null);
 				},
 				publishBackend: async (target, authorize) => {
@@ -3528,7 +3539,7 @@ export class UpdateService {
 				stop: async () => {
 					lastStopResult = await backend.stopForOvernightUpdate(
 						instance,
-						allowed,
+						cutoverAllowed,
 					);
 					return lastStopResult === "stopped";
 				},
@@ -3595,8 +3606,9 @@ export class UpdateService {
 			!bundlePath ||
 			!app.isInApplicationsFolder() ||
 			this.runningFromDiskImage() !== null ||
-			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
-				0 ||
+			!legacyEnvironmentsAllowAppUpdate(
+				managedSupportRoot(app.getPath("home")),
+			) ||
 			this.backgroundPrestageInFlight ||
 			this.overnightInFlight ||
 			this.updateStage !== "idle" ||
@@ -3671,10 +3683,6 @@ export class UpdateService {
 		if (
 			!bundle ||
 			!app.isInApplicationsFolder() ||
-			// Replacing a pre-split bundle can remove the interpreter beneath
-			// an old worker even though today's serve uses an outside generation.
-			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
-				0 ||
 			this.runningFromDiskImage() !== null ||
 			(await this.readBundleSeal(bundle)).seal.kind !== "sealed" ||
 			!allowed()
@@ -4848,14 +4856,9 @@ export class UpdateService {
 	/**
 	 * Say what the pre-split environments resolve to, and change nothing.
 	 *
-	 * An install from before this change has a venv whose `pyvenv.cfg` `home` is
-	 * inside an `.app`, and one whose bundle is already gone is a state this
-	 * machine has actually been in. Both are reported because they explain the log
-	 * a support conversation reads - "this venv belongs to a bundle that is not
-	 * here any more" and "this venv is still built on the installed app's
-	 * interpreter" are different facts, and silence makes them look like the same
-	 * healthy one. Neither is repaired: those environments are left byte-identical,
-	 * deliberately, so a rollback to an older build still finds what it built.
+	 * The log also names obsolete references. A bundle can be gone, or still
+	 * installed at the same path without its old interpreter tree. Neither is
+	 * repaired: a rollback to an older build must still find what it built.
 	 *
 	 * Darwin only, and by construction rather than by choice: what is reported is a
 	 * venv built on the interpreter inside a code-sealed `.app`, and no other

@@ -9,7 +9,9 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	readlinkSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,6 +83,7 @@ const {
 	VENV_PATH_ENV,
 	isUnpreparedVenvPath,
 	legacyEnvironmentReport,
+	legacyEnvironmentsAllowAppUpdate,
 	managedVenvPath,
 	venvInterpreter,
 } = venvPaths;
@@ -3434,6 +3437,66 @@ test("constructing the macOS installer does not edit a legacy venv", async () =>
 // ---------------------------------------------------------------------------
 // What the rounds asked for, pinned where the copy lives
 
+test("a missing interpreter tree permits a swap without changing the rollback venv", (t) => {
+	const support = mkdtempSync(join(tmpdir(), "lo-legacy-readiness-"));
+	t.after(() => rmSync(support, { recursive: true, force: true }));
+	const resources = join(support, "Fixture.app", "Contents", "Resources");
+	mkdirSync(join(resources, "python-runtime-seed"), { recursive: true });
+	const oldTree = join(resources, "python_aarch64");
+	const legacy = join(support, PACKAGED_VENV_DIR_NAME);
+	const config = join(legacy, "pyvenv.cfg");
+	const bytes = `home = ${join(oldTree, "bin")}\nversion = 3.12.10\n`;
+	const python = join(legacy, "bin", "python3");
+	const target = join(oldTree, "bin", "python3");
+	mkdirSync(join(legacy, "bin"), { recursive: true });
+	writeFileSync(config, bytes);
+	symlinkSync(target, python);
+	assert.deepEqual(venvInterpreter(legacy), {
+		kind: "missing-tree",
+		tree: oldTree,
+	});
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), true);
+	const [line] = legacyEnvironmentReport(support);
+	assert.ok(line.includes("interpreter tree that is no longer in the bundle"));
+	assert.ok(line.includes(oldTree));
+
+	// An obsolete packaged venv cannot mask a live or indeterminate dev venv.
+	const dev = join(support, DEV_VENV_DIR_NAME);
+	const devConfig = join(dev, "pyvenv.cfg");
+	mkdirSync(dev);
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), false);
+	for (const text of [
+		"",
+		"home = relative",
+		"home = /usr/bin\nhome = /other",
+	]) {
+		writeFileSync(devConfig, text);
+		assert.equal(legacyEnvironmentsAllowAppUpdate(support), false);
+	}
+	writeFileSync(devConfig, "home = /usr/bin\n");
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), true);
+	const otherTree = join(resources, "python");
+	writeFileSync(devConfig, `home = ${join(otherTree, "bin")}\n`);
+	mkdirSync(join(otherTree, "lib"), { recursive: true });
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), false);
+
+	// ENOTDIR probing the tree is an error, not proof that it is gone.
+	const broken = join(support, "Broken.app");
+	mkdirSync(broken);
+	writeFileSync(join(broken, "Contents"), "not a directory");
+	writeFileSync(
+		devConfig,
+		`home = ${join(broken, "Contents", "Resources", "python", "bin")}\n`,
+	);
+	assert.equal(venvInterpreter(dev).kind, "unknown");
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), false);
+	assert.ok(
+		legacyEnvironmentReport(support)[1].includes("could not be determined"),
+	);
+	assert.equal(readFileSync(config, "utf8"), bytes);
+	assert.equal(readlinkSync(python), target);
+});
+
 test("the pre-split environments are reported from the paths that actually exist", (t) => {
 	// Review R7: the start-up report was written for the environment an install
 	// from before this change built, and it handed `managedVenvPath`'s answer to
@@ -3457,10 +3520,8 @@ test("the pre-split environments are reported from the paths that actually exist
 	 * and asserted the "still built on the installed bundle" line - which exists on
 	 * the machine it was written on and nowhere else, so it was asserting a
 	 * property of that machine and would have failed on any runner (measured: it
-	 * did, on `ubuntu-latest`). `venvInterpreter` decides "bundled" from the
-	 * `pyvenv.cfg` `home` alone plus whether the bundle named there is on disk, so
-	 * a fixture bundle makes the same assertion true anywhere. The directory is
-	 * what makes it "bundled" rather than "missing"; nothing is executed.
+	 * did, on `ubuntu-latest`). A fixture with an actual legacy interpreter
+	 * directory makes the same assertion true anywhere. Nothing is executed.
 	 */
 	const bundle = join(home, "Fixture.app");
 	const bundledBin = join(
@@ -3498,6 +3559,7 @@ test("the pre-split environments are reported from the paths that actually exist
 		`the line must name the bundle the venv actually points at: ${lines[0]}`,
 	);
 	assert.match(lines[0], /left exactly as it is/);
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), false);
 
 	// The bundle gone is a DIFFERENT fact, and it is stated as one.
 	const gone = join(home, "Gone.app");
@@ -3512,6 +3574,7 @@ test("the pre-split environments are reported from the paths that actually exist
 		/names an interpreter bundle that is not on disk/,
 	);
 	assert.ok(afterReplacement[0].includes(gone));
+	assert.equal(legacyEnvironmentsAllowAppUpdate(support), true);
 
 	// And a machine with no pre-split environment says nothing at all.
 	assert.deepEqual(legacyEnvironmentReport(join(home, "elsewhere")), []);
