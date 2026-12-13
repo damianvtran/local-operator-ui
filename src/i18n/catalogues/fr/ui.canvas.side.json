@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Conversation parallèle",
+	"ui.canvas.side.history": "Conversations parallèles",
+	"ui.canvas.side.new": "Nouvelle conversation parallèle",
+	"ui.canvas.side.branch": "Créer une branche ici",
+	"ui.canvas.side.promote": "Ouvrir comme conversation classique",
+	"ui.canvas.side.parent": "Source : {name}",
+	"ui.canvas.side.hint": "Cette conversation parallèle reprend le contexte de la conversation parente et peut utiliser des outils. Pour utiliser des sous-agents, ouvrez-la comme conversation classique.",
+	"ui.canvas.side.placeholder": "Écrire dans cette conversation parallèle",
+	"ui.canvas.side.open_failed": "Impossible d’ouvrir la conversation parallèle. Réessayez.",
+	"ui.canvas.side.promote_failed": "Impossible de l’ouvrir comme conversation classique. Réessayez.",
+	"ui.canvas.side.description": "Démarrer une conversation parallèle dans Canvas",
+	"ui.canvas.side.send": "Envoyer le message",
+	"ui.canvas.side.history_failed": "Impossible de charger les conversations parallèles."
+}

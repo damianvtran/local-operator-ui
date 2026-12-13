@@ -1,0 +1,70 @@
+{
+	"ui.canvas.side.title": {
+		"role": "Fallback title for a saved branch of a conversation in a canvas tab.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.history": {
+		"role": "Menu of saved branches; picking one reopens its tab.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.new": {
+		"role": "Start a branch of the main chat.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.branch": {
+		"role": "Start another side conversation from this side conversation.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.promote": {
+		"role": "Moves this same side conversation to the sidebar as a regular conversation.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.parent": {
+		"role": "Names the immediate parent conversation. The name may be a question.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane",
+		"placeholders": {
+			"name": "Title or question of the conversation this branch started from."
+		}
+	},
+	"ui.canvas.side.hint": {
+		"role": "Empty state explaining the scope of a saved branch. Subagents are other agents that the main agent can call, if allowed.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.placeholder": {
+		"role": "Text field for the next message in the branch.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.open_failed": {
+		"role": "Creation failed; the draft is kept.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.promote_failed": {
+		"role": "Promotion failed; the branch is still open.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.description": {
+		"role": "Command suggestion for /btw and /bytheway; keep the command itself unchanged.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.send": {
+		"role": "Accessible name for the send button in the branch.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	},
+	"ui.canvas.side.history_failed": {
+		"role": "Failure to load saved branches.",
+		"tone": "plain, concise",
+		"width": "compact canvas pane"
+	}
+}

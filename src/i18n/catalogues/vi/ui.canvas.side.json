@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Cuộc trò chuyện phụ",
+	"ui.canvas.side.history": "Các cuộc trò chuyện phụ",
+	"ui.canvas.side.new": "Cuộc trò chuyện phụ mới",
+	"ui.canvas.side.branch": "Tách nhánh từ đây",
+	"ui.canvas.side.promote": "Mở như cuộc trò chuyện thông thường",
+	"ui.canvas.side.parent": "Từ “{name}”",
+	"ui.canvas.side.hint": "Cuộc trò chuyện phụ này kế thừa ngữ cảnh từ cuộc trò chuyện bạn đã tách nhánh và có thể dùng công cụ. Để dùng tác nhân con, hãy mở nhánh này như một cuộc trò chuyện thông thường.",
+	"ui.canvas.side.placeholder": "Nhắn trong cuộc trò chuyện phụ này",
+	"ui.canvas.side.open_failed": "Không mở được cuộc trò chuyện phụ. Hãy thử lại.",
+	"ui.canvas.side.promote_failed": "Không mở được nhánh này như một cuộc trò chuyện thông thường. Hãy thử lại.",
+	"ui.canvas.side.description": "Bắt đầu cuộc trò chuyện phụ trong Canvas",
+	"ui.canvas.side.send": "Gửi tin nhắn",
+	"ui.canvas.side.history_failed": "Không tải được các cuộc trò chuyện phụ."
+}
