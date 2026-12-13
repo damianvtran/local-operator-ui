@@ -11697,7 +11697,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 				body: { request_id: request.requestId, name: request.name },
 			};
 		case "imports.sources":
-			return { path: "/v1/desktop/imports/sources", method: "GET" };
+			// The picker lists just the selected source. Old cores ignore this
+			// query and still return counted rows in the same envelope.
+			return {
+				path: "/v1/desktop/imports/sources?presence_only=true",
+				method: "GET",
+			};
 		case "imports.sessions": {
 			const query = new URLSearchParams({ source: request.source });
 			if (request.includeSubagents) query.set("include_subagents", "true");
