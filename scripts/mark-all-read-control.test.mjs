@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
@@ -166,15 +167,20 @@ const unread = (sessionId, over = {}) => ({
 	kind: "complete",
 	unseen: true,
 	revision: [4, 3],
+	human_unread:
+		over.unseen === false || over.completion_token === null
+			? null
+			: {
+					sequence: 4,
+					completion_token: TOKEN,
+					anchor_id: "result-1",
+					kind: "complete",
+					at_ms: 100,
+				},
 	...over,
 });
 
-/**
- * The derived status pair every wire row carries for a finished, unread turn
- * (`CatalogEntry.status_code`). It is part of the row rather than decoration:
- * `unreadMarkKind` reads it to decide what a row is DRAWING, so a fixture
- * without one is a row the backend cannot produce.
- */
+/** Status and the reply receipt are independent on the wire. */
 const COMPLETE = { code: "complete", label: "Unseen completion" };
 
 /**
@@ -243,6 +249,7 @@ const STUB_PATHS = [
 	"@shared/themes",
 ];
 const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
+const ROUTER_MODULE = /^react-router-dom$/;
 
 /**
  * What each stub exports.
@@ -253,7 +260,7 @@ const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
  * store's error copy and the failure receipt both read them.
  */
 const STUB_CONTENTS = {
-	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError, discardHoverPrewarmedStream, discardPrewarmedStream, prewarmSessionStream, prewarmedSessionStreamId} from ${JSON.stringify(
+	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, isForegroundRequired, mediaError, discardHoverPrewarmedStream, discardPrewarmedStream, prewarmSessionStream, prewarmedSessionStreamId} from ${JSON.stringify(
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
 	)}
 /*
@@ -366,6 +373,9 @@ const bundle = await build({
 	stdin: {
 		contents:
 			'export { ChatSidebar } from "./src/renderer/src/features/chat/components/chat-sidebar";' +
+			' export { openConversation } from "./src/renderer/src/features/chat/open-conversation";' +
+			' export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";' +
+			' export { useCompletionView } from "./src/renderer/src/shared/hooks/use-completion-view";' +
 			' export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";' +
 			' export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";' +
 			/*
@@ -429,6 +439,13 @@ const bundle = await build({
 		{
 			name: "sidebar-fixture",
 			setup(builder) {
+				// The sidebar's isolated links still use the navigation spy. The
+				// history adapter must share the real HashRouter's context.
+				builder.onResolve({ filter: ROUTER_MODULE }, ({ importer, path }) =>
+					importer.endsWith("desktop-navigation-router.tsx")
+						? { path, external: true }
+						: undefined,
+				);
 				for (const [index, path] of STUB_PATHS.entries()) {
 					builder.onResolve({ filter: STUB_FILTERS[index] }, () => ({
 						path,
@@ -456,6 +473,9 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => {}));
 const {
 	ChatSidebar,
+	DesktopNavigationRouter,
+	openConversation,
+	useCompletionView,
 	useCanonicalSessionsStore: store,
 	useUiPreferencesStore: preferences,
 	ThemedToastContainer,
@@ -611,7 +631,7 @@ const describeRing = (ring) =>
 		.join(", ");
 
 /** Mount the shipped sidebar and return the handles a case drives it with. */
-const mount = async (rows) => {
+const mount = async (rows, onSelectConversation = () => undefined) => {
 	store.setState({ sessions: rows, loading: false, error: null });
 	const container = document.createElement("div");
 	document.body.append(container);
@@ -632,7 +652,7 @@ const mount = async (rows) => {
 				{ client: queryClient },
 				React.createElement(ChatSidebar, {
 					selectedConversation: undefined,
-					onSelectConversation: () => undefined,
+					onSelectConversation,
 					onStageDraft: () => undefined,
 				}),
 			),
@@ -791,6 +811,201 @@ test("ordinary and held sidebar rows localize empty titles without writing them 
 	}
 });
 
+test("reopening the selected row reads its retained reply, not the ambient turn or a notice", async (t) => {
+	const retained = unread(SESSION, {
+		completion_token: "wake",
+		revision: [5, 3],
+	});
+	const rows = [
+		{ ...PILE[0], status: BUSY, attention: retained },
+		{ ...PILE[1], attention: unread(OTHER, { human_unread: undefined }) },
+	];
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	store.setState({
+		activeSessionId: SESSION,
+		activeDraftKey: null,
+		readAckNotice: { sessionId: OTHER, kind: "remote", revision: 1 },
+	});
+	const routes = [];
+	const harness = await mount(rows, (id, token) =>
+		openConversation(
+			(path) => routes.push(path),
+			id,
+			"sidebar",
+			undefined,
+			token,
+		),
+	);
+	const button = (id) =>
+		harness.container.querySelector(`[data-session-row-button="${id}"]`);
+	const reader = createRoot(document.createElement("div"));
+	// jsdom has no foreground window. Use one timer implementation for
+	// window.setInterval and the global clearInterval used by the hook.
+	t.mock.getter(
+		DOM.window.Document.prototype,
+		"visibilityState",
+		() => "visible",
+	);
+	t.mock.method(document, "hasFocus", () => true);
+	t.mock.method(window, "setInterval", setInterval);
+	const container = { current: null };
+	function LiveView() {
+		useCompletionView(
+			{
+				session_id: SESSION,
+				attention: { ...retained, supported: true },
+				streaming: true,
+			},
+			true,
+			container,
+			true,
+		);
+		return null;
+	}
+	try {
+		assert.ok(button(SESSION).querySelector("[data-unread-dot]"));
+		assert.ok(button(SESSION).classList.contains("gap-2"));
+		assert.ok(!button(OTHER).querySelector("[data-unread-dot]"));
+		assert.doesNotMatch(
+			button(OTHER).getAttribute("aria-describedby") ?? "",
+			/read-ack/,
+		);
+		await harness.click(button(SESSION));
+		assert.deepEqual(routes, [`/chat/${SESSION}`]);
+		serve({ ...retained, human_unread: null, revision: [5, 4] });
+		await act(async () => reader.render(React.createElement(LiveView)));
+		await settleFrames();
+		assert.deepEqual(
+			requests.filter(({ op }) => op === "sessions.seen"),
+			[
+				{
+					op: "sessions.seen",
+					sessionId: SESSION,
+					completionToken: TOKEN,
+					human: true,
+				},
+			],
+		);
+		assert.ok(!button(SESSION).querySelector("[data-unread-dot]"));
+		assert.ok(!button(SESSION).classList.contains("gap-2"));
+		assert.doesNotMatch(button(SESSION).textContent, /, unread/);
+		assert.ok(button(SESSION).querySelector(".lucide-loader-circle"));
+		assert.equal(harness.control(), null);
+		assert.ok(
+			button(SESSION).getAttribute("aria-describedby"),
+			"the notification route remains",
+		);
+	} finally {
+		await act(async () => reader.unmount());
+
+		await harness.unmount();
+		store.setState({
+			activeSessionId: null,
+			readAckNotice: null,
+			readAckRearm: null,
+		});
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__ack = defaultAck;
+	}
+});
+
+test("Back after leaving a connecting chat cannot spend its sidebar press", async (t) => {
+	const { HashRouter, useLocation, useNavigate } = await import(
+		"react-router-dom"
+	);
+	const initial = window.location.href;
+	window.history.replaceState({ idx: 0 }, "", `#/chat/${OTHER}`);
+	store.setState({ activeSessionId: OTHER, activeDraftKey: null });
+	t.mock.getter(
+		DOM.window.Document.prototype,
+		"visibilityState",
+		() => "visible",
+	);
+	t.mock.method(document, "hasFocus", () => true);
+	t.mock.method(window, "setInterval", setInterval);
+	t.mock.method(window, "clearInterval", clearInterval);
+	let navigate;
+	let live = false;
+	const pane = { current: null };
+	function Reader() {
+		// No frontend until the first live frame, and no visible reply on
+		// return. A cleanup tied to the receipt loop would never run here.
+		useCompletionView(
+			live
+				? {
+						session_id: SESSION,
+						attention: { ...unread(SESSION), supported: true },
+					}
+				: null,
+			live,
+			pane,
+		);
+		return null;
+	}
+	function Route() {
+		navigate = useNavigate();
+		return useLocation().pathname === `/chat/${SESSION}`
+			? React.createElement(Reader)
+			: null;
+	}
+	const root = createRoot(document.createElement("div"));
+	const sidebar = await mount(PILE, (id, token) =>
+		openConversation(navigate, id, "sidebar", undefined, token),
+	);
+	const row = () =>
+		sidebar.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	const writes = () => requests.filter(({ op }) => op === "sessions.seen");
+	serve(unread(SESSION, { unseen: false, revision: [4, 4] }));
+	try {
+		await act(async () =>
+			root.render(
+				React.createElement(
+					HashRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					React.createElement(
+						DesktopNavigationRouter,
+						null,
+						React.createElement(Route),
+					),
+				),
+			),
+		);
+		await sidebar.click(row());
+		assert.equal(store.getState().readAckRearm?.replyToken, TOKEN);
+		await act(async () => navigate("/projects"));
+		assert.equal(window.location.hash, "#/projects");
+		live = true;
+		await act(async () => {
+			// Same POP bound as desktop-navigation-router.test.mjs: a failed
+			// traversal must not strand a mounted sidebar with live intervals.
+			const back = once(window, "popstate", {
+				signal: AbortSignal.timeout(500),
+			});
+			navigate(-1);
+			await back;
+		});
+		await settleFrames();
+		assert.equal(window.location.hash, `#/chat/${SESSION}`);
+		assert.equal(writes().length, 0, "Back is not a second press");
+		assert.ok(row().querySelector("[data-unread-dot]"));
+		await sidebar.click(row());
+		await act(async () => window.dispatchEvent(new Event("focus")));
+		await settleFrames();
+		assert.equal(writes().length, 1);
+		assert.equal(writes()[0].completionToken, TOKEN);
+		assert.ok(!row().querySelector("[data-unread-dot]"));
+	} finally {
+		await act(async () => root.unmount());
+		await sidebar.unmount();
+		window.history.replaceState(null, "", initial);
+		store.getState().setActiveSession(null);
+		store.setState({ readAckRearm: null });
+		globalThis.__ack = defaultAck;
+	}
+});
+
 test("an inbox callout survives pinning and never invents a completion receipt", async () => {
 	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
@@ -800,15 +1015,12 @@ test("an inbox callout survives pinning and never invents a completion receipt",
 		{ ...PILE[1], attention: unread(OTHER, { human_unread: null }) },
 	]);
 	try {
-		assert.equal(
-			harness.container.querySelectorAll("[data-unread-dot]").length,
-			1,
-		);
 		assert.ok(
 			harness.container.querySelector(
-				'[data-chat-section="pinned"] [data-unread-dot]',
+				'[data-chat-section="pinned"] [data-session-row-button]',
 			),
 		);
+		assert.ok(!harness.container.querySelector("[data-unread-dot]"));
 		assert.equal(harness.control(), null);
 		assert.equal(
 			harness.container.querySelector('[data-chat-section="unread"]'),
@@ -894,7 +1106,7 @@ test("a notice on an off-page pin still explains the catalogue read scope", asyn
 	const harness = await mount([PILE[0]]);
 	try {
 		assert.ok(
-			harness.container.querySelector(
+			!harness.container.querySelector(
 				'[data-chat-section="pinned"] [data-unread-dot]',
 			),
 		);
@@ -910,7 +1122,7 @@ test("a notice on an off-page pin still explains the catalogue read scope", asyn
 	}
 });
 
-test("a notice-only row explains the dot and opens its own Notifications without a completion write", async () => {
+test("a notice-only row opens Notifications without a dot or a completion write", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
 	const navigations = [];
@@ -922,6 +1134,8 @@ test("a notice-only row explains the dot and opens its own Notifications without
 		const button = harness.container.querySelector(
 			`[data-session-row-button="${SESSION}"]`,
 		);
+		assert.ok(!button.querySelector("[data-unread-dot]"));
+		assert.doesNotMatch(button.textContent, /, unread/);
 		const description = button
 			.getAttribute("aria-describedby")
 			.split(" ")
@@ -1005,7 +1219,7 @@ test("the default sidebar spells out a cross-section action, not a count beside 
 	}
 });
 
-test("mixed dots keep one localized action, explain scope and leave the notice alone", async () => {
+test("mixed replies and notices keep one localized action, explain scope and leave the notice alone", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
 	const rows = Array.from({ length: 12 }, (_, index) => {
@@ -1015,6 +1229,7 @@ test("mixed dots keep one localized action, explain scope and leave the notice a
 	serve({
 		read: rows.map(({ attention }) => ({
 			...attention,
+			human_unread: null,
 			unseen: false,
 			revision: [4, 4],
 		})),
@@ -1054,10 +1269,7 @@ test("mixed dots keep one localized action, explain scope and leave the notice a
 		assert.equal(sent.items.length, 12);
 		assert.ok(!sent.items.some(({ sessionId }) => sessionId === SESSION));
 		assert.equal(harness.control(), null);
-		assert.equal(
-			harness.container.querySelectorAll("[data-unread-dot]").length,
-			1,
-		);
+		assert.ok(!harness.container.querySelector("[data-unread-dot]"));
 	} finally {
 		await act(async () => setLocale("en"));
 		globalThis.__sidebarFeatures = undefined;
@@ -1380,6 +1592,7 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 		serve({
 			read: PILE.map((row) => ({
 				...unread(row.session_id),
+				human_unread: null,
 				unseen: false,
 				revision: [4, 4],
 			})),
@@ -1562,14 +1775,14 @@ test("the row tooltip's `, unread` tail follows the mark the row draws, not `uns
 			title: "Quarterly revenue model",
 			active: true,
 			status: BUSY,
-			attention: unread(OTHER),
+			attention: unread(OTHER, { human_unread: undefined }),
 		},
 		{
 			session_id: NESTED,
 			title: "Migrate the deploy script",
 			active: true,
 			status: APPROVAL,
-			attention: unread(NESTED),
+			attention: unread(NESTED, { human_unread: null }),
 		},
 	];
 	globalThis.__ack = (request) =>

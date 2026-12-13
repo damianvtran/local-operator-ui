@@ -475,9 +475,9 @@ function mount(
 	};
 
 	/** One render of the component that calls the hook. */
-	const render = (state = frontend(), ready = true) => {
+	const render = (state = frontend(), ready = true, waiting = false) => {
 		globalThis.__refCursor = 0;
-		return useCompletionView(state, ready, root);
+		return useCompletionView(state, ready, root, waiting);
 	};
 	/**
 	 * The cleanup of the effect run in flight, as React holds it.
@@ -829,6 +829,146 @@ test("only the backend's own superseded refusal is terminal", async () => {
 		3,
 		"a transport error carrying the code skipped the ladder",
 	);
+});
+
+test("sidebar activation reads the pressed reply without a rendered anchor, including a re-press", async () => {
+	const reply = {
+		sequence: 1,
+		completion_token: TOKEN,
+		anchor_id: "reply",
+		kind: "complete",
+		at_ms: 100,
+	};
+	for (const retained of [false, true]) {
+		const current = attention({
+			completion_token: retained ? "wake" : TOKEN,
+			revision: [retained ? 2 : 1, 0],
+			human_unread: reply,
+		});
+		const calls = [];
+		const harness = mount(
+			async (request) => {
+				calls.push(request);
+				return {
+					...current,
+					human_unread: null,
+					unseen: retained,
+					revision: [current.revision[0], 1],
+				};
+			},
+			{ anchor: false },
+		);
+		try {
+			harness.seed([row(current)]);
+			if (!retained) await store.getState().openSession(OTHER);
+			const state = frontend({ attention: current, streaming: retained });
+			harness.start(state, false);
+			await store.getState().openSession(SESSION, undefined, TOKEN);
+			await harness.tick();
+			assert.equal(calls.length, 0, "opening is not a live view");
+			harness.render(state, true, retained);
+			await harness.tick();
+			assert.deepEqual(calls, [
+				{
+					op: "sessions.seen",
+					sessionId: SESSION,
+					completionToken: TOKEN,
+					...(retained ? { human: true } : {}),
+				},
+			]);
+			assert.equal(rowAttention().human_unread, null);
+			store.getState().applyAttention(SESSION, current);
+			assert.equal(
+				rowAttention().human_unread,
+				null,
+				"a late feed frame cannot resurrect the dot",
+			);
+			const later = attention({
+				completion_token: "later",
+				revision: [3, 1],
+				human_unread: { ...reply, completion_token: "later", sequence: 3 },
+			});
+			store.getState().applyAttention(SESSION, later);
+			harness.start(frontend({ attention: later }));
+			await harness.tick();
+			assert.equal(
+				calls.length,
+				1,
+				"a new offscreen reply needs another press",
+			);
+			assert.equal(rowAttention().human_unread.completion_token, "later");
+		} finally {
+			harness.unmount();
+		}
+	}
+});
+
+test("a cancelled opening or replacement reply cannot spend the sidebar gesture", async () => {
+	const latest = attention({
+		human_unread: {
+			sequence: 1,
+			completion_token: TOKEN,
+			anchor_id: "reply",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	const calls = [];
+	const harness = mount(async (request) => calls.push(request), {
+		anchor: false,
+	});
+	try {
+		harness.seed([row(latest)]);
+		harness.start(frontend({ attention: latest }));
+		await store.getState().openSession(SESSION, undefined, "previous");
+		await harness.tick();
+		assert.equal(calls.length, 0);
+		await store.getState().openSession(SESSION, undefined, TOKEN);
+		await store.getState().openSession(OTHER);
+		await harness.tick();
+		assert.equal(calls.length, 0);
+	} finally {
+		harness.unmount();
+	}
+});
+
+test("a native selection away and back during connect cannot reuse the sidebar press", async () => {
+	const current = attention({
+		human_unread: {
+			sequence: 1,
+			completion_token: TOKEN,
+			anchor_id: "reply",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	const calls = [];
+	const harness = mount(async (request) => calls.push(request), {
+		anchor: false,
+	});
+	try {
+		harness.seed([row(current)]);
+		const view = frontend({ attention: current });
+		harness.start(view, false);
+		await store.getState().openSession(SESSION, undefined, TOKEN);
+		await harness.tick();
+		assert.equal(calls.length, 0);
+		// Native navigation does not call openSession. Even if React batches
+		// these selections into one render, this is no longer the same open.
+		store.getState().setActiveSession(OTHER);
+		store.getState().setActiveSession(SESSION);
+		harness.render(view, true);
+		await harness.tick();
+		assert.equal(calls.length, 0, "passive return needs a visible reply");
+		assert.equal(rowAttention().human_unread.completion_token, TOKEN);
+		await store.getState().openSession(SESSION, undefined, TOKEN);
+		await harness.tick();
+		assert.equal(calls.length, 1, "a fresh press can still read the reply");
+		await store.getState().openSession(OTHER, undefined, "new-press");
+	} finally {
+		harness.unmount();
+	}
+	assert.equal(store.getState().readAckRearm?.replyToken, "new-press");
 });
 
 test("a later wake cannot acknowledge the earlier reply or rearm itself after the read", async () => {

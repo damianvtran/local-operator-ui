@@ -162,6 +162,7 @@ export function openConversation(
 	 */
 	entrance: OpenEntrance = "open",
 	validationTicket?: object,
+	replyToken?: string,
 ): Promise<boolean> {
 	// Before the store write, so the trace's zero is the click.
 	const traceId = beginOpenTrace(sessionId, entrance);
@@ -214,7 +215,7 @@ export function openConversation(
 		}
 	}
 	const store = useCanonicalSessionsStore.getState();
-	const pending = store.openSession(sessionId, validationTicket);
+	const pending = store.openSession(sessionId, validationTicket, replyToken);
 	const written = `/chat/${sessionId}`;
 	navigate(written);
 	void pending.then((ok) => {

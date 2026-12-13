@@ -27,7 +27,7 @@ import {
  * individual attempt may go out. The loop exists exactly while this
  * conversation has an unread completion; every attempt re-asks the rest of the
  * conditions (the pane is ready, the session is the selected one, the window is
- * focused, the result is on screen) because those are facts about THIS ATTEMPT.
+ * focused, the result is visible or explicitly opened) on THIS ATTEMPT.
  * They used to be one decision - the gates lived in the effect body - which made
  * the loop's existence depend on an instantaneous snapshot of the view, and the
  * reader below reads them at attempt time for the same reason.
@@ -203,10 +203,9 @@ const isSupersededToken = (error: unknown): error is DesktopControlError =>
  * already uses to fold attention frames into its own state) rather than a
  * second comparison written here.
  *
- * WHAT THIS DOES NOT CHANGE: the anchor hit test is still the definition of
- * "shown", so the row's state is never acknowledged blindly - an attempt still
- * has to find THAT completion's rendered result on screen. `supported` still
- * has to be true, and it is inherited from the stream when the feed's own
+ * Passive reads still require a visible anchor. A sidebar activation names
+ * the reply independently, never the latest ambient head. Both require
+ * `supported`, inherited from the stream when the feed's own
  * payload does not state it (the merge's rule, and the reason a catalogue frame
  * cannot silently disable receipts).
  */
@@ -239,6 +238,7 @@ export function useCompletionView(
 	frontend: CanonicalFrontendState | null | undefined,
 	ready: boolean,
 	root: RefObject<HTMLDivElement>,
+	waiting = false,
 ) {
 	const attention = frontend?.attention;
 	const sessionId = frontend?.session_id;
@@ -281,12 +281,9 @@ export function useCompletionView(
 	 * acknowledges the completion the app currently names rather than the one the
 	 * effect was created for.
 	 */
-	const live = useRef({
-		subject,
-		streaming: frontend?.streaming === true,
-		ready,
-	});
-	live.current = { subject, streaming: frontend?.streaming === true, ready };
+	const streaming = waiting || frontend?.streaming === true;
+	const live = useRef({ subject, streaming, ready });
+	live.current = { subject, streaming, ready };
 	useEffect(() => {
 		/*
 		 * THE ONLY GATE THAT DECIDES WHETHER THE LOOP EXISTS, because it is the one
@@ -412,7 +409,8 @@ export function useCompletionView(
 			 * rather than subscribed, which the stamp's own docblock below states the
 			 * reason for.
 			 */
-			const press = useCanonicalSessionsStore.getState().readAckRearm;
+			const selection = useCanonicalSessionsStore.getState();
+			const press = selection.readAckRearm;
 			if (
 				press &&
 				press.sessionId === sessionId &&
@@ -426,12 +424,9 @@ export function useCompletionView(
 				// own: the flag is reset with the counters it guards (N4).
 				ladderWarned = false;
 			}
-			/*
-			 * THE ATTEMPT GATES. Each answers "may THIS attempt go out", and each is
-			 * read now rather than captured: the pane's own readiness and whether the
-			 * session is still streaming, then the store's selection.
-			 */
-			if (!live.current.ready || live.current.streaming) return;
+			// An optimistic selection alone is not a successful open. Both kinds
+			// of receipt wait for this conversation's live transcript.
+			if (!live.current.ready) return;
 			/*
 			 * THE SUBJECT, RE-READ FOR THIS ATTEMPT, and the attempt's token comes off
 			 * it rather than off the render this loop was created in: that is what makes
@@ -453,7 +448,15 @@ export function useCompletionView(
 			 * current completion, so the next attempt acknowledges THAT one instead of
 			 * re-sending a token the backend has already moved past.
 			 */
-			if (!completionToken || !anchorId) return;
+			if (!completionToken) return;
+			// A click means “read this reply”, even if a later turn has pushed
+			// it outside the transcript window or is still streaming. The stamp
+			// cannot transfer to a new reply, a legacy head or another session.
+			const activated =
+				press?.sessionId === sessionId &&
+				press.replyToken === completionToken &&
+				current.human_unread?.completion_token === completionToken;
+			if (!activated && live.current.streaming) return;
 			if (completionToken !== attemptToken) {
 				/*
 				 * A NEWER COMPLETION ARRIVED WHILE THIS LOOP RAN. The state moved on to a
@@ -473,7 +476,7 @@ export function useCompletionView(
 				// round 2, NIT 1).
 				ladderWarned = false;
 			}
-			if (useCanonicalSessionsStore.getState().activeSessionId !== sessionId)
+			if (selection.activeSessionId !== sessionId || selection.activeDraftKey)
 				return;
 			if (
 				document.visibilityState !== "visible" ||
@@ -481,63 +484,49 @@ export function useCompletionView(
 				Date.now() < nextAttempt
 			)
 				return;
-			const element = root.current?.querySelector<HTMLElement>(
-				`[data-completion-anchor="${CSS.escape(anchorId)}"][data-completion-complete="true"]`,
-			);
-			if (!element) {
+			if (!activated) {
+				if (!anchorId) return;
+				const element = root.current?.querySelector<HTMLElement>(
+					`[data-completion-anchor="${CSS.escape(anchorId)}"][data-completion-complete="true"]`,
+				);
+				if (!element) {
+					publishNotice(sessionId, "offscreen");
+					return;
+				}
+				const rect = element.getBoundingClientRect();
+				const y = rect.bottom - 2;
+				if (rect.width <= 0 || rect.height <= 0 || y < 0 || y >= innerHeight) {
+					publishNotice(sessionId, "offscreen");
+					return;
+				}
 				/*
-				 * THE ONE PRESS THAT CAN NEVER SUCCEED, AND WHY IT IS SAID OUT LOUD (UX
-				 * round 1, U2). The anchor gate is the definition of "shown", so a
-				 * completion whose result is not on screen is never receipted - and the
-				 * operator's own remedy (press the row again) cannot satisfy a
-				 * precondition they cannot see: the store is healthy, the loop is alive,
-				 * and nothing on screen ever changes. The gate is NOT weakened for it
-				 * (nothing may be acknowledged without a rendered result); what changes is
-				 * that the state now names itself and names the move that does work.
+				 * SEVERAL SAMPLES, not one pixel. The gate exists to prove the END of this
+				 * result is on screen -- not merely that a row exists -- so the probe has to
+				 * be a hit test rather than a layout measure. But a single sample at the
+				 * row's centre is at the mercy of the app's OWN floating controls, and it
+				 * was: measured on the real app, the "Scroll to bottom" button sits at the
+				 * transcript's bottom centre, over the last row's bottom edge, and the one
+				 * sample landed on it -- so the acknowledgement was refused for as long as
+				 * the conversation stayed open, over a result the reader was looking at.
+				 * (That control also stayed hit-testable while invisible; it no longer is.
+				 * Both halves are needed: the overlay was a bug and the probe was fragile.)
 				 *
-				 * TWO SHAPES REACH THIS ARM, and both are "the result is not on screen":
-				 * the anchor row is outside the rendered window (the transcript pages
-				 * oldest-window first), or it is rendered and off the viewport. Neither
-				 * can be fixed by pressing; both are fixed by scrolling to it, which is
-				 * exactly what the clause tells the reader - and the receipt then goes out
-				 * on the next tick, so the state heals itself.
+				 * One free sample admits a partially covered bottom edge, unlike the old
+				 * centre-only rule. It does not prove the whole result is unobscured. A
+				 * viewport-spanning scrim still covers every sample and refuses receipt.
 				 */
-				publishNotice(sessionId, "offscreen");
-				return;
-			}
-			const rect = element.getBoundingClientRect();
-			const y = rect.bottom - 2;
-			if (rect.width <= 0 || rect.height <= 0 || y < 0 || y >= innerHeight) {
-				publishNotice(sessionId, "offscreen");
-				return;
-			}
-			/*
-			 * SEVERAL SAMPLES, not one pixel. The gate exists to prove the END of this
-			 * result is on screen -- not merely that a row exists -- so the probe has to
-			 * be a hit test rather than a layout measure. But a single sample at the
-			 * row's centre is at the mercy of the app's OWN floating controls, and it
-			 * was: measured on the real app, the "Scroll to bottom" button sits at the
-			 * transcript's bottom centre, over the last row's bottom edge, and the one
-			 * sample landed on it -- so the acknowledgement was refused for as long as
-			 * the conversation stayed open, over a result the reader was looking at.
-			 * (That control also stayed hit-testable while invisible; it no longer is.
-			 * Both halves are needed: the overlay was a bug and the probe was fragile.)
-			 *
-			 * One free sample admits a partially covered bottom edge, unlike the old
-			 * centre-only rule. It does not prove the whole result is unobscured. A
-			 * viewport-spanning scrim still covers every sample and refuses receipt.
-			 */
-			const coveredBy = (x: number): boolean => {
-				if (x < 0 || x >= innerWidth) return true;
-				const top = document.elementFromPoint(x, y);
-				return !top || !element.contains(top);
-			};
-			if (
-				[0.25, 0.5, 0.75].every((fraction) =>
-					coveredBy(rect.left + rect.width * fraction),
+				const coveredBy = (x: number): boolean => {
+					if (x < 0 || x >= innerWidth) return true;
+					const top = document.elementFromPoint(x, y);
+					return !top || !element.contains(top);
+				};
+				if (
+					[0.25, 0.5, 0.75].every((fraction) =>
+						coveredBy(rect.left + rect.width * fraction),
+					)
 				)
-			)
-				return;
+					return;
+			}
 			pending = true;
 			void desktopResult<CompletionAttention>({
 				op: "sessions.seen",

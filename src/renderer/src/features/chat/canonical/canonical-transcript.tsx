@@ -5736,7 +5736,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// rebuilt and the `acknowledged` latch inside it is lost, so a reader
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
-	useCompletionView(frontend, status === "live" && !waiting, containerRef);
+	useCompletionView(frontend, status === "live", containerRef, waiting);
 	const previousRows = useRef<Row[]>([]);
 	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
 		const prev = previousRows.current;

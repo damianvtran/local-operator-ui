@@ -39,13 +39,26 @@ const {
 	renderToStaticMarkup,
 	createElement,
 } = output.exports;
+const directReply = (kind = "complete") => ({
+	sequence: 4,
+	at_ms: 123,
+	completion_token: "reply-token",
+	anchor_id: "reply",
+	kind,
+});
 const render = (code, unseen, label = code, variant = "row") =>
 	renderToStaticMarkup(
 		createElement(ChatSessionStatus, {
 			row: {
 				session_id: "fixture",
 				status: { code, label },
-				attention: { unseen },
+				attention: {
+					unseen,
+					human_unread:
+						unseen && ["complete", "error"].includes(code)
+							? directReply(code)
+							: null,
+				},
 			},
 			variant,
 		}),
@@ -76,7 +89,7 @@ test("read complete is iconless on row variant, unread complete renders an accen
 	assert.equal(
 		statusIndicatorReplacesMeta({
 			status: { code: "complete" },
-			attention: { unseen: true },
+			attention: { unseen: true, human_unread: directReply() },
 		}),
 		true,
 	);
@@ -113,7 +126,7 @@ test("read complete is iconless on row variant, unread complete renders an accen
 /*
  * `error` stays red (`text-danger`) with its alert glyph; `interrupted` rests
  * iconless on `variant="row"` (§8.5 calm ladder) and keeps a quiet `ink-dim`
- * pause glyph on `variant="badge"`. Both announce `, unread` while unseen.
+ * pause glyph on `variant="badge"`. Interruption alone is not a reply.
  */
 test("error draws its danger glyph and names the unseen mark", () => {
 	const before = render("error", true);
@@ -129,15 +142,10 @@ test("error draws its danger glyph and names the unseen mark", () => {
 	assert.match(before, /text-danger/);
 });
 
-test("interrupted is quiet on row variant, keeps dim pause on badge variant, and names the unseen mark", () => {
+test("interrupted is quiet on row variant and never claims an unread reply by status", () => {
 	const before = render("interrupted", true);
 	const after = render("interrupted", false);
-	assert.ok(before.includes(", unread"), "interrupted unseen lost the suffix");
-	assert.equal(
-		after,
-		before.replace(", unread", ""),
-		"acknowledging changed more than the suffix",
-	);
+	assert.equal(after, before);
 	assert.doesNotMatch(after, /unread/);
 	assert.doesNotMatch(after, /<svg|text-warning/);
 	const badge = render("interrupted", false, "interrupted", "badge");
@@ -385,6 +393,11 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		anchor_id: "row-1",
 		kind: "complete",
 		unseen: true,
+		human_unread: {
+			...directReply(),
+			completion_token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			anchor_id: "row-1",
+		},
 		revision: [4, 2],
 	});
 
@@ -411,7 +424,8 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		anchor_id: "row-1",
 		kind: "complete",
 		unseen: false,
-		revision: [4, 3],
+		human_unread: null,
+		revision: [4, 4],
 	});
 	const acknowledged = renderToStaticMarkup(
 		createElement(ChatSessionStatus, {
@@ -584,8 +598,8 @@ for (const [code, icon] of [
 
 test("an unread completion keeps its accent dot while children run without background_work", () => {
 	const html = renderRow({
-		status: { code: "complete", label: "complete, unread" },
-		attention: { unseen: true },
+		status: { code: "complete", label: "Complete" },
+		attention: { unseen: true, human_unread: directReply() },
 		subagents_running: 2,
 	});
 	assert.match(html, /data-unread-dot=""/);
@@ -940,14 +954,31 @@ test("a retained failure keeps a separate dot only when work or a gate displaces
 	}
 });
 
+test("neither a legacy watermark nor an unnamed reply is an unread message", () => {
+	for (const code of [
+		"complete",
+		"error",
+		"interrupted",
+		"busy",
+		"approval",
+		"answer",
+	]) {
+		for (const human_unread of [
+			undefined,
+			null,
+			{ ...directReply(), completion_token: "" },
+		]) {
+			const row = askRow({
+				status: { code, label: code },
+				attention: { unseen: true, completion_token: "ambient", human_unread },
+			});
+			assert.doesNotMatch(cluster(row, 1), /data-unread-dot|, unread/);
+		}
+	}
+});
+
 test("one accent dot for a reply, independent of a live ask, work and approval", () => {
-	const direct = {
-		sequence: 4,
-		at_ms: 123,
-		completion_token: "response",
-		anchor_id: "reply",
-		kind: "complete",
-	};
+	const direct = directReply();
 	const latest = {
 		completion_token: "later",
 		unseen: true,
@@ -981,7 +1012,7 @@ test("one accent dot for a reply, independent of a live ask, work and approval",
 		[read.session_id]: 111,
 	});
 	assert.equal(sectionOf(notice, Date.now(), "active"), "unread");
-	assert.match(cluster(notice, 0), /data-unread-dot/);
+	assert.doesNotMatch(cluster(notice, 0), /data-unread-dot|, unread/);
 });
 
 test("other codes pass through untouched", () => {

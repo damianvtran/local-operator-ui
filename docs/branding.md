@@ -2508,19 +2508,24 @@ to a person, an outstanding question, or an explicit agent callout belongs
 here; ordinary automation does not. Later background work neither bumps an
 unread answer nor replaces its read target. The Created basis still uses birth.
 
-The trailing **6px dot** uses the active theme’s `accent`, including for
-pinned and working rows. Keep it outside the hover fade. The status name says
-“unread” once. No title weight change, row tint, glow or motion. A queued
-question uses an `ink-muted` question bubble and count, even after reading.
+Only a named, unread reply to a person earns the trailing **6px dot** and
+one spoken “unread”. An ambient completion or legacy status alone is not
+proof of a reply. Use the active theme’s `accent`, including for pinned and
+working rows, with **8px** before the dot and no empty slot on read rows.
+Keep it outside the hover fade. No title weight change, row tint, glow or
+motion. A queued question uses an `ink-muted` question bubble and count, even after reading.
 A question alone does not draw a dot. A blocking approval uses a `warning`
 shield, so even identical theme colours cannot disguise a gate as a queued
 question. A failure owns the `danger` glyph until work or a gate displaces
 it; then the dot carries the unread state independently. In forced colours
 use system ink. Graphics owe ≥3:1 and text ≥4.5:1 at rest, hover and selection.
 
-An explicit notice stays unread until read in Notifications. Its row menu
-opens that conversation’s updates. Where notice dots coexist with results,
-the bulk action names and counts only results, keeps its count at compact
+Opening a row, including the selected row, reads the reply it showed once
+the conversation is live, even if the reply has scrolled away. Passive views
+still need a visible result. A later reply needs its own receipt. An explicit
+notice can promote a row but never draws a chat dot. It stays unread until
+read in Notifications; the row menu opens that conversation’s updates. The
+bulk action names and counts only message receipts, keeps its count at compact
 widths, and explains where to read agent updates. Hiding **Unread** restores
 its rows to their calendar sections; it does not hide those chats.
 

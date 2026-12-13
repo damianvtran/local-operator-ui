@@ -6,7 +6,6 @@ import {
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
 import { t } from "../../../../i18n";
-import { sidebarReadToken } from "../../../../shared/completion-attention";
 
 /*
  * The decisions behind the sidebar's bulk read receipt, kept out of the
@@ -58,8 +57,8 @@ export type MarkAllReadCopy = {
 	/** The visible label: the number IS the set the request will send. */
 	label: string;
 	/**
-	 * The tooltip. States the full scope and explains the drawn marks that the
-	 * request cannot name, whether tokenless or carrying an unsupported session ID.
+	 * The tooltip explains which replies fall outside the batch and where
+	 * to read separate notifications.
 	 */
 	scope: string;
 	/**
@@ -76,39 +75,7 @@ export const markAllReadCopy = (
 	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
 	const count = ackable.length;
 	const elsewhere = ackable.filter((row) => !row.active).length;
-	/*
-	 * A mark the batch cannot name: a DRAWN mark with no token, which is what the
-	 * batch request has nothing to send for. Named only when one exists, because
-	 * the clause is noise in the ordinary case and the invariant it protects is
-	 * that the label's number is the whole set the click sends.
-	 *
-	 * This clause specifically says "no completion token". A drawn mark for a
-	 * directory name outside the bulk receipt contract is also excluded from
-	 * the request, but must not be described as missing a token.
-	 *
-	 * The mark half is `unreadMarkKind` and not bare `unseen`, so this clause names
-	 * only rows a reader can SEE a mark on and that lack a token. Under
-	 * bare `unseen` it also named rows drawing a spinner or a gate — the same
-	 * over-count the control's own label was fixed for — and a sentence promising
-	 * an uncleared mark on a row with no mark is the opposite of the honesty this
-	 * sentence exists for.
-	 */
-	const tokenless = rows.filter(
-		(row) => unreadMarkKind(row) !== null && !sidebarReadToken(row.attention),
-	).length;
-	/*
-	 * Each clause is a SENTENCE that carries its own full stop, and the two are joined
-	 * by the localized `scope_joined` message (see the next comment). An earlier shape
-	 * put the terminator in the `elsewhere` arm and began the tokenless arm with a
-	 * space, so with BOTH clauses present two sentences ran together — the original
-	 * wording was "…in Previous chats 1 unread mark with no completion token cannot
-	 * be cleared." (the `elsewhere` clause then read "in Previous chats"; it now reads
-	 * "that is not active") — and neither clause's own test could see it, because each was
-	 * asserted on a roster where only it fired (design D5 / QA Q-1; measured, and the
-	 * base renders the same run-on). The comma keeps the first clause inside the
-	 * sentence it extends, so the four cases are: neither clause, `elsewhere` alone,
-	 * `tokenless` alone, and both.
-	 */
+
 	/*
 	 * Every sentence is a CATALOGUE message with its own plural and its own full
 	 * stop, and the join between two of them is a message too (`scope_joined`): a
@@ -123,24 +90,14 @@ export const markAllReadCopy = (
 					elsewhere,
 				})
 			: t("ui.chat.sidebar.mark_all_read.scope_chats", { count });
-	const scope =
-		tokenless > 0
-			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-					chats,
-					tokenless: t("ui.chat.sidebar.mark_all_read.scope_tokenless", {
-						count: tokenless,
-					}),
-				})
-			: chats;
-	// Reuse the locale's sentence spacing for both exclusions. An unsupported
-	// ID does carry a token; a notification is not a completion at all.
+	// An unsupported ID carries a token; a notification is not a completion at all.
 	const receiptScope =
 		unsupported > 0
 			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-					chats: scope,
+					chats,
 					tokenless: staysUnread(unsupported),
 				})
-			: scope;
+			: chats;
 	return {
 		count,
 		// Keep the count with its verb: a bare catalogue total beside Unread

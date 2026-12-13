@@ -4479,7 +4479,12 @@ export async function admitChatDraft(
  * and WHETHER it is a press it has already honoured - and a boolean answers
  * neither (`readAckRearm` on the state states the whole rule).
  */
-export type ReadAckRearm = { sessionId: string; revision: number };
+export type ReadAckRearm = {
+	sessionId: string;
+	revision: number;
+	/** Only valid during this uninterrupted sidebar opening, never on Back. */
+	replyToken?: string;
+};
 
 /**
  * What the read receipt is doing, as the ROW can draw it.
@@ -4487,9 +4492,8 @@ export type ReadAckRearm = { sessionId: string; revision: number };
  * Four states rather than three because the reader has to be able to tell them
  * apart, and the reason the receipt exists is that they were the same screen:
  * `pending` is the app retrying now (a contention budget, the ladder's flat
- * window), `offscreen` is the one state a press cannot repair (the completion's
- * result is not on screen, and the anchor hit test - the definition of shown -
- * refuses until it is), `unsettled` is the ladder's own ceiling, where the app
+ * window), `offscreen` is a passive view waiting for a visible result
+ * or an explicit press of its sidebar mark, `unsettled` is the ladder's own ceiling, where the app
  * is no longer retrying promptly, and `remote` is the pairing's own deferral -
  * the mark lives on another device whose build predates the receipt op, so the
  * state is quiet BY CONSTRUCTION: no ladder budget, no warning, no
@@ -5746,12 +5750,10 @@ type CanonicalSessionsState = {
 	 * behind a deep link, a Back, or any external `/chat/<id>` write
 	 * (`chat-page.tsx`'s route effect, `open-conversation.ts`,
 	 * `schedules-page.tsx`). Saying so here rather than leaving the narrower claim
-	 * in place is the honest form of the rule, because what makes all of them
-	 * admissible is what the stamp CANNOT do: it releases a deferral and resets a
-	 * budget, and it touches no attempt gate - readiness, selection, focus and the
-	 * rendered-anchor hit test are all still asked at attempt time. It cannot
-	 * receipt a result nobody was shown, and every one of those paths IS this app
-	 * showing the operator that conversation.
+	 * in place is the honest form of the rule. All opens release the retry wait.
+	 * Only an explicit sidebar activation carries a reply token. It can read
+	 * that exact reply without scrolling to it, but still needs its own live,
+	 * foreground conversation and a confirmed receipt.
 	 *
 	 * ONE RECORD, not a log, for the reason `pinFailure` is one: there is one row
 	 * under the pointer, and a second press replaces the first rather than
@@ -5774,7 +5776,7 @@ type CanonicalSessionsState = {
 	 * whose retry had been pushed out by the shared ladder is what that click has to
 	 * release.
 	 */
-	rearmReadAck: (sessionId: string) => void;
+	rearmReadAck: (sessionId: string, replyToken?: string) => void;
 	/**
 	 * What the read receipt is doing for one conversation, or nothing.
 	 *
@@ -5848,10 +5850,8 @@ type CanonicalSessionsState = {
 	 * is sent only when it is DRAWING an outstanding completion mark
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
-	 * the render is not in it and stays unread, a mark with no token (which names
-	 * no completion) is neither sent nor counted. A legacy watermark hidden by
-	 * work or a gate is excluded. A direct reply alongside that same glyph has
-	 * its own visible mark and its own token, so reading it leaves the gate alone.
+	 * the render is not in it and stays unread. A legacy watermark is excluded.
+	 * A direct reply alongside a gate has its own token; reading it leaves the gate alone.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -5941,6 +5941,7 @@ type CanonicalSessionsState = {
 	openSession: (
 		sessionId: string,
 		validationTicket?: object,
+		replyToken?: string,
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
@@ -6226,7 +6227,7 @@ function mergeRow(
 /** The sidebar's completion receipt set. Live work and decisions can
  * coexist with a retained reply. Explicit notifications have a different
  * item-revision receipt; an open ask is settled by answering, not reading.
- * Older owners keep the status-based fallback in sidebarUnreadKind. */
+ * Legacy completion watermarks carry no reply provenance. */
 export type UnreadMarkKind = UnreadCompletionKind;
 
 export const unreadMarkKind = sidebarUnreadKind;
@@ -6315,8 +6316,10 @@ const mergeAttentionInto = (
 const rearmedReadAck = (
 	current: ReadAckRearm | null,
 	sessionId: string,
+	replyToken?: string,
 ): ReadAckRearm => ({
 	sessionId,
+	...(replyToken ? { replyToken } : {}),
 	revision: (current?.revision ?? 0) + 1,
 });
 
@@ -7135,14 +7138,30 @@ function buildSessionsById(
 	return map;
 }
 
-function withSyncedSessionsById(
+function withSessionInvariants(
 	state: CanonicalSessionsState,
 	patch: unknown,
 ): unknown {
 	if (patch === state || patch === null || typeof patch !== "object") {
 		return patch;
 	}
-	const record = patch as Partial<CanonicalSessionsState>;
+	let record = patch as Partial<CanonicalSessionsState>;
+	// A native selection or draft can leave the pressed chat without another
+	// openSession. Revoke in that same transition, even for a batched A→B→A.
+	// A new sidebar open supplies its own stamp atomically and wins instead.
+	const press = state.readAckRearm;
+	if (
+		press?.replyToken &&
+		(record.readAckRearm === undefined || record.readAckRearm === press) &&
+		(record.activeDraftKey ||
+			("activeSessionId" in record &&
+				record.activeSessionId !== press.sessionId))
+	) {
+		record = {
+			...record,
+			readAckRearm: { sessionId: press.sessionId, revision: press.revision },
+		};
+	}
 	if (
 		"sessions" in record &&
 		Array.isArray(record.sessions) &&
@@ -7155,7 +7174,7 @@ function withSyncedSessionsById(
 	) {
 		return { ...record, sessionsById: buildSessionsById(record.sessions) };
 	}
-	return patch;
+	return record;
 }
 
 type PersistedCanonicalSessions = Partial<CanonicalSessionsState>;
@@ -7328,11 +7347,11 @@ function createWithSessionsById(
 		const wrapPartial = (partial: unknown): unknown =>
 			typeof partial === "function"
 				? (state: CanonicalSessionsState) =>
-						withSyncedSessionsById(
+						withSessionInvariants(
 							state,
 							(partial as (s: CanonicalSessionsState) => unknown)(state),
 						)
-				: withSyncedSessionsById(get(), partial);
+				: withSessionInvariants(get(), partial);
 		const set: Parameters<CanonicalSessionsCreator>[0] = (
 			partial: unknown,
 			replace?: boolean,
@@ -7344,7 +7363,7 @@ function createWithSessionsById(
 			rawSet(wrapPartial(partial) as never, replace);
 		};
 		const origApiSetState = api.setState;
-		// Keep `sessionsById` synchronized for direct external `setState` calls too.
+		// Direct external `setState` calls must respect the same invariants.
 		api.setState = (partial: unknown, replace?: boolean) => {
 			if (replace === true) {
 				origApiSetState(wrapPartial(partial) as never, true);
@@ -8994,9 +9013,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						outcome === "refused" ? { ...receipt, status: outcome } : null,
 				});
 			},
-			rearmReadAck: (sessionId) => {
+			rearmReadAck: (sessionId, replyToken) => {
 				set((state) => ({
-					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+					readAckRearm: rearmedReadAck(
+						state.readAckRearm,
+						sessionId,
+						replyToken,
+					),
 				}));
 			},
 			publishReadAckNotice: (sessionId, kind, reason) => {
@@ -9329,7 +9352,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return { ...state, sessions };
 				});
 			},
-			openSession: async (sessionId, validationTicket) => {
+			openSession: async (sessionId, validationTicket, replyToken) => {
 				/*
 				 * RE-SELECTING THE ROW THE VIEW IS ALREADY ON IS A NO-OP.
 				 *
@@ -9369,7 +9392,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								? { ticket: validationTicket, status: "pending" }
 								: null,
 						});
-					get().rearmReadAck(sessionId);
+					get().rearmReadAck(sessionId, replyToken);
 					return true;
 				}
 				/*
@@ -9426,7 +9449,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						? { ticket: validationTicket, status: "pending" }
 						: null,
 					error: null,
-					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+					readAckRearm: rearmedReadAck(
+						state.readAckRearm,
+						sessionId,
+						replyToken,
+					),
 				}));
 				return true;
 			},

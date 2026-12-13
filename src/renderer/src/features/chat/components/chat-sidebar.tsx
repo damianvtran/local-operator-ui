@@ -417,7 +417,7 @@ type PinDragGesture = {
 
 type Props = {
 	selectedConversation?: string;
-	onSelectConversation: (id: string) => void;
+	onSelectConversation: (id: string, replyToken?: string) => void;
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
@@ -1091,7 +1091,7 @@ type MemoizedSessionRowProps = {
 	narrowSidebar: boolean;
 	onChatRoute: boolean;
 	locale: string;
-	onSelectConversation: (id: string) => void;
+	onSelectConversation: Props["onSelectConversation"];
 	renderRef: MutableRefObject<SessionRowRenderer>;
 };
 
@@ -1728,7 +1728,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * conversation - a receipt waits on one at a time - and the rows ask it whether
 	 * it is theirs (`readAckCopy`, in `../read-ack-notice.ts` with the words).
 	 */
-	const readAckNotice = useCanonicalSessionsStore((s) => s.readAckNotice);
+	const noticeState = useCanonicalSessionsStore((s) => s.readAckNotice);
+	// A legacy view can still run the passive receipt loop, but its retry
+	// or remote-deferral copy must not describe a nonexistent sidebar mark.
+	const readAckNotice =
+		noticeState &&
+		sessions.some(
+			(row) =>
+				row.session_id === noticeState.sessionId &&
+				unreadMarkKind(row) !== null,
+		)
+			? noticeState
+			: null;
 	/**
 	 * The last notice this window has announced.
 	 *
@@ -2275,8 +2286,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * the tooltip and the accessible name. `markAllReadCopy` owns that copy, and it
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
-	// Notifications have a separate read surface. Do not imply that the
-	// completion batch will clear their dots, even on a row with both.
+	// Notifications have a separate read surface, even on a row with both.
 	const hasAgentNotice = (row: CanonicalSessionRow) =>
 		(agentNotices?.[row.session_id] ?? row.agent_unread_at_ms ?? 0) > 0;
 	// A pinned chat may be held outside the current catalogue page.
@@ -5204,7 +5214,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (dropRepeatPress(point, row.session_id)) {
 				return;
 			}
-			onSelectConversation(row.session_id);
+			// Bind the gesture to the reply on the pressed row, not whatever the
+			// catalogue happens to contain after navigation.
+			onSelectConversation(row.session_id, sidebarReadToken(row.attention));
 		};
 		/*
 		 * THE TEAM MARK, AND THE ONE THING THE ROW HAS TO TELL THE SIDEBAR ABOUT IT.
@@ -5559,7 +5571,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					"min-w-0 grow text-start",
 					// Borrow from the end inset only when the independent dot is
 					// present; ordinary rows should not pay for an empty slot.
-					unreadDot && "gap-0.5 pe-1",
+					unreadDot && "gap-2 pe-1",
 					// Only grouped rows participate; keep held feedback through pointer capture.
 					tagDraggable &&
 						(rowTagDrag.armedId === row.session_id
