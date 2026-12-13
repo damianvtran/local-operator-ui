@@ -48,6 +48,7 @@ import {
 	useServerHealthSelector,
 	useServerOffline,
 } from "@shared/hooks/use-connectivity-status";
+import { useSidebarCalloutVisit } from "../use-sidebar-callout-visit";
 
 const EMPTY_MESSAGES: never[] = [];
 
@@ -1597,6 +1598,7 @@ function SessionPanel({
 	}, [draftKey, sessionId]);
 	const effortEntities = useSessionEffortEntities(sessionId, canonical);
 	const queryClient = useQueryClient();
+	useSidebarCalloutVisit(sessionId, canonical, queryClient);
 	/*
 	 * WHETHER THE READINGS WERE DROPPED RATHER THAN NEVER ARRIVED (task-17, U4).
 	 *

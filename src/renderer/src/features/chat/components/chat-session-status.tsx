@@ -404,14 +404,15 @@ export function withQueuedAskStatus(
  * `asksBySession` is the fleet aggregate's map (`fleet-asks.ts`), null while the
  * route has not answered - and null is NOT "derive nothing", because a backend
  * that predates the aggregate may still fill each row's own `asks_open`. A
- * conversation the map does not name is derived from whatever its own field
- * says, exactly as the mark falls back to it, so this adds no read of its own.
+ * complete local aggregate supersedes that fallback (including a missing
+ * entry, meaning zero). A remote session can still need its own count.
  */
 export function withQueuedAskStatuses(
 	rows: readonly CanonicalSessionRow[],
 	asksBySession: ReadonlyMap<string, number> | null | undefined,
 	openedAt?: ReadonlyMap<string, number>,
 	notifications?: Readonly<Record<string, number>>,
+	visitedCallouts?: ReadonlyMap<string, number>,
 ): CanonicalSessionRow[] {
 	return rows.map((row) => {
 		const id = row.session_id;
@@ -419,18 +420,27 @@ export function withQueuedAskStatuses(
 			asksBySession?.get(id) ??
 			(asksBySession && row.locality !== "remote" ? 0 : undefined);
 		const resolved = withQueuedAskStatus(row, count);
-		const ask = openedAt?.get(id);
 		const notice = notifications?.[id];
 		// Only the aggregate knows that a previously open question is gone.
 		// No aggregate response (or a remote row) retains the wire fallback.
 		const open = count ?? resolved.asks_open;
-		if (!ask && !notice && (open ?? 0) === (resolved.asks_open ?? 0))
+		const ask = open ? openedAt?.get(id) : undefined;
+		// Projection fields are not wire facts. Drop stale overlays even if
+		// the queue count itself did not change. Keep the raw Inbox facts intact.
+		if (
+			!ask &&
+			!notice &&
+			!resolved.ask_opened_at_ms &&
+			!resolved.agent_unread_at_ms &&
+			(open ?? 0) === (resolved.asks_open ?? 0)
+		)
 			return resolved;
 		return {
 			...resolved,
 			asks_open: open,
 			ask_opened_at_ms: ask,
-			agent_unread_at_ms: notice,
+			agent_unread_at_ms:
+				visitedCallouts?.get(id) === notice ? undefined : notice,
 		};
 	});
 }

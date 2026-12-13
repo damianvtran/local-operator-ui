@@ -1,0 +1,71 @@
+import { radientAuthoritySnapshot } from "@shared/hooks/radient-account-authority";
+import type { CanonicalSessionView } from "@shared/hooks/use-canonical-session";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { getCurrentPath } from "@shared/utils/path-utils";
+import type { QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+/** A drawer callout is local navigation state, not a completion receipt.
+ * The pane's own live snapshot is the acknowledgment even for a finished
+ * session with no attention support. A held or cached frame cannot spend it. */
+export function useSidebarCalloutVisit(
+	sessionId: string | undefined,
+	view: CanonicalSessionView,
+	client: QueryClient,
+) {
+	const press = useCanonicalSessionsStore((state) =>
+		state.readAckRearm?.sessionId === sessionId && state.readAckRearm?.callout
+			? state.readAckRearm
+			: null,
+	);
+	const { frontend, status, missing, stale, verifiedSessionId } = view;
+	const live = status === "live" && !!frontend && !stale;
+	// A scoped legacy snapshot may omit an id, never contradict it.
+	const conversation = frontend?.attention?.conversation_id;
+	const refused =
+		missing ||
+		status === "unavailable" ||
+		(live &&
+			((verifiedSessionId != null && verifiedSessionId !== sessionId) ||
+				(frontend.session_id !== undefined &&
+					frontend.session_id !== sessionId) ||
+				(conversation !== undefined &&
+					conversation !== `session/${sessionId}`)));
+	useEffect(() => {
+		if (!sessionId || !press?.callout) return;
+		const state = useCanonicalSessionsStore.getState();
+		// Recheck the exact gesture at commit: a navigation (including Back)
+		// or a second press can replace it between render and this effect.
+		if (
+			state.readAckRearm !== press ||
+			state.activeSessionId !== sessionId ||
+			state.activeDraftKey
+		)
+			return;
+		const { callout, ...rearm } = press;
+		// openSession selects optimistically. Only the sidebar's actual route
+		// write, not a retained selection behind a different page, is a visit.
+		if (
+			refused ||
+			getCurrentPath() !== `/chat/${sessionId}` ||
+			callout.authority !== radientAuthoritySnapshot(client)
+		) {
+			useCanonicalSessionsStore.setState({
+				readAckRearm: { sessionId, revision: press.revision },
+			});
+			return;
+		}
+		if (!live) return;
+		const previous = state.visitedCallouts;
+		const bySession = new Map(
+			previous?.authority === callout.authority
+				? previous.bySession
+				: undefined,
+		);
+		bySession.set(sessionId, callout.atMs);
+		useCanonicalSessionsStore.setState({
+			readAckRearm: rearm,
+			visitedCallouts: { authority: callout.authority, bySession },
+		});
+	}, [sessionId, press, client, refused, live]);
+}

@@ -1523,6 +1523,32 @@ test("a full page of live rows does not bury Unread, or duplicate a running repl
 	assert.equal(remaining, 0);
 });
 
+test("every open ask leads ordinary Unread, even past the cut, without changing other views", () => {
+	const asks = Array.from({ length: 12 }, (_, i) => ({
+		...row(`ask${i}`, i + 1, i === 1 ? "busy" : "recent"),
+		asks_open: 1,
+	}));
+	const notice = { ...row("notice", 200, "recent"), agent_unread_at_ms: 90000 };
+	const other = row("idle", 100, "recent");
+	const entries = [notice, other, ...asks];
+	for (const order of ["active-first", "recent"]) {
+		const ordered = pageOrder(entries, order, "active", true);
+		assert.equal(ordered[12], notice);
+		const page = pageRows(ordered, {
+			limit: 10,
+			currentId: "ask0",
+			unreadFirst: true,
+		});
+		assert.deepEqual(new Set(page.rows), new Set(asks));
+		assert.equal(page.rows.length, 12);
+		assert.equal(page.lifted, false);
+		assert.equal(page.remaining, 2);
+		assert.equal(pageReveal(ordered, 0, page.remaining, [], true), 2);
+		const flat = pageOrder(entries, order, "active");
+		assert.equal(pageRows(flat, { limit: 10 }).rows.length, 10);
+	}
+});
+
 test("invariant 3: running rows lead, and every row below them is newest-first", () => {
 	const rows = [
 		row("today", SECONDS(1)),
@@ -2587,7 +2613,7 @@ test("tag mode: the page starts on the held 50-row head without rewriting loads"
 	assert.match(source, /const next = loads \+ 1;/);
 	assert.match(
 		source,
-		/pageReveal\(arranged, loads, page\.remaining, heldIds\)/,
+		/pageReveal\(arranged, loads, page\.remaining, heldIds, unreadFirst\)/,
 	);
 	assert.equal(
 		pageLimit(effectiveLoads({ groupBy: "tag", loads: 0 }) + 1),

@@ -102,6 +102,7 @@ import {
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
 import { Tooltip, TooltipProvider } from "@shared/components/ui/tooltip";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
@@ -116,6 +117,7 @@ import {
 	CATALOGUE_HEAD_PAGE,
 	type CanonicalSessionRow,
 	LEGACY_CATALOGUE_PAGE,
+	type SidebarCallout,
 	catalogueScopeKey,
 	conversationTitleForDisplay,
 	useCanonicalSessionsStore,
@@ -211,6 +213,7 @@ import { autoTagSupported } from "../chat-auto-tag";
 import {
 	CHAT_LIST_SECTION_LABEL,
 	type ChatListSection,
+	hasQueuedAsk,
 	isRunningRow,
 	needsSidebarAttention,
 	relativeTime,
@@ -417,7 +420,11 @@ type PinDragGesture = {
 
 type Props = {
 	selectedConversation?: string;
-	onSelectConversation: (id: string, replyToken?: string) => void;
+	onSelectConversation: (
+		id: string,
+		replyToken?: string,
+		callout?: SidebarCallout,
+	) => void;
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
@@ -1066,6 +1073,7 @@ type MemoizedSessionRowProps = {
 	 * `<ChatAsksOutstanding>`.
 	 */
 	openAsks: number | undefined;
+	calloutAuthority?: string;
 	current: boolean;
 	menuOpen: boolean;
 	dragging: boolean;
@@ -1177,6 +1185,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					: fleetAsksBySession(fleetAsks.rows, askOpenedAt),
 		};
 	}, [fleetAsks.rows]);
+	const { token: authority } = useObservedRadientAuthority();
+	const visitedCallouts = useCanonicalSessionsStore((state) =>
+		state.visitedCallouts?.authority === authority
+			? state.visitedCallouts.bySession
+			: undefined,
+	);
 	const agentNotices = useUnreadAgentNotices(
 		desktopFeatureEnabled(capabilities.data, "notifications", 1),
 	);
@@ -2922,8 +2936,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 				asksBySession,
 				askOpenedAt,
 				agentNotices,
+				visitedCallouts,
 			),
-		[searchedRows, asksBySession, askOpenedAt, agentNotices],
+		[searchedRows, asksBySession, askOpenedAt, agentNotices, visitedCallouts],
 	);
 	/*
 	 * Whether that answer is a full page rather than the whole answer. The answer
@@ -3435,9 +3450,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 	/*
 	 * The pinned partition, applied to the FILTERED list and to nothing else: the
-	 * Pinned section draws `matching ∩ pinned` (a pinned row the search excludes is
-	 * simply absent), and the sections below it draw the rest, so one conversation
-	 * is drawn once. Both calls take `pinsEnabled`, and `unpinnedRows` returning
+	 * Pinned section yields queued questions to Unread without changing the pin
+	 * fact or manual order. Both halves use the same promotion so a chat is
+	 * drawn once. Both calls take `pinsEnabled`, and `unpinnedRows` returning
 	 * every row when it is false is what keeps a withdrawn capability from erasing
 	 * a row that still carries a flag - see that function's own comment.
 	 *
@@ -3447,14 +3462,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * Lifting a pinned row out of its group would also move the group's own count
 	 * badge, which is `children().length`.
 	 */
-	const pinned = useMemo(
-		() => pinnedRows(matching, pinsEnabled),
-		[matching, pinsEnabled],
-	);
-	const rest = useMemo(
-		() => unpinnedRows(matching, pinsEnabled),
-		[matching, pinsEnabled],
-	);
 	/*
 	 * THE PAGE, and it is where the operator's three invariants live
 	 * (`chat-sidebar-view.ts` carries the rules and the reasons):
@@ -3475,7 +3482,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 *     filter over that answer.
 	 *
 	 * The ORDER of the two calls is the contract: the page is cut from the
-	 * ARRANGED list, never the other way round, so the running rows occupy the
+	 * ARRANGED list, never the other way round, so priority rows occupy the
 	 * page's head rather than being appended to it, and `Show more` reveals rows
 	 * instead of re-arranging the ones on screen.
 	 *
@@ -3483,9 +3490,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * rule (`pageOrder` carries the reasoning): the search answer is ranked by
 	 * relevance, and a clock order over it would be a second ranking authority
 	 * over the one the reader searched with. So while the field is non-empty the
-	 * list draws the answer's own order, exactly as it did before this change -
-	 * the arrangement is the DEFAULT list's, and the sections and groups below
-	 * still read the same basis for their bins and labels.
+	 * list keeps relevance within each bucket, including Unread's questions
+	 * and other results. The chosen basis still governs bins and labels.
 	 */
 	const view = useMemo(
 		() => parseSidebarView(chatSidebarView),
@@ -3499,6 +3505,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * fallback is never written back (`drawnGroupBy` says why).
 	 */
 	const groupBy = drawnGroupBy(view, tagsAvailable);
+	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
+	const promote = unreadFirst ? hasQueuedAsk : undefined;
+	const pinned = useMemo(
+		() => pinnedRows(matching, pinsEnabled, promote),
+		[matching, pinsEnabled, promote],
+	);
+	const rest = useMemo(
+		() => unpinnedRows(matching, pinsEnabled, promote),
+		[matching, pinsEnabled, promote],
+	);
 	/*
 	 * THE RUNG THE PAGE IS CUT AT: `view.loads`, except that Tag mode starts on
 	 * the held fifty-row head (`effectiveLoads`). The cut, the foot label and the
@@ -4254,7 +4270,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => withholdPastHorizon(rest, horizonMs, view.basis),
 		[rest, horizonMs, view.basis],
 	);
-	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
 	const arranged = useMemo(
 		() =>
 			searchActive
@@ -4274,6 +4289,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() =>
 			pageRows(arranged, {
 				heldIds,
+				unreadFirst,
 				limit: pageLimit(loads),
 				currentId: selectedConversation,
 				searching: searchActive,
@@ -4286,6 +4302,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			searchActive,
 			reachable.withheld,
 			heldIds,
+			unreadFirst,
 		],
 	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
@@ -4336,7 +4353,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const footLabel = pageMoreLabel(
 		loads,
 		page.remaining > 0 && !pressFetchesTail
-			? pageReveal(arranged, loads, page.remaining, heldIds)
+			? pageReveal(arranged, loads, page.remaining, heldIds, unreadFirst)
 			: ladderStep,
 	);
 	/*
@@ -4892,16 +4909,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 	);
 	const sectionTagGroups = useMemo(() => {
 		if (groupBy !== "section" || !tagRowsGrouped) return null;
-		const map: Partial<
+		// In Time sections, optional tag folders can reorder or even hide
+		// their contents. Keep the question prefix above those folders. The
+		// dedicated Tag view still groups the entire list as requested.
+		const questions = sectioned.unread.filter(hasQueuedAsk);
+		const ordinary = sectioned.unread.slice(questions.length);
+		const groups: Partial<
 			Record<ChatListSection, TagGroup<CanonicalSessionRow>[] | null>
 		> = {};
 		for (const key of Object.keys(sectioned) as ChatListSection[]) {
-			const bucket = sectioned[key];
+			const bucket = key === "unread" ? ordinary : sectioned[key];
 			if (bucket.length > 0) {
-				map[key] = groupChatsByTag(bucket, tagCategories, true);
+				groups[key] = groupChatsByTag(bucket, tagCategories, true);
 			}
 		}
-		return map;
+		return { questions, ordinary, groups };
 	}, [groupBy, tagRowsGrouped, sectioned, tagCategories]);
 
 	const taggedRows = (
@@ -5082,6 +5104,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				nested={nested}
 				tagDraggable={tagDraggable}
 				openAsks={asksBySession?.get(id)}
+				calloutAuthority={row.agent_unread_at_ms ? authority : undefined}
 				current={currentRowId !== undefined && currentRowId === id}
 				menuOpen={openMenuRowId === id}
 				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
@@ -5214,9 +5237,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (dropRepeatPress(point, row.session_id)) {
 				return;
 			}
-			// Bind the gesture to the reply on the pressed row, not whatever the
-			// catalogue happens to contain after navigation.
-			onSelectConversation(row.session_id, sidebarReadToken(row.attention));
+			// Capture exactly what this row showed. The Inbox may change while
+			// the pane connects; neither that update nor a new reply was pressed.
+			const atMs = row.agent_unread_at_ms;
+			onSelectConversation(
+				row.session_id,
+				sidebarReadToken(row.attention),
+				atMs && atMs > 0 ? { atMs, authority } : undefined,
+			);
 		};
 		/*
 		 * THE TEAM MARK, AND THE ONE THING THE ROW HAS TO TELL THE SIDEBAR ABOUT IT.
@@ -9288,11 +9316,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 								 */
 								key === firstSection ? markAllReadControl : undefined,
 							)}
+							{key === "unread" &&
+								sectionTagGroups?.questions.map((row) => sessionRow(row))}
 							{taggedRows(
-								rows,
+								key === "unread" && sectionTagGroups
+									? sectionTagGroups.ordinary
+									: rows,
 								key,
 								false,
-								sectionTagGroups ? (sectionTagGroups[key] ?? null) : null,
+								sectionTagGroups?.groups[key] ?? null,
 							)}
 						</section>
 					);

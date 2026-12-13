@@ -376,6 +376,8 @@ const bundle = await build({
 			' export { openConversation } from "./src/renderer/src/features/chat/open-conversation";' +
 			' export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";' +
 			' export { useCompletionView } from "./src/renderer/src/shared/hooks/use-completion-view";' +
+			' export { FLEET_ASKS_QUERY_KEY } from "./src/renderer/src/features/chat/fleet-asks";' +
+			' export { useSidebarCalloutVisit } from "./src/renderer/src/features/chat/use-sidebar-callout-visit";' +
 			' export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";' +
 			' export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";' +
 			/*
@@ -417,7 +419,7 @@ const bundle = await build({
 			 * rendered conditionally. The app supplies the provider app-wide; a harness
 			 * that mounts the shipped sidebar bare has to supply it itself.
 			 */
-			' export { QueryClient, QueryClientProvider } from "@tanstack/react-query";' +
+			' export { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";' +
 			' export { registerCatalogue, setLocale } from "./src/i18n";' +
 			' export { markAllReadShedWidth } from "./src/renderer/src/features/chat/mark-all-read";',
 		resolveDir: process.cwd(),
@@ -476,6 +478,8 @@ const {
 	DesktopNavigationRouter,
 	openConversation,
 	useCompletionView,
+	useSidebarCalloutVisit,
+	FLEET_ASKS_QUERY_KEY,
 	useCanonicalSessionsStore: store,
 	useUiPreferencesStore: preferences,
 	ThemedToastContainer,
@@ -489,6 +493,7 @@ const {
 	DESKTOP_FOREGROUND_REQUIRED_MESSAGE,
 	QueryClient,
 	QueryClientProvider,
+	notifyManager,
 	registerCatalogue,
 	setLocale,
 	markAllReadShedWidth,
@@ -662,6 +667,7 @@ const mount = async (rows, onSelectConversation = () => undefined) => {
 		document.querySelector(`[data-tour-tag="${element}"]`);
 	return {
 		container,
+		queryClient,
 		/** The control, by the hook the driver and the frames use too. */
 		control: () => walkTo("mark-all-read"),
 		/**
@@ -811,7 +817,14 @@ test("ordinary and held sidebar rows localize empty titles without writing them 
 	}
 });
 
+const routeWriter = (t) => {
+	const initial = window.location.href;
+	t.after(() => window.history.replaceState(null, "", initial));
+	return (path) => window.history.replaceState(null, "", `#${path}`);
+};
+
 test("reopening the selected row reads its retained reply, not the ambient turn or a notice", async (t) => {
+	const navigate = routeWriter(t);
 	const retained = unread(SESSION, {
 		completion_token: "wake",
 		revision: [5, 3],
@@ -828,13 +841,17 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 		readAckNotice: { sessionId: OTHER, kind: "remote", revision: 1 },
 	});
 	const routes = [];
-	const harness = await mount(rows, (id, token) =>
+	const harness = await mount(rows, (id, token, callout) =>
 		openConversation(
-			(path) => routes.push(path),
+			(path) => {
+				navigate(path);
+				routes.push(path);
+			},
 			id,
 			"sidebar",
 			undefined,
 			token,
+			callout,
 		),
 	);
 	const button = (id) =>
@@ -851,6 +868,14 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 	t.mock.method(window, "setInterval", setInterval);
 	const container = { current: null };
 	function LiveView() {
+		useSidebarCalloutVisit(
+			SESSION,
+			{
+				status: "live",
+				frontend: { session_id: SESSION, attention: retained },
+			},
+			harness.queryClient,
+		);
 		useCompletionView(
 			{
 				session_id: SESSION,
@@ -887,6 +912,10 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 				},
 			],
 		);
+		assert.equal(
+			store.getState().visitedCallouts.bySession.get(SESSION),
+			globalThis.__agentNotices[SESSION],
+		);
 		assert.ok(!button(SESSION).querySelector("[data-unread-dot]"));
 		assert.ok(!button(SESSION).classList.contains("gap-2"));
 		assert.doesNotMatch(button(SESSION).textContent, /, unread/);
@@ -904,6 +933,7 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 			activeSessionId: null,
 			readAckNotice: null,
 			readAckRearm: null,
+			visitedCallouts: null,
 		});
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__agentNotices = undefined;
@@ -951,8 +981,10 @@ test("Back after leaving a connecting chat cannot spend its sidebar press", asyn
 			: null;
 	}
 	const root = createRoot(document.createElement("div"));
-	const sidebar = await mount(PILE, (id, token) =>
-		openConversation(navigate, id, "sidebar", undefined, token),
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 121 };
+	const sidebar = await mount(PILE, (id, token, callout) =>
+		openConversation(navigate, id, "sidebar", undefined, token, callout),
 	);
 	const row = () =>
 		sidebar.container.querySelector(`[data-session-row-button="${SESSION}"]`);
@@ -974,6 +1006,7 @@ test("Back after leaving a connecting chat cannot spend its sidebar press", asyn
 		);
 		await sidebar.click(row());
 		assert.equal(store.getState().readAckRearm?.replyToken, TOKEN);
+		assert.equal(store.getState().readAckRearm?.callout.atMs, 121);
 		await act(async () => navigate("/projects"));
 		assert.equal(window.location.hash, "#/projects");
 		live = true;
@@ -989,6 +1022,7 @@ test("Back after leaving a connecting chat cannot spend its sidebar press", asyn
 		await settleFrames();
 		assert.equal(window.location.hash, `#/chat/${SESSION}`);
 		assert.equal(writes().length, 0, "Back is not a second press");
+		assert.equal(store.getState().readAckRearm?.callout, undefined);
 		assert.ok(row().querySelector("[data-unread-dot]"));
 		await sidebar.click(row());
 		await act(async () => window.dispatchEvent(new Event("focus")));
@@ -1002,7 +1036,290 @@ test("Back after leaving a connecting chat cannot spend its sidebar press", asyn
 		window.history.replaceState(null, "", initial);
 		store.getState().setActiveSession(null);
 		store.setState({ readAckRearm: null });
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
 		globalThis.__ack = defaultAck;
+	}
+});
+
+test("a deliberate live visit retires only the pressed sidebar callout, without a reply or an Inbox write", async (t) => {
+	const navigate = routeWriter(t);
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 123 };
+	const row = {
+		...PILE[0],
+		updated_at: Date.now() / 1000,
+		attention: undefined,
+	};
+	store.setState({ activeSessionId: OTHER, activeDraftKey: null });
+	const harness = await mount([row], (id, token, notice) =>
+		openConversation(navigate, id, "sidebar", undefined, token, notice),
+	);
+	const reader = createRoot(document.createElement("div"));
+	const pane = { current: null };
+	function Reader({ live }) {
+		const frontend = live ? { session_id: SESSION } : null;
+		useCompletionView(frontend, live, pane);
+		useSidebarCalloutVisit(
+			SESSION,
+			{ frontend, status: live ? "live" : "connecting" },
+			harness.queryClient,
+		);
+		return null;
+	}
+	const render = (live) =>
+		act(async () => {
+			reader.render(React.createElement(Reader, { live }));
+		});
+	const button = () =>
+		harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	const section = () =>
+		button().closest("[data-chat-section]").dataset.chatSection;
+	try {
+		requests = [];
+		await harness.click(button());
+		await render(false);
+		assert.equal(section(), "unread");
+		await render(true);
+		assert.equal(section(), "today");
+		assert.ok(
+			button().getAttribute("aria-describedby"),
+			"Inbox link stays available",
+		);
+		assert.equal(globalThis.__agentNotices[SESSION], 123);
+		globalThis.__agentNotices = { [SESSION]: 124 };
+		await act(async () => store.setState({ sessions: [{ ...row }] }));
+		assert.equal(
+			section(),
+			"unread",
+			"new callout re-promotes during a passive view",
+		);
+		await harness.click(button());
+		assert.equal(section(), "today", "selected-row re-press");
+		assert.deepEqual(
+			requests.filter(
+				({ op }) => op === "sessions.seen" || op.startsWith("notifications."),
+			),
+			[],
+		);
+	} finally {
+		await act(async () => reader.unmount());
+		await harness.unmount();
+		store.setState({
+			activeSessionId: null,
+			readAckRearm: null,
+			validatingSessionId: null,
+			visitedCallouts: null,
+		});
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+	}
+});
+
+test("an abandoned or refused visit cannot consume a callout, even after a later good snapshot", async (t) => {
+	const navigate = routeWriter(t);
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 211 };
+	const row = {
+		...PILE[0],
+		attention: unread(SESSION, { human_unread: null }),
+	};
+	const harness = await mount([row], (id, token, notice) =>
+		openConversation(navigate, id, "sidebar", undefined, token, notice),
+	);
+	const reader = createRoot(document.createElement("div"));
+	const live = {
+		status: "live",
+		frontend: { session_id: SESSION, attention: row.attention },
+	};
+	function Reader({ view }) {
+		useSidebarCalloutVisit(SESSION, view, harness.queryClient);
+		return null;
+	}
+	const paint = (view) =>
+		act(async () => {
+			reader.render(React.createElement(Reader, { view }));
+		});
+	const button = () =>
+		harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	const promoted = () => !!button().closest('[data-chat-section="unread"]');
+	const select = async () => {
+		await paint({ status: "connecting", frontend: null });
+		await harness.click(button());
+		assert.equal(store.getState().readAckRearm.callout.atMs, 211);
+	};
+	try {
+		for (const refused of [
+			{ ...live, missing: true },
+			{ status: "unavailable", frontend: null },
+			{ ...live, frontend: { session_id: OTHER } },
+			{ ...live, verifiedSessionId: OTHER },
+		]) {
+			await select();
+			await paint(refused);
+			await paint(live);
+			assert.ok(promoted(), JSON.stringify(refused));
+		}
+		await select();
+		navigate("/projects");
+		await paint(live);
+		assert.ok(
+			promoted(),
+			"a retained selection behind another page is not a visit",
+		);
+		await select();
+		await paint({ ...live, stale: true });
+		assert.ok(promoted(), "cached paint is not a visit");
+		await act(async () => {
+			store.getState().setActiveSession(OTHER);
+			store.getState().setActiveSession(SESSION);
+		});
+		await paint(live);
+		assert.ok(
+			promoted(),
+			"a native switch and return is not the original press",
+		);
+		await select();
+		// The app's account query stays mounted. This fixture only has the
+		// observer, so keep the synthetic account until the harness clears it.
+		harness.queryClient.setQueryDefaults(["radient-user", "user"], {
+			gcTime: Number.POSITIVE_INFINITY,
+		});
+		await act(async () =>
+			harness.queryClient.setQueryData(["radient-user", "user"], {
+				account: { id: "other-account" },
+			}),
+		);
+		assert.equal(
+			harness.queryClient.getQueryData(["radient-user", "user"])?.account.id,
+			"other-account",
+		);
+		await paint(live);
+		assert.ok(promoted(), "another account cannot use the gesture");
+		await select();
+		globalThis.__agentNotices = { [SESSION]: 212 };
+		await act(async () => store.setState({ sessions: [{ ...row }] }));
+		await paint(live);
+		assert.ok(promoted(), "a new notice landed during navigation");
+		assert.equal(
+			store.getState().visitedCallouts?.bySession.get(SESSION),
+			211,
+			"the fresh press belonged to the new account",
+		);
+		await harness.click(button());
+		assert.equal(
+			promoted(),
+			false,
+			"a finished ambient-only chat needs no receipt",
+		);
+		await act(async () =>
+			harness.queryClient.setQueryData(["radient-user", "user"], {
+				account: { id: "third-account" },
+			}),
+		);
+		assert.ok(promoted(), "visits are scoped to the account");
+	} finally {
+		await act(async () => reader.unmount());
+		await harness.unmount();
+		store.setState({
+			activeSessionId: null,
+			readAckRearm: null,
+			validatingSessionId: null,
+			visitedCallouts: null,
+		});
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+	}
+});
+
+test("fleet questions lead Unread once; answering or expiry restores work and the original pin order", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	const reply = "c3d4e5f6a7b8";
+	const secondPin = "d4e5f6a7b8c9";
+	const pins = [secondPin, SESSION];
+	const tag = { id: "work", name: "Work", order: 0, conversations: 1 };
+	globalThis.__ack = async (request) =>
+		request.op === "tags.list" ? { tags: [tag] } : defaultAck(request);
+	setChatSidebarView({ ...view, pins });
+	globalThis.__sidebarFeatures = { session_pins: 1, session_tags: 1 };
+	const harness = await mount([
+		{ ...PILE[0], pinned: true, status: BUSY, attention: undefined },
+		{ ...PILE[1], status: BUSY, attention: undefined },
+		{
+			session_id: reply,
+			title: "Response",
+			attention: unread(reply),
+			tags: [tag],
+			primary: tag.id,
+		},
+		{ session_id: secondPin, title: "Pin", pinned: true },
+	]);
+	const ids = (section) =>
+		[
+			...harness.container.querySelectorAll(
+				`[data-chat-section="${section}"] [data-session-row-button]`,
+			),
+		].map((button) => button.dataset.sessionRowButton);
+	const refresh = async (first, last) => {
+		await act(async () => {
+			harness.queryClient.setQueryData(FLEET_ASKS_QUERY_KEY, [
+				{ ask_id: "q1", session_id: SESSION, status: first },
+				{ ask_id: "q2", session_id: SESSION, status: last },
+				{ ask_id: "q3", session_id: OTHER, status: last },
+			]);
+			// Wait for the observer batch that carries this fleet refresh to React.
+			await new Promise((resolve) => notifyManager.schedule(resolve));
+		});
+		await settleFrames();
+	};
+	try {
+		await refresh("open", "open");
+		assert.deepEqual(ids("pinned"), [secondPin]);
+		assert.deepEqual(ids("unread"), [SESSION, OTHER, reply]);
+		assert.deepEqual(ids("running"), []);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+		assert.equal(
+			harness.container.querySelectorAll(
+				'[data-chat-section="unread"] .lucide-loader-circle',
+			).length,
+			2,
+		);
+		await refresh("answered", "open");
+		await act(async () =>
+			setChatSidebarView({ ...view, pins, tagsEnabled: true }),
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="unread"] [data-chat-tag-group="work"]',
+			),
+		);
+		assert.deepEqual(ids("unread"), [SESSION, OTHER, reply]);
+		await act(async () =>
+			setChatSidebarView({ ...view, groupBy: "tag", pins }),
+		);
+		assert.deepEqual(
+			new Set(ids("tag")),
+			new Set([SESSION, OTHER, reply, secondPin]),
+		);
+		assert.deepEqual(ids("unread"), []);
+		await act(async () =>
+			setChatSidebarView({ ...view, pins, hidden: ["unread"] }),
+		);
+		assert.deepEqual(ids("pinned"), pins);
+		assert.deepEqual(ids("running"), [OTHER]);
+		await act(async () => setChatSidebarView({ ...view, pins }));
+		await refresh("answered", "timed_out");
+		assert.deepEqual(ids("pinned"), pins);
+		assert.deepEqual(ids("unread"), [reply]);
+		assert.deepEqual(ids("running"), [OTHER]);
+	} finally {
+		await harness.unmount();
+		globalThis.__ack = defaultAck;
+		setChatSidebarView(view);
+		globalThis.__sidebarFeatures = undefined;
 	}
 });
 
