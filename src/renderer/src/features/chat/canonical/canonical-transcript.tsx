@@ -1382,19 +1382,19 @@ const userImageLabel = (
 ): string => attachedImageLabel(image.name, index, count);
 
 /**
- * The tool row's rule, which differs from the user row's in the NOUN only: an
- * artifact the row produced is an "Image", the same noun the condensed strip's
+ * Answer and tool rows differ from the user row in the NOUN only: a
+ * picture the row carries is an "Image", the same noun the condensed strip's
  * tiles use (`fold-media.tsx`), while the wire's own name wins where one
  * travelled (a read row's screenshot keeps its filename).
  */
-const toolImageLabel = (
+const pictureLabel = (
 	image: TranscriptImage,
 	index: number,
 	count: number,
 ): string => image.name ?? imageLabel(index + 1, count);
 
 /**
- * The audio sibling of `toolImageLabel`: the same rule (the wire's own name
+ * The audio sibling of `pictureLabel`: the same rule (the wire's own name
  * wins where one travelled), the material's noun otherwise.
  *
  * "Sound" rather than "Generated voiceover": THIS seat knows the ref, not the
@@ -2220,6 +2220,7 @@ const UserRow = memo(function UserRow({
 
 const AssistantRow = memo(function AssistantRow({
 	record,
+	scope,
 	localImages,
 	isSmallView,
 	revealOnMount,
@@ -2232,6 +2233,7 @@ const AssistantRow = memo(function AssistantRow({
 	conversationId,
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
+	scope: AttachmentScope | null;
 	localImages: boolean;
 	isSmallView: boolean;
 	revealOnMount: boolean;
@@ -2500,6 +2502,33 @@ const AssistantRow = memo(function AssistantRow({
 						// re-asks its cached negatives (`claimFirstScan`, review R3-3b).
 						documentId={record.id}
 					/>
+				)}
+				{final && record.images && (
+					<div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] items-start gap-3">
+						{record.images.map((image, index, images) => {
+							const label = pictureLabel(image, index, images.length);
+							return (
+								<figure
+									key={image.id}
+									className="flex min-w-0 max-w-full flex-col justify-self-start gap-1 only:col-span-full"
+								>
+									<CanonicalImage
+										image={image}
+										scope={scope}
+										label={label}
+										group={{ images, index, labelFor: pictureLabel }}
+									/>
+									{/* A long caption wraps to its photo, never the reverse. */}
+									<figcaption
+										title={label}
+										className="line-clamp-2 w-0 min-w-full text-body-sm text-ink-muted [overflow-wrap:anywhere]"
+									>
+										<bdi>{label}</bdi>
+									</figcaption>
+								</figure>
+							);
+						})}
+					</div>
 				)}
 				{spoken && !spoken.held ? (
 					<SpokenSummaryBlock
@@ -3122,13 +3151,13 @@ const ToolRow = memo(function ToolRow({
 							key={ref.id}
 							image={ref}
 							scope={scope}
-							label={toolImageLabel(ref, index, pictures.length)}
+							label={pictureLabel(ref, index, pictures.length)}
 							/*
 							 * THIS ROW is the group: a tool call's own screenshots are one set (the
 							 * reader pressed inside it, so the walk stays inside it), the same
 							 * boundary the condensed strip draws when the row's group is collapsed.
 							 */
-							group={{ images: pictures, index, labelFor: toolImageLabel }}
+							group={{ images: pictures, index, labelFor: pictureLabel }}
 						/>
 					),
 				)}
@@ -4104,7 +4133,8 @@ const statefulMarkupCache = new WeakMap<TranscriptRecord, boolean>();
 function recordHasStatefulMarkup(
 	record: Extract<TranscriptRecord, { kind: "user" | "assistant" }>,
 ): boolean {
-	if (record.kind === "assistant" && record.inlineUi !== undefined) return true;
+	if (record.kind === "assistant" && (record.inlineUi || record.images?.length))
+		return true;
 	const cached = statefulMarkupCache.get(record);
 	if (cached !== undefined) return cached;
 	const result = STATEFUL_TRANSCRIPT_MARKUP.test(paintedTextOf(record));
@@ -4180,6 +4210,7 @@ function isPureAssistantProseDelta(prev: Row, next: Row): boolean {
 		a.error === b.error &&
 		a.callsTools === b.callsTools &&
 		a.complete === b.complete &&
+		a.images === b.images &&
 		a.inlineUi === b.inlineUi
 	);
 }
@@ -4509,6 +4540,7 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<AssistantRow
 					record={record}
+					scope={scope}
 					// An absent placement is not proof this machine owns the path.
 					localImages={placementKnown && !remote}
 					isSmallView={isSmallView}
