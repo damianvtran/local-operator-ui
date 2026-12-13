@@ -6227,6 +6227,7 @@ export type MessageParams = {
 	"ui.chat.canonical.transcript.busy_wait.joined": undefined;
 	"ui.chat.canonical.transcript.busy_wait.queue": undefined;
 	"ui.chat.canonical.transcript.busy_wait.steer": undefined;
+	"ui.chat.canonical.transcript.checklist_failed": undefined;
 	"ui.chat.canonical.transcript.connect_provider": undefined;
 	"ui.chat.canonical.transcript.credential_lost": undefined;
 	"ui.chat.canonical.transcript.earlier_text_offscreen": undefined;

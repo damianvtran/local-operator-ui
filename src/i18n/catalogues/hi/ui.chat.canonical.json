@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "{name} की ओर से संदेश",
 	"ui.chat.canonical.tool_group.worked_clause": "{duration} तक काम किया",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ जागृति} other {{count, number, ::group-off}+ जागृतियाँ}}",
-	"ui.chat.canonical.wake.fired_at": "जागृति: {date}"
+	"ui.chat.canonical.wake.fired_at": "जागृति: {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "यह चेकलिस्ट अपडेट नहीं हो सकी। फिर कोशिश करें।"
 }

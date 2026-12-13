@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "Сообщение от {name}",
 	"ui.chat.canonical.tool_group.worked_clause": "время работы: {duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ пробуждение} few {{count, number, ::group-off}+ пробуждения} many {{count, number, ::group-off}+ пробуждений} other {{count, number, ::group-off}+ пробуждения}}",
-	"ui.chat.canonical.wake.fired_at": "Пробуждение {date}"
+	"ui.chat.canonical.wake.fired_at": "Пробуждение {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "Не удалось обновить этот список задач. Повторите попытку."
 }
