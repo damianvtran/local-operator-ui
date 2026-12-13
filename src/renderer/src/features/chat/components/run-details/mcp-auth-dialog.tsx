@@ -82,6 +82,7 @@ export function McpAuthDialog({
 	row: initialRow,
 	action = "login",
 	initialProbe,
+	initialProbeError,
 	remedy,
 	onClose,
 }: {
@@ -89,6 +90,8 @@ export function McpAuthDialog({
 	action?: "login" | "reauth";
 	/** Pre-fetched probe answer from a caller that already checked OAuth directly. */
 	initialProbe?: McpProbe;
+	/** Pre-caught probe rejection so attempt 0 renders the classified failure without double-probing. */
+	initialProbeError?: unknown;
 	remedy: McpRemedyControls;
 	onClose: () => void;
 }) {
@@ -158,12 +161,45 @@ export function McpAuthDialog({
 				actions: mcpConfigActions(),
 			});
 		};
+		const applyProbeError = (cause: unknown) => {
+			// The failure path that produced the finding: one classification, which
+			// replaces the backend's sentence with ours and decides which of the
+			// row's remedies are honest to offer from here.
+			//
+			// `grantRunning` comes from the same read this dialog already renders
+			// (`status.data`), because a hardcoded `false` made the ONE cause this
+			// surface can name with certainty unreachable: `mcp/desktop.py` refuses
+			// every action except list/status/cancel while a grant runs, so reopening
+			// this dialog during a sign-in is a refused probe whose cause is already
+			// published in the operations list, and the reader got "refused it without
+			// giving a reason" for a reason the app was holding (review R3).
+			const failure = mcpFailure(
+				"probe",
+				cause,
+				mcpGrantInFlight(status.data?.operations),
+			);
+			setState({
+				kind: "notice",
+				severity: "danger",
+				failure,
+				actions: mcpFailureActions({
+					row,
+					phase: "probe",
+					cause: failure.cause,
+					keyEntryAvailable: secure,
+				}),
+			});
+		};
 		// A fresh probe invalidates the sentence the last press authored: the record
 		// lives on the page, so without this the next open would render a stale
 		// failure under a fresh check.
 		remedy.clearFailure(row.name);
 		if (attempt === 0 && initialProbe) {
 			applyProbe(initialProbe);
+			return;
+		}
+		if (attempt === 0 && initialProbeError !== undefined) {
+			applyProbeError(initialProbeError);
 			return;
 		}
 		setState({ kind: "probing" });
@@ -174,33 +210,7 @@ export function McpAuthDialog({
 			})
 			.catch((cause) => {
 				if (!active) return;
-				// The failure path that produced the finding: one classification, which
-				// replaces the backend's sentence with ours and decides which of the
-				// row's remedies are honest to offer from here.
-				//
-				// `grantRunning` comes from the same read this dialog already renders
-				// (`status.data`), because a hardcoded `false` made the ONE cause this
-				// surface can name with certainty unreachable: `mcp/desktop.py` refuses
-				// every action except list/status/cancel while a grant runs, so reopening
-				// this dialog during a sign-in is a refused probe whose cause is already
-				// published in the operations list, and the reader got "refused it without
-				// giving a reason" for a reason the app was holding (review R3).
-				const failure = mcpFailure(
-					"probe",
-					cause,
-					mcpGrantInFlight(status.data?.operations),
-				);
-				setState({
-					kind: "notice",
-					severity: "danger",
-					failure,
-					actions: mcpFailureActions({
-						row,
-						phase: "probe",
-						cause: failure.cause,
-						keyEntryAvailable: secure,
-					}),
-				});
+				applyProbeError(cause);
 			});
 		return () => {
 			active = false;
@@ -215,6 +225,7 @@ export function McpAuthDialog({
 		row,
 		authAction,
 		initialProbe,
+		initialProbeError,
 		capabilities.isLoading,
 		secure,
 		attempt,

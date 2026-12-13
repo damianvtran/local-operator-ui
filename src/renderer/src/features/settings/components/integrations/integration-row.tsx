@@ -314,11 +314,14 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-status={row.status}
 			className={cn(
 				grouped && "ms-9 border-b-0 py-0",
-				grouped &&
-					(separated ? "mt-2.5 border-t border-hairline pt-2.5" : "mt-1"),
+				grouped && (separated ? "mt-3 border-t border-hairline pt-3" : "mt-1"),
 				highlighted &&
 					nameMode !== "header" &&
-					"rounded-md bg-row-selected px-2 py-1",
+					(grouped
+						? separated
+							? "rounded-md bg-row-selected px-2 pb-1"
+							: "rounded-md bg-row-selected px-2 py-1"
+						: "-mx-2 rounded-md bg-row-selected px-2"),
 			)}
 			/*
 			 * ESCAPE DISMISSES A QUESTION THIS ROW IS ASKING (U5, Q3), and it is

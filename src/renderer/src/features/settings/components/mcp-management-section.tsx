@@ -665,6 +665,7 @@ const PluginsManagement: FC<
 	};
 
 	const startSignIn = async (name: string, action: "login" | "reauth") => {
+		setFailures(({ [name]: _cleared, ...rest }) => rest);
 		setSignIn({ kind: "starting" });
 		setSignInOperation(null);
 		try {
@@ -1585,11 +1586,13 @@ const PluginsManagement: FC<
 									return;
 								}
 								/*
-								 * A saved key changes the row, so focus follows the row
-								 * (U18): the dialog closes, and the row it belongs to may
-								 * have no primary of its own afterwards - then its menu is
+								 * A saved key changes the row, so clear any stale inline refusal
+								 * (such as an earlier `oauth_unsupported` message) and move focus
+								 * back to the row (U18): the dialog closes, and the row it belongs
+								 * to may have no primary of its own afterwards - then its menu is
 								 * the control to land on, which is the rule U12 applies.
 								 */
+								setFailures(({ [dialog.name]: _cleared, ...rest }) => rest);
 								dialogReturn.current = null;
 								setDialog(null);
 								setFocusRow({

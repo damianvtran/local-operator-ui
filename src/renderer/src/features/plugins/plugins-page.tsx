@@ -473,7 +473,12 @@ export function usePluginDirectory({
 								</span>
 							</Button>
 						)}
-						<PluginDocsLink plugin={plugin} />
+						<PluginDocsLink
+							plugin={plugin}
+							className={
+								!(canInstall || draft || canSetUpWithAida) ? "-ms-2" : undefined
+							}
+						/>
 					</div>
 				)}
 			</PluginTile>
@@ -494,7 +499,7 @@ export function usePluginDirectory({
 		if (!servers.length) return renderRow(plugin, false);
 		// Keep discovery and management siblings so overflow and credential targets
 		// stay scoped to the server alone, while stacking cleanly on the title
-		// column (`ps-9`) so secondary details never float mid-row.
+		// column (`ms-9`) so secondary details never float mid-row.
 		return (
 			<li
 				key={`group:${plugin.id}`}

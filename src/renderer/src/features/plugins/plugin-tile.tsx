@@ -21,7 +21,8 @@ export function localizedPluginSummary(id: string) {
 export function PluginDocsLink({
 	plugin,
 	compact = false,
-}: { plugin: DesktopPlugin; compact?: boolean }) {
+	className,
+}: { plugin: DesktopPlugin; compact?: boolean; className?: string }) {
 	const docsUrl = pluginDocsUrl(plugin.docs_url);
 	if (!docsUrl) return null;
 	const label = t("ui.plugins.setup_instructions");
@@ -30,7 +31,7 @@ export function PluginDocsLink({
 			asChild
 			variant="ghost"
 			size={compact ? "icon-sm" : "sm"}
-			className={compact ? "-my-0.5 shrink-0" : wrapPluginAction}
+			className={cn(compact ? "-my-0.5 shrink-0" : wrapPluginAction, className)}
 		>
 			<a
 				href={docsUrl}

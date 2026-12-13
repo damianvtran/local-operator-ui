@@ -43,6 +43,8 @@ const { outputFiles } = await build({
 			export { openSettings, useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
 			export { AIDA_SESSION, PROJECT, SESSION, catalogue, expandedCatalogue, makeBridge, managedRow, mcpRow, newCuratedCatalogue, useFixtureChatValidation } from './scripts/plugins-fixture/bridge';
 			export { RunDetailMcp } from './src/renderer/src/features/chat/components/run-details/run-detail-mcp';
+			export { useMcpRemedy } from './src/renderer/src/features/chat/components/run-details/use-mcp-remedy';
+			export { mcpKeys } from './src/renderer/src/shared/api/local-operator/mcp-list';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -80,6 +82,7 @@ const {
 	catalogue,
 	makeBridge,
 	managedRow,
+	mcpKeys,
 	mcpRow,
 	newCuratedCatalogue,
 	mcpCatalogKeys,
@@ -90,6 +93,7 @@ const {
 	flushComposerDraftPersist,
 	pluginDocsUrl,
 	pluginsQueryKey,
+	useMcpRemedy,
 	useSettingsDialogStore,
 	useSettingsUrlBridge,
 	useUiPreferencesStore,
@@ -2792,4 +2796,272 @@ test("RunDetailMcp starts browser sign-in directly on OAuth servers without a co
 			.querySelector('[role="dialog"]')
 			?.textContent.includes("API_TOKEN"),
 	);
+});
+
+test("RunDetailMcp surfaces direct sign-in failures inline, avoids duplicate probes, and disables failed Try again while another grant runs", async (t) => {
+	let probeCount = 0;
+	let reauthMode = "503";
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "capabilities")
+					return {
+						status: 200,
+						body: {
+							result: {
+								desktop_contract: 1,
+								desktop_available: true,
+								desktop_auth: "bearer",
+								features: { mcp_auth: 1 },
+							},
+						},
+					};
+				if (
+					request.op === "mcp.control" &&
+					request.control.action === "probe"
+				) {
+					probeCount += 1;
+					return {
+						status: 503,
+						body: {
+							detail: {
+								code: "session_unavailable",
+								message:
+									"Session owner is unavailable. Reconnect and reconcile before retrying.",
+							},
+						},
+					};
+				}
+				if (
+					request.op === "mcp.control" &&
+					request.control.action === "reauth"
+				) {
+					if (reauthMode === "503") {
+						return {
+							status: 503,
+							body: {
+								detail: {
+									code: "session_unavailable",
+									message:
+										"Session owner is unavailable. Reconnect and reconcile before retrying.",
+								},
+							},
+						};
+					}
+					return {
+						status: 409,
+						body: { detail: "Conflict" },
+					};
+				}
+				return {
+					status: 200,
+					body: { result: { data: { servers: [], operations: [] } } },
+				};
+			},
+		},
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+		window.api = undefined;
+	});
+
+	const makeServerRow = (name, patch = {}) => ({
+		name,
+		status: "auth-required",
+		problem: true,
+		toolCount: null,
+		scope: "global",
+		transport: "http",
+		keyNames: [],
+		oauthSupported: true,
+		grant: null,
+		remedy: { kind: "grant" },
+		errorText: null,
+		...patch,
+	});
+
+	function LiveRunDetail({ servers, grantRunning = false }) {
+		const remedy = useMcpRemedy({ sessionId: SESSION });
+		return h(RunDetailMcp, {
+			servers,
+			grantRunning,
+			paneWidth: 360,
+			remedy,
+		});
+	}
+
+	const renderLive = (servers, grantRunning = false) =>
+		act(async () =>
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(HashRouter, null, h(LiveRunDetail, { servers, grantRunning })),
+				),
+			),
+		);
+
+	// 1. Direct reauth returning 503 surfaces [role="alert"] + Try again + Open in Settings inline.
+	await renderLive([
+		makeServerRow("linear"),
+		makeServerRow("broken-probe", { oauthSupported: null }),
+		makeServerRow("failed-grant", {
+			grant: { id: "op-old", status: "failed", credentialRemoved: false },
+		}),
+	]);
+	await click(container.querySelectorAll('[data-mcp-remedy="grant"]')[0]);
+	await settle(() => container.querySelector('[role="alert"]'));
+	const alert503 = container.querySelector('[role="alert"]');
+	assert.ok(alert503.textContent.length > 0);
+	assert.ok(byText("Try again", container));
+	assert.ok(container.querySelector('[data-mcp-failure-action="settings"]'));
+
+	// 2. Direct reauth returning 409 while another grant runs surfaces busy [role="alert"] inline.
+	reauthMode = "409";
+	client.setQueryData(mcpKeys.list(SESSION), {
+		servers: [],
+		operations: [
+			{
+				id: "op-running",
+				name: "other",
+				action: "reauth",
+				status: "running",
+				created_at: 1,
+				credential_removed: false,
+			},
+		],
+	});
+	await click(byText("Try again", container));
+	await settle(() =>
+		container
+			.querySelector('[role="alert"]')
+			?.textContent.toLowerCase()
+			.includes("already running"),
+	);
+
+	// 3. While another grant runs (`grantRunning: true`), a failed grant's Try again is disabled.
+	await renderLive(
+		[
+			makeServerRow("failed-grant", {
+				grant: { id: "op-old", status: "failed", credentialRemoved: false },
+			}),
+		],
+		true,
+	);
+	const failedRetry = byText("Try again", container);
+	assert.ok(failedRetry);
+	assert.equal(failedRetry.disabled, true);
+
+	// 4. Failed direct probe passes error into McpAuthDialog with probeCount === 1 (no duplicate probe).
+	client.setQueryData(mcpKeys.list(SESSION), { servers: [], operations: [] });
+	await renderLive([makeServerRow("broken-probe", { oauthSupported: null })]);
+	await click(container.querySelector('[data-mcp-remedy="grant"]'));
+	await settle(() => document.querySelector('[role="dialog"] [role="alert"]'));
+	assert.equal(
+		probeCount,
+		1,
+		"McpAuthDialog must display initialProbeError without sending a second probe",
+	);
+	// Explicit Try again inside the dialog issues a fresh probe.
+	await click(byText("Try again", document.querySelector('[role="dialog"]')));
+	await settle(() => probeCount === 2);
+});
+
+test("saving an API key after oauth_unsupported clears the stale inline refusal alert", async (t) => {
+	t.after(() => {
+		window.localStorage.removeItem(
+			"local-operator.settings.integrations.row-memory",
+		);
+	});
+	const keyOnly = remote("acme-key-recovery", "https://acme.test.invalid/mcp", {
+		status: "needs_sign_in",
+		auth: { kind: "unknown", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "add_key", "test", "remove"],
+	});
+	await mount(t, {
+		servers: [keyOnly],
+		signInOutcome: () => ({ status: 409, code: "oauth_unsupported" }),
+	});
+	await settle(() => configured("acme-key-recovery"));
+
+	await click(
+		configured("acme-key-recovery").querySelector(
+			'[data-integration-action="sign_in"]',
+		),
+	);
+	await settle(() =>
+		configured("acme-key-recovery").querySelector('[role="alert"]'),
+	);
+	assert.ok(
+		configured("acme-key-recovery").textContent.includes("Needs a key"),
+	);
+
+	await click(
+		configured("acme-key-recovery").querySelector(
+			'[data-integration-action="set_key"]',
+		),
+	);
+	await settle(() => document.querySelector('[role="dialog"]'));
+	const dialog = document.querySelector('[role="dialog"]');
+	const inputs = [...dialog.querySelectorAll("input")];
+	assert.ok(inputs.length >= 2);
+	const setInput = async (input, value) => {
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLInputElement.prototype,
+				"value",
+			).set.call(input, value);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	};
+	await setInput(inputs[0], "Authorization");
+	await setInput(inputs[1], "test-secret-value");
+	await click(byText("Save and test", dialog));
+	await settle(
+		() =>
+			!document.querySelector('[role="dialog"]') &&
+			configured("acme-key-recovery").textContent.includes("Connected"),
+	);
+	assert.equal(
+		configured("acme-key-recovery").querySelector('[role="alert"]'),
+		null,
+		"saving a key must clear the stale oauth_unsupported failure alert",
+	);
+});
+
+test("Snowflake and Databricks tenant subdomains group under their brands while lookalikes stay standalone", () => {
+	const provider = (url) =>
+		pluginDirectory(expandedCatalogue, [remote("custom-name", url)]).find(
+			(entry) => entry.servers?.length,
+		)?.plugin.id;
+	for (const [url, expected] of [
+		["https://acme.snowflakecomputing.com/mcp", "snowflake"],
+		["https://org.us-east-1.snowflakecomputing.com/mcp", "snowflake"],
+		["https://dbc-1234.cloud.databricks.com/mcp", "databricks"],
+		["https://adb-5678.azuredatabricks.net/mcp", "databricks"],
+		["https://9012.gcp.databricks.com/mcp", "databricks"],
+	]) {
+		assert.equal(provider(url), expected, url);
+	}
+	for (const bad of [
+		"https://snowflakecomputing.com/mcp",
+		"https://evil-snowflakecomputing.com/mcp",
+		"https://acme.snowflakecomputing.com.evil.com/mcp",
+		"https://evil..snowflakecomputing.com/mcp",
+		"https://cloud.databricks.com/mcp",
+		"https://evil-cloud.databricks.com/mcp",
+		"https://azuredatabricks.net/mcp",
+		"https://evil-azuredatabricks.net/mcp",
+		"https://gcp.databricks.com/mcp",
+		"https://evil-gcp.databricks.com/mcp",
+	]) {
+		assert.equal(provider(bad), undefined, bad);
+	}
 });

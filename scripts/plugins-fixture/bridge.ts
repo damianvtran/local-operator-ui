@@ -762,7 +762,22 @@ export function makeBridge({
 						}
 						return ok({ data: catalogFor(request.cwd) });
 					}
-					case "mcp.catalog.credentials":
+					case "mcp.catalog.credentials": {
+						const targetMap =
+							request.cwd === PROJECT && project.has(request.name)
+								? project
+								: global;
+						const existing = targetMap.get(request.name);
+						if (existing) {
+							targetMap.set(request.name, {
+								...existing,
+								status: "connected",
+								status_basis: "probe",
+								tool_count: 5,
+								tool_count_basis: "probe",
+								actions: ["test", "set_key", "remove"],
+							});
+						}
 						return ok({
 							data: {
 								catalog: catalogFor(request.cwd),
@@ -770,6 +785,7 @@ export function makeBridge({
 								failed_ids: [],
 							},
 						});
+					}
 					case "mcp.list":
 						return ok({
 							data: legacySession ?? { servers: [], operations: [] },

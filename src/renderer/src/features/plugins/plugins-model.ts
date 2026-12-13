@@ -364,6 +364,17 @@ const MCP_URL = /^https:\/\/[a-z0-9.-]+(?::443)?(?:[/?#]|$)/i;
 const GITLAB_MCP = /^\/api\/v4\/mcp\/?$/;
 const GRAPH_MCP = /^\/(?:v1\.0\/|beta\/)?mcp(?:\/|$)/;
 
+function hasSubdomain(hostname: string, suffix: string): boolean {
+	if (!hostname.endsWith(suffix)) return false;
+	const prefix = hostname.slice(0, -suffix.length);
+	return (
+		prefix.length > 0 &&
+		!prefix.startsWith(".") &&
+		!prefix.endsWith(".") &&
+		!prefix.includes("..")
+	);
+}
+
 function remoteProvider(url: string): string | undefined {
 	if (!MCP_URL.test(url)) return;
 	try {
@@ -376,7 +387,14 @@ function remoteProvider(url: string): string | undefined {
 			(pathname === "/mcp" || pathname.startsWith("/mcp/"))
 		)
 			return "github";
-		if (hostname.endsWith(".mcp.cloudflare.com")) return "cloudflare";
+		if (hasSubdomain(hostname, ".mcp.cloudflare.com")) return "cloudflare";
+		if (hasSubdomain(hostname, ".snowflakecomputing.com")) return "snowflake";
+		if (
+			hasSubdomain(hostname, ".cloud.databricks.com") ||
+			hasSubdomain(hostname, ".azuredatabricks.net") ||
+			hasSubdomain(hostname, ".gcp.databricks.com")
+		)
+			return "databricks";
 		return MCP_HOSTS.get(hostname);
 	} catch {
 		return;
