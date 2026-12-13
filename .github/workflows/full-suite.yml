@@ -42,6 +42,11 @@ on:
         type: boolean
         required: false
         default: false
+      ask_browser_handoff_source:
+        description: 'Optional reviewed product source SHA for the hosted Ask handoff proof (requires native_proofs)'
+        type: string
+        required: false
+        default: ''
       full_suite:
         description: 'Run full sharded desktop suite (false runs diff-scoped affected tests)'
         type: boolean
@@ -249,8 +254,19 @@ jobs:
         id: native
         env:
           SUITE_MODE: ${{ steps.classify.outputs.mode }}
+          ASK_HANDOFF_SOURCE: ${{ inputs.ask_browser_handoff_source }}
+          INPUT_NATIVE_PROOFS: ${{ inputs.native_proofs }}
         run: |
           set -uo pipefail
+          if [[ -n "$ASK_HANDOFF_SOURCE" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$INPUT_NATIVE_PROOFS" != true || ! "$ASK_HANDOFF_SOURCE" =~ ^[0-9a-f]{40}$ ]]; then
+              echo '::error::The Ask handoff opt-in needs native_proofs=true and an exact reviewed source SHA.'
+              exit 1
+            fi
+            node scripts/native-scope.mjs --force true \
+              --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            exit $?
+          fi
           changed="$RUNNER_TEMP/native-changed.txt"
           pkg_diff="$RUNNER_TEMP/native-package-diff.txt"
           : > "$pkg_diff"
@@ -781,6 +797,38 @@ jobs:
           fi
           echo "No .jsc files in $TARBALL."
           node scripts/model-uncertainty-native.mjs --write-build-receipt "$RUNNER_TEMP/model-case-build.json"
+
+      - name: Prove native Ask browser handoff on pinned product source
+        id: ask_browser_handoff_native
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_proofs && inputs.ask_browser_handoff_source != '' }}
+        env:
+          ASK_HANDOFF_SOURCE: ${{ inputs.ask_browser_handoff_source }}
+          ASK_HANDOFF_CHECKOUT: ${{ github.sha }}
+          # UX control only: this main predates the presentation IPC (not an R4 repro).
+          ASKS_CONTROL_OVERRIDE: cd4a48e2cea24c3c38ab640500778f270df45a63
+          ASK_HANDOFF_BUILD_RECEIPT: ${{ runner.temp }}/model-case-build.json
+          LOCAL_OPERATOR_UI_NATIVE_SCENE: ask-browser-handoff
+          VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
+          VITE_DISABLE_BACKEND_MANAGER: 'true'
+          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
+          LOCAL_OPERATOR_UI_TELEMETRY: 'off'
+          LOCAL_OPERATOR_NO_NOTIFICATIONS: '1'
+        run: |
+          set -euo pipefail
+          [[ "$ASK_HANDOFF_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          for pin in "$ASK_HANDOFF_SOURCE" "$ASKS_CONTROL_OVERRIDE"; do
+            git cat-file -e "$pin^{commit}" || git fetch --no-tags --depth=1 origin "$pin"
+          done
+          node scripts/asks-app-regression.mjs --case ask-browser-handoff --leg hosted
+
+      - name: Upload native Ask browser handoff evidence
+        if: ${{ always() && (steps.ask_browser_handoff_native.outcome == 'success' || steps.ask_browser_handoff_native.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ask-browser-handoff-native-${{ github.run_id }}
+          path: artifacts/ask-browser-handoff-native/
+          if-no-files-found: error
+          retention-days: 7
 
       # Moved from per-push `ci.yml` to nightly `full-suite.yml` (+ on-demand
       # `workflow_dispatch`): verifies real `npx` installation and Electron

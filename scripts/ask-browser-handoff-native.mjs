@@ -1,0 +1,1599 @@
+/* An opt-in case for the official hosted Mac lane. The production shell,
+ * preload, WebContentsViews, IPC and OS accelerators all run. Only the local
+ * Ask transport and the two local documents are fixtures. */
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import {
+	ASK_SESSION_IDS,
+	askFixture,
+	startAsksAppFixture,
+} from "./asks-app-fixture.mjs";
+import { installedElectronBinary } from "./electron-runtime-path.mjs";
+import { buildReceipt } from "./model-uncertainty-native.mjs";
+
+const CONTROL = "cd4a48e2cea24c3c38ab640500778f270df45a63";
+const SHA = /^[0-9a-f]{40}$/;
+const BROWSER_HANDOFF_KEY = /^[0-9a-f]{64}$/;
+const SESSION = ASK_SESSION_IDS[0];
+const COMPOSER = '[data-tour-tag="chat-column"] textarea[aria-label="Message"]';
+const ASK = "[data-lo-ask-bar]";
+const OPEN = "[data-lo-ask-browser-handoff]";
+const CANVAS = '[data-right-canvas-body="browser"]';
+const BLOCK = '[data-tour-tag="browser-media-permission-block"]';
+const MEDIA = '[data-media-permission-kind="prompt"]';
+const q = JSON.stringify;
+const jread = (path) => JSON.parse(readFileSync(path, "utf8"));
+const save = (dir, name, data) =>
+	writeFileSync(join(dir, name), `${q(data, null, 2)}\n`);
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+
+function assertHostedAskHandoff(env, platform) {
+	assert(
+		platform === "darwin" &&
+			env.CI === "true" &&
+			env.GITHUB_ACTIONS === "true" &&
+			env.GITHUB_REPOSITORY === "damianvtran/local-operator-ui" &&
+			env.RUNNER_OS === "macOS" &&
+			env.RUNNER_ENVIRONMENT === "github-hosted" &&
+			env.GITHUB_WORKFLOW === "Full Test Suite" &&
+			env.GITHUB_JOB === "native-proofs" &&
+			env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+			env.LOCAL_OPERATOR_UI_NATIVE_SCENE === "ask-browser-handoff",
+		"Ask browser handoff requires the explicitly opted-in, upstream GitHub-hosted Full Test Suite macOS lane",
+	);
+}
+
+function verifyCandidate(root, env) {
+	assert(
+		SHA.test(env.ASK_HANDOFF_SOURCE ?? ""),
+		"exact reviewed product source SHA required",
+	);
+	assert(
+		SHA.test(env.ASK_HANDOFF_CHECKOUT ?? ""),
+		"exact workflow checkout SHA required",
+	);
+	assert.equal(
+		env.ASKS_CONTROL_OVERRIDE,
+		CONTROL,
+		"historical UX control pin changed",
+	);
+	assert.equal(git("rev-parse", "HEAD"), env.ASK_HANDOFF_CHECKOUT);
+	assert.equal(
+		git("rev-parse", `${env.ASK_HANDOFF_SOURCE}^{commit}`),
+		env.ASK_HANDOFF_SOURCE,
+	);
+	assert.equal(git("rev-parse", `${CONTROL}^{commit}`), CONTROL);
+	// Test/CI work may be a later checkout, but not a different product. Include
+	// build inputs and resources as well as src; the receipt binds assembled bytes.
+	git(
+		"diff",
+		"--exit-code",
+		env.ASK_HANDOFF_SOURCE,
+		"HEAD",
+		"--",
+		"src",
+		"resources",
+		"package.json",
+		"pnpm-lock.yaml",
+		"electron.vite.config.*",
+		"tsconfig*.json",
+		"postcss.config.*",
+		"tailwind.config.*",
+	);
+	const receipt = jread(env.ASK_HANDOFF_BUILD_RECEIPT);
+	assert.deepEqual(
+		buildReceipt(root),
+		receipt,
+		"CI build receipt does not match the assembled checkout",
+	);
+	assert.equal(
+		jread(join(root, "node_modules/electron/package.json")).version,
+		receipt.electron,
+	);
+	installedElectronBinary(root, null); // Reject an ambient or missing runtime before launch.
+	return receipt;
+}
+
+function compiled(root, directory = "out") {
+	return Object.assign(
+		{},
+		...readdirSync(join(root, directory), { withFileTypes: true })
+			.sort((a, b) => a.name.localeCompare(b.name))
+			.map((entry) => {
+				const path = `${directory}/${entry.name}`;
+				return entry.isDirectory()
+					? compiled(root, path)
+					: { [path]: sha256(readFileSync(join(root, path))) };
+			}),
+	);
+}
+
+const os = (body) =>
+	execFileSync(
+		"/usr/bin/osascript",
+		["-e", `tell application "System Events"\n${body}\nend tell`],
+		{ encoding: "utf8", timeout: 5000 },
+	).trim();
+
+export async function runHostedAskHandoff({ leg, entry, prepareControl }) {
+	assertHostedAskHandoff(process.env, process.platform);
+	if (leg === "candidate" || leg === "control") {
+		const config = jread(process.env.ASK_HANDOFF_LEG_RECEIPT);
+		assert.equal(config.leg, leg);
+		assert.equal(config.root, process.cwd());
+		assert.deepEqual(
+			compiled(config.root),
+			config.compiled,
+			"leg's assembled bytes changed",
+		);
+		return runLeg(config);
+	}
+	assert.equal(leg, "hosted", "expected the hosted parent leg");
+	const root = process.cwd();
+	const output = resolve("artifacts/ask-browser-handoff-native");
+	mkdirSync(output, { recursive: true });
+	let scratch;
+	try {
+		const candidate = verifyCandidate(root, process.env);
+		// A missing automation right is a failed prerequisite, not a reason to
+		// downgrade to CDP keys, change runner grants, or start another GUI.
+		assert.equal(
+			os("get UI elements enabled"),
+			"true",
+			"System Events accessibility unavailable; no permission change attempted",
+		);
+		const runnerTemp = process.env.RUNNER_TEMP;
+		assert(runnerTemp, "GitHub-owned runner temp required");
+		scratch = mkdtempSync(join(runnerTemp, "ask-handoff-"));
+		const controlRoot = join(scratch, "control-app");
+		// Same historical archive/build helper as the assembled Ask suite. The
+		// two trees must share the admitted dependencies; no new install path.
+		git("diff", "--exit-code", CONTROL, "HEAD", "--", "pnpm-lock.yaml");
+		const { legEnv, ...control } = await prepareControl(controlRoot, scratch);
+		assert.equal(control.commit, CONTROL);
+		assert.deepEqual(legEnv, {});
+		const definitions = [
+			{
+				leg: "control",
+				root: controlRoot,
+				compiled: compiled(controlRoot),
+				source: control,
+			},
+			{
+				leg: "candidate",
+				root,
+				compiled: candidate.outputs,
+				source: candidate,
+			},
+		];
+		save(output, "provenance.json", {
+			checkout: process.env.ASK_HANDOFF_CHECKOUT,
+			reviewedProduct: process.env.ASK_HANDOFF_SOURCE,
+			runId: process.env.GITHUB_RUN_ID,
+			controlPurpose:
+				"UX only: predates presentation IPC; not a historical R4 reproduction",
+			r4Source:
+				"Desktop #2335 review comment 7607659430 on 91348730b5 (manager briefing)",
+			controlArchiveSha256: sha256(
+				readFileSync(join(scratch, "control-source.tar")),
+			),
+			legs: Object.fromEntries(
+				definitions.map(({ leg, source, compiled }) => [
+					leg,
+					{ source, compiled },
+				]),
+			),
+		});
+		for (const definition of definitions) {
+			const path = join(scratch, `${definition.leg}.json`);
+			const dir = join(output, definition.leg);
+			mkdirSync(dir);
+			save(scratch, `${definition.leg}.json`, { ...definition, dir, scratch });
+			await runLegChild(entry, path, definition);
+			const measurements = jread(join(dir, "measurements.json"));
+			assert.equal(
+				measurements.verdict,
+				"PASS",
+				`${definition.leg} did not accept`,
+			);
+			assert.deepEqual(measurements.cleanup, { stopped: 1, clean: true });
+			for (const frame of measurements.frames) {
+				for (const png of [frame.ownerRenderer, frame.nativePage].filter(
+					Boolean,
+				)) {
+					assert.equal(sha256(readFileSync(join(dir, png.path))), png.sha256);
+				}
+			}
+		}
+		save(output, "acceptance.json", {
+			verdict: "PASS",
+			legs: ["control", "candidate"],
+		});
+	} catch (error) {
+		save(output, "failure.json", {
+			verdict: "FAIL",
+			error: error.stack ?? String(error),
+		});
+		throw error;
+	} finally {
+		if (scratch) rmSync(scratch, { recursive: true, force: true });
+	}
+}
+
+async function runLegChild(entry, path, { leg, root }) {
+	const child = spawn(
+		process.execPath,
+		[entry, "--case", "ask-browser-handoff", "--leg", leg],
+		{
+			cwd: root,
+			detached: true,
+			stdio: "inherit",
+			env: { ...process.env, ASK_HANDOFF_LEG_RECEIPT: path },
+		},
+	);
+	const interrupt = () => {
+		if (child.pid && child.exitCode === null && child.signalCode === null) {
+			try {
+				process.kill(-child.pid, "SIGTERM");
+			} catch (error) {
+				if (error.code !== "ESRCH") throw error;
+			}
+		}
+	};
+	process.once("SIGTERM", interrupt);
+	process.once("SIGINT", interrupt);
+	try {
+		await new Promise((done, reject) => {
+			child.once("error", reject);
+			child.once("exit", (code, signal) => {
+				if (code === 0 && !signal) done();
+				else reject(Error(`${leg} proof exited ${signal ?? code}`));
+			});
+		});
+	} finally {
+		process.removeListener("SIGTERM", interrupt);
+		process.removeListener("SIGINT", interrupt);
+	}
+}
+
+async function until(probe, message) {
+	const end = Date.now() + 15_000; // same per-element bound as notifications Ask proof
+	do {
+		const value = await probe();
+		if (value) return value;
+		await pause(100);
+	} while (Date.now() < end);
+	throw Error(message);
+}
+
+async function ownedPage(name) {
+	let requests = 0;
+	const server = createServer((req, res) => {
+		const url = new URL(req.url, "http://127.0.0.1");
+		if (req.method !== "GET" || url.pathname !== `/${name}`) {
+			res.writeHead(404).end();
+			return;
+		}
+		requests++;
+		res.writeHead(200, {
+			"Content-Type": "text/html",
+			"Cache-Control": "no-store",
+			"Content-Security-Policy":
+				"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+		});
+		res.end(`<!doctype html><title>Synthetic tab ${name}</title>
+			<body style="background:${name === "A" ? "#d2e6fd" : "#f4ded5"};padding:12px"><h1>Synthetic tab ${name}</h1>
+			<label>Native input <input id="field"></label>
+			<script>window.mediaState='not-requested';window.requestSyntheticCamera=()=>{window.mediaState='pending';navigator.mediaDevices.getUserMedia({video:true}).then(stream=>{for(const track of stream.getTracks())track.stop();window.mediaState='UNEXPECTED-ALLOW';},error=>{window.mediaState=error.name;});return true;};</script>`);
+	});
+	await new Promise((done, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", done);
+	});
+	return {
+		name,
+		url: `http://127.0.0.1:${server.address().port}/${name}`,
+		requests: () => requests,
+		close: () =>
+			new Promise((done, reject) => {
+				server.close((error) => (error ? reject(error) : done()));
+				server.closeAllConnections();
+			}),
+	};
+}
+
+async function runLeg(config) {
+	const { leg, dir, root, scratch } = config;
+	const measurements = { leg, verdict: "FAIL", rows: {}, frames: [] };
+	const report = () => save(dir, "measurements.json", measurements);
+	const pages = [];
+	let api;
+	let fixture;
+	let cdp;
+	let main;
+	let app;
+	let teardown;
+	const close = () => {
+		teardown ??= (async () => {
+			cdp?.close();
+			main?.close();
+			try {
+				if (app) {
+					measurements.cleanup = await api.drainLiveBoots({
+						why: "hosted Ask browser handoff proof",
+					});
+				}
+			} finally {
+				await Promise.all([
+					fixture?.close(),
+					...pages.map((page) => page.close()),
+				]);
+			}
+		})();
+		return teardown;
+	};
+	const interrupt = () => {
+		void close().finally(() => process.exit(143));
+	};
+	process.once("SIGTERM", interrupt);
+	process.once("SIGINT", interrupt);
+	try {
+		const fixtureRoot = join(scratch, `${leg}-backend`);
+		mkdirSync(fixtureRoot);
+		const token = randomBytes(24).toString("hex");
+		fixture = await startAsksAppFixture({
+			root: fixtureRoot,
+			token,
+			handoff: true,
+		});
+		pages.push(await ownedPage("A"));
+		pages.push(await ownedPage("B"));
+		process.argv.push(
+			"--out",
+			dir,
+			"--backend",
+			fixture.url,
+			"--backend-records",
+			fixture.records,
+		);
+		({ rendererDriverApi: api } = await import("./renderer-driver.mjs"));
+		api.prepareDriverContext({ apiUrl: fixture.url });
+		app = await api.launchApp({
+			armed: false,
+			apiUrl: fixture.url,
+			tag: `ask-handoff-${leg}`,
+			windowMode: "normal",
+			syntheticMediaDevice: leg === "candidate",
+			verifiedElectronBinary: installedElectronBinary(root, null),
+			envExtra: { LOCAL_OPERATOR_DESKTOP_TOKEN: token },
+		});
+		await api.waitForDevtools(app);
+		cdp = await api.CdpClient.attach(app.port, "out/renderer/index.html");
+		main = await api.CdpClient.attachNode(app.inspectPort);
+		// Same isolated first-run preference as the official assembled Ask cases;
+		// do not make onboarding paint or dismissal a handoff prerequisite.
+		await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source:
+				'localStorage.setItem("onboarding-storage",JSON.stringify({state:{isModalComplete:true,isTourComplete:true,currentStep:"create_agent"},version:0}));',
+		});
+		await cdp.send("Page.reload", { ignoreCache: false });
+		await api.waitForPage(cdp);
+		const scene = await connectScene({
+			cdp,
+			main,
+			app,
+			dir,
+			measurements,
+			report,
+			fixture,
+			pages,
+		});
+		await scene.run(leg);
+		assert.equal(measurements.frames.length > 0, true, "no frames captured");
+		await close();
+		assert.deepEqual(measurements.cleanup, { stopped: 1, clean: true });
+		assert(
+			!fixture.requests.some(
+				({ path, method, authenticated }) =>
+					method !== "GET" &&
+					(!authenticated ||
+						(!path.endsWith("/watch") && path !== "/v1/desktop/radient")),
+			),
+			"proof attempted to write to the synthetic backend",
+		);
+		measurements.verdict = "PASS";
+	} catch (error) {
+		measurements.failure = error.stack ?? String(error);
+		throw error;
+	} finally {
+		try {
+			await close();
+		} finally {
+			process.removeListener("SIGTERM", interrupt);
+			process.removeListener("SIGINT", interrupt);
+			measurements.fixture = fixture?.handoffFrames ?? [];
+			measurements.traffic = fixture?.requests ?? [];
+			report();
+		}
+	}
+}
+// Runs inside the owned Electron process. Gate only real handler delivery;
+// never replace its sender/argument checks, return value, or native view.
+function installBarriers(ownerId, windowId, pageIds, sessionId) {
+	const E = process.mainModule.require("electron");
+	const handlers = E.ipcMain._invokeHandlers;
+	if (!(handlers instanceof Map))
+		throw Error("real IPC handler map unavailable");
+	const events = [];
+	const holds = new Map();
+	const enter = (stage, sequence, outcome) => {
+		events.push({ stage, sequence, outcome });
+		return holds.get(stage)?.wait;
+	};
+	for (const [channel, phase] of [
+		["browser-begin-handoff", "begin"],
+		["browser-present-handoff-v2", "present"],
+		["browser-confirm-handoff", "confirm"],
+		["browser-cancel-handoff", "cancel"],
+	]) {
+		const original = handlers.get(channel);
+		if (typeof original !== "function")
+			throw Error(`missing product handler ${channel}`);
+		handlers.set(channel, async function (event, ...args) {
+			if (event.sender.id !== ownerId)
+				return original.call(this, event, ...args);
+			const sequence = args[0]?.sequence ?? args[0];
+			const forward = enter(`before-${phase}`, sequence, null);
+			if (forward) await forward;
+			const value = await original.call(this, event, ...args);
+			const outcome = phase === "begin" ? value != null : (value ?? null);
+			const reply = enter(phase, sequence, outcome);
+			if (reply) await reply;
+			events.push({ stage: `deliver-${phase}`, sequence, outcome });
+			return value;
+		});
+	}
+	globalThis.__askNative = {
+		events,
+		arm(...phases) {
+			for (const phase of phases) {
+				if (holds.has(phase)) throw Error(`duplicate phase ${phase}`);
+				let resume;
+				const wait = new Promise((done) => {
+					resume = done;
+				});
+				holds.set(phase, { wait, resume });
+			}
+		},
+		release(phase) {
+			const hold = holds.get(phase);
+			if (!hold) throw Error(`unarmed phase ${phase}`);
+			holds.delete(phase);
+			hold.resume();
+		},
+		keys: [],
+		stream: [],
+		attachments: [],
+		runs: {},
+		mediaOSAttempts: [],
+	};
+	const owner = E.BrowserWindow.fromId(windowId);
+	const send = owner.webContents.send;
+	owner.webContents.send = function (channel, ...args) {
+		const result = send.call(this, channel, ...args);
+		const frames =
+			channel === "desktop-stream-batch"
+				? args[0]
+				: channel === "desktop-stream-event"
+					? args
+					: [];
+		for (const wire of frames) {
+			if (wire.kind !== "data") continue;
+			const frame = JSON.parse(wire.data);
+			if (frame.session_id === sessionId) {
+				globalThis.__askNative.stream.push({
+					sequence: frame.seq,
+					type: frame.type,
+				});
+			}
+		}
+		return result;
+	};
+	for (const id of [ownerId, ...pageIds]) {
+		const contents = E.webContents.fromId(id);
+		const runs = { nav: 0, finish: 0 };
+		globalThis.__askNative.runs[id] = runs;
+		contents.on("did-navigate", () => runs.nav++);
+		contents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+			if (isMainFrame) runs.nav++;
+		});
+		contents.on("did-finish-load", () => runs.finish++);
+		contents.on("before-input-event", (_event, input) => {
+			if (input.type === "keyDown" && input.meta) {
+				globalThis.__askNative.keys.push({ id, key: input.key });
+			}
+		});
+	}
+	const view = owner.contentView;
+	for (const name of ["addChildView", "removeChildView"]) {
+		const original = view[name];
+		view[name] = function (child, ...args) {
+			const id = child.webContents?.id;
+			const result = original.call(this, child, ...args);
+			if (pageIds.includes(id))
+				globalThis.__askNative.attachments.push({ name, id });
+			return result;
+		};
+	}
+	return true;
+}
+
+// Separate from the UI rows so a missing media prerequisite leaves their actual
+// receipts intact. It is still a failing lane, not permission to try OS grants.
+function armMediaTripwire() {
+	const E = process.mainModule.require("electron");
+	if (
+		!E.app.commandLine.hasSwitch("use-fake-device-for-media-stream") ||
+		E.app.commandLine.hasSwitch("use-fake-ui-for-media-stream")
+	) {
+		throw Error("expected a synthetic device and the original permission UI");
+	}
+	const cameraStatus = E.systemPreferences.getMediaAccessStatus("camera");
+	if (cameraStatus === "granted") {
+		throw Error(
+			"refusing a runner app identity with a preexisting camera grant",
+		);
+	}
+	// A stale Allow in a regressed build is a failing observation, not a prompt.
+	const trap = (device) => {
+		globalThis.__askNative.mediaOSAttempts.push(device);
+		throw Error("This synthetic proof may not request OS media access");
+	};
+	E.systemPreferences.askForMediaAccess = trap;
+	if (E.systemPreferences.askForMediaAccess !== trap)
+		throw Error("media safety tripwire did not install");
+	return { cameraStatus, syntheticDevice: true, fakePermissionUi: false };
+}
+
+async function connectScene({
+	cdp,
+	main,
+	app,
+	dir,
+	measurements,
+	report,
+	fixture,
+	pages,
+}) {
+	const electron = 'const E=process.mainModule.require("electron");';
+	const mainEval = (code) => main.evaluate(`(async()=>{${electron}${code}})()`);
+	const owner = await until(
+		() =>
+			mainEval(`
+		if(process.pid!==${app.pid}) throw Error('wrong main process');
+		const w=E.BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/out/renderer/index.html'));
+		return w?.isVisible() && !w.isMinimized() && { id:w.id, contents:w.webContents.id, electron:process.versions.electron };
+	`),
+		"the built app did not show its ordinary window",
+	);
+	const w = `const w=E.BrowserWindow.fromId(${owner.id});`;
+	const see = () =>
+		mainEval(
+			`${w}return {owner:w.webContents.id,focused:E.webContents.getFocusedWebContents()?.id??null,ownerFocused:w.webContents.isFocused(),visible:w.isVisible(),foreground:w.isFocused(),views:w.contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,url:v.webContents.getURL(),shown:v.getVisible(),focused:v.webContents.isFocused(),bounds:v.getBounds()}))};`,
+		);
+	const ui = (expression) => cdp.evaluate(expression);
+	const browser = (name, ...args) =>
+		ui(`window.api.browser[${q(name)}](...${q(args)})`);
+	const state = () => browser("state");
+	const dom = () =>
+		ui(`(()=>{
+		const has=s=>!!document.querySelector(s);
+		return {hash:location.hash,hasFocus:document.hasFocus(),composerFocus:document.activeElement?.matches(${q(COMPOSER)}),composer:document.querySelector(${q(COMPOSER)})?.value??null,
+		ask:has(${q(ASK)}),answer:!!document.querySelector('[data-lo-ask-bar-primary]:not(:disabled)'),
+		canvas:has(${q(CANVAS)}),selectedCanvas:has(${q(CANVAS)})?(document.querySelector('[data-right-canvas-tab][data-active="true"]')?.getAttribute('data-right-canvas-tab')??null):null,
+		media:has(${q(MEDIA)}),row:has('[data-notification-row]'),browser:has('[data-browser-route-shell]')};
+	})()`);
+	const navigate = (route) => ui(`location.hash=${q(`#${route}`)}`);
+	const painted = (s) =>
+		ui(
+			`(()=>{const el=document.querySelector(${q(s)});return !!el&&el.getBoundingClientRect().width>0&&!el.disabled})()`,
+		);
+	const click = async (s) => {
+		const target = await until(
+			() =>
+				ui(`(()=>{
+			const el=document.querySelector(${q(s)});if(!el||el.disabled)return null;
+			el.scrollIntoView({block:'nearest',inline:'nearest'});const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,p=document.elementFromPoint(x,y);
+			return r.width>0&&r.height>0&&(p===el||el.contains(p))?{x,y}:null;
+		})()`),
+			`control not hit-testable: ${s}`,
+		);
+		for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+			await cdp.send("Input.dispatchMouseEvent", {
+				type,
+				button: type === "mouseMoved" ? "none" : "left",
+				clickCount: 1,
+				...target,
+			});
+		}
+	};
+	const frame = async (label, tab = null) => {
+		const result = await cdp.send("Page.captureScreenshot", {
+			format: "png",
+			fromSurface: true,
+		});
+		const shellPath = `${label}-owner-renderer.png`;
+		const writePng = (name, data) => {
+			const bytes = Buffer.from(data, "base64");
+			assert.equal(
+				bytes.subarray(0, 8).toString("hex"),
+				"89504e470d0a1a0a",
+				`${name}: capture not PNG`,
+			);
+			assert(
+				bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0,
+				`${name}: empty frame`,
+			);
+			writeFileSync(join(dir, name), bytes);
+			return {
+				path: name,
+				width: bytes.readUInt32BE(16),
+				height: bytes.readUInt32BE(20),
+				sha256: sha256(bytes),
+			};
+		};
+		const shell = writePng(shellPath, result.result?.data ?? "");
+		const native = await see();
+		let page = null;
+		if (tab) {
+			assert(
+				native.views.some((v) => v.id === tab.id && v.shown),
+				`${label}: exact native child is not shown`,
+			);
+			page = writePng(
+				`${label}-native-page-${tab.name}.png`,
+				await mainEval(
+					`return (await E.webContents.fromId(${tab.id}).capturePage()).toPNG().toString('base64');`,
+				),
+			);
+		}
+		measurements.frames.push({
+			label,
+			ownerRenderer: shell,
+			nativePage: page,
+			native,
+			dom: await dom(),
+		});
+		report();
+	};
+	const record = (name, data) => {
+		measurements.rows[name] = data;
+		report();
+	};
+	const frontPid = () =>
+		Number(
+			os("get unix id of first application process whose frontmost is true"),
+		);
+	const osKey = async (body) => {
+		const native = await see();
+		assert.equal(
+			native.foreground && native.visible,
+			true,
+			"will not send system input to an unfocused app",
+		);
+		// The last foreground check and the keystroke must be in the same
+		// System Events request, not two separate processes racing a focus change.
+		os(`set targetProcess to first application process whose frontmost is true
+			if (unix id of targetProcess) is not ${app.pid} then error "probe app lost the foreground"
+			${body}`);
+	};
+	const paint = () =>
+		ui(
+			"new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
+		);
+	const aim = async (selector) => {
+		await until(() => painted(selector), `focus target absent: ${selector}`);
+		assert.equal(
+			await ui(
+				`(()=>{const el=document.querySelector(${q(selector)});el.focus();return document.hasFocus()&&document.activeElement===el})()`,
+			),
+			true,
+		);
+	};
+	const chat = async (session = SESSION, throughSidebar = false) => {
+		if (throughSidebar) await click(`[data-session-row-button="${session}"]`);
+		else await navigate(`/chat/${session}`);
+		await until(
+			() =>
+				painted(
+					`[data-notification-owner="${session}"] textarea[aria-label="Message"]`,
+				),
+			`session ${session}: composer did not mount`,
+		);
+		if (session === SESSION)
+			await until(
+				() => fixture.handoffStreams(),
+				"primary session's SSE snapshot was not served",
+			);
+		await paint();
+	};
+	const pageJs = (tab, code) =>
+		mainEval(
+			`const c=E.webContents.fromId(${tab.id});if(!c||!c.getURL().startsWith(${q(tab.url)}))throw Error('wrong fixture page');return c.executeJavaScript(${q(code)});`,
+		);
+	const exact = async (tab) => {
+		const s = await state();
+		const n = await see();
+		return (
+			s.activeTabId === tab.tab &&
+			n.views
+				.filter((v) => v.shown && pages.some((p) => v.url.startsWith(p.url)))
+				.map((v) => v.id)
+				.join(",") === String(tab.id)
+		);
+	};
+	const setupTab = async (page, handover) => {
+		const created = await browser("newTab", SESSION);
+		const tab = created.activeTabId;
+		assert(Number.isSafeInteger(tab), "user IPC did not create a tab");
+		await browser("navigate", page.url, tab);
+		const id = await until(
+			() =>
+				mainEval(
+					`const rows=E.webContents.getAllWebContents().filter(c=>c.getURL()===${q(page.url)}&&!c.isLoadingMainFrame());if(rows.length>1)throw Error('duplicate fixture tab');return rows[0]?.id;`,
+				),
+			`committed fixture page ${page.name} not found`,
+		);
+		if (handover) await browser("handOver", tab, SESSION);
+		return { name: page.name, id, tab, url: page.url };
+	};
+	const prepare = async () => {
+		// This is the real default window, not a surrogate or focus override.
+		await mainEval(
+			`${w}if(!w.isFocused()){E.app.focus({steal:true});w.focus();}return true;`,
+		);
+		await until(
+			async () => (await see()).foreground && frontPid() === app.pid,
+			"owned app never became the OS frontmost window",
+		);
+		assert.equal(
+			await painted("[data-onboarding-modal]"),
+			false,
+			"isolated onboarding seed was not honored",
+		);
+		// BrowserPage starts the real chrome; the loopback URLs enter as user
+		// navigations, then B is handed over through the product IPC itself.
+		await navigate("/browser");
+		await until(
+			async () => (await state())?.tabs?.length > 0,
+			"browser host IPC did not become ready",
+		);
+		const B = await setupTab(pages[1], true);
+		const A = await setupTab(pages[0], false);
+		await until(() => exact(A), "A is not the visible native tab");
+		record("tab-identities", { A, B, owner });
+		return { A, B };
+	};
+	return {
+		run: async (leg) => {
+			const { A, B } = await prepare();
+			const proofOfB = (await state()).tabs.find(
+				(t) => t.tabId === B.tab,
+			)?.browserHandoff;
+			if (leg === "candidate")
+				assert(
+					proofOfB?.origin === new URL(B.url).origin &&
+						BROWSER_HANDOFF_KEY.test(proofOfB.key),
+				);
+			const makeAsk = (name) => ({
+				...askFixture(),
+				ask_id: `handoff-${name}`,
+				questions: [
+					{
+						...askFixture().questions[0],
+						question: `Synthetic handoff ${name}`,
+					},
+				],
+				browser_handoff: {
+					surface: `ui:${B.tab}`,
+					origin: new URL(B.url).origin,
+					key: proofOfB?.key ?? "0".repeat(64),
+				},
+			});
+			const showAsk = (name) =>
+				until(
+					() =>
+						ui(
+							`document.querySelector(${q(ASK)})?.textContent.includes(${q(`Synthetic handoff ${name}`)})`,
+						),
+					`Ask ${name} was not rendered`,
+				);
+			const post = (row, delivery) => fixture.publishHandoff(row, delivery);
+			if (leg === "control") {
+				assert.equal(
+					proofOfB,
+					undefined,
+					"historical UX control unexpectedly has presentation IPC",
+				);
+				await chat();
+				await click(COMPOSER);
+				assert((await dom()).composerFocus);
+				const before = makeAsk("foreground");
+				assert(post(before, "live").delivered > 0);
+				await showAsk("foreground");
+				assert.equal(await painted(OPEN), false);
+				assert.equal((await dom()).canvas, false);
+				assert((await dom()).composerFocus);
+				await frame("ux-control-chat-live-ask");
+				await navigate("/notifications");
+				const row = `[data-notification-row=${q(`ask:${SESSION}:${before.ask_id}`)}]`;
+				await until(() => painted(row), "control Ask notification is absent");
+				assert.equal(await painted(`${row} ${OPEN}`), false);
+				await frame("ux-control-notifications-ask");
+				await click(`${row} [data-notification-title]`);
+				const detail = `[data-notification-detail=${q(`ask:${SESSION}:${before.ask_id}`)}]`;
+				await until(
+					() => painted(`${detail} [data-lo-ask-row="${before.ask_id}"]`),
+					"control notification detail Ask is absent",
+				);
+				assert.equal(await painted(`${detail} ${OPEN}`), false);
+				await frame("ux-control-notifications-detail");
+				record(
+					"ux-control",
+					"No handoff button; no historical R4 behavioral claim",
+				);
+				return;
+			}
+			assert.equal(
+				await main.evaluate(
+					`(${installBarriers.toString()})(${owner.contents},${owner.id},${q([A.id, B.id])},${q(SESSION)})`,
+				),
+				true,
+			);
+			await driveCandidate({
+				A,
+				B,
+				setup: {
+					mainEval,
+					ui,
+					w,
+					browser,
+					state,
+					dom,
+					navigate,
+					click,
+					frame,
+					record,
+					osKey,
+					paint,
+					aim,
+					chat,
+					pageJs,
+					exact,
+					makeAsk,
+					showAsk,
+					post,
+					see,
+					pages,
+					painted,
+					fixture,
+				},
+			});
+		},
+	};
+}
+
+async function driveCandidate({ A, B, setup }) {
+	const {
+		mainEval,
+		ui,
+		w,
+		browser,
+		state,
+		dom,
+		navigate,
+		click,
+		frame,
+		record,
+		osKey,
+		paint,
+		aim,
+		chat,
+		pageJs,
+		exact,
+		makeAsk,
+		showAsk,
+		post,
+		see,
+		pages,
+		painted,
+		fixture,
+	} = setup;
+	const selected = (tab) =>
+		`[data-right-canvas-tab="browser:${tab.tab}"] [role="tab"]`;
+	const browserTab = (tab) => `[data-tab-id="${tab.tab}"] [role="tab"]`;
+	const canvasClose = '[data-workspace-canvas-trigger="open"]';
+	const trace = () => mainEval("return __askNative.events;");
+	const beginCount = async () =>
+		(await trace()).filter((e) => e.stage === "before-begin").length;
+	const arm = (...stages) =>
+		mainEval(`__askNative.arm(...${q(stages)});return true;`);
+	const release = (stage) =>
+		mainEval(`__askNative.release(${q(stage)});return true;`);
+	const stage = (seq, name) =>
+		until(
+			async () =>
+				(await trace()).find((e) => e.sequence === seq && e.stage === name),
+			`real IPC sequence ${seq}: stage ${name} did not arrive`,
+		);
+	const receipt = async () => ({
+		dom: await dom(),
+		native: await see(),
+		active: (await state()).activeTabId,
+		attempts: await beginCount(),
+	});
+	const nextBegin = async (start) => {
+		const event = await until(
+			async () => (await trace()).filter((e) => e.stage === "begin")[start],
+			"real begin reply did not arrive",
+		);
+		assert.equal(event.outcome, true, "native begin refused the actual Ask");
+		return event.sequence;
+	};
+	const noBegin = async (label, count, expectedCanvas) => {
+		await paint();
+		const after = await receipt();
+		record(label, after);
+		assert.equal(after.attempts, count, `${label}: a new begin reached main`);
+		assert.equal(
+			after.dom.selectedCanvas,
+			expectedCanvas,
+			`${label}: deliberate selection changed`,
+		);
+		assert(
+			!after.native.views.some((view) => view.id === B.id && view.shown),
+			`${label}: B became visible`,
+		);
+	};
+	const hasCanvasB = async () =>
+		(await dom()).selectedCanvas === `browser:${B.tab}` &&
+		(await exact(B)) &&
+		(await state()).handoffPending === false;
+	const attachments = () => mainEval("return __askNative.attachments;");
+	const stream = () => mainEval("return __askNative.stream;");
+	const deltaCount = async (sequence) =>
+		(await stream()).filter(
+			(frame) =>
+				frame.sequence === sequence && frame.type === "frontend.update",
+		).length;
+	const currentCounters = async () => ({
+		u: await mainEval(
+			`return ${q([A.id, B.id])}.map(id=>{const c=E.webContents.fromId(id);return {id,url:c.getURL(),zoom:c.getZoomLevel(),...__askNative.runs[id]};});`,
+		),
+		requests: pages.map((page) => page.requests()),
+	});
+	const revs = async () => ({
+		counters: await currentCounters(),
+		tabIds: (await state()).tabs.map((t) => t.tabId).sort(),
+	});
+	const selectRouteA = async () => {
+		await navigate("/browser");
+		await click(browserTab(A));
+		await until(() => exact(A), "normal tab selection did not present A");
+	};
+	const openCanvasA = async () => {
+		if (!(await painted(canvasClose))) {
+			const reopen = '[data-workspace-canvas-action="reopen"]';
+			if (await painted(reopen)) await click(reopen);
+			else {
+				await click('[data-workspace-canvas-action="launcher"]');
+				await click(
+					'[data-workspace-canvas-menu] [data-canvas-launcher-item="browser"]',
+				);
+			}
+		}
+		await click(selected(A));
+		await until(() => exact(A), "ordinary Canvas selection did not present A");
+	};
+
+	// A replay/full replacement renders answer UI but is not a live side effect.
+	await chat();
+	await click(COMPOSER);
+	const initial = await beginCount();
+	post(makeAsk("snapshot"), "replace");
+	await showAsk("snapshot");
+	await noBegin("snapshot-replace", initial, null);
+	await frame("candidate-chat-before");
+	post(null, "replace");
+	await until(
+		async () => !(await dom()).ask,
+		"fixture withdrawal did not clear the previous Ask",
+	);
+	await click(COMPOSER);
+	assert((await dom()).composerFocus && (await see()).ownerFocused);
+	await osKey('keystroke "before"');
+	await until(
+		async () => (await dom()).composer === "before",
+		"real OS typing baseline did not reach the same composer",
+	);
+	const noNavigation = await revs();
+	const foreground = makeAsk("foreground");
+	await ui(`window.__askComposer=document.querySelector(${q(COMPOSER)})`);
+	const live = post(foreground, "live");
+	assert(live.delivered > 0);
+	await until(
+		() => deltaCount(live.sequence),
+		"fresh Ask delta was not forwarded to the real renderer",
+	);
+	await showAsk("foreground");
+	await until(
+		hasCanvasB,
+		"fresh foreground owner delta did not present exact existing B in Canvas",
+	);
+	assert.equal((await beginCount()) - initial, 1);
+	assert.equal(
+		await ui(
+			"document.activeElement===window.__askComposer && window.__askComposer.isConnected && document.hasFocus()",
+		),
+		true,
+		"handoff took keyboard ownership or remounted composer",
+	);
+	assert((await see()).ownerFocused, "native owner lost focus at handoff");
+	await osKey('keystroke "after"');
+	await until(
+		async () => (await dom()).composer === "beforeafter",
+		"real OS typing no longer reached the same composer",
+	);
+	assert.deepEqual(
+		(await trace())
+			.filter((event) => event.stage === "present")
+			.map((event) => event.outcome),
+		[true],
+	);
+	const freshAttachments = (await attachments()).filter(
+		(event) => event.id === B.id,
+	);
+	assert.deepEqual(
+		freshAttachments,
+		[{ name: "addChildView", id: B.id }],
+		"fresh handoff did not attach B exactly once",
+	);
+	await click(`${ASK} [data-ask-option="Staging"]`);
+	await until(
+		async () => (await dom()).answer,
+		"answer selection did not leave a usable final answer control",
+	);
+	assert.deepEqual(
+		await revs(),
+		noNavigation,
+		"chat handoff created or navigated a tab",
+	);
+	await frame("candidate-chat-live-ask-canvas-b", B);
+	record("fresh-chat", await receipt());
+
+	await click(canvasClose);
+	await until(
+		async () => !(await dom()).canvas,
+		"closing Canvas did not unmount browser",
+	);
+	const afterFresh = await beginCount();
+	const beforeReplay = await deltaCount(live.sequence);
+	const replay = fixture.replayHandoff();
+	assert(replay.delivered > 0);
+	assert.equal(replay.sequence, live.sequence);
+	await until(
+		async () => (await deltaCount(live.sequence)) > beforeReplay,
+		"exact stale Ask delta was not forwarded to the real renderer",
+	);
+	await noBegin("canvas-dismissal-and-exact-replay", afterFresh, null);
+	await frame("candidate-chat-dismissed-replay");
+
+	// No second window or foreign app is driven: minimize this very window and
+	// observe its real visibility/focus loss before the fresh delta is served.
+	post(null, "replace");
+	await until(
+		async () => !(await dom()).ask,
+		"Ask withdrawal before background test not rendered",
+	);
+	await mainEval(`${w}w.minimize();return true;`);
+	await until(
+		async () => !(await see()).foreground && !(await dom()).hasFocus,
+		"could not establish genuine background app state",
+	);
+	assert(post(makeAsk("background"), "live").delivered > 0);
+	// The maintained chat DOM can fold the frame while backgrounded. Do not
+	// restore until the new question is observable on that same owner.
+	await showAsk("background");
+	await mainEval(
+		`${w}w.restore();E.app.focus({steal:true});w.focus();return true;`,
+	);
+	await until(
+		async () => (await see()).foreground && (await dom()).hasFocus,
+		"foreground restoration not observed",
+	);
+	await noBegin("background-live-ask", afterFresh, null);
+	await chat(ASK_SESSION_IDS[1], true);
+	post(makeAsk("other-session"), "live");
+	await noBegin("while-other-session-selected", afterFresh, null);
+	assert.equal(
+		(await dom()).ask,
+		false,
+		"off-conversation Ask painted in the selected conversation",
+	);
+	await chat();
+	await showAsk("other-session");
+	await noBegin("other-session-then-revisit", afterFresh, null);
+
+	// Exercise each button separately with A selected first. Compare the same
+	// native child id and both servers' counters, not merely the /browser hash.
+	const notif = makeAsk("notifications");
+	post(notif, "replace");
+	const notificationId = `ask:${SESSION}:${notif.ask_id}`;
+	const row = `[data-notification-row=${q(notificationId)}]`;
+	await selectRouteA();
+	await navigate("/notifications");
+	await until(
+		() => painted(`${row} ${OPEN}`),
+		"notification row handoff door not actionable",
+	);
+	await frame("candidate-notifications-row-before");
+	let network = await revs();
+	await click(`${row} ${OPEN}`);
+	await until(
+		async () =>
+			(await dom()).hash === "#/browser" &&
+			(await dom()).browser &&
+			(await exact(B)) &&
+			!(await state()).handoffPending,
+		"notification row did not present B on full Browser",
+	);
+	assert.deepEqual(
+		await revs(),
+		network,
+		"notification handoff created or navigated a tab",
+	);
+	await frame("candidate-notifications-row-browser-b", B);
+	record("notifications-row", await receipt());
+	await selectRouteA();
+	await navigate("/notifications");
+	await click(`${row} [data-notification-title]`);
+	const detailOpen = `[data-notification-detail=${q(notificationId)}] [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
+	await until(
+		() => painted(detailOpen),
+		"notification detail handoff door not actionable",
+	);
+	await frame("candidate-notifications-detail-before");
+	network = await revs();
+	await click(detailOpen);
+	await until(
+		async () =>
+			(await dom()).hash === "#/browser" &&
+			(await dom()).browser &&
+			(await exact(B)) &&
+			!(await state()).handoffPending,
+		"notification detail did not present B on full Browser",
+	);
+	assert.deepEqual(
+		await revs(),
+		network,
+		"notification handoff created or navigated a tab",
+	);
+	await frame("candidate-notifications-detail-browser-b", B);
+	record("notifications-detail", await receipt());
+
+	// Require actual native input observations; no synthetic before-input-event.
+
+	const chord = async (key) => {
+		const n = await mainEval("return __askNative.keys.length;");
+		await osKey(`keystroke ${q(key)} using {command down}`);
+		return until(
+			async () =>
+				(await mainEval(`return __askNative.keys.slice(${n});`)).find(
+					(e) => e.key === key,
+				),
+			`no native before-input-event for Cmd+${key}`,
+		);
+	};
+	const pageFocus = async (tab) => {
+		const { presentation } = await state();
+		assert.equal(presentation?.tabId, tab.tab);
+		await browser("focusPage", presentation);
+		await until(async () => {
+			const n = await see();
+			return (
+				n.focused === tab.id ||
+				n.views.some((v) => v.id === tab.id && v.focused)
+			);
+		}, `no native focus on ${tab.name}`);
+	};
+	const prepareHistory = (tab) =>
+		pageJs(
+			tab,
+			"history.pushState(null,'',location.pathname+'?history=second');true",
+		);
+	const normalShortcuts = async (
+		tab,
+		index,
+		label,
+		historyPrepared = false,
+	) => {
+		await pageFocus(tab);
+		const other = index === 0 ? 1 : 0;
+		if (!historyPrepared) await prepareHistory(tab);
+		await until(
+			async () =>
+				(await currentCounters()).u[index].url.endsWith("?history=second"),
+			"owned page did not acquire a real back item",
+		);
+		const before = await currentCounters();
+		assert.equal((await chord("[")).id, tab.id);
+		const afterBack = await until(async () => {
+			const now = await currentCounters();
+			return (
+				now.u[index].url === tab.url &&
+				now.u[index].nav > before.u[index].nav &&
+				now
+			);
+		}, "normal Cmd+[ did not move the focused native page");
+		assert.equal((await chord("r")).id, tab.id);
+		const afterReload = await until(async () => {
+			const now = await currentCounters();
+			return (
+				now.u[index].finish > afterBack.u[index].finish &&
+				now.requests[index] === afterBack.requests[index] + 1 &&
+				now
+			);
+		}, "normal Cmd+R did not load the focused native page once");
+		assert.equal((await chord("=")).id, tab.id);
+		const after = await until(async () => {
+			const now = await currentCounters();
+			return now.u[index].zoom > afterReload.u[index].zoom && now;
+		}, "normal Cmd+= did not zoom the focused native page");
+		assert.deepEqual(after.u[other], before.u[other]);
+		assert.equal(after.requests[other], before.requests[other]);
+		record(label, {
+			before,
+			afterBack,
+			afterReload,
+			after,
+			native: await see(),
+		});
+	};
+
+	await selectRouteA();
+	await normalShortcuts(A, 0, "actionable-a-os-keys-before");
+	await chat();
+	await openCanvasA();
+	// A no-op history command would be a false negative with a one-entry page.
+	// Give BOTH competing tabs a real back item before opening the permission UI.
+	await prepareHistory(A);
+	await prepareHistory(B);
+	assert(
+		await mainEval(
+			`return ${q([A.id, B.id])}.every(id=>E.webContents.fromId(id).navigationHistory.canGoBack());`,
+		),
+	);
+	const r4 = makeAsk("r4");
+	post(r4, "replace");
+	await showAsk("r4");
+	record(
+		"r4-media-safety",
+		await mainEval(`return (${armMediaTripwire.toString()})();`),
+	);
+	const mediaState = (tab) => pageJs(tab, "window.mediaState");
+	const requestMedia = (tab) => pageJs(tab, "window.requestSyntheticCamera()");
+	await requestMedia(A);
+	const staleA = await until(async () => {
+		const s = await state();
+		return (
+			s.mediaPermission?.tabId === A.tab &&
+			s.mediaPermission.kind === "prompt" &&
+			s.presentation &&
+			(await painted(BLOCK)) &&
+			s
+		);
+	}, "real A permission carrier not actionable (cannot prove this phase)");
+	assert.equal(await mediaState(A), "pending");
+	assert.equal(await mediaState(B), "not-requested");
+	await frame("r4-a-permission-actionable-before", A);
+	record("r4-permission-before", {
+		tab: staleA.mediaPermission.tabId,
+		presentation: staleA.presentation,
+		callback: await mediaState(A),
+	});
+	await requestMedia(B); // B's page callback stays held until it is selected and Block is pressed.
+	assert.equal(await mediaState(B), "pending");
+	// Each hold gates different production work: logical begin already happened,
+	// forwarding is paused, the view is attached, then real confirm is delayed.
+	const phases = ["begin", "before-present", "present", "confirm"];
+	await arm(...phases);
+	let begin = await beginCount();
+	await click(`${ASK} ${OPEN}`);
+	let seq = await nextBegin(begin);
+	for (const [index, phase] of phases.entries()) {
+		const observed = await stage(seq, phase);
+		assert.equal(observed.outcome, phase === "before-present" ? null : true);
+		const s = await state();
+		assert.equal(
+			s.handoffPending,
+			true,
+			`${phase}: test is not in a real pending main state`,
+		);
+		assert.equal(s.presentation, null);
+		assert.equal(s.mediaPermission, null);
+		await paint();
+		assert.equal(
+			await painted(BLOCK),
+			false,
+			`${phase}: previous A permission still actionable`,
+		);
+		const visible = (await see()).views
+			.filter((v) => v.shown && [A.id, B.id].includes(v.id))
+			.map((v) => v.id);
+		assert.deepEqual(visible, index < 2 ? [] : [B.id]);
+		const answers = [];
+		// These are the actual old chrome callback arguments. Do not turn them
+		// into untrusted clicks: that would give the guard a different reason to refuse.
+		for (const decision of ["allow", "block"]) {
+			answers.push(
+				await browser(
+					"decideMediaPermission",
+					A.tab,
+					staleA.mediaPermission.id,
+					decision,
+					true,
+					staleA.presentation,
+				),
+			);
+		}
+		assert.deepEqual(answers, [false, false]);
+		assert.deepEqual(
+			[await mediaState(A), await mediaState(B)],
+			["pending", "pending"],
+		);
+		const before = await currentCounters();
+		const observedKeys = [];
+		for (const key of ["[", "r", "="]) observedKeys.push(await chord(key));
+		await paint();
+		const after = await currentCounters();
+		assert.deepEqual(
+			after,
+			before,
+			`${phase}: an OS chord reached the wrong tab`,
+		);
+		const mediaOSAttempts = await mainEval(
+			"return __askNative.mediaOSAttempts;",
+		);
+		record(`r4-${phase}`, {
+			observed,
+			visible,
+			before,
+			after,
+			staleAnswers: answers,
+			observedKeys,
+			mediaOSAttempts,
+			native: await see(),
+		});
+		assert.deepEqual(mediaOSAttempts, []);
+		await frame(`r4-${phase}-held`, index < 2 ? null : B);
+		await release(phase);
+	}
+	await until(
+		hasCanvasB,
+		"real acknowledgment did not reach the ordinary Canvas",
+	);
+	await until(
+		async () =>
+			(await state()).mediaPermission?.tabId === B.tab &&
+			(await painted(BLOCK)),
+		"ordinary B prompt did not reappear after acknowledgment",
+	);
+	await frame("r4-b-permission-actionable-after", B);
+	for (const decision of ["allow", "block"]) {
+		assert.equal(
+			await browser(
+				"decideMediaPermission",
+				A.tab,
+				staleA.mediaPermission.id,
+				decision,
+				true,
+				staleA.presentation,
+			),
+			false,
+			"an old A callback remained actionable after B was acknowledged",
+		);
+	}
+	assert.deepEqual(
+		[await mediaState(A), await mediaState(B)],
+		["pending", "pending"],
+	);
+	await aim(BLOCK);
+	await osKey("key code 49"); // actual Space on the product Block button
+	await until(
+		async () => (await mediaState(B)) === "NotAllowedError",
+		"ordinary Block did not reject B's page request",
+	);
+	assert.equal(
+		await mediaState(A),
+		"pending",
+		"blocking B touched A's pending callback",
+	);
+	assert.deepEqual(await mainEval("return __askNative.mediaOSAttempts;"), []);
+	record("r4-ordinary-block", {
+		A: await mediaState(A),
+		B: await mediaState(B),
+		native: await see(),
+	});
+	await frame("r4-b-block-rejected", B);
+	await normalShortcuts(B, 1, "actionable-b-os-keys-after", true);
+
+	// Now force genuine late replies across two deliberate user cancellations;
+	// the original channel still returns its untouched value when released.
+	for (const scenario of [
+		{
+			name: "ask-withdrawal",
+			hold: "begin",
+			automatic: true,
+			expected: `browser:${A.tab}`,
+			run: async () => {
+				post(null, "replace");
+				await until(
+					async () => !(await dom()).ask,
+					"withdrawn Ask still rendered",
+				);
+			},
+		},
+		{
+			name: "canvas-selection",
+			hold: "before-present",
+			run: () => click(selected(A)),
+			expected: `browser:${A.tab}`,
+			automatic: true,
+		},
+		{
+			name: "canvas-close",
+			hold: "confirm",
+			run: () => click(canvasClose),
+			expected: null,
+		},
+		{
+			name: "conversation-switch",
+			hold: "present",
+			run: () => chat(ASK_SESSION_IDS[1], true),
+			expected: null,
+			revisit: true,
+		},
+	]) {
+		await chat();
+		await openCanvasA();
+		await arm(scenario.hold);
+		begin = await beginCount();
+		if (scenario.automatic) {
+			await click(COMPOSER);
+			assert(post(makeAsk(scenario.name), "live").delivered > 0);
+		} else {
+			post(makeAsk(scenario.name), "replace");
+			await showAsk(scenario.name);
+			await click(`${ASK} ${OPEN}`);
+		}
+		seq = await nextBegin(begin);
+		assert.equal(
+			(await stage(seq, scenario.hold)).outcome,
+			scenario.hold === "before-present" ? null : true,
+		);
+		const before = await currentCounters();
+		await scenario.run();
+		await stage(seq, "cancel");
+		const attachmentCut = (await attachments()).length;
+		await release(scenario.hold);
+		const expectRefusedPresent = scenario.hold === "before-present";
+		const delivered = expectRefusedPresent
+			? "deliver-present"
+			: `deliver-${scenario.hold}`;
+		assert.equal((await stage(seq, delivered)).outcome, !expectRefusedPresent);
+		await until(
+			async () => !(await state()).handoffPending,
+			`${scenario.name} did not cancel reservation`,
+		);
+		await noBegin(`r4-late-${scenario.name}`, begin + 1, scenario.expected);
+		assert.deepEqual(await currentCounters(), before);
+		const afterReply = (await attachments()).slice(attachmentCut);
+		assert(
+			!afterReply.some(
+				(event) => event.name === "addChildView" && event.id === B.id,
+			),
+		);
+		assert.equal(await mediaState(A), "pending");
+		if (scenario.hold === "begin") {
+			assert(
+				!(await trace()).some(
+					(e) => e.stage === "before-present" && e.sequence === seq,
+				),
+			);
+		}
+		if (scenario.expected)
+			await until(() => exact(A), "ordinary Canvas state did not restore A");
+		await frame(`r4-late-${scenario.name}`, scenario.expected ? A : null);
+		if (scenario.revisit) {
+			await chat();
+			await showAsk(scenario.name);
+			await paint();
+			assert.equal(
+				await beginCount(),
+				begin + 1,
+				"visiting the prior conversation replayed the cancelled attempt",
+			);
+			assert(!(await see()).views.some((v) => v.id === B.id && v.shown));
+		}
+	}
+	// Last, close the exact disposable product tab (not just its Canvas row)
+	// while its successful confirm reply is still held. No live tab IDs enter.
+	await chat();
+	await openCanvasA();
+	post(makeAsk("target-close"), "replace");
+	await showAsk("target-close");
+	await arm("confirm");
+	begin = await beginCount();
+	await click(`${ASK} ${OPEN}`);
+	seq = await nextBegin(begin);
+	assert.equal((await stage(seq, "confirm")).outcome, true);
+	const beforeTargetClose = await currentCounters();
+	const closed = await browser("closeTabs", { mode: "ids", tabIds: [B.tab] });
+	assert.deepEqual(
+		closed.tabs
+			.filter((tab) => [A.tab, B.tab].includes(tab.tabId))
+			.map((tab) => tab.tabId),
+		[A.tab],
+	);
+	await until(
+		() => mainEval(`return !E.webContents.fromId(${B.id});`),
+		"B's owned webContents survived the explicit close",
+	);
+	const attachmentCut = (await attachments()).length;
+	await release("confirm");
+	assert.equal((await stage(seq, "deliver-confirm")).outcome, true);
+	await paint();
+	assert.equal((await state()).handoffPending, false);
+	assert(
+		!(await attachments())
+			.slice(attachmentCut)
+			.some((event) => event.id === B.id),
+	);
+	const survivingA = await mainEval(
+		`const c=E.webContents.fromId(${A.id});return {id:c.id,url:c.getURL(),zoom:c.getZoomLevel(),...__askNative.runs[c.id]};`,
+	);
+	assert.deepEqual(survivingA, beforeTargetClose.u[0]);
+	assert.deepEqual(
+		pages.map((page) => page.requests()),
+		beforeTargetClose.requests,
+	);
+	assert.equal(await mediaState(A), "pending");
+	await frame("r4-late-target-closed");
+	record("r4-late-target-close", {
+		closed: B,
+		survivor: survivingA,
+		after: await receipt(),
+	});
+
+	const events = await trace();
+	record("native-ipc", events);
+	record("native-attachments", await attachments());
+	record("main-to-renderer-ask-frames", await stream());
+	assert.equal(
+		events.filter((e) => e.stage === "before-begin").length,
+		begin + 1,
+	);
+}

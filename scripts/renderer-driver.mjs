@@ -1383,11 +1383,9 @@ function thisRunsProcesses() {
 /**
  * Which window mode this boot may ask for.
  *
- * `headless` is the default and needs no argument. `normal` is refused unless
- * the run is the notifications scene itself on a GitHub-HOSTED runner: those are
- * the only conditions under which showing a window cannot steal a real person's
- * focus, and the check is on the actual runner predicate rather than on `CI`,
- * which a self-hosted runner also sets.
+ * `headless` is the default. The named native scenes alone can use `normal`,
+ * on an ephemeral GitHub-HOSTED macOS runner. `CI` alone is not enough: a
+ * self-hosted runner can set it and share the operator's actual desktop.
  */
 function resolvedWindowMode(requested) {
 	if (requested === "headless") return "headless";
@@ -1396,8 +1394,16 @@ function resolvedWindowMode(requested) {
 			`launchApp's windowMode accepts "headless" or "normal" (got ${JSON.stringify(requested)})`,
 		);
 	const hosted = process.env.RUNNER_ENVIRONMENT === "github-hosted";
+	const scene = process.env.LOCAL_OPERATOR_UI_NATIVE_SCENE;
+	const askHandoff =
+		scene === "ask-browser-handoff" &&
+		process.env.GITHUB_REPOSITORY === "damianvtran/local-operator-ui" &&
+		process.env.GITHUB_WORKFLOW === "Full Test Suite" &&
+		process.env.GITHUB_JOB === "native-proofs" &&
+		process.env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+		process.env.RUNNER_OS === "macOS";
 	if (
-		process.env.LOCAL_OPERATOR_UI_NATIVE_SCENE !== "notifications" ||
+		(scene !== "notifications" && !askHandoff) ||
 		process.env.CI !== "true" ||
 		process.env.GITHUB_ACTIONS !== "true" ||
 		!hosted ||
@@ -1408,7 +1414,7 @@ function resolvedWindowMode(requested) {
 			 * A REFUSAL, NEVER A FALLBACK. Reporting headless success here would
 			 * claim the foreground proof this mode exists to obtain.
 			 */
-			"a shown window is allowed only for the notifications native scene on an ephemeral GitHub-hosted macOS runner (LOCAL_OPERATOR_UI_NATIVE_SCENE=notifications, CI=true, GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted, darwin); this environment is refused rather than relaunched headless",
+			"a shown window is allowed only for an authorized native scene on an ephemeral GitHub-hosted macOS runner (CI=true, GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted, darwin); this environment is refused rather than relaunched headless",
 		);
 	return "normal";
 }
@@ -1443,22 +1449,25 @@ async function launchApp({
 	 */
 	attachPaths = [],
 	/*
-	 * THE ONE SANCTIONED FOREGROUND LAUNCH (notifications lane, core `notifications.read`).
-	 *
-	 * Every other scene here launches `--window-mode=headless`, because a test
-	 * must never take the operator's focus. A positive foreground receipt is the
-	 * one proof headless CANNOT produce: main's guard reads the REAL
-	 * `BrowserWindow`, so a hidden window must refuse and only a genuinely shown,
-	 * focused one may commit a read. So this is an explicit, separately declared
-	 * mode that refuses everywhere except the narrow case that can own a desktop
-	 * honestly: an ephemeral GitHub-HOSTED macOS runner running the notifications
-	 * scene. It is not a general capability, it does not weaken the default, and
-	 * a self-hosted runner or a developer machine is refused by name rather than
-	 * silently downgraded to headless (which would turn a missing display into a
-	 * false PASS).
+	 * A genuinely focused BrowserWindow is a precondition for the hosted
+	 * foreground receipts; headless cannot substitute for it. All other scenes
+	 * stay headless, and the hosted predicate is rechecked here before spawn.
 	 */
 	windowMode = "headless",
+	// Provides a disposable device, never permission or a fake permission UI.
+	// The hosted Ask scene still uses the real session request handler.
+	syntheticMediaDevice = false,
 }) {
+	const mode = resolvedWindowMode(windowMode);
+	if (
+		syntheticMediaDevice &&
+		(mode !== "normal" ||
+			process.env.LOCAL_OPERATOR_UI_NATIVE_SCENE !== "ask-browser-handoff")
+	) {
+		throw new Error(
+			"synthetic media device is limited to the hosted Ask handoff proof",
+		);
+	}
 	/*
 	 * THE BACKEND BINDING IS REQUIRED, AND ITS ABSENCE IS A REFUSAL RATHER
 	 * THAN A GUESS. `writeAppCwdEnv` writes `VITE_LOCAL_OPERATOR_API_URL` from
@@ -1603,8 +1612,9 @@ async function launchApp({
 			`--user-data-dir=${USER_DATA}-${tag}`,
 			`--remote-debugging-port=${port}`,
 			`--inspect=${inspectPort}`,
-			`--window-mode=${resolvedWindowMode(windowMode)}`,
+			`--window-mode=${mode}`,
 			`--window-size=${WINDOW_SIZE}`,
+			...(syntheticMediaDevice ? ["--use-fake-device-for-media-stream"] : []),
 			...attachPaths.map((path) => `--attach=${path}`),
 			/*
 			 * The app is CHROMIUM, and this run redirects `HOME`: without this switch

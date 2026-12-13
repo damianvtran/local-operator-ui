@@ -334,7 +334,15 @@ export function assertControlPresent(control) {
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-export const ASKS_CONTROL = resolveAsksControl();
+const hostedAskHandoff =
+	isEntryPoint(import.meta.url) &&
+	process.argv[2] === "--case" &&
+	process.argv[3] === "ask-browser-handoff";
+// The hosted case validates its exact pin itself. It must not run the standing
+// suite's import-time fallback fetch when called outside the admitted lane.
+export const ASKS_CONTROL = hostedAskHandoff
+	? process.env.ASKS_CONTROL_OVERRIDE
+	: resolveAsksControl();
 
 /**
  * Whether the control's renderer already carries #1901's long-ask-scroll fix
@@ -5997,6 +6005,20 @@ async function runCase(
 }
 
 async function main() {
+	// The foreground case owns its fixtures, normal window and evidence schema.
+	// It is deliberately not part of the default headless case table/runner.
+	if (hostedAskHandoff) {
+		assert.equal(process.argv[4], "--leg");
+		assert.equal(process.argv.length, 6);
+		const { runHostedAskHandoff } = await import(
+			"./ask-browser-handoff-native.mjs"
+		);
+		return runHostedAskHandoff({
+			leg: process.argv[5],
+			entry: fileURLToPath(import.meta.url),
+			prepareControl,
+		});
+	}
 	// This explicit opt-in never starts/widens the read-only asks fixture.
 	if (
 		process.argv[process.argv.indexOf("--case") + 1] === "model-uncertainty"

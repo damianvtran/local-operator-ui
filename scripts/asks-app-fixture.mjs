@@ -226,7 +226,27 @@ export function sessionFrontendReplace(
 		},
 	};
 }
-export async function startAsksAppFixture({ root, port = 8080, token }) {
+// Unlike frontend.replace, a verified live delta is allowed to cause a handoff.
+function sessionLiveAskUpdate(id, ask, sequence) {
+	return {
+		session_id: id,
+		epoch: "ci-asks",
+		seq: sequence,
+		type: "frontend.update",
+		payload: {
+			epoch: "ci-asks",
+			sequence,
+			changes: { asks: ask ? [ask] : [], asks_open: ask ? 1 : 0 },
+		},
+	};
+}
+
+export async function startAsksAppFixture({
+	root,
+	port = 8080,
+	token,
+	handoff = false,
+}) {
 	if (!token || !root)
 		throw new Error("Explicit isolated root and synthetic token required");
 	const requests = [];
@@ -238,6 +258,11 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	const now = Date.now();
 	const ask = askFixture(now);
 	const longAsk = longAskFixture(now);
+	// Only the explicit hosted handoff case can publish fresh owner deltas or
+	// render a notification. Legacy cases retain their existing wire behavior.
+	let handoffAsk = null;
+	let handoffLive = null;
+	const handoffFrames = [];
 	let mode = "populated";
 	let sequence = 1;
 	const identity = {
@@ -257,7 +282,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		pending: null,
 		active: false,
 		pinned: false,
-		asks_open: i === 0 ? 1 : 0,
+		asks_open: i === 0 && !handoff ? 1 : 0,
 		cwd: "/synthetic/ci",
 		status: { code: "idle", label: "Idle" },
 	}));
@@ -297,7 +322,30 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	 * modern Ask Bar reading from either source never sees the short `ci-ask`
 	 * while running the long-ask scroll scenario.
 	 */
-	const servedAsk = () => (mode === "long" ? longAsk : ask);
+	const servedAsk = () =>
+		handoff ? handoffAsk : mode === "long" ? longAsk : ask;
+	const currentAsks = () => {
+		const current = mode === "empty" ? null : servedAsk();
+		return current ? [current] : [];
+	};
+	const notificationFor = (row) => ({
+		id: `ask:${row.session_id}:${row.ask_id}`,
+		source: "ask",
+		priority: "normal",
+		title: row.questions[0].question,
+		excerpt: row.questions[0].question,
+		created_at: row.created_at,
+		updated_at: row.created_at,
+		seq: 1,
+		revision: 1,
+		read: false,
+		read_via: null,
+		dismissed: false,
+		repeat_count: 1,
+		session: { id: row.session_id, title: sessions[0].name, live: true },
+		ask: { status: "open", question_count: row.questions.length },
+		actions: { read: false, dismiss: false, answer: true },
+	});
 	const sendJson = (res, body, status = 200) => {
 		if (res.writableEnded || res.destroyed) return;
 		res.writeHead(status, { "Content-Type": "application/json" });
@@ -376,10 +424,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					sendJson(res, { detail: "Synthetic: no asks aggregate route" }, 404);
 					return;
 				}
-				sendJson(
-					res,
-					envelope({ asks: mode === "empty" ? [] : [servedAsk()] }),
-				);
+				sendJson(res, envelope({ asks: currentAsks() }));
 			}, 1500);
 			slowTimers.add(delay);
 			res.once("close", () => {
@@ -388,7 +433,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			});
 			return;
 		}
-		sendJson(res, envelope({ asks: mode === "empty" ? [] : [servedAsk()] }));
+		sendJson(res, envelope({ asks: currentAsks() }));
 	}
 	/*
 	 * Single mode transition handler shared by `POST /__fixture/state` and
@@ -437,7 +482,11 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					desktop_available: true,
 					desktop_auth: "bearer",
 					language: "en",
-					features: { session_catalogue: 2, queued_asks: 1 },
+					features: {
+						session_catalogue: 2,
+						queued_asks: 1,
+						...(handoff ? { notifications: 1 } : {}),
+					},
 				}),
 			);
 		if (req.headers.authorization !== `Bearer ${token}`)
@@ -499,6 +548,45 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			answerAsksAggregate(res);
 			return;
 		}
+		const notificationsBase = "/v1/desktop/notifications";
+		if (
+			handoff &&
+			(path === notificationsBase || path.startsWith(`${notificationsBase}/`))
+		) {
+			const waiting = currentAsks().map(notificationFor);
+			const counts = {
+				unread_count: waiting.length,
+				waiting_count: waiting.length,
+				waiting_unread_count: waiting.length,
+				high_water: waiting.length,
+			};
+			if (path === `${notificationsBase}/count`) return json(envelope(counts));
+			if (path === notificationsBase)
+				return json(
+					envelope({
+						...counts,
+						items: [],
+						observed: [],
+						waiting,
+						next_cursor: null,
+					}),
+				);
+			const item = waiting[0];
+			if (
+				item &&
+				path === `${notificationsBase}/${encodeURIComponent(item.id)}`
+			)
+				return json(
+					envelope({
+						item,
+						session: item.session,
+						history: [],
+						anchor: null,
+						projects: [],
+						asks: currentAsks(),
+					}),
+				);
+		}
 		if (path === "/v1/desktop/sessions")
 			return json(
 				envelope({
@@ -525,7 +613,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				const isReconnect =
 					url.searchParams.has("after_seq") || url.searchParams.has("epoch");
 				res.write(
-					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
+					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: handoff ? sequence : 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
 				);
 				const stream = { res, id: match[1], snapshotted: false };
 				streams.add(stream);
@@ -584,11 +672,72 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		);
 	heartbeat();
 	const timer = setInterval(heartbeat, 1000);
+	const primaryStreams = () =>
+		[...streams].filter(
+			({ id, res }) =>
+				id === ASK_SESSION_IDS[0] && !res.writableEnded && !res.destroyed,
+		);
 	return {
 		url: `http://127.0.0.1:${actualPort}`,
 		records,
 		requests,
 		ask,
+		...(handoff
+			? {
+					handoffFrames,
+					handoffStreams: () =>
+						primaryStreams().filter((s) => s.snapshotted).length,
+					replayHandoff() {
+						if (!handoffLive)
+							throw new Error("No live fixture delivery to replay");
+						const targets = primaryStreams().filter((s) => s.snapshotted);
+						for (const { res } of targets) {
+							res.write(`data: ${JSON.stringify(handoffLive)}\n\n`);
+						}
+						const receipt = {
+							delivery: "replay",
+							sequence: handoffLive.seq,
+							delivered: targets.length,
+						};
+						handoffFrames.push(receipt);
+						return receipt;
+					},
+					publishHandoff(row, delivery) {
+						if (row && row.session_id !== ASK_SESSION_IDS[0])
+							throw new Error(
+								"Handoff fixture only issues Asks for its primary session",
+							);
+						if (delivery !== "replace" && delivery !== "live")
+							throw new Error(
+								"Handoff fixture requires explicit replace or live delivery",
+							);
+						handoffAsk = row;
+						sessions[0].asks_open = row ? 1 : 0;
+						sequence++;
+						if (delivery === "live") {
+							handoffLive = sessionLiveAskUpdate(
+								ASK_SESSION_IDS[0],
+								row,
+								sequence,
+							);
+						}
+						const targets = primaryStreams();
+						for (const stream of targets) {
+							if (delivery === "live" && stream.snapshotted) {
+								stream.res.write(`data: ${JSON.stringify(handoffLive)}\n\n`);
+							} else publishStreamFrame(stream);
+						}
+						const receipt = {
+							delivery,
+							sequence,
+							delivered: targets.length,
+							askId: row?.ask_id ?? null,
+						};
+						handoffFrames.push(receipt);
+						return receipt;
+					},
+				}
+			: {}),
 		setMode(next) {
 			if (!MODES.includes(next)) throw new Error("Unknown fixture state");
 			applyMode(next);
