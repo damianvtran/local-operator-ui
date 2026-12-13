@@ -361,7 +361,12 @@ function timelineReadOptions(
 	};
 }
 
-type PendingBanner = { target: TeamBridgeReadTarget; read: boolean };
+type PendingBanner = {
+	target: TeamBridgeReadTarget;
+	read: boolean;
+	/** A covering cursor is conditional until exact history rules out a reply. */
+	timelineRead?: true;
+};
 
 /** Only a fresh server answer authorizes a dismissal. Keep side reads out
  * of the page's in-progress optimistic mutation and rollback snapshots. */
@@ -431,9 +436,15 @@ async function reconcileTeamBridgeBanners(
 				).catch(() => undefined);
 				if ((page?.root.thread_last_read_seq ?? -1) < seq) continue;
 			} else if (target.unknownThread) {
-				// An older exact-seq lookup missing from history might be a reply.
-				// Only a fully clear *conversation* covering it proves it gone.
-				if (row.unread_count !== 0 || row.latest_unread_seq) continue;
+				// Only a fully clear conversation proves a possible reply gone.
+				// Keep weaker timeline proof on this owner's pending preview only:
+				// history may still identify the exact message before delivery.
+				if (row.unread_count !== 0 || row.latest_unread_seq) {
+					if (row.last_read_seq >= seq)
+						for (const entry of pending)
+							if (key(entry.target) === id) entry.timelineRead = true;
+					continue;
+				}
 			} else if (row.last_read_seq < seq) continue;
 			if (!current()) return;
 			for (const entry of pending)
@@ -462,6 +473,7 @@ async function reconcileTeamBridgeBanners(
 async function deliverTeamBridgeBanner(
 	client: QueryClient,
 	candidate: TeamBridgeNotifyCandidate,
+	pending: PendingBanner,
 	selfAccountId: string,
 	stillCurrent: () => boolean,
 	signal: AbortSignal,
@@ -529,7 +541,9 @@ async function deliverTeamBridgeBanner(
 			// with an older sequence: reading the latter must not withdraw the
 			// former, or retarget its click. Missing rows degrade to metadata.
 			const newestOf = (page: Awaited<ReturnType<typeof read>>) =>
-				page.messages.find((message) => message.seq === candidate.seq);
+				page.messages.find(
+					(message) => message.seq === candidate.seq && !message.thread_root_id,
+				);
 			const page = await read().catch((error: unknown) => {
 				// Cancelled from outside: ask again, once (see the helper).
 				if (!isCancelledError(error)) throw error;
@@ -547,7 +561,13 @@ async function deliverTeamBridgeBanner(
 			 * has no row target to land on; a `message` parameter the page has to
 			 * ignore is the kind `teamBridgeOpenPath` refuses to emit.
 			 */
-			if (!threadId) messageId = newest.id;
+			if (!threadId) {
+				// Apply an earlier receipt now, and let receipts during a policy
+				// wait below see the same confirmed timeline target.
+				pending.target.unknownThread = undefined;
+				if (pending.timelineRead) return;
+				messageId = newest.id;
+			}
 			if (
 				newest.sender.kind === "human" &&
 				newest.sender.account_id === selfAccountId
@@ -1617,6 +1637,7 @@ export function useTeamBridgeNotifications(
 				void deliverTeamBridgeBanner(
 					client,
 					candidate,
+					pending,
 					account,
 					() =>
 						!pending.read &&

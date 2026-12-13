@@ -2853,6 +2853,69 @@ const ownSend = (id, seq) =>
 		sender: { account_id: "acct_alice", kind: "human", display_label: "Alice" },
 	});
 
+for (const inTimeline of [true, false]) {
+	test(`remote receipt during an exact preview ${inTimeline ? "suppresses a confirmed timeline message" : "preserves a possible reply"}`, async () => {
+		const mounted = await seededIdentityMount();
+		let release;
+		try {
+			const before = warmedReads();
+			fixture.historyGate = new Promise((resolve) => {
+				release = resolve;
+			});
+			fixture.messages = {
+				messages: [
+					ownSend("bcmsg_6", 6),
+					...(inTimeline ? [message("bcmsg_5", "bcv_id", 5)] : []),
+				],
+			};
+			await identityPoll(mounted, {
+				latestSeq: 6,
+				unreadCount: 2,
+				latestUnreadSeq: 5,
+				extra: { last_sender_label: "Alice" },
+			});
+			await until(() => warmedReads() > before, "held exact preview");
+			// The phone read through the own send, but followed reply 4 keeps
+			// the conversation unread. No further poll can rescue this delivery.
+			fixture.tenants.tnt_id = {
+				total: 1,
+				conversations: [
+					{
+						...notifyRow("bcv_id", 6),
+						last_read_seq: 6,
+						unread_count: 1,
+						latest_unread_seq: 4,
+					},
+				],
+			};
+			await act(async () => {
+				await mounted.client.refetchQueries({
+					queryKey: api.teamBridgeKeys.unread("tnt_id", "acct_alice"),
+					exact: true,
+				});
+			});
+			await settle();
+			assert.deepEqual(mounted.notifications, []);
+			assert.deepEqual(mounted.dismissed, [], "not yet known to be timeline");
+			release();
+			const key = api.teamBridgeKeys.messages("bcv_id", "tnt_id", "acct_alice");
+			await until(
+				() =>
+					mounted.client.getQueryData(key)?.messages.some((m) => m.seq === 6),
+				"history landed after the receipt",
+			);
+			await settle();
+			assert.deepEqual(
+				mounted.notifications.map((item) => [item.seq, item.unknownThread]),
+				inTimeline ? [] : [[5, true]],
+			);
+		} finally {
+			release?.();
+			await mounted.teardown();
+		}
+	});
+}
+
 test("ID1 an own send above a new eligible message banners the eligible one, and a further own send stays quiet", async () => {
 	const mounted = await seededIdentityMount();
 	try {
