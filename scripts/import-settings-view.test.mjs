@@ -1310,12 +1310,55 @@ test("view renders pagination controls, shown count, searching state, load-more 
 		assert.match(searchingFrame.host.textContent, /Reading omp sessions/);
 		assert.doesNotMatch(searchingFrame.host.textContent, /No sessions match/);
 		assert.doesNotMatch(searchingFrame.host.textContent, /Showing 2 of 120/);
+		// D4: existing rows stay rendered (locked) while a debounced search runs,
+		// and pagination footer stays hidden until search settles.
+		assert.equal(rowBoxes(searchingFrame.host).length, 2);
+		assert.equal(rowBoxes(searchingFrame.host)[0].disabled, true);
+		assert.equal(
+			searchingFrame.host.querySelector("[data-import-pagination]"),
+			null,
+		);
 		assert.equal(
 			buttonByText(searchingFrame.host, "Select all shown").disabled,
 			true,
 		);
 		assert.equal(
 			buttonByText(searchingFrame.host, "Clear shown").disabled,
+			true,
+		);
+
+		const emptySearchingFrame = await render({
+			sessions: [],
+			query: "abc",
+			searching: true,
+			serverFiltered: true,
+		});
+		assert.match(emptySearchingFrame.host.textContent, /Reading omp sessions/);
+		assert.doesNotMatch(
+			emptySearchingFrame.host.textContent,
+			/No sessions match/,
+		);
+
+		// R5: never render impossible "Showing 2 of 1" when totalCount is stale.
+		const staleTotalFrame = await render({
+			hasMore: true,
+			totalCount: 1,
+			onLoadMore: () => undefined,
+		});
+		assert.doesNotMatch(staleTotalFrame.host.textContent, /Showing 2 of/);
+
+		// D5: load-more Retry respects browseLocked (starting/discovering).
+		const lockedErrorFrame = await render({
+			hasMore: true,
+			starting: true,
+			loadMoreIssue: { message: "Could not read omp sessions." },
+			onLoadMore: () => undefined,
+		});
+		assert.equal(
+			buttonByText(
+				lockedErrorFrame.host.querySelector("[data-import-pagination]"),
+				"Retry",
+			).disabled,
 			true,
 		);
 

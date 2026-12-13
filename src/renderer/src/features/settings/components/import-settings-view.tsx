@@ -216,10 +216,11 @@ const Details: FC<{ children: ReactNode; label?: string }> = ({
 	</details>
 );
 
-const IssueLine: FC<{ issue: ImportIssue; onRetry?: () => void }> = ({
-	issue,
-	onRetry,
-}) => (
+const IssueLine: FC<{
+	issue: ImportIssue;
+	onRetry?: () => void;
+	retryDisabled?: boolean;
+}> = ({ issue, onRetry, retryDisabled }) => (
 	<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 		<p
 			role="alert"
@@ -228,7 +229,13 @@ const IssueLine: FC<{ issue: ImportIssue; onRetry?: () => void }> = ({
 			{issue.message}
 		</p>
 		{onRetry && (
-			<Button variant="ghost" size="sm" onClick={onRetry}>
+			<Button
+				variant="ghost"
+				size="sm"
+				className={actionButton}
+				onClick={onRetry}
+				disabled={retryDisabled}
+			>
 				{t("ui.settings.imports.retry")}
 			</Button>
 		)}
@@ -542,8 +549,52 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		[query, serverFiltered, sessions],
 	);
 	const sentinelRef = useRef<HTMLDivElement | null>(null);
+	const listRef = useRef<HTMLUListElement | null>(null);
+	const paginationRef = useRef<HTMLDivElement | null>(null);
+	const pendingFocusRef = useRef<{ prevCount: number } | null>(null);
+	const prevLoadingMoreRef = useRef(loadingMore);
+	const paginationContextRef = useRef({ activeSource, query });
+	if (
+		paginationContextRef.current.activeSource !== activeSource ||
+		paginationContextRef.current.query !== query
+	) {
+		paginationContextRef.current = { activeSource, query };
+		pendingFocusRef.current = null;
+	}
 	const onLoadMoreRef = useRef(onLoadMore);
 	onLoadMoreRef.current = onLoadMore;
+	const handleManualLoadMore = () => {
+		if (!onLoadMore) return;
+		pendingFocusRef.current = { prevCount: visibleSessions.length };
+		// Anchor focus on the footer container before the trigger button unmounts
+		// into the loading status, so keyboard focus never drops to document.body.
+		paginationRef.current?.focus({ preventScroll: true });
+		onLoadMore();
+	};
+	useEffect(() => {
+		const wasLoading = prevLoadingMoreRef.current;
+		prevLoadingMoreRef.current = loadingMore;
+		const pending = pendingFocusRef.current;
+		if (!pending || loadingMore) return;
+		if (visibleSessions.length > pending.prevCount) {
+			pendingFocusRef.current = null;
+			const boxes =
+				listRef.current?.querySelectorAll<HTMLElement>('[role="checkbox"]');
+			boxes?.[pending.prevCount]?.focus();
+			return;
+		}
+		if (loadMoreIssue) {
+			pendingFocusRef.current = null;
+			paginationRef.current?.querySelector<HTMLElement>("button")?.focus();
+			return;
+		}
+		if (wasLoading) {
+			pendingFocusRef.current = null;
+			const boxes =
+				listRef.current?.querySelectorAll<HTMLElement>('[role="checkbox"]');
+			boxes?.[boxes.length - 1]?.focus();
+		}
+	}, [loadingMore, visibleSessions.length, loadMoreIssue]);
 	const canSelectShown = visibleSessions.some(
 		(row) => isImportableSession(row) && !selected.has(row.sourceId),
 	);
@@ -716,34 +767,37 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 							</Button>
 						</div>
 						{active?.detected && !browseIssue && (
-							<div className="flex flex-wrap items-center gap-x-1">
-								<Button
-									variant="ghost"
-									size="sm"
-									className={actionButton}
-									onClick={onSelectAll}
-									disabled={browseLocked || searching || !canSelectShown}
-								>
-									{t("ui.settings.imports.select_all")}
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									className={actionButton}
-									onClick={onClearSelection}
-									disabled={browseLocked || searching || !canClearShown}
-								>
-									{t("ui.settings.imports.clear_all")}
-								</Button>
+							<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+								<div className="flex flex-wrap items-center gap-1">
+									<Button
+										variant="ghost"
+										size="sm"
+										className={actionButton}
+										onClick={onSelectAll}
+										disabled={browseLocked || searching || !canSelectShown}
+									>
+										{t("ui.settings.imports.select_all")}
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										className={actionButton}
+										onClick={onClearSelection}
+										disabled={browseLocked || searching || !canClearShown}
+									>
+										{t("ui.settings.imports.clear_all")}
+									</Button>
+								</div>
 								{totalCount !== null &&
 									hasMore &&
+									totalCount > visibleSessions.length &&
 									!searching &&
 									!loadingSessions &&
 									visibleSessions.length > 0 && (
-										<span className="ms-auto text-meta text-ink-muted tabular-nums">
+										<span className="px-2 text-meta text-ink-muted tabular-nums">
 											{t("ui.settings.imports.shown_count", {
 												shown: visibleSessions.length,
-												total: totalCount,
+												total: Math.max(totalCount, visibleSessions.length),
 											})}
 										</span>
 									)}
@@ -853,7 +907,9 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								<p className="text-body-sm text-warning">
 									{t("ui.settings.imports.source_not_found")}
 								</p>
-							) : active && (loadingSessions || searching) ? (
+							) : active &&
+								(loadingSessions ||
+									(searching && visibleSessions.length === 0)) ? (
 								<output className="block text-body-sm text-ink-muted">
 									{t("ui.settings.imports.loading_sessions", {
 										source: active.label,
@@ -871,33 +927,49 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								</p>
 							) : (
 								<>
-									<ul className="min-w-0" data-import-sessions>
-										{visibleSessions.map((session) => (
-											<SessionChoice
-												key={rowKey(session.source, session.sourceId)}
-												session={session}
-												checked={selected.has(session.sourceId)}
-												locked={starting}
-												onToggle={() => onToggleSession(session.sourceId)}
-											/>
-										))}
-									</ul>
-									<div ref={sentinelRef} aria-hidden="true" className="h-1" />
-									{(hasMore || loadingMore || loadMoreIssue) && (
+									{active && searching && (
+										<output className="block text-body-sm text-ink-muted">
+											{t("ui.settings.imports.loading_sessions", {
+												source: active.label,
+											})}
+										</output>
+									)}
+									<div className="min-w-0">
+										<ul ref={listRef} className="min-w-0" data-import-sessions>
+											{visibleSessions.map((session) => (
+												<SessionChoice
+													key={rowKey(session.source, session.sourceId)}
+													session={session}
+													checked={selected.has(session.sourceId)}
+													locked={starting || searching}
+													onToggle={() => onToggleSession(session.sourceId)}
+												/>
+											))}
+										</ul>
 										<div
+											ref={sentinelRef}
+											aria-hidden="true"
+											className="h-px"
+										/>
+									</div>
+									{!searching && (hasMore || loadingMore || loadMoreIssue) && (
+										<div
+											ref={paginationRef}
 											data-import-pagination
-											className="flex min-h-8 min-w-0 flex-col justify-center gap-1 pt-1"
+											tabIndex={-1}
+											className="flex min-h-9 min-w-0 flex-col justify-center gap-1 focus:outline-none"
 										>
 											{loadMoreIssue ? (
 												<>
 													<IssueLine
 														issue={loadMoreIssue}
-														onRetry={onLoadMore}
+														onRetry={handleManualLoadMore}
+														retryDisabled={browseLocked}
 													/>
 													<IssueDetails issue={loadMoreIssue} />
 												</>
 											) : loadingMore ? (
-												<output className="block py-1 text-body-sm text-ink-muted">
+												<output className="block text-body-sm text-ink-muted">
 													{t("ui.settings.imports.loading_more")}
 												</output>
 											) : hasMore && onLoadMore ? (
@@ -906,7 +978,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 														variant="ghost"
 														size="sm"
 														className={actionButton}
-														onClick={onLoadMore}
+														onClick={handleManualLoadMore}
 														disabled={browseLocked}
 													>
 														{t("ui.settings.imports.load_more")}

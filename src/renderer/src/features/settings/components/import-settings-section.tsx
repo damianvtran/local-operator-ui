@@ -246,6 +246,9 @@ const reconcilePaginatedSource = async (
 				source,
 				read: hasUnverified
 					? emptyRead({
+							// Keep verified sessions from the partial check visible and
+							// clearable alongside unverified retained picks on switch.
+							sessions: check.sessions,
 							retained: retainedPicks(previous, verifiedIds, ids),
 							verifiedIds,
 							issue: sessionError(source.label),
@@ -423,6 +426,12 @@ export const ImportSettingsSection: FC = () => {
 	const jobLocked = useRef(false);
 	const cancelRequested = useRef<string | null>(null);
 	const loadingMoreKeysRef = useRef(new Set<string>());
+	// Per-scan-revision set of session IDs verified importable via server search,
+	// so picking a search hit while browse page 1 is still in flight preserves
+	// verification once page 1 settles.
+	const searchVerifiedBySourceRef = useRef(
+		new Map<ImportSourceName, Set<string>>(),
+	);
 	const mountedRef = useRef(true);
 	useEffect(() => {
 		mountedRef.current = true;
@@ -458,28 +467,59 @@ export const ImportSettingsSection: FC = () => {
 			: null;
 	const searching = Boolean(serverSearchActive && !matchingSearchView);
 	const browseRead = activeSource ? scan?.checked.get(activeSource) : null;
+	// While a debounced server search is pending, keep showing the most recent
+	// settled rows (previous search for this source/revision, else browse) locked
+	// instead of collapsing the list at 0ms.
+	const retainedSearchRead =
+		serverSearchActive &&
+		searchView &&
+		searchView.revision === scan?.revision &&
+		searchView.source === activeSource
+			? searchView.read
+			: null;
 	const activeRead = matchingSearchView ? matchingSearchView.read : browseRead;
+	const displayRead = matchingSearchView
+		? matchingSearchView.read
+		: searching
+			? (retainedSearchRead ?? browseRead)
+			: browseRead;
 	const loadingSessions = Boolean(
 		!discovering &&
 			activeDetected &&
 			!scan?.issue &&
 			!browseRead &&
-			!matchingSearchView,
+			!matchingSearchView &&
+			!retainedSearchRead,
 	);
 	const sessions = useMemo(() => {
-		if (discovering || searching || !activeRead || !activeSource)
-			return NO_SESSIONS;
-		if (!activeRead.retained?.length) return activeRead.sessions;
+		if (discovering || !displayRead || !activeSource) return NO_SESSIONS;
+		if (!displayRead.retained?.length) return displayRead.sessions;
 		const ids = selection.get(activeSource);
-		const retained = activeRead.retained.filter((row) =>
+		const retained = displayRead.retained.filter((row) =>
 			ids?.has(row.sourceId),
 		);
 		const stale = new Set(retained.map((row) => row.sourceId));
 		return [
 			...retained,
-			...activeRead.sessions.filter((row) => !stale.has(row.sourceId)),
+			...displayRead.sessions.filter((row) => !stale.has(row.sourceId)),
 		];
-	}, [activeSource, discovering, searching, activeRead, selection]);
+	}, [activeSource, discovering, displayRead, selection]);
+	const upsertPickRows = useCallback(
+		(source: ImportSource, rows: readonly ImportSession[]) => {
+			const snapshot = picks.current.get(source.source) ?? {
+				source,
+				byId: new Map<string, ImportSession>(),
+			};
+			snapshot.source = source;
+			for (const row of rows) {
+				// Never overwrite a previously importable pick with a downgraded
+				// metadata_only/unsupported row during an incomplete refresh.
+				if (isImportableSession(row)) snapshot.byId.set(row.sourceId, row);
+			}
+			picks.current.set(source.source, snapshot);
+		},
+		[],
+	);
 	useEffect(() => {
 		for (const [name, snapshot] of picks.current) {
 			const ids = selection.get(name);
@@ -491,19 +531,22 @@ export const ImportSettingsSection: FC = () => {
 				if (!ids.has(id)) snapshot.byId.delete(id);
 			}
 		}
-		if (!active || discovering || !activeRead) return;
+		if (!active || discovering || searching || !activeRead) return;
 		const ids = selection.get(active.source);
 		if (!ids?.size) return;
-		const snapshot = picks.current.get(active.source) ?? {
-			source: active,
-			byId: new Map<string, ImportSession>(),
-		};
-		snapshot.source = active;
-		for (const row of sessions) {
-			if (ids.has(row.sourceId)) snapshot.byId.set(row.sourceId, row);
-		}
-		picks.current.set(active.source, snapshot);
-	}, [selection, active, discovering, activeRead, sessions]);
+		upsertPickRows(
+			active,
+			sessions.filter((row) => ids.has(row.sourceId)),
+		);
+	}, [
+		selection,
+		active,
+		discovering,
+		searching,
+		activeRead,
+		sessions,
+		upsertPickRows,
+	]);
 	// Browsing is independent of approval on a modern core. On a legacy core,
 	// dormant selections stay checked without ever joining the active request.
 	const scopedSource = supportsSourceScopedBatches ? null : activeSource;
@@ -563,6 +606,7 @@ export const ImportSettingsSection: FC = () => {
 
 	useEffect(() => {
 		let live = true;
+		searchVerifiedBySourceRef.current.clear();
 		const load = async () => {
 			try {
 				const {
@@ -624,16 +668,10 @@ export const ImportSettingsSection: FC = () => {
 								surviving = remaining;
 							}
 							if (item.source && surviving.size > 0 && item.freshRows.length) {
-								const snapshot = picks.current.get(item.name) ?? {
-									source: item.source,
-									byId: new Map<string, ImportSession>(),
-								};
-								snapshot.source = item.source;
-								for (const row of item.freshRows) {
-									if (surviving.has(row.sourceId))
-										snapshot.byId.set(row.sourceId, row);
-								}
-								picks.current.set(item.name, snapshot);
+								upsertPickRows(
+									item.source,
+									item.freshRows.filter((row) => surviving.has(row.sourceId)),
+								);
 							}
 						}
 						if (next !== before) replaceSelection(next);
@@ -718,45 +756,90 @@ export const ImportSettingsSection: FC = () => {
 		return () => {
 			live = false;
 		};
-	}, [locale, sourceRevision, replaceSelection]);
+	}, [locale, sourceRevision, replaceSelection, upsertPickRows]);
 
+	const scanRevision = scan?.revision ?? null;
+	const hasScanIssue = Boolean(scan?.issue);
+	const activeChecked = Boolean(
+		activeSource && scan?.checked.has(activeSource),
+	);
 	useEffect(() => {
 		if (
-			!scan ||
+			scanRevision === null ||
 			discovering ||
-			scan.issue ||
-			!active?.detected ||
-			scan.checked.has(active.source)
+			hasScanIssue ||
+			!activeDetected ||
+			!activeSource ||
+			activeChecked
 		)
 			return;
 		let live = true;
-		const revision = scan.revision;
-		const source = active;
-		const options = scan.supportsSessionPagination
+		const source: ImportSource = {
+			source: activeSource,
+			label: activeLabel,
+			root: "",
+			detected: true,
+			sessionCount: null,
+			availability: null,
+			detail: "",
+		};
+		const options = supportsSessionPagination
 			? { limit: IMPORT_SESSIONS_PAGE_SIZE }
 			: undefined;
-		void readSessions(source, picks.current.get(source.source), options).then(
-			(read) => {
-				// Keep the result (including uncertainty) across source switches.
-				// Update functionally against the matching revision so rapid source
-				// switches never clobber another source's completed fetch.
-				if (!live) return;
-				setScan((current) => {
-					if (!current || current.revision !== revision) return current;
-					if (current.checked.has(source.source)) return current;
-					return {
-						...current,
-						checked: new Map(current.checked).set(source.source, read),
+		void readSessions(source, undefined, options).then((read) => {
+			// Keep the result (including uncertainty) across source switches.
+			// Update functionally against the matching revision so rapid source
+			// switches never clobber another source's completed fetch, and merge
+			// any search-verified picks selected while page 1 was in flight.
+			if (!live) return;
+			setScan((current) => {
+				if (!current || current.revision !== scanRevision) return current;
+				if (current.checked.has(source.source)) return current;
+				const searchVerified = searchVerifiedBySourceRef.current.get(
+					source.source,
+				);
+				const mergedVerified = searchVerified?.size
+					? new Set([...(read.verifiedIds ?? []), ...searchVerified])
+					: read.verifiedIds;
+				let finalized = read;
+				if (read.issue) {
+					const fresh = new Set(
+						read.sessions
+							.filter(isImportableSession)
+							.map((row) => row.sourceId),
+					);
+					finalized = {
+						...read,
+						retained: retainedPicks(
+							picks.current.get(source.source),
+							fresh,
+							selectionRef.current.get(source.source),
+						),
+						verifiedIds: mergedVerified,
 					};
-				});
-			},
-		);
+				} else if (mergedVerified) {
+					finalized = { ...read, verifiedIds: mergedVerified };
+				}
+				return {
+					...current,
+					checked: new Map(current.checked).set(source.source, finalized),
+				};
+			});
+		});
 		return () => {
 			live = false;
 		};
-	}, [scan, discovering, active]);
+	}, [
+		scanRevision,
+		discovering,
+		hasScanIssue,
+		activeDetected,
+		activeSource,
+		activeLabel,
+		activeChecked,
+		supportsSessionPagination,
+	]);
 
-	const scanRevision = scan?.revision ?? null;
 	useEffect(() => {
 		const generation = ++searchGeneration.current;
 		if (!serverSearchActive || !activeSource || scanRevision === null) {
@@ -802,6 +885,12 @@ export const ImportSettingsSection: FC = () => {
 
 	const recordVerifiedInBrowse = useCallback(
 		(source: ImportSourceName, ids: Iterable<string>) => {
+			let bag = searchVerifiedBySourceRef.current.get(source);
+			if (!bag) {
+				bag = new Set<string>();
+				searchVerifiedBySourceRef.current.set(source, bag);
+			}
+			for (const id of ids) bag.add(id);
 			setScan((current) => {
 				if (!current) return current;
 				const existing = current.checked.get(source);
@@ -949,14 +1038,16 @@ export const ImportSettingsSection: FC = () => {
 		t("ui.settings.imports.selection_limit", { max: MAX_IMPORT_SESSIONS });
 
 	const onToggleSession = (sourceId: string) => {
+		const chosen = sessions.find(
+			(row) => row.sourceId === sourceId && isImportableSession(row),
+		);
 		if (
+			!active ||
 			!activeSource ||
 			jobLocked.current ||
 			discovering ||
 			searching ||
-			!sessions.some(
-				(row) => row.sourceId === sourceId && isImportableSession(row),
-			)
+			!chosen
 		)
 			return;
 		const current = selectionRef.current;
@@ -968,6 +1059,7 @@ export const ImportSettingsSection: FC = () => {
 				return;
 			}
 			ids.add(sourceId);
+			upsertPickRows(active, [chosen]);
 			if (matchingSearchView) recordVerifiedInBrowse(activeSource, [sourceId]);
 		} else {
 			ids.delete(sourceId);
@@ -976,7 +1068,14 @@ export const ImportSettingsSection: FC = () => {
 	};
 
 	const onSelectAll = () => {
-		if (!activeSource || jobLocked.current || discovering || searching) return;
+		if (
+			!active ||
+			!activeSource ||
+			jobLocked.current ||
+			discovering ||
+			searching
+		)
+			return;
 		const current = selectionRef.current;
 		const ids = current.get(activeSource) ?? EMPTY_IMPORT_IDS;
 		const elsewhere = effectiveScope(current).count - ids.size;
@@ -987,9 +1086,14 @@ export const ImportSettingsSection: FC = () => {
 			MAX_IMPORT_SESSIONS - elsewhere,
 		);
 		if (next.selected.size !== ids.size) {
-			if (matchingSearchView) {
-				const added = [...next.selected].filter((id) => !ids.has(id));
-				if (added.length) recordVerifiedInBrowse(activeSource, added);
+			const added = [...next.selected].filter((id) => !ids.has(id));
+			if (added.length) {
+				const addedSet = new Set(added);
+				upsertPickRows(
+					active,
+					sessions.filter((row) => addedSet.has(row.sourceId)),
+				);
+				if (matchingSearchView) recordVerifiedInBrowse(activeSource, added);
 			}
 			replaceSelection(
 				withSourceSelection(current, activeSource, next.selected),
@@ -1277,7 +1381,9 @@ export const ImportSettingsSection: FC = () => {
 					: ((sessions.length ? scan?.issue?.message : null) ??
 						blocked?.message ??
 						selectionNotice ??
-						(sessions.length ? activeRead?.issue?.message : null) ??
+						(!searching && sessions.length
+							? activeRead?.issue?.message
+							: null) ??
 						null)
 			}
 			onCopyPath={onCopyPath}

@@ -1244,10 +1244,12 @@ test("server-side search debounces, discards stale replies, supports search pagi
 	await waitFor(() => row("Third conversation"), "browse page 2");
 	assert.equal(sessionCalls.length, 2);
 
-	// Rapid typing debounces before firing.
+	// Rapid typing debounces before firing without collapsing the visible list (D4).
 	await setFilter("o");
 	assert.match(text(host), /Reading omp sessions/);
 	assert.doesNotMatch(text(host), /No sessions match/);
+	assert.ok(row("First conversation"));
+	assert.equal(row("First conversation").disabled, true);
 	assert.equal(buttonContaining("Select all shown").disabled, true);
 	await setFilter("ol");
 	await setFilter("old");
@@ -1263,7 +1265,13 @@ test("server-side search debounces, discards stale replies, supports search pagi
 
 	// Change query while "old" is still in flight; then resolve "old" late.
 	await setFilter("older");
-	await waitFor(() => row("Third conversation"), "newer search result");
+	await waitFor(
+		() =>
+			row("Third conversation") &&
+			!row("Third conversation").disabled &&
+			!row("First conversation"),
+		"newer search result",
+	);
 	await act(async () =>
 		slowOld.resolve({
 			sessions: [sessions[0]],
@@ -1645,4 +1653,336 @@ test("rapid source switches do not clobber each other; load-more dedupes concurr
 	assert.match(text(host), /Could not read omp sessions/);
 	// Verified page-1 selection stays importable despite partial page 2.
 	assert.equal(importButton().disabled, false);
+});
+
+test("R1: inactive partial imports.check keeps verified sessions visible and clearable alongside unverified picks", async () => {
+	const { mock, calls } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "omp") {
+				return {
+					sessions: [sessions[0]],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 1,
+					paginated: true,
+				};
+			}
+			if (options?.cursor === "claude-p2") {
+				return {
+					sessions: [claudeOlder],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 2,
+					paginated: true,
+				};
+			}
+			return {
+				sessions: [claudeSession],
+				complete: true,
+				hasMore: true,
+				nextCursor: "claude-p2",
+				totalCount: 2,
+				paginated: true,
+			};
+		},
+		checkImportSessions: async (source) => {
+			if (source === "claude") {
+				// Partial check: verified claudeSession (omp-one), missed claude-old.
+				return { sessions: [claudeSession], complete: false };
+			}
+			return { sessions: [], complete: true };
+		},
+	});
+	await mounted(mock);
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "claude page 1");
+	await click(row("Claude conversation"));
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Older Claude conversation"), "claude page 2");
+	await click(row("Older Claude conversation"));
+	await ready();
+	await chooseSource("omp");
+	await waitFor(() => row("First conversation"), "omp active");
+
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read Claude Code sessions"),
+		"inactive partial check blocks import",
+	);
+	assert.equal(importButton().disabled, true);
+
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Older Claude conversation"), "retained unverified");
+	// R1: verified session must also remain visible and clearable!
+	assert.ok(row("Claude conversation"));
+	assert.equal(row("Claude conversation").getAttribute("aria-checked"), "true");
+	assert.equal(row("Claude conversation").disabled, false);
+	await click(row("Older Claude conversation"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1).sessionIds, { claude: ["omp-one"] });
+	await click(row("Claude conversation"));
+	assert.equal(importButton(), null);
+});
+
+test("R2: selecting a server-search match while browse page 1 is in flight preserves verification and retention when page 1 fails", async () => {
+	const slowPage1 = deferred();
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "omp" && options?.query === "fourth") {
+				return {
+					sessions: [fourthSession],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 1,
+					paginated: true,
+				};
+			}
+			if (source === "omp") return slowPage1.promise;
+			return {
+				sessions: [claudeSession],
+				complete: true,
+				hasMore: false,
+				nextCursor: null,
+				totalCount: 1,
+				paginated: true,
+			};
+		},
+	});
+	await mount(mock);
+	await waitFor(
+		() => host.querySelector('input[type="search"]'),
+		"search input mounted",
+	);
+	await setFilter("fourth");
+	await waitFor(
+		() => row("Fourth conversation") && !row("Fourth conversation").disabled,
+		"search hit while page 1 pending",
+	);
+	await click(row("Fourth conversation"));
+	await ready();
+
+	// Now page 1 resolves with complete: false (missing fourthSession).
+	await act(async () =>
+		slowPage1.resolve({
+			sessions: [sessions[0]],
+			complete: false,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 1,
+			paginated: true,
+		}),
+	);
+	// Fourth conversation was verified by server search in this revision, so Import stays enabled.
+	assert.equal(importButton().disabled, false);
+	// Clearing search shows Fourth conversation retained and uncheckable alongside page 1!
+	await setFilter("");
+	await waitFor(() => row("First conversation"), "browse page 1 revealed");
+	assert.ok(row("Fourth conversation"));
+	assert.equal(row("Fourth conversation").getAttribute("aria-checked"), "true");
+	assert.equal(row("Fourth conversation").disabled, false);
+	assert.equal(importButton().disabled, false);
+	await click(row("Fourth conversation"));
+	assert.equal(importButton(), null);
+});
+
+test("R3: incomplete Refresh check returning a metadata_only downgrade keeps the retained pick removable", async () => {
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "omp" && options?.cursor === "omp-p2") {
+				return {
+					sessions: [thirdSession],
+					complete: true,
+					hasMore: false,
+					nextCursor: null,
+					totalCount: 2,
+					paginated: true,
+				};
+			}
+			return {
+				sessions: [sessions[0]],
+				complete: true,
+				hasMore: true,
+				nextCursor: "omp-p2",
+				totalCount: 2,
+				paginated: true,
+			};
+		},
+		checkImportSessions: async () => ({
+			sessions: [{ ...thirdSession, availability: "metadata_only" }],
+			complete: false,
+		}),
+	});
+	await mounted(mock);
+	await click(buttonContaining("Load older conversations"));
+	await waitFor(() => row("Third conversation"), "omp page 2");
+	await click(row("Third conversation"));
+	await ready();
+
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("Could not read omp sessions"),
+		"incomplete downgraded check",
+	);
+	assert.equal(importButton().disabled, true);
+	const retainedRow = row("Third conversation");
+	assert.ok(retainedRow);
+	assert.equal(retainedRow.getAttribute("aria-checked"), "true");
+	assert.equal(
+		retainedRow.disabled,
+		false,
+		"retained pick must remain enabled so the user can uncheck it",
+	);
+	await click(retainedRow);
+	assert.equal(importButton(), null);
+});
+
+test("R4: background onLoadMore completion does not cancel or restart another source's in-flight page-1 fetch", async () => {
+	const slowOmpPage2 = deferred();
+	const slowClaudePage1 = deferred();
+	let claudePage1Calls = 0;
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "claude") {
+				claudePage1Calls += 1;
+				return slowClaudePage1.promise;
+			}
+			if (options?.cursor === "cur-2") return slowOmpPage2.promise;
+			return {
+				sessions: [sessions[0]],
+				complete: true,
+				hasMore: true,
+				nextCursor: "cur-2",
+				totalCount: 2,
+				paginated: true,
+			};
+		},
+	});
+	await mounted(mock);
+	await click(buttonContaining("Load older conversations"));
+	await chooseSource("Claude Code");
+	await waitFor(() => claudePage1Calls === 1, "claude page 1 started");
+
+	// Resolve omp's background load-more while claude's page 1 is still pending.
+	await act(async () =>
+		slowOmpPage2.resolve({
+			sessions: [secondSession],
+			complete: true,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 2,
+			paginated: true,
+		}),
+	);
+	assert.equal(
+		claudePage1Calls,
+		1,
+		"background onLoadMore must not abort and restart active source page-1 fetch",
+	);
+	await act(async () =>
+		slowClaudePage1.resolve({
+			sessions: [claudeSession],
+			complete: true,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 1,
+			paginated: true,
+		}),
+	);
+	await waitFor(() => row("Claude conversation"), "claude page 1 settled");
+	assert.equal(claudePage1Calls, 1);
+});
+
+test("D1: activating Load older conversations keeps focus out of document.body and advances to the first new row or Retry", async () => {
+	let attempt = 0;
+	let pendingPage2 = deferred();
+	const { mock } = makeMock({
+		fetchImportSources: async () => ({
+			sources,
+			supportsSourceScopedBatches: true,
+			supportsSessionPagination: true,
+		}),
+		fetchImportSessions: async (source, options) => {
+			if (source === "omp" && options?.cursor === "cur-2") {
+				attempt += 1;
+				return pendingPage2.promise;
+			}
+			return {
+				sessions: [sessions[0], secondSession],
+				complete: true,
+				hasMore: true,
+				nextCursor: "cur-2",
+				totalCount: 4,
+				paginated: true,
+			};
+		},
+	});
+	await mounted(mock);
+	const loadMoreButton = buttonContaining("Load older conversations");
+	loadMoreButton.focus();
+	await click(loadMoreButton);
+	// While loadingMore is active, focus stays on the pagination footer (never body).
+	assert.equal(
+		document.activeElement,
+		host.querySelector("[data-import-pagination]"),
+	);
+	// Failure moves focus to Retry inside the pagination footer.
+	await act(async () => {
+		pendingPage2.resolve(Promise.reject(new Error("cursor expired")));
+		await sleep(0);
+	});
+	await waitFor(
+		() =>
+			[...host.querySelectorAll("[data-import-pagination] button")].some(
+				(node) => text(node).includes("Retry"),
+			),
+		"retry button shown",
+	);
+	const retryButton = [
+		...host.querySelectorAll("[data-import-pagination] button"),
+	].find((node) => text(node).includes("Retry"));
+	assert.equal(document.activeElement, retryButton);
+
+	// Retrying and succeeding moves focus to the first newly appended session checkbox.
+	pendingPage2 = deferred();
+	await click(retryButton);
+	assert.equal(
+		document.activeElement,
+		host.querySelector("[data-import-pagination]"),
+	);
+	await act(async () =>
+		pendingPage2.resolve({
+			sessions: [thirdSession, fourthSession],
+			complete: true,
+			hasMore: false,
+			nextCursor: null,
+			totalCount: 4,
+			paginated: true,
+		}),
+	);
+	await waitFor(() => row("Third conversation"), "page 2 rendered");
+	assert.equal(attempt, 2);
+	assert.equal(document.activeElement, row("Third conversation"));
 });
