@@ -1,12 +1,7 @@
 import type { CompletionAttention } from "./desktop-session-contract";
 
-/** Shared by the sidebar receipt set and the native app projection. A stored
- * unseen watermark alone is not an ackable completion: a running/gated status
- * takes precedence and a missing token cannot name a read. App-icon counts
- * equal the rail pills: the whole-feed isUnreadAckableCompletion set
- * deliberately does NOT reach the badge. Only the visible Aida rail subset
- * contributes a completion number; ordinary session marks are not rail pills.
- */
+/** The rail and native badge keep their broader completion level. Neither
+ * ordinary sidebar marks nor their count contribute to the app icon. */
 export type UnreadCompletionKind = "complete" | "error" | "interrupted";
 
 export interface CompletionAttentionRow {
@@ -24,15 +19,23 @@ export function unreadCompletionKind(
 		: null;
 }
 
-/** Narrow only the sidebar. The rail and native badge keep their shipped
- * level and counts. Older owners do not separate the two heads. */
+/** A sidebar read needs a named reply to the person. Legacy completion
+ * watermarks cannot distinguish a reply from a background wake. */
+export function sidebarReadToken(
+	attention?: CompletionAttention,
+): string | undefined {
+	const reply = attention?.human_unread;
+	if (attention?.unseen !== true || !reply) return;
+	const token = reply.completion_token;
+	return typeof token === "string" && token.length > 0 ? token : undefined;
+}
+
 export function sidebarUnreadKind(row: {
 	attention?: CompletionAttention;
-	status?: { code: string } | null;
 }): UnreadCompletionKind | null {
-	const attention = row.attention;
-	if (attention?.human_unread === undefined) return unreadCompletionKind(row);
-	return attention.unseen ? (attention.human_unread?.kind ?? null) : null;
+	return sidebarReadToken(row.attention)
+		? (row.attention?.human_unread?.kind ?? null)
+		: null;
 }
 
 /** Keep legacy and latest-head receipts byte-for-byte unchanged. Only
@@ -44,12 +47,6 @@ export function retainedReceipt(attention?: CompletionAttention): {
 		attention.human_unread.completion_token !== attention.completion_token
 		? { human: true }
 		: {};
-}
-
-export function sidebarReadToken(attention?: CompletionAttention) {
-	return attention?.human_unread === undefined
-		? attention?.completion_token
-		: attention.human_unread?.completion_token;
 }
 
 /** The Aida rail pill, shared with app-main: ordinary session unread marks

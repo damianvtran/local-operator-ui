@@ -79,10 +79,8 @@ const retryRemedySentence = (): string =>
  *   in-flight cue is a glyph rather than a phrase (`LoaderCircle` beside an
  *   unchanged label), so this clause is the panel's first in-flight SENTENCE
  *   (design round 1, D6: the note used to describe that cue as a phrase).
- * - `offscreen` — the one refusal a press cannot repair. The anchor hit test is
- *   the definition of "shown", so a completion whose result is off screen is
- *   never receipted, and scrolling is the move that both shows it and releases
- *   the receipt (the next tick finds it and the mark clears on its own).
+ * - `offscreen` — a passive view waits until the result scrolls on screen.
+ *   Explicitly opening the sidebar row can also acknowledge the named reply.
  * - `unsettled` — the ladder has pushed the cadence out to its ceiling, so the
  *   app has stopped retrying promptly. THE REMEDY ONLY (design round 1, `D2`):
  *   the state is already on the line four words earlier - the mark glyph and the

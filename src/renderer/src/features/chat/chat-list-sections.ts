@@ -54,6 +54,7 @@
 
 import { type WithoutParams, t } from "@shared/i18n";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
+import { sidebarReadToken } from "../../../../shared/completion-attention";
 import { hasBackgroundWork } from "./chat-session-subagents";
 
 export type ChatListSection =
@@ -282,11 +283,8 @@ export function runningOrderMs(row: CanonicalSessionRow): number | null {
  * holds. Pinned and Running continue to own their rows, not duplicate them. */
 export function needsSidebarAttention(row: CanonicalSessionRow): boolean {
 	return (
-		// A legacy mark is still readable, but without provenance it cannot
-		// lift an arbitrary background completion into the focused section.
-		Boolean(
-			row.attention?.unseen && row.attention.human_unread?.completion_token,
-		) ||
+		// Questions and callouts still belong here; neither is a chat receipt.
+		Boolean(sidebarReadToken(row.attention)) ||
 		(row.agent_unread_at_ms ?? 0) > 0 ||
 		(Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) ||
 		isStoppedOnReader(row)

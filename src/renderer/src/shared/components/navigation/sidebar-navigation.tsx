@@ -1425,7 +1425,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * identity moves, and a switch from this column moves both.
 	 */
 	const handleSelectConversation = useCallback(
-		(id: string) => void openConversation(navigate, id, "sidebar"),
+		(id: string, replyToken?: string) =>
+			void openConversation(navigate, id, "sidebar", undefined, replyToken),
 		[navigate],
 	);
 	const handleStageDraft = useCallback(

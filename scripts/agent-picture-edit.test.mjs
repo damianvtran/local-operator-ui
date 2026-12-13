@@ -244,7 +244,10 @@ const STATUS_SENTENCE = "Complete, unread";
 const statusRow = (over) => ({
 	session_id: "fixture",
 	status: { code: "complete", label: "Complete" },
-	attention: { unseen: true },
+	attention: {
+		unseen: true,
+		human_unread: { completion_token: "reply", kind: "complete" },
+	},
 	...row({}),
 	...over,
 });

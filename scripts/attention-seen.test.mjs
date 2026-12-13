@@ -17,13 +17,9 @@ import { build } from "esbuild";
  *      backend's own schema accepts — 1..500 items, real uuids, no extra key.
  *      A batch that is refused at the schema is a click that did nothing.
  *   2. THE SET. `markAllRead` sends exactly the store's rows that DRAW an
- *      outstanding completion mark (`unreadMarkKind`: `unseen` plus a
- *      `complete`/`error`/`interrupted` status code) AND carry a
- *      `completion_token`. A row without a token names no completion, a row
- *      already read has nothing to acknowledge, and a row whose live state has
- *      taken it over (busy, wedged, a parked gate) draws its own glyph rather
- *      than the mark — sending any of the three inflates the batch and puts a
- *      number in the receipt that no row's story explains. Zero such rows sends
+ *      outstanding message mark (`unreadMarkKind`: a named, unseen human
+ *      reply). A status, an automation wake or a notification cannot stand
+ *      in for a message, and live work can coexist with one. Zero such rows sends
  *      NO REQUEST — not an empty one.
  *   3. THE ANSWER IS THE ONLY WRITE. `superseded` and `unknown` rows keep their
  *      marks, nothing is cleared optimistically while the request is in flight,
@@ -305,6 +301,16 @@ const unread = (sessionId, over = {}) => ({
 	unseen: true,
 	revision: [4, 3],
 	supported: true,
+	human_unread:
+		over.unseen === false || over.completion_token === null
+			? null
+			: {
+					sequence: 4,
+					completion_token: TOKEN,
+					anchor_id: "result-1",
+					kind: "complete",
+					at_ms: 100,
+				},
 	...over,
 });
 
@@ -325,19 +331,7 @@ const WEDGED = { code: "wedged", label: "Not answering · process alive" };
 const APPROVAL = { code: "approval", label: "Approval needed" };
 const ANSWER = { code: "answer", label: "Answer needed" };
 
-/**
- * One row as `sessions.list` sends it: the runtime's derived `status` pair BESIDE
- * the attention state, because those two are what the surface reads together.
- *
- * The pair is not decoration, and a fixture that leaves it off is not a row the
- * backend can produce. `status.code` is the runtime's own precedence: it
- * publishes `complete`/`error`/`interrupted` only where
- * `CatalogEntry.shows_completion_mark` holds, and `busy`, `wedged`, `approval`
- * or `answer` where live state outranks the mark. `unreadMarkKind` reads exactly
- * that, so a roster that omits it would be testing the predicate against a wire
- * the app cannot see — and would pass whatever the predicate did with an absent
- * code.
- */
+/** The catalogue reports the current status beside the independent reply. */
 const completeRow = (sessionId, over = {}) => ({
 	session_id: sessionId,
 	status: COMPLETE,
@@ -426,6 +420,7 @@ test("a newer legacy publication does not retarget the pending human read", asyn
 		human_unread: human,
 	});
 	const legacy = unread(SESSION, {
+		human_unread: undefined,
 		completion_token: LATER_TOKEN,
 		revision: [6, 3],
 	});
@@ -570,7 +565,10 @@ test("the batch is exactly the rows carrying an unseen completion with a token",
 
 test("a token-bearing unsupported mark is disclosed without counting or sending it", async () => {
 	const unsupported = "not-hex";
-	const ask = completeRow("outstanding-ask", { status: ANSWER });
+	const ask = completeRow("outstanding-ask", {
+		status: ANSWER,
+		attention: unread("outstanding-ask", { human_unread: null }),
+	});
 	const rows = [
 		completeRow(SESSION),
 		completeRow(FULL_HEX),
@@ -655,22 +653,7 @@ test("the label's number is the set the request sends, from one predicate", asyn
 	);
 });
 
-/**
- * Every row of the roster below carries the mark-bearing ATTENTION state
- * (`unseen` plus a token), which is what the count used to read — so each one
- * here was counted under the control before `unreadMarkKind`.
- *
- * The roster is one the backend can actually produce, because the exclusion is
- * not this client's opinion: `CatalogEntry.status_code` publishes `busy`,
- * `wedged`, `approval` or `answer` wherever live state or a parked gate
- * outranks an unread completion, and publishes `complete`/`error`/
- * `interrupted` only where `shows_completion_mark` holds. The last two rows are
- * the whitelist's own edges rather than wire states: a code this build does not
- * know, and the ABSENT pair a locally created row carries until its first
- * catalogue read. `unseen` is a LEVEL, so it survives a session being resumed
- * (nothing but an acknowledgement clears it) — which is exactly how a row that
- * finished a turn and started another came to be counted under a spinner.
- */
+// A legacy completion watermark has no reply provenance, regardless of status.
 const MARK_ROSTER = [
 	["busy-unseen", BUSY, {}],
 	["wedged-unseen", WEDGED, {}],
@@ -678,8 +661,17 @@ const MARK_ROSTER = [
 	["answer-unseen", ANSWER, {}],
 	["unknown-code-unseen", { code: "sideways", label: "?" }, {}],
 	["no-status-unseen", undefined, {}],
-	["complete-unseen", COMPLETE, { kind: "complete" }],
-	["error-unseen", { code: "error", label: "Unseen error" }, { kind: "error" }],
+	[
+		"complete-unseen",
+		COMPLETE,
+		{ human_unread: { kind: "complete", completion_token: TOKEN } },
+	],
+	[
+		"error-unseen",
+		{ code: "error", label: "Unseen error" },
+		{ human_unread: { kind: "error", completion_token: TOKEN } },
+	],
+	["legacy-complete", COMPLETE, {}],
 	[
 		"interrupted-unseen",
 		{ code: "interrupted", label: "Unseen interruption" },
@@ -695,7 +687,7 @@ const markRoster = () =>
 		return completeRow(sessionId, {
 			title: id,
 			...(status ? { status } : { status: undefined }),
-			attention: unread(sessionId, attention),
+			attention: unread(sessionId, { human_unread: undefined, ...attention }),
 		});
 	});
 
@@ -703,8 +695,8 @@ test("the count is the rows DRAWING a mark, not the rows carrying `unseen`", asy
 	const rows = markRoster();
 	const kind = (id) => unreadMarkKind(rows.find((row) => row.title === id));
 
-	// The four the runtime outranks, and the two it cannot vouch for: no mark.
 	for (const id of [
+		"legacy-complete",
 		"busy-unseen",
 		"wedged-unseen",
 		"approval-unseen",
@@ -714,20 +706,15 @@ test("the count is the rows DRAWING a mark, not the rows carrying `unseen`", asy
 	])
 		assert.equal(kind(id), null, `${id} must draw no mark`);
 
-	// The marks: a completion, and the two failures the operator counts as
-	// "error X indicators".
 	assert.equal(kind("complete-unseen"), "complete");
 	assert.equal(kind("error-unseen"), "error");
-	assert.equal(kind("interrupted-unseen"), "interrupted");
-
-	// And the state stops the count: an acknowledged row is not a mark, and a
-	// mark with no token is drawn but cannot be sent.
+	assert.equal(kind("interrupted-unseen"), null);
 	assert.equal(kind("complete-read"), null);
-	assert.equal(kind("complete-tokenless"), "complete");
+	assert.equal(kind("complete-tokenless"), null);
 
 	const copy = markAllReadCopy(rows);
-	assert.equal(copy.count, 3, "the count is the drawn marks with a token");
-	assert.equal(copy.label, "Mark all 3 read");
+	assert.equal(copy.count, 2, "only named human replies are counted");
+	assert.equal(copy.label, "Mark all 2 read");
 
 	seed(rows);
 	serve({ read: [], superseded: [], unknown: [] });
@@ -735,23 +722,13 @@ test("the count is the rows DRAWING a mark, not the rows carrying `unseen`", asy
 	assert.deepEqual(
 		requests[0].items.map((entry) => entry.sessionId),
 		rows
-			.filter((row) =>
-				["complete-unseen", "error-unseen", "interrupted-unseen"].includes(
-					row.title,
-				),
-			)
+			.filter((row) => ["complete-unseen", "error-unseen"].includes(row.title))
 			.map((row) => row.session_id),
-		"the batch carries the three marks and nothing else",
+		"the batch carries the two replies and nothing else",
 	);
 });
 
-test("the tokenless clause names the drawn marks it cannot send, and only those", () => {
-	/*
-	 * The clause is the one sentence that has to agree with the screen: it says a
-	 * mark stays because no click can clear it. Under bare `unseen` it also named
-	 * rows with NO mark — a busy row's spinner was reported as an uncleared
-	 * unread mark, which is the defect one seating away from the count.
-	 */
+test("tokenless watermarks do not claim an unread message in the bulk scope", () => {
 	const rows = [
 		completeRow(SESSION, { title: "Unread", active: true }),
 		completeRow(OTHER, {
@@ -768,25 +745,14 @@ test("the tokenless clause names the drawn marks it cannot send, and only those"
 	];
 	const copy = markAllReadCopy(rows);
 	assert.equal(copy.count, 1);
-	/*
-	 * Every row is `active`, so the `elsewhere` clause is absent and this asserts the
-	 * tokenless clause alone; the both-clauses sentence is asserted in the copy case
-	 * above, where the separator defect (design D5 / QA Q-1) lived.
-	 */
-	assert.equal(
-		copy.scope,
-		"Mark 1 unread chat as read. 1 unread mark with no completion token cannot be cleared.",
-		"the clause must name the drawn, unsendable mark and not the busy row's",
-	);
+	assert.equal(copy.scope, "Mark 1 unread chat as read.");
 });
 
 test("the control's copy names the extent before the click", () => {
 	/*
 	 * UX round 1 (U1) and design D3: the gesture is catalogue-wide, so the number
 	 * belongs in the control's own words and the rows it reaches outside its own
-	 * section are stated too. Design N5 is the third case: a mark with no token
-	 * cannot be cleared, so when one exists the limit is named rather than left as
-	 * a check that survives an acknowledged clear with nothing explaining it.
+	 * section are stated too. A tokenless watermark is not a message.
 	 */
 	const elsewhere = [
 		completeRow(SESSION, { title: "Active unread", active: true }),
@@ -829,19 +795,7 @@ test("the control's copy names the extent before the click", () => {
 			attention: unread("444444444444", { completion_token: null }),
 		}),
 	]);
-	assert.equal(tokenless.count, 1, "a mark with no token is not the set sent");
-	assert.equal(
-		tokenless.scope,
-		"Mark 1 unread chat as read. 1 unread mark with no completion token cannot be cleared.",
-	);
-	/*
-	 * BOTH CLAUSES AT ONCE, which is the case neither arm's own assertion above could
-	 * see: the old join dropped the separator between them and produced "…in Previous
-	 * chats 1 unread mark with no completion token cannot be cleared." (design D5 / QA
-	 * Q-1, measured on this head and on the base). The tooltip is the one place a
-	 * pointer user reads the extent, so both sentences have to survive being read
-	 * together.
-	 */
+	assert.deepEqual(tokenless, withoutElsewhere);
 	const both = markAllReadCopy([
 		...elsewhere,
 		completeRow("555555555555", {
@@ -850,11 +804,7 @@ test("the control's copy names the extent before the click", () => {
 			attention: unread("555555555555", { completion_token: null }),
 		}),
 	]);
-	assert.equal(both.count, 2, "the tokenless mark is not in the set sent");
-	assert.equal(
-		both.scope,
-		"Mark 2 unread chats as read, including 1 that is not active. 1 unread mark with no completion token cannot be cleared.",
-	);
+	assert.deepEqual(both, local);
 });
 
 test("a clean mark-all needs no toast; partial and deferred receipts still explain the remainder", async () => {
@@ -927,6 +877,7 @@ test("only the answer's `read` bucket clears a mark", async () => {
 		read: [
 			{
 				...rowFor(SESSION).attention,
+				human_unread: null,
 				unseen: false,
 				revision: [4, 4],
 			},
@@ -975,7 +926,14 @@ test("nothing is cleared while the request is in flight, and a failure clears no
 		"the mark must outlive the request",
 	);
 	settle({
-		read: [{ ...rowFor(SESSION).attention, unseen: false, revision: [4, 4] }],
+		read: [
+			{
+				...rowFor(SESSION).attention,
+				human_unread: null,
+				unseen: false,
+				revision: [4, 4],
+			},
+		],
 		superseded: [],
 		unknown: [],
 	});

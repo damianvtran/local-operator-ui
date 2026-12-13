@@ -453,7 +453,7 @@ function retainedFailure(
 	row: Pick<CanonicalSessionRow, "status" | "attention">,
 ) {
 	return (
-		row.attention?.human_unread?.kind === "error" &&
+		unreadMarkKind(row) === "error" &&
 		(row.status?.code === "complete" ||
 			KNOWN_RESTING.has(row.status?.code ?? "recent"))
 	);
@@ -477,8 +477,9 @@ export function sessionStatusMark(
 	// An unread failure needs no second mark while its danger glyph is
 	// visible. When work or a gate displaces it, the dot carries the read
 	// state independently, just as it does for a successful reply.
-	const unreadMark =
-		(row.agent_unread_at_ms ?? 0) > 0 ? "complete" : unreadMarkKind(row);
+	// A notice may promote the row, but opening this conversation does not
+	// read Notifications. Only a reply can own the dot and spoken suffix.
+	const unreadMark = unreadMarkKind(row);
 	const unseenCompletion =
 		unreadMark === "complete" || (unreadMark === "error" && code !== "error");
 	const unreadDot = !uncertainLabel && !linkDown && unseenCompletion;
