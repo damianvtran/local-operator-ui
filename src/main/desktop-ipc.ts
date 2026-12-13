@@ -873,6 +873,14 @@ export function registerDesktopIPC(
 			authorizeNotifications(event);
 			return teamBridgeNotifier.notify(input);
 		});
+		ipcMain.handle("team-bridge:read-targets", (event, owner: unknown) => {
+			authorizeNotifications(event);
+			return teamBridgeNotifier.readTargets(owner);
+		});
+		ipcMain.handle("team-bridge:dismiss-read", (event, receipt: unknown) => {
+			authorizeNotifications(event);
+			teamBridgeNotifier.dismissRead(receipt);
+		});
 		ipcMain.handle("team-bridge:directory", (event, input: unknown) => {
 			authorizeNotifications(event);
 			teamBridgeNotifier.syncDirectory(input);
