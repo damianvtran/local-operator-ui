@@ -104,6 +104,7 @@ import {
 	ARCHIVE_UNAVAILABLE_REASON,
 	archiveDestinationApplies,
 } from "../chat-archived";
+import { composerField } from "../composer-field";
 import { DELETE_UNAVAILABLE_REASON } from "../delete-conversation";
 import type {
 	DraftPickerDestination,
@@ -1543,7 +1544,12 @@ export function useSlashDispatch({
 			if (entry?.kind === "aside" && sideEnabled) {
 				clearAsideRefusal?.();
 				try {
-					await startSideConversation(sideRootId ?? sessionId, sessionId, args);
+					await startSideConversation(
+						sideRootId ?? sessionId,
+						sessionId,
+						args,
+						composerField(sideRootId ? sessionId : undefined),
+					);
 					return "consumed";
 				} catch {
 					note(t("ui.canvas.side.open_failed"), true);

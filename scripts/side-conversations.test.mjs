@@ -458,6 +458,72 @@ test("a refusal never restores over a newer draft", async () => {
 	assert.ok(useSideAdmissions.getState().failed.error);
 });
 
+test("displaced receipts retain their own media and wire identity across subsequent failures and late echoes", async () => {
+	const sessionId = "displaced";
+	const input = {
+		attachments: ["/image.png", "/report.txt"],
+		images: [{ data_b64: "YWJj", mime_type: "image/png" }],
+		files: [{ digest: "f".repeat(64), name: "report.txt" }],
+		mode: "steer",
+		delivery: "queue",
+		inputMode: "typed",
+		beforeAdmission: async () => "expanded first",
+	};
+	const failed = () => mod.useFailedSideSends.getState()[sessionId];
+	const project = (source) =>
+		mod.sideTranscript(
+			source,
+			side,
+			useSideAdmissions.getState()[sessionId],
+			failed(),
+		);
+	const presses = [];
+	for (const text of ["$first", "second"]) {
+		const post = Promise.withResolvers();
+		request = () => post.promise;
+		const sent = sendSideMessage(
+			sessionId,
+			text,
+			text === "$first" ? input : undefined,
+		);
+		store.setComposerText(
+			sessionId,
+			text === "$first" ? "second" : "third draft",
+		);
+		await Promise.resolve();
+		presses.push(calls.at(-1));
+		post.reject(new Error("lost acknowledgement"));
+		assert.equal(await sent, false);
+	}
+	const cold = project(history(inherited));
+	assert.equal(cold.starting, false);
+	assert.deepEqual(
+		cold.transcript.records.map((r) => r.id),
+		presses.map((p) => p.requestId),
+	);
+	const [first] = cold.transcript.records;
+	assert.equal(first.images[0].data, "YWJj");
+	assert.equal(first.documents[0].attachment, input.files[0].digest);
+	const late = project(
+		history([...inherited, { ...first, local: false, journalSeq: 4 }]),
+	);
+	assert.deepEqual(late.delivered, [first.id]);
+	assert.equal(
+		late.transcript.records.filter((r) => r.id === first.id).length,
+		1,
+	);
+	request = () => ({});
+	assert.equal(await mod.retrySideMessage("wrong", first.id), false);
+	assert.equal(await mod.retrySideMessage(sessionId, first.id), true);
+	assert.deepEqual(calls.at(-1), presses[0]);
+	assert.equal(await mod.retrySideMessage(sessionId, first.id), false);
+	assert.deepEqual(
+		failed().map((f) => f.requestId),
+		[presses[1].requestId],
+	);
+	assert.equal(inputByConversation[sessionId].currentInput, "third draft");
+});
+
 test("stale owner receipts never start prompts or normal forks", async () => {
 	calls.length = 0;
 	request = () => ({

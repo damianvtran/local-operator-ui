@@ -5518,12 +5518,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					);
 					return;
 				}
+				const sideCommand =
+					plan.command.name === "btw" || plan.command.name === "bytheway";
+				const draftRow = () =>
+					conversationId &&
+					useConversationInputStore.getState().inputByConversation[
+						conversationId
+					];
+				const submittedRow = sideCommand && draftRow();
 				const outcome = await runSlashCommand(plan.command);
 				// A side snapshot may await a cold owner. Its receipt owns
-				// the submitted command, never words typed after the press.
+				// the submitted revision, never an edit back to the same words.
 				if (
-					(plan.command.name === "btw" || plan.command.name === "bytheway") &&
-					(bufferNow.current !== submitted ||
+					sideCommand &&
+					(draftRow() !== submittedRow ||
+						bufferNow.current !== submitted ||
 						conversationIdRef.current !== conversationId)
 				)
 					return;
@@ -8236,9 +8245,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * body and hand the host a second `false` edge before the `true`.
 		 */
 		useEffect(() => {
-			setDictationActive("message-input", isRecording || isPreparing);
-			return () => setDictationActive("message-input", false);
-		}, [isRecording, isPreparing]);
+			setDictationActive(speechRegistrationId, isRecording || isPreparing);
+			return () => setDictationActive(speechRegistrationId, false);
+		}, [speechRegistrationId, isRecording, isPreparing]);
 		useEffect(() => {
 			onDictationStateChangeRef.current?.(isRecording);
 		}, [isRecording]);
@@ -9078,6 +9087,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						!voiceBlocksDictation &&
 						boxOnScreenRef.current,
 				),
+			() => textareaRef.current === document.activeElement,
 		);
 
 		/**

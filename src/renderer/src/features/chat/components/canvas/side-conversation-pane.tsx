@@ -50,7 +50,10 @@ import {
 	effectiveGate,
 	fillSecretField,
 } from "../../ask-queue";
-import { CanonicalTranscript } from "../../canonical/canonical-transcript";
+import {
+	CanonicalTranscript,
+	type UndeliveredTurn,
+} from "../../canonical/canonical-transcript";
 import { activityFingerprint } from "../../canonical/new-activity";
 import { canonicalTranscriptTerminal } from "../../canonical/transcript-pane";
 import { useCrossSessionVisibility } from "../../canonical/use-cross-session-hidden";
@@ -63,11 +66,15 @@ import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import { PickerOutlet } from "../../pickers/picker-registry";
 import {
+	forgetFailedSideSend,
 	forgetSideAdmission,
 	promoteSideConversation,
+	retrySideMessage,
 	sideRootIsCurrent,
 	sideTranscript,
 	startSideConversation,
+	takeSideFocus,
+	useFailedSideSends,
 	useSideAdmissions,
 } from "../../side-conversations";
 import { parseTranscriptDisplayMode } from "../../transcript-display-mode";
@@ -107,6 +114,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	// or subscribe to the parent's events to obtain a child turn.
 	const view = useCanonicalSessionStream(sessionId, true, true, sessionId, {
 		...streamCapabilityFlags(capabilities.data),
+		sideConversation: true,
 		displayMode: parseTranscriptDisplayMode(displayMode),
 		hideCrossSession: visibility !== "visible",
 	});
@@ -115,10 +123,11 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	const container = useRef<HTMLDivElement>(null);
 	const title = view.frontend?.conversation_title;
 	const pending = useSideAdmissions((s) => s[sessionId]);
+	const failures = useFailedSideSends((s) => s[sessionId]);
 	// Subscribe only to whether a refusal still describes this draft. Editing
 	// the box must not make each keystroke render the whole transcript.
 	const sendFailure = useConversationInputStore((s) => {
-		if (!pending?.error) return null;
+		if (!pending?.error || pending.displaced) return null;
 		const row = s.inputByConversation[sessionId];
 		// A returned draft can contain a quote chip rather than its wire prefix.
 		// Report that refusal without retaining a second copy of the raw input.
@@ -149,14 +158,18 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		"branch" | "promote" | "stop" | "answer" | null
 	>(null);
 	const [error, setError] = useState<string | null>(null);
-	const { transcript, atCut, starting, confirmed } = useMemo(
-		() => sideTranscript(view.transcript, tab, pending),
-		[view.transcript, tab, pending],
+	const { transcript, atCut, starting, confirmed, delivered } = useMemo(
+		() => sideTranscript(view.transcript, tab, pending, failures),
+		[view.transcript, tab, pending, failures],
 	);
 	useEffect(() => {
 		if (confirmed && pending?.accepted)
 			forgetSideAdmission(sessionId, pending.requestId);
-	}, [sessionId, pending, confirmed]);
+		for (const id of delivered) {
+			forgetFailedSideSend(sessionId, id);
+			forgetSideAdmission(sessionId, id);
+		}
+	}, [sessionId, pending, confirmed, delivered]);
 	const busy = Boolean(
 		action || starting || (pending && !pending.accepted && !pending.error),
 	);
@@ -175,6 +188,10 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		running,
 		setError,
 	});
+	useEffect(() => {
+		if (takeSideFocus(rootId, tab))
+			host.input.current?.focusInput({ preventScroll: true });
+	}, [rootId, tab, host.input]);
 	const activity = useMemo(
 		() => activityFingerprint(transcript.records),
 		[transcript.records],
@@ -301,6 +318,22 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		}
 		return (await answerOption(label))?.status === "sent";
 	};
+	const undelivered = new Map<string, UndeliveredTurn>();
+	for (const failed of failures ?? []) {
+		const { requestId } = failed;
+		if (delivered.includes(requestId)) continue;
+		undelivered.set(requestId, {
+			recordId: requestId,
+			message: failed.error,
+			retryDisabled: Boolean(busy || gate || view.awaitingHydration),
+			onSendAgain: () => {
+				if (busy || gate || view.awaitingHydration || !outbound.tryAcquire())
+					return;
+				setError(null);
+				void retrySideMessage(sessionId, requestId).finally(outbound.release);
+			},
+		});
+	}
 	const notice = error || sendFailure;
 	return (
 		<div
@@ -373,6 +406,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						frontend={view.frontend}
 						conversationId={sessionId}
 						transcript={transcript}
+						undeliveredById={undelivered}
 						gate={gate}
 						waiting={running}
 						starting={starting}

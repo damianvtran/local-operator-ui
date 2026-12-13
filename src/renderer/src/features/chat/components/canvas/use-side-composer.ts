@@ -21,7 +21,7 @@ import {
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	BUSY_DEFAULT_STALE_TIME,
@@ -70,15 +70,7 @@ export function useSideComposer({
 	setError: (error: string | null) => void;
 }) {
 	const input = useRef<MessageInputHandle>(null);
-	// /btw can mount us while the originating editor still holds focus. That
-	// is the one hand-off MessageInput's normal auto-focus leaves untouched.
-	useEffect(() => {
-		if (
-			document.activeElement instanceof HTMLTextAreaElement &&
-			document.activeElement.closest("[data-lo-composer-measure]")
-		)
-			input.current?.focusInput({ preventScroll: true });
-	}, []);
+
 	const turnAlive = useRef(running);
 	turnAlive.current = running;
 	const navigate = useNavigate();
@@ -119,6 +111,7 @@ export function useSideComposer({
 	const props = {
 		conversationId: sessionId,
 		speechRegistrationId: `side:${sessionId}`,
+		autoFocus: false,
 		focusScope: sessionId,
 		recordingProbe,
 		onCredentialsStored: () =>

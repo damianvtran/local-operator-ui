@@ -10501,6 +10501,7 @@ export type DesktopAPI = {
 				condensed?: boolean;
 				displayMode?: "by-turn" | "by-response";
 				hideCrossSession?: boolean;
+				sideConversation?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;

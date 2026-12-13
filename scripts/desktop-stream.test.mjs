@@ -71,6 +71,41 @@ function sseSource(signal) {
 	};
 }
 
+test("a side subscription relays gates without notifying; promoting the same id restores observation", async (t) => {
+	const gate = {
+		type: "frontend.update",
+		session_id: SESSION,
+		payload: { changes: { pending_gate: { kind: "approval" } } },
+	};
+	const urls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		urls.push(String(url));
+		const source = sseSource(init.signal);
+		source.push(gate);
+		source.finish();
+		return source.response;
+	});
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	t.after(() => relay.dispose());
+	const observed = [];
+	relay.observe((id, data) => {
+		observed.push([id, JSON.parse(data)]);
+	});
+	for (const sideConversation of [true, undefined]) {
+		const frames = [];
+		const end = Promise.withResolvers();
+		relay.subscribe({ sessionId: SESSION, sideConversation }, (event) => {
+			if (event.kind === "data") frames.push(JSON.parse(event.data));
+			else if (event.kind === "error") end.reject(new Error(event.detail));
+			else end.resolve();
+		});
+		await end.promise;
+		assert.deepEqual(frames, [gate]);
+		assert.deepEqual(observed, sideConversation ? [] : [[SESSION, gate]]);
+	}
+	assert.equal(urls[0], urls[1], "no new owner capability or query parameter");
+});
+
 test("a silent socket is reported as an error, not waited on forever", async () => {
 	const original = globalThis.fetch;
 	const source = { current: null };

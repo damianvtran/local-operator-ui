@@ -1157,6 +1157,8 @@ export type CanonicalTranscriptProps = {
 	 * `UndeliveredTurn` for the copy and control rules.
 	 */
 	undelivered?: UndeliveredTurn | null;
+	/** Independent failed sends can outlive a later draft and its admission. */
+	undeliveredById?: ReadonlyMap<string, UndeliveredTurn>;
 	/**
 	 * Whether a held row's column should show the LATE-HOLD mark
 	 * (`CanonicalSessionView.labelHoldLate`): the hold has outlived
@@ -1321,7 +1323,8 @@ export type UndeliveredTurn = {
 	 */
 	cause?: FailureCause;
 	onSendAgain: () => void;
-	onEdit: () => void;
+	/** Absent when a newer draft owns the editor; only the receipt can be retried. */
+	onEdit?: () => void;
 };
 
 /**
@@ -5391,6 +5394,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	conversationId,
 	labelPending,
 	undelivered = null,
+	undeliveredById,
 	labelHoldLate,
 	labelMarked,
 	refusedAttachments = NO_REFUSALS,
@@ -9773,7 +9777,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					suppressClosingLine ? null : (feet.get(group.row.record.id) ?? null)
 				}
 				closingLineSuppressed={suppressClosingLine}
-				undelivered={undelivered}
+				undelivered={undeliveredById?.get(group.row.record.id) ?? undelivered}
 				answerRail={answerRail}
 				showResponseStamp={responseStamps.has(group.row.record.id)}
 				stopping={stopping === true}
@@ -10823,7 +10827,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															undelivered={
 																undelivered?.recordId === rec.id
 																	? undelivered
-																	: null
+																	: (undeliveredById?.get(rec.id) ?? null)
 															}
 															answerRail={answerRail}
 															showResponseStamp={responseStamps.has(rec.id)}

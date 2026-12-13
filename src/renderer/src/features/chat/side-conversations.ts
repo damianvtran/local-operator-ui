@@ -87,18 +87,67 @@ type Admission = {
 	submittedAt: number;
 	accepted: boolean;
 	error: string | null;
+	/** The editor has moved on; only this receipt's own action can replay it. */
+	displaced?: boolean;
 };
 export const useSideAdmissions = create<Record<string, Admission | undefined>>(
 	() => ({}),
 );
 
-export async function sendSideMessage(
+// A displaced send no longer owns the editor, even if the user later types
+// identical bytes. Keep its immutable wire payload independently of the next
+// press, including the files already uploaded and any inline image bytes.
+type FailedSend = Admission & {
+	error: string;
+	beforeAdmission?: AdmissionSeam;
+};
+export const useFailedSideSends = create<
+	Record<string, FailedSend[] | undefined>
+>(() => ({}));
+
+export function forgetFailedSideSend(sessionId: string, requestId: string) {
+	useFailedSideSends.setState((state) => {
+		const remaining = state[sessionId]?.filter(
+			(send) => send.requestId !== requestId,
+		);
+		return { [sessionId]: remaining?.length ? remaining : undefined };
+	});
+}
+
+type SideComposer = SideInput & {
+	onEchoPainted?: () => void;
+	beforeAdmission?: AdmissionSeam;
+};
+
+export function retrySideMessage(sessionId: string, requestId: string) {
+	const failed = useFailedSideSends
+		.getState()
+		[sessionId]?.find((send) => send.requestId === requestId);
+	if (!failed) return Promise.resolve(false);
+	return admitSideMessage(
+		sessionId,
+		failed.text,
+		{
+			...failed.input,
+			beforeAdmission: failed.beforeAdmission,
+		},
+		failed,
+	);
+}
+
+export function sendSideMessage(
 	sessionId: string,
 	text: string,
-	composer?: SideInput & {
-		onEchoPainted?: () => void;
-		beforeAdmission?: AdmissionSeam;
-	},
+	composer?: SideComposer,
+) {
+	return admitSideMessage(sessionId, text, composer);
+}
+
+async function admitSideMessage(
+	sessionId: string,
+	text: string,
+	composer?: SideComposer,
+	retry?: FailedSend,
 ): Promise<boolean> {
 	const previous = useSideAdmissions.getState()[sessionId];
 	if (previous && !previous.error && !previous.accepted) return false;
@@ -111,14 +160,16 @@ export async function sendSideMessage(
 	// The owner hashes the whole request. Retrying the same draft after a lost
 	// acknowledgement must not recompute mode, file digests or expanded skills.
 	const replay =
-		previous?.error &&
+		retry ??
+		(previous?.error &&
+		!previous.displaced &&
 		previous.text === text &&
 		previous.input.attachments.length === pressed.attachments.length &&
 		previous.input.attachments.every(
 			(path, i) => path === pressed.attachments[i],
 		)
 			? previous
-			: undefined;
+			: undefined);
 	const requestId = replay?.requestId ?? crypto.randomUUID();
 	const input = replay?.input ?? pressed;
 	const admission: Admission = {
@@ -130,6 +181,7 @@ export async function sendSideMessage(
 		error: null,
 	};
 	useSideAdmissions.setState({ [sessionId]: admission });
+	if (retry) forgetFailedSideSend(sessionId, requestId);
 	const row = () =>
 		useConversationInputStore.getState().inputByConversation[sessionId];
 	// Only the snapshot's initial question can arrive without a mounted
@@ -175,7 +227,12 @@ export async function sendSideMessage(
 		// An owner echo beats a lost HTTP acknowledgement. Otherwise return only
 		// our own cleared row; even an edit back to empty is a newer draft.
 		if (retractLocalEcho(sessionId, requestId) !== "owner") {
-			if (row() === cleared && !cleared?.currentInput) {
+			const restored =
+				!retry &&
+				row() === cleared &&
+				!cleared?.currentInput &&
+				(!onEchoPainted || Boolean(flight));
+			if (restored) {
 				if (flight)
 					useConversationInputStore
 						.getState()
@@ -183,16 +240,23 @@ export async function sendSideMessage(
 				else if (!composer)
 					useConversationInputStore.getState().setComposerText(sessionId, text);
 			}
-			useSideAdmissions.setState({
-				[sessionId]: {
-					...admission,
-					rendered,
-					error: userFacingMessage(
-						error,
-						t("ui.chat.canonical.send_failure.generic"),
-					),
-				},
-			});
+			const failed: FailedSend = {
+				...admission,
+				displaced: !restored,
+				rendered,
+				// Never bypass an expansion/budget check that failed before POST.
+				beforeAdmission: rendered === undefined ? beforeAdmission : undefined,
+				error: userFacingMessage(
+					error,
+					t("ui.chat.canonical.send_failure.generic"),
+				),
+			};
+			if (!restored) {
+				useFailedSideSends.setState((state) => ({
+					[sessionId]: [...(state[sessionId] ?? []), failed],
+				}));
+			}
+			useSideAdmissions.setState({ [sessionId]: failed });
 			return false;
 		}
 	} finally {
@@ -223,6 +287,7 @@ export function sideTranscript(
 	source: TranscriptState,
 	tab: SideCanvasTab,
 	admission?: Admission,
+	failures: readonly FailedSend[] = [],
 ) {
 	const pending = admission?.error ? undefined : admission;
 	const seqOf = (row: TranscriptState["records"][number]) =>
@@ -244,6 +309,7 @@ export function sideTranscript(
 				: source.records.findIndex(
 						(row) =>
 							row.id === pending?.requestId ||
+							failures.some((send) => send.requestId === row.id) ||
 							(row.kind === "notice" && row.id.startsWith("local:")) ||
 							(boundary !== undefined && (seqOf(row) ?? -1) >= boundary),
 					);
@@ -263,25 +329,33 @@ export function sideTranscript(
 	};
 	const echo = pending && records.find((row) => row.id === pending.requestId);
 	const owner = echo?.kind === "user" && !echo.local;
-	if (pending && !echo) {
-		// Hydration may replace a seeded local echo. Project it again by the
-		// same id without writing into the canonical or promoted history.
+	// Project recoverable receipts after a cold seed without writing them to
+	// canonical history. The owner's echo always wins, even after a lost ACK.
+	const delivered: string[] = [];
+	for (const send of pending && !echo ? [...failures, pending] : failures) {
+		const record =
+			transcript.records[transcript.index.get(send.requestId) ?? -1];
+		if (record?.kind === "user" && !record.local) {
+			delivered.push(send.requestId);
+			continue;
+		}
 		const media = pendingMessageMedia(
-			pending.requestId,
-			pending.input.images,
-			pending.input.files,
+			send.requestId,
+			send.input.images,
+			send.input.files,
 		);
 		transcript = appendPendingUser(
 			transcript,
-			pending.requestId,
-			pending.rendered ?? pending.text,
+			send.requestId,
+			send.rendered ?? send.text,
 			media.images,
-			pending.submittedAt,
+			send.submittedAt,
 			media.documents,
 		);
 	}
 	return {
 		transcript,
+		delivered,
 		atCut,
 		starting: Boolean(pending && !owner),
 		// Until a row has an ordinal, the receipt is its proof of membership.
@@ -303,16 +377,54 @@ const snapshots = new Map<
 	{ id: string; promise?: Promise<SideCanvasTab> }
 >();
 
+// Only the tab opened by this gesture may inherit its caret. The transient
+// intent is neither persisted with canvas state nor reused by tab reopens.
+const focusOrigins = new WeakMap<
+	SideCanvasTab,
+	{ origin: HTMLTextAreaElement; release: () => void }
+>();
+
+function queueSideFocus(tab: SideCanvasTab, origin: HTMLTextAreaElement) {
+	// A lazy canvas can mount after the command's own clear. That clear is
+	// programmatic, whereas any subsequent input event is a new gesture.
+	const release = () => {
+		focusOrigins.delete(tab);
+		origin.removeEventListener("input", release);
+		origin.removeEventListener("blur", release);
+	};
+	focusOrigins.set(tab, { origin, release });
+	origin.addEventListener("input", release);
+	// A nested handoff itself removes the originating field.
+	if (!origin.closest("[data-side-session]"))
+		origin.addEventListener("blur", release);
+}
+
+export function takeSideFocus(rootId: string, tab: SideCanvasTab) {
+	const intent = focusOrigins.get(tab);
+	if (!intent) return false;
+	const { origin, release } = intent;
+	release();
+	if (!sideRootIsCurrent(rootId)) return false;
+	// Opening a nested branch unmounts its submitting pane in this commit.
+	return (
+		document.activeElement === origin ||
+		(tab.parentId !== rootId &&
+			!origin.isConnected &&
+			document.activeElement === document.body)
+	);
+}
+
 export function startSideConversation(
 	rootId: string,
 	parentId: string,
 	question = "",
+	origin?: HTMLTextAreaElement | null,
 ): Promise<SideCanvasTab> {
 	const key = JSON.stringify([rootId, parentId, question]);
 	const previous = snapshots.get(key);
 	if (previous?.promise) return previous.promise;
 	const id = previous?.id ?? crypto.randomUUID();
-	const promise = snapshot(rootId, parentId, question, id).then(
+	const promise = snapshot(rootId, parentId, question, id, origin).then(
 		(tab) => {
 			snapshots.delete(key);
 			return tab;
@@ -331,14 +443,25 @@ async function snapshot(
 	parentId: string,
 	question: string,
 	requestId: string,
+	origin?: HTMLTextAreaElement | null,
 ) {
+	const row = () =>
+		useConversationInputStore.getState().inputByConversation[parentId];
+	const submitted = row();
+	// Leaving the editor even briefly relinquishes the gesture. Row identity
+	// also detects edits back to the same bytes, including attachment changes.
+	let ownsFocus = origin && origin === document.activeElement;
+	const relinquish = () => {
+		ownsFocus = false;
+	};
+	origin?.addEventListener("blur", relinquish);
 	const { data } = await desktopResult<{
 		data: SideBranch & { type: "side_snapshot" };
 	}>({
 		op: "sessions.side.create",
 		sessionId: parentId,
 		requestId,
-	});
+	}).finally(() => origin?.removeEventListener("blur", relinquish));
 	if (
 		data.type !== "side_snapshot" ||
 		!data.session_id ||
@@ -350,7 +473,27 @@ async function snapshot(
 	// Never pull focus or open the canvas on another conversation if the
 	// parent was switched while its owner was taking the snapshot.
 	const active = sideRootIsCurrent(rootId);
-	useCanvasStore.getState().openCanvasTab(rootId, tab, { openCanvas: active });
+	const handoff =
+		active &&
+		ownsFocus &&
+		document.activeElement === origin &&
+		row() === submitted;
+	if (origin && handoff) queueSideFocus(tab, origin);
+	// Moving to a different editor can mean moving INTO the tab that this
+	// snapshot would replace. Not focusing the new editor is not sufficient:
+	// the old one must stay mounted for the next keystroke.
+	const preserveActive = Boolean(
+		active &&
+			origin &&
+			!handoff &&
+			document.activeElement?.closest(
+				"[data-right-canvas-body], [data-side-session]",
+			),
+	);
+	useCanvasStore.getState().openCanvasTab(rootId, tab, {
+		openCanvas: active && !preserveActive,
+		preserveActive,
+	});
 	if (question) void sendSideMessage(tab.sessionId, question);
 	return tab;
 }

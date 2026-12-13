@@ -983,6 +983,12 @@ export function subscribeDesktopStream(
 			? { inlineUi: true }
 			: {}),
 	};
+	// A canvas pane is not a primary navigation: never adopt an observed
+	// main stream for it or retire the primary pane's pending prewarm.
+	if (args.sideConversation) {
+		onDecision?.("requested");
+		return openStreamTransport(args, onEvent);
+	}
 	const claim = takePrewarmedStream(args);
 	if (claim.record) {
 		onDecision?.("adopted");
@@ -1084,6 +1090,7 @@ export type DesktopStreamArgs = {
 	condensed?: boolean;
 	displayMode?: DesktopDisplayMode;
 	hideCrossSession?: boolean;
+	sideConversation?: boolean;
 };
 
 /**

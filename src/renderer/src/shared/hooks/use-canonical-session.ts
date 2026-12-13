@@ -3037,8 +3037,10 @@ export function useCanonicalSessionStream(
 		condensedHistory?: boolean;
 		displayMode?: DesktopDisplayMode;
 		hideCrossSession?: boolean;
+		sideConversation?: boolean;
 	} = {},
 ): CanonicalSessionHandle {
+	const sideConversation = options.sideConversation === true;
 	const openFrame = options.openFrame === true;
 	const inlineUi = options.inlineUi === true;
 	const journalOrder = options.journalOrder === true;
@@ -7049,6 +7051,7 @@ export function useCanonicalSessionStream(
 					sessionId,
 					epoch: reconnect.epoch,
 					afterSeq: reconnect.afterSeq,
+					...(sideConversation ? { sideConversation: true } : {}),
 					...(deltaResume ? { deltaResume: true } : {}),
 					openFrame: openFrameRef.current,
 					inlineUi,
@@ -7801,6 +7804,7 @@ export function useCanonicalSessionStream(
 		// An initial legacy-shaped subscription cannot acquire overlays simply
 		// because the capability poll finished; reopen with the fresh declaration.
 		inlineUi,
+		sideConversation,
 		journalOrder,
 		peerDeclarable,
 		peerScopedNow,

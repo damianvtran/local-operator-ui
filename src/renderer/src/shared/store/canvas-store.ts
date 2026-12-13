@@ -573,7 +573,7 @@ export type CanvasStoreState = {
 	openCanvasTab: (
 		conversationId: string,
 		tab: RightCanvasTab,
-		options?: { openCanvas?: boolean },
+		options?: { openCanvas?: boolean; preserveActive?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
 	closeCanvasTab: (
@@ -919,6 +919,20 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						conv.activeTabId,
 						tab,
 					);
+					// A delayed side snapshot may finish while another canvas editor
+					// has the caret. Insert the branch without unmounting that editor.
+					if (
+						options?.preserveActive &&
+						tab.kind === "side" &&
+						conv.activeTabId
+					) {
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: { ...conv, tabs },
+							},
+						};
+					}
 					const mode = viewModeForTab(tab);
 					const nextOpenTabs =
 						tab.kind === "document" &&
