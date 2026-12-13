@@ -20,8 +20,9 @@ export type ImportSource = {
 	label: string;
 	root: string;
 	detected: boolean;
-	sessionCount: number;
-	availability: ImportAvailability;
+	// Presence-only discovery has not inspected any conversation bodies.
+	sessionCount: number | null;
+	availability: ImportAvailability | null;
 	detail: string;
 };
 
@@ -123,8 +124,8 @@ type RawSource = {
 	label: string;
 	root: string;
 	detected: boolean;
-	session_count: number;
-	availability: ImportAvailability;
+	session_count: number | null;
+	availability: ImportAvailability | null;
 	detail: string;
 };
 
@@ -280,25 +281,32 @@ export async function fetchImportSources() {
 export async function fetchImportSessions(
 	source: ImportSourceName,
 	includeSubagents = false,
-): Promise<ImportSession[]> {
-	const result = await desktopResult<{ sessions: RawSession[] }>({
+): Promise<{ sessions: ImportSession[]; complete: boolean }> {
+	const result = await desktopResult<{
+		sessions: RawSession[];
+		complete?: boolean;
+	}>({
 		op: "imports.sessions",
 		source,
 		includeSubagents,
 	});
-	return result.sessions.map((session) => ({
-		source: session.source,
-		sourceId: session.source_id,
-		title: session.title ?? "",
-		cwd: session.cwd ?? "",
-		createdTs: session.created_ts,
-		updatedTs: session.updated_ts,
-		messageCount: session.message_count,
-		compactionCount: session.compaction_count,
-		kind: session.kind,
-		availability: session.availability,
-		parentSourceId: session.parent_source_id,
-	}));
+	return {
+		// Legacy cores have no partial-list marker. Only a complete list can prune.
+		complete: result.complete ?? true,
+		sessions: result.sessions.map((session) => ({
+			source: session.source,
+			sourceId: session.source_id,
+			title: session.title ?? "",
+			cwd: session.cwd ?? "",
+			createdTs: session.created_ts,
+			updatedTs: session.updated_ts,
+			messageCount: session.message_count,
+			compactionCount: session.compaction_count,
+			kind: session.kind,
+			availability: session.availability,
+			parentSourceId: session.parent_source_id,
+		})),
+	};
 }
 
 // Discovery makes mixed review available, but the serving core could change

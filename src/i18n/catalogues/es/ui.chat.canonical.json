@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "Mensaje de {name}",
 	"ui.chat.canonical.tool_group.worked_clause": "trabajó {duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ despertares} many {{count, number, ::group-off}+ de despertares} other {{count, number, ::group-off}+ despertares}}",
-	"ui.chat.canonical.wake.fired_at": "Despertar el {date}"
+	"ui.chat.canonical.wake.fired_at": "Despertar el {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "No se pudo actualizar esta lista de tareas. Inténtalo de nuevo."
 }

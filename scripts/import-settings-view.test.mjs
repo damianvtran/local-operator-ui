@@ -786,7 +786,7 @@ test("canonical scope preserves both source and ID, and Select all honors the re
 
 test("the control-plane endpoints map to the desktop import routes", () => {
 	assert.deepEqual(desktopEndpoint({ op: "imports.sources" }), {
-		path: "/v1/desktop/imports/sources",
+		path: "/v1/desktop/imports/sources?presence_only=true",
 		method: "GET",
 	});
 	assert.deepEqual(desktopEndpoint({ op: "imports.sessions", source: "omp" }), {

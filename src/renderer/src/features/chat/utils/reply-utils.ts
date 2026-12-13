@@ -42,6 +42,7 @@ import { v4 as uuidv4 } from "uuid";
  * much of the string is transport.
  */
 const REPLY_BLOCK = /^\s*<reply-to>([\s\S]*?)<\/reply-to>/;
+const LEADING_BLANK_LINES = /^(?:[ \t]*(?:\r\n?|\n))+/;
 
 /**
  * The leading quote markup a payload carries, and the payload after it.
@@ -76,6 +77,7 @@ export const splitReplyPrefix = (
  */
 export const parseReplies = (
 	content: string,
+	{ markdown = false }: { markdown?: boolean } = {},
 ): { replies: Reply[]; remainingContent: string } => {
 	const replies: Reply[] = [];
 	let rest = content;
@@ -94,7 +96,14 @@ export const parseReplies = (
 
 	// Whatever follows the run is the speaker's own words; the whitespace the
 	// run left behind - the join newline, any blank line - is not content.
-	return { replies, remainingContent: rest.trim() };
+	// The first nonblank line's indentation can make it a code example.
+	// Other callers (notably the composer) still want trimmed plain text.
+	return {
+		replies,
+		remainingContent: markdown
+			? rest.trimEnd().replace(LEADING_BLANK_LINES, "")
+			: rest.trim(),
+	};
 };
 
 /**

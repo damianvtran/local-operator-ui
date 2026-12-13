@@ -1,4 +1,6 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
+import { Checkbox } from "@shared/components/ui/checkbox";
+import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import type { Element, Root } from "hast";
 import type {
@@ -11,10 +13,13 @@ import type {
 	PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+	Children,
 	createContext,
+	isValidElement,
 	memo,
 	useContext,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -67,6 +72,12 @@ import {
 	nextInkStart,
 	retainInkPrefix,
 } from "../utils/streaming-ink";
+import {
+	ChecklistContext,
+	type ChecklistMarker,
+	checklistMarkers,
+	useChecklistItem,
+} from "./checklist";
 import { citationAwareAnchor } from "./credential-citation";
 import { remarkCredentialCitations } from "./credential-citation-remark";
 import { MarkdownImage } from "./markdown-image";
@@ -122,6 +133,10 @@ export type MarkdownStyleProps = {
 export type MarkdownInsert = { offset: number; node: ReactNode };
 
 type MarkdownRendererProps = {
+	checklistMessageId?: string;
+	/** The projection before display-only quote and summary extraction. */
+	checklistSource?: string;
+	checklistStart?: number;
 	/** Only settled assistant prose with positive local placement can read images. */
 	localImages?: boolean;
 	inserts?: readonly MarkdownInsert[];
@@ -495,7 +510,91 @@ const OTHER_REPLY_URL_TRANSFORM = replyUrlTransform(false);
  * the page, and the entry lives on THIS map so the citations map below inherits
  * it through its spread and no third map can be forgotten.
  */
+// The LRU shares the parsed tree across equal messages. Resolve the owner
+// through context *at render time*, never close over the first row in the cache.
+const TaskLines = createContext<ReadonlyMap<number, ChecklistMarker> | null>(
+	null,
+);
+
+function ChecklistLabel({
+	task,
+	children,
+}: { task: ChecklistMarker; children: ReactNode }) {
+	const id = useId();
+	const { checked, toggle, failed, retrying } = useChecklistItem(task);
+	return (
+		<>
+			<label
+				className="lo-checklist-row"
+				data-checked={checked}
+				htmlFor={id}
+				onClickCapture={(event) => {
+					// A drag is a copy, not a change to the row it crosses.
+					// The button and interactive descendants own their own clicks.
+					if (selectionTouches(event.currentTarget)) event.preventDefault();
+				}}
+			>
+				<Checkbox
+					id={id}
+					className="size-5 rounded-full motion-reduce:transition-none"
+					checked={checked}
+					onCheckedChange={toggle}
+					disabled={!toggle}
+				/>
+				<span>{children}</span>
+			</label>
+			{retrying && (
+				<output className="lo-checklist-note text-ink-muted text-meta">
+					{t("ui.chat.page_chrome.status_strip.retrying")}
+				</output>
+			)}
+			{failed && (
+				<span role="alert" className="lo-checklist-note text-danger text-meta">
+					{t("ui.chat.canonical.transcript.checklist_failed")}
+				</span>
+			)}
+		</>
+	);
+}
+
+function taskChildren(task: ChecklistMarker, content: ReactNode): ReactNode {
+	const nodes = Children.toArray(content);
+	// GFM inserts a disabled input directly in a tight item and in the first
+	// paragraph of a loose item. Do not wrap a child list in its parent's label.
+	const start = nodes.findIndex((child) => isValidElement(child));
+	const first = nodes[start];
+	if (!isValidElement<{ children?: ReactNode; type?: string }>(first))
+		return content;
+	if (first.type === "p") {
+		nodes[start] = <p key="task">{taskChildren(task, first.props.children)}</p>;
+		return nodes;
+	}
+	if (first.type !== "input" || first.props.type !== "checkbox") return content;
+	const boundary = nodes.findIndex(
+		(node) =>
+			isValidElement(node) &&
+			(node.type === "ol" ||
+				node.type === "ul" ||
+				node.type === "pre" ||
+				node.type === "blockquote"),
+	);
+	const end = boundary < 0 ? nodes.length : boundary;
+	return (
+		<>
+			<ChecklistLabel task={task}>{nodes.slice(start + 1, end)}</ChecklistLabel>
+			{nodes.slice(end)}
+		</>
+	);
+}
+
+const MarkdownListItem: Components["li"] = ({ node, children, ...rest }) => {
+	const lines = useContext(TaskLines);
+	const task = lines?.get((node?.position?.start.line ?? 0) - 1);
+	return <li {...rest}>{task ? taskChildren(task, children) : children}</li>;
+};
+
 const MARKDOWN_COMPONENTS: Components = {
+	li: MarkdownListItem,
 	a: MarkdownAnchor,
 	table: MarkdownTable,
 	/*
@@ -1192,6 +1291,9 @@ function placeMarkdownInserts(
 export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 	({
 		content,
+		checklistMessageId,
+		checklistSource,
+		checklistStart = 0,
 		styleProps,
 		className,
 		localImages,
@@ -1204,7 +1306,33 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		inserts,
 		streaming = false,
 	}) => {
-		const trimmed = useMemo(() => content.trim(), [content]);
+		const trimmed = useMemo(
+			() =>
+				checklistSource !== undefined || checklistMessageId
+					? content.trimEnd()
+					: content.trim(),
+			[content, checklistSource, checklistMessageId],
+		);
+		const owner = useContext(ChecklistContext);
+		const tasks = useMemo(
+			() =>
+				owner && checklistMessageId
+					? checklistMarkers(
+							checklistMessageId,
+							checklistSource ?? content,
+							checklistStart,
+							trimmed,
+						)
+					: null,
+			[
+				owner,
+				checklistMessageId,
+				checklistSource,
+				checklistStart,
+				content,
+				trimmed,
+			],
+		);
 		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			trimmed,
 			linkify,
@@ -1309,7 +1437,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				style={style}
 			>
 				<MarkdownInsertContext.Provider value={context}>
-					{contentTree}
+					<TaskLines.Provider value={tasks}>{contentTree}</TaskLines.Provider>
 				</MarkdownInsertContext.Provider>
 			</div>
 		);
