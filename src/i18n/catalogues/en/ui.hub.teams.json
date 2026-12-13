@@ -48,6 +48,7 @@
 	"ui.hub.teams.pulling": "Pulling…",
 	"ui.hub.teams.recency.created": "created {when}",
 	"ui.hub.teams.recency.updated": "updated {when}",
+	"ui.hub.teams.roster.cycle_note": "Already shown above",
 	"ui.hub.teams.subscription.description": "When on, new teams from this organization are added to this device. Turning it off keeps existing teams and their update settings.",
 	"ui.hub.teams.subscription.label": "Automatically add new teams",
 	"ui.hub.teams.subscription.load_failed": "Couldn’t load the subscription setting.",

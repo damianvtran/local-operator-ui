@@ -362,6 +362,7 @@ export const OrgTeamsList: React.FC<{
 						<li key={team.id} className="min-w-0">
 							<TeamGalleryItem
 								team={team}
+								catalogueTeams={teams}
 								actions={
 									<Button
 										ref={(node) => {

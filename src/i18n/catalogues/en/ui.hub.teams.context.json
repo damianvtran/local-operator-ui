@@ -252,6 +252,12 @@
 		},
 		"note": "ONE whole sentence, so the target language can put the time before the verb. It is used when updated_at supplied the date; the created sibling is used only when updated_at is missing or unparseable, and the two must stay distinguishable. Never put 'updated' over a creation date."
 	},
+	"ui.hub.teams.roster.cycle_note": {
+		"role": "quiet secondary note inside a nested team node in the roster org chart",
+		"tone": "plain, factual",
+		"length": "Short phrase fitting beneath a compact org chart card title.",
+		"note": "Shown when a team's roster references itself or an ancestor team higher up the same org chart branch, stopping infinite recursion. Never implies an error — just states that the team is already displayed higher in the tree."
+	},
 	"ui.hub.teams.subscription.description": {
 		"role": "Visible help and accessible description for the private Hub automatic team subscription switch",
 		"tone": "Quiet and factual; wraps on narrow screens.",

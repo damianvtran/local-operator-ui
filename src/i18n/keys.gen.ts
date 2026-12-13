@@ -11034,6 +11034,7 @@ export type MessageParams = {
 	"ui.hub.teams.pulling": undefined;
 	"ui.hub.teams.recency.created": { when: string };
 	"ui.hub.teams.recency.updated": { when: string };
+	"ui.hub.teams.roster.cycle_note": undefined;
 	"ui.hub.teams.subscription.description": undefined;
 	"ui.hub.teams.subscription.label": undefined;
 	"ui.hub.teams.subscription.load_failed": undefined;

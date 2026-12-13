@@ -126620,8 +126620,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "d3b172b1343ce3b9d59ca1dc16ac50db606cd59e27f583d463e7b9bd77d38de1",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "87b6d85dadca83ae6fd9fa9cecbe670102aee87a9b36b96ce0b2493337429bfd",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -126631,19 +126631,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-es",
+					"instance": "9b2deafaa610-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-es.json",
-					"receipt_sha256": "2fb1bb9c16af00543db68cba34b1d1dd14879f5f6e1bb20bd4314d5c4f98f69b",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-es.json",
+					"receipt_sha256": "29b192fed5ff62aa7bbdcd813bdea459d5f46c66d24facd9b4fd132164e45e0f",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -126751,6 +126752,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
 							"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "d3b172b1343ce3b9d59ca1dc16ac50db606cd59e27f583d463e7b9bd77d38de1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-es.json",
+							"receipt_sha256": "2fb1bb9c16af00543db68cba34b1d1dd14879f5f6e1bb20bd4314d5c4f98f69b",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -126973,8 +126997,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "81124443161a3d0a22e0f24743005525accabd8c858dcdd062cf704ee9c80a41",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "19b1863fa99a3811f12789d8d7aedb9d419f808e2d77bcb502fa751caad4679d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -126984,19 +127008,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-fr",
+					"instance": "9b2deafaa610-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-fr.json",
-					"receipt_sha256": "613588f0a087419935c20c831b69b500708fcdd36b94ccab22f67f1916ec16ef",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-fr.json",
+					"receipt_sha256": "d631b2bb0b053484631d5f84b029b89f0c31aedf12722fc9872b69fff70d87b8",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -127105,6 +127130,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
 							"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "81124443161a3d0a22e0f24743005525accabd8c858dcdd062cf704ee9c80a41",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-fr.json",
+							"receipt_sha256": "613588f0a087419935c20c831b69b500708fcdd36b94ccab22f67f1916ec16ef",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -127327,8 +127375,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "e43de765aafdf76d791da84f28d9193372984698d3b53aab0579abd03e18718b",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "87a860d216d1fbd1179c0fa7a9800ba2f209c4fc07144c83568bb6100a52b91d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -127338,19 +127386,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-hi",
+					"instance": "9b2deafaa610-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-hi.json",
-					"receipt_sha256": "b37faba106cb51ff30547e983883c9318cc0274276717c0fe76a77fa66fb7b18",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-hi.json",
+					"receipt_sha256": "66195d70fd88d1fad2b89c1f618413a7c895118d4d7bdd16c8570fc8dbb1bd00",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -127458,6 +127507,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
 							"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "e43de765aafdf76d791da84f28d9193372984698d3b53aab0579abd03e18718b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-hi.json",
+							"receipt_sha256": "b37faba106cb51ff30547e983883c9318cc0274276717c0fe76a77fa66fb7b18",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -127680,8 +127752,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "86ea1c41f9213619f146351ab6abfee8c7130dd1ccf9d0122ffee808f6097869",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "9830e29bc1a3ec5fa9c984b85237ec529d53581f6f351583e571aa516e8dba4b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -127691,19 +127763,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-ru",
+					"instance": "9b2deafaa610-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-ru.json",
-					"receipt_sha256": "9b7e47a60b01bd4b11874e8778055176b19f7b4c505ae5e733adbc16ee44f3c1",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-ru.json",
+					"receipt_sha256": "2b9c07988e69b4826c35a60bdd6b5100f3ea7c46d1e658513cd87a8cca74e922",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -127811,6 +127884,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
 							"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "86ea1c41f9213619f146351ab6abfee8c7130dd1ccf9d0122ffee808f6097869",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-ru.json",
+							"receipt_sha256": "9b7e47a60b01bd4b11874e8778055176b19f7b4c505ae5e733adbc16ee44f3c1",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -128033,8 +128129,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "930c93d1e199c9367b2693f1c7397edf7d14e9c42ef6c97cab72ddec9721fdf5",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "66f9b74bdfee934e28b5875ba9c134b862cb125d4bc1aed4dd738817b5d33970",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -128044,19 +128140,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-ur",
+					"instance": "9b2deafaa610-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-ur.json",
-					"receipt_sha256": "0c45a2f17bee19bd8402644a2907cd116ff230e4b3f8b1960b84d92b1b10169a",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-ur.json",
+					"receipt_sha256": "db0bd8b0385589991381a7d92eeb386555edd786904e9c9ea6049f4fceca659b",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -128165,6 +128262,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
 							"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "930c93d1e199c9367b2693f1c7397edf7d14e9c42ef6c97cab72ddec9721fdf5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-ur.json",
+							"receipt_sha256": "0c45a2f17bee19bd8402644a2907cd116ff230e4b3f8b1960b84d92b1b10169a",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -128404,8 +128524,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "2da60fc4fbd56975e206b0826991d1619e776e1435a7c1390540bfbdc5787522",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "cdd5d821d3100e37d5a07cf3a97dad108d153d92b6979aaf1befbb33ccd28039",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -128415,19 +128535,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-vi",
+					"instance": "9b2deafaa610-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-vi.json",
-					"receipt_sha256": "55a60b9d5b910a4207463efd67bea3f7a3670d30abf37c55e646bd23bd6db370",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-vi.json",
+					"receipt_sha256": "c71d0846bcdb089bc6709407bfd0765729c194ff0a12f66846d65ee453481a22",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -128536,6 +128657,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
 							"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "2da60fc4fbd56975e206b0826991d1619e776e1435a7c1390540bfbdc5787522",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-vi.json",
+							"receipt_sha256": "55a60b9d5b910a4207463efd67bea3f7a3670d30abf37c55e646bd23bd6db370",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
@@ -128775,8 +128919,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
-			"target_sha256": "3581aec12dffb600ef9975063b56d1601a7037e90b1a01894b7867bcc686dfd4",
+			"source_sha256": "a4452284be2bc2c113600822a92021c7642c312cf31e8b95abf7e94d9e7af500",
+			"target_sha256": "88216869b1d4188b707c624ca84ad8c048728d0fd6e698e7236819eabcd56ae2",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -128786,19 +128930,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "d0ae2b92110f-zh-CN",
+					"instance": "9b2deafaa610-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d0ae2b92110f-zh-CN.json",
-					"receipt_sha256": "9743220701de6c632572cccdea24945f626ea644b662aab8292f2f67aff1a7be",
-					"scope": "Five added private-hub subscription keys; unchanged translations retained."
+					"receipt": "i18n/receipts/9b2deafaa610-zh-CN.json",
+					"receipt_sha256": "c7e631af98edd026f8c965e312b6e5459ce45db97ff40b9c9d7d7859fd2b3fb8",
+					"scope": "ui.hub.teams.roster.cycle_note delta audit",
+					"note": "Independent audit of ui.hub.teams.roster.cycle_note: clean (0 blocker, 0 major, 0 minor, 0 nit). Separate translator and auditor sessions."
 				}
 			],
 			"status": "audited",
@@ -128906,6 +129051,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
 							"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+					"target_sha256": "3581aec12dffb600ef9975063b56d1601a7037e90b1a01894b7867bcc686dfd4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d0ae2b92110f-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d0ae2b92110f-zh-CN.json",
+							"receipt_sha256": "9743220701de6c632572cccdea24945f626ea644b662aab8292f2f67aff1a7be",
+							"scope": "Five added private-hub subscription keys; unchanged translations retained."
 						}
 					],
 					"status": "audited"
