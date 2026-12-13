@@ -521,24 +521,25 @@ function ChecklistLabel({
 	const { checked, toggle, failed } = useChecklistItem(task);
 	return (
 		<>
-			<span className="lo-checklist-row" data-checked={checked}>
+			<label
+				className="lo-checklist-row"
+				data-checked={checked}
+				htmlFor={id}
+				onClickCapture={(event) => {
+					// A drag is a copy, not a change to the row it crosses.
+					// The button and interactive descendants own their own clicks.
+					if (selectionTouches(event.currentTarget)) event.preventDefault();
+				}}
+			>
 				<Checkbox
 					id={id}
+					className="size-5 rounded-full motion-reduce:transition-none"
 					checked={checked}
 					onCheckedChange={toggle}
 					disabled={!toggle}
 				/>
-				<label
-					htmlFor={id}
-					onClickCapture={(event) => {
-						// Interactive descendants keep their own gesture. A drag is a copy,
-						// not a request to change the state of the row it crosses.
-						if (selectionTouches(event.currentTarget)) event.preventDefault();
-					}}
-				>
-					{children}
-				</label>
-			</span>
+				<span>{children}</span>
+			</label>
 			{failed && (
 				<span role="alert" className="block text-danger text-meta">
 					{t("ui.chat.canonical.transcript.checklist_failed")}

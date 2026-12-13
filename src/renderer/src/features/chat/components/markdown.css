@@ -279,38 +279,52 @@
 .lo-markdown li:has(> .lo-checklist-row, > p > .lo-checklist-row) {
 	list-style: none;
 }
-.lo-markdown ul.contains-task-list > li:not(.task-list-item) {
-	margin-inline-start: 1.5rem;
+/* Mixed lists keep real bullets, aligned with the task text. Scope this to
+   assistant checklists; ordinary Markdown elsewhere keeps its own layout. */
+.lo-markdown
+	ul.contains-task-list:has(.lo-checklist-row)
+	> li:not(.task-list-item) {
+	margin-inline-start: 2.875rem;
 	list-style: disc;
 }
 .lo-markdown
 	li:has(> .lo-checklist-row, > p > .lo-checklist-row)
 	> ul.contains-task-list {
-	padding-inline-start: 1.5rem;
+	padding-inline-start: 1.875rem;
 }
 .lo-markdown .lo-checklist-row {
 	display: flex;
 	align-items: flex-start;
-	gap: 0.55rem;
-	min-height: 1.5rem;
-}
-.lo-checklist-row > button {
-	margin-block-start: calc((1lh - 1rem) / 2);
-}
-.lo-checklist-row:hover > button {
-	border-color: var(--color-accent);
-}
-.lo-checklist-row > label {
-	min-width: 0;
-	flex: 1;
+	gap: 0.625rem;
+	min-height: 1.75rem;
+	padding-inline-start: 1rem;
 	cursor: pointer;
 	user-select: text;
 }
-.lo-checklist-row[data-checked="true"] > label {
-	color: var(--color-ink-muted);
+.lo-checklist-row > button {
+	line-height: inherit;
+	margin-block-start: max(0px, calc((1lh - 1.25rem) / 2));
+}
+.lo-checklist-row:hover > button {
+	border-color: var(--lo-accent);
+}
+.lo-checklist-row > span {
+	min-width: 0;
+	flex: 1;
+}
+.lo-markdown .lo-checklist-row > span strong {
+	color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lo-checklist-row > span {
+		transition: color var(--duration-fast) var(--ease-out-quart);
+	}
+}
+.lo-checklist-row[data-checked="true"] > span {
+	color: var(--lo-ink-muted);
 	text-decoration: line-through;
 	text-decoration-thickness: 1px;
-	text-decoration-color: var(--color-ink-dim);
+	text-decoration-color: var(--lo-ink-dim);
 }
 
 .lo-markdown ol {

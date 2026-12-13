@@ -1187,10 +1187,27 @@ test("assistant checklist: repeated rows stay independent across the Markdown ca
 			false,
 			false,
 		]);
+		const labels = container.querySelectorAll("label.lo-checklist-row");
+		assert.equal(labels.length, controls.length);
+		assert.equal(
+			labels[2].textContent.trim(),
+			"Coffee",
+			"a child label is not part of its parent",
+		);
+		assert.ok(
+			controls.every((node) => node.classList.contains("rounded-full")),
+		);
 		assert.equal(container.querySelectorAll("label a").length, 2);
+		const selection = dom.window.getSelection();
+		selection.selectAllChildren(labels[0]);
+		await act(async () => labels[0].click());
+		selection.removeAllRanges();
+		assert.equal(changes.length, 0, "a text selection must not toggle a task");
 		await act(async () =>
 			container.querySelectorAll("label strong")[1].click(),
 		);
+		assert.equal(labels[8].dataset.checked, "true");
+		assert.equal(labels[3].dataset.checked, "false");
 		assert.deepEqual(changes, [
 			{
 				message_id: "second",
