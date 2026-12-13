@@ -15,6 +15,24 @@ import type {
 	DesktopNotificationsList,
 } from "../../../../shared/desktop-control-contract";
 
+/** The aggregate covers the whole Inbox. Page-one rows only refine the
+ * identity at that exact maximum; their absence must not erase a callout. */
+export function sidebarAgentNotices(facts: DesktopNotificationsList) {
+	if (!facts.agent_unread_at_ms) return undefined;
+	const notices: Record<string, { atMs: number; itemKeys: string[] }> = {};
+	for (const [id, atMs] of Object.entries(facts.agent_unread_at_ms)) {
+		notices[id] = { atMs, itemKeys: [] };
+	}
+	for (const item of facts.items ?? []) {
+		if (item.source !== "notify" || item.read || item.dismissed) continue;
+		const notice = notices[item.session.id];
+		if (notice && item.updated_at === notice.atMs) {
+			notice.itemKeys.push(JSON.stringify([item.id, item.revision]));
+		}
+	}
+	return notices;
+}
+
 /** The four write verbs the cache updater understands (contract § 5.2). */
 export type NotificationVerb = "read" | "unread" | "dismiss" | "undismiss";
 

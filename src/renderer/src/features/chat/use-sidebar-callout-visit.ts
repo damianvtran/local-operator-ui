@@ -62,7 +62,14 @@ export function useSidebarCalloutVisit(
 				? previous.bySession
 				: undefined,
 		);
-		bySession.set(sessionId, callout.atMs);
+		// Reading the latest item in Inbox can move MAX(updated_at) back to
+		// a previous visit. Merge precisely what was pressed, never what
+		// happened to reach the query cache while the pane was connecting.
+		const stamps = new Map(bySession.get(sessionId));
+		const keys = new Set(stamps.get(callout.atMs));
+		for (const key of callout.itemKeys) keys.add(key);
+		stamps.set(callout.atMs, keys);
+		bySession.set(sessionId, stamps);
 		useCanonicalSessionsStore.setState({
 			readAckRearm: rearm,
 			visitedCallouts: { authority: callout.authority, bySession },

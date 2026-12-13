@@ -1009,7 +1009,7 @@ test("one accent dot for a reply, independent of a live ask, work and approval",
 	const [unavailable] = withQueuedAskStatuses([read], null);
 	assert.equal(sectionOf(unavailable, Date.now(), "active"), "unread");
 	const [notice] = withQueuedAskStatuses([read], new Map(), undefined, {
-		[read.session_id]: 111,
+		[read.session_id]: { atMs: 111, itemKeys: [] },
 	});
 	assert.equal(sectionOf(notice, Date.now(), "active"), "unread");
 	assert.doesNotMatch(cluster(notice, 0), /data-unread-dot|, unread/);
@@ -1025,7 +1025,7 @@ test("a new aggregate drops stale projection clocks and respects independent not
 		[local],
 		new Map([[id, 1]]),
 		new Map([[id, 10]]),
-		{ [id]: 20 },
+		{ [id]: { atMs: 20, itemKeys: [] } },
 	);
 	const [settled] = withQueuedAskStatuses(
 		[projected],
@@ -1045,8 +1045,8 @@ test("a new aggregate drops stale projection clocks and respects independent not
 		[projected],
 		new Map([[id, 1]]),
 		undefined,
-		{ [id]: 20 },
-		new Map([[id, 20]]),
+		{ [id]: { atMs: 20, itemKeys: [] } },
+		new Map([[id, new Map([[20, new Set()]])]]),
 	);
 	assert.equal(visited.agent_unread_at_ms, undefined);
 	assert.equal(sectionOf(visited, Date.now(), "active"), "unread");

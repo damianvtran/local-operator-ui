@@ -1074,6 +1074,7 @@ type MemoizedSessionRowProps = {
 	 */
 	openAsks: number | undefined;
 	calloutAuthority?: string;
+	calloutItems?: readonly string[];
 	current: boolean;
 	menuOpen: boolean;
 	dragging: boolean;
@@ -2302,12 +2303,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	// Notifications have a separate read surface, even on a row with both.
 	const hasAgentNotice = (row: CanonicalSessionRow) =>
-		(agentNotices?.[row.session_id] ?? row.agent_unread_at_ms ?? 0) > 0;
+		(agentNotices?.[row.session_id]?.atMs ?? row.agent_unread_at_ms ?? 0) > 0;
 	// A pinned chat may be held outside the current catalogue page.
 	const noticeScope =
 		sessions.some(hasAgentNotice) ||
 		Object.entries(pinFacts).some(
-			([id, fact]) => fact.pinned && (agentNotices?.[id] ?? 0) > 0,
+			([id, fact]) => fact.pinned && (agentNotices?.[id]?.atMs ?? 0) > 0,
 		);
 	const unreadCopy = markAllReadCopy(sessions, noticeScope);
 	const shedWidth = markAllReadShedWidth(unreadCopy.label);
@@ -4330,7 +4331,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * cursor.
 	 */
 	ladderHoldsRowsRef.current = page.remaining > 0 || view.hidden.length > 0;
-	const ladderStep = pageLimit(loads + 1) - pageLimit(loads);
+	const { next, add } = pageReveal(arranged, loads, heldIds, unreadFirst);
+	const ladderStep = pageLimit(next) - pageLimit(next - 1);
 	const tailMore = groupPaging && catalogueHead.tailCursor !== null;
 	/*
 	 * Whether the page foot is drawn, and what it says - one value each, because
@@ -4345,16 +4347,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * (design round 1, D1: "Show 23 more chats" drew 50).
 	 */
 	const pressFetchesTail = shouldFetchTail({
-		next: loads + 1,
+		next,
 		drawable: arranged.length,
 		groupPaging,
 		tailCursor: catalogueHead.tailCursor,
 	});
 	const footLabel = pageMoreLabel(
-		loads,
-		page.remaining > 0 && !pressFetchesTail
-			? pageReveal(arranged, loads, page.remaining, heldIds, unreadFirst)
-			: ladderStep,
+		next - 1,
+		pressFetchesTail ? ladderStep : add,
 	);
 	/*
 	 * THE FOOT'S PRESS: SPEND THE RUNG, AND FOLLOW THE CURSOR WHEN THE RUNG IS
@@ -4386,18 +4386,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * written back as the stored rung (`effectiveLoads` says what that means
 		 * for Time section); only a mode SWITCH leaves `view.loads` alone.
 		 */
-		const next = loads + 1;
 		setChatSidebarView({ ...view, loads: next });
-		// Against the rows the page can DRAW; see `shouldFetchTail`.
-		if (
-			shouldFetchTail({
-				next,
-				drawable: arranged.length,
-				groupPaging,
-				tailCursor: catalogueHead.tailCursor,
-			})
-		)
-			void fetchCatalogueTail();
+		if (pressFetchesTail) void fetchCatalogueTail();
 	};
 	/*
 	 * WHETHER ANYTHING IS VIEWER-SET, which is what the band's middle button's
@@ -5105,6 +5095,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				tagDraggable={tagDraggable}
 				openAsks={asksBySession?.get(id)}
 				calloutAuthority={row.agent_unread_at_ms ? authority : undefined}
+				calloutItems={agentNotices?.[id]?.itemKeys}
 				current={currentRowId !== undefined && currentRowId === id}
 				menuOpen={openMenuRowId === id}
 				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
@@ -5243,7 +5234,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			onSelectConversation(
 				row.session_id,
 				sidebarReadToken(row.attention),
-				atMs && atMs > 0 ? { atMs, authority } : undefined,
+				atMs && atMs > 0
+					? {
+							atMs,
+							authority,
+							itemKeys: agentNotices?.[row.session_id]?.itemKeys ?? [],
+						}
+					: undefined,
 			);
 		};
 		/*
@@ -7282,6 +7279,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (target && !target.closest("[hidden]")) {
 				holdPageAnchor(list, anchor);
 				target.focus({ preventScroll: true });
+			} else if (sectionTagGroups) {
+				// The last question can return to a folded folder. The same tag
+				// occurs in multiple sections; follow the actual destination,
+				// not the first chevron with its name. Never unfold on expiry.
+				const folders = { pinned: pinnedTagGroups, ...sectionTagGroups.groups };
+				for (const [scope, groups] of Object.entries(folders)) {
+					const folder = groups?.find((group) =>
+						group.rows.some((row) => row.session_id === anchor.id),
+					);
+					if (!folder) continue;
+					const disclosure = list.querySelector<HTMLElement>(
+						`[data-chat-section="${scope}"] [${TAG_TOGGLE_STOP_ATTR}="${CSS.escape(folder.id)}"][aria-expanded="false"]`,
+					);
+					if (disclosure && !disclosure.closest("[hidden]")) disclosure.focus();
+					break;
+				}
 			}
 		}
 		applyRowStop(rowStopRef.current);

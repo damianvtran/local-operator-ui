@@ -68,6 +68,7 @@ import {
 	mergeWindowForReel,
 	prependSeenToWindow,
 	reconcileWindowWithFacts,
+	sidebarAgentNotices,
 } from "./notifications-model";
 
 export const notificationKeys = {
@@ -179,7 +180,7 @@ export function useUnreadAgentNotices(enabled: boolean) {
 			queryKey: notificationKeys.facts("all"),
 			queryFn: () => readNotificationsFacts("all"),
 			enabled: enabled && provided,
-			select: (facts) => facts.agent_unread_at_ms,
+			select: sidebarAgentNotices,
 			retry: retryDesktopQuery,
 			staleTime: 5_000,
 		},

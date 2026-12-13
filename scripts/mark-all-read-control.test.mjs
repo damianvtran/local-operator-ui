@@ -321,8 +321,8 @@ export const useDesktopCapabilities = () => ({
 export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
-	"@features/notifications/notifications-api":
-		"export const useUnreadAgentNotices = () => globalThis.__agentNotices;",
+	"@features/notifications/notifications-api": `import { sidebarAgentNotices } from "@features/notifications/notifications-model";
+		export const useUnreadAgentNotices = () => sidebarAgentNotices({agent_unread_at_ms:globalThis.__agentNotices,items:globalThis.__noticeItems});`,
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	/*
@@ -912,9 +912,11 @@ test("reopening the selected row reads its retained reply, not the ambient turn 
 				},
 			],
 		);
-		assert.equal(
-			store.getState().visitedCallouts.bySession.get(SESSION),
-			globalThis.__agentNotices[SESSION],
+		assert.ok(
+			store
+				.getState()
+				.visitedCallouts.bySession.get(SESSION)
+				.has(globalThis.__agentNotices[SESSION]),
 		);
 		assert.ok(!button(SESSION).querySelector("[data-unread-dot]"));
 		assert.ok(!button(SESSION).classList.contains("gap-2"));
@@ -1096,6 +1098,63 @@ test("a deliberate live visit retires only the pressed sidebar callout, without 
 		);
 		await harness.click(button());
 		assert.equal(section(), "today", "selected-row re-press");
+		// Reading only the newest notice in Inbox exposes the previous maximum.
+		const refresh = async (atMs) => {
+			globalThis.__agentNotices = { [SESSION]: atMs };
+			await act(async () => store.setState({ sessions: [{ ...row }] }));
+		};
+		const older = {
+			id: "n_old",
+			source: "notify",
+			session: { id: SESSION },
+			revision: 1,
+			updated_at: 125,
+			read: false,
+			dismissed: false,
+		};
+		const other = { ...older, id: "n_other", priority: "low" };
+		globalThis.__noticeItems = [older];
+		await refresh(125);
+		await harness.click(button());
+		assert.equal(section(), "today");
+		globalThis.__noticeItems = [];
+		await refresh(125);
+		assert.equal(section(), "today", "page eviction is not a new notice");
+		globalThis.__noticeItems = [older, other];
+		await refresh(125);
+		assert.equal(
+			section(),
+			"unread",
+			"a distinct low-priority notice in the same millisecond promotes",
+		);
+		await render(false);
+		await harness.click(button());
+		globalThis.__noticeItems = [older, { ...other, revision: 2 }];
+		await refresh(125);
+		await render(true);
+		assert.equal(
+			section(),
+			"unread",
+			"the press cannot spend a newer revision during navigation",
+		);
+		await harness.click(button());
+		assert.equal(section(), "today");
+		globalThis.__noticeItems = [
+			older,
+			{ ...other, revision: 2, read: true },
+			{ ...other, id: "foreign", session: { id: OTHER } },
+			{ ...other, id: "ask", source: "ask" },
+		];
+		await refresh(125);
+		assert.equal(
+			section(),
+			"today",
+			"reading one item does not resurface another",
+		);
+		await refresh(123);
+		assert.equal(section(), "today", "a visited older notice stays retired");
+		await refresh(122);
+		assert.equal(section(), "unread", "an unvisited older notice must promote");
 		assert.deepEqual(
 			requests.filter(
 				({ op }) => op === "sessions.seen" || op.startsWith("notifications."),
@@ -1113,6 +1172,7 @@ test("a deliberate live visit retires only the pressed sidebar callout, without 
 		});
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__agentNotices = undefined;
+		globalThis.__noticeItems = undefined;
 	}
 });
 
@@ -1201,9 +1261,8 @@ test("an abandoned or refused visit cannot consume a callout, even after a later
 		await act(async () => store.setState({ sessions: [{ ...row }] }));
 		await paint(live);
 		assert.ok(promoted(), "a new notice landed during navigation");
-		assert.equal(
-			store.getState().visitedCallouts?.bySession.get(SESSION),
-			211,
+		assert.ok(
+			store.getState().visitedCallouts?.bySession.get(SESSION).has(211),
 			"the fresh press belonged to the new account",
 		);
 		await harness.click(button());
@@ -1231,6 +1290,130 @@ test("an abandoned or refused visit cannot consume a callout, even after a later
 		globalThis.__agentNotices = undefined;
 	}
 });
+
+const refreshQuestions = async (harness, rows) => {
+	await act(async () => {
+		harness.queryClient.setQueryData(
+			FLEET_ASKS_QUERY_KEY,
+			rows.map(({ session_id }, index) => ({
+				ask_id: `q${index}`,
+				session_id,
+				status: "open",
+			})),
+		);
+		await new Promise((resolve) => notifyManager.schedule(resolve));
+	});
+	await settleFrames();
+};
+
+for (const pinned of [true, false]) {
+	test(`the last ask returns focus to a folded ${pinned ? "Pinned" : "Running"} tag disclosure`, async () => {
+		const { chatSidebarView: view, setChatSidebarView } =
+			preferences.getState();
+		const savedDisclosures = localStorage.getItem("chat-sidebar-disclosures");
+		const tag = { id: "work", name: "Work", order: 0, conversations: 2 };
+		globalThis.__ack = async (request) =>
+			request.op === "tags.list" ? { tags: [tag] } : defaultAck(request);
+		globalThis.__sidebarFeatures = { session_pins: 1, session_tags: 1 };
+		setChatSidebarView({
+			...view,
+			tagsEnabled: true,
+			pins: pinned ? [OTHER, SESSION] : [],
+		});
+		const rows = PILE.map((row) => ({
+			...row,
+			status: BUSY,
+			attention: undefined,
+			pinned,
+			tags: [tag],
+			primary: tag.id,
+		}));
+		const harness = await mount([
+			...rows,
+			{
+				session_id: "c3d4e5f6a7b8",
+				title: "Next",
+				updated_at: Date.now() / 1000,
+			},
+		]);
+		const toggle = () =>
+			harness.container.querySelector(
+				`[data-chat-section="${pinned ? "pinned" : "running"}"] [data-chat-tag-toggle="work"]`,
+			);
+		const button = () =>
+			harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+		try {
+			await refreshQuestions(harness, [rows[0]]);
+			await harness.click(toggle());
+			await act(async () => button().focus());
+			assert.ok(document.activeElement === button());
+			await refreshQuestions(harness, []);
+			assert.ok(
+				!button(),
+				`unexpected row in ${button()?.closest("[data-chat-section]")?.dataset.chatSection}`,
+			);
+			assert.equal(toggle().getAttribute("aria-expanded"), "false");
+			assert.ok(
+				document.activeElement === toggle(),
+				`focus landed on ${document.activeElement.tagName}`,
+			);
+			await harness.press("ArrowDown");
+			assert.ok(document.activeElement.hasAttribute("data-chat-tag-header"));
+		} finally {
+			await harness.unmount();
+			globalThis.__ack = defaultAck;
+			globalThis.__sidebarFeatures = undefined;
+			setChatSidebarView(view);
+			if (savedDisclosures === null)
+				localStorage.removeItem("chat-sidebar-disclosures");
+			else localStorage.setItem("chat-sidebar-disclosures", savedDisclosures);
+		}
+	});
+}
+
+for (const mixed of [true, false]) {
+	test(`one Show more press reveals a chat past ${mixed ? "a promoted pin, notices and live rows" : "two rungs of idle questions"}`, async () => {
+		const { chatSidebarView: view, setChatSidebarView } =
+			preferences.getState();
+		const now = Date.now();
+		const rows = Array.from({ length: mixed ? 26 : 51 }, (_, index) => ({
+			session_id: (0xa00000000000 + index).toString(16),
+			title: `Report ${index}`,
+			updated_at: (now - index * 500) / 1000,
+			pinned: mixed && index === 0,
+			status: mixed && index >= 10 && index < 25 ? BUSY : COMPLETE,
+		}));
+		globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
+		globalThis.__agentNotices = mixed
+			? Object.fromEntries(
+					rows.slice(1, 10).map((row, i) => [row.session_id, 40 + i]),
+				)
+			: {};
+		setChatSidebarView({
+			...view,
+			loads: 0,
+			pins: mixed ? [rows[0].session_id] : [],
+		});
+		const harness = await mount(rows);
+		const more = () =>
+			harness.container.querySelector("[data-sidebar-page-more]");
+		const count = () =>
+			harness.container.querySelectorAll("[data-session-row-button]").length;
+		try {
+			await refreshQuestions(harness, rows.slice(0, mixed ? 1 : -1));
+			assert.equal(count(), rows.length - 1);
+			assert.equal(more().textContent.trim(), "Show 1 more chat");
+			await harness.click(more());
+			assert.equal(count(), rows.length);
+			assert.ok(!more());
+		} finally {
+			await harness.unmount();
+			setChatSidebarView(view);
+			globalThis.__sidebarFeatures = undefined;
+			globalThis.__agentNotices = undefined;
+		}
+	});
+}
 
 test("fleet questions lead Unread once; answering or expiry restores work and the original pin order", async () => {
 	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();

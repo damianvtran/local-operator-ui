@@ -744,37 +744,36 @@ export function pageMoreLabel(loads: number, remaining: number): string {
  * revealing 14, because one of the fifteen positions in the next slice was a
  * live row already on screen.
  *
- * ZERO IS A RUNG-ONLY PRESS, and it is why there is a fallback rather than a
- * clamp: when every row in the slice is live (each already drawn), the press
- * still moves the ladder's rung and the daemon's own tail may answer with rows -
- * so the sentence states the bounded step as before rather than offering
- * `Show 0 more chats`. Reachable only with step-many live rows below the cut,
- * which is why the fallback is a sentence and not a second control.
+ * A whole rung can already be visible (questions, live work or held rows).
+ * Skip such rungs in the SAME press. Stop at the first productive slice or
+ * beyond the held catalogue, where the press can follow the tail cursor.
  */
 export function pageReveal(
 	ordered: readonly CanonicalSessionRow[],
 	loads: number,
-	remaining: number,
 	heldIds?: readonly (string | undefined)[],
 	unreadFirst = false,
-): number {
-	const step = pageLimit(loads + 1) - pageLimit(loads);
-	const from = pageLimit(loads);
-	const to = Math.min(from + step, ordered.length);
-	let visible = 0;
-	for (let index = from; index < to; index += 1) {
-		if (
-			visiblePastCut(
-				ordered[index] as CanonicalSessionRow,
-				heldIds,
-				unreadFirst,
+): { next: number; add: number } {
+	let next = loads;
+	let index = pageLimit(loads);
+	let add = 0;
+	let limit: number;
+	do {
+		next += 1;
+		limit = pageLimit(next);
+		for (; index < limit && index < ordered.length; index += 1) {
+			if (
+				!visiblePastCut(
+					ordered[index] as CanonicalSessionRow,
+					heldIds,
+					unreadFirst,
+				)
 			)
-		)
-			visible += 1;
-	}
-	const add = Math.max(0, to - from - visible);
-	if (add > 0) return add;
-	return Math.max(0, Math.min(step, remaining));
+				add += 1;
+		}
+		// At an exact boundary advance once more so a tail-only press fetches.
+	} while (add === 0 && limit <= ordered.length);
+	return { next, add };
 }
 
 /**

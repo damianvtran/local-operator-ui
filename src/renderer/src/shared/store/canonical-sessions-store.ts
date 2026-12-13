@@ -4471,7 +4471,17 @@ export async function admitChatDraft(
 	}
 }
 
-export type SidebarCallout = { atMs: number; authority: string };
+export type SidebarCallout = {
+	atMs: number;
+	authority: string;
+	itemKeys: readonly string[];
+};
+/** Per session, keep each exact aggregate stamp and its observed item revisions.
+ * A visit is not a high-water mark: older unseen notices can surface later. */
+export type SidebarCalloutVisits = ReadonlyMap<
+	string,
+	ReadonlyMap<number, ReadonlySet<string>>
+>;
 
 /**
  * One press of a conversation, as the read receipt's re-arm reads it.
@@ -5771,7 +5781,7 @@ type CanonicalSessionsState = {
 	/** Window-local only. The Inbox remains the authority on notification reads. */
 	visitedCallouts: {
 		authority: string;
-		bySession: ReadonlyMap<string, number>;
+		bySession: SidebarCalloutVisits;
 	} | null;
 	/**
 	 * Stamp one press of a conversation for the read receipt's re-arm.

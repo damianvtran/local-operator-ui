@@ -58,8 +58,7 @@ globalThis.localStorage = {
 const ROOT = process.cwd();
 const SIDEBAR = "src/renderer/src/features/chat/components/chat-sidebar.tsx";
 // D1: the foot label's wiring (see the case that reads them).
-const RE_FOOT_LABEL_STEP_WHEN_FETCHING =
-	/page\.remaining > 0 && !pressFetchesTail\s*\?\s*pageReveal\(/;
+const RE_FOOT_LABEL_STEP_WHEN_FETCHING = /pressFetchesTail \? ladderStep : add/;
 const RE_FOOT_FETCH_DECISION = /const pressFetchesTail = shouldFetchTail\(/;
 
 /*
@@ -1504,7 +1503,7 @@ test("promotions keep the pointer and keyboard targets beyond the cut, not the i
 	assert.deepEqual(page.rows, [...ordered.slice(0, 10), rows[8], rows[9]]);
 	assert.equal(page.lifted, false);
 	assert.equal(page.remaining, 3);
-	assert.equal(pageReveal(ordered, 0, page.remaining, heldIds), 3);
+	assert.deepEqual(pageReveal(ordered, 0, heldIds), { next: 1, add: 3 });
 	const released = pageRows(ordered, { limit: 10 });
 	assert.deepEqual(released.rows, ordered.slice(0, 10));
 	assert.equal(released.remaining, 5);
@@ -1543,7 +1542,7 @@ test("every open ask leads ordinary Unread, even past the cut, without changing 
 		assert.equal(page.rows.length, 12);
 		assert.equal(page.lifted, false);
 		assert.equal(page.remaining, 2);
-		assert.equal(pageReveal(ordered, 0, page.remaining, [], true), 2);
+		assert.deepEqual(pageReveal(ordered, 0, [], true), { next: 1, add: 2 });
 		const flat = pageOrder(entries, order, "active");
 		assert.equal(pageRows(flat, { limit: 10 }).rows.length, 10);
 	}
@@ -2610,10 +2609,10 @@ test("tag mode: the page starts on the held 50-row head without rewriting loads"
 		/const loads = effectiveLoads\(\{ groupBy, loads: view\.loads \}\);/,
 	);
 	assert.match(source, /limit: pageLimit\(loads\),/);
-	assert.match(source, /const next = loads \+ 1;/);
+	assert.match(source, /setChatSidebarView\(\{ \.\.\.view, loads: next \}\)/);
 	assert.match(
 		source,
-		/pageReveal\(arranged, loads, page\.remaining, heldIds, unreadFirst\)/,
+		/const \{ next, add \} = pageReveal\(arranged, loads, heldIds, unreadFirst\)/,
 	);
 	assert.equal(
 		pageLimit(effectiveLoads({ groupBy: "tag", loads: 0 }) + 1),

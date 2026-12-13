@@ -3,6 +3,8 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
 	type CanonicalSessionRow,
+	type SidebarCallout,
+	type SidebarCalloutVisits,
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
 import {
@@ -411,8 +413,8 @@ export function withQueuedAskStatuses(
 	rows: readonly CanonicalSessionRow[],
 	asksBySession: ReadonlyMap<string, number> | null | undefined,
 	openedAt?: ReadonlyMap<string, number>,
-	notifications?: Readonly<Record<string, number>>,
-	visitedCallouts?: ReadonlyMap<string, number>,
+	notifications?: Readonly<Record<string, Omit<SidebarCallout, "authority">>>,
+	visitedCallouts?: SidebarCalloutVisits,
 ): CanonicalSessionRow[] {
 	return rows.map((row) => {
 		const id = row.session_id;
@@ -421,6 +423,11 @@ export function withQueuedAskStatuses(
 			(asksBySession && row.locality !== "remote" ? 0 : undefined);
 		const resolved = withQueuedAskStatus(row, count);
 		const notice = notifications?.[id];
+		const seen = notice && visitedCallouts?.get(id)?.get(notice.atMs);
+		// Page eviction (no keys) cannot undo a visit, but a new item or
+		// revision at the same millisecond is an independent callout.
+		const visited =
+			notice && seen && notice.itemKeys.every((key) => seen.has(key));
 		// Only the aggregate knows that a previously open question is gone.
 		// No aggregate response (or a remote row) retains the wire fallback.
 		const open = count ?? resolved.asks_open;
@@ -439,8 +446,7 @@ export function withQueuedAskStatuses(
 			...resolved,
 			asks_open: open,
 			ask_opened_at_ms: ask,
-			agent_unread_at_ms:
-				visitedCallouts?.get(id) === notice ? undefined : notice,
+			agent_unread_at_ms: visited ? undefined : notice?.atMs,
 		};
 	});
 }
