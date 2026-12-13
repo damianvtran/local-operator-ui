@@ -1,5 +1,6 @@
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import type { Element } from "hast";
 import type { FC, ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { unconfirmedChipLabel, unconfirmedHover } from "./credential-capture";
@@ -122,6 +123,7 @@ export const CredentialCitationChip: FC<{
  * (whose own props are narrower) be passed without a cast.
  */
 type CitationFallbackProps = {
+	node?: Element;
 	href?: string;
 	title?: string;
 	children?: ReactNode;
@@ -164,7 +166,7 @@ const citationOfLink = (
  */
 export const citationAwareAnchor =
 	(fallback: FC<CitationFallbackProps>): Components["a"] =>
-	({ href, title, children }) => {
+	({ node, href, title, children }) => {
 		const citation = citationOfLink(href, children);
 		if (citation === null) {
 			// Capitalised so JSX treats it as the component it is rather than as an
@@ -172,7 +174,7 @@ export const citationAwareAnchor =
 			// carry a second one.
 			const Fallback = fallback;
 			return (
-				<Fallback href={href} title={title}>
+				<Fallback node={node} href={href} title={title}>
 					{children}
 				</Fallback>
 			);

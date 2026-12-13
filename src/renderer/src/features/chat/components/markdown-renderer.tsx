@@ -356,17 +356,30 @@ const SessionMentionAwareAnchor: FC<{
 	);
 };
 
+// Track HAST anchor elements whose malformed `session:` href was blanked by
+// `LINK_URL_TRANSFORM` so `MarkdownAnchorBase` renders them as plain `<span>`
+// prose (matching `ProjectMarkdown`) without altering `defaultUrlTransform`'s
+// existing `<a href="">` contract for unrelated unlisted schemes (`javascript:`,
+// `data:`, `vbscript:`, `ftp:`). Keyed by HAST element identity (same WeakMap
+// pattern as `markdown-image-path.ts`), so evicted trees retain no state.
+const blankedSessionNodes = new WeakSet<Readonly<Element>>();
+
 const MarkdownAnchorBase: FC<{
+	node?: Element;
 	href?: string;
 	children?: React.ReactNode;
 	pillsEnabled: boolean;
-}> = ({ href, children, pillsEnabled }) => {
-	// Intercept any `session:` scheme BEFORE regular link handling so ordinary
-	// links never subscribe to the sessions store, and malformed or disabled
-	// `session:` links degrade to plain text rather than falling through to
-	// `target="_blank"` / `shell.openExternal`.
-	if (typeof href === "string" && isSessionScheme(href)) {
-		const sessionId = parseSessionHref(href);
+}> = ({ node, href, children, pillsEnabled }) => {
+	// Intercept any `session:` link — whether live (`session://<valid_id>`) or
+	// previously blanked as malformed by `LINK_URL_TRANSFORM` — BEFORE regular
+	// link handling so ordinary links never subscribe to the sessions store, and
+	// malformed, disabled (`pillsEnabled=false`), or provider-less `session:`
+	// mentions degrade to plain `<span>` text instead of `target="_blank"`.
+	if (
+		(node && blankedSessionNodes.has(node)) ||
+		(typeof href === "string" && isSessionScheme(href))
+	) {
+		const sessionId = typeof href === "string" ? parseSessionHref(href) : null;
 		if (pillsEnabled && sessionId !== null) {
 			return (
 				<SessionMentionAwareAnchor sessionId={sessionId}>
@@ -388,11 +401,14 @@ const MarkdownAnchorBase: FC<{
 	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
 };
 
-const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = (
-	props,
-) => <MarkdownAnchorBase {...props} pillsEnabled={true} />;
+const MarkdownAnchor: FC<{
+	node?: Element;
+	href?: string;
+	children?: React.ReactNode;
+}> = (props) => <MarkdownAnchorBase {...props} pillsEnabled={true} />;
 
 const MarkdownAnchorNoPills: FC<{
+	node?: Element;
 	href?: string;
 	children?: React.ReactNode;
 }> = (props) => <MarkdownAnchorBase {...props} pillsEnabled={false} />;
@@ -466,37 +482,44 @@ const handleFileAnchorClick = (
 };
 
 /**
- * `file:` is preserved IN THE ONE FORM `classifyHref` CLASSIFIES, and everything
- * else is the library's own answer. `defaultUrlTransform`'s safe list is
- * `https?|ircs?|mailto|xmpp`, so a HAND-WRITTEN `[report](file:///tmp/a.pdf)`
- * renders as `<a href="">` - an inert anchor with no target attributes and
- * therefore no toolbar, which made `classifyHref`'s `file://` branch unreachable
- * in the app (round 1, review M1). The operator asked for the affordances on
- * markdown-captured links too, so the branch is made real instead of deleted:
- * `file://` survives, and `javascript:`, `data:`, `vbscript:`, `ftp:`, `blob:`,
- * `about:blank` and every other unlisted scheme - including the `file:`-prefixed
- * shapes `classifyHref` does not classify - still blank out exactly as the
- * library intends (asserted in `scripts/chat-link-affordances.test.mjs`).
+ * `file:` is preserved IN THE ONE FORM `classifyHref` CLASSIFIES, valid
+ * `session://<id>` mentions are preserved IN THE ONE FORM `parseSessionHref`
+ * VALIDATES, and everything else is the library's own answer.
+ * `defaultUrlTransform`'s safe list is `https?|ircs?|mailto|xmpp`, so a
+ * HAND-WRITTEN `[report](file:///tmp/a.pdf)` renders as `<a href="">` - an
+ * inert anchor with no target attributes and therefore no toolbar, which made
+ * `classifyHref`'s `file://` branch unreachable in the app (round 1, review
+ * M1). Both `file://` (classified local paths) and valid `session://<id>`
+ * hrefs survive here for `key === "href"`, while `javascript:`, `data:`,
+ * `vbscript:`, `ftp:`, `blob:`, `about:blank`, unclassified `file:` shapes,
+ * and malformed `session:` hrefs still blank out exactly as the library
+ * intends (asserted in `scripts/chat-link-affordances.test.mjs` and
+ * `scripts/session-mention-pill.test.mjs`). Malformed `session:` HAST nodes
+ * are tagged in `blankedSessionNodes` so `MarkdownAnchorBase` renders them as
+ * plain `<span>` prose rather than a dead underlined `<a href="">`.
  *
  * Only `href` is exempted. Even local assistant images never receive a `file:`
- * src: their path travels separately from the browser URL (see below).
+ * or `session:` src: local image paths travel separately from the browser URL
+ * (see below).
  *
  * Exported so the scheme matrix can be asserted directly, on the function rather
  * than on the handful of shapes a markdown destination can carry: `[x](…)` cannot
  * express a leading space or a control character, and the two shapes round 2's
  * code review found preserved-but-unclassified (`file:/tmp/a.pdf`,
  * `file:javascript:alert(1)`) are exactly the ones a markdown-authoring corpus
- * would not have produced anyway. `scripts/chat-link-affordances.test.mjs` binds
- * the invariant that matters: EVERY href this returns unchanged is a shape
- * `classifyHref` calls a file, so nothing reaches `shell.openExternal`
- * unclassified.
+ * would not have produced anyway. `scripts/chat-link-affordances.test.mjs` and
+ * `scripts/session-mention-pill.test.mjs` bind the invariant that matters:
+ * EVERY `file:` href returned unchanged is classified as a file and EVERY
+ * `session:` href returned unchanged passes `parseSessionHref`, so nothing
+ * reaches `shell.openExternal` unclassified.
  */
-export const LINK_URL_TRANSFORM: UrlTransform = (url, key) => {
-	if (
-		key === "href" &&
-		(isClassifiedFile(url) || parseSessionHref(url) !== null)
-	)
-		return url;
+export const LINK_URL_TRANSFORM: UrlTransform = (url, key, node) => {
+	if (key === "href") {
+		if (isClassifiedFile(url) || parseSessionHref(url) !== null) return url;
+		if (node && isSessionScheme(url)) {
+			blankedSessionNodes.add(node);
+		}
+	}
 	return defaultUrlTransform(url);
 };
 

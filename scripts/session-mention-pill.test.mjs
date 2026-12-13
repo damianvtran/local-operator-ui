@@ -180,6 +180,7 @@ writeFileSync(uiOutfile, uiBundle.outputFiles[0].text);
 const uiMod = await import(pathToFileURL(uiOutfile).href);
 const {
 	SessionMentionPill,
+	resolveSessionMentionStatus,
 	SessionNavigatorProvider,
 	MarkdownRenderer,
 	StreamingMarkdown,
@@ -242,6 +243,9 @@ const unmountAll = async () => {
 	}
 	document.body.innerHTML = "";
 	seedSessions([]);
+	act(() => {
+		useCanonicalSessionsStore.setState({ temporaryChats: false });
+	});
 };
 
 afterEach(unmountAll);
@@ -416,17 +420,36 @@ test("MarkdownRenderer renders session pills with navigator, degrades cleanly on
 	assert.equal(pill.hasAttribute("data-lo-kind"), false);
 	assert.equal(pill.hasAttribute("data-lo-target"), false);
 	assert.ok(pill.className.includes("lo-session-pill"));
-	assert.ok(pill.className.includes("max-w-[14rem]"));
+	// D3: responsive width cap stays <= 14rem on wide lanes and <= 100% in narrow columns.
+	assert.ok(pill.className.includes("max-w-[min(14rem,100%)]"));
+	assert.ok(pill.className.includes("min-w-0"));
 	const titleSpan = pill.querySelector("span.truncate");
 	assert.ok(titleSpan, "pill label must have truncate class");
 	assert.equal(titleSpan.textContent, row.title);
-	// Live running spinner inside pill
+	// Live running spinner inside pill (with forced-colors protection)
+	const spinnerSvg = pill.querySelector("svg.motion-safe\\:animate-spin");
+	assert.ok(spinnerSvg, "busy session must render spinning wheel");
 	assert.ok(
-		pill.querySelector("svg.motion-safe\\:animate-spin"),
-		"busy session must render spinning wheel",
+		spinnerSvg
+			.getAttribute("class")
+			?.includes("forced-colors:text-[CanvasText]"),
+		"status icons must honor forced-colors mode",
 	);
-	// No malformed session: link survives into an anchor href
-	for (const anchor of container.querySelectorAll("a")) {
+	// D4: malformed session: links degrade to plain <span> (no <a> element at all)
+	const nonPillAnchors = [...container.querySelectorAll("a")].filter(
+		(a) => !a.hasAttribute("data-lo-session-pill"),
+	);
+	for (const anchor of nonPillAnchors) {
+		assert.notEqual(
+			anchor.textContent,
+			"Evil",
+			"malformed session://../etc must not render an <a> tag",
+		);
+		assert.notEqual(
+			anchor.textContent,
+			"NoSlash",
+			"malformed session:foo must not render an <a> tag",
+		);
 		const href = anchor.getAttribute("href") ?? "";
 		assert.equal(
 			SESSION_SCHEME_TEST_RE.test(href),
@@ -434,6 +457,28 @@ test("MarkdownRenderer renders session pills with navigator, degrades cleanly on
 			`session: scheme must never survive onto anchor href (${href})`,
 		);
 	}
+	assert.ok(container.textContent?.includes("Evil"));
+	assert.ok(container.textContent?.includes("NoSlash"));
+
+	// D4 on user turns (`credentialCitations=true` via quoteAwareAnchor/citationAwareAnchor)
+	const malformedUserTurn = renderInto(
+		React.createElement(
+			SessionNavigatorProvider,
+			{ navigate: (id) => navigated.push(id) },
+			React.createElement(MarkdownRenderer, {
+				credentialCitations: true,
+				content:
+					"Malformed [BadPath](session://../bad) and [BadJs](session:javascript:alert(1)).",
+			}),
+		),
+	);
+	assert.equal(
+		malformedUserTurn.querySelectorAll("a").length,
+		0,
+		"malformed session: links must render as plain <span> with no <a> tags",
+	);
+	assert.ok(malformedUserTurn.textContent?.includes("BadPath"));
+	assert.ok(malformedUserTurn.textContent?.includes("BadJs"));
 
 	// Clicking navigates atomically via SessionNavigatorProvider
 	const clickEvent = new window.MouseEvent("click", {
@@ -779,6 +824,27 @@ test("SessionMentionPill reflects every live session status accurately", () => {
 			expectedState: "archived",
 		},
 		{
+			id: "st_queued_ask_idle",
+			row: makeSessionRow({
+				session_id: "st_queued_ask_idle",
+				status: { code: "answer", label: "Answer needed" },
+				live_state: "idle",
+				asks_open: 2,
+			}),
+			expectedState: "idle",
+		},
+		{
+			id: "st_queued_ask_busy",
+			row: makeSessionRow({
+				session_id: "st_queued_ask_busy",
+				status: { code: "answer", label: "Answer needed" },
+				live_state: "busy",
+				asks_open: 1,
+			}),
+			expectedState: "running",
+			expectSpinner: true,
+		},
+		{
 			id: "st_idle",
 			row: makeSessionRow({
 				session_id: "st_idle",
@@ -788,6 +854,40 @@ test("SessionMentionPill reflects every live session status accurately", () => {
 		},
 	];
 	seedSessions(cases.map((c) => c.row));
+
+	// Reviewer minor #2: empty/whitespace wire status.label never produces an
+	// empty badge or leaks raw untranslated status.code strings.
+	for (const code of ["approval", "answer", "wedged"]) {
+		const emptyLabelStatus = resolveSessionMentionStatus(
+			makeSessionRow({
+				session_id: `empty_${code}`,
+				status: { code, label: "   " },
+			}),
+			0,
+		);
+		assert.equal(emptyLabelStatus.badgeLabel, "Needs attention");
+		assert.notEqual(emptyLabelStatus.badgeLabel, code);
+	}
+	assert.equal(
+		resolveSessionMentionStatus(
+			makeSessionRow({
+				session_id: "empty_busy",
+				status: { code: "busy", label: "" },
+			}),
+			0,
+		).badgeLabel,
+		"Working",
+	);
+	assert.equal(
+		resolveSessionMentionStatus(
+			makeSessionRow({
+				session_id: "empty_error",
+				status: { code: "error", label: "" },
+			}),
+			0,
+		).badgeLabel,
+		"Stopped with an error",
+	);
 
 	for (const c of cases) {
 		const el = renderInto(
@@ -956,6 +1056,29 @@ test("SessionMentionPill lazily mounts hover card details, shortens home cwd, co
 	};
 
 	try {
+		// Reviewer minor #1: temporary badge fails closed when temporaryChats is false.
+		act(() => {
+			useCanonicalSessionsStore.setState({ temporaryChats: false });
+		});
+		renderInto(
+			React.createElement(SessionMentionPill, {
+				sessionId: "sess_rich99",
+				open: true,
+			}),
+		);
+		const gatedCard = document.querySelector("[data-lo-floating]");
+		assert.ok(gatedCard);
+		assert.equal(
+			gatedCard.textContent?.includes("Temporary"),
+			false,
+			"Temporary badge must stay hidden when temporaryChats capability is off",
+		);
+		await unmountAll();
+		seedSessions([row]);
+		act(() => {
+			useCanonicalSessionsStore.setState({ temporaryChats: true });
+		});
+
 		renderInto(
 			React.createElement(SessionMentionPill, {
 				sessionId: "sess_rich99",
@@ -968,6 +1091,22 @@ test("SessionMentionPill lazily mounts hover card details, shortens home cwd, co
 
 		const card = document.querySelector("[data-lo-floating]");
 		assert.ok(card, "open HoverCard must mount floating card");
+		// D1: two-tier header — utility row (glyph + unified badges + Copy ID) is
+		// separate from the full-width title paragraph so wide badges never crush
+		// the title.
+		const headerUtilityRow = card.firstElementChild;
+		const titleEl = card.querySelector("p");
+		assert.ok(headerUtilityRow && titleEl);
+		assert.equal(
+			headerUtilityRow.contains(titleEl),
+			false,
+			"title must render on its own full-width row below badges",
+		);
+		assert.ok(titleEl.className.includes("break-words"));
+		assert.ok(headerUtilityRow.textContent?.includes("Approval needed"));
+		assert.ok(headerUtilityRow.textContent?.includes("Archived"));
+		assert.ok(headerUtilityRow.textContent?.includes("Temporary"));
+
 		const cardText = card.textContent ?? "";
 		assert.ok(cardText.includes(row.title));
 		assert.ok(cardText.includes("Approval needed"));
@@ -1059,9 +1198,42 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 	const copyBtn = card.querySelector('button[aria-label="Copy session ID"]');
 	assert.equal(document.activeElement, copyBtn);
 
-	// Escape closes card and returns focus to trigger without re-opening
+	// D2: Escape dispatched on the focused Copy button hits Radix's
+	// ownerDocument capture listener (`onEscapeKeyDown`), closes the card, and
+	// returns focus cleanly to the trigger pill without dropping to document.body
+	// or immediately re-opening.
 	act(() => {
-		card.dispatchEvent(
+		copyBtn.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(document.querySelector("[data-lo-floating]"), null);
+	assert.equal(document.activeElement, trigger);
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 300));
+	});
+	assert.equal(
+		document.querySelector("[data-lo-floating]"),
+		null,
+		"refocusing trigger on Escape must not immediately re-open card",
+	);
+
+	// Re-open, press Escape while focus is already on trigger, and verify next
+	// blur -> focus still opens the card (no stale suppression flag).
+	act(() => {
+		trigger.blur();
+		trigger.focus();
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 300));
+	});
+	assert.ok(document.querySelector("[data-lo-floating]"));
+	act(() => {
+		trigger.dispatchEvent(
 			new window.KeyboardEvent("keydown", {
 				key: "Escape",
 				bubbles: true,

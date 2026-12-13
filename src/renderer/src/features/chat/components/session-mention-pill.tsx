@@ -62,6 +62,7 @@ import {
 	sessionStatusMark,
 	statusLabelText,
 	statusSpokenText,
+	withQueuedAskStatus,
 } from "./chat-session-status";
 
 const COPY_FEEDBACK_MS = 1500;
@@ -115,12 +116,14 @@ export function resolveSessionMentionStatus(
 		};
 	}
 
-	const mark = sessionStatusMark(row, "row");
-	const baseSpoken = statusSpokenText(row, nowSeconds, mark);
+	const normalizedRow = withQueuedAskStatus(row);
+	const mark = sessionStatusMark(normalizedRow, "row");
+	const baseSpoken = statusSpokenText(normalizedRow, nowSeconds, mark);
 	const spokenStatus =
-		row.archived === true
+		normalizedRow.archived === true
 			? `${baseSpoken}${t("ui.chat.sidebar.row.archived_suffix")}`
 			: baseSpoken;
+	const wireStatusLabel = statusLabelText(normalizedRow)?.trim() || null;
 
 	if (mark.uncertainLabel) {
 		return {
@@ -139,7 +142,7 @@ export function resolveSessionMentionStatus(
 			Icon: WifiOff,
 			ink: mark.reconnecting ? "text-ink-dim" : "text-warning",
 			unreadDot: false,
-			badgeLabel: peerLinkDownLabel(row, nowSeconds),
+			badgeLabel: peerLinkDownLabel(normalizedRow, nowSeconds),
 			badgeVariant: mark.reconnecting ? "neutral" : "warning",
 			spokenStatus,
 		};
@@ -150,7 +153,9 @@ export function resolveSessionMentionStatus(
 			Icon: ShieldAlert,
 			ink: "text-warning",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? mark.code,
+			badgeLabel:
+				wireStatusLabel ||
+				t("ui.settings.integrations.integration_model.needs_attention"),
 			badgeVariant: "warning",
 			spokenStatus,
 		};
@@ -161,7 +166,9 @@ export function resolveSessionMentionStatus(
 			Icon: MessageCircleQuestion,
 			ink: "text-warning",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? mark.code,
+			badgeLabel:
+				wireStatusLabel ||
+				t("ui.settings.integrations.integration_model.needs_attention"),
 			badgeVariant: "warning",
 			spokenStatus,
 		};
@@ -173,8 +180,7 @@ export function resolveSessionMentionStatus(
 			ink: "text-danger",
 			unreadDot: false,
 			badgeLabel:
-				statusLabelText(row) ??
-				t("ui.chat.canonical.notice.stopped_with_error"),
+				wireStatusLabel || t("ui.chat.canonical.notice.stopped_with_error"),
 			badgeVariant: "danger",
 			spokenStatus,
 		};
@@ -185,7 +191,9 @@ export function resolveSessionMentionStatus(
 			Icon: EqualApproximately,
 			ink: "text-warning",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? mark.code,
+			badgeLabel:
+				wireStatusLabel ||
+				t("ui.settings.integrations.integration_model.needs_attention"),
 			badgeVariant: "warning",
 			spokenStatus,
 		};
@@ -196,7 +204,7 @@ export function resolveSessionMentionStatus(
 			Icon: LoaderCircle,
 			ink: "text-ink-muted motion-safe:animate-spin",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? t("ui.chat.voice.phase_working"),
+			badgeLabel: wireStatusLabel || t("ui.chat.voice.phase_working"),
 			badgeVariant: "info",
 			spokenStatus,
 		};
@@ -207,7 +215,7 @@ export function resolveSessionMentionStatus(
 			Icon: Hourglass,
 			ink: "text-ink-muted",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? t("ui.chat.sidebar.row.recent"),
+			badgeLabel: wireStatusLabel || t("ui.chat.sidebar.row.recent"),
 			badgeVariant: "neutral",
 			spokenStatus,
 		};
@@ -219,8 +227,8 @@ export function resolveSessionMentionStatus(
 			ink: "text-ink-muted motion-safe:animate-spin",
 			unreadDot: false,
 			badgeLabel:
-				backgroundWorkClause(row) ||
-				statusLabelText(row) ||
+				backgroundWorkClause(normalizedRow) ||
+				wireStatusLabel ||
 				t("ui.chat.voice.phase_working"),
 			badgeVariant: "info",
 			spokenStatus,
@@ -243,12 +251,12 @@ export function resolveSessionMentionStatus(
 			Icon: Clock,
 			ink: "text-ink-dim",
 			unreadDot: false,
-			badgeLabel: statusLabelText(row) ?? t("ui.chat.sidebar.row.recent"),
+			badgeLabel: wireStatusLabel || t("ui.chat.sidebar.row.recent"),
 			badgeVariant: "neutral",
 			spokenStatus,
 		};
 	}
-	if (row.archived === true) {
+	if (normalizedRow.archived === true) {
 		return {
 			state: "archived",
 			Icon: Archive,
@@ -264,7 +272,7 @@ export function resolveSessionMentionStatus(
 		Icon: MessageSquare,
 		ink: "text-ink-dim",
 		unreadDot: false,
-		badgeLabel: statusLabelText(row) ?? t("ui.chat.sidebar.row.recent"),
+		badgeLabel: wireStatusLabel || t("ui.chat.sidebar.row.recent"),
 		badgeVariant: "neutral",
 		spokenStatus,
 	};
@@ -316,7 +324,7 @@ function StatusGlyph({
 				data-unread-dot=""
 				className={cn(
 					"inline-flex shrink-0 items-center justify-center",
-					size === "pill" ? "size-3 self-center" : "mt-0.5 size-3.5",
+					size === "pill" ? "size-3 self-center" : "size-3.5",
 				)}
 			>
 				<span
@@ -332,8 +340,8 @@ function StatusGlyph({
 	return (
 		<Icon
 			className={cn(
-				"shrink-0",
-				size === "pill" ? "size-3 self-center" : "mt-0.5 size-3.5",
+				"shrink-0 forced-colors:text-[CanvasText]",
+				size === "pill" ? "size-3 self-center" : "size-3.5",
 				status.ink,
 			)}
 			aria-hidden={true}
@@ -356,6 +364,7 @@ const SessionMentionHoverBody: FC<{
 	copyButtonRef: RefObject<HTMLButtonElement>;
 }> = ({ sessionId, label, row, status, copied, onCopy, copyButtonRef }) => {
 	const homeDirectory = useHomeDirectory();
+	const temporaryEnabled = useCanonicalSessionsStore((s) => s.temporaryChats);
 	const nowMs = Date.now();
 	const team = row?.binding?.team?.trim() || null;
 	const agent = row?.binding?.agent?.trim() || null;
@@ -365,7 +374,7 @@ const SessionMentionHoverBody: FC<{
 	const remoteDevice =
 		row?.locality === "remote" ? remoteDeviceLabel(row) : null;
 	const showArchivedTag = row?.archived === true && status.state !== "archived";
-	const showTemporaryTag = temporaryInfo(row, true) !== null;
+	const showTemporaryTag = temporaryInfo(row, temporaryEnabled) !== null;
 	const preview =
 		typeof row?.preview === "string" && row.preview.trim() !== ""
 			? row.preview.trim()
@@ -376,24 +385,30 @@ const SessionMentionHoverBody: FC<{
 
 	return (
 		<>
-			<div className={cn("flex items-start gap-2")}>
-				<StatusGlyph status={status} size="card" />
-				<p
-					dir="auto"
+			{/* Two-tier header mirroring `CodeRequestPill`: utility row (glyph, unified badges, Copy ID) above full-width title so long localized status badges never crush the session title. */}
+			<div className={cn("flex items-start gap-1.5")}>
+				<span className={cn("inline-flex h-6 shrink-0 items-center")}>
+					<StatusGlyph status={status} size="card" />
+				</span>
+				<div
 					className={cn(
-						"min-w-0 flex-1 line-clamp-2 text-body-sm font-semibold text-ink",
-						USER_CONTENT_CLASS,
+						"flex min-h-6 min-w-0 flex-1 flex-wrap items-center gap-1.5",
 					)}
 				>
-					{label}
-				</p>
-				<Badge
-					variant={status.badgeVariant}
-					shape="rounded"
-					className={cn("shrink-0")}
-				>
-					{status.badgeLabel}
-				</Badge>
+					<Badge variant={status.badgeVariant} shape="rounded">
+						{status.badgeLabel}
+					</Badge>
+					{showArchivedTag && (
+						<Badge variant="neutral" shape="rounded">
+							{t("ui.chat.header.archived")}
+						</Badge>
+					)}
+					{showTemporaryTag && (
+						<Badge variant="neutral" shape="rounded">
+							{t("ui.chat.header.temporary")}
+						</Badge>
+					)}
+				</div>
 				<button
 					ref={copyButtonRef}
 					type="button"
@@ -412,20 +427,15 @@ const SessionMentionHoverBody: FC<{
 				</button>
 			</div>
 
-			{(showArchivedTag || showTemporaryTag) && (
-				<div className={cn("mt-1.5 flex flex-wrap items-center gap-1.5")}>
-					{showArchivedTag && (
-						<Badge variant="neutral" shape="rounded">
-							{t("ui.chat.header.archived")}
-						</Badge>
-					)}
-					{showTemporaryTag && (
-						<Badge variant="neutral" shape="rounded">
-							{t("ui.chat.header.temporary")}
-						</Badge>
-					)}
-				</div>
-			)}
+			<p
+				dir="auto"
+				className={cn(
+					"mt-1.5 line-clamp-3 break-words text-body-sm font-semibold text-ink",
+					USER_CONTENT_CLASS,
+				)}
+			>
+				{label}
+			</p>
 
 			<dl
 				className={cn(
@@ -743,13 +753,24 @@ const SessionMentionPillInner: FC<SessionMentionPillProps> = ({
 		[controlledOpen, handleOpenChange],
 	);
 
-	const handleContentKeyDown = useCallback(
-		(event: ReactKeyboardEvent<HTMLDivElement>) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
+	// Handle Escape directly on Radix's DismissableLayer capture hook so focus
+	// returns cleanly to the trigger pill BEFORE the portaled HoverCard unmounts
+	// (preventing focus from dropping onto `document.body`). Only arm the focus
+	// suppression ref when focus actually moves back to the trigger, so Escape
+	// pressed while the trigger itself is already focused never suppresses the
+	// next Tab arrival.
+	const handleEscapeKeyDown = useCallback(
+		(event: KeyboardEvent) => {
+			event.preventDefault();
+			const trigger = triggerRef.current;
+			const needsRefocus =
+				trigger !== null && document.activeElement !== trigger;
+			if (needsRefocus) {
 				suppressNextFocusOpenRef.current = true;
-				handleOpenChange(false);
-				triggerRef.current?.focus();
+			}
+			handleOpenChange(false);
+			if (needsRefocus) {
+				trigger.focus();
 			}
 		},
 		[handleOpenChange],
@@ -783,7 +804,7 @@ const SessionMentionPillInner: FC<SessionMentionPillProps> = ({
 						aria-label={ariaLabel}
 						onClick={handleAnchorClick}
 						className={cn(
-							"lo-session-pill mx-0 inline-flex max-w-[14rem] items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-hairline bg-elevated px-1.5 py-[2px] text-meta font-medium leading-none text-ink transition-colors duration-fast hover:border-hairline-strong hover:bg-row-hover forced-colors:outline forced-colors:outline-1 focus-visible:outline-offset-1!",
+							"lo-session-pill mx-0 inline-flex min-w-0 max-w-[min(14rem,100%)] items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-hairline bg-elevated px-1.5 py-[2px] text-meta font-medium leading-none text-ink transition-colors duration-fast hover:border-hairline-strong hover:bg-row-hover forced-colors:outline forced-colors:outline-1 focus-visible:outline-offset-1!",
 						)}
 					>
 						<StatusGlyph status={status} size="pill" />
@@ -801,7 +822,7 @@ const SessionMentionPillInner: FC<SessionMentionPillProps> = ({
 					align={align}
 					sideOffset={sideOffset}
 					onBlur={handleContentBlur}
-					onKeyDown={handleContentKeyDown}
+					onEscapeKeyDown={handleEscapeKeyDown}
 				>
 					{isOpen ? (
 						<SessionMentionHoverBody

@@ -66,7 +66,7 @@ export const quoteAwareAnchor =
 		}
 		const Fallback = fallback;
 		return (
-			<Fallback href={href} title={title}>
+			<Fallback node={props.node} href={href} title={title}>
 				{children as ReactNode}
 			</Fallback>
 		);
