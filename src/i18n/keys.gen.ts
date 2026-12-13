@@ -101,6 +101,7 @@ import enUiChatRemoteCompute from "./catalogues/en/ui.chat.remote_compute.json";
 import enUiChatResponseActions from "./catalogues/en/ui.chat.response_actions.json";
 import enUiChatRunControls from "./catalogues/en/ui.chat.run_controls.json";
 import enUiChatRunDetails from "./catalogues/en/ui.chat.run_details.json";
+import enUiChatSessionMention from "./catalogues/en/ui.chat.session_mention.json";
 import enUiChatSessionReadout from "./catalogues/en/ui.chat.session_readout.json";
 import enUiChatSessionSpend from "./catalogues/en/ui.chat.session_spend.json";
 import enUiChatSettingsIntents from "./catalogues/en/ui.chat.settings_intents.json";
@@ -1728,6 +1729,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatResponseActions,
 	...enUiChatRunControls,
 	...enUiChatRunDetails,
+	...enUiChatSessionMention,
 	...enUiChatSessionReadout,
 	...enUiChatSessionSpend,
 	...enUiChatSettingsIntents,
@@ -8533,6 +8535,15 @@ export type MessageParams = {
 	"ui.chat.run_details.wake_cancel.cancelling": undefined;
 	"ui.chat.run_details.wake_cancel.keep": undefined;
 	"ui.chat.run_details.wakes.title": undefined;
+	"ui.chat.session_mention.agent": undefined;
+	"ui.chat.session_mention.aria_fallback": { title: string };
+	"ui.chat.session_mention.aria_with_status": { title: string; status: string };
+	"ui.chat.session_mention.click_to_open": undefined;
+	"ui.chat.session_mention.device": undefined;
+	"ui.chat.session_mention.folder": undefined;
+	"ui.chat.session_mention.session_id": undefined;
+	"ui.chat.session_mention.team": undefined;
+	"ui.chat.session_mention.updated": undefined;
 	"ui.chat.session_readout.access.absent.description_connect": undefined;
 	"ui.chat.session_readout.access.absent.description_remote": undefined;
 	"ui.chat.session_readout.access.absent.title": { label: string };

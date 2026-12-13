@@ -97,8 +97,15 @@ import {
 	CodeRequestPill,
 	resolveCodeRequestPill,
 } from "../../code-review/components/code-request-pill";
+import { useSessionNavigator } from "../context/session-navigator-context";
+import {
+	extractMentionLabelText,
+	isSessionScheme,
+	parseSessionHref,
+} from "../lib/session-mentions";
 import { ChatDiagram } from "./chat-diagram";
 import { containsRenderableMath } from "./markdown-math";
+import { SessionMentionPill } from "./session-mention-pill";
 import { SEPARATOR_CLASS, SEPARATOR_RUN } from "./slash-token";
 
 // katex.min.css is unconditional dead weight for the vast majority of messages,
@@ -333,11 +340,42 @@ const CodeRequestAwareAnchor: FC<{
 	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
 };
 
+const SessionMentionAwareAnchor: FC<{
+	sessionId: string;
+	children?: React.ReactNode;
+}> = ({ sessionId, children }) => {
+	const navigateToSession = useSessionNavigator();
+	if (!navigateToSession) {
+		return <span>{children}</span>;
+	}
+	return (
+		<SessionMentionPill
+			sessionId={sessionId}
+			fallbackLabel={extractMentionLabelText(children)}
+		/>
+	);
+};
+
 const MarkdownAnchorBase: FC<{
 	href?: string;
 	children?: React.ReactNode;
 	pillsEnabled: boolean;
 }> = ({ href, children, pillsEnabled }) => {
+	// Intercept any `session:` scheme BEFORE regular link handling so ordinary
+	// links never subscribe to the sessions store, and malformed or disabled
+	// `session:` links degrade to plain text rather than falling through to
+	// `target="_blank"` / `shell.openExternal`.
+	if (typeof href === "string" && isSessionScheme(href)) {
+		const sessionId = parseSessionHref(href);
+		if (pillsEnabled && sessionId !== null) {
+			return (
+				<SessionMentionAwareAnchor sessionId={sessionId}>
+					{children}
+				</SessionMentionAwareAnchor>
+			);
+		}
+		return <span>{children}</span>;
+	}
 	if (
 		pillsEnabled &&
 		typeof href === "string" &&
@@ -454,7 +492,11 @@ const handleFileAnchorClick = (
  * unclassified.
  */
 export const LINK_URL_TRANSFORM: UrlTransform = (url, key) => {
-	if (key === "href" && isClassifiedFile(url)) return url;
+	if (
+		key === "href" &&
+		(isClassifiedFile(url) || parseSessionHref(url) !== null)
+	)
+		return url;
 	return defaultUrlTransform(url);
 };
 

@@ -2883,6 +2883,32 @@ export const GRAPHICS = [
 		on: ["elevated", "rowHover"],
 		fg: "inkDim",
 	},
+	/*
+	 * INLINE SESSION-MENTION PILL ICONS (`session-mention-pill.tsx`): 12px
+	 * live-status glyphs and the 6px unread accent dot painted on the same
+	 * inline pill fills (`elevated` at rest, `rowHover` on hover) as
+	 * `CodeRequestPill`. Each owes the 3:1 non-text floor across all palettes.
+	 */
+	{
+		name: "session mention inline pill icon (active)",
+		on: ["elevated", "rowHover"],
+		fg: "inkMuted",
+	},
+	{
+		name: "session mention inline pill icon (attention)",
+		on: ["elevated", "rowHover"],
+		fg: "warning",
+	},
+	{
+		name: "session mention inline pill icon (error)",
+		on: ["elevated", "rowHover"],
+		fg: "danger",
+	},
+	{
+		name: "session mention inline pill unread dot",
+		on: ["elevated", "rowHover"],
+		fg: "accent",
+	},
 	{
 		/*
 		 * THE SELECTED RAIL ROW'S GLYPH (contract C4): the kind glyph (`#`,

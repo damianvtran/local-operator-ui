@@ -1160,6 +1160,10 @@ const CHAT_URL_BUILDERS = {
 		count: 1,
 		why: "the voice card toast's `Open` action, shown only when the voice session is NOT the one on screen (`showCardToast`), which takes the user to the conversation that is speaking - the Schedules row's case again: the session holding the voice slot may never have been opened in this window",
 	},
+	"src/renderer/src/features/chat/components/session-mention-pill.tsx": {
+		count: 1,
+		why: "inline session-mention pill anchor's hash href for native link semantics; clicks call preventDefault() and navigate atomically through SessionNavigatorProvider -> openConversation",
+	},
 };
 
 /** The files that commit a switch, and why each is allowed to. */
