@@ -254,6 +254,10 @@ export type DisclosureProps = {
 	triggerTitle?: string;
 	/** Optional element pinned to the trailing edge outside the button. */
 	trailing?: ReactNode;
+	/** With an inline chevron, place a second action between the summary
+	 * and the mark. The main button's hit area still spans the whole row;
+	 * a positioned sibling control owns only its own box. */
+	inlineAction?: ReactNode;
 	/**
 	 * Reports every requested open state, for copy that has to state its VERB and
 	 * for the controlled caller above.
@@ -342,6 +346,7 @@ export const Disclosure = ({
 	triggerTooltip,
 	tooltipClassName,
 	trailing,
+	inlineAction,
 	onOpenChange,
 }: DisclosureProps) => {
 	const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
@@ -609,6 +614,7 @@ export const Disclosure = ({
 		);
 	}
 
+	const split = chevron === "inline" && !!inlineAction;
 	const composeInline = chevron === "inline" && typeof summary === "function";
 	const glyph = isOpen ? (
 		<ChevronDown className="size-3.5" aria-hidden={true} />
@@ -624,6 +630,7 @@ export const Disclosure = ({
 		<span
 			className={cn(
 				"flex text-ink-disabled",
+				split && "pointer-events-none",
 				mark,
 				chevronRevealed && "lo-tool-state-fade",
 				chevronClassName,
@@ -657,19 +664,24 @@ export const Disclosure = ({
 				// target. Animated bodies likewise expose the relationship only open.
 				aria-controls={isOpen && children != null ? contentId : undefined}
 				aria-label={triggerLabel}
+				aria-describedby={split ? `${contentId}-action` : undefined}
 				title={triggerTitle}
 				ref={buttonRef}
 				onMouseDown={onMouseDown}
 				onClick={onClick}
 				onKeyDown={onKeyDown}
 				className={cn(
-					ROW,
-					chevron === "inline" && "min-w-0",
-					rowAlign,
 					"cursor-pointer select-none",
 					"text-ink-dim transition-colors duration-fast ease-out-quart hover:text-ink-muted",
-					rowClassName,
-					triggerClassName,
+					split
+						? "flex min-w-0 text-start before:absolute before:inset-0 focus-visible:outline-none"
+						: cn(
+								ROW,
+								chevron === "inline" && "min-w-0",
+								rowAlign,
+								rowClassName,
+								triggerClassName,
+							),
 				)}
 			>
 				{chevron === "leading" && (
@@ -688,10 +700,11 @@ export const Disclosure = ({
 					className={cn("min-w-0", chevron === "inline" ? "flex" : "flex-1")}
 				>
 					{typeof summary === "function"
-						? summary(composeInline ? trailingMark : null)
+						? summary(composeInline && !split ? trailingMark : null)
 						: summary}
 				</span>
-				{!composeInline &&
+				{!split &&
+					!composeInline &&
 					(chevron === "trailing" || chevron === "inline") &&
 					trailingMark}
 			</button>
@@ -720,7 +733,28 @@ export const Disclosure = ({
 			 * SCOPE is the primitive's own markup rather than whatever wrapper a caller
 			 * happens to draw: no call site can widen it without changing this component.
 			 */}
-			{trailing ? (
+			{split ? (
+				<div
+					className={cn(
+						ROW,
+						rowAlign,
+						rowClassName,
+						triggerClassName,
+						"relative has-[>button:focus-visible]:outline-solid has-[>button:focus-visible]:outline-2 has-[>button:focus-visible]:outline-accent has-[>button:focus-visible]:-outline-offset-2",
+					)}
+				>
+					{trigger}
+					{/* Give a short target its natural width before truncating the
+					    activity; leave room for the primary control on long names. */}
+					<span
+						id={`${contentId}-action`}
+						className="pointer-events-none inline-flex min-w-0 max-w-3/4 shrink-0 items-center gap-1.5"
+					>
+						{inlineAction}
+					</span>
+					{trailingMark}
+				</div>
+			) : trailing ? (
 				<div className="group flex items-center">
 					{trigger}
 					{trailing}

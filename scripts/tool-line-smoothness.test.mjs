@@ -441,8 +441,33 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		"newly available chevron fades in when Disclosure transitions disabled -> enabled",
 	);
 
-	// Running (with live clock startedAt !== null) -> settled error with diff counters and duration:
-	// newly appearing diff counters and failure word fade in; already-visible duration stays steady (no blink).
+	// A successful mutation fades in its newly reported counts; an error with
+	// the same fields must never announce that those changes happened.
+	const mutation = await mount(
+		t,
+		h(ToolRow, {
+			toolName: "edit",
+			summary: "src/app.tsx",
+			outcome: "running",
+			durationS: null,
+		}),
+	);
+	await mutation.render(
+		h(ToolRow, {
+			toolName: "edit",
+			summary: "src/app.tsx",
+			outcome: "success",
+			durationS: 0.4,
+			added: 10,
+			removed: 4,
+			details: h("pre", null, "patch"),
+		}),
+	);
+	assert.ok(
+		mutation.container.querySelector(".lo-tool-state-fade .text-success")
+			?.textContent === "+10",
+	);
+	// Running -> error: only the failure fades in; the existing duration stays steady.
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -458,10 +483,7 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	const fades = [...live.container.querySelectorAll(".lo-tool-state-fade")].map(
 		(el) => el.textContent,
 	);
-	assert.ok(
-		fades.some((text) => text.includes("+10")),
-		"newly appearing diff counters fade in on running -> settled",
-	);
+	assert.doesNotMatch(live.container.textContent, /\+10|-4/);
 	assert.ok(
 		fades.some((text) => text.toLowerCase().includes("failed")),
 		"newly appearing failure word fades in on running -> settled",

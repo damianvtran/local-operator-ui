@@ -7,6 +7,7 @@ import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
 import { type ReactNode, memo, useEffect, useState } from "react";
+import { getFileName } from "../../utils/get-file-name";
 import { CalmReceiptDisclosure } from "./calm-receipt-disclosure";
 import {
 	AwaitingAcceptanceGlyph,
@@ -23,9 +24,11 @@ import {
 	deliveryShortWord,
 	deliveryTitle,
 	deliveryWord,
+	diffCount,
 	displayName,
 	formatDuration,
 	formatSettledDuration,
+	isDiffBodyTool,
 	toolRowLabel,
 } from "./tool-row-model";
 
@@ -60,6 +63,12 @@ export type ToolRowProps = {
 	verbless?: boolean;
 	/** Pre-derived argument summary (`summaryFromArgs`). */
 	summary: string;
+	/** Explicit file identity, never parsed out of generic summary text. */
+	filePath?: string | null;
+	/** Only an eligible local file with an owning Canvas has this action. */
+	onOpenFile?: () => void;
+	/** A full diff owns its own scroll anchor and archive lifecycle. */
+	directDiff?: boolean;
 	/**
 	 * What to show when `summary` turns out to be nothing but the tool's name.
 	 *
@@ -167,29 +176,24 @@ export type ToolRowProps = {
  * different claim from "the count is unknown", and the rows carrying no counts
  * are the second kind. `tabular-nums` so a column of counters stays a column.
  *
- * `@[34rem]/toolrow:flex` is the shed: on a narrow row the counters are hidden
- * and everything else survives, which is the TUI's own first rung ("how a write
- * went is core, how much it wrote is meta"). It is a CONTAINER query, not a
- * viewport one, because the transcript narrows with the canvas open while the
- * window does not.
+ * Keep the signed pair together in the nonshrinking verdict slot even when
+ * the canvas narrows the transcript. The activity phrase yields first.
  */
 const DiffCounters = ({
 	added,
 	removed,
-	expanded = false,
 	settledFresh = false,
 }: {
 	added: number;
 	removed: number;
-	expanded?: boolean;
 	settledFresh?: boolean;
 }) => {
 	if (added <= 0 && removed <= 0) return null;
 	return (
 		<span
+			dir="ltr"
 			className={cn(
-				"shrink-0 gap-1 text-meta tabular-nums",
-				expanded ? "inline-flex" : "hidden @[34rem]/toolrow:flex",
+				"inline-flex shrink-0 gap-1 text-meta tabular-nums",
 				settledFresh && "lo-tool-state-fade",
 			)}
 		>
@@ -548,6 +552,9 @@ export const ToolRow = memo(function ToolRow({
 	 */
 	verbless = false,
 	summary,
+	filePath,
+	onOpenFile,
+	directDiff = false,
 	summaryFallback = null,
 	summaryHold = false,
 	summaryWrap = false,
@@ -694,17 +701,50 @@ export const ToolRow = memo(function ToolRow({
 			: object === name && toolName.toLowerCase().startsWith("mcp__")
 				? name.split("_").join(" ")
 				: object;
-	const title =
-		activity ??
-		[verbless ? null : verb, summaryHold ? null : summaryText]
-			.filter(Boolean)
-			.join(ask ? " · " : " ");
+	const fileName = filePath ? getFileName(filePath.replace(/[/\\]+$/, "")) : "";
+	// A file's action and target answer different questions. Keep the intent
+	// when it adds context, but never echo the target (or its full path).
+	const fileIntent =
+		fileName && activity && !activity.includes(fileName) ? activity : null;
+	const title = fileName
+		? `${fileIntent ?? verb} ${fileName}`
+		: (activity ??
+			[verbless ? null : verb, summaryHold ? null : summaryText]
+				.filter(Boolean)
+				.join(ask ? " · " : " "));
+	const filename = fileName && <bdi dir="ltr">{fileName}</bdi>;
+	const fileAction =
+		filename && onOpenFile ? (
+			<button
+				type="button"
+				className="pointer-events-auto relative min-w-0 cursor-pointer truncate rounded-sm font-sans text-body-sm text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:-outline-offset-2! focus-visible:underline"
+				title={t("ui.chat.canonical.link_actions.open_in_canvas")}
+				onClick={onOpenFile}
+			>
+				{filename}
+			</button>
+		) : null;
 	const line = (
 		<span
 			className="inline-flex min-w-0 max-w-full items-center gap-1.5"
 			aria-busy={running || undefined}
 		>
-			{activity ? (
+			{fileName ? (
+				<>
+					<span
+						dir={fileIntent ? "auto" : direction}
+						data-trace-verb={verb}
+						className="min-w-0 truncate"
+					>
+						{fileIntent ?? verb}
+					</span>
+					{!fileAction && (
+						<span className="max-w-full shrink-0 truncate text-ink-muted">
+							{filename}
+						</span>
+					)}
+				</>
+			) : activity ? (
 				<bdi dir="auto" data-trace-verb="" className="min-w-0 truncate">
 					{activity}
 				</bdi>
@@ -753,41 +793,44 @@ export const ToolRow = memo(function ToolRow({
 			)}
 		</span>
 	);
-	// Successful steps shouldn't repeat a ledger of durations and counts.
-	// Keep them with the payload, or inline if there is no payload to open.
+	// Only successful mutations can attest to changes. A read, failed edit or
+	// archive-only capture must not claim that anything was written.
 	const quietSuccess = outcome === "success" && !!details;
-	// A successful edit can disclose just the diff, with no Arguments section to
-	// recover the file path from. Don't lose its identity when showing an intent.
-	const diffTarget =
-		activity && (name === "edit" || name === "write") && !summaryHold
-			? summaryText
-			: "";
-	const status = quietSuccess ? (
-		<span className="sr-only">{outcomeLabel(outcome)}</span>
-	) : (
+	const diffTool = isDiffBodyTool(toolName);
+	const status = (
 		<>
-			<DiffCounters
-				added={added}
-				removed={removed}
-				settledFresh={settledFresh}
-			/>
-			<StatusCluster
-				toolName={toolName}
-				outcome={outcome}
-				deliveryState={deliveryState}
-				failureWord={failureWord}
-				durationS={durationS}
-				startedAt={startedAt}
-				trailingMeta={outcome === "receipt" ? trailingMeta : undefined}
-				settledFresh={settledFresh}
-				settledDurationFresh={settledDurationFresh}
-			/>
+			{diffTool && outcome === "success" && (
+				<DiffCounters
+					added={diffCount(added)}
+					removed={diffCount(removed)}
+					settledFresh={settledFresh}
+				/>
+			)}
+			{quietSuccess ? (
+				<span className="sr-only">{outcomeLabel(outcome)}</span>
+			) : (
+				<StatusCluster
+					toolName={toolName}
+					outcome={outcome}
+					deliveryState={deliveryState}
+					failureWord={failureWord}
+					durationS={durationS}
+					startedAt={startedAt}
+					trailingMeta={outcome === "receipt" ? trailingMeta : undefined}
+					settledFresh={settledFresh}
+					settledDurationFresh={settledDurationFresh}
+				/>
+			)}
 		</>
 	);
 	const body = (
 		<CalmReceiptDisclosure
 			className={cn("@container/toolrow", className)}
 			label={line}
+			inlineAction={fileAction}
+			// Do not keep the pager mounted through exit: even an immediate
+			// reopen after Back must start in full mode, at the first line.
+			animate={!directDiff}
 			title={title}
 			status={status}
 			wrap={summaryWrap}
@@ -795,25 +838,20 @@ export const ToolRow = memo(function ToolRow({
 		>
 			{details ? (
 				<>
-					{quietSuccess || activity ? (
+					{quietSuccess || activity || filePath ? (
 						<div className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-muted text-meta">
 							<bdi dir="ltr" className="break-all">
 								{name}
 							</bdi>
-							{diffTarget ? (
+							{filePath && (
 								<bdi dir="ltr" className="break-all">
-									{diffTarget}
+									{filePath}
 								</bdi>
-							) : null}
-							{quietSuccess && (
-								<>
-									<DiffCounters added={added} removed={removed} expanded />
-									{durationS != null ? (
-										<span className="tabular-nums">
-											{formatSettledDuration(durationS)}
-										</span>
-									) : null}
-								</>
+							)}
+							{quietSuccess && durationS != null && (
+								<span className="tabular-nums">
+									{formatSettledDuration(durationS)}
+								</span>
 							)}
 						</div>
 					) : null}

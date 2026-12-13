@@ -217,7 +217,7 @@ const boxOf = (selector) =>
 	`(() => { const el = ${q(selector)}; if (!el) return null; const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(","); })()`;
 
 /**
- * What the session route painted when no View full diff control appeared.
+ * What the session route painted when no archive pager appeared.
  * Read-only and bounded: route, title, readiness, and the visible controls'
  * accessible names, roles and geometry. Never input values, innerHTML or
  * attribute dumps. It notes visible transcript text, so it is for the owned
@@ -290,8 +290,8 @@ export const PAINT_SETTLED = `(async () => {
 /*
  * THE NORMAL STEPS BEFORE A DIFF EXISTS IN THE DOM. A finished run's work is
  * folded by design (`trace-fold.tsx`: the user's preference keeps it collapsed),
- * and a tool row's detail, where the diff block and its View full diff control
- * live, mounts only when that row is opened. Native QA failed waiting for the
+ * and a tool row's detail, including its full diff pager, mounts only when
+ * that row is opened. Native QA failed waiting for the
  * control on a transcript showing only the collapsed "3 actions" header, so the
  * scene must make the reader's gestures first, through the existing `press`.
  *
@@ -365,7 +365,8 @@ export const workRead = (scope) => `(() => {
 		offer("fold", el, "data-fold-ids", ${JSON.stringify(FOLD_HEADER)});
 	const tools = [];
 	for (const button of root.querySelectorAll(${JSON.stringify(`[data-record-id] ${TOOL_TRIGGER}`)})) {
-		const verb = (button.querySelector("[data-trace-verb]")?.textContent ?? "").trim().slice(0, 24);
+		const label = button.querySelector("[data-trace-verb]");
+		const verb = (label?.dataset.traceVerb || label?.textContent || "").trim().slice(0, 24);
 		if (verb !== "Edited" && verb !== "Wrote") continue;
 		const row = button.closest("[data-record-id]");
 		const selector = ${JSON.stringify(`${scope} [data-record-id="`)} + CSS.escape(row.getAttribute("data-record-id")) + '"] ' + ${JSON.stringify(TOOL_TRIGGER)};
@@ -385,7 +386,7 @@ export const rowRootOf = (selector) =>
 
 /** Rendered Wrote/Edited counts in a scope, plus the document's identity. */
 const verbCounts = (scope) =>
-	`(() => { const root = ${q(scope)}; const verbs = root ? [...root.querySelectorAll("[data-trace-verb]")].map((el) => el.textContent.trim()) : []; return { route: location.hash, origin: performance.timeOrigin, wrote: verbs.filter((v) => v === "Wrote").length, edited: verbs.filter((v) => v === "Edited").length, headers: root ? root.querySelectorAll("[data-turn-summary], [data-fold-ids]").length : 0 }; })()`;
+	`(() => { const root = ${q(scope)}; const verbs = root ? [...root.querySelectorAll("[data-trace-verb]")].map((el) => (el.dataset.traceVerb || el.textContent).trim()) : []; return { route: location.hash, origin: performance.timeOrigin, wrote: verbs.filter((v) => v === "Wrote").length, edited: verbs.filter((v) => v === "Edited").length, headers: root ? root.querySelectorAll("[data-turn-summary], [data-fold-ids]").length : 0 }; })()`;
 
 /**
  * Whether the header a disclosure entry pressed now reads open: the root's OWN
@@ -560,7 +561,7 @@ export async function sceneDiffHistory({
 		let state = await facts();
 		note(`diff-history ${label} work controls`, JSON.stringify(state));
 		await shot(`diff-history-${label}-initial`);
-		if (row && (await cdp.evaluate(`Boolean(${q(viewFullIn(row))})`)) === true)
+		if (row && (await cdp.evaluate(`Boolean(${q(pagerIn(row))})`)) === true)
 			return row;
 		// Outer TurnSummary headers come first in the read, then TraceFolds, so an
 		// outer bar opens before the inner folds it reveals are pressed.
@@ -653,14 +654,13 @@ export async function sceneDiffHistory({
 		);
 		return hit ? state.range : null;
 	};
-	const openFull = async (root, label) => {
-		if (!(await pressSettled(viewFullIn(root), `${label}: View full diff`)))
-			return false;
-		return settle(
+	// Initial entry and route replay require the pager after the row press
+	// alone. Only an explicit Back exposes the old preview's return control.
+	const awaitFull = (root, label) =>
+		settle(
 			pagerReady(root),
 			`${label}: full diff opens with its range set and not busy`,
 		);
-	};
 
 	/* D1: wheel inside the well until the page's last row is on screen, then the nav must be too. */
 	const stickyNav = async (root, label) => {
@@ -751,7 +751,7 @@ export async function sceneDiffHistory({
 		root,
 		{ label, kind, truth = null, d1 = false, error = false },
 	) => {
-		if (!(await openFull(root, label))) return null;
+		if (!(await awaitFull(root, label))) return null;
 		const tally = { added: 0, removed: 0 };
 		const first = await page(root, `${label}-page-first`, tally);
 		const firstRange = parseRange(first.range);
@@ -859,7 +859,10 @@ export async function sceneDiffHistory({
 			);
 			await shot(`diff-history-${label}-closed`);
 		}
-		if (await openFull(root, `${label} reopen`)) {
+		if (
+			(await pressSettled(viewFullIn(root), `${label}: View full diff`)) &&
+			(await awaitFull(root, `${label} reopen`))
+		) {
 			const again = await page(root, `${label}-page-reopened`);
 			check(
 				`${label}: reopening the same call lands on the same first page`,
@@ -907,11 +910,11 @@ export async function sceneDiffHistory({
 			if (!row) break;
 			await waitForCondition(
 				cdp,
-				`Boolean(${q(viewFullIn(row))}) || Boolean(${q(`${row} [data-diff-full-notice]`)})`,
+				`Boolean(${q(pagerIn(row))}) || Boolean(${q(`${row} [data-diff-full-notice]`)})`,
 				10_000,
 			);
 			const offer = await cdp.evaluate(
-				`({ full: Boolean(${q(viewFullIn(row))}), notice: ${q(`${row} [data-diff-full-notice]`)}?.getAttribute("data-diff-full-notice") ?? null })`,
+				`({ full: Boolean(${q(pagerIn(row))}), notice: ${q(`${row} [data-diff-full-notice]`)}?.getAttribute("data-diff-full-notice") ?? null })`,
 			);
 			note(`${label}-${i + 1}: offer`, JSON.stringify(offer));
 			if (offer?.notice) {
@@ -932,7 +935,7 @@ export async function sceneDiffHistory({
 				seen.archived += 1;
 			} else
 				check(
-					`${label}-${i + 1}: the opened Wrote row shows View full or a note`,
+					`${label}-${i + 1}: the opened Wrote row shows the archive or a note`,
 					false,
 					JSON.stringify(offer),
 				);
@@ -967,7 +970,7 @@ export async function sceneDiffHistory({
 			first !== null && again !== null,
 			JSON.stringify({ first: first?.range ?? null, row: root, again }),
 		);
-		if (first && again && (await openFull(again, tag))) {
+		if (first && again && (await awaitFull(again, tag))) {
 			const state = await page(
 				again,
 				`${prefix ? `${tag}-` : ""}page-renavigated`,
@@ -1065,13 +1068,13 @@ export async function sceneDiffHistory({
 		});
 		if (
 			!(await settle(
-				`Boolean(${q(viewFullIn(editRow ?? CHILD_SCOPE))})`,
-				"child: the reader's Edited row offers View full diff",
+				`Boolean(${q(pagerIn(editRow ?? CHILD_SCOPE))})`,
+				"child: the reader's Edited row opens the full diff directly",
 			))
 		)
 			await noOffer(CHILD_SCOPE);
 		else {
-			await shot("diff-history-child-edit-preview");
+			await shot("diff-history-child-edit-open");
 			childFirst = await walkCall(editRow ?? CHILD_SCOPE, {
 				label: "child-edit",
 				kind: "edit",
@@ -1102,14 +1105,14 @@ export async function sceneDiffHistory({
 	} else {
 		const row = await disclose("open", PARENT_SCOPE, { verb: "Edited" });
 		const offered = await settle(
-			`Boolean(${q(viewFullIn(row ?? PARENT_SCOPE))})`,
-			"the seeded session offers a View full diff control",
+			`Boolean(${q(pagerIn(row ?? PARENT_SCOPE))})`,
+			"the seeded session opens the full diff directly",
 		);
 		if (!offered) {
 			await noOffer();
 			return;
 		}
-		await shot("diff-history-preview");
+		await shot("diff-history-open");
 		const root = row ?? PARENT_SCOPE;
 		const first = await walkCall(root, {
 			label: "parent-edit",

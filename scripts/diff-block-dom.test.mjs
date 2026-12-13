@@ -94,6 +94,29 @@ async function mount(props = {}) {
 	};
 }
 
+test("direct entry corrects a reverse scroll jump and exposes all stored lines without a toggle", async () => {
+	const prototype = dom.window.HTMLElement.prototype;
+	const oldRect = prototype.getBoundingClientRect;
+	prototype.getBoundingClientRect = function () {
+		return {
+			top: this.hasAttribute("data-lo-canonical-transcript") ? 20 : -160,
+			height: 500,
+		};
+	};
+	let view;
+	try {
+		view = await mount({ direct: true, truncatedRows: 5 });
+		assert.equal(view.scroller.scrollTop, -180);
+		assert.equal(view.well.querySelectorAll("[data-diff-line]").length, 100);
+		assert.ok(view.well.classList.contains("overflow-y-auto"));
+		assert.ok(view.well.textContent.includes("5 more lines not recorded"));
+		assert.equal(view.button, null);
+	} finally {
+		prototype.getBoundingClientRect = oldRect;
+		await view?.close();
+	}
+});
+
 test("R1-1: one focused toggle survives expand and collapse", async () => {
 	const view = await mount();
 	try {

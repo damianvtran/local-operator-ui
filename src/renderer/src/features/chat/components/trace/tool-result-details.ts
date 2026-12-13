@@ -3,7 +3,11 @@ import {
 	profileQueuedReceipt,
 	profileSavedRecord,
 } from "../../../../../../shared/profile-consent";
-import { preferProgressDetails } from "./tool-row-model";
+import {
+	fileTarget,
+	isFileTool,
+	preferProgressDetails,
+} from "./tool-row-model";
 
 /** `profile_save` names the approval operation, not the native tool. */
 export const PROFILE_SAVE_TOOLS: ReadonlySet<string> = new Set([
@@ -113,6 +117,12 @@ export function preferToolResultDetails(
 ): Record<string, unknown> | null {
 	if (details && typeof details === "object" && !Array.isArray(details)) {
 		const raw = details as Record<string, unknown>;
+		// End-only events and child history can lack the original arguments.
+		// Retain only the result's target, never the entire diff or invented args.
+		if (isFileTool(toolName)) {
+			const path = fileTarget(raw);
+			if (path) return previous?.path === path ? previous : { path };
+		}
 		if (toolName === "video_status") {
 			const status = videoStatusDetails(raw);
 			if (

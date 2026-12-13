@@ -89,12 +89,18 @@ export const opensInCanvas = (
  * nothing here), so the press asks for itself and the cache is only what it falls
  * back to when the ask cannot happen at all.
  */
-async function askFresh(path: string): Promise<ProbedTarget> {
+async function askFresh(
+	path: string,
+	session?: SessionFileScope,
+): Promise<ProbedTarget> {
 	const ask = window.api?.probeFiles;
 	if (typeof ask !== "function") return null;
 	try {
-		const [answer] = await ask([path]);
+		const [answer] = session
+			? await ask([path], session.cwd, { fresh: true })
+			: await ask([path]);
 		if (!answer) return null;
+		if (session && !answer.resolved?.startsWith("/")) return null;
 		/*
 		 * A FAULT is not an answer (remediation round 1, R1-2; QA round 1, Q1):
 		 * the probe could not look - a deadline under load - so this returns the
@@ -118,6 +124,10 @@ async function askFresh(path: string): Promise<ProbedTarget> {
 	}
 }
 
+/** A journal target must resolve against its own workspace, never the app's cwd.
+ * Recheck locality across async boundaries in case the session moved. */
+export type SessionFileScope = { cwd?: string; isLocal: () => boolean };
+
 /**
  * Open a local path in `conversationId`'s canvas, or answer `false` and leave
  * the caller to do what this app did before the canvas had a say.
@@ -130,6 +140,7 @@ async function askFresh(path: string): Promise<ProbedTarget> {
 export async function openPathInCanvas(
 	conversationId: string,
 	path: string,
+	session?: SessionFileScope,
 ): Promise<boolean> {
 	/*
 	 * THE PRESS ASKS FOR ITSELF, EVERY TIME, and the cached answer is only the
@@ -147,7 +158,11 @@ export async function openPathInCanvas(
 	 * offering `Open in canvas` for a file that is gone; the next reveal re-probes
 	 * (`forgetProbe`'s documented recovery).
 	 */
-	const asked = await askFresh(path);
+	if (session && !session.isLocal()) return false;
+	const asked = await askFresh(path, session);
+	// A portable target is not a cache key: two sessions may mean different
+	// files by `src/index.ts`. Refuse an unanswered probe; no OS fallback.
+	if (session && (!asked || !session.isLocal())) return false;
 	const known = asked ?? probeStateFor(path);
 	/*
 	 * A path the probe has answered for is only a document if it is a FILE that is
@@ -219,8 +234,8 @@ export async function openPathInCanvas(
 		// and no reason to claim a document whose bytes nobody read.
 		if (typeof read !== "function") return false;
 		if ((known?.sizeBytes ?? 0) > MAX_EAGER_READ_BYTES) return false;
-		const result = await read(path, encoding);
-		if (!result.success) return false;
+		const result = await read(session ? identity : path, encoding);
+		if (!result.success || (session && !session.isLocal())) return false;
 		content = result.data;
 	}
 

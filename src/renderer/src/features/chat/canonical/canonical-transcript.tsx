@@ -201,12 +201,14 @@ import {
 	type SendDeliveryState,
 	deliveryNote,
 	deliveryRowOutcome,
+	fileTarget,
 	formatBytes,
 	formatDuration,
 	isArchiveOnlyDiffRow,
 	isBareToolName,
 	isDiffBodyRow,
 	isFailedResult,
+	isFileTool,
 	outputFallbackLine,
 	summaryFromArgs,
 	toolOp,
@@ -318,6 +320,7 @@ import { displayTextOf, editTextOf } from "./skill-row";
 import { SupplementRow } from "./supplement-row";
 import { THREAD_SEARCH_JUMP_MISS_COPY } from "./thread-search-model";
 import { ThreadSearchOverlay } from "./thread-search-overlay";
+import { ToolFileCanvas, useToolFileCanvas } from "./tool-file-canvas";
 import {
 	type TurnFoot,
 	foldImages,
@@ -1117,6 +1120,8 @@ export type CanonicalTranscriptProps = {
 	 * to switch the rest of the live-session machinery off.
 	 */
 	attachmentScope?: AttachmentScope | null;
+	/** A child reader can open documents in its parent without inheriting its composer. */
+	toolCanvasOwner?: string;
 	/**
 	 * The conversation a quote from a row is staged under.
 	 *
@@ -2803,6 +2808,7 @@ const ToolRow = memo(function ToolRow({
 	 * tool) means the ordinary row below, exactly as before.
 	 */
 	const flagged = useFlaggedItem(record.toolCallId);
+	const fileAction = useContext(ToolFileCanvas);
 	/*
 	 * The Team Bridge cache's conversation names, for a `bridge` row whose call
 	 * addressed a conversation by id. Called for every row (hooks cannot be
@@ -2918,7 +2924,16 @@ const ToolRow = memo(function ToolRow({
 	 */
 	const partial = deliveryRowOutcome(record.delivery) === "partial";
 	const bridge = bridgeRowView(record, resolveConversation);
-	const summary = bridge?.summary ?? toolRecordSummary(record);
+	const summaryIsCopy = !bridge && toolRecordStatusKind(record) !== null;
+	// Do not use the generic scalar scan for a file call without a target:
+	// its first scalar may be the entire file or a replacement hunk.
+	const fileCall = !summaryIsCopy && isFileTool(record.toolName);
+	const filePath = fileCall
+		? (fileTarget(record.args) ?? fileTarget(record.details))
+		: null;
+	const summary = fileCall
+		? (filePath ?? "")
+		: (bridge?.summary ?? toolRecordSummary(record));
 	// Keep the fallback for payload-less rows only. A disclosed result stays
 	// in its own pane; desktop never uses stdout as the title for a command.
 	const derived =
@@ -2942,6 +2957,8 @@ const ToolRow = memo(function ToolRow({
 	 * too, because there the arguments are the only account of what was attempted
 	 * and the error only makes sense beside them.
 	 */
+	const directDiff =
+		!notRun && (isDiffBodyRow(record) || isArchiveOnlyDiffRow(record));
 	const body = notRun ? (
 		/*
 		 * The harness's own words, and the whole content of the fact: this call was
@@ -3002,11 +3019,11 @@ const ToolRow = memo(function ToolRow({
 				</pre>
 			</div>
 		</div>
-	) : isDiffBodyRow(record) || isArchiveOnlyDiffRow(record) ? (
+	) : directDiff ? (
 		<DiffBlock
-			// `?? []`: an archive-only row (see `isArchiveOnlyDiffRow`) has no
-			// inline rows at all; the well then carries only the archive's offer
-			// or its descriptor notice.
+			// The row is the disclosure. Mount the archive directly even when its
+			// first line exceeded the inline budget and no preview survived.
+			direct
 			diff={record.diff ?? []}
 			truncatedRows={record.diffTruncatedRows}
 			// The row's own scope (parent, or the child reader's) decides which
@@ -3131,13 +3148,20 @@ const ToolRow = memo(function ToolRow({
 				 */
 				op={toolOp(record.args)}
 				intent={record.intent}
+				directDiff={directDiff}
+				filePath={filePath}
+				onOpenFile={
+					filePath
+						? fileAction?.(filePath, fileTarget(record.details))
+						: undefined
+				}
 				summary={summary}
 				/*
 				 * Keyed status copy (`composing`, `queued`, `never sent`) follows the
 				 * locale's direction; arguments (paths, commands) stay machine voice.
 				 * A bridge row's summary is its own text, never this copy.
 				 */
-				summaryIsCopy={!bridge && toolRecordStatusKind(record) !== null}
+				summaryIsCopy={summaryIsCopy}
 				summaryFallback={derived}
 				summaryHold={
 					/*
@@ -5391,6 +5415,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	missing = false,
 	missingTemporary = false,
 	attachmentScope,
+	toolCanvasOwner,
 	conversationId,
 	labelPending,
 	undelivered = null,
@@ -5578,6 +5603,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const mediaScope = useMemo<AttachmentScope | null>(
 		() => attachmentScope ?? (sessionId ? { sessionId, childId: null } : null),
 		[attachmentScope, sessionId],
+	);
+	const toolCanvas = useToolFileCanvas(
+		mediaScope?.childId ? toolCanvasOwner : conversationId,
+		mediaScope?.sessionId ?? conversationId,
+		mediaScope?.childId,
+		frontend?.session_id === conversationId ? frontend?.cwd : undefined,
 	);
 	// Hoist session-placement scans once per pane instead of per mounted UserRow
 	// and BridgeIncomingRow (each previously scanned `state.sessions` on every
@@ -11194,7 +11225,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		<BusyWaitLabels.Provider value={busyWaitByRecord}>
 			<FlagLinesProvider sessionId={sessionId}>
 				<ChecklistContext.Provider value={checklist}>
-					{transcriptColumn}
+					<ToolFileCanvas.Provider value={toolCanvas}>
+						{transcriptColumn}
+					</ToolFileCanvas.Provider>
 				</ChecklistContext.Provider>
 			</FlagLinesProvider>
 		</BusyWaitLabels.Provider>

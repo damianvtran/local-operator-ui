@@ -133,6 +133,8 @@ const bundle = await build({
 			'export { setLocale, t as translate } from "@shared/i18n";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export { __resetWatchedRuns } from "./src/renderer/src/shared/store/turn-collapse-watched";',
+			'export { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";',
+			'export { useCanvasStore } from "@shared/store/canvas-store";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -195,6 +197,8 @@ const {
 	translate,
 	__resetTurnCollapseOpen,
 	__resetWatchedRuns,
+	useCanvasStore,
+	useCanonicalSessionsStore,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -4654,7 +4658,7 @@ test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expa
 	}
 });
 
-async function mountReceiptTranscript(t, initial, waiting = false) {
+async function mountReceiptTranscript(t, initial, waiting = false, props = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
@@ -4665,6 +4669,7 @@ async function mountReceiptTranscript(t, initial, waiting = false) {
 			{ client },
 			h(CanonicalTranscript, {
 				frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
+				...props,
 				transcript,
 				gate: null,
 				waiting,
@@ -4681,6 +4686,267 @@ async function mountReceiptTranscript(t, initial, waiting = false) {
 	const { container, render } = await mountComponent(t, scene(initial));
 	return { container, renderTranscript: (next) => render(scene(next)) };
 }
+
+test("file activities retain the target and signed changes; one disclosure reaches the inline tail", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const path = "C:\\project\\test files\\logic.ts";
+	const diff = ["--- ", "+++ ", "-old", ...Array(60).fill("+new"), "+tail"];
+	const records = [
+		makeUser("files"),
+		makeTool("read", { intent: "Checking defaults", added: 9 }),
+		makeTool("edit", {
+			toolName: "edit",
+			args: { path, old_text: "private input" },
+			intent: "Updating logic",
+			added: 61,
+			removed: 1,
+			diff,
+		}),
+		makeTool("write", {
+			toolName: "write",
+			args: { path: "/root/new file.txt", content: "private input" },
+			added: 1,
+			diff: ["+created"],
+		}),
+		makeTool("failed", {
+			toolName: "edit",
+			isError: true,
+			added: 9,
+			output: "No match",
+		}),
+		makeTool("unknown", {
+			toolName: "write",
+			args: { content: "private input" },
+		}),
+		makeAssistant("done", "Checked."),
+	];
+	const { container } = await mountReceiptTranscript(t, {
+		...EMPTY_TRANSCRIPT,
+		records,
+		index: new Map(records.map((r, i) => [r.id, i])),
+	});
+	await act(async () =>
+		container.querySelector("[data-turn-summary] button").click(),
+	);
+	const trigger = (id) =>
+		container.querySelector(
+			`[data-record-id="tool:${id}"] [data-calm-receipt] button[aria-expanded]`,
+		);
+	const read = trigger("read");
+	assert.match(read.textContent, /Checking defaults/);
+	assert.match(read.textContent, /read\.ts/);
+	assert.doesNotMatch(read.textContent, /src\/|\+9/);
+	const edit = trigger("edit");
+	assert.match(edit.textContent, /Updating logic/);
+	assert.match(edit.textContent, /logic\.ts/);
+	assert.doesNotMatch(edit.textContent, /project|private input/);
+	assert.equal(edit.querySelector(".text-success").textContent, "+61");
+	assert.equal(edit.querySelector(".text-danger").textContent, "-1");
+	const write = trigger("write");
+	assert.match(write.textContent, /new file\.txt/);
+	assert.match(write.textContent, /\+1/);
+	assert.doesNotMatch(write.textContent, /root|private input|-0/);
+	assert.match(trigger("failed").textContent, /failed/);
+	assert.doesNotMatch(trigger("failed").textContent, /\+9/);
+	assert.doesNotMatch(trigger("unknown").textContent, /private input/);
+	assert.equal(container.querySelector("[data-diff-line]"), null);
+	await act(async () => edit.click());
+	assert.ok(container.textContent.includes(path));
+	assert.equal(container.querySelectorAll("[data-diff-line]").length, 62);
+	assert.ok(container.textContent.includes("+tail"));
+	await act(async () => write.click());
+	assert.ok(container.textContent.includes("/root/new file.txt"));
+	assert.ok(container.textContent.includes("+created"));
+});
+
+test("a local filename opens its own Canvas, never the disclosure or an OS fallback", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const session = "a1b2c3d4e5f6";
+	const previous = useCanonicalSessionsStore.getState().placementFacts;
+	const original = window.api;
+	const before = useCanvasStore.getState().conversations;
+	t.after(() =>
+		act(async () => {
+			window.api = original;
+			useCanonicalSessionsStore.setState({ placementFacts: previous });
+			useCanvasStore.setState({ conversations: before });
+		}),
+	);
+	const placement = async (locality) =>
+		act(async () => {
+			useCanonicalSessionsStore.setState({
+				placementFacts: { [session]: { locality } },
+			});
+		});
+	const probes = [];
+	const reads = [];
+	const requests = [];
+	window.api = {
+		probeFiles: async ([path], cwd) => {
+			probes.push([path, cwd]);
+			const resolved = path.startsWith("/") ? path : `${cwd}/${path}`;
+			return [
+				{
+					input: path,
+					resolved,
+					exists: !path.includes("gone"),
+					isFile: true,
+					sizeBytes: 9,
+					mtimeMs: 12,
+				},
+			];
+		},
+		readFile: async (path) => {
+			reads.push(path);
+			return { success: true, data: "on disk" };
+		},
+		desktop: {
+			request: async (request) => {
+				if (!request.op.endsWith(".diff")) return { status: 404, body: {} };
+				requests.push(request);
+				return {
+					status: 200,
+					body: {
+						result: {
+							state: "archived",
+							start: 0,
+							offset: 0,
+							total_rows: 4,
+							rows: ["--- ", "+++ ", "-before", "+after"],
+							hunk_header: null,
+							next_start: null,
+							next_offset: null,
+							clipped_rows: [],
+						},
+					},
+				};
+			},
+		},
+	};
+	const group = async (tools, props) => {
+		const records = [
+			makeUser("files"),
+			...tools,
+			makeAssistant("answer", "Done."),
+		];
+		const { container } = await mountReceiptTranscript(
+			t,
+			{
+				...EMPTY_TRANSCRIPT,
+				records,
+				index: new Map(records.map((r, i) => [r.id, i])),
+			},
+			false,
+			props,
+		);
+		const bar = container.querySelector("[data-turn-summary] button");
+		if (bar?.getAttribute("aria-expanded") === "false")
+			await act(async () => bar.click());
+		return (id) =>
+			container.querySelector(
+				`[data-record-kind="tool"][data-record-id="tool:${id}"] [data-calm-receipt]`,
+			);
+	};
+	const file = (row) => row.querySelector('button[title="Open in canvas"]');
+	const parent = await group(
+		[
+			makeTool("read", {
+				intent: "Checking settings",
+				args: { path: "docs/a file.md" },
+			}),
+			makeTool("gone", { args: { path: "gone.md" } }),
+			makeTool("unsupported", { args: { path: "/file.zip" } }),
+			makeTool("virtual", { args: { path: "skill://virtual/file.ts" } }),
+		],
+		{
+			conversationId: session,
+			frontend: { session_id: session, cwd: "/workspace", epoch: 1 },
+		},
+	);
+	assert.equal(file(parent("read")), null, "unknown placement");
+	await placement("remote");
+	assert.equal(file(parent("read")), null);
+	await placement("local");
+	assert.equal(file(parent("unsupported")), null);
+	assert.equal(file(parent("virtual")), null);
+	assert.equal(probes.length, 0, "no per-row probes");
+	const read = parent("read");
+	const primary = read.querySelector("button[aria-expanded]");
+	assert.equal(read.querySelector("button button"), null);
+	assert.ok(primary.textContent.includes("Checking settings"));
+	await act(async () => file(read).focus());
+	assert.equal(document.activeElement, file(read));
+	await act(async () => file(read).click());
+	assert.equal(primary.getAttribute("aria-expanded"), "false");
+	assert.deepEqual(probes, [["docs/a file.md", "/workspace"]]);
+	assert.deepEqual(reads, ["/workspace/docs/a file.md"]);
+	const canvas = () => useCanvasStore.getState().conversations[session];
+	assert.equal(canvas().files[0].content, "on disk");
+	assert.equal(canvas().files[0].readMtimeMs, 12);
+	await act(async () => file(read).click());
+	await act(async () => file(parent("gone")).click());
+	assert.equal(canvas().files.length, 1);
+	assert.equal(
+		reads.length,
+		1,
+		"reselects existing content and refuses missing files",
+	);
+	await act(async () => primary.click());
+	assert.equal(primary.getAttribute("aria-expanded"), "true");
+	assert.equal(probes.length, 3, "primary action never opens a document");
+
+	const childId = "0f0f0f0f0f0f";
+	const child = await group(
+		[
+			makeTool("archive", {
+				toolName: "edit",
+				args: null,
+				details: { path: "/child/only.ts" },
+				added: 1,
+				removed: 1,
+				diffFull: { state: "archived", rows: 4 },
+			}),
+			makeTool("relative", { args: { path: "no-cwd.ts" } }),
+		],
+		{
+			frontend: null,
+			attachmentScope: { sessionId: session, childId },
+			toolCanvasOwner: session,
+		},
+	);
+	const row = child("archive");
+	assert.equal(file(child("relative")), null, "never borrow the parent's cwd");
+	assert.match(file(row).textContent, /only\.ts/);
+	await act(async () => file(row).click());
+	assert.equal(canvas().activeTabId, "doc:/child/only.ts");
+	assert.equal(
+		requests.length,
+		0,
+		"no archive fetch until the disclosure itself opens",
+	);
+	const trigger = row.querySelector("button[aria-expanded]");
+	await act(async () => trigger.click());
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].op, "subagents.diff");
+	assert.equal(requests[0].childId, childId);
+	assert.equal(requests[0].callId, "archive");
+	assert.ok(
+		row.querySelector("[data-diff-history]").textContent.includes("+after"),
+	);
+	assert.equal(row.querySelector("[data-diff-view-full]"), null);
+	await act(async () =>
+		row.querySelector("[data-diff-history] nav button:last-of-type").click(),
+	);
+	assert.ok(row.querySelector("[data-diff-view-full]"));
+	await act(async () => trigger.click());
+	assert.equal(trigger.getAttribute("aria-expanded"), "false");
+	assert.equal(row.querySelector("[data-diff-history]"), null);
+	await act(async () => trigger.click());
+	assert.ok(row.querySelector("[data-diff-history]"));
+	assert.equal(requests.length, 2, "a rapid reopen bypasses preview again");
+});
 
 test("Urdu tool rows isolate paths, localized queued copy and Ask questions independently", async (t) => {
 	__resetTurnCollapseOpen();
@@ -4730,7 +4996,7 @@ test("Urdu tool rows isolate paths, localized queued copy and Ask questions inde
 		await act(async () => {
 			setLocale("ur");
 		});
-		assert.equal(summary("path").textContent, path);
+		assert.equal(summary("path").textContent, "config.ts");
 		assert.equal(summary("path").dir, "ltr");
 		assert.notEqual(summary("queued").textContent, english);
 		assert.equal(
