@@ -618,6 +618,42 @@ test("collapsed: the badge is drawn in the strip too, and the name still carries
 const classesOf = (element) =>
 	(element?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 
+test("expanded: New chat and More follow the destination rows, including the gap across the scroller", async (t) => {
+	const { document, teardown } = await mountRail({
+		collapsed: false,
+		row: herRow(unseen()),
+	});
+	t.after(teardown);
+	const chat = document.querySelector("[data-new-chat-row]");
+	const more = document.querySelector("[data-sidebar-more]");
+	const list = document.querySelector("[data-sidebar-destinations]");
+	const destination = list.querySelector('[data-tour-tag="nav-item-aida"]');
+	// The action is fixed above the draggable list. Check the gap that actually
+	// separates them, not a gap inside a wrapper containing only New chat.
+	const stack = list
+		.closest("[data-sidebar-destinations-area]")
+		.closest(".flex-col");
+	assert.ok(stack.contains(chat));
+	const gap = (node) => classesOf(node).find((c) => c.startsWith("gap-"));
+	const shape = (button) => ({
+		height: classesOf(button.closest("[data-sidebar-row]") ?? button).find(
+			(c) => c.startsWith("h-"),
+		),
+		inset: classesOf(button).find((c) => c.startsWith("px-")),
+		gap: gap(button),
+		type: classesOf(button).find((c) => c.startsWith("text-body")),
+		icon: button.querySelector("svg").getAttribute("width"),
+	});
+	assert.deepEqual(
+		{ chat: shape(chat), more: shape(more), gap: gap(stack) },
+		{ chat: shape(destination), more: shape(destination), gap: gap(list) },
+	);
+	assert.ok(
+		chat.querySelector(".ms-auto kbd + kbd"),
+		"joined shortcut at inline end",
+	);
+});
+
 const badgePlacement = (markup) => {
 	const doc = new JSDOM(markup).window.document;
 	const button = doc.querySelector('[data-tour-tag="nav-item-aida"]');
