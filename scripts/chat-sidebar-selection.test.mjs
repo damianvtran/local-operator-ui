@@ -1528,6 +1528,7 @@ const ROW_STATE_GROUNDS = [
 		 * row roles in either state and both are resolved here.
 		 */
 		stubs: {
+			DESTINATION_ROW: literalOf(APP_RAIL, "DESTINATION_ROW"),
 			expanded: true,
 			rowState: rowCurrent,
 			held: true,
