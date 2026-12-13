@@ -133,6 +133,27 @@
 		"role": "quick-open canvas row label for Projects",
 		"tone": "short tool name"
 	},
+	"ui.chat.overview.clear_all": {
+		"role": "compact button text shared by the Monitors and Wakes section headers in the expanded Overview card",
+		"tone": "short imperative action",
+		"width": "single line alongside the section heading and count",
+		"note": "Cancels all eligible items in this section only, not just the visible rows. A separate accessible label identifies the section."
+	},
+	"ui.chat.overview.clear_all_monitors": {
+		"role": "accessible name of the Clear all button in the Monitors section",
+		"tone": "short imperative action",
+		"note": "Stops all monitors in this conversation, not just one monitor. No confirmation follows."
+	},
+	"ui.chat.overview.clear_all_wakes": {
+		"role": "accessible name of the Clear all button in the Wakes section, also the protected confirmation title and action",
+		"tone": "short imperative action",
+		"note": "Cancels all eligible scheduled wakes in this conversation. Managed check-ins are excluded."
+	},
+	"ui.chat.overview.clear_all_wakes_confirm": {
+		"role": "confirmation body for clearing wakes in a protected conversation",
+		"tone": "direct question followed by a brief reassurance",
+		"note": "Only wakes outside the assistant’s own managed schedule are cancelled. Do not name a specific assistant or assume who created a wake. Ordinary bulk cancellation has no dialog."
+	},
 	"ui.chat.overview.see_all": {
 		"role": "disclosure button expanding truncated Overview section rows",
 		"tone": "short imperative link"

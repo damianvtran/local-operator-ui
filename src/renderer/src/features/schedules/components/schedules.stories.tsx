@@ -1293,22 +1293,22 @@ export const MonitorsReadError: Story = {
 		page({ entries: ONE_WAKE, monitors: [], monitorsReadError: true }),
 };
 
-/** The first watch's `Cancel monitor` pressed: the run pane's own dialog. */
-export const MonitorCancelConfirm: Story = {
+/** The receipt is visible on the pressed row while the fixture retains it. */
+export const MonitorCancelled: Story = {
 	render: () => (
 		<>
 			{page({ monitors: MONITORS })}
 			<Drive
-				steps={[{ selector: '[data-monitor-cancel="c0ffee000001/m1"]' }]}
+				steps={[
+					{ selector: '[data-monitor-cancel="c0ffee000001/m1"]' },
+					{ waitFor: '[data-monitor-cancel-state="cancelled"]' },
+				]}
 			/>
 		</>
 	),
 };
 
-/**
- * A refused cancel: the backend's own sentence inside the dialog that asked,
- * focus handed back to `Keep` - the pane's U2/U5 behaviour, now on this page.
- */
+/** The backend's refusal sentence is visible inline on the pressed watch. */
 export const MonitorCancelRefused: Story = {
 	render: () => (
 		<>
@@ -1320,7 +1320,6 @@ export const MonitorCancelRefused: Story = {
 			<Drive
 				steps={[
 					{ selector: '[data-monitor-cancel="c0ffee000002/m1"]' },
-					{ selector: '[role="dialog"] [data-confirm-action]' },
 					{ until: "Nothing was written." },
 				]}
 			/>

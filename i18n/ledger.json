@@ -146757,32 +146757,59 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "a2e2a5dd26798d04c355e54d799d09168f0611d053b054739e755f7b4fd67fe4",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "04475ddcbec95d64cdcd6516eca551d75af6dd58f6d73733da44b5f496eab648",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-fr",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "5edd43cb6b74-overview-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-fr.json",
-					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-fr.json",
+					"receipt_sha256": "427fc89af25bb6c80651af5b3e536b607adc0673a60aed5f728d084666ab4892",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "a2e2a5dd26798d04c355e54d799d09168f0611d053b054739e755f7b4fd67fe4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-fr.json",
+							"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -146817,32 +146844,59 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "abf3784cbb6720d7b971e7788552411475ad91a63637b14277fdfc3825357b4f",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "1b3c5ecb4be415ebff8a88c424d1f140f9bcf141492d580fe35d8f0345a1fd6e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "mchrome-r1-es",
+					"instance": "5edd43cb6b74-overview-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-es.json",
-					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-es.json",
+					"receipt_sha256": "540c30c372d7588fd2a6e1866dbd15fa0be9733c9172a9a30cd37f832ffa3a30",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "abf3784cbb6720d7b971e7788552411475ad91a63637b14277fdfc3825357b4f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-es.json",
+							"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -146877,32 +146931,59 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "7da8e5ebb14f0319ad3c6ff027af63fa633515ecb765d49180e417b2d1f788c9",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "ec151952c497759a4683a8f2ce7888f7a90b4ad54a2d89adea43d127efec3ece",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r2-vi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "5edd43cb6b74-overview-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-vi.json",
-					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-vi.json",
+					"receipt_sha256": "83f1bb986712efb530168ddd72b97fcd754b59ff09cc6a0592adcebc94617345",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "7da8e5ebb14f0319ad3c6ff027af63fa633515ecb765d49180e417b2d1f788c9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r2-vi.json",
+							"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -146937,32 +147018,59 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "c195141d8c36b6aa370ffcc3dce962cca3eb07096e58a02957a00c3679a8e35d",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "7d4b62828e22b0fbcfaf7e7ac34f5e62575197a7024ea81ee7d6e6c81c22eadf",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-ru",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "5edd43cb6b74-overview-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-ru.json",
-					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-ru.json",
+					"receipt_sha256": "034617994eb38c3193533b6fa175a88a322d4a2dbf60c02cb4b17f3f1e1d8ce5",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "c195141d8c36b6aa370ffcc3dce962cca3eb07096e58a02957a00c3679a8e35d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-ru.json",
+							"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
@@ -146997,32 +147105,59 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "ee823692f6581ccad56d39b50d5f3f96eca179b770c0ade7837e80362fb004e3",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "4f4d9c8f62ebc9be4ef70df36240c5e221f4d70660f32b240bf215127996ccfd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "mchrome-r1-zh-CN",
+					"instance": "5edd43cb6b74-overview-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
-					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-zh-CN.json",
+					"receipt_sha256": "f6d7b24deacc944c3be090fe0498fb856497cb35500d826bb481abf6aa670594",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "ee823692f6581ccad56d39b50d5f3f96eca179b770c0ade7837e80362fb004e3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+							"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -147057,32 +147192,59 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "d27fc397ff9ed322820ea1d41c408274cd60c64e4830a770d9b9c30da878acf1",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "5674faf2046e9ee8ff3d63017f418a1e449896a6718bbe3bce74229fd8a8c646",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-hi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "5edd43cb6b74-overview-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-hi.json",
-					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-hi.json",
+					"receipt_sha256": "78cd6cfc1eb982020791b4a87dad821cef6979fd0ece0f4c99735b291b3b8a04",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "d27fc397ff9ed322820ea1d41c408274cd60c64e4830a770d9b9c30da878acf1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r1-hi.json",
+							"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -147117,32 +147279,59 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.overview",
-			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
-			"target_sha256": "7509090a073a0e7fb63d1b8cc5d94754ee9dd7c6c0bc865a1ee2a44e0a31c3ee",
+			"source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+			"target_sha256": "5116bad81d6202d22cd228fa7f34845b5dac784dc7da4d234dcdfac4ee01030e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-13",
+				"note": "Four clear_all* additions only, translated by session 41aeb0461e70. Prior translator provenance retained in receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r2-ur",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "5edd43cb6b74-overview-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-ur.json",
-					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5edd43cb6b74-overview-ur.json",
+					"receipt_sha256": "ccc4b13e727e1ee72c98a7302393e83e54271ad89eb0dff166b3966f614601de",
+					"scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+					"note": "Independent four-key copy audit. See i18n/audits/evidence/overview-clear-5edd43cb6b74-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+					"target_sha256": "7509090a073a0e7fb63d1b8cc5d94754ee9dd7c6c0bc865a1ee2a44e0a31c3ee",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r2-ur.json",
+							"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",

@@ -35,6 +35,9 @@ globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.Element = dom.window.Element;
 globalThis.Node = dom.window.Node;
 globalThis.NodeFilter = dom.window.NodeFilter;
+// The wake focus handoff watches the DOM; our synthetic ids are selector-safe.
+globalThis.MutationObserver = dom.window.MutationObserver;
+globalThis.CSS = { escape: (value) => String(value) };
 globalThis.Event = dom.window.Event;
 globalThis.CustomEvent = dom.window.CustomEvent;
 globalThis.getComputedStyle = dom.window.getComputedStyle;
@@ -141,6 +144,7 @@ const bundle = await build({
 			} from "./src/renderer/src/features/chat/components/overview/overview-run-sections";
 			export { shouldRestoreComposerFocus } from "./src/renderer/src/features/chat/components/composer-focus";
 			export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
+			export { clearWakeLanding } from "./src/renderer/src/features/chat/components/run-details/use-wake-cancel";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
 			export {
 				OVERVIEW_SECTION_IDS,
@@ -154,6 +158,7 @@ const bundle = await build({
 				currentLocale,
 				registerCatalogue,
 				setLocale,
+				t as translate,
 			} from "./src/renderer/src/shared/i18n";
 		`,
 		resolveDir: process.cwd(),
@@ -1173,7 +1178,7 @@ test("loopAffordance stops running loops and keeps settled loops strictly local"
 	);
 });
 
-test("job, monitor, and wake cancel popovers/dialogs stay hoisted outside length > 0 gates", () => {
+test("job and wake cancel popovers stay hoisted outside length > 0 gates", () => {
 	const sections = read(
 		"src/renderer/src/features/chat/components/overview/overview-run-sections.tsx",
 	);
@@ -1181,10 +1186,7 @@ test("job, monitor, and wake cancel popovers/dialogs stay hoisted outside length
 		sections,
 		/const jobCancel = useJobCancel\(\{ sessionId, controls: jobControls \}\);[\s\S]*?<JobCancelPopover \{\.\.\.jobCancel\.popover\} \/>/,
 	);
-	assert.match(
-		sections,
-		/const monitorCancel = useMonitorCancel\(\{[\s\S]*?\}\);[\s\S]*?<MonitorCancelDialog \{\.\.\.monitorCancel\.dialog\} \/>/,
-	);
+
 	assert.match(
 		sections,
 		/const wakeCancel = useWakeCancel\(\{[\s\S]*?\}\);[\s\S]*?<WakeCancelPopover \{\.\.\.wakeCancel\.popover\} \/>/,
@@ -1881,6 +1883,158 @@ test("Files section renders highlights only, hides at 0 highlights, and caps at 
 	);
 });
 
+for (const kind of ["monitors", "wakes"]) {
+	test(`${kind}: minimizing cannot unlock a batch or lose its receipts`, async (t) => {
+		mod.useUiPreferencesStore.setState({
+			overviewCardOpen: true,
+			overviewCardMinimized: false,
+			overviewCardSections: {},
+		});
+		t.after(mod.clearWakeLanding);
+		const singular = kind.slice(0, -1);
+		const [first, second] = [1, 2].map((i) => `${kind[0]}${i}`);
+		const nowMs = Date.now();
+		const rows = [first, second].map((id, i) => ({
+			id,
+			name: id,
+			message: id,
+			created_at: nowMs - 1000,
+			next_due_at: nowMs + i,
+		}));
+		const calls = [];
+		let release;
+		const held = new Promise((resolve) => {
+			release = resolve;
+		});
+		const otherCalls = [];
+		const card = (items, sessionId = "session-a") =>
+			createElement(
+				mod.OverviewCard,
+				makeBaseOverviewProps({
+					sessionId,
+					conversationId: sessionId,
+					runDetails: mod.deriveRunDetails({ nowMs, [kind]: items }),
+					[`${singular}Controls`]: {
+						cancel: async (id) => {
+							if (sessionId !== "session-a") {
+								otherCalls.push(id);
+								return { ok: true };
+							}
+							calls.push(id);
+							if (calls.length === 1) return held;
+							return { ok: true };
+						},
+					},
+				}),
+			);
+		const { host, render } = await mountOverview(t, card(rows));
+		const find = (selector) => host.querySelector(selector);
+		const press = (button) =>
+			act(async () => {
+				button.focus();
+				button.click();
+			});
+		const expand = () =>
+			press(find(`[data-overview-section="${kind}"] button[aria-expanded]`));
+		const bulk = () => find(`button[aria-label="Clear all ${kind}"]`);
+		const row = (id) => find(`[data-${singular}-cancel="${id}"]`);
+		await expand();
+		await press(bulk());
+		assert.deepEqual(calls, [first]);
+		await press(find("[data-overview-minimize]"));
+		assert.equal(bulk(), null);
+		await press(find('[data-overview-card="minimized"]'));
+		await expand();
+		assert.ok(bulk().disabled && row(first).disabled && row(second).disabled);
+		await press(bulk());
+		await press(row(second));
+		await render(card(rows, "session-b"));
+		await expand();
+		await press(bulk());
+		assert.deepEqual(otherCalls, [first, second]);
+		await render(card(rows));
+		await expand();
+		assert.ok(bulk().disabled && row(second).disabled);
+		await act(async () => release({ ok: false, detail: "Retry this item" }));
+		assert.deepEqual(calls, [first, second]);
+		assert.ok(row(first).closest("li").textContent.includes("Retry this item"));
+		assert.equal(row(first).disabled, false);
+		assert.equal(row(second).textContent, "Cancelled");
+		assert.equal(bulk(), null);
+		await press(row(first));
+		assert.deepEqual(calls, [first, second, first]);
+		await render(card([]));
+		assert.equal(
+			document.activeElement,
+			find('[data-overview-card="expanded"]'),
+		);
+	});
+}
+
+test("Clear all is scoped to a section and its accessible name includes the visible label in each locale", async (t) => {
+	mod.useUiPreferencesStore.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	const nowMs = Date.now();
+	const runDetails = mod.deriveRunDetails({
+		nowMs,
+		monitors: [1, 2].map((i) => ({
+			id: `m${i}`,
+			name: `watch ${i}`,
+			next_due_at: nowMs + i,
+		})),
+		wakes: [1, 2].map((i) => ({
+			id: `w${i}`,
+			message: `wake ${i}`,
+			next_due_at: nowMs + i,
+		})),
+	});
+	const previous = mod.currentLocale();
+	const { host } = await mountOverview(
+		t,
+		createElement(mod.OverviewCard, makeBaseOverviewProps({ runDetails })),
+	);
+	const kinds = ["monitors", "wakes"];
+	const section = (kind) =>
+		host.querySelector(`[data-overview-section="${kind}"]`);
+	for (const kind of kinds) {
+		assert.equal(section(kind).querySelectorAll("button").length, 1);
+		await act(async () =>
+			section(kind).querySelector("button[aria-expanded]").click(),
+		);
+	}
+	try {
+		for (const { code, status } of JSON.parse(read("i18n/languages.json"))
+			.languages) {
+			if (status !== "source" && status !== "supported") continue;
+			await act(async () => mod.setLocale(code));
+			for (const kind of kinds) {
+				const visible = mod.translate("ui.chat.overview.clear_all");
+				const specific = mod.translate(`ui.chat.overview.clear_all_${kind}`);
+				const button = [...section(kind).querySelectorAll("button")].find(
+					(btn) => btn.textContent === visible,
+				);
+				assert.ok(button, `${code}: ${kind}`);
+				const ids = button.getAttribute("aria-labelledby");
+				if (specific.includes(visible)) {
+					assert.equal(button.getAttribute("aria-label"), specific);
+					assert.equal(ids, null);
+				} else {
+					assert.equal(button.title, specific);
+					assert.deepEqual(
+						ids.split(" ").map((id) => document.getElementById(id).textContent),
+						[visible, mod.translate(`ui.chat.overview.section.${kind}`)],
+					);
+				}
+			}
+		}
+	} finally {
+		await act(async () => mod.setLocale(previous));
+	}
+});
+
 test("Monitors, Wakes, and MCP (including with issues) start collapsed by default and expand on click", async (t) => {
 	const store = mod.useUiPreferencesStore;
 	store.setState({
@@ -2004,6 +2158,16 @@ test("Monitors, Wakes, and MCP (including with issues) start collapsed by defaul
 	assert.equal(monBtn?.getAttribute("aria-expanded"), "true");
 	assert.equal(wakeBtn?.getAttribute("aria-expanded"), "true");
 	assert.equal(mcpBtn?.getAttribute("aria-expanded"), "true");
+	assert.equal(
+		host.querySelector('button[aria-label="Clear all monitors"]'),
+		null,
+		"one monitor has no bulk action",
+	);
+	assert.equal(
+		host.querySelector('button[aria-label="Clear all wakes"]'),
+		null,
+		"one wake has no bulk action",
+	);
 	assert.match(mcpSection.textContent ?? "", /google/);
 	assert.match(mcpSection.textContent ?? "", /MCP · 1 connected/);
 

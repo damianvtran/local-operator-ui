@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "5edd43cb6b74",
+  "instance": "5edd43cb6b74-overview-hi",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "None indicated by the session runtime.",
+  "date": "2026-12-13",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "cd4a48e2cea24c3c38ab640500778f270df45a63",
+  "locale": "hi",
+  "namespace": "ui.chat.overview",
+  "source_sha256": "ed3e6de3544b6bdbcc6b3b46cfac760f8167ece03f891962214f791f8f9dc887",
+  "context_sha256": "32d286bec373ae1dcc1655fe2ca746a10fe0b740680d8c4bbfd04cbe040aa01f",
+  "target_sha256": "5674faf2046e9ee8ff3d63017f418a1e449896a6718bbe3bce74229fd8a8c646",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "41aeb0461e70",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": "None reported by the session runtime.",
+    "date": "2026-12-13",
+    "job": "92c23221609f"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "Only the four ui.chat.overview.clear_all* additions against cd4a48e2cea2. Full files hashed; 54 prior messages unchanged, not re-audited.",
+  "audited_keys": [
+    "ui.chat.overview.clear_all",
+    "ui.chat.overview.clear_all_monitors",
+    "ui.chat.overview.clear_all_wakes",
+    "ui.chat.overview.clear_all_wakes_confirm"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.overview.json",
+    "context": "src/i18n/catalogues/en/ui.chat.overview.context.json",
+    "hi": "src/i18n/catalogues/hi/ui.chat.overview.json"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style": {
+      "path": "i18n/style-guides/hi.md",
+      "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+    },
+    "english_style": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+    }
+  },
+  "linguistic_review": "Polite रद्द करें. मॉनिटर identifies stored items and जागृतियाँ is the noun plural. शेड्यूल से बाहर limits the affected set and जारी रहेंगे confirms continued scheduled check-ins. Correct question mark and danda.",
+  "meaning": "The shared action addresses the current section. Distinct names identify monitors or wakes. The protected question covers unmanaged wakes in this conversation only; managed check-ins continue.",
+  "direction": "ltr",
+  "namespace_keys": 58,
+  "format": "NFC, single ICU literals, no parameters, plural/select arms, code, markup or manual bidi controls. No explicit cell cap.",
+  "cells_in_key_order": [
+    9,
+    14,
+    14,
+    71
+  ],
+  "verification": "FormatJS parse, rich.cells.cell_len, exact desktop bundle t() and translateRaw() via backend locale resolution, four English fallbacks, unknown key and four expanded en-XA controls. Translator input hashes verified.",
+  "limits": "Linguistic delta and message runtime only. Cell lengths are not pixel widths. No layout, voice activation, interaction or native rendering sign-off.",
+  "prior_translator_provenance": {
+    "source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+    "target_sha256": "d27fc397ff9ed322820ea1d41c408274cd60c64e4830a770d9b9c30da878acf1",
+    "translator": {
+      "agent": "i18n-translator",
+      "model": "google/gemini-4-neon",
+      "date": "2026-12-08"
+    }
+  },
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  }
+}

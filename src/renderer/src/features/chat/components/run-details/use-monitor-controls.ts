@@ -10,13 +10,8 @@
  *
  * ## Why the outcome is RETURNED rather than reported through a read
  *
- * The MCP remedies are fire-and-forget because the read they poll reports their
- * outcome. A cancel has no such read on this surface, and a refusal must land in
- * the dialog that asked - the rule `delete-conversation-dialog.tsx` records: a
- * refusal shown over a dialog that has already closed reads as "it happened and
- * something else went wrong". So `cancel` resolves the outcome and the section's
- * one dialog decides: stay open with the sentence, or close and let the
- * canonical re-read drop the row.
+ * The canonical list tells us which watches remain, not why a write was
+ * refused. Return each outcome for the row to display during the re-read.
  */
 import { userFacingMessage } from "@shared/api/local-operator/desktop-api";
 import {
@@ -51,8 +46,14 @@ export const useMonitorControls = ({
 	sessionId?: string | null;
 }): MonitorControls => {
 	const queryClient = useQueryClient();
-	const cancel = useMutation<DesktopMonitorWriteReceipt, Error, string>({
-		mutationFn: (monitorId) => {
+	// React Query can replace a pending mutation's options on navigation.
+	// Capture the conversation in variables so retries and queued writes stay put.
+	const cancel = useMutation<
+		DesktopMonitorWriteReceipt,
+		Error,
+		{ sessionId: typeof sessionId; monitorId: string }
+	>({
+		mutationFn: ({ sessionId, monitorId }) => {
 			/*
 			 * The section renders only off a session's own canonical field, so a
 			 * press without a session is unreachable through the app; the guard
@@ -72,7 +73,7 @@ export const useMonitorControls = ({
 		cancel: useCallback(
 			async (monitorId: string): Promise<MonitorCancelOutcome> => {
 				try {
-					await mutateAsync(monitorId);
+					await mutateAsync({ sessionId, monitorId });
 					return { ok: true };
 				} catch (error) {
 					return {

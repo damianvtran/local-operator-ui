@@ -8,15 +8,13 @@
  *
  * ## Why the cancel controls are the page's own, and how small they are
  *
- * The pane's `useMonitorControls` is bound to ONE session at hook level - its
- * mutation takes a monitor id - because the pane shows one conversation. This
- * page shows many, so its controls take the page-wide row key
+ * The pane's `useMonitorControls` binds its handle to ONE session at press
+ * time. This page shows many, so its controls take the page-wide row key
  * (`monitorRowKey`: `<session>/<monitor>`) and split it. Everything else is the
  * pane's: the same retry policy (`retryMonitorWrite`), the same failure
  * sentence, the same converge-either-way re-read, and the same
  * `MonitorCancelOutcome` the pane's cancel interaction (`useMonitorCancel`)
- * consumes - which is what lets the page reuse that interaction, its dialog and
- * its row records unchanged.
+ * consumes, so the page reuses the same interaction and inline records.
  */
 import {
 	type MonitorCancelOutcome,

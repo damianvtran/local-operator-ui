@@ -54,7 +54,7 @@ const MONITOR_WRITE_BUSY_CODE = "monitor_write_busy";
  *    holding the sentence back by the retry's second (UX review round 1, U3).
  *    The first answer's sentence is what surfaces, verbatim.
  *
- * That is the ONE story this module, the dialog's busy window and the tests
+ * That is the ONE story this module, the row's busy window and the tests
  * tell: one press is one request against an answering writer, and a refusal's
  * own sentence is never replaced by a transport story or a second attempt.
  */
