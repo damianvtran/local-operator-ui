@@ -962,6 +962,85 @@ test("account transition revokes old banners and cannot route their clicks", asy
 	}
 });
 
+test("remote receipt matches the account, epoch, org, conversation, thread and seq only", async () => {
+	const { dir, file } = tempFile();
+	try {
+		const h = harness({ file });
+		const target = {
+			owner: request().owner,
+			conversationId: "bcv_abc123",
+			tenantId: "tnt_1",
+			threadId: "root",
+			seq: 4,
+		};
+		await h.notifier.notify(request(target));
+		for (const patch of [
+			{ owner: { accountId: "acct_b", epoch: 1 } },
+			{ owner: { accountId: "acct_a", epoch: 0 } },
+			{ tenantId: "tnt_2" },
+			{ conversationId: "other" },
+			{ threadId: "sibling" },
+			{ seq: 3 },
+		])
+			h.notifier.dismissRead({ ...target, ...patch });
+		assert.equal(h.banners[0].closed, false);
+		assert.deepEqual(h.notifier.readTargets(request().owner), [
+			{
+				conversationId: "bcv_abc123",
+				tenantId: "tnt_1",
+				seq: 4,
+				threadId: "root",
+			},
+		]);
+		h.notifier.dismissRead(target);
+		assert.equal(h.banners[0].closed, true);
+		assert.deepEqual(h.notifier.readTargets(request().owner), []);
+		assert.deepEqual(await h.notifier.notify(request(target)), {
+			shown: false,
+		});
+		await h.notifier.notify(request({ seq: 5, messageId: "new" }));
+		h.notifier.dismissRead(target);
+		assert.equal(
+			h.banners[1].closed,
+			false,
+			"replacement survives a late receipt",
+		);
+		h.banners[1].emit("click");
+		assert.equal(h.notifier.takePendingOpen()?.messageId, "new");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("remote receipt arriving during native enrichment prevents a stale post", async () => {
+	const { dir, file } = tempFile();
+	try {
+		const timers = waitClock();
+		const h = harness({
+			file,
+			timers,
+			images: {
+				read: () => new Promise(() => {}),
+				peek: () => undefined,
+				clear: () => {},
+			},
+		});
+		const target = {
+			owner: request().owner,
+			conversationId: "bcv_abc123",
+			tenantId: "tnt_1",
+			seq: 4,
+		};
+		const pending = h.notifier.notify(request(target));
+		h.notifier.dismissRead(target);
+		timers.fireAll();
+		assert.deepEqual(await pending, { shown: false });
+		assert.equal(h.banners.length, 0);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("main raises one banner with the exact renderer strings", async () => {
 	const { dir, file } = tempFile();
 	try {
@@ -1334,6 +1413,28 @@ test("authorized IPC fences late epochs, auxiliary frames and document replaceme
 			),
 			{ shown: true },
 		);
+		const owner = { accountId: "acct_a", epoch: 5 };
+		assert.deepEqual(invoke("read-targets", owner), [
+			{ tenantId: "tnt_1", conversationId: "bcv_abc123", seq: 4 },
+		]);
+		assert.deepEqual(invoke("read-targets", { ...owner, epoch: 4 }), []);
+		assert.throws(
+			() =>
+				invoke("dismiss-read", request({ owner }), {
+					sender: auxiliary.webContents,
+					senderFrame: auxiliary.webContents.mainFrame,
+				}),
+			NOTIFICATION_REFUSAL,
+		);
+		assert.throws(
+			() =>
+				invoke("read-targets", owner, {
+					sender: auxiliary.webContents,
+					senderFrame: auxiliary.webContents.mainFrame,
+				}),
+			NOTIFICATION_REFUSAL,
+		);
+		assert.equal(h.banners[0].closed, false);
 		invoke("authority", { epoch: 6 });
 		assert.equal(h.banners[0].closed, true);
 		invoke("authority", { accountId: "acct_a", epoch: 5 });

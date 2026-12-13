@@ -105,8 +105,11 @@ import { receiptEpochMs } from "../shared/snapshot-receipt";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
+	TeamBridgeNotifyOwner,
 	TeamBridgeNotifyRequest,
 	TeamBridgeOpenResult,
+	TeamBridgeReadReceipt,
+	TeamBridgeReadTarget,
 } from "../shared/team-bridge-notify";
 import {
 	type WebauthnRequestPayload,
@@ -286,6 +289,12 @@ const api = {
 		teamBridge: {
 			setAuthority: (authority: TeamBridgeNotifyAuthority): Promise<void> =>
 				ipcRenderer.invoke("team-bridge:authority", authority),
+			readTargets: (
+				owner: TeamBridgeNotifyOwner,
+			): Promise<TeamBridgeReadTarget[]> =>
+				ipcRenderer.invoke("team-bridge:read-targets", owner),
+			dismissRead: (receipt: TeamBridgeReadReceipt): Promise<void> =>
+				ipcRenderer.invoke("team-bridge:dismiss-read", receipt),
 			notify: (input: TeamBridgeNotifyRequest): Promise<{ shown: boolean }> =>
 				ipcRenderer.invoke("team-bridge:notify", input),
 			/** Main derives the current viewer/epoch; the renderer supplies only the

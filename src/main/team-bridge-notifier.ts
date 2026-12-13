@@ -45,6 +45,8 @@ import {
 	type TeamBridgeNotifyRequest,
 	type TeamBridgeOpenResult,
 	type TeamBridgeOpenTarget,
+	type TeamBridgeReadReceipt,
+	type TeamBridgeReadTarget,
 	isTeamBridgeNotifyId,
 	parseTeamBridgeNotifyAuthority,
 	parseTeamBridgeNotifyRequest,
@@ -252,6 +254,13 @@ function teamBridgeWindowIsQuiet(
 export class TeamBridgeNotifier {
 	/** The live banner per conversation, so a new seq REPLACES it. */
 	private readonly banners = new Map<string, TeamBridgeBanner>();
+	// Keep only identity during image enrichment and through native lifetime.
+	// Weak keys follow replacement, click and close without a second registry.
+	private readonly targets = new WeakMap<
+		TeamBridgeBanner,
+		TeamBridgeReadTarget
+	>();
+	private readonly enriching = new Set<TeamBridgeReadTarget>();
 	/** When each conversation's live banner was raised, for `COALESCE_MS`. */
 	private readonly raisedAt = new Map<string, number>();
 	/** The banners this process must keep reachable for their clicks to fire. */
@@ -487,6 +496,7 @@ export class TeamBridgeNotifier {
 		this.cancelAttention();
 		// Fences every banner still inside its image wait: see `notify`.
 		this.revision += 1;
+		this.enriching.clear();
 		this.directories.clear();
 		this.options.images?.clear();
 		// Preserve only neutral stale feedback after a settled account change.
@@ -503,6 +513,53 @@ export class TeamBridgeNotifier {
 		// Some adapters do not emit close. Drop this owner's retention registry
 		// anyway; other desktop notification owners keep their own lifetimes.
 		this.lifetime = new NotificationLifetime();
+	}
+
+	private canReconcile(owner: unknown): boolean {
+		return (
+			!this.awaitingDocument &&
+			!this.authority?.settling &&
+			!parseTeamBridgeNotifyAuthority(owner)?.settling &&
+			teamBridgeNotifyOwnerMatches(owner, this.authority)
+		);
+	}
+
+	/** Main survives a renderer reload. A newly settled document for the same
+	 * account must still be able to retire its predecessor's delivered items. */
+	readTargets(owner: unknown): TeamBridgeReadTarget[] {
+		if (!this.canReconcile(owner)) return [];
+		const items = [...this.enriching];
+		for (const banner of this.banners.values()) {
+			const target = this.targets.get(banner);
+			if (target) items.push(target);
+		}
+		return items;
+	}
+
+	dismissRead(input: unknown): void {
+		const receipt = input as Partial<TeamBridgeReadReceipt> | null;
+		if (
+			!receipt ||
+			!this.canReconcile(receipt.owner) ||
+			!isTeamBridgeNotifyId(receipt.conversationId)
+		)
+			return;
+		// Compare every field against an already validated notify request. Never
+		// close a replacement that raced the renderer's proof, or a sibling reply.
+		const matches = (target: TeamBridgeReadTarget) =>
+			target.tenantId === receipt.tenantId &&
+			target.conversationId === receipt.conversationId &&
+			target.seq === receipt.seq &&
+			target.threadId === receipt.threadId;
+		for (const target of this.enriching)
+			if (matches(target)) this.enriching.delete(target);
+		const banner = this.banners.get(receipt.conversationId);
+		const target = banner && this.targets.get(banner);
+		if (!target || !matches(target)) return;
+		// This isn't an auth revocation: a click already in flight keeps its
+		// original target. The persisted dedupe cursor must not be reset either.
+		this.replace(receipt.conversationId);
+		if (!this.banners.size) this.cancelAttention();
 	}
 
 	/**
@@ -547,7 +604,21 @@ export class TeamBridgeNotifier {
 		 * broken or foreign image source therefore cannot delay a banner either.
 		 */
 		const revision = this.revision;
-		const icon = (await this.withImageDeadline(request)) ?? this.options.icon;
+		const targetRead: TeamBridgeReadTarget = {
+			tenantId: request.tenantId,
+			conversationId: request.conversationId,
+			seq: request.seq,
+			...(request.threadId ? { threadId: request.threadId } : {}),
+			...(request.unknownThread ? { unknownThread: true as const } : {}),
+		};
+		this.enriching.add(targetRead);
+		let icon: NativeImage | string | undefined;
+		try {
+			icon = (await this.withImageDeadline(request)) ?? this.options.icon;
+			if (!this.enriching.has(targetRead)) return { shown: false };
+		} finally {
+			this.enriching.delete(targetRead);
+		}
 		if (revision !== this.revision || !this.admits(request))
 			return { shown: false };
 		const now = (this.options.now ?? Date.now)();
@@ -622,6 +693,7 @@ export class TeamBridgeNotifier {
 		};
 		this.retainTarget(notification, target);
 		notification.show();
+		this.targets.set(notification, targetRead);
 		this.banners.set(request.conversationId, notification);
 		this.raisedAt.set(request.conversationId, now);
 		// Recorded only after `show()`: a banner that failed to exist was never
