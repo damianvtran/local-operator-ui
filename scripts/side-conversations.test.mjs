@@ -28,6 +28,9 @@ globalThis.sideFixtures = {
 	useCanonicalSessionsStore: { getState: () => store },
 	useConversationInputStore: { getState: () => store },
 	paintPendingSend: (id, entry) => echoes.add(`${id}:${entry.id}`),
+	replacePendingSendText: (id, requestId) =>
+		assert.ok(echoes.has(`${id}:${requestId}`)),
+	noteBusySend: (requestId) => assert.ok(requestId),
 	settlePendingSend: (id, requestId) => echoes.delete(`${id}:${requestId}`),
 	retractLocalEcho: (id, requestId) => {
 		echoes.delete(`${id}:${requestId}`);
@@ -370,6 +373,77 @@ test("one local bubble survives cold replacement and HTTP acceptance until the o
 	assert.equal(view.confirmed, true);
 	mod.forgetSideAdmission("child", id);
 	assert.equal(admission(), undefined);
+});
+
+test("an attachment-only receipt keeps its media through hydration; replacing the file starts a new receipt", async () => {
+	const input = {
+		attachments: ["/file.pdf", "/photo.png"],
+		images: [{ digest: "a".repeat(64), mime_type: "image/png" }],
+		files: [{ digest: "b".repeat(64), name: "file.pdf" }],
+		mode: "prompt",
+		inputMode: "mixed",
+	};
+	const post = Promise.withResolvers();
+	request = () => post.promise;
+	const sent = sendSideMessage("rich", "", input);
+	const admission = useSideAdmissions.getState().rich;
+	const view = mod.sideTranscript(history(inherited), side, admission);
+	assert.deepEqual(
+		view.transcript.records.map((row) => row.id),
+		[admission.requestId],
+	);
+	const [row] = view.transcript.records;
+	assert.equal(row.images[0].attachment, input.images[0].digest);
+	assert.equal(row.documents[0].filename, "file.pdf");
+	assert.equal(row.documents[0].attachment, input.files[0].digest);
+	post.reject(new Error("refused"));
+	assert.equal(await sent, false);
+	request = () => ({});
+	assert.equal(
+		await sendSideMessage("rich", "", {
+			...input,
+			attachments: ["/different.png"],
+			files: [],
+		}),
+		true,
+	);
+	const last = calls.at(-1);
+	assert.notEqual(last.requestId, admission.requestId);
+	assert.equal(last.files, undefined);
+	assert.equal(last.inputMode, "mixed");
+});
+
+test("a deferred expansion runs in the child and an unchanged retry reuses its exact body", async () => {
+	const payload = {
+		mode: "prompt",
+		images: [],
+		attachments: [],
+		beforeAdmission: async (id) => {
+			assert.equal(id, "skills");
+			return "expanded text";
+		},
+	};
+	request = () => {
+		throw new Error("lost reply");
+	};
+	assert.equal(await sendSideMessage("skills", "$task", payload), false);
+	const first = calls.at(-1);
+	assert.equal(first.text, "expanded text");
+	request = () => ({});
+	assert.equal(
+		await sendSideMessage("skills", "$task", {
+			...payload,
+			beforeAdmission: async () => assert.fail("expanded twice"),
+		}),
+		true,
+	);
+	assert.deepEqual(calls.at(-1), first);
+	const { transcript } = mod.sideTranscript(
+		history(inherited),
+		side,
+		useSideAdmissions.getState().skills,
+	);
+	assert.equal(transcript.records[0].text, first.text);
 });
 
 test("a refusal never restores over a newer draft", async () => {

@@ -4,22 +4,29 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import {
 	paintPendingSend,
+	replacePendingSendText,
 	retractLocalEcho,
 	settlePendingSend,
 } from "@shared/hooks/use-canonical-session";
 import { t } from "@shared/i18n";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	type admitChatDraft,
+	noteBusySend,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
 import {
 	type SideCanvasTab,
 	createSideCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
+import { pendingMessageMedia } from "@shared/store/chat-draft-media";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { create } from "zustand";
 import {
 	type TranscriptState,
 	appendPendingUser,
 } from "./canonical/transcript-reducer";
+import type { AdmissionSeam } from "./utils/message-budget";
 
 export type SideBranch = {
 	session_id: string;
@@ -61,8 +68,21 @@ export async function listSideConversations(
 // Admission may outlive the tab that started it. Hold the receipt by CHILD id
 // rather than a component ref. The draft itself lives in the regular input
 // store so closing, reopening and promoting all keep the same unsent text.
+type SideInput = Pick<
+	Parameters<typeof admitChatDraft>[1],
+	| "attachments"
+	| "images"
+	| "files"
+	| "mode"
+	| "inputMode"
+	| "delivery"
+	| "busyMode"
+>;
+
 type Admission = {
 	text: string;
+	input: SideInput;
+	rendered?: string;
 	requestId: string;
 	submittedAt: number;
 	accepted: boolean;
@@ -72,64 +92,119 @@ export const useSideAdmissions = create<Record<string, Admission | undefined>>(
 	() => ({}),
 );
 
-export async function sendSideMessage(sessionId: string, text: string) {
+export async function sendSideMessage(
+	sessionId: string,
+	text: string,
+	composer?: SideInput & {
+		onEchoPainted?: () => void;
+		beforeAdmission?: AdmissionSeam;
+	},
+): Promise<boolean> {
 	const previous = useSideAdmissions.getState()[sessionId];
-	if (previous && !previous.error && !previous.accepted) return;
-	const requestId =
-		previous?.error && previous.text === text
-			? previous.requestId
-			: crypto.randomUUID();
-	const admission = {
+	if (previous && !previous.error && !previous.accepted) return false;
+	const { onEchoPainted, beforeAdmission, ...pressed } = composer ?? {
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		inputMode: "typed",
+	};
+	// The owner hashes the whole request. Retrying the same draft after a lost
+	// acknowledgement must not recompute mode, file digests or expanded skills.
+	const replay =
+		previous?.error &&
+		previous.text === text &&
+		previous.input.attachments.length === pressed.attachments.length &&
+		previous.input.attachments.every(
+			(path, i) => path === pressed.attachments[i],
+		)
+			? previous
+			: undefined;
+	const requestId = replay?.requestId ?? crypto.randomUUID();
+	const input = replay?.input ?? pressed;
+	const admission: Admission = {
 		text,
+		input,
 		requestId,
 		submittedAt: Date.now(),
 		accepted: false,
 		error: null,
 	};
 	useSideAdmissions.setState({ [sessionId]: admission });
-	const input = () =>
+	const row = () =>
 		useConversationInputStore.getState().inputByConversation[sessionId];
-	if (input()?.currentInput === text)
+	// Only the snapshot's initial question can arrive without a mounted
+	// composer. MessageInput owns all other clears, including staged chips.
+	if (!composer && row()?.currentInput === text)
 		useConversationInputStore.getState().setComposerText(sessionId, "");
-	// Restore only our own empty row. A later edit (even back to empty) wins.
-	const cleared = input();
+	const media = pendingMessageMedia(requestId, input.images, input.files);
 	paintPendingSend(sessionId, {
 		id: requestId,
 		text,
-		images: [],
+		...media,
 		submittedAt: admission.submittedAt,
 	});
+	// sideTranscript also projects this receipt when a cold snapshot replaces
+	// the stream seed. Don't retain a callback that could clear a later mount.
+	onEchoPainted?.();
+	const cleared = row();
+	const flight = onEchoPainted && cleared?.inFlight;
+	let rendered: string | undefined;
 	try {
+		rendered =
+			replay?.rendered ??
+			(beforeAdmission ? await beforeAdmission(sessionId) : undefined) ??
+			text;
+		if (rendered !== text) {
+			replacePendingSendText(sessionId, requestId, rendered);
+			useSideAdmissions.setState({ [sessionId]: { ...admission, rendered } });
+		}
+		if (input.busyMode) noteBusySend(requestId, input.busyMode);
 		await desktopResult({
 			op: "sessions.message",
 			sessionId,
 			requestId,
-			text,
-			mode: "prompt",
-			inputMode: "typed",
+			text: rendered,
+			mode: input.mode,
+			inputMode: input.inputMode,
+			delivery: input.delivery,
+			images: input.images.length ? input.images : undefined,
+			files: input.files?.length ? input.files : undefined,
 		});
 		settlePendingSend(sessionId, requestId);
 	} catch (error) {
-		// If the owner already echoed this id a lost HTTP acknowledgement
-		// must not invite the user to send the same question a second time.
+		// An owner echo beats a lost HTTP acknowledgement. Otherwise return only
+		// our own cleared row; even an edit back to empty is a newer draft.
 		if (retractLocalEcho(sessionId, requestId) !== "owner") {
-			if (input() === cleared && !cleared?.currentInput)
-				useConversationInputStore.getState().setComposerText(sessionId, text);
+			if (row() === cleared && !cleared?.currentInput) {
+				if (flight)
+					useConversationInputStore
+						.getState()
+						.returnInFlight(sessionId, sessionId);
+				else if (!composer)
+					useConversationInputStore.getState().setComposerText(sessionId, text);
+			}
 			useSideAdmissions.setState({
 				[sessionId]: {
 					...admission,
+					rendered,
 					error: userFacingMessage(
 						error,
 						t("ui.chat.canonical.send_failure.generic"),
 					),
 				},
 			});
-			return;
+			return false;
 		}
+	} finally {
+		if (flight && row()?.inFlight === flight)
+			useConversationInputStore.getState().settleInFlight([sessionId]);
 	}
 	// HTTP acceptance and the SSE/history echo are independent. A cold
 	// snapshot can still replace the optimistic row after the POST resolves.
-	useSideAdmissions.setState({ [sessionId]: { ...admission, accepted: true } });
+	useSideAdmissions.setState({
+		[sessionId]: { ...admission, rendered, accepted: true },
+	});
+	return true;
 }
 
 export function forgetSideAdmission(sessionId: string, requestId: string) {
@@ -169,6 +244,7 @@ export function sideTranscript(
 				: source.records.findIndex(
 						(row) =>
 							row.id === pending?.requestId ||
+							(row.kind === "notice" && row.id.startsWith("local:")) ||
 							(boundary !== undefined && (seqOf(row) ?? -1) >= boundary),
 					);
 	const records =
@@ -190,12 +266,18 @@ export function sideTranscript(
 	if (pending && !echo) {
 		// Hydration may replace a seeded local echo. Project it again by the
 		// same id without writing into the canonical or promoted history.
+		const media = pendingMessageMedia(
+			pending.requestId,
+			pending.input.images,
+			pending.input.files,
+		);
 		transcript = appendPendingUser(
 			transcript,
 			pending.requestId,
-			pending.text,
-			[],
+			pending.rendered ?? pending.text,
+			media.images,
 			pending.submittedAt,
+			media.documents,
 		);
 	}
 	return {

@@ -122,6 +122,11 @@ import {
 	invokePrewarmSessionStream,
 	readPrewarmDisplayMode,
 } from "../api/local-operator/stream-prewarm-seam";
+import {
+	documentsOf,
+	isChatImageRef,
+	pendingMessageMedia,
+} from "./chat-draft-media";
 
 /**
  * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
@@ -1083,12 +1088,6 @@ export type ChatImage =
 			origin_path?: string;
 	  };
 
-function isChatImageRef(
-	image: ChatImage,
-): image is Extract<ChatImage, { digest: string }> {
-	return "digest" in image && typeof image.digest === "string";
-}
-
 /**
  * One uploaded file a message references (contract v1 §1.2).
  *
@@ -1104,27 +1103,6 @@ export type ChatFile = {
 	bytes?: number;
 	path?: string;
 };
-
-/**
- * The echo's view of the files a press uploaded.
- *
- * The id shape matches `extractDocuments`'s (`${recordId}:doc:${n}`), so the
- * optimistic row and the owner's durable row coalesce onto the same keys rather
- * than remounting every file card when the send is confirmed.
- */
-function documentsOf(files: readonly ChatFile[], recordId: string) {
-	return files.map((file, index) => ({
-		id: `${recordId}:doc:${index}`,
-		attachment: file.digest,
-		filename: file.name ?? "Attached file",
-		mimeType: file.mime_type ?? "application/octet-stream",
-		path: file.path ?? null,
-		// The client's FileRef carries no store path (contract §1.2), so an echo
-		// paints without one; the owner's durable row supplies it when it lands.
-		storedPath: null,
-		bytes: file.bytes ?? 0,
-	}));
-}
 
 /**
  * Shown when a send failed with nothing user-facing to say - a runtime
@@ -2820,15 +2798,7 @@ export function resynthesisePendingSend(
 		text: draft.submittedRendered ?? submittedText,
 		/* The press's clock anchor survives with the row; see `PendingSend`. */
 		submittedAt: draft.submittedAt,
-		// The same id shape the press's own paint used, so a later owner row for
-		// this id coalesces with it rather than sitting beside it.
-		images: (draft.submittedImages ?? []).map((image, index) => ({
-			id: `${id}:${index}`,
-			data: isChatImageRef(image) ? null : image.data_b64,
-			attachment: isChatImageRef(image) ? image.digest : null,
-			mimeType: image.mime_type,
-		})),
-		documents: documentsOf(draft.submittedFiles ?? [], id),
+		...pendingMessageMedia(id, draft.submittedImages, draft.submittedFiles),
 	});
 	return true;
 }
@@ -3872,15 +3842,7 @@ export async function admitChatDraft(
 			id: admissionRequestId,
 			submittedAt,
 			text,
-			// Same id shape `extractImages` gives the owner's row, so the coalesced
-			// record keeps its image keys across the swap.
-			images: images.map((image, index) => ({
-				id: `${admissionRequestId}:${index}`,
-				data: isChatImageRef(image) ? null : image.data_b64,
-				attachment: isChatImageRef(image) ? image.digest : null,
-				mimeType: image.mime_type,
-			})),
-			documents: documentsOf(files ?? [], admissionRequestId),
+			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
 		});
 	/*

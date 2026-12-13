@@ -1205,6 +1205,9 @@ export type MessageInputProps = {
 	 * case byte-identical.
 	 */
 	speechRegistrationId?: string;
+	/** A second live session receives addressed focus without becoming the
+	 * destination of the primary window's unscoped focus requests. */
+	focusScope?: string;
 	/**
 	 * Whether this box may take the caret ON ITS OWN INITIATIVE - the mount, and
 	 * the moments a refused box becomes writable again (a session is picked in the
@@ -2132,6 +2135,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			isHydrating = false,
 			transcriptless = false,
 			speechRegistrationId = "message-input",
+			focusScope,
 			autoFocus = true,
 			unavailable = false,
 			mentionsEnabled = false,
@@ -7328,8 +7332,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const composerNode = useCallback(() => textareaRef.current, [textareaRef]);
 		useEffect(
-			() => registerComposerFocus(focusInput, composerNode),
-			[focusInput, composerNode],
+			() => registerComposerFocus(focusInput, composerNode, focusScope),
+			[focusInput, composerNode, focusScope],
 		);
 
 		/*

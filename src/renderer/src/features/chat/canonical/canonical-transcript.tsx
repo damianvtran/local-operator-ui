@@ -7890,9 +7890,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * gate advancing on its own schedule may claim focus for its next
 			 * question, the same as after a press into the empty box.
 			 */
-			if (verdict === "focus") focusComposer();
+			if (verdict === "focus") focusComposer(conversationId);
 		},
-		[selectionInsideTranscript],
+		[selectionInsideTranscript, conversationId],
 	);
 
 	/*

@@ -147,6 +147,9 @@ import { startTitleRefresh } from "./title-refresh-command";
 type SlashDispatchOptions = {
 	/** Also identifies draft-to-draft moves without a live session id. */
 	paneIdentity?: string | null;
+	/** A side session owns its commands and pickers, but not the window's
+	 * palette requests. Nested branches stay on the original canvas. */
+	sideRootId?: string;
 	/** Canonical session the commands address. */
 	sessionId: string | undefined;
 	addMessage: (message: Message) => void;
@@ -496,6 +499,7 @@ function returnAidaText(key: string, target: string, text: string): boolean {
 
 export function useSlashDispatch({
 	paneIdentity,
+	sideRootId,
 	sessionId,
 	addMessage,
 	canonical,
@@ -602,7 +606,10 @@ export function useSlashDispatch({
 	const claimPresenter = usePanelPresentationStore(
 		(state) => state.claimPresenter,
 	);
-	useEffect(() => claimPresenter(), [claimPresenter]);
+	useEffect(
+		() => (sideRootId ? undefined : claimPresenter()),
+		[claimPresenter, sideRootId],
+	);
 	/**
 	 * The control that opened the current picker, so Escape can give focus back.
 	 *
@@ -1536,7 +1543,7 @@ export function useSlashDispatch({
 			if (entry?.kind === "aside" && sideEnabled) {
 				clearAsideRefusal?.();
 				try {
-					await startSideConversation(sessionId, sessionId, args);
+					await startSideConversation(sideRootId ?? sessionId, sessionId, args);
 					return "consumed";
 				} catch {
 					note(t("ui.canvas.side.open_failed"), true);
@@ -1860,6 +1867,7 @@ export function useSlashDispatch({
 			resolveAida,
 			commandsQuery.data,
 			sessionId,
+			sideRootId,
 			note,
 			navigate,
 			canonical,
@@ -2041,7 +2049,9 @@ export function useSlashDispatch({
 	 *   it later would open a panel the user asked for in another context with
 	 *   nothing on screen to explain it (see the store's TTL note).
 	 */
-	const panelRequest = usePanelPresentationStore((state) => state.request);
+	const panelRequest = usePanelPresentationStore((state) =>
+		sideRootId ? null : state.request,
+	);
 	const consumePanelRequest = usePanelPresentationStore(
 		(state) => state.consumePanel,
 	);

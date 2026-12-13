@@ -8,16 +8,25 @@ import {
 	streamCapabilityFlags,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
+import {
+	MessageInput,
+	type MessageInputProps,
+} from "@shared/components/composer";
 import { Button, Tooltip } from "@shared/components/ui";
 import { useCanonicalSessionStream } from "@shared/hooks/use-canonical-session";
+import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
+import { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { type SideCanvasTab, useCanvasStore } from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
-import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import { ArrowUp, GitBranch, Maximize2, Square } from "lucide-react";
+import {
+	type AskBarFocusIntent,
+	useUiPreferencesStore,
+} from "@shared/store/ui-preferences-store";
+import { GitBranch, Maximize2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -33,15 +42,29 @@ import {
 	declineQueuedAsk,
 	gateIsSecret,
 } from "../../ask-answer";
-import { type AskDraft, askQueueView, effectiveGate } from "../../ask-queue";
+import {
+	type AskDraft,
+	askComposerHoldsSecret,
+	askQueueView,
+	askSecretField,
+	effectiveGate,
+	fillSecretField,
+} from "../../ask-queue";
 import { CanonicalTranscript } from "../../canonical/canonical-transcript";
+import { activityFingerprint } from "../../canonical/new-activity";
+import { canonicalTranscriptTerminal } from "../../canonical/transcript-pane";
 import { useCrossSessionVisibility } from "../../canonical/use-cross-session-hidden";
-import { interruptTurn } from "../../interrupt-turn";
+import {
+	CHAT_COLUMN_CONTAINER,
+	CHAT_COLUMN_INSET,
+	CHAT_MEASURE,
+} from "../../chat-measure";
+import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
+import { PickerOutlet } from "../../pickers/picker-registry";
 import {
 	forgetSideAdmission,
 	promoteSideConversation,
-	sendSideMessage,
 	sideRootIsCurrent,
 	sideTranscript,
 	startSideConversation,
@@ -49,9 +72,11 @@ import {
 } from "../../side-conversations";
 import { parseTranscriptDisplayMode } from "../../transcript-display-mode";
 import { AskBar } from "../asks/ask-bar";
+import { ScrollToBottomButton } from "../scroll-to-bottom-button";
 import { QuestionDock } from "../trace/question-dock";
+import { useSideComposer } from "./use-side-composer";
 
-const SIDE_COMMAND = /^\/(?:btw|bytheway)(?:\s+([\s\S]*))?$/i;
+const EMPTY_MESSAGES: never[] = [];
 
 export function SideConversationPane({
 	rootId,
@@ -68,7 +93,7 @@ export function SideConversationPane({
 			</p>
 		) : null;
 	}
-	return <SideSession rootId={rootId} tab={tab} />;
+	return <SideSession key={tab.sessionId} rootId={rootId} tab={tab} />;
 }
 
 function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
@@ -88,14 +113,23 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	// The primary chat owns the window's single presence lease. The child
 	// needs its own stream and gates, never a second heartbeat or release.
 	const container = useRef<HTMLDivElement>(null);
-	const input = useRef<HTMLTextAreaElement>(null);
 	const title = view.frontend?.conversation_title;
 	const pending = useSideAdmissions((s) => s[sessionId]);
-	const draft = useConversationInputStore(
-		(s) => s.inputByConversation[sessionId]?.currentInput ?? "",
-	);
-	const setDraft = (value: string) =>
-		useConversationInputStore.getState().setComposerText(sessionId, value);
+	// Subscribe only to whether a refusal still describes this draft. Editing
+	// the box must not make each keystroke render the whole transcript.
+	const sendFailure = useConversationInputStore((s) => {
+		if (!pending?.error) return null;
+		const row = s.inputByConversation[sessionId];
+		// A returned draft can contain a quote chip rather than its wire prefix.
+		// Report that refusal without retaining a second copy of the raw input.
+		const original = row?.returned?.text ?? pending.text;
+		const chips = row?.attachments ?? [];
+		return (row?.currentInput ?? "").trim() === original.trim() &&
+			chips.length === pending.input.attachments.length &&
+			chips.every((chip, i) => chip.path === pending.input.attachments[i])
+			? pending.error
+			: null;
+	});
 	const parentTitle = useCanonicalSessionsStore(
 		(s) => s.sessionsById[tab.parentId]?.title,
 	);
@@ -129,33 +163,61 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	const gate = effectiveGate(view.frontend);
 	// A gate has its own owner receipt and can precede the user echo.
 	const inputBusy = gate ? Boolean(action) : busy;
-	const running = Boolean(
-		view.frontend?.streaming || view.heldFrontend?.streaming,
+	const running = (view.frontend ?? view.heldFrontend)?.streaming === true;
+	const canStop =
+		sessionInterruptEnabled(capabilities.data) &&
+		!canonicalTranscriptTerminal(view);
+	const host = useSideComposer({
+		rootId,
+		sessionId,
+		view,
+		capabilities: capabilities.data,
+		running,
+		setError,
+	});
+	const activity = useMemo(
+		() => activityFingerprint(transcript.records),
+		[transcript.records],
+	);
+	const { isFarFromBottom, hasNewActivity, scrollToBottom } = useScrollToBottom(
+		container,
+		{ contentKey: sessionId, activity },
 	);
 	const [lock] = useState(createSendLock);
+	// Gate replies carry their own receipt and may be due before the POST
+	// returns. Only serialize another message behind attachment admission.
+	const [outbound] = useState(createSendLock);
 	const [askDrafts, setAskDrafts] = useState<Record<string, AskDraft>>({});
 	const [expanded, setExpanded] = useState(true);
-	const openAsks = useMemo(
-		() => askQueueView(view.frontend).rows.filter((row) => row.canAnswer),
-		[view.frontend],
+	const [focusIntent, setFocusIntent] = useState<AskBarFocusIntent | null>(
+		null,
 	);
+	const asks = useMemo(
+		() => askQueueView(view.frontend, undefined, sessionId),
+		[view.frontend, sessionId],
+	);
+	const openAsks = asks.rows.filter((row) => row.canAnswer);
+	const secret =
+		!gate && asks.head && askComposerHoldsSecret(asks)
+			? askSecretField(asks.head.ask)
+			: null;
 	useEffect(() => {
 		// The initial fork title can still be the parent's. Keep the question
 		// (or the side fallback) until this branch has its own name.
 		if (title && title !== parent && title !== rootTitle)
 			useCanvasStore.getState().updateCanvasTabTitle(rootId, tab.id, title);
 	}, [rootId, tab.id, title, parent, rootTitle]);
-	useEffect(() => {
-		input.current?.focus({ preventScroll: true });
-	}, []);
 
-	async function act(kind: "branch" | "promote" | "stop", question = "") {
-		if (busy) return;
+	async function act(kind: "branch" | "promote" | "stop") {
+		if (
+			kind === "stop" ? action || !running || !canStop : busy || outbound.held
+		)
+			return;
 		setAction(kind);
 		setError(null);
 		try {
 			if (kind === "branch") {
-				await startSideConversation(rootId, sessionId, question);
+				await startSideConversation(rootId, sessionId);
 			} else if (kind === "promote") {
 				await promoteSideConversation(rootId, tab);
 				if (sideRootIsCurrent(rootId))
@@ -163,7 +225,6 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 			} else {
 				await interruptTurn(sessionId, crypto.randomUUID());
 			}
-			return true;
 		} catch (error) {
 			setError(
 				userFacingMessage(
@@ -175,7 +236,6 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 							: t("ui.canvas.side.open_failed"),
 				),
 			);
-			return false;
 		} finally {
 			setAction(null);
 		}
@@ -210,36 +270,56 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 			),
 		);
 	}
-	async function submit() {
-		if (inputBusy || !draft.trim()) return;
-		setError(null);
-		if (gate) {
-			if (gateIsSecret(gate)) return;
-			let label = answerValue(gate, draft, draft);
-			if (gate.kind === "approval") {
-				const verdict = approvalAnswerValue(draft);
-				if (verdict === null) {
-					setError(t("ui.chat.approval.reply_required"));
-					return;
-				}
-				label = APPROVAL_OPTIONS[verdict ? 0 : 1].label;
-			}
-			const outcome = await answerOption(label);
-			if (outcome?.status === "sent") setDraft("");
-			return;
-		}
-		const branch = SIDE_COMMAND.exec(draft.trim());
-		if (branch) {
-			if (await act("branch", branch[1] ?? "")) setDraft("");
-			return;
-		}
-		if (!running) await sendSideMessage(sessionId, draft);
+	function replyToAsk(taskId: string, answers: Record<string, string[]>) {
+		return answer(() =>
+			answerQueuedAsk({ taskId, answers, sessionId, lock }, (request) =>
+				desktopResult(request),
+			),
+		);
 	}
-
-	const notice = error || (pending?.text === draft && pending.error);
+	const submit: MessageInputProps["onSendMessage"] = async (...args) => {
+		const [content, attachments, , typed] = args;
+		if (inputBusy || (!content.trim() && !attachments.length)) return false;
+		setError(null);
+		if (!gate) {
+			if (!outbound.tryAcquire()) return false;
+			try {
+				return await host.send(...args);
+			} finally {
+				outbound.release();
+			}
+		}
+		if (gateIsSecret(gate)) return false;
+		let label = answerValue(gate, typed, content);
+		if (gate.kind === "approval") {
+			const verdict = approvalAnswerValue(typed ?? content);
+			if (verdict === null) {
+				setError(t("ui.chat.approval.reply_required"));
+				return false;
+			}
+			label = APPROVAL_OPTIONS[verdict ? 0 : 1].label;
+		}
+		return (await answerOption(label))?.status === "sent";
+	};
+	const notice = error || sendFailure;
 	return (
 		<div
 			data-side-session={sessionId}
+			onKeyDown={(event) => {
+				// Escape belongs to this pane even when idle. Never let an unclaimed
+				// press fall through to the parent window's interrupt handler.
+				if (
+					event.key !== "Escape" ||
+					event.defaultPrevented ||
+					event.nativeEvent.isComposing ||
+					isDictationActive()
+				)
+					return;
+				event.preventDefault();
+				if (expanded && openAsks.length) setExpanded(false);
+				else if (event.target instanceof HTMLTextAreaElement && !gate)
+					void act("stop");
+			}}
 			className="flex min-h-0 min-w-0 flex-1 flex-col"
 		>
 			<div className="flex min-w-0 shrink-0 items-center gap-1 px-3 py-2">
@@ -291,6 +371,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 					<CanonicalTranscript
 						frontend={view.frontend}
+						conversationId={sessionId}
 						transcript={transcript}
 						gate={gate}
 						waiting={running}
@@ -315,13 +396,33 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 				</div>
 			)}
 			{gate && (
-				<div className="flex min-h-0 max-h-[50%] flex-col px-3">
+				<div
+					className={cn(
+						CHAT_COLUMN_CONTAINER,
+						CHAT_COLUMN_INSET,
+						"flex min-h-0 max-h-[70%] w-full flex-col pt-2",
+					)}
+				>
 					<QuestionDock
+						className={CHAT_MEASURE}
 						key={gate.request_id}
 						gate={gate}
 						sessionId={sessionId}
 						answering={Boolean(action)}
-						onAnswer={(label) => void answerOption(label)}
+						onAnswer={async (label) => {
+							const row = () =>
+								useConversationInputStore.getState().inputByConversation[
+									sessionId
+								];
+							const before = row();
+							const result = await answerOption(label);
+							if (
+								gate.kind === "approval" &&
+								result?.status === "sent" &&
+								row() === before
+							)
+								host.input.current?.consumeApprovalAnswerDraft();
+						}}
 						onAnswerSecret={(value) =>
 							void answer(() =>
 								answerGateSecret(
@@ -334,8 +435,16 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 				</div>
 			)}
 			{!gate && openAsks.length > 0 && (
-				<div className="flex min-h-0 max-h-[50%] flex-col px-3">
+				<div
+					className={cn(
+						CHAT_COLUMN_CONTAINER,
+						CHAT_COLUMN_INSET,
+						"flex min-h-0 max-h-[50%] w-full flex-col pt-2",
+					)}
+				>
 					<AskBar
+						className={CHAT_MEASURE}
+						focusIntent={focusIntent}
 						sessionId={sessionId}
 						openRows={openAsks}
 						expanded={expanded}
@@ -345,14 +454,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 							setAskDrafts((rows) => ({ ...rows, [id]: next }))
 						}
 						answering={Boolean(action)}
-						onAnswer={(taskId, answers) =>
-							answer(() =>
-								answerQueuedAsk(
-									{ taskId, answers, sessionId, lock },
-									(request) => desktopResult(request),
-								),
-							)
-						}
+						onAnswer={replyToAsk}
 						onDecline={(taskId) =>
 							void answer(() =>
 								declineQueuedAsk({ taskId, sessionId, lock }, (request) =>
@@ -371,61 +473,74 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 					/>
 				</div>
 			)}
-			{notice && (
-				<p role="alert" className="px-4 py-1 text-body-sm text-danger">
-					{notice}
-				</p>
-			)}
-			<div className="mx-3 mb-3 mt-2 flex shrink-0 items-end gap-2 rounded-xl bg-sunken p-2">
-				<textarea
-					ref={input}
-					value={draft}
-					rows={2}
-					dir="auto"
-					aria-label={t("ui.canvas.side.placeholder")}
-					placeholder={t("ui.canvas.side.placeholder")}
-					readOnly={Boolean(action) || gateIsSecret(gate)}
-					className={cn(
-						"field-sizing-content max-h-36 min-h-12 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-body text-ink placeholder:text-ink-dim focus:outline-none forced-colors:focus:outline",
-						USER_CONTENT_CLASS,
-					)}
-					onChange={(event) => {
-						setDraft(event.currentTarget.value);
-						setError(null);
-					}}
-					onKeyDown={(event) => {
-						if (event.nativeEvent.isComposing) return;
-						if (event.key === "Enter" && !event.shiftKey) {
-							event.preventDefault();
-							void submit();
-						}
-						if (event.key === "Escape" && running) {
-							event.preventDefault();
-							void act("stop");
-						}
-					}}
+
+			{/* Use the same dock and inset as the adjoining chat. This is a real
+			    session, not a job in the root's subagent roster. */}
+			<div className="shrink-0 min-w-0">
+				<MessageInput
+					ref={host.input}
+					{...host.props}
+					admissionSeamHonoured
+					messages={EMPTY_MESSAGES}
+					onComposerInput={() => setError(null)}
+					sendError={notice ? { message: notice, retry: false } : undefined}
+					scrollToBottom={scrollToBottom}
+					shelfStart={
+						isFarFromBottom && (
+							<ScrollToBottomButton
+								docked
+								visible
+								hasNewActivity={hasNewActivity}
+								onClick={() => {
+									container.current?.focus({ preventScroll: true });
+									scrollToBottom();
+								}}
+							/>
+						)
+					}
+					transcriptless
+					paneHasSession
+					placeholderOverride={t("ui.canvas.side.placeholder")}
+					isHydrating={view.awaitingHydration}
+					isLoading={inputBusy}
+					awaitingReply={!gate && (starting || running)}
+					awaitingAnswer={gate !== null}
+					secretAnswer={gateIsSecret(gate)}
+					secretAsk={
+						secret
+							? {
+									key: secret.key,
+									fillable: secret.questionId !== null,
+									onOpen: (options) => {
+										const focus = options?.focus !== false;
+										setExpanded(true);
+										setFocusIntent((last) => ({
+											sessionId,
+											askId: asks.head?.ask.ask_id,
+											secret: true,
+											focus,
+											nonce: (last?.nonce ?? 0) + 1,
+										}));
+										return focus;
+									},
+									onFill: (value, key) =>
+										fillSecretField(asks.head, key, value, replyToAsk),
+								}
+							: null
+					}
+					unavailable={view.missing}
+					canonicalStop={
+						canStop
+							? {
+									active: running,
+									stopping: action === "stop",
+									onStop: () => void act("stop"),
+								}
+							: undefined
+					}
+					onSendMessage={submit}
 				/>
-				{running && !gate ? (
-					<Button
-						variant="tonal"
-						size="icon"
-						disabled={busy}
-						aria-label={t("ui.chat.composer.stop")}
-						onClick={() => void act("stop")}
-					>
-						<Square aria-hidden="true" />
-					</Button>
-				) : (
-					<Button
-						variant="primary"
-						size="icon"
-						disabled={inputBusy || !draft.trim() || gateIsSecret(gate)}
-						aria-label={t("ui.canvas.side.send")}
-						onClick={() => void submit()}
-					>
-						<ArrowUp aria-hidden="true" />
-					</Button>
-				)}
+				{host.picker && <PickerOutlet context={host.picker} />}
 			</div>
 		</div>
 	);

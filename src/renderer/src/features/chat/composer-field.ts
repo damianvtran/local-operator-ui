@@ -71,13 +71,10 @@ export const REPLY_CHIP_REMOVE_SELECTOR = "[data-reply-chip-remove]";
  * implementation here that focused the textarea directly would leave that flag
  * set and make the next automatic hand-off think the user had moved on.
  *
- * ONE SLOT, because there is one composer: the app mounts `MessageInput` once
- * (`chat-content.tsx`), and a story mounts one of its own. Unregistering is
- * scoped to the function that registered, so a remount cannot leave a stale
- * composer's node behind for the next press to focus. `focusComposer` is a
- * no-op when nothing is registered - the composer unmounted while a
- * transcript was still on screen - which is the honest outcome rather than
- * throwing into an event handler.
+ * The unscoped slot belongs to the main chat. A canvas can host another
+ * session concurrently: keep its hand-off separate, or opening it redirects
+ * the parent's shortcuts and closing it unregisters the parent as well.
+ * Older hosts still use the unscoped slot, including their gate restores.
  *
  * THE SLOT CARRIES THE NODE AS WELL AS THE HAND-OFF, because a caller that
  * wants to report WHERE the caret landed has to be able to name the same
@@ -88,10 +85,13 @@ export const REPLY_CHIP_REMOVE_SELECTOR = "[data-reply-chip-remove]";
  * deliberately a read, not a query: the registry is the only thing that knows
  * which composer this app has.
  */
-let composer: {
+type ComposerFocus = {
 	give: () => void;
 	field: () => HTMLTextAreaElement | null;
-} | null = null;
+};
+const composers = new Map<string | undefined, ComposerFocus>();
+const composerFor = (scope?: string) =>
+	composers.get(scope) ?? composers.get(undefined);
 
 /**
  * Register the composer's focus hand-off and the node it focuses; returns the
@@ -104,21 +104,23 @@ let composer: {
 export function registerComposerFocus(
 	give: () => void,
 	field: () => HTMLTextAreaElement | null,
+	scope?: string,
 ): () => void {
-	composer = { give, field };
+	const registration = { give, field };
+	composers.set(scope, registration);
 	return () => {
-		if (composer?.give === give) composer = null;
+		if (composers.get(scope) === registration) composers.delete(scope);
 	};
 }
 
 /** The node the registered hand-off focuses, or `null` when none is registered. */
-export function composerField(): HTMLTextAreaElement | null {
-	return composer?.field() ?? null;
+export function composerField(scope?: string): HTMLTextAreaElement | null {
+	return composerFor(scope)?.field() ?? null;
 }
 
 /** Ask the mounted composer to take focus, if there is one. */
-export function focusComposer(): void {
-	composer?.give();
+export function focusComposer(scope?: string): void {
+	composerFor(scope)?.give();
 }
 
 export type InlineQuotePayload = {
@@ -133,10 +135,7 @@ type FallbackQuoteInserter = (
 	quote: InlineQuotePayload,
 ) => void;
 
-let composerQuoteInserter: {
-	conversationId: string;
-	insert: ComposerQuoteInserter;
-} | null = null;
+const quoteInserters = new Map<string, ComposerQuoteInserter>();
 let fallbackQuoteInserter: FallbackQuoteInserter | null = null;
 
 /**
@@ -149,11 +148,10 @@ export function registerComposerQuoteInserter(
 	conversationId: string,
 	insert: ComposerQuoteInserter,
 ): () => void {
-	composerQuoteInserter = { conversationId, insert };
+	quoteInserters.set(conversationId, insert);
 	return () => {
-		if (composerQuoteInserter?.insert === insert) {
-			composerQuoteInserter = null;
-		}
+		if (quoteInserters.get(conversationId) === insert)
+			quoteInserters.delete(conversationId);
 	};
 }
 
@@ -177,15 +175,13 @@ export function insertQuoteIntoComposer(
 	conversationId: string,
 	quote: InlineQuotePayload,
 ): void {
-	if (
-		composerQuoteInserter !== null &&
-		composerQuoteInserter.conversationId === conversationId
-	) {
-		composerQuoteInserter.insert(quote);
+	const insert = quoteInserters.get(conversationId);
+	if (insert) {
+		insert(quote);
 		return;
 	}
 	fallbackQuoteInserter?.(conversationId, quote);
-	focusComposer();
+	focusComposer(conversationId);
 }
 
 /**
