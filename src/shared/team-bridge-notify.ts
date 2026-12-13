@@ -272,10 +272,26 @@ export function parseTeamBridgeNotificationSender(
 	};
 }
 
+/** The only banner state needed to reconcile reads. Never include preview,
+ * sender, or click data in the renderer's inventory of native items. */
+export type TeamBridgeReadTarget = {
+	tenantId: string;
+	conversationId: string;
+	seq: number;
+	threadId?: string;
+	/** An exact older seq absent from history could be a reply in any thread. */
+	unknownThread?: true;
+};
+
+export type TeamBridgeReadReceipt = TeamBridgeReadTarget & {
+	owner: TeamBridgeNotifyOwner;
+};
+
 export type TeamBridgeNotifyRequest = {
 	owner: TeamBridgeNotifyOwner;
 	conversationId: string;
 	tenantId: string;
+	unknownThread?: true;
 	/** Additive sender v1; absence keeps the legacy app icon. */
 	sender?: TeamBridgeNotificationSender;
 	title: string;
@@ -383,6 +399,7 @@ export function parseTeamBridgeNotifyRequest(
 	if (
 		subtitle === null ||
 		threadId === null ||
+		(input.unknownThread !== undefined && input.unknownThread !== true) ||
 		messageId === null ||
 		(viewing !== undefined && typeof viewing !== "boolean")
 	) {
@@ -411,6 +428,7 @@ export function parseTeamBridgeNotifyRequest(
 		...(sender ? { sender } : {}),
 		...(subtitle === undefined ? {} : { subtitle }),
 		...(threadId === undefined ? {} : { threadId }),
+		...(input.unknownThread === true ? { unknownThread: true as const } : {}),
 		...(messageId === undefined ? {} : { messageId }),
 		...(viewing === undefined ? {} : { viewing }),
 	};

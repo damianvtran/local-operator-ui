@@ -35,8 +35,11 @@ import {
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
+	TeamBridgeNotifyOwner,
 	TeamBridgeNotifyRequest,
 	TeamBridgeOpenResult,
+	TeamBridgeReadReceipt,
+	TeamBridgeReadTarget,
 } from "./team-bridge-notify";
 
 const DOT_ONLY_VARIABLE_KEY = /^\.+$/;
@@ -10406,6 +10409,10 @@ export type DesktopAPI = {
 	 */
 	teamBridge?: {
 		setAuthority: (authority: TeamBridgeNotifyAuthority) => Promise<void>;
+		readTargets: (
+			owner: TeamBridgeNotifyOwner,
+		) => Promise<TeamBridgeReadTarget[]>;
+		dismissRead: (receipt: TeamBridgeReadReceipt) => Promise<void>;
 		notify: (input: TeamBridgeNotifyRequest) => Promise<{ shown: boolean }>;
 		syncDirectory: (input: {
 			tenantId: string;

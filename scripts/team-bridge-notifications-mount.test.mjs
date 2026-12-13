@@ -225,6 +225,7 @@ const mount = async ({
 	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 	api.toasts.length = 0;
 	const notifications = [];
+	const dismissed = [];
 	/* What the cache held at the instant each notify IPC was made. */
 	const cacheAtNotify = [];
 	const authorities = [];
@@ -242,6 +243,25 @@ const mount = async ({
 			teamBridge: {
 				setAuthority: async (authority) => {
 					authorities.push(authority);
+				},
+				readTargets: async (owner) =>
+					notifications
+						.filter(
+							(row) =>
+								row.owner.accountId === owner.accountId &&
+								!dismissed.some((item) => item.seq === row.seq),
+						)
+						.map(
+							({ tenantId, conversationId, threadId, seq, unknownThread }) => ({
+								tenantId,
+								conversationId,
+								threadId,
+								seq,
+								unknownThread,
+							}),
+						),
+				dismissRead: async (item) => {
+					dismissed.push(item);
 				},
 				notify: async (request) => {
 					cacheAtNotify.push(
@@ -312,6 +332,7 @@ const mount = async ({
 	return {
 		client,
 		notifications,
+		dismissed,
 		cacheAtNotify,
 		host: dom.window.document.getElementById("root"),
 		authorities,
@@ -2643,6 +2664,189 @@ const seededIdentityMount = async () => {
 	assert.equal(mounted.notifications.length, 0, "first answer only seeds");
 	return mounted;
 };
+
+test("remote receipt clears the delivered banner when the org falls out of discovery", async () => {
+	const mounted = await seededIdentityMount();
+	try {
+		fixture.messages = { messages: [message("bcmsg_5", "bcv_id", 5)] };
+		await identityPoll(mounted, {
+			latestSeq: 5,
+			unreadCount: 2,
+			latestUnreadSeq: 5,
+		});
+		await until(() => mounted.notifications.length === 1, "delivered banner");
+		fixture.account = { total: 0, organizations: [IDENTITY_ORG] };
+		fixture.tenants.tnt_id = {
+			total: 0,
+			conversations: [
+				{
+					...notifyRow("bcv_id", 5),
+					last_read_seq: 5,
+					unread_count: 0,
+					latest_unread_seq: 0,
+				},
+			],
+		};
+		// Refetch ONLY the aggregate: dropping the org must not depend on a
+		// coincidental last tick of its outgoing tenant observer.
+		await act(async () => {
+			await mounted.client.invalidateQueries({
+				queryKey: api.teamBridgeKeys.unread("all", "acct_alice"),
+				exact: true,
+			});
+		});
+		await until(() => mounted.dismissed.length > 0, "targeted zero-org check");
+		assert.deepEqual(
+			mounted.dismissed.map((item) => item.seq),
+			[5],
+		);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("equal account totals and optimistic patches are not read receipts", async () => {
+	const mounted = await seededIdentityMount();
+	try {
+		fixture.messages = { messages: [message("bcmsg_5", "bcv_id", 5)] };
+		await identityPoll(mounted, {
+			latestSeq: 5,
+			unreadCount: 2,
+			latestUnreadSeq: 5,
+		});
+		await until(() => mounted.notifications.length === 1, "one live banner");
+		const key = api.teamBridgeKeys.unread("tnt_id", "acct_alice");
+		const newer = {
+			total: 2,
+			conversations: [
+				{
+					...notifyRow("bcv_id", 6),
+					unread_count: 2,
+					last_read_seq: 5,
+					latest_unread_seq: 6,
+				},
+			],
+		};
+		await act(async () => {
+			mounted.client.setQueryData(key, newer);
+		});
+		await settle();
+		assert.deepEqual(
+			mounted.dismissed,
+			[],
+			"a manual cache patch is not proof",
+		);
+		fixture.tenants.tnt_id = newer;
+		await act(async () => {
+			await mounted.client.refetchQueries({ queryKey: key, exact: true });
+		});
+		await until(() => mounted.dismissed.length === 1, "read at the same total");
+		assert.deepEqual(
+			mounted.dismissed.map((item) => [
+				item.tenantId,
+				item.conversationId,
+				item.seq,
+			]),
+			[["tnt_id", "bcv_id", 5]],
+		);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("remote receipt during a delayed preview prevents notify IPC", async () => {
+	const mounted = await seededIdentityMount();
+	let release;
+	try {
+		fixture.historyGate = new Promise((resolve) => {
+			release = resolve;
+		});
+		fixture.messages = { messages: [message("bcmsg_5", "bcv_id", 5)] };
+		await identityPoll(mounted, {
+			latestSeq: 5,
+			unreadCount: 2,
+			latestUnreadSeq: 5,
+		});
+		fixture.account = { total: 0, organizations: [IDENTITY_ORG] };
+		fixture.tenants.tnt_id = {
+			total: 0,
+			conversations: [
+				{
+					...notifyRow("bcv_id", 5),
+					last_read_seq: 5,
+					unread_count: 0,
+					latest_unread_seq: 0,
+				},
+			],
+		};
+		await act(async () => {
+			await mounted.client.invalidateQueries({
+				queryKey: api.teamBridgeKeys.unreadPrefix,
+			});
+		});
+		await until(() => mounted.dismissed.length > 0, "receipt during preview");
+		release();
+		await settle();
+		assert.deepEqual(mounted.notifications, []);
+	} finally {
+		release?.();
+		await mounted.teardown();
+	}
+});
+
+test("a timeline receipt never dismisses a followed reply; only its matching root can", async () => {
+	const mounted = await seededIdentityMount();
+	try {
+		fixture.thread = {
+			root: message("root", "bcv_id", 1, { thread_last_read_seq: 0 }),
+			replies: [message("reply", "bcv_id", 5, { thread_root_id: "root" })],
+		};
+		await identityPoll(mounted, {
+			latestSeq: 5,
+			unreadCount: 2,
+			latestUnreadSeq: 5,
+			extra: { last_thread_root_id: "root" },
+		});
+		await until(() => mounted.notifications.length === 1, "one reply banner");
+		const refresh = async () => {
+			await act(async () => {
+				await mounted.client.refetchQueries({
+					queryKey: api.teamBridgeKeys.unread("tnt_id", "acct_alice"),
+					exact: true,
+				});
+			});
+			await settle();
+		};
+		fixture.tenants.tnt_id = {
+			total: 2,
+			conversations: [
+				{
+					...notifyRow("bcv_id", 6),
+					unread_count: 2,
+					last_read_seq: 6,
+					latest_unread_seq: 6,
+				},
+			],
+		};
+		await refresh();
+		assert.deepEqual(mounted.dismissed, []);
+		fixture.thread.root = {
+			...fixture.thread.root,
+			id: "sibling",
+			thread_last_read_seq: 5,
+		};
+		await refresh();
+		assert.deepEqual(mounted.dismissed, []);
+		fixture.thread.root = { ...fixture.thread.root, id: "root" };
+		await refresh();
+		assert.deepEqual(
+			mounted.dismissed.map((item) => [item.seq, item.threadId]),
+			[[5, "root"]],
+		);
+	} finally {
+		await mounted.teardown();
+	}
+});
 
 const ownSend = (id, seq) =>
 	message(id, "bcv_id", seq, {
