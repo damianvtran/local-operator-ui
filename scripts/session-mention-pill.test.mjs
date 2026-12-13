@@ -480,6 +480,35 @@ test("MarkdownRenderer renders session pills with navigator, degrades cleanly on
 	assert.ok(malformedUserTurn.textContent?.includes("BadPath"));
 	assert.ok(malformedUserTurn.textContent?.includes("BadJs"));
 
+	// Widget-bearing MarkdownRenderer (`StreamingAwareAnchor` / `StreamingAwareAnchorNoPills`)
+	// forwards `node` so malformed session: links degrade to plain `<span>` too.
+	for (const linkify of [true, false]) {
+		const widgetDoc = renderInto(
+			React.createElement(
+				SessionNavigatorProvider,
+				{ navigate: (id) => navigated.push(id) },
+				React.createElement(MarkdownRenderer, {
+					linkify,
+					inserts: [
+						{
+							offset: 0,
+							node: React.createElement("div", { "data-widget": "" }, "Widget"),
+						},
+					],
+					content:
+						"Malformed [BadWidget](session://../bad) and [BadJsWidget](session:javascript:alert(1)).",
+				}),
+			),
+		);
+		assert.equal(
+			widgetDoc.querySelectorAll("a").length,
+			0,
+			`widget-bearing MarkdownRenderer (linkify=${linkify}) must render malformed session: links as <span>`,
+		);
+		assert.ok(widgetDoc.textContent?.includes("BadWidget"));
+		assert.ok(widgetDoc.textContent?.includes("BadJsWidget"));
+	}
+
 	// Clicking navigates atomically via SessionNavigatorProvider
 	const clickEvent = new window.MouseEvent("click", {
 		bubbles: true,
@@ -1261,6 +1290,54 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 		null,
 		"capture-phase scroll must dismiss open hover card",
 	);
+
+	// Wave 2 regression: when an external control (such as the composer textarea)
+	// owns focus and the user pointer-hovers a pill, pressing Escape closes the
+	// hover card WITHOUT yanking focus out of the textarea onto the pill.
+	const composer = document.createElement("textarea");
+	composer.id = "composer-input";
+	document.body.appendChild(composer);
+	act(() => {
+		composer.focus();
+	});
+	assert.equal(document.activeElement, composer);
+	// React synthesizes `onPointerEnter` from bubbling `pointerover` events.
+	act(() => {
+		trigger.dispatchEvent(
+			new window.MouseEvent("pointerover", {
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 300));
+	});
+	assert.ok(
+		document.querySelector("[data-lo-floating]"),
+		"pointerenter on pill opens hover card while external textarea stays focused",
+	);
+	assert.equal(document.activeElement, composer);
+	act(() => {
+		composer.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(
+		document.querySelector("[data-lo-floating]"),
+		null,
+		"Escape closes hovered card while external control is focused",
+	);
+	assert.equal(
+		document.activeElement,
+		composer,
+		"Escape must leave focus on the external composer textarea rather than stealing focus to the pill",
+	);
+	composer.remove();
 });
 
 test("opening a SessionMentionPill closes an open CodeRequestPill and vice versa", async () => {

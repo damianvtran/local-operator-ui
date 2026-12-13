@@ -1224,7 +1224,7 @@ function StreamingAwareAnchor({
 		(node?.position?.start.offset ?? Number.POSITIVE_INFINITY) >= openStart
 	)
 		return <>{props.children}</>;
-	return <MarkdownAnchor {...props} />;
+	return <MarkdownAnchor node={node} {...props} />;
 }
 
 function StreamingAwareAnchorNoPills({
@@ -1237,7 +1237,7 @@ function StreamingAwareAnchorNoPills({
 		(node?.position?.start.offset ?? Number.POSITIVE_INFINITY) >= openStart
 	)
 		return <>{props.children}</>;
-	return <MarkdownAnchorNoPills {...props} />;
+	return <MarkdownAnchorNoPills node={node} {...props} />;
 }
 
 // react-markdown keys siblings by tag occurrence. A stable component type

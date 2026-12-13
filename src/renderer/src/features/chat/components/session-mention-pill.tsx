@@ -755,16 +755,16 @@ const SessionMentionPillInner: FC<SessionMentionPillProps> = ({
 
 	// Handle Escape directly on Radix's DismissableLayer capture hook so focus
 	// returns cleanly to the trigger pill BEFORE the portaled HoverCard unmounts
-	// (preventing focus from dropping onto `document.body`). Only arm the focus
-	// suppression ref when focus actually moves back to the trigger, so Escape
-	// pressed while the trigger itself is already focused never suppresses the
-	// next Tab arrival.
+	// when focus is currently inside the card (preventing focus from dropping
+	// onto `document.body`). Never touch focus when an external control (such as
+	// the composer textarea) owns focus while the user pointer-hovers the pill.
 	const handleEscapeKeyDown = useCallback(
 		(event: KeyboardEvent) => {
 			event.preventDefault();
 			const trigger = triggerRef.current;
-			const needsRefocus =
-				trigger !== null && document.activeElement !== trigger;
+			const focusInsideCard =
+				contentRef.current?.contains(document.activeElement) ?? false;
+			const needsRefocus = focusInsideCard && trigger !== null;
 			if (needsRefocus) {
 				suppressNextFocusOpenRef.current = true;
 			}
