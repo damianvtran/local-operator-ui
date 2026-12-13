@@ -860,15 +860,7 @@ const CanvasFrame = ({
 	 * backend that HAS settled goals and carried none of them.
 	 */
 	goalCapable = true,
-	/*
-	 * WHETHER A GOAL EXISTS AT ALL, which is what the pane's EMPTY state's description is
-	 * gated on (design review round 2, D2). Defaults to `true` because a story here is a
-	 * session with a goal unless it says otherwise — stated as this prop, not read from a
-	 * fixture (there is no `goal` field in this file's fixtures; the default only matters
-	 * for the story whose bands set it explicitly), and the one story that needs the
-	 * no-goal reading passes `false`.
-	 */
-	goalPresent = true,
+	goal = "",
 }: {
 	view: "documents" | "files" | "variables" | "goals" | "projects";
 	/**
@@ -916,8 +908,7 @@ const CanvasFrame = ({
 	 * A CAPABILITY, NOT A LIST SIZE — see the note on the default below.
 	 */
 	goalCapable?: boolean;
-	/** See the destructured default above (design review round 2, D2). */
-	goalPresent?: boolean;
+	goal?: string;
 	/** `SplitFrame`'s fixed band height, for a story that stacks two frames. */
 	bandHeight?: number;
 	/**
@@ -990,7 +981,13 @@ const CanvasFrame = ({
 					goalHistory={goalHistory}
 					goalHistoryTruncated={goalHistoryTruncated}
 					goalCapable={goalCapable}
-					goalPresent={goalPresent}
+					goalFrontend={{
+						session_id: sessionId ?? "",
+						goal,
+						goal_status: goal ? "active" : "",
+						goal_edit_revision: goal ? "example" : undefined,
+						goal_control_revision: "example",
+					}}
 					onChangeActiveDocument={() => {}}
 					onClose={() => {}}
 					onCloseDocument={() => {}}
@@ -2720,16 +2717,7 @@ export const GoalHistory: Story = {
 /**
  * An empty history, a history with a goal in flight, and — separately — a CAPPED one.
  *
- * THE THREE MUST NOT BE PHOTOGRAPHED AS ONE, and the middle band is design review round
- * 2's D2 as a frame. `goalHistory` empty means NOTHING HAS SETTLED, which is two
- * different states: no goal was ever set, and a goal is set and still running. The pane
- * used to render the first state's copy for both — *"No goal set — /goal <text> to set
- * one."* — for a user whose goal was displayed by the composer's own chip in the same
- * viewport, so the pair states something contradictory in one screen. The two bands
- * differ by `goalPresent` alone, which is the whole of the fix: same entries, same
- * chrome, two descriptions. Capped says that older settled goals are not carried here —
- * the state that is not the risk, because a capped list that renders as a complete one
- * is the silent under-reporting the truncation flag exists to prevent.
+ * Only the second frame has a current objective. The third must still admit the cap.
  */
 export const GoalHistoryEmptyAndCapped: Story = {
 	render: () => (
@@ -2738,14 +2726,13 @@ export const GoalHistoryEmptyAndCapped: Story = {
 				view="goals"
 				activeId={null}
 				goalHistory={[]}
-				goalPresent={false}
 				bandHeight={GOAL_BAND_HEIGHT}
 			/>
 			<CanvasFrame
 				view="goals"
 				activeId={null}
 				goalHistory={[]}
-				goalPresent={true}
+				goal="Reconcile the March ledger"
 				bandHeight={GOAL_BAND_HEIGHT}
 			/>
 			<CanvasFrame

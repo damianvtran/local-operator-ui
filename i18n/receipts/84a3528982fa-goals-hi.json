@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "84a3528982fa",
+  "model": "openai/gpt-6.3-astra",
+  "date": "2026-12-13",
+  "namespace": "ui.canvas",
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "source_base": "94ae262fa83a46ff677e842c885440b0c68f17ec",
+  "source_path": "src/i18n/catalogues/en/ui.canvas.json",
+  "context_path": "src/i18n/catalogues/en/ui.canvas.context.json",
+  "source_sha256": "092de3822a914aca3e3a971f112975b50d08cb9165958b1c5b4619ea10d44241",
+  "context_sha256": "ce4ac942aec9a9316a81893dffc5c698b72133eaa1053208f673b0c5382d5145",
+  "core_revision": "408a9f0fa859c0f5beb61af94baadd882eeafec4",
+  "glossary": "i18n/glossary.md",
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "openai/gpt-6.3-astra",
+    "instance": "ebfe69f34890",
+    "job": "01922b3858eb"
+  },
+  "independence": "One independent audit; did not write or edit translations.",
+  "scope": "Round 1, working tree: 16 ui.canvas.goals_viewer additions (open through failed) only.",
+  "note": "Stop omits history; Finish marks complete. Cancel references match. ICU number, runtime strings and RTL copy checked; no native layout claim.",
+  "locale": "hi",
+  "instance": "84a3528982fa-goals-hi",
+  "target_path": "src/i18n/catalogues/hi/ui.canvas.json",
+  "target_sha256": "607c3a4b66ef9c585107cf03ebcbd2307d07b5e66cb2a8d9c53de2e4ee917519",
+  "style_guide": "i18n/style-guides/hi.md"
+}

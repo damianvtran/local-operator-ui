@@ -96,7 +96,7 @@ export const OverviewSectionHeader = ({
 	trailing,
 	"data-overview-mcp-summary": mcpSummary,
 }: {
-	title: string;
+	title: ReactNode;
 	count?: ReactNode;
 	countTone?: "neutral" | "accent" | "danger";
 	collapsible?: boolean;

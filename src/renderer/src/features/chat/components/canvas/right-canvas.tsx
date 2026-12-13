@@ -51,6 +51,7 @@ import { pressLandsOnOverlay } from "../../keyboard-scopes";
 import type { SlotNotice } from "../../right-slot-notices";
 import type { CanvasDocument } from "../../types/canvas";
 import type { RunDetails, SubagentRow } from "../run-details/run-detail-model";
+import type { GoalFrontend } from "./canvas-current-goal";
 import { EmptyState } from "./canvas-empty-state";
 import { CanvasProjectsViewer } from "./canvas-projects-viewer";
 import { Canvas } from "./index";
@@ -174,7 +175,7 @@ export type RightCanvasProps = {
 	goalHistory: CanonicalGoalHistoryEntry[];
 	goalHistoryTruncated: boolean;
 	goalCapable: boolean;
-	goalPresent: boolean;
+	goalFrontend?: GoalFrontend | null;
 	onCloseDocument: (documentId: string) => void;
 	// Console
 	allowCommandSubmit?: (intent: ConsoleCommandIntent) => boolean;
@@ -222,7 +223,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 		goalHistory,
 		goalHistoryTruncated,
 		goalCapable,
-		goalPresent,
+		goalFrontend,
 		onCloseDocument,
 		allowCommandSubmit,
 		sessionLive,
@@ -445,7 +446,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 								goalHistory={goalHistory}
 								goalHistoryTruncated={goalHistoryTruncated}
 								goalCapable={goalCapable}
-								goalPresent={goalPresent}
+								goalFrontend={goalFrontend}
 								onOpenProjectTab={handleOpenProjectTab}
 							/>
 						)}
