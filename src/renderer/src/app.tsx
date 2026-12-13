@@ -6,7 +6,15 @@ import {
 import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
-import { Suspense, lazy, memo, useEffect, useMemo } from "react";
+import {
+	Suspense,
+	lazy,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	Navigate,
 	Route,
@@ -32,12 +40,16 @@ import { ArchiveConversationDialog } from "@features/chat/components/archive-con
 import { ChatPage } from "@features/chat/components/chat-page";
 import { ChatWorkspace } from "@features/chat/components/chat-workspace";
 import { consoleRevealMayNavigate } from "@features/chat/composer-field";
+import { SessionNavigatorProvider } from "@features/chat/context/session-navigator-context";
 import { useHeldDraftResolution } from "@features/chat/hooks/use-held-draft-resolution";
 import {
 	shouldStartNewChat,
 	shouldStartTemporaryChat,
 } from "@features/chat/new-chat-shortcut";
-import { beginOpenTrace } from "@features/chat/open-conversation";
+import {
+	beginOpenTrace,
+	openConversation,
+} from "@features/chat/open-conversation";
 import { PanelOutlet } from "@features/chat/pickers/panel-outlet";
 import { useQueuedAskAttention } from "@features/chat/use-queued-ask-attention";
 import { CommandPalette } from "@features/command-palette/components/command-palette";
@@ -401,6 +413,13 @@ const App: FC = () => {
 	useSuppressBrowserView(isOnboardingActive, "onboarding");
 	useSuppressBrowserView(isLowCreditsDialogOpen, "dialog", "low-credits");
 	const navigate = useNavigate(); // For onAgentCreated
+	// Keep the session-mention navigator referentially stable across route
+	// changes so memoized markdown rows never re-render when navigating.
+	const navigateRef = useRef(navigate);
+	navigateRef.current = navigate;
+	const navigateToSession = useCallback((sessionId: string) => {
+		void openConversation(navigateRef.current, sessionId);
+	}, []);
 
 	/*
 	 * Whether the session catalogue is usable, which is the gate the shortcut's
@@ -1045,343 +1064,346 @@ const App: FC = () => {
 
 	return (
 		<OnboardingProvider>
-			{/*
-			 * Isolated null-rendering sync hosts: keep desktop-feed, queued-ask
-			 * attention, and auto-greet busy hooks from re-rendering <App />.
-			 */}
-			<I18nLocaleSyncHost />
-			<SettingsIntentsSyncHost />
-			<QueuedAskAttentionHost />
-			<AidaFirstRunAutoGreetHost
-				aidaCapable={aidaCapable}
-				aidaState={durableAida.data}
-				statusUpdatedAt={durableAida.dataUpdatedAt}
-				onboardingSettled={onboardingDecision === "returning"}
-				onboardingActive={isOnboardingActive}
-				baseModalOpen={
-					isCommandPaletteOpen ||
-					isCreateAgentDialogOpen ||
-					isLowCreditsDialogOpen
-				}
-				pathname={pathname}
-				displayedSessionId={displayedSessionId}
-				archiveEnabled={archiveEnabled}
-				navigate={navigate}
-			/>
-			{/*
-			 * SESSION VOICE'S CONTROLLER, at the root rather than in the chat page, so
-			 * an exchange survives navigation: words sent from one route are answered
-			 * aloud on any other. It renders nothing (`features/voice`).
-			 */}
-			<QwenVoiceController />
-			{/*
-			 * `relative` is load-bearing, not decoration.
-			 *
-			 * This root already declared `h-screen overflow-hidden`, which reads as
-			 * a promise that nothing can scroll the document. It was not one: an
-			 * `overflow` clip only applies to a descendant whose CONTAINING BLOCK is
-			 * that element, and every ancestor here was `position: static`, so the
-			 * absolutely positioned `sr-only` labels the app scatters through its
-			 * lists resolved against the initial containing block and escaped the
-			 * clip entirely. Their offsets are real layout positions, so a long
-			 * sidebar pushed them past the viewport and stretched <html> behind an
-			 * app that looks bounded.
-			 *
-			 * Measured in the running app: `documentElement.scrollHeight -
-			 * clientHeight` was 308px with 20 escaping labels; making this element a
-			 * containing block takes it to 0, and reverting restores 308. Fixing it
-			 * here rather than at each label keeps one rule instead of one per
-			 * `sr-only` call site.
-			 *
-			 * There is one more thing this element now does: the two full-bleed bands are
-			 * its first children, in flow (D9), so it is a flex COLUMN whose first
-			 * children may or may not be there and whose region keeps the rest of the
-			 * window. The `relative` above is still exactly the job it was.
-			 *
-			 * The app's `position: fixed` elements are otherwise unaffected, and the
-			 * reason is the rule rather than a count: `position: relative` establishes a
-			 * containing block for `absolute` descendants only. `fixed` resolves against
-			 * the viewport unless an ancestor carries `transform`, `filter`,
-			 * `perspective`, `backdrop-filter`, `contain` or `will-change` of one of
-			 * those - none of which is added here - so the floating alert, the update
-			 * notification, the dialogs, the sheets and the command palette keep
-			 * covering the window exactly as before. The two bands have LEFT that set: each
-			 * one's own root `div` is a child of this column now rather than a `fixed`
-			 * strip, which is the whole point of the change. Measured on the chat route in
-			 * the
-			 * running app (`docs/evidence/band-occlusion/`): two `fixed` elements with
-			 * no band up, four with both bands up before this change - and the two bands
-			 * are the difference. An earlier draft of this comment claimed there was one
-			 * such element; there were eight, and the guarantee does not depend on how
-			 * many.
-			 *
-			 * The `sr-only` utility itself is NOT at fault and must not be "fixed":
-			 * its computed style matches the canonical definition exactly (absolute,
-			 * 1x1, `overflow: hidden`, `clip-path: inset(50%)`, `margin: -1px`). It
-			 * has no `top`/`left`, which is the point - the label stays at its static
-			 * position so it reads in document order. That is only bounded if some
-			 * ancestor is a containing block, which is the job this line does. The
-			 * labels stay 1x1 and rendered afterwards, so screen readers still
-			 * announce them; nothing is hidden, it is merely contained.
-			 */}
-			<div
-				className="relative flex h-screen flex-col overflow-hidden"
-				/*
-				 * THE CHROME GATES MOVED TO `<html>` (this PR), and this element keeps only
-				 * the fact the CSS cannot get anywhere else. They used to live here as
-				 * `data-titlebar-platform`, computed from `navigator.platform` - which could
-				 * not express the native-frame fallback (it knows the OS, not the mode),
-				 * could not know where a Linux WM put its buttons, and did not exist until
-				 * React mounted. `main.tsx` writes `data-chrome-platform|mode|fullscreen` on
-				 * the document element before the first render, from main's own fact
-				 * (`--lo-window-chrome`), and `useWindowChrome` keeps the live ones current.
-				 * Root-level also lets the attribute rules reach PORTALED elements, which the
-				 * command palette's Radix dialog is.
-				 */
-				/*
-				 * A route-owned column is always docked (`ChatLayout`), whatever the
-				 * preference says, so the titlebar must lay out for a docked column there.
-				 */
-				data-titlebar-sidebar-collapsed={
-					isSidebarCollapsed && !routeOwnsSidebar ? "true" : "false"
-				}
-			>
+			<SessionNavigatorProvider navigate={navigateToSession}>
 				{/*
-				 * THE TWO FULL-BLEED BANDS ARE THE SHELL'S FIRST CHILDREN, and this
-				 * container is a COLUMN for exactly that reason (D9).
-				 *
-				 * They used to be `fixed inset-x-0 top-0`, rendered in here like every
-				 * other child and painted OVER the layout. A fixed band does not displace
-				 * the rows it covers - it makes them ABSENT - and the rows it covered were
-				 * not decoration: measured on `main` with the compatibility band up, the
-				 * pane's own first row (device y 29-68 for a 1380x868 viewport, dpr 2) and
-				 * the sidebar search control's top rows (device y 96-106 of its 96-160)
-				 * were band paint, and with the daemon-absent copy up the band covered
-				 * device y 0-136 of the same window.
-				 *
-				 * A RESERVING INSET WAS THE OTHER CANDIDATE and lost on measurement rather
-				 * than taste: the band's height follows its COPY (53 CSS px with one line
-				 * against 68 with two, in the same window), so an inset would have to be
-				 * measured from the band rather than chosen, and TWO bands can be up at
-				 * once - both at the top of the window, both `fixed`, so the inset would
-				 * have to sum 68 + 53 = 121 CSS px for the case
-				 * `docs/evidence/band-occlusion/before/before-two-bands.png` photographs.
-				 * In flow, a band takes its height out of this container instead: nothing
-				 * can be covered at any band height, by construction, and the region below
-				 * keeps the rest of the window.
-				 *
-				 * The trade-off, accepted knowingly: an in-flow band shifts the app down at
-				 * the moment it appears, which is the moment the app is already announcing a
-				 * state change. What that buys is that the band can never be the reason a
-				 * row is missing.
-				 *
-				 * The frames and the rects behind every number above are in
-				 * `docs/evidence/band-occlusion/`; the rig that takes them is
-				 * `scripts/band-occlusion-evidence.mjs`.
+				 * Isolated null-rendering sync hosts: keep desktop-feed, queued-ask
+				 * attention, and auto-greet busy hooks from re-rendering <App />.
 				 */}
+				<I18nLocaleSyncHost />
+				<SettingsIntentsSyncHost />
+				<QueuedAskAttentionHost />
+				<AidaFirstRunAutoGreetHost
+					aidaCapable={aidaCapable}
+					aidaState={durableAida.data}
+					statusUpdatedAt={durableAida.dataUpdatedAt}
+					onboardingSettled={onboardingDecision === "returning"}
+					onboardingActive={isOnboardingActive}
+					baseModalOpen={
+						isCommandPaletteOpen ||
+						isCreateAgentDialogOpen ||
+						isLowCreditsDialogOpen
+					}
+					pathname={pathname}
+					displayedSessionId={displayedSessionId}
+					archiveEnabled={archiveEnabled}
+					navigate={navigate}
+				/>
 				{/*
-				 * THE SHELL ROOT HAS NO STATUS SURFACE ANY MORE (§F2, D3).
-				 *
-				 * A connectivity band and a compatibility band used to mount here, above
-				 * the window's own region: they took their height out of the shell at the
-				 * top of the screen, over the sidebar rail and under the traffic lights,
-				 * and each carried its own Retry for the same fact. §F2 moves both into
-				 * the conversation pane - `chat-content.tsx` mounts the strip and the
-				 * compatibility band under its top row - so the chrome above the app
-				 * belongs to the window and nothing else, and one live region states the
-				 * connection instead of two.
-				 *
-				 * The region below keeps `flex-1 min-h-0 overflow-hidden`, which was
-				 * written for the case where a band above it took height; with no band it
-				 * is simply the shell's body, and the rule still holds for any surface a
-				 * pane adds inside it.
+				 * SESSION VOICE'S CONTROLLER, at the root rather than in the chat page, so
+				 * an exchange survives navigation: words sent from one route are answered
+				 * aloud on any other. It renders nothing (`features/voice`).
 				 */}
+				<QwenVoiceController />
 				{/*
-				 * The app itself, in the space the bands leave. `flex-1 min-h-0` rather
-				 * than `h-screen`: this element's height is the window MINUS whatever the
-				 * bands above it took, and `min-h-0` is what lets it be smaller than its
-				 * own content instead of pushing the shell past the window.
+				 * `relative` is load-bearing, not decoration.
+				 *
+				 * This root already declared `h-screen overflow-hidden`, which reads as
+				 * a promise that nothing can scroll the document. It was not one: an
+				 * `overflow` clip only applies to a descendant whose CONTAINING BLOCK is
+				 * that element, and every ancestor here was `position: static`, so the
+				 * absolutely positioned `sr-only` labels the app scatters through its
+				 * lists resolved against the initial containing block and escaped the
+				 * clip entirely. Their offsets are real layout positions, so a long
+				 * sidebar pushed them past the viewport and stretched <html> behind an
+				 * app that looks bounded.
+				 *
+				 * Measured in the running app: `documentElement.scrollHeight -
+				 * clientHeight` was 308px with 20 escaping labels; making this element a
+				 * containing block takes it to 0, and reverting restores 308. Fixing it
+				 * here rather than at each label keeps one rule instead of one per
+				 * `sr-only` call site.
+				 *
+				 * There is one more thing this element now does: the two full-bleed bands are
+				 * its first children, in flow (D9), so it is a flex COLUMN whose first
+				 * children may or may not be there and whose region keeps the rest of the
+				 * window. The `relative` above is still exactly the job it was.
+				 *
+				 * The app's `position: fixed` elements are otherwise unaffected, and the
+				 * reason is the rule rather than a count: `position: relative` establishes a
+				 * containing block for `absolute` descendants only. `fixed` resolves against
+				 * the viewport unless an ancestor carries `transform`, `filter`,
+				 * `perspective`, `backdrop-filter`, `contain` or `will-change` of one of
+				 * those - none of which is added here - so the floating alert, the update
+				 * notification, the dialogs, the sheets and the command palette keep
+				 * covering the window exactly as before. The two bands have LEFT that set: each
+				 * one's own root `div` is a child of this column now rather than a `fixed`
+				 * strip, which is the whole point of the change. Measured on the chat route in
+				 * the
+				 * running app (`docs/evidence/band-occlusion/`): two `fixed` elements with
+				 * no band up, four with both bands up before this change - and the two bands
+				 * are the difference. An earlier draft of this comment claimed there was one
+				 * such element; there were eight, and the guarantee does not depend on how
+				 * many.
+				 *
+				 * The `sr-only` utility itself is NOT at fault and must not be "fixed":
+				 * its computed style matches the canonical definition exactly (absolute,
+				 * 1x1, `overflow: hidden`, `clip-path: inset(50%)`, `margin: -1px`). It
+				 * has no `top`/`left`, which is the point - the label stays at its static
+				 * position so it reads in document order. That is only bounded if some
+				 * ancestor is a containing block, which is the job this line does. The
+				 * labels stay 1x1 and rendered afterwards, so screen readers still
+				 * announce them; nothing is hidden, it is merely contained.
 				 */}
-				<div className="flex min-h-0 flex-1 overflow-hidden">
-					{isCommandPaletteOpen && <CommandPalette />}
+				<div
+					className="relative flex h-screen flex-col overflow-hidden"
+					/*
+					 * THE CHROME GATES MOVED TO `<html>` (this PR), and this element keeps only
+					 * the fact the CSS cannot get anywhere else. They used to live here as
+					 * `data-titlebar-platform`, computed from `navigator.platform` - which could
+					 * not express the native-frame fallback (it knows the OS, not the mode),
+					 * could not know where a Linux WM put its buttons, and did not exist until
+					 * React mounted. `main.tsx` writes `data-chrome-platform|mode|fullscreen` on
+					 * the document element before the first render, from main's own fact
+					 * (`--lo-window-chrome`), and `useWindowChrome` keeps the live ones current.
+					 * Root-level also lets the attribute rules reach PORTALED elements, which the
+					 * command palette's Radix dialog is.
+					 */
+					/*
+					 * A route-owned column is always docked (`ChatLayout`), whatever the
+					 * preference says, so the titlebar must lay out for a docked column there.
+					 */
+					data-titlebar-sidebar-collapsed={
+						isSidebarCollapsed && !routeOwnsSidebar ? "true" : "false"
+					}
+				>
 					{/*
-					 * The Ctrl+Tab recent-session switcher. Mounted UNCONDITIONALLY beside the
-					 * palette rather than gated on its own open state: the keyboard listener is what
-					 * opens it, so a component that unmounted while closed would have nothing to
-					 * listen with (the palette's own hook lives out here for the same reason). It
-					 * renders null until a run paints, and answers to every route the window can
-					 * show.
-					 */}
-					<SessionSwitcher />
-
-					{/*
-					 * The shell's presenter for the machine panels, so `/info`, `/usage` and
-					 * `/analytics` are readable from any page: the chat pane presents them
-					 * whenever it is mounted (it is the claimant), and this is the host for
-					 * every route the pane does not own. Mounted here rather than inside the
-					 * chat route because that is the whole point — a panel that needs no
-					 * conversation must not need a pane either.
+					 * THE TWO FULL-BLEED BANDS ARE THE SHELL'S FIRST CHILDREN, and this
+					 * container is a COLUMN for exactly that reason (D9).
 					 *
-					 * It lives in the REGION rather than in the column above it, because the
-					 * thing it presents is app content and not a band: it renders `null`
-					 * with no panel up, and with one up it renders a Radix `Dialog`, which
-					 * portals to `document.body` — so the region's `overflow-hidden` cannot
-					 * clip it. What the placement does have to preserve is that this host
-					 * mounts BEFORE `<main>`: effects fire child-first in tree order, and
-					 * the ordering is what keeps a panel request from being decided before
-					 * the pane's own claim runs (see `panel-outlet.tsx`).
+					 * They used to be `fixed inset-x-0 top-0`, rendered in here like every
+					 * other child and painted OVER the layout. A fixed band does not displace
+					 * the rows it covers - it makes them ABSENT - and the rows it covered were
+					 * not decoration: measured on `main` with the compatibility band up, the
+					 * pane's own first row (device y 29-68 for a 1380x868 viewport, dpr 2) and
+					 * the sidebar search control's top rows (device y 96-106 of its 96-160)
+					 * were band paint, and with the daemon-absent copy up the band covered
+					 * device y 0-136 of the same window.
+					 *
+					 * A RESERVING INSET WAS THE OTHER CANDIDATE and lost on measurement rather
+					 * than taste: the band's height follows its COPY (53 CSS px with one line
+					 * against 68 with two, in the same window), so an inset would have to be
+					 * measured from the band rather than chosen, and TWO bands can be up at
+					 * once - both at the top of the window, both `fixed`, so the inset would
+					 * have to sum 68 + 53 = 121 CSS px for the case
+					 * `docs/evidence/band-occlusion/before/before-two-bands.png` photographs.
+					 * In flow, a band takes its height out of this container instead: nothing
+					 * can be covered at any band height, by construction, and the region below
+					 * keeps the rest of the window.
+					 *
+					 * The trade-off, accepted knowingly: an in-flow band shifts the app down at
+					 * the moment it appears, which is the moment the app is already announcing a
+					 * state change. What that buys is that the band can never be the reason a
+					 * row is missing.
+					 *
+					 * The frames and the rects behind every number above are in
+					 * `docs/evidence/band-occlusion/`; the rig that takes them is
+					 * `scripts/band-occlusion-evidence.mjs`.
 					 */}
-					<PanelOutlet />
+					{/*
+					 * THE SHELL ROOT HAS NO STATUS SURFACE ANY MORE (§F2, D3).
+					 *
+					 * A connectivity band and a compatibility band used to mount here, above
+					 * the window's own region: they took their height out of the shell at the
+					 * top of the screen, over the sidebar rail and under the traffic lights,
+					 * and each carried its own Retry for the same fact. §F2 moves both into
+					 * the conversation pane - `chat-content.tsx` mounts the strip and the
+					 * compatibility band under its top row - so the chrome above the app
+					 * belongs to the window and nothing else, and one live region states the
+					 * connection instead of two.
+					 *
+					 * The region below keeps `flex-1 min-h-0 overflow-hidden`, which was
+					 * written for the case where a band above it took height; with no band it
+					 * is simply the shell's body, and the rule still holds for any surface a
+					 * pane adds inside it.
+					 */}
+					{/*
+					 * The app itself, in the space the bands leave. `flex-1 min-h-0` rather
+					 * than `h-screen`: this element's height is the window MINUS whatever the
+					 * bands above it took, and `min-h-0` is what lets it be smaller than its
+					 * own content instead of pushing the shell past the window.
+					 */}
+					<div className="flex min-h-0 flex-1 overflow-hidden">
+						{isCommandPaletteOpen && <CommandPalette />}
+						{/*
+						 * The Ctrl+Tab recent-session switcher. Mounted UNCONDITIONALLY beside the
+						 * palette rather than gated on its own open state: the keyboard listener is what
+						 * opens it, so a component that unmounted while closed would have nothing to
+						 * listen with (the palette's own hook lives out here for the same reason). It
+						 * renders null until a run paints, and answers to every route the window can
+						 * show.
+						 */}
+						<SessionSwitcher />
 
-					<ModelsInitializer />
+						{/*
+						 * The shell's presenter for the machine panels, so `/info`, `/usage` and
+						 * `/analytics` are readable from any page: the chat pane presents them
+						 * whenever it is mounted (it is the claimant), and this is the host for
+						 * every route the pane does not own. Mounted here rather than inside the
+						 * chat route because that is the whole point — a panel that needs no
+						 * conversation must not need a pane either.
+						 *
+						 * It lives in the REGION rather than in the column above it, because the
+						 * thing it presents is app content and not a band: it renders `null`
+						 * with no panel up, and with one up it renders a Radix `Dialog`, which
+						 * portals to `document.body` — so the region's `overflow-hidden` cannot
+						 * clip it. What the placement does have to preserve is that this host
+						 * mounts BEFORE `<main>`: effects fire child-first in tree order, and
+						 * the ordering is what keeps a panel request from being decided before
+						 * the pane's own claim runs (see `panel-outlet.tsx`).
+						 */}
+						<PanelOutlet />
 
-					{/* The one ambient observer of the peers-inclusive catalogue: it keeps
+						<ModelsInitializer />
+
+						{/* The one ambient observer of the peers-inclusive catalogue: it keeps
 					    the canonical store's remote rows current while this device is in a
 					    network, and every mesh surface reads the same cache entry with
 					    `poll: false`. Gated on the capability; the mount itself no-ops in
 					    every other state. */}
-					<PeersCatalogueSync enabled={meshState === "enabled"} />
+						<PeersCatalogueSync enabled={meshState === "enabled"} />
 
-					<OnboardingModal open={isOnboardingActive} />
+						<OnboardingModal open={isOnboardingActive} />
 
-					{/* The one "connect a model provider" dialog every surface opens
+						{/* The one "connect a model provider" dialog every surface opens
 					    through `useConnectProviderStore` (empty chat, composer line,
 					    the no-provider notice, the palette). Mounted once, here. */}
-					<ConnectProviderDialog />
+						<ConnectProviderDialog />
 
-					{/* The one "change the interface language" dialog (i18n slice
+						{/* The one "change the interface language" dialog (i18n slice
 					    B2): the palette asks `useLanguageDialogStore`, and the
 					    settings row stays the canonical editor. Mounted once, here,
 					    like the connect dialog above and for the same reason. */}
-					<LanguageDialog />
+						<LanguageDialog />
 
-					{/* Settings, as a dialog over whatever view is underneath. Every
+						{/* Settings, as a dialog over whatever view is underneath. Every
 					    entry point opens it through `useSettingsDialogStore`; mounted
 					    once, here, like the dialogs above. */}
-					<SettingsDialog />
+						<SettingsDialog />
 
-					{/*
-					 * THE ARCHIVE CONFIRMATION, mounted here and not in the chat pane (UX round
-					 * 1, U1). Its doors are the sidebar row's control and menu item, `⌘⇧A`, a
-					 * typed `/archive` and the pane header's item, and the first three work on
-					 * EVERY route because the sidebar does: a dialog that only the chat pane
-					 * hosted left a press from Settings staged with nothing to draw it, and the
-					 * question then appeared, unprompted, on the next visit to `/chat` - a
-					 * regression against the one-press write this act used to be. It renders
-					 * nothing while no candidate is staged.
-					 *
-					 * GATED ON THE CAPABILITY like every other reader of the archive store: a
-					 * backend without `session_archive` has no door that can stage a candidate,
-					 * so the component would be dead code there.
-					 */}
-					{archiveEnabled && <ArchiveConversationDialog />}
+						{/*
+						 * THE ARCHIVE CONFIRMATION, mounted here and not in the chat pane (UX round
+						 * 1, U1). Its doors are the sidebar row's control and menu item, `⌘⇧A`, a
+						 * typed `/archive` and the pane header's item, and the first three work on
+						 * EVERY route because the sidebar does: a dialog that only the chat pane
+						 * hosted left a press from Settings staged with nothing to draw it, and the
+						 * question then appeared, unprompted, on the next visit to `/chat` - a
+						 * regression against the one-press write this act used to be. It renders
+						 * nothing while no candidate is staged.
+						 *
+						 * GATED ON THE CAPABILITY like every other reader of the archive store: a
+						 * backend without `session_archive` has no door that can stage a candidate,
+						 * so the component would be dead code there.
+						 */}
+						{archiveEnabled && <ArchiveConversationDialog />}
 
-					<UpdateNotification />
+						<UpdateNotification />
 
-					{/*
-					 * A phone asking to pair must be answerable from ANY route (pairing
-					 * design v2 §4.2, decision 5): mounted here, above the router outlet,
-					 * not inside the Mesh tray. Non-modal and focus-neutral; renders
-					 * nothing, and reads nothing, without `features.phone_pairing`.
-					 */}
-					<PhonePairingHost />
+						{/*
+						 * A phone asking to pair must be answerable from ANY route (pairing
+						 * design v2 §4.2, decision 5): mounted here, above the router outlet,
+						 * not inside the Mesh tray. Non-modal and focus-neutral; renders
+						 * nothing, and reads nothing, without `features.phone_pairing`.
+						 */}
+						<PhonePairingHost />
 
-					{/*
-					 * A `navigator.credentials.get()` matching several passkeys has to be
-					 * answerable from ANY route: the request arrives without the user's
-					 * action, it expires in a minute, and the previous version rendered its
-					 * chooser inside `BrowserSurface` — which is exactly the component that
-					 * is NOT mounted when the user is somewhere else (agent review round 1,
-					 * finding 1; UX round 1, U2). The consent band's attention handler above
-					 * is the same decision made for the same reason.
-					 */}
-					<Suspense fallback={null}>
-						<BrowserWebauthnPrompt />
-					</Suspense>
+						{/*
+						 * A `navigator.credentials.get()` matching several passkeys has to be
+						 * answerable from ANY route: the request arrives without the user's
+						 * action, it expires in a minute, and the previous version rendered its
+						 * chooser inside `BrowserSurface` — which is exactly the component that
+						 * is NOT mounted when the user is somewhere else (agent review round 1,
+						 * finding 1; UX round 1, U2). The consent band's attention handler above
+						 * is the same decision made for the same reason.
+						 */}
+						<Suspense fallback={null}>
+							<BrowserWebauthnPrompt />
+						</Suspense>
 
-					{/* Existing prompts own priority; this on-ramp never stacks with
+						{/* Existing prompts own priority; this on-ramp never stacks with
 					    onboarding, credits, palette or agent-creation consent, and it
 					    waits while the displayed conversation is streaming or a composer
 					    draft is staged (§5.3's busy rule). */}
-					<AgentMessagesOnboardingHost
-						displayedSessionId={displayedSessionId}
-						archiveEnabled={archiveEnabled}
-						baseBlocked={
-							isOnboardingActive ||
-							isLowCreditsDialogOpen ||
-							isCommandPaletteOpen ||
-							isCreateAgentDialogOpen
-						}
-						sessionId={durableAida.data?.session_id ?? null}
-					/>
-
-					<LowCreditsDialog
-						open={isLowCreditsDialogOpen}
-						onClose={onLowCreditsDialogClose}
-						onGoToConsole={openRadientConsole}
-					/>
-
-					<CreateAgentDialog
-						open={isCreateAgentDialogOpen}
-						onClose={closeCreateAgentDialog}
-						onAgentCreated={handleAgentCreated}
-					/>
-
-					<ChatLayout
-						sidebar={<SidebarNavigation />}
-						insetRouteBody
-						showDesktopNavigation
-						/*
-						 * `StripFeedKeeper` replaces the navigation's catalogue feed while it is
-						 * unmounted, so the chat list and Aida's marks are current the moment
-						 * the reader goes back (its own note says what it keeps alive).
-						 */
-						routeSidebar={
-							routeOwnsSidebar && {
-								keeper: <StripFeedKeeper />,
-								label: t("ui.teamBridge.page.title"),
+						<AgentMessagesOnboardingHost
+							displayedSessionId={displayedSessionId}
+							archiveEnabled={archiveEnabled}
+							baseBlocked={
+								isOnboardingActive ||
+								isLowCreditsDialogOpen ||
+								isCommandPaletteOpen ||
+								isCreateAgentDialogOpen
 							}
-						}
-						content={
-							<main
-								data-workspace-outlet=""
-								data-workspace-full-height={outletFullHeight ? "" : undefined}
-								// Chat's legacy nested glass corrections still key on this scope.
-								// The outlet itself never paints a backing under glass.
-								data-glass-region={chatOwnsBody ? "canvas-backing" : undefined}
-								className="panel-top-pad flex grow flex-col overflow-hidden"
-							>
-								{/*
-								 * THE BAND ABOVE AN ORDINARY INSET IS PAINTED IN THE GUTTER ROLE
-								 * (design round 7, D2). Under glass the outlet is transparent, so
-								 * the 32px clearance above the frame showed bare window material
-								 * while the side and bottom gutters (`.workspace-frame-shell::before`)
-								 * carried the sidebar's surface - a hole along one edge only. This
-								 * in-flow element takes back exactly the outlet's own pad (its CSS
-								 * cancels it with a negative margin), so the frame stays at y32;
-								 * it is a real element rather than a pseudo so the route-tops probe
-								 * can read its paint. Only where the outlet draws the inset: Chat's
-								 * tabs and Browser's chrome already fill the band, and full-height
-								 * split routes start their panes at y0. It declares no app-region,
-								 * so the lane's (or the route band's) drag surface is unchanged.
-								 */}
-								{outletWrapsRoute ? (
-									<div data-workspace-top-band="" aria-hidden="true" />
-								) : null}
-								{/* Trailing caption buttons use this drag band on Windows/Linux.
+							sessionId={durableAida.data?.session_id ?? null}
+						/>
+
+						<LowCreditsDialog
+							open={isLowCreditsDialogOpen}
+							onClose={onLowCreditsDialogClose}
+							onGoToConsole={openRadientConsole}
+						/>
+
+						<CreateAgentDialog
+							open={isCreateAgentDialogOpen}
+							onClose={closeCreateAgentDialog}
+							onAgentCreated={handleAgentCreated}
+						/>
+
+						<ChatLayout
+							sidebar={<SidebarNavigation />}
+							insetRouteBody
+							showDesktopNavigation
+							/*
+							 * `StripFeedKeeper` replaces the navigation's catalogue feed while it is
+							 * unmounted, so the chat list and Aida's marks are current the moment
+							 * the reader goes back (its own note says what it keeps alive).
+							 */
+							routeSidebar={
+								routeOwnsSidebar && {
+									keeper: <StripFeedKeeper />,
+									label: t("ui.teamBridge.page.title"),
+								}
+							}
+							content={
+								<main
+									data-workspace-outlet=""
+									data-workspace-full-height={outletFullHeight ? "" : undefined}
+									// Chat's legacy nested glass corrections still key on this scope.
+									// The outlet itself never paints a backing under glass.
+									data-glass-region={
+										chatOwnsBody ? "canvas-backing" : undefined
+									}
+									className="panel-top-pad flex grow flex-col overflow-hidden"
+								>
+									{/*
+									 * THE BAND ABOVE AN ORDINARY INSET IS PAINTED IN THE GUTTER ROLE
+									 * (design round 7, D2). Under glass the outlet is transparent, so
+									 * the 32px clearance above the frame showed bare window material
+									 * while the side and bottom gutters (`.workspace-frame-shell::before`)
+									 * carried the sidebar's surface - a hole along one edge only. This
+									 * in-flow element takes back exactly the outlet's own pad (its CSS
+									 * cancels it with a negative margin), so the frame stays at y32;
+									 * it is a real element rather than a pseudo so the route-tops probe
+									 * can read its paint. Only where the outlet draws the inset: Chat's
+									 * tabs and Browser's chrome already fill the band, and full-height
+									 * split routes start their panes at y0. It declares no app-region,
+									 * so the lane's (or the route band's) drag surface is unchanged.
+									 */}
+									{outletWrapsRoute ? (
+										<div data-workspace-top-band="" aria-hidden="true" />
+									) : null}
+									{/* Trailing caption buttons use this drag band on Windows/Linux.
 								    It stays in flow on ordinary pages and overlays split paint.
 								    macOS and leading WCO use ChatLayout's lane instead. */}
-								{routeHasOwnChromeRow ? null : (
-									<div data-chrome-route-band="" />
-								)}
-								<WorkspaceFrame inset={outletWrapsRoute}>
-									{routeBody}
-								</WorkspaceFrame>
-							</main>
-						}
-					/>
-				</div>
-				{/* What a Team Bridge Touch ID prompt is confirming (local-operator
+									{routeHasOwnChromeRow ? null : (
+										<div data-chrome-route-band="" />
+									)}
+									<WorkspaceFrame inset={outletWrapsRoute}>
+										{routeBody}
+									</WorkspaceFrame>
+								</main>
+							}
+						/>
+					</div>
+					{/* What a Team Bridge Touch ID prompt is confirming (local-operator
 				    #4099, S-6). App-wide rather than on the Team Bridge page: any
 				    local process can raise the prompt, so the person must see what
 				    it is for - and that it was not started here - wherever they
@@ -1389,8 +1411,9 @@ const App: FC = () => {
 				    the frame never publishes one. Mounted unconditionally (security
 				    S-5): the authorize route is gated by a different flag than the
 				    Team Bridge page, and an idle host costs nothing. */}
-				<TeamBridgeAuthorizeNotices />
-			</div>
+					<TeamBridgeAuthorizeNotices />
+				</div>
+			</SessionNavigatorProvider>
 		</OnboardingProvider>
 	);
 };

@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "Агент",
+	"ui.chat.session_mention.aria_fallback": "{title}, открыть сессию",
+	"ui.chat.session_mention.aria_with_status": "{title}, {status}, открыть сессию",
+	"ui.chat.session_mention.click_to_open": "Нажмите, чтобы открыть сессию",
+	"ui.chat.session_mention.device": "Устройство",
+	"ui.chat.session_mention.folder": "Папка",
+	"ui.chat.session_mention.session_id": "ID сессии",
+	"ui.chat.session_mention.team": "Команда",
+	"ui.chat.session_mention.updated": "Обновлено"
+}

@@ -7,6 +7,12 @@ import {
 	HoverCardTrigger,
 } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import {
+	type PillOpenedListener,
+	allocateInlinePillId,
+	notifyInlinePillOpened,
+	subscribeInlinePillOpened,
+} from "@shared/lib/inline-pill-hover-coordinator";
 import { cn } from "@shared/lib/utils";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import {
@@ -66,21 +72,6 @@ const STANDARD_HOSTS = new Set([
 	"codeberg.org",
 	"www.codeberg.org",
 ]);
-
-/**
- * Module-level coordinator for uncontrolled PR/MR pill hover cards so opening
- * a card via pointer or keyboard focus immediately closes any sibling open
- * card, preventing two hover cards from coexisting on screen.
- */
-type PillOpenedListener = (openedId: number) => void;
-let nextPillId = 1;
-const activePillListeners = new Set<PillOpenedListener>();
-
-function notifyPillOpened(openedId: number): void {
-	for (const listener of activePillListeners) {
-		listener(openedId);
-	}
-}
 
 /**
  * Copy a PR/MR URL to the clipboard without importing `chat/utils/link-open`
@@ -310,7 +301,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 	const suppressNextFocusOpenRef = useRef(false);
 	const pillIdRef = useRef<number | null>(null);
 	if (pillIdRef.current === null) {
-		pillIdRef.current = nextPillId++;
+		pillIdRef.current = allocateInlinePillId();
 	}
 
 	const isOpen = controlledOpen ?? internalOpen;
@@ -328,7 +319,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 				}
 				setInternalOpen(next);
 				if (next && pillIdRef.current !== null) {
-					notifyPillOpened(pillIdRef.current);
+					notifyInlinePillOpened(pillIdRef.current);
 				}
 			}
 			onOpenChange?.(next);
@@ -346,10 +337,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 				handleOpenChange(false);
 			}
 		};
-		activePillListeners.add(onOtherOpened);
-		return () => {
-			activePillListeners.delete(onOtherOpened);
-		};
+		return subscribeInlinePillOpened(onOtherOpened);
 	}, [isOpen, controlledOpen, handleOpenChange]);
 
 	// Close an uncontrolled hover card whenever any ancestor scroller (window,
