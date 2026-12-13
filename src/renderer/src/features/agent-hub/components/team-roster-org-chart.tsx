@@ -30,11 +30,11 @@ export type TeamRosterOrgChartProps =
 /**
  * Visual org chart for a hub team's roster inside the Agent Hub preview dialog.
  *
- * Uses CSS container queries (`@container/roster`) so a single semantic
- * `<ul>`/`<li>` tree adapts between classic top-down horizontal branches,
- * 2-column center-spine paired branches (for 6+ leaf reports), and crisp
- * inline-start vertical spines (for wide nested sub-teams or narrow dialogs)
- * without duplicating DOM nodes or triggering horizontal scroll.
+ * Uses CSS container queries (`@container/roster`) on both the outer well and
+ * each expanded sub-team branch so a single semantic `<ul>`/`<li>` tree adapts
+ * between classic top-down horizontal branches, 2-column center-spine paired
+ * branches, and inline-start vertical spines without duplicating DOM nodes or
+ * triggering horizontal scroll.
  */
 export function TeamRosterOrgChart(props: TeamRosterOrgChartProps) {
 	useI18nLocale();
@@ -149,15 +149,22 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 			return (
 				<ul className="grid w-full grid-cols-1 gap-2.5 @min-[30rem]/roster:grid-cols-2">
 					{members.map((member) => (
-						<li key={member.id} className="flex min-w-0 items-start">
-							<MemberNode member={member} />
+						<li key={member.id} className="flex min-w-0 items-stretch">
+							<MemberNode member={member} stretchHeight />
 						</li>
 					))}
 				</ul>
 			);
 		}
 		return (
-			<ul className="flex w-full flex-col gap-2.5 @min-[30rem]/roster:flex-row @min-[30rem]/roster:items-start">
+			<ul
+				className={cn(
+					"flex w-full flex-col gap-2.5 @min-[30rem]/roster:flex-row",
+					hasExpandedSubteam
+						? "@min-[30rem]/roster:items-start"
+						: "@min-[30rem]/roster:items-stretch",
+				)}
+			>
 				{members.map((member) => {
 					const spanStyle = hasExpandedSubteam
 						? ({ "--roster-span": String(member.leafSpan) } as CSSProperties)
@@ -167,13 +174,18 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 							key={member.id}
 							style={spanStyle}
 							className={cn(
-								"min-w-0 @min-[30rem]/roster:basis-0",
+								"flex min-w-0 @min-[30rem]/roster:basis-0",
 								hasExpandedSubteam
 									? "@min-[30rem]/roster:[flex-grow:var(--roster-span)]"
 									: "@min-[30rem]/roster:flex-1",
 							)}
 						>
-							<MemberNode member={member} compactNested={hasExpandedSubteam} />
+							<MemberNode
+								member={member}
+								compactNested={hasExpandedSubteam}
+								centeredHorizontal
+								stretchHeight={!hasExpandedSubteam}
+							/>
 						</li>
 					);
 				})}
@@ -225,27 +237,27 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 		);
 	}
 
-	// 6+ leaf reports (or 4-5 with long labels): 2-column center-spine paired chart at >= 30rem.
+	// 6+ leaf reports (or 4-5 long/nested leaf reports): 2-column center-spine paired chart at >= 30rem.
+	// Row 0's wide top padding carries the continuous vertical drop from the manager card directly
+	// along the exact grid seam (`-end-px`), avoiding any separate stem div that could jog by 1px.
 	if (layout === "paired-spine") {
 		const totalRows = Math.ceil(members.length / 2);
 		return (
 			<div className="flex flex-col items-start @min-[30rem]/roster:items-center">
 				<ManagerNode manager={manager} />
-				<div
-					aria-hidden="true"
-					className="hidden h-2 w-0 border-control border-s @min-[30rem]/roster:block"
-				/>
 				<ul className="flex w-full flex-col ps-6 @min-[30rem]/roster:grid @min-[30rem]/roster:grid-cols-2 @min-[30rem]/roster:ps-0">
 					{members.map((member, index) => {
 						const isLast = index === members.length - 1;
 						const isEven = index % 2 === 0;
 						const rowIndex = Math.floor(index / 2);
+						const isFirstRow = rowIndex === 0;
 						const isLastRow = rowIndex === totalRows - 1;
 						return (
 							<li
 								key={member.id}
 								className={cn(
-									"relative flex min-w-0 items-start pt-2.5",
+									"relative flex min-w-0 items-stretch pt-2.5",
+									isFirstRow && "@min-[30rem]/roster:pt-4",
 									isEven
 										? "@min-[30rem]/roster:pe-5"
 										: "@min-[30rem]/roster:ps-5",
@@ -257,18 +269,25 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 										aria-hidden="true"
 										className={cn(
 											"pointer-events-none absolute -end-px top-0 hidden w-0 border-control border-s @min-[30rem]/roster:block",
-											isLastRow ? "h-[calc(0.625rem+1.25rem+1px)]" : "bottom-0",
+											isLastRow
+												? isFirstRow
+													? "h-[calc(1rem+1.25rem+1px)]"
+													: "h-[calc(0.625rem+1.25rem+1px)]"
+												: "bottom-0",
 										)}
 									/>
 								)}
 								<span
 									aria-hidden="true"
 									className={cn(
-										"pointer-events-none absolute top-[calc(0.625rem+1.25rem)] hidden w-5 border-control border-t @min-[30rem]/roster:block",
+										"pointer-events-none absolute hidden w-5 border-control border-t @min-[30rem]/roster:block",
+										isFirstRow
+											? "top-[calc(1rem+1.25rem)]"
+											: "top-[calc(0.625rem+1.25rem)]",
 										isEven ? "end-0" : "start-0",
 									)}
 								/>
-								<MemberNode member={member} />
+								<MemberNode member={member} stretchHeight />
 							</li>
 						);
 					})}
@@ -285,7 +304,14 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 				aria-hidden="true"
 				className="hidden h-4 w-0 border-control border-s @min-[30rem]/roster:block"
 			/>
-			<ul className="flex w-full flex-col ps-6 @min-[30rem]/roster:flex-row @min-[30rem]/roster:items-start @min-[30rem]/roster:justify-center @min-[30rem]/roster:ps-0">
+			<ul
+				className={cn(
+					"flex w-full flex-col ps-6 @min-[30rem]/roster:flex-row @min-[30rem]/roster:justify-center @min-[30rem]/roster:ps-0",
+					hasExpandedSubteam
+						? "@min-[30rem]/roster:items-start"
+						: "@min-[30rem]/roster:items-stretch",
+				)}
+			>
 				{members.map((member, index) => {
 					const isFirst = index === 0;
 					const isLast = index === members.length - 1;
@@ -297,7 +323,7 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 							key={member.id}
 							style={spanStyle}
 							className={cn(
-								"relative min-w-0 pt-2.5 @min-[30rem]/roster:flex @min-[30rem]/roster:basis-0 @min-[30rem]/roster:flex-col @min-[30rem]/roster:items-center @min-[30rem]/roster:px-1.5 @min-[30rem]/roster:pt-4",
+								"relative min-w-0 pt-2.5 @min-[30rem]/roster:flex @min-[30rem]/roster:basis-0 @min-[30rem]/roster:flex-col @min-[30rem]/roster:items-stretch @min-[30rem]/roster:px-1.5 @min-[30rem]/roster:pt-4",
 								hasExpandedSubteam
 									? "@min-[30rem]/roster:[flex-grow:var(--roster-span)]"
 									: "@min-[30rem]/roster:flex-1",
@@ -317,7 +343,12 @@ function RosterLevel({ tree }: { tree: RosterTeamTree }) {
 								aria-hidden="true"
 								className="pointer-events-none absolute top-0 start-1/2 hidden h-4 w-0 border-control border-s @min-[30rem]/roster:block"
 							/>
-							<MemberNode member={member} compactNested={hasExpandedSubteam} />
+							<MemberNode
+								member={member}
+								compactNested={hasExpandedSubteam}
+								centeredHorizontal
+								stretchHeight={!hasExpandedSubteam}
+							/>
 						</li>
 					);
 				})}
@@ -345,9 +376,9 @@ function ManagerNode({ manager }: { manager: RosterManager }) {
 					</span>
 				) : (
 					<>
-						<bdi className="font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
-							{manager.raw}
-						</bdi>
+						<span className="block font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
+							<bdi>{manager.raw}</bdi>
+						</span>
 						<span className="text-ink-dim text-meta">
 							{t("ui.hub.teams.manager")}
 						</span>
@@ -362,10 +393,14 @@ function MemberNode({
 	member,
 	compactNested = false,
 	constrainLeafWidth = false,
+	centeredHorizontal = false,
+	stretchHeight = false,
 }: {
 	member: RosterMemberNode;
 	compactNested?: boolean;
 	constrainLeafWidth?: boolean;
+	centeredHorizontal?: boolean;
+	stretchHeight?: boolean;
 }) {
 	if (member.isTeam) {
 		const ref = member.teamRef;
@@ -380,7 +415,12 @@ function MemberNode({
 			);
 		}
 		return (
-			<LeafTeamNode member={member} constrainLeafWidth={constrainLeafWidth} />
+			<LeafTeamNode
+				member={member}
+				constrainLeafWidth={constrainLeafWidth}
+				centeredHorizontal={centeredHorizontal}
+				stretchHeight={stretchHeight}
+			/>
 		);
 	}
 
@@ -390,26 +430,45 @@ function MemberNode({
 			data-roster-node="member"
 			className={cn(
 				"flex w-full min-w-0 items-start gap-2 rounded-sm border border-hairline bg-surface px-2.5 py-2 text-start",
+				stretchHeight && "h-full",
 				constrainLeafWidth && "@min-[30rem]/roster:max-w-xs",
+				centeredHorizontal &&
+					"@min-[30rem]/roster:flex-col @min-[30rem]/roster:items-center @min-[30rem]/roster:gap-1.5 @min-[30rem]/roster:px-2 @min-[30rem]/roster:py-2.5 @min-[30rem]/roster:text-center",
 			)}
 		>
 			<span
 				aria-hidden="true"
-				className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm bg-sunken text-ink-muted"
+				className={cn(
+					"mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm bg-sunken text-ink-muted",
+					centeredHorizontal && "@min-[30rem]/roster:mt-0",
+				)}
 			>
 				<Bot aria-hidden="true" className="size-3" />
 			</span>
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<bdi className="font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
-					{member.displayName}
-				</bdi>
+			<div
+				className={cn(
+					"flex w-full min-w-0 flex-1 flex-col gap-0.5",
+					centeredHorizontal && "@min-[30rem]/roster:items-center",
+				)}
+			>
+				<span className="block w-full font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
+					<bdi>{member.displayName}</bdi>
+				</span>
 				{(kindText || member.count > 1) && (
-					<div className="flex flex-wrap items-center gap-1.5">
+					<div
+						className={cn(
+							"flex flex-wrap items-center gap-1.5",
+							centeredHorizontal && "@min-[30rem]/roster:justify-center",
+						)}
+					>
 						{kindText && (
 							<span className="text-ink-dim text-meta">{kindText}</span>
 						)}
 						{member.count > 1 && (
-							<span className="rounded-sm bg-sunken px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums">
+							<span
+								dir="ltr"
+								className="rounded-sm bg-sunken px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums"
+							>
 								×{member.count}
 							</span>
 						)}
@@ -423,9 +482,13 @@ function MemberNode({
 function LeafTeamNode({
 	member,
 	constrainLeafWidth = false,
+	centeredHorizontal = false,
+	stretchHeight = false,
 }: {
 	member: RosterMemberNode;
 	constrainLeafWidth?: boolean;
+	centeredHorizontal?: boolean;
+	stretchHeight?: boolean;
 }) {
 	const ref = member.teamRef;
 	const kindText = kindLabel(member.kind);
@@ -459,7 +522,10 @@ function LeafTeamNode({
 			}
 			className={cn(
 				"flex w-full min-w-0 items-start gap-2 rounded-sm border border-hairline-strong bg-surface px-2.5 py-2 text-start",
+				stretchHeight && "h-full",
 				constrainLeafWidth && "@min-[30rem]/roster:max-w-xs",
+				centeredHorizontal &&
+					"@min-[30rem]/roster:flex-col @min-[30rem]/roster:items-center @min-[30rem]/roster:gap-1.5 @min-[30rem]/roster:px-2 @min-[30rem]/roster:py-2.5 @min-[30rem]/roster:text-center",
 			)}
 		>
 			<span
@@ -468,24 +534,45 @@ function LeafTeamNode({
 			>
 				<Users aria-hidden="true" className="size-3.5" />
 			</span>
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<bdi className="font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
-					{member.displayName}
-				</bdi>
-				<div className="flex flex-wrap items-center gap-1.5">
+			<div
+				className={cn(
+					"flex w-full min-w-0 flex-1 flex-col gap-0.5",
+					centeredHorizontal && "@min-[30rem]/roster:items-center",
+				)}
+			>
+				<span className="block w-full font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
+					<bdi>{member.displayName}</bdi>
+				</span>
+				<div
+					className={cn(
+						"flex flex-wrap items-center gap-1.5",
+						centeredHorizontal && "@min-[30rem]/roster:justify-center",
+					)}
+				>
 					{kindText && (
 						<span className="text-ink-dim text-meta">{kindText}</span>
 					)}
 					{member.count > 1 && (
-						<span className="rounded-sm bg-sunken px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums">
+						<span
+							dir="ltr"
+							className="rounded-sm bg-sunken px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums"
+						>
 							×{member.count}
 						</span>
 					)}
 				</div>
 				{hasStatusNote && (
-					<span className="flex items-center gap-1 text-ink-dim text-meta">
+					<span
+						className={cn(
+							"flex items-start gap-1 text-ink-dim text-meta",
+							centeredHorizontal && "@min-[30rem]/roster:justify-center",
+						)}
+					>
 						{isCycle && (
-							<RotateCcw aria-hidden="true" className="size-3 shrink-0" />
+							<RotateCcw
+								aria-hidden="true"
+								className="mt-0.5 size-3 shrink-0"
+							/>
 						)}
 						<span className="min-w-0 [overflow-wrap:anywhere]">
 							{isCycle ? (
@@ -549,15 +636,18 @@ function ExpandedTeamBranch({
 						<Users aria-hidden="true" className="size-3.5" />
 					</span>
 					<div className="flex min-w-0 flex-col">
-						<bdi className="font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
-							{member.displayName}
-						</bdi>
+						<span className="block font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
+							<bdi>{member.displayName}</bdi>
+						</span>
 						<div className="flex flex-wrap items-center gap-1.5">
 							{kindText && (
 								<span className="text-ink-dim text-meta">{kindText}</span>
 							)}
 							{member.count > 1 && (
-								<span className="rounded-sm bg-surface px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums">
+								<span
+									dir="ltr"
+									className="rounded-sm bg-surface px-1.5 py-0.5 font-medium text-ink-muted text-meta leading-none tabular-nums"
+								>
 									×{member.count}
 								</span>
 							)}
@@ -570,7 +660,8 @@ function ExpandedTeamBranch({
 					</span>
 				)}
 			</div>
-			<div className="pt-3">
+			{/* Own `@container/roster` so nested sub-teams measure their own branch width rather than the dialog root. */}
+			<div className="pt-3 @container/roster">
 				<RosterLevel tree={subtree} />
 			</div>
 		</div>

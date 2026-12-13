@@ -40,8 +40,8 @@ export function TeamGalleryItem({
 	useI18nLocale();
 	const [open, setOpen] = useState(false);
 	const rosterTree = useMemo(
-		() => buildTeamRosterTree(team, catalogueTeams),
-		[team, catalogueTeams],
+		() => (open ? buildTeamRosterTree(team, catalogueTeams) : null),
+		[open, team, catalogueTeams],
 	);
 	const manager = team.manager?.trim();
 	const managerLabel =
@@ -91,21 +91,23 @@ export function TeamGalleryItem({
 			actions={actions}
 			feedback={feedback}
 		>
-			<div className="flex flex-col gap-2">
-				<div className="flex items-baseline justify-between gap-2">
-					<h3 className="font-medium text-body text-ink">
-						{t("ui.hub.teams.brief.roster")}
-					</h3>
-					{rosterTree.totalMemberCount > 0 && (
-						<span className="text-ink-dim text-meta tabular-nums">
-							{t("ui.agents.teams.member_count", {
-								count: rosterTree.totalMemberCount,
-							})}
-						</span>
-					)}
+			{rosterTree && (
+				<div className="flex flex-col gap-2">
+					<div className="flex items-baseline justify-between gap-2">
+						<h3 className="font-medium text-body text-ink">
+							{t("ui.hub.teams.brief.roster")}
+						</h3>
+						{rosterTree.totalMemberCount > 0 && (
+							<span className="text-ink-dim text-meta tabular-nums">
+								{t("ui.agents.teams.member_count", {
+									count: rosterTree.totalMemberCount,
+								})}
+							</span>
+						)}
+					</div>
+					<TeamRosterOrgChart tree={rosterTree} />
 				</div>
-				<TeamRosterOrgChart tree={rosterTree} />
-			</div>
+			)}
 			{children}
 			{exact && <p className="text-meta text-ink-dim">{exact}</p>}
 		</GalleryItem>

@@ -99,31 +99,44 @@ type TeamLookupIndex = {
 	byNormalizedKey: Map<string, HubTeam>;
 };
 
+type AncestorPath = {
+	teams: ReadonlySet<HubTeam>;
+	ids: ReadonlySet<string>;
+	exactNames: ReadonlySet<string>;
+	keys: ReadonlySet<string>;
+};
+
 const MULTIPLE_SPACES = /\s+/g;
+const TOKEN_SPLIT = /[\s-]+/;
 
 /**
- * Maximum character length for a label in a 4–5 leaf horizontal row before
- * switching to the 2-column paired-spine layout so long handles do not collapse
- * into narrow multi-line towers inside the 672px dialog.
+ * Label budgets for 4–5 leaf horizontal columns at depth 0 inside the 672px
+ * preview dialog. Ordinary 5-member rosters (`architect`, `reviewer`,
+ * `designer`, `copy-reviewer`) stay classic horizontal, while longer handles
+ * or long unbroken tokens promote cleanly to the 2-column paired-spine layout
+ * rather than wrapping mid-word.
  */
-const WIDE_LEAF_LABEL_THRESHOLD = 26;
+const WIDE_LEAF_LABEL_MAX = 20;
+const WIDE_LEAF_TOKEN_MAX = 14;
 
 /**
  * Compact label ceilings for side-by-side expanded sub-teams at depth 0.
- * Tighter when two sub-teams share the same row because each sub-team's own
- * horizontal children split half the chart width.
+ * Tighter when two sub-teams share the same row because each branch gets half
+ * the chart width.
  */
-const HORIZONTAL_SINGLE_SUBTEAM_LABEL_MAX = 24;
-const HORIZONTAL_MULTI_SUBTEAM_LABEL_MAX = 18;
+const HORIZONTAL_SINGLE_SUBTEAM_LABEL_MAX = 18;
+const HORIZONTAL_MULTI_SUBTEAM_LABEL_MAX = 12;
+
+/** Runtime guard for unvalidated wire fields that may arrive as non-strings. */
+const trimString = (value: unknown): string =>
+	typeof value === "string" ? value.trim() : "";
 
 /** Normalize a team name/role into a collapsed lookup key matching `hubDisplayName`. */
 const normalizeLookupKey = (raw: string): string =>
 	normalizeHubKey(raw.trim()).replace(MULTIPLE_SPACES, " ").trim();
 
-const normalizeManager = (
-	raw: string | null | undefined,
-): RosterManager | null => {
-	const trimmed = (raw ?? "").trim();
+const normalizeManager = (raw: unknown): RosterManager | null => {
+	const trimmed = trimString(raw);
 	if (trimmed === "") return null;
 	return {
 		raw: trimmed,
@@ -136,7 +149,8 @@ const normalizeManager = (
  *
  * Malformed blank-role slots are dropped; all valid slots stay in wire order
  * without deduplication and without dropping a member whose role matches the
- * team's manager (wire rosters are unvalidated author data).
+ * team's manager (wire rosters are unvalidated author data). Any non-finite or
+ * sub-1 count (including positive fractions such as 0.5) normalizes to 1.
  */
 const sanitizeSlots = (
 	rawMembers: readonly HubTeamMember[] | null | undefined,
@@ -144,13 +158,13 @@ const sanitizeSlots = (
 	if (!Array.isArray(rawMembers)) return [];
 	const sanitized: SanitizedSlot[] = [];
 	for (const slot of rawMembers) {
-		const role = (slot?.role ?? "").trim();
+		const role = trimString(slot?.role);
 		if (role === "") continue;
-		const kind = (slot?.kind ?? "").trim();
+		const kind = trimString(slot?.kind);
 		const count =
 			typeof slot?.count === "number" &&
 			Number.isFinite(slot.count) &&
-			slot.count > 0
+			slot.count >= 1
 				? Math.floor(slot.count)
 				: 1;
 		sanitized.push({
@@ -175,7 +189,7 @@ const buildLookupIndex = (
 
 	const register = (candidate: HubTeam | null | undefined) => {
 		if (!candidate) return;
-		const trimmed = (candidate.name ?? "").trim();
+		const trimmed = trimString(candidate.name);
 		if (trimmed === "") return;
 		const exact = trimmed.toLowerCase();
 		if (!byExactName.has(exact)) {
@@ -216,7 +230,7 @@ const resolveTeam = (
 };
 
 const teamDisplayName = (rawName: string): string => {
-	const trimmed = rawName.trim();
+	const trimmed = trimString(rawName);
 	const derived = hubDisplayName(trimmed);
 	return derived || trimmed;
 };
@@ -250,12 +264,19 @@ const chooseLayoutMode = (
 	if (members.length === 1) return "single";
 
 	if (hasExpandedSubteam) {
-		// Never nest horizontal sub-team branches inside another horizontal row:
-		// nested levels with sub-teams use the full-width start-spine instead.
-		if (depth > 0 || totalLeafSpan > 4) return "branch-spine";
 		const expandedCount = members.filter((member) =>
 			Boolean(member.teamRef?.subtree),
 		).length;
+		// Never nest horizontal sub-team branches inside another horizontal row,
+		// and avoid squeezing crowded mixed rows or 3+ sub-teams side-by-side.
+		if (
+			depth > 0 ||
+			totalLeafSpan > 4 ||
+			expandedCount > 2 ||
+			members.length > 3
+		) {
+			return "branch-spine";
+		}
 		const ceiling =
 			expandedCount >= 2
 				? HORIZONTAL_MULTI_SUBTEAM_LABEL_MAX
@@ -268,12 +289,23 @@ const chooseLayoutMode = (
 
 	if (members.length >= 6) return "paired-spine";
 
+	// Nested sub-teams with 4-5 leaf reports sit inside a framed branch with
+	// less horizontal budget than depth 0; 2-column paired-spine keeps cards wide.
+	if (depth > 0 && members.length >= 4) return "paired-spine";
+
 	if (members.length >= 4) {
-		const maxDirectLen = members.reduce(
-			(max, member) => Math.max(max, member.displayName.length),
-			0,
-		);
-		if (maxDirectLen >= WIDE_LEAF_LABEL_THRESHOLD) {
+		let maxDirectLen = 0;
+		let maxUnbrokenTokenLen = 0;
+		for (const member of members) {
+			maxDirectLen = Math.max(maxDirectLen, member.displayName.length);
+			for (const token of member.displayName.split(TOKEN_SPLIT)) {
+				maxUnbrokenTokenLen = Math.max(maxUnbrokenTokenLen, token.length);
+			}
+		}
+		if (
+			maxDirectLen > WIDE_LEAF_LABEL_MAX ||
+			maxUnbrokenTokenLen > WIDE_LEAF_TOKEN_MAX
+		) {
 			return "paired-spine";
 		}
 	}
@@ -285,8 +317,7 @@ const buildLevel = (
 	team: HubTeam,
 	depth: number,
 	pathId: string,
-	ancestorIds: ReadonlySet<string>,
-	ancestorKeys: ReadonlySet<string>,
+	ancestors: AncestorPath,
 	index: TeamLookupIndex,
 ): RosterTeamTree => {
 	const manager = normalizeManager(team.manager);
@@ -312,18 +343,40 @@ const buildLevel = (
 		}
 
 		const resolvedTeam = resolveTeam(slot.role, index);
-		const resolvedId = resolvedTeam?.id?.trim() || null;
-		const resolvedKey = resolvedTeam
-			? normalizeLookupKey(resolvedTeam.name)
-			: "";
+		const resolvedId = resolvedTeam
+			? trimString(resolvedTeam.id) || null
+			: null;
+		const resolvedName = resolvedTeam ? trimString(resolvedTeam.name) : "";
+		const resolvedExact = resolvedName.toLowerCase();
+		const resolvedKey = normalizeLookupKey(resolvedName);
+		const roleExact = slot.role.toLowerCase();
 		const roleKey = normalizeLookupKey(slot.role);
 
-		const isCycle =
-			(resolvedId !== null && ancestorIds.has(resolvedId)) ||
-			(resolvedKey !== "" && ancestorKeys.has(resolvedKey)) ||
-			(roleKey !== "" && ancestorKeys.has(roleKey));
+		// Match cycles by identity (object/id) whenever the resolved team carries a
+		// non-empty id so distinct teams sharing a normalized key (e.g. `data-ops`
+		// and `data_ops`) are not falsely flagged. Fall back to exact name (covers
+		// separator-only names like `---`) and normalized key when id is absent or
+		// the target is unresolved.
+		let isCycle: boolean;
+		if (resolvedTeam !== undefined) {
+			if (resolvedId !== null) {
+				isCycle =
+					ancestors.teams.has(resolvedTeam) || ancestors.ids.has(resolvedId);
+			} else {
+				isCycle =
+					ancestors.teams.has(resolvedTeam) ||
+					(resolvedExact !== "" && ancestors.exactNames.has(resolvedExact)) ||
+					(resolvedKey !== "" && ancestors.keys.has(resolvedKey));
+			}
+		} else {
+			isCycle =
+				(roleExact !== "" && ancestors.exactNames.has(roleExact)) ||
+				(roleKey !== "" && ancestors.keys.has(roleKey));
+		}
 
-		const displayName = teamDisplayName(resolvedTeam?.name ?? slot.role);
+		const displayName = teamDisplayName(
+			resolvedName !== "" ? resolvedName : slot.role,
+		);
 
 		if (isCycle) {
 			const subManager = resolvedTeam
@@ -426,18 +479,25 @@ const buildLevel = (
 
 		// Track ancestors along THIS branch only so diamond DAGs (the same
 		// sub-team referenced by two sibling branches) expand cleanly in both.
-		const nextAncestorIds = new Set(ancestorIds);
-		if (resolvedId !== null) nextAncestorIds.add(resolvedId);
-		const nextAncestorKeys = new Set(ancestorKeys);
-		if (resolvedKey !== "") nextAncestorKeys.add(resolvedKey);
-		if (roleKey !== "") nextAncestorKeys.add(roleKey);
+		const nextTeams = new Set(ancestors.teams);
+		nextTeams.add(resolvedTeam);
+		const nextIds = new Set(ancestors.ids);
+		if (resolvedId !== null) nextIds.add(resolvedId);
+		const nextExactNames = new Set(ancestors.exactNames);
+		if (resolvedExact !== "") nextExactNames.add(resolvedExact);
+		const nextKeys = new Set(ancestors.keys);
+		if (resolvedKey !== "") nextKeys.add(resolvedKey);
 
 		const subtree = buildLevel(
 			resolvedTeam,
 			memberDepth,
 			nodeId,
-			nextAncestorIds,
-			nextAncestorKeys,
+			{
+				teams: nextTeams,
+				ids: nextIds,
+				exactNames: nextExactNames,
+				keys: nextKeys,
+			},
 			index,
 		);
 
@@ -511,12 +571,17 @@ export function buildTeamRosterTree(
 	catalogueTeams?: readonly HubTeam[],
 ): RosterTeamTree {
 	const index = buildLookupIndex(team, catalogueTeams);
-	const ancestorIds = new Set<string>();
-	const rootId = (team.id ?? "").trim();
-	if (rootId !== "") ancestorIds.add(rootId);
-	const ancestorKeys = new Set<string>();
-	const rootKey = normalizeLookupKey(team.name ?? "");
-	if (rootKey !== "") ancestorKeys.add(rootKey);
+	const rootId = trimString(team.id);
+	const rootName = trimString(team.name);
+	const rootExact = rootName.toLowerCase();
+	const rootKey = normalizeLookupKey(rootName);
 
-	return buildLevel(team, 0, "root", ancestorIds, ancestorKeys, index);
+	const ancestors: AncestorPath = {
+		teams: new Set([team]),
+		ids: new Set(rootId !== "" ? [rootId] : []),
+		exactNames: new Set(rootExact !== "" ? [rootExact] : []),
+		keys: new Set(rootKey !== "" ? [rootKey] : []),
+	};
+
+	return buildLevel(team, 0, "root", ancestors, index);
 }

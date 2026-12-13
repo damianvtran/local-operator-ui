@@ -709,7 +709,8 @@ test("organization previews are client-only and Escape returns from the title or
 		);
 		const roles = chart.querySelectorAll("li bdi");
 		assert.equal(roles.length, 2);
-		for (const role of roles) assert.ok(role.classList.contains("text-ink"));
+		for (const role of roles)
+			assert.ok(role.parentElement?.classList.contains("text-ink"));
 		const description = document.getElementById(
 			panel.getAttribute("aria-describedby"),
 		);

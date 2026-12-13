@@ -30,6 +30,26 @@ const RE_QA_LEAD = /qa-lead/;
 const RE_QA_AUTO = /qa-auto/;
 const RE_STROKE_WIDTH = /\bstrokeWidth\b/;
 const RE_THREE_MEMBERS = /3 members/;
+const RE_PUBLIC_SETTLED = /teams? in the public hub/;
+
+const configStubPath = new URL(
+	`./_team-roster-config-${process.pid}.mjs`,
+	import.meta.url,
+);
+await writeFile(
+	configStubPath,
+	`export const apiConfig = { baseUrl: "http://127.0.0.1:1", radientBaseUrl: "https://hub.test" };
+	export const config = {};`,
+);
+const apiConfigStubPath = new URL(
+	`./_team-roster-api-config-${process.pid}.mjs`,
+	import.meta.url,
+);
+await writeFile(
+	apiConfigStubPath,
+	`export const apiConfig = { baseUrl: "http://127.0.0.1:1", radientBaseUrl: "https://hub.test" };
+	export const setDiscoveredBackendUrl = () => {};`,
+);
 
 const bundle = await build({
 	stdin: {
@@ -38,6 +58,7 @@ const bundle = await build({
 			export { TeamRosterOrgChart } from "./${FEATURE}/components/team-roster-org-chart";
 			export { TeamGalleryItem } from "./${FEATURE}/components/team-gallery-item";
 			export { OrgTeamsList } from "./${FEATURE}/components/org-teams-list";
+			export { PublicTeamsLibrary } from "./${FEATURE}/components/public-teams-library";
 			export { kindLabel } from "./${FEATURE}/components/org-team-summary";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export * as localeStore from "./src/i18n/locale";
@@ -61,9 +82,13 @@ const bundle = await build({
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
+		"@shared/config": configStubPath.pathname,
+		"@shared/config/api-config": apiConfigStubPath.pathname,
 	},
 	write: false,
 });
+await unlink(configStubPath).catch(() => {});
+await unlink(apiConfigStubPath).catch(() => {});
 
 const mountPath = new URL(
 	`./_team-roster-org-chart-${process.pid}.mjs`,
@@ -196,11 +221,13 @@ test("member sanitization drops blank roles, normalizes counts, and preserves du
 				{ role: "coder", kind: "agent", count: -5 },
 				{ role: "reviewer", kind: "role", count: Number.NaN },
 				{ role: "tester", kind: "", count: 2.9 },
+				{ role: "fraction-low", kind: "agent", count: 0.5 },
+				{ role: "fraction-near-one", kind: "agent", count: 0.99 },
 			],
 		}),
 	);
 
-	assert.equal(tree.members.length, 5);
+	assert.equal(tree.members.length, 7);
 	assert.deepEqual(
 		tree.members.map((m) => [m.role, m.kind, m.count]),
 		[
@@ -209,12 +236,35 @@ test("member sanitization drops blank roles, normalizes counts, and preserves du
 			["coder", "agent", 1],
 			["reviewer", "role", 1],
 			["tester", "", 2],
+			["fraction-low", "agent", 1],
+			["fraction-near-one", "agent", 1],
 		],
 	);
-	assert.equal(tree.totalMemberCount, 6);
+	assert.equal(tree.totalMemberCount, 8);
+	assert.ok(tree.totalMemberCount >= tree.members.length);
 	// Duplicate slots get distinct deterministic ids so React keys never collide.
 	const uniqueIds = new Set(tree.members.map((m) => m.id));
 	assert.equal(uniqueIds.size, tree.members.length);
+});
+
+test("runtime non-string wire fields never throw and degrade safely", () => {
+	const malformed = lib.buildTeamRosterTree(
+		makeTeam({
+			id: 99,
+			name: null,
+			manager: 42,
+			members: [
+				{ role: 123, kind: null, count: 2 },
+				{ role: "coder", kind: 456, count: "3" },
+			],
+		}),
+		[makeTeam({ id: 100, name: undefined })],
+	);
+	assert.equal(malformed.manager, null);
+	assert.equal(malformed.members.length, 1);
+	assert.equal(malformed.members[0].role, "coder");
+	assert.equal(malformed.members[0].kind, "");
+	assert.equal(malformed.members[0].count, 1);
 });
 
 test("kindLabel localizes known kinds case-insensitively and preserves unknown/blank kinds", () => {
@@ -364,6 +414,47 @@ test("cycles (direct, mutual, aliased) terminate with cycle=true while diamond D
 	const blankIdTree = lib.buildTeamRosterTree(blankIdParent, [blankIdChild]);
 	assert.equal(blankIdTree.members[0].teamRef.cycle, false);
 	assert.ok(blankIdTree.members[0].teamRef.subtree);
+
+	// Distinct IDs sharing a normalized key (`data-ops` vs `data_ops`) are NOT a cycle.
+	const dataOpsChild = makeTeam({
+		id: "id-2",
+		name: "data_ops",
+		manager: "ops-sub-lead",
+		members: [{ role: "coder", kind: "agent", count: 1 }],
+	});
+	const dataOpsParent = makeTeam({
+		id: "id-1",
+		name: "data-ops",
+		manager: "ops-lead",
+		members: [{ role: "data_ops", kind: "team", count: 1 }],
+	});
+	const distinctIdTree = lib.buildTeamRosterTree(dataOpsParent, [
+		dataOpsParent,
+		dataOpsChild,
+	]);
+	assert.equal(distinctIdTree.members[0].teamRef.cycle, false);
+	assert.ok(distinctIdTree.members[0].teamRef.subtree);
+	assert.equal(
+		distinctIdTree.members[0].teamRef.subtree.manager?.raw,
+		"ops-sub-lead",
+	);
+
+	// Blank-id separator-only self-cycle (`---` -> `---`) IS caught as a cycle, even for cloned rows.
+	const sepSelf = makeTeam({
+		id: "",
+		name: "---",
+		manager: "sep-lead",
+		members: [{ role: "---", kind: "team", count: 1 }],
+	});
+	const sepSelfClone = makeTeam({
+		id: "",
+		name: "---",
+		manager: "sep-lead",
+		members: [{ role: "---", kind: "team", count: 1 }],
+	});
+	const sepTree = lib.buildTeamRosterTree(sepSelf, [sepSelfClone]);
+	assert.equal(sepTree.members[0].teamRef.cycle, true);
+	assert.equal(sepTree.members[0].teamRef.subtree, null);
 });
 
 test("depth cap stops expansion at depth >= MAX_ROSTER_TREE_DEPTH while keeping memberCount and manager", () => {
@@ -464,11 +555,11 @@ test("layout classifier picks empty, single, horizontal, paired-spine, and branc
 		lib.buildTeamRosterTree(
 			makeTeam({
 				members: [
-					{ role: "a", kind: "agent", count: 1 },
-					{ role: "b", kind: "agent", count: 1 },
-					{ role: "c", kind: "agent", count: 1 },
-					{ role: "d", kind: "agent", count: 1 },
-					{ role: "e", kind: "agent", count: 1 },
+					{ role: "architect", kind: "agent", count: 1 },
+					{ role: "coder", kind: "agent", count: 1 },
+					{ role: "reviewer", kind: "agent", count: 1 },
+					{ role: "designer", kind: "agent", count: 1 },
+					{ role: "copy-reviewer", kind: "agent", count: 1 },
 				],
 			}),
 		).layout,
@@ -486,13 +577,13 @@ test("layout classifier picks empty, single, horizontal, paired-spine, and branc
 		).layout,
 		"paired-spine",
 	);
-	// 4 leaf members with an ultra-long unbroken handle also promote to paired-spine.
+	// 4 leaf members with a label > 20 chars OR an unbroken token > 14 chars promote to paired-spine.
 	assert.equal(
 		lib.buildTeamRosterTree(
 			makeTeam({
 				members: [
 					{
-						role: "superlongunbrokencomplianceverificationagenthandle",
+						role: "internationalization",
 						kind: "agent",
 						count: 1,
 					},
@@ -504,8 +595,21 @@ test("layout classifier picks empty, single, horizontal, paired-spine, and branc
 		).layout,
 		"paired-spine",
 	);
+	assert.equal(
+		lib.buildTeamRosterTree(
+			makeTeam({
+				members: [
+					{ role: "second-line-qa-auditor", kind: "agent", count: 1 },
+					{ role: "b", kind: "agent", count: 1 },
+					{ role: "c", kind: "agent", count: 1 },
+					{ role: "d", kind: "agent", count: 1 },
+				],
+			}),
+		).layout,
+		"paired-spine",
+	);
 
-	// Compact team-of-teams (leafSpan <= 4) uses horizontal.
+	// Compact team-of-teams (leafSpan <= 4, <= 3 members, <= 2 expanded sub-teams) uses horizontal.
 	const smallSquad = makeTeam({
 		id: "sq-small",
 		name: "qa-squad",
@@ -529,7 +633,27 @@ test("layout classifier picks empty, single, horizontal, paired-spine, and branc
 		"horizontal",
 	);
 
-	// Wide teams-of-teams (leafSpan > 4) uses branch-spine.
+	// 4 single-member sub-teams (expandedCount > 2 / members.length > 3) route to branch-spine.
+	const soloTeams = [1, 2, 3, 4].map((n) =>
+		makeTeam({
+			id: `solo-${n}`,
+			name: `pod-${n}`,
+			manager: `lead-${n}`,
+			members: [{ role: `dev-${n}`, kind: "agent", count: 1 }],
+		}),
+	);
+	const fourPodOrg = makeTeam({
+		id: "four-pods",
+		name: "four-pod-org",
+		manager: "director",
+		members: soloTeams.map((t) => ({ role: t.name, kind: "team", count: 1 })),
+	});
+	assert.equal(
+		lib.buildTeamRosterTree(fourPodOrg, soloTeams).layout,
+		"branch-spine",
+	);
+
+	// Wide teams-of-teams uses branch-spine, and nested 4-5 member sub-teams use paired-spine inside their frame.
 	const bigTeamA = makeTeam({
 		id: "big-a",
 		name: "software-development",
@@ -560,10 +684,10 @@ test("layout classifier picks empty, single, horizontal, paired-spine, and branc
 			{ role: "engineering-platform", kind: "team", count: 1 },
 		],
 	});
-	assert.equal(
-		lib.buildTeamRosterTree(wideOrg, [bigTeamA, bigTeamB]).layout,
-		"branch-spine",
-	);
+	const wideTree = lib.buildTeamRosterTree(wideOrg, [bigTeamA, bigTeamB]);
+	assert.equal(wideTree.layout, "branch-spine");
+	assert.equal(wideTree.members[0].teamRef.subtree.layout, "paired-spine");
+	assert.equal(wideTree.members[1].teamRef.subtree.layout, "paired-spine");
 });
 
 /* ----------------------------------------------------- 2. Mounted DOM */
@@ -655,6 +779,18 @@ test("mounted org chart handles empty, manager-only, no-manager, single, horizon
 		assert.equal(chart.getAttribute("data-roster-layout"), "paired-spine");
 		const items = chart.querySelectorAll("li");
 		assert.equal(items.length, 9);
+		// No separate h-2 stem div above <ul>: Row 0 carries the continuous seam spine via @min-[30rem]/roster:pt-4.
+		const managerNext = chart.querySelector(
+			'[data-roster-node="manager"]',
+		)?.nextElementSibling;
+		assert.equal(managerNext?.tagName, "UL");
+		assert.ok(items[0].className.includes("@min-[30rem]/roster:pt-4"));
+		assert.ok(items[0].className.includes("items-stretch"));
+		assert.ok(
+			items[0]
+				.querySelector('[data-roster-node="member"]')
+				?.classList.contains("h-full"),
+		);
 		// Final 9th item's vertical spine stops at the horizontal tick instead of extending to bottom-0.
 		const lastItem = items[8];
 		const lastCenterSpine = [...lastItem.querySelectorAll("span")].find((el) =>
@@ -667,6 +803,48 @@ test("mounted org chart handles empty, manager-only, no-manager, single, horizon
 		);
 	} finally {
 		await nineMembers.teardown();
+	}
+
+	// 5-member horizontal: stacked centered cards at >=30rem, even heights, <bdi> wrapped in block span, dir="ltr" count pill.
+	const fiveHorizontal = await mountElement(
+		React.createElement(lib.TeamRosterOrgChart, {
+			team: makeTeam({
+				manager: "lead-dev",
+				members: [
+					{ role: "architect", kind: "agent", count: 1 },
+					{ role: "coder", kind: "agent", count: 2 },
+					{ role: "reviewer", kind: "agent", count: 1 },
+					{ role: "designer", kind: "specialist", count: 1 },
+					{ role: "qa-tester", kind: "role", count: 1 },
+				],
+			}),
+		}),
+	);
+	try {
+		const chart = fiveHorizontal.document.querySelector(
+			'[data-testid="team-roster-org-chart"]',
+		);
+		assert.equal(chart.getAttribute("data-roster-layout"), "horizontal");
+		const memberCards = chart.querySelectorAll('[data-roster-node="member"]');
+		assert.equal(memberCards.length, 5);
+		for (const card of memberCards) {
+			assert.ok(card.classList.contains("h-full"));
+			assert.ok(card.className.includes("@min-[30rem]/roster:flex-col"));
+			assert.ok(card.className.includes("@min-[30rem]/roster:text-center"));
+		}
+		// Every <bdi> handle sits inside a block <span> so RTL cards align titles with their card direction.
+		const bdis = chart.querySelectorAll("bdi");
+		assert.equal(bdis.length, 6);
+		for (const bdi of bdis) {
+			assert.equal(bdi.parentElement?.tagName, "SPAN");
+			assert.ok(bdi.parentElement?.classList.contains("block"));
+		}
+		const countPill = [...chart.querySelectorAll("span")].find(
+			(el) => el.textContent === "×2",
+		);
+		assert.equal(countPill?.getAttribute("dir"), "ltr");
+	} finally {
+		await fiveHorizontal.teardown();
 	}
 });
 
@@ -712,14 +890,26 @@ test("mounted org chart renders nested teams, cycle note, diamond DAG, depth cap
 		assert.ok(branch, "resolved sub-team expands into a branch frame");
 		assert.equal(branch.getAttribute("data-roster-depth"), "1");
 		assert.ok(branch.classList.contains("bg-canvas"));
-		// Sub-team with count: 2 shows ×2 and expands its subtree once (2 nested li nodes, not 4).
+		// Expanded branch establishes its own @container/roster query boundary for inner levels.
+		assert.ok(
+			branch.lastElementChild?.classList.contains("@container/roster"),
+			"nested branch inner wrapper owns @container/roster",
+		);
+		// Sub-team with count: 2 shows ×2 (dir="ltr") and expands its subtree once (2 nested li nodes, not 4).
 		assert.match(branch.textContent, RE_QA_SQUAD);
 		assert.match(branch.textContent, RE_TIMES_TWO);
+		const branchCountPill = [...branch.querySelectorAll("span")].find(
+			(el) => el.textContent === "×2",
+		);
+		assert.equal(branchCountPill?.getAttribute("dir"), "ltr");
 		assert.equal(branch.querySelectorAll("ul > li").length, 2);
 
 		const cycleNode = branch.querySelector('[data-roster-team-state="cycle"]');
 		assert.ok(cycleNode, "cyclic ancestor renders as cycle leaf node");
 		assert.match(cycleNode.textContent, RE_CYCLE_NOTE);
+		const cycleIcon = cycleNode.querySelector("svg.mt-0\\.5");
+		assert.ok(cycleIcon, "cycle icon anchors to line 1 with mt-0.5");
+		assert.ok(cycleIcon.parentElement?.classList.contains("items-start"));
 
 		const unresolvedNode = chart.querySelector(
 			'[data-roster-team-state="unresolved"]',
@@ -959,6 +1149,187 @@ test("OrgTeamsList passes full catalogueTeams so search-filtered parent teams st
 		dom.window.close();
 		globalThis.window = previous.window;
 		globalThis.document = previous.document;
+		for (const [key, descriptor] of globals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globalThis[key];
+		}
+		globalThis.IS_REACT_ACT_ENVIRONMENT = previous.actEnvironment;
+	}
+});
+
+test("PublicTeamsLibrary passes full catalogueTeams so search-filtered parent teams still expand sub-teams with zero extra fetches", async () => {
+	const qaSquad = makeTeam({
+		id: "qa-id",
+		name: "qa-squad",
+		manager: "qa-lead",
+		members: [{ role: "qa-auto", kind: "agent", count: 1 }],
+	});
+	const parentOrg = makeTeam({
+		id: "org-id",
+		name: "delivery-org",
+		manager: "vp-delivery",
+		members: [{ role: "qa-squad", kind: "team", count: 1 }],
+	});
+	const rows = [parentOrg, qaSquad];
+
+	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+		pretendToBeVisual: true,
+		url: "http://localhost/",
+	});
+	const previous = {
+		window: globalThis.window,
+		document: globalThis.document,
+		fetch: globalThis.fetch,
+		actEnvironment: globalThis.IS_REACT_ACT_ENVIRONMENT,
+	};
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	const globals = new Map();
+	for (const key of [
+		"Node",
+		"NodeFilter",
+		"HTMLElement",
+		"Element",
+		"DocumentFragment",
+		"CustomEvent",
+		"HTMLInputElement",
+		"MutationObserver",
+		"getComputedStyle",
+	]) {
+		globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		globalThis[key] = dom.window[key];
+	}
+	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+	const fetched = [];
+	const hubFetch = async (input) => {
+		const url = String(input);
+		if (url.includes("/v1/teams/")) {
+			const id = decodeURIComponent(url.split("/v1/teams/")[1]);
+			fetched.push(`get:${id}`);
+			const row = rows.find((item) => item.id === id);
+			return {
+				ok: true,
+				status: 200,
+				json: async () => ({
+					msg: "Team retrieved successfully",
+					result: { ...row, instructions: "Coordinate cleanly." },
+				}),
+			};
+		}
+		fetched.push("list");
+		return {
+			ok: true,
+			status: 200,
+			json: async () => ({
+				msg: "Teams listed successfully",
+				result: {
+					page: 1,
+					per_page: 12,
+					records: rows,
+					total_pages: 1,
+					total_records: rows.length,
+				},
+			}),
+		};
+	};
+	dom.window.fetch = hubFetch;
+	globalThis.fetch = hubFetch;
+	dom.window.api = {
+		desktop: {
+			request: async () => ({ status: 404, body: { detail: "not stubbed" } }),
+		},
+	};
+
+	const { createRoot } = await import("react-dom/client");
+	const queryClient = new lib.QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRoot(dom.window.document.getElementById("root"));
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					lib.QueryClientProvider,
+					{ client: queryClient },
+					React.createElement(lib.PublicTeamsLibrary, {
+						signedIn: true,
+						onOpenSettings: () => {},
+					}),
+				),
+			);
+		});
+		for (
+			let attempt = 0;
+			attempt < 100 &&
+			!RE_PUBLIC_SETTLED.test(dom.window.document.body.textContent ?? "");
+			attempt += 1
+		) {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+		}
+
+		// Filter down to Delivery Org so QA Squad is hidden from the visible grid.
+		const search = dom.window.document.querySelector(
+			'[data-testid="agent-hub-public-teams-search"]',
+		);
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				dom.window.HTMLInputElement.prototype,
+				"value",
+			).set.call(search, "delivery");
+			search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		});
+		assert.equal(
+			dom.window.document.querySelectorAll(
+				'[data-testid="agent-hub-public-team"]',
+			).length,
+			1,
+			"search narrows visible public tiles to Delivery Org",
+		);
+
+		// Open Delivery Org preview: QA Squad still expands from full catalogueTeams with zero extra sub-team fetches.
+		const trigger = dom.window.document.querySelector(
+			'[data-hub-item] button[aria-haspopup="dialog"]',
+		);
+		await act(async () => {
+			trigger.dispatchEvent(
+				new dom.window.MouseEvent("click", {
+					bubbles: true,
+					cancelable: true,
+					detail: 0,
+				}),
+			);
+		});
+		const dialog = dom.window.document.querySelector('[role="dialog"]');
+		assert.ok(dialog);
+		assert.ok(
+			dialog.querySelector('[data-roster-node="team-branch"]'),
+			"QA Squad expands even while filtered out of visible public rows",
+		);
+		assert.match(dialog.textContent, RE_QA_LEAD);
+		assert.match(dialog.textContent, RE_QA_AUTO);
+		// Flush the single public brief read for org-id and confirm qa-id is never fetched.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		assert.deepEqual(
+			fetched,
+			["list", "get:org-id"],
+			"sub-team expansion uses loaded page data with zero extra sub-team fetches",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		for (const mutation of queryClient.getMutationCache().getAll()) {
+			mutation.destroy();
+		}
+		queryClient.clear();
+		dom.window.close();
+		globalThis.window = previous.window;
+		globalThis.document = previous.document;
+		globalThis.fetch = previous.fetch;
 		for (const [key, descriptor] of globals) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 			else delete globalThis[key];

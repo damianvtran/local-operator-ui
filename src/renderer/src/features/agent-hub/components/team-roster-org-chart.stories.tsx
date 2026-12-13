@@ -219,17 +219,20 @@ const dialogStory = (
 	team: HubTeam,
 	catalogueTeams?: readonly HubTeam[],
 	extra?: Partial<StoryObj<typeof TeamDialogHarness>>,
-): StoryObj<typeof TeamDialogHarness> => ({
-	args: {
-		team,
-		catalogueTeams,
-		...extra?.args,
-	},
-	play: async () => {
-		await openDialog(team);
-	},
-	...extra,
-});
+): StoryObj<typeof TeamDialogHarness> => {
+	const { args: extraArgs, ...restExtra } = extra ?? {};
+	return {
+		...restExtra,
+		args: {
+			team,
+			catalogueTeams,
+			...extraArgs,
+		},
+		play: async () => {
+			await openDialog(team);
+		},
+	};
+};
 
 const meta: Meta<typeof TeamDialogHarness> = {
 	title: "Agent Hub/Team Roster Org Chart",
