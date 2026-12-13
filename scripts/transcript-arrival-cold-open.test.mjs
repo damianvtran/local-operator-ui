@@ -100,6 +100,8 @@ window.electron = {
 				: { canceled: true, filePaths: [] },
 	},
 };
+// ChatPage probes canvas support at import; JSDOM has no drawing surface.
+window.HTMLCanvasElement.prototype.getContext = () => null;
 window.matchMedia ??= shims.matchMedia;
 window.requestAnimationFrame = shims.requestAnimationFrame;
 window.cancelAnimationFrame = shims.cancelAnimationFrame;
@@ -121,7 +123,8 @@ const bundle = await build({
 			'export { paintPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { SideConversationPane } from "./src/renderer/src/features/chat/components/canvas/side-conversation-pane";',
-			'export { sendSideMessage } from "./src/renderer/src/features/chat/side-conversations";',
+			'export { ChatPage } from "./src/renderer/src/features/chat/components/chat-page";',
+			'export { sendSideMessage, useFailedSideSends } from "./src/renderer/src/features/chat/side-conversations";',
 			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
 			'export { isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";',
 			'export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
@@ -131,7 +134,7 @@ const bundle = await build({
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
-			'export { MemoryRouter } from "react-router-dom";',
+			'export { MemoryRouter, Route, Routes } from "react-router-dom";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -177,6 +180,10 @@ const {
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
 	SideConversationPane,
+	ChatPage,
+	useFailedSideSends,
+	Route,
+	Routes,
 	MessageInput,
 	composerField,
 	focusComposer,
@@ -1302,6 +1309,305 @@ test("side pane uses the live composer and scopes controls, files, busy sends an
 				r.op.startsWith("subagents."),
 		),
 	);
+});
+
+test("same-id promotion keeps each displaced media receipt and leaves the newer ChatPage draft alone", async (t) => {
+	const rootId = FRONTEND.session_id;
+	const sessionId = "abc123def892";
+	const tab = {
+		kind: "side",
+		id: `side:${sessionId}`,
+		sessionId,
+		parentId: rootId,
+		cutEntryId: null,
+		firstChildSeq: 2,
+	};
+	const caps = {
+		desktop_available: true,
+		features: {
+			side_conversations: 1,
+			session_catalogue: 2,
+			session_stream: 1,
+			journal_order: 1,
+			frontend_replace: 1,
+		},
+	};
+	const messages = [];
+	const posts = [];
+	const refused = {
+		status: 409,
+		body: { detail: { code: "gate_lock", text: "A gate needs an answer" } },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const inherited = { ...user("Inherited context"), journal_seq: 1 };
+	const snapshot = (sequence, entries = []) => ({
+		frontend: {
+			epoch: "owner",
+			sequence,
+			snapshot: {
+				...FRONTEND,
+				session_id: sessionId,
+				epoch: "owner",
+				sequence,
+				live_events: [],
+				streaming: false,
+			},
+		},
+		history: {
+			entries: [inherited, ...entries],
+			journal_generation: "promotion",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+		},
+	});
+	let receive;
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+		useFailedSideSends,
+	];
+	const initial = stores.map((store) => store.getState());
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+		fetchSessions: async () => {},
+	});
+	useCanvasStore.getState().openCanvasTab(rootId, tab);
+	t.mock.method(window.electron.ipcRenderer, "invoke", async (channel) =>
+		channel === "show-open-dialog"
+			? {
+					canceled: false,
+					filePaths: [`/work/notes-${messages.length}.txt`, "/work/image.png"],
+				}
+			: { platform: "darwin" },
+	);
+	window.api = {
+		uploadAttachment: async ({ name }) => ({
+			success: true,
+			attachment: {
+				name,
+				digest: (messages.length ? "b" : "a").repeat(32),
+				bytes: 12,
+				mime_type: "text/plain",
+			},
+		}),
+		readFile: async () => ({ success: true, data: "YWJj" }),
+		desktop: {
+			request: async (req) => {
+				switch (req.op) {
+					case "capabilities":
+						return ok(caps);
+					case "config.get":
+						return ok({ values: {} });
+					case "sessions.checkpoints":
+						return ok({ index: { state: "ready" }, checkpoints: [] });
+					case "sessions.get":
+						return ok({ type: "snapshot", payload: snapshot(2) });
+					case "sessions.history":
+						return ok(snapshot(2).history);
+					case "sessions.message": {
+						const post = Promise.withResolvers();
+						messages.push(req);
+						posts.push(post);
+						return post.promise;
+					}
+					case "sessions.side.promote":
+						return ok({
+							data: { type: "side_promoted", session_id: req.sessionId },
+						});
+					case "sessions.side.list":
+						return ok({ data: { branches: [] } });
+					default:
+						return ok({});
+				}
+			},
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	function Surface() {
+		const open = useCanvasStore((s) =>
+			s.conversations[rootId]?.tabs.some((item) => item.id === tab.id),
+		);
+		return h(
+			MemoryRouter,
+			{
+				initialEntries: [`/chat/${rootId}`],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			h(
+				Routes,
+				null,
+				h(Route, {
+					path: `/chat/${rootId}`,
+					element: open && h(SideConversationPane, { rootId, tab }),
+				}),
+				h(Route, { path: "/chat/:agentId", element: h(ChatPage) }),
+			),
+		);
+	}
+	const { container, client, render } = await mount(t, Surface);
+	t.after(() => {
+		for (const post of posts) post.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const run = async (action) => {
+		await act(async () => {
+			action();
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await flush();
+	};
+	const hydrate = (n, entries) =>
+		run(() => {
+			const frame = (seq, type, payload) =>
+				receive({
+					kind: "data",
+					data: JSON.stringify({
+						session_id: sessionId,
+						epoch: "bridge",
+						seq,
+						type,
+						payload,
+					}),
+				});
+			frame(n - 1, "open", { subscription_id: "a".repeat(32), gap: n > 2 });
+			frame(n, "snapshot", snapshot(n, entries));
+		});
+	const field = () => container.querySelector('textarea[role="combobox"]');
+	const write = (text) =>
+		run(() => {
+			const box = field();
+			box.focus();
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(box, text);
+			box.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	const failures = () => container.querySelectorAll("[data-undelivered]");
+	const row = (index) =>
+		container.querySelector(`[data-record-id="${messages[index].requestId}"]`);
+	const attach = () =>
+		run(() =>
+			container
+				.querySelector('[data-tour-tag="chat-input-attach-file-button"]')
+				.click(),
+		);
+	await hydrate(2);
+	assert.ok(!container.textContent.includes("Inherited context"));
+	await write("Lost request");
+	for (const i of [0, 1]) {
+		await attach();
+		await run(() =>
+			field().dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					cancelable: true,
+					bubbles: true,
+				}),
+			),
+		);
+		assert.equal(messages[i].sessionId, sessionId);
+		assert.equal(messages[i].images[0].data_b64, "YWJj");
+		assert.equal(messages[i].files[0].name, `notes-${i}.txt`);
+		await write(i ? "Keep my newer draft" : "Rejected request");
+		await run(() =>
+			i
+				? posts[i].resolve(refused)
+				: posts[i].reject(new Error("Connection lost")),
+		);
+		assert.equal(failures().length, i + 1);
+	}
+	await attach();
+	const checkDraft = () => {
+		assert.equal(field().value, "Keep my newer draft");
+		assert.deepEqual(
+			useConversationInputStore
+				.getState()
+				.inputByConversation[sessionId].attachments.map((chip) => chip.path),
+			["/work/notes-2.txt", "/work/image.png"],
+		);
+	};
+	checkDraft();
+	const promote = [...container.querySelectorAll("button")].find((button) =>
+		button.textContent.includes("Open as full conversation"),
+	);
+	assert.equal(promote.disabled, false);
+	await run(() => promote.click());
+	assert.equal(useCanonicalSessionsStore.getState().activeSessionId, sessionId);
+	assert.equal(container.querySelector("[data-side-session]"), null);
+	await hydrate(2);
+	checkDraft();
+	assert.ok(container.textContent.includes("Inherited context"));
+	assert.equal(
+		failures().length,
+		2,
+		"the full conversation must still expose both retries",
+	);
+	const replay = async (i) => {
+		assert.ok(row(i).textContent.includes(messages[i].text));
+		assert.ok(row(i).textContent.includes(messages[i].files[0].name));
+		assert.ok(
+			row(i)
+				.querySelector("[data-user-media] img")
+				.src.endsWith(messages[i].images[0].data_b64),
+		);
+		const retry = [...row(i).querySelectorAll("button")].find((button) =>
+			button.textContent.includes("Send again"),
+		);
+		assert.equal(retry.getAttribute("aria-disabled"), null, `retry ${i}`);
+		const count = messages.length;
+		await run(() => retry.click());
+		assert.equal(messages.length, count + 1);
+		assert.deepEqual(messages.at(-1), messages[i]);
+		return posts.at(-1);
+	};
+	// A second refusal must re-arm this row, not latch the full page in its
+	// waiting state or push the old media into the user's new draft.
+	const rejected = await replay(0);
+	await run(() => rejected.resolve(refused));
+	assert.equal(failures().length, 2);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	checkDraft();
+	const delivered = [];
+	for (const i of [1, 0]) {
+		const post = await replay(i);
+		delivered.push({
+			...user(messages[i].text),
+			id: messages[i].requestId,
+			journal_seq: delivered.length + 2,
+		});
+		// A lost acknowledgement may precede or follow the owner's row. In
+		// either order its id must retire just that receipt, with no duplicate.
+		const loseAck = () => run(() => post.reject(new Error("Lost ACK")));
+		if (i === 1) {
+			await loseAck();
+			assert.equal(failures().length, 2);
+		}
+		await hydrate(2 + 2 * delivered.length, delivered);
+		if (i === 0) await loseAck();
+		assert.equal(failures().length, i);
+		assert.equal(
+			container.querySelectorAll(`[data-record-id="${messages[i].requestId}"]`)
+				.length,
+			1,
+		);
+		checkDraft();
+	}
+	assert.equal(messages.length, 5);
+	assert.equal(useFailedSideSends.getState()[sessionId], undefined);
 });
 
 test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {

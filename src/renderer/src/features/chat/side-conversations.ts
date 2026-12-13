@@ -21,7 +21,10 @@ import {
 } from "@shared/store/canvas-store";
 import { pendingMessageMedia } from "@shared/store/chat-draft-media";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
+import type { SendLock } from "./ask-answer";
+import type { UndeliveredTurn } from "./canonical/canonical-transcript";
 import {
 	type TranscriptState,
 	appendPendingUser,
@@ -283,16 +286,13 @@ export function forgetSideAdmission(sessionId: string, requestId: string) {
 // The journal ordinal survives display filtering (session_state, condensed
 // spans) and tool:<callId> identities. Never infer “all new” from a missing
 // painted cut. Live rows can trail a known child row before they get ordinals.
-export function sideTranscript(
+function childHistory(
 	source: TranscriptState,
 	tab: SideCanvasTab,
-	admission?: Admission,
-	failures: readonly FailedSend[] = [],
+	pending: Admission | undefined,
+	failures: readonly FailedSend[],
+	seqOf: (row: TranscriptState["records"][number]) => number | undefined,
 ) {
-	const pending = admission?.error ? undefined : admission;
-	const seqOf = (row: TranscriptState["records"][number]) =>
-		row.journalSeq ??
-		source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq;
 	const boundary = tab.firstChildSeq;
 	const cut =
 		boundary === undefined && tab.cutEntryId
@@ -321,13 +321,36 @@ export function sideTranscript(
 					return boundary === undefined || seq === undefined || seq >= boundary;
 				});
 	const atCut = first !== 0 || !source.hasMore;
-	let transcript: TranscriptState = {
-		...source,
-		hasMore: !atCut,
-		records,
-		index: new Map(records.map((record, index) => [record.id, index])),
+	return {
+		atCut,
+		transcript: {
+			...source,
+			hasMore: !atCut,
+			records,
+			index: new Map(records.map((record, index) => [record.id, index])),
+		},
 	};
-	const echo = pending && records.find((row) => row.id === pending.requestId);
+}
+
+export function sideTranscript(
+	source: TranscriptState,
+	tab: SideCanvasTab | undefined,
+	admission?: Admission,
+	failures: readonly FailedSend[] = [],
+) {
+	const pending = admission?.error ? undefined : admission;
+	const seqOf = (row: TranscriptState["records"][number]) =>
+		row.journalSeq ??
+		source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq;
+	// Promotion changes the reader, not the session. Only a canvas tab cuts
+	// inherited history; a full chat keeps the original page and its cursors.
+	const history = tab
+		? childHistory(source, tab, pending, failures, seqOf)
+		: { transcript: source, atCut: false };
+	let { transcript } = history;
+	const echo =
+		pending &&
+		transcript.records[transcript.index.get(pending.requestId) ?? -1];
 	const owner = echo?.kind === "user" && !echo.local;
 	// Project recoverable receipts after a cold seed without writing them to
 	// canonical history. The owner's echo always wins, even after a lost ACK.
@@ -356,11 +379,73 @@ export function sideTranscript(
 	return {
 		transcript,
 		delivered,
-		atCut,
+		atCut: history.atCut,
 		starting: Boolean(pending && !owner),
-		// Until a row has an ordinal, the receipt is its proof of membership.
-		confirmed: owner && seqOf(echo) !== undefined,
+		// Until a row has an ordinal, the receipt is its proof of tab membership.
+		confirmed: owner && (!tab || seqOf(echo) !== undefined),
 	};
+}
+
+// Both readers subscribe by session, not by tab lifetime. A failed press is
+// independent of the current composer and of the full chat's own draft claim.
+export function useSideSendRecovery({
+	sessionId,
+	source,
+	tab,
+	blocked,
+	lock,
+	onRetry,
+}: {
+	sessionId?: string;
+	source: TranscriptState;
+	tab?: SideCanvasTab;
+	blocked: boolean;
+	lock: SendLock;
+	onRetry?: () => void;
+}) {
+	const pending = useSideAdmissions((s) =>
+		sessionId ? s[sessionId] : undefined,
+	);
+	const failures = useFailedSideSends((s) =>
+		sessionId ? s[sessionId] : undefined,
+	);
+	const projection = useMemo(
+		() => sideTranscript(source, tab, pending, failures),
+		[source, tab, pending, failures],
+	);
+	const { confirmed, delivered, starting } = projection;
+	useEffect(() => {
+		if (!sessionId) return;
+		if (confirmed && pending?.accepted)
+			forgetSideAdmission(sessionId, pending.requestId);
+		for (const id of delivered) {
+			forgetFailedSideSend(sessionId, id);
+			forgetSideAdmission(sessionId, id);
+		}
+	}, [sessionId, pending, confirmed, delivered]);
+	const busy = Boolean(
+		starting || (pending && !pending.accepted && !pending.error),
+	);
+	const retryDisabled = blocked || busy;
+	const undeliveredById = useMemo(() => {
+		if (!sessionId || !failures) return undefined;
+		const rows = new Map<string, UndeliveredTurn>();
+		for (const { requestId, error } of failures) {
+			if (delivered.includes(requestId)) continue;
+			rows.set(requestId, {
+				recordId: requestId,
+				message: error,
+				retryDisabled,
+				onSendAgain: () => {
+					if (retryDisabled || !lock.tryAcquire()) return;
+					onRetry?.();
+					void retrySideMessage(sessionId, requestId).finally(lock.release);
+				},
+			});
+		}
+		return rows;
+	}, [sessionId, failures, delivered, retryDisabled, lock, onRetry]);
+	return { ...projection, pending, busy, undeliveredById };
 }
 
 export function sideRootIsCurrent(rootId: string) {

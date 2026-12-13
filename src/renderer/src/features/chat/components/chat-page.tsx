@@ -226,6 +226,7 @@ import { PickerOutlet } from "../pickers/picker-registry";
 import type { FailureCause } from "../send-recovery";
 import { resolveSessionAskFrame } from "../session-asks";
 import { modelAccessLocality } from "../session-status/session-model";
+import { useSideSendRecovery } from "../side-conversations";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import {
@@ -1060,6 +1061,19 @@ function SessionPanel({
 	 * render.
 	 */
 	const pendingNow = pendingSendForView(identity);
+	// Promotion keeps the child id. Its displaced sends are not the draft
+	// claim: replay their own wire receipts without touching the editor.
+	const { transcript, undeliveredById } = useSideSendRecovery({
+		sessionId,
+		source: canonical.transcript,
+		blocked: Boolean(
+			admitting ||
+				effectiveGate(canonical.frontend) ||
+				canonical.awaitingHydration ||
+				canonical.missing,
+		),
+		lock: sendLock,
+	});
 	const admitted = useRef<{
 		requestId: string;
 		/*
@@ -1166,6 +1180,8 @@ function SessionPanel({
 		((answered && (turnAlive || !inFlightAfterAdmission)) ||
 			stopped ||
 			Boolean(draft?.error) ||
+			// A rejected promoted retry has no draft.error of its own.
+			undeliveredById?.has(admitted.current.requestId) ||
 			/*
 			 * SCOPED TO THIS CLAIM'S OWN ID, and the scoping is load-bearing rather than
 			 * tidy: `undelivered` is a single slot on the row, and a NEW send on a
@@ -4255,8 +4271,10 @@ function SessionPanel({
 		() =>
 			!sessionId
 				? { ...canonical, status: "live" as const, error: null }
-				: canonical,
-		[sessionId, canonical],
+				: transcript === canonical.transcript
+					? canonical
+					: { ...canonical, transcript },
+		[sessionId, canonical, transcript],
 	);
 	/*
 	 * THIS MOUNT BEGAN AS A DRAFT WITH NO SESSION (design round 1, D1b and D2).
@@ -5708,6 +5726,7 @@ function SessionPanel({
 					sendError={composerSendError}
 					soundStopConfirmation={soundStopConfirmation}
 					undelivered={undeliveredTurn}
+					undeliveredById={undeliveredById}
 					/*
 					 * The session's readings, straight off the canonical stream, and
 					 * the SAME dispatcher the composer submits through. Routing the

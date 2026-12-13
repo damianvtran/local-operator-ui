@@ -50,10 +50,7 @@ import {
 	effectiveGate,
 	fillSecretField,
 } from "../../ask-queue";
-import {
-	CanonicalTranscript,
-	type UndeliveredTurn,
-} from "../../canonical/canonical-transcript";
+import { CanonicalTranscript } from "../../canonical/canonical-transcript";
 import { activityFingerprint } from "../../canonical/new-activity";
 import { canonicalTranscriptTerminal } from "../../canonical/transcript-pane";
 import { useCrossSessionVisibility } from "../../canonical/use-cross-session-hidden";
@@ -66,16 +63,11 @@ import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import { PickerOutlet } from "../../pickers/picker-registry";
 import {
-	forgetFailedSideSend,
-	forgetSideAdmission,
 	promoteSideConversation,
-	retrySideMessage,
 	sideRootIsCurrent,
-	sideTranscript,
 	startSideConversation,
 	takeSideFocus,
-	useFailedSideSends,
-	useSideAdmissions,
+	useSideSendRecovery,
 } from "../../side-conversations";
 import { parseTranscriptDisplayMode } from "../../transcript-display-mode";
 import { AskBar } from "../asks/ask-bar";
@@ -122,8 +114,30 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 	// needs its own stream and gates, never a second heartbeat or release.
 	const container = useRef<HTMLDivElement>(null);
 	const title = view.frontend?.conversation_title;
-	const pending = useSideAdmissions((s) => s[sessionId]);
-	const failures = useFailedSideSends((s) => s[sessionId]);
+	const [action, setAction] = useState<
+		"branch" | "promote" | "stop" | "answer" | null
+	>(null);
+	const [error, setError] = useState<string | null>(null);
+	const gate = effectiveGate(view.frontend);
+	// Gate replies carry their own receipt and may be due before the POST
+	// returns. Only serialize another message behind attachment admission.
+	const [outbound] = useState(createSendLock);
+	const {
+		transcript,
+		atCut,
+		starting,
+		pending,
+		busy: sending,
+		undeliveredById,
+	} = useSideSendRecovery({
+		sessionId,
+		source: view.transcript,
+		tab,
+		blocked: Boolean(action || gate || view.awaitingHydration),
+		lock: outbound,
+		onRetry: () => setError(null),
+	});
+	const busy = Boolean(action || sending);
 	// Subscribe only to whether a refusal still describes this draft. Editing
 	// the box must not make each keystroke render the whole transcript.
 	const sendFailure = useConversationInputStore((s) => {
@@ -154,26 +168,6 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		parentTitle ||
 		(parentTab?.kind === "side" && parentTab.title) ||
 		tab.parentId;
-	const [action, setAction] = useState<
-		"branch" | "promote" | "stop" | "answer" | null
-	>(null);
-	const [error, setError] = useState<string | null>(null);
-	const { transcript, atCut, starting, confirmed, delivered } = useMemo(
-		() => sideTranscript(view.transcript, tab, pending, failures),
-		[view.transcript, tab, pending, failures],
-	);
-	useEffect(() => {
-		if (confirmed && pending?.accepted)
-			forgetSideAdmission(sessionId, pending.requestId);
-		for (const id of delivered) {
-			forgetFailedSideSend(sessionId, id);
-			forgetSideAdmission(sessionId, id);
-		}
-	}, [sessionId, pending, confirmed, delivered]);
-	const busy = Boolean(
-		action || starting || (pending && !pending.accepted && !pending.error),
-	);
-	const gate = effectiveGate(view.frontend);
 	// A gate has its own owner receipt and can precede the user echo.
 	const inputBusy = gate ? Boolean(action) : busy;
 	const running = (view.frontend ?? view.heldFrontend)?.streaming === true;
@@ -201,9 +195,6 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		{ contentKey: sessionId, activity },
 	);
 	const [lock] = useState(createSendLock);
-	// Gate replies carry their own receipt and may be due before the POST
-	// returns. Only serialize another message behind attachment admission.
-	const [outbound] = useState(createSendLock);
 	const [askDrafts, setAskDrafts] = useState<Record<string, AskDraft>>({});
 	const [expanded, setExpanded] = useState(true);
 	const [focusIntent, setFocusIntent] = useState<AskBarFocusIntent | null>(
@@ -318,22 +309,6 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 		}
 		return (await answerOption(label))?.status === "sent";
 	};
-	const undelivered = new Map<string, UndeliveredTurn>();
-	for (const failed of failures ?? []) {
-		const { requestId } = failed;
-		if (delivered.includes(requestId)) continue;
-		undelivered.set(requestId, {
-			recordId: requestId,
-			message: failed.error,
-			retryDisabled: Boolean(busy || gate || view.awaitingHydration),
-			onSendAgain: () => {
-				if (busy || gate || view.awaitingHydration || !outbound.tryAcquire())
-					return;
-				setError(null);
-				void retrySideMessage(sessionId, requestId).finally(outbound.release);
-			},
-		});
-	}
 	const notice = error || sendFailure;
 	return (
 		<div
@@ -406,7 +381,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						frontend={view.frontend}
 						conversationId={sessionId}
 						transcript={transcript}
-						undeliveredById={undelivered}
+						undeliveredById={undeliveredById}
 						gate={gate}
 						waiting={running}
 						starting={starting}

@@ -600,6 +600,8 @@ type ChatContentProps = {
 	 * the register §F3 exists to end.
 	 */
 	undelivered?: UndeliveredTurn | null;
+	/** Displaced sends carried from a promoted tab, beside the current claim. */
+	undeliveredById?: ReadonlyMap<string, UndeliveredTurn>;
 	/**
 	 * The canonical session this pane paints from. Required, not optional: the
 	 * legacy job/message list went with the socket transport, so there is no
@@ -1151,6 +1153,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		reserveConversationChrome,
 		canonical,
 		undelivered = null,
+		undeliveredById,
 		runDetails,
 		mcpServers = [],
 		mcpGrantRunning = false,
@@ -2972,6 +2975,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												agentMark={agentAvatar}
 												agentName={agentSpeakerName}
 												undelivered={undeliveredOnScreen}
+												undeliveredById={undeliveredById}
 												/*
 												 * THE ONE DERIVATION, here too (agent review
 												 * round 2, N-1). This feeds the transcript's OWN
