@@ -1,12 +1,11 @@
 import type { HubTeam } from "@shared/api/radient/types";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { hubDisplayName } from "../display-name";
 import { hubArt } from "./hub-art";
 import { GalleryItem } from "./hub-directory";
 import {
-	kindLabel,
 	memberCount,
 	slotList,
 	teamAuthor,
@@ -15,11 +14,14 @@ import {
 	teamRecency,
 	teamVersion,
 } from "./org-team-summary";
+import { TeamRosterOrgChart } from "./team-roster-org-chart";
+import { buildTeamRosterTree } from "./team-roster-tree";
 
 /** List data is sufficient for identity and roles in both scopes. Only the public
  * collaboration brief needs a detail fetch; never add a private read here. */
 export function TeamGalleryItem({
 	team,
+	catalogueTeams,
 	featured,
 	actions,
 	feedback,
@@ -27,6 +29,8 @@ export function TeamGalleryItem({
 	onPreview,
 }: {
 	team: HubTeam;
+	/** Already-loaded catalogue teams used client-side to expand nested sub-team branches. */
+	catalogueTeams?: readonly HubTeam[];
 	featured?: boolean;
 	actions: ReactNode;
 	feedback?: ReactNode;
@@ -35,6 +39,10 @@ export function TeamGalleryItem({
 }) {
 	useI18nLocale();
 	const [open, setOpen] = useState(false);
+	const rosterTree = useMemo(
+		() => buildTeamRosterTree(team, catalogueTeams),
+		[team, catalogueTeams],
+	);
 	const manager = team.manager?.trim();
 	const managerLabel =
 		manager === "manager"
@@ -84,32 +92,19 @@ export function TeamGalleryItem({
 			feedback={feedback}
 		>
 			<div className="flex flex-col gap-2">
-				<h3 className="font-medium text-body text-ink">
-					{t("ui.hub.teams.brief.roster")}
-				</h3>
-				<div className="text-body-sm text-ink-muted">
-					{[managerLabel, count].filter(Boolean).join(" · ")}
+				<div className="flex items-baseline justify-between gap-2">
+					<h3 className="font-medium text-body text-ink">
+						{t("ui.hub.teams.brief.roster")}
+					</h3>
+					{rosterTree.totalMemberCount > 0 && (
+						<span className="text-ink-dim text-meta tabular-nums">
+							{t("ui.agents.teams.member_count", {
+								count: rosterTree.totalMemberCount,
+							})}
+						</span>
+					)}
 				</div>
-				{team.members.length > 0 && (
-					<ul className="flex flex-wrap gap-x-4 gap-y-1">
-						{team.members.map((slot) => (
-							<li
-								key={`${slot.kind}:${slot.role}`}
-								className="flex items-baseline gap-1.5"
-							>
-								<bdi className="text-body-sm text-ink-muted">{slot.role}</bdi>
-								<span className="text-ink-dim text-meta">
-									{kindLabel(slot.kind)}
-								</span>
-								{slot.count > 1 && (
-									<span className="text-ink-dim text-meta tabular-nums">
-										×{slot.count}
-									</span>
-								)}
-							</li>
-						))}
-					</ul>
-				)}
+				<TeamRosterOrgChart tree={rosterTree} />
 			</div>
 			{children}
 			{exact && <p className="text-meta text-ink-dim">{exact}</p>}
