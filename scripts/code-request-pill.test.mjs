@@ -713,12 +713,18 @@ function Conversation({ sessionId, content, streaming }) {
 		sessionLive: false,
 		summaryOnly: true,
 	});
+	const data =
+		!ledger.retryRefused &&
+		(ledger.data?.session_id == null || ledger.data.session_id === sessionId)
+			? ledger.data
+			: undefined;
 	return React.createElement(
 		ConversationCodeRequestsProvider,
 		{
 			sessionId,
-			rows: ledger.data?.rows ?? [],
-			revision: ledger.data?.revision,
+			rows: data?.rows ?? [],
+			revision: data?.revision,
+			retryRefused: ledger.retryRefused,
 		},
 		React.createElement(streaming ? StreamingMarkdown : MarkdownRenderer, {
 			content,
@@ -726,7 +732,7 @@ function Conversation({ sessionId, content, streaming }) {
 	);
 }
 
-function previewLedger(t, list, capable = true) {
+function previewLedger(t, list, capable = true, summary = null) {
 	const client = new QueryClient({ defaultOptions: defaultQueryOptions });
 	const calls = [];
 	client.setQueryData(["desktop", "capabilities"], {
@@ -738,11 +744,12 @@ function previewLedger(t, list, capable = true) {
 		desktop: {
 			request: async (request) => {
 				calls.push(request);
-				const result = request.summaryOnly
-					? client.getQueryData(
-							codeRequestsKeys.sessionSummary(request.sessionId),
-						)
-					: await list(request);
+				const result =
+					request.summaryOnly && !summary
+						? client.getQueryData(
+								codeRequestsKeys.sessionSummary(request.sessionId),
+							)
+						: await (request.summaryOnly ? summary : list)(request);
 				return typeof result === "number"
 					? { status: result, body: {} }
 					: { status: 200, body: { result } };
@@ -773,11 +780,13 @@ function previewLedger(t, list, capable = true) {
 				payload: { revision },
 			}),
 		chat: (sessionId, content, compact = [], streaming = false) => {
-			client.setQueryData(codeRequestsKeys.sessionSummary(sessionId), {
-				summary_only: true,
-				total_count: compact.length + 1,
-				rows: compact,
-			});
+			if (compact) {
+				client.setQueryData(codeRequestsKeys.sessionSummary(sessionId), {
+					summary_only: true,
+					total_count: compact.length + 1,
+					rows: compact,
+				});
+			}
 			return React.createElement(
 				QueryClientProvider,
 				{ client },
@@ -981,6 +990,148 @@ for (const status of [401, 403]) {
 		await tick();
 		assert.ok(reopened.textContent.includes(row.summary.title));
 		assert.equal(pill.dataset.codeRequestState, "open");
+	});
+}
+
+// Unlike the seeded badge fixtures, drive both session queries through IPC.
+function mountedListings(t, answers, seeded = false) {
+	const tick = previewClock(t);
+	const session = "abc123def456";
+	const row = makeRow();
+	const ledger = previewLedger(
+		t,
+		() => answers.full,
+		true,
+		() => answers.compact,
+	);
+	const pill = renderInto(
+		ledger.chat(session, row.url, seeded ? [row] : null),
+	).querySelector("a");
+	const open = async (focus = false) => {
+		act(() => {
+			if (focus) pill.focus();
+			else
+				pill.dispatchEvent(
+					new window.MouseEvent("pointerover", { bubbles: true }),
+				);
+		});
+		await tick(300);
+		return document.querySelector("[data-lo-floating]");
+	};
+	const dismiss = () =>
+		act(() => window.dispatchEvent(new window.Event("scroll")));
+	return { ...ledger, tick, session, row, pill, open, dismiss };
+}
+
+for (const status of [401, 403]) {
+	test(`renewed ${status === 401 ? "hover" : "focus"} recovers when both session reads were refused (${status})`, async (t) => {
+		const answers = { compact: status, full: status };
+		const { tick, session, row, pill, open, dismiss, calls } = mountedListings(
+			t,
+			answers,
+		);
+		await open();
+		await tick(1_000);
+		assert.ok(calls.some((request) => !request.summaryOnly));
+		assert.ok(calls.some((request) => request.summaryOnly));
+		assert.equal(pill.dataset.codeRequestState, "link-only");
+		dismiss();
+		const count = calls.length;
+		await tick(12_000);
+		assert.equal(calls.length, count);
+		row.summary.state = "merged";
+		answers.compact = { session_id: session, summary_only: true, rows: [] };
+		answers.full = { session_id: session, rows: [row] };
+		const card = await open(status === 403);
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "merged");
+		assert.ok(card.textContent.includes(row.summary.body_excerpt));
+		await tick(30_000);
+		assert.deepEqual(calls.slice(count), [
+			{ op: "code_requests.list", sessionId: session, summaryOnly: true },
+			{ op: "code_requests.list", sessionId: session },
+		]);
+	});
+}
+
+test("a compact refusal followed by 503 never resurrects either cached listing", async (t) => {
+	const answers = { full: { rows: [makeRow()] } };
+	const { tick, session, row, pill, open, dismiss, client } = mountedListings(
+		t,
+		answers,
+		true,
+	);
+	assert.ok((await open()).textContent.includes(row.summary.body_excerpt));
+	dismiss();
+	for (const status of [401, 503]) {
+		answers.compact = status;
+		void client.invalidateQueries({
+			queryKey: codeRequestsKeys.sessionSummary(session),
+		});
+		await tick();
+		await tick(1_000);
+		assert.equal(pill.dataset.codeRequestState, "link-only", String(status));
+		assert.ok(!pill.getAttribute("aria-label").includes(row.summary.title));
+	}
+	const card = await open();
+	await tick(1_000);
+	assert.ok(card.textContent.includes("Open in browser"), card.textContent);
+	assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+	dismiss();
+	// A fresh compact miss must not lift the refusal on a pre-refusal full
+	// answer still inside staleTime. Only the full listing could restore it.
+	answers.compact = { summary_only: true, rows: [] };
+	answers.full = 503;
+	await open();
+	await tick(1_000);
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+});
+
+for (const compactFirst of [true, false]) {
+	test(`a late compact attention row cannot displace newer mounted status (compact first: ${compactFirst})`, async (t) => {
+		const compact = Promise.withResolvers();
+		const full = Promise.withResolvers();
+		const {
+			tick,
+			session,
+			row: old,
+			pill,
+			open,
+			dismiss,
+			calls,
+			client,
+			revise,
+		} = mountedListings(t, { compact: compact.promise, full: full.promise });
+		old.summary.ci.status = "failure";
+		const current = makeRow();
+		current.summary.state = "merged";
+		act(() => revise(session, 2));
+		await tick();
+		const resolveCompact = () =>
+			compact.resolve({ summary_only: true, revision: 1, rows: [old] });
+		const resolveFull = () => full.resolve({ revision: 2, rows: [current] });
+		for (const resolve of compactFirst
+			? [resolveCompact, resolveFull]
+			: [resolveFull, resolveCompact]) {
+			resolve();
+			await tick();
+			assert.notEqual(pill.dataset.codeRequestState, "open");
+		}
+		assert.equal(pill.dataset.codeRequestState, "merged");
+		assert.ok((await open()).textContent.includes("Merged"));
+		dismiss();
+		await tick(60_000);
+		assert.equal(pill.dataset.codeRequestState, "merged");
+		assert.ok(pill.getAttribute("aria-label").includes("Merged"));
+		assert.ok(pill.querySelector("svg.lucide-git-merge"));
+		assert.equal(
+			client
+				.getQueryCache()
+				.find({ queryKey: codeRequestsKeys.session(session) })
+				.getObserversCount(),
+			1,
+		);
+		assert.equal(calls.length, 2);
 	});
 }
 

@@ -199,7 +199,12 @@ export function useCodeRequests(
 	poll: CodeRequestsPoll,
 ) {
 	useCodeRequestsFeedInvalidation(sessionId);
-	return useCodeRequestsQuery(sessionId, poll).query;
+	const { query, refused, enabled } = useCodeRequestsQuery(sessionId, poll);
+	// Keep the tracked result intact on ordinary transcript renders. Only
+	// the enabled session reader may offer a retry after a sticky refusal.
+	const result: typeof query & { retryRefused?: typeof query.refetch } =
+		refused && enabled ? { ...query, retryRefused: query.refetch } : query;
+	return result;
 }
 
 /**
@@ -260,6 +265,18 @@ export function useCodeRequestsQuery(
 						backendErrorKind(error) === "unauthorized"
 					) {
 						refusedReads.add(entry);
+						if (summaryOnly && sessionId) {
+							// Session access was refused. A later compact success
+							// cannot vouch for cached detail omitted from that sample.
+							// Expire it without starting a read until there is demand.
+							const full = client
+								.getQueryCache()
+								.get(hashKey(codeRequestsKeys.session(sessionId)));
+							if (full?.state.data) {
+								refusedReads.add(full);
+								full.invalidate();
+							}
+						}
 					}
 					throw error;
 				}
@@ -268,10 +285,13 @@ export function useCodeRequestsQuery(
 			// `sessionSummary` -> `session` key transition when opening the drawer.
 			placeholderData:
 				!summaryOnly && sessionId
-					? () =>
-							client.getQueryData<DesktopCodeRequestsList>(
-								codeRequestsKeys.sessionSummary(sessionId),
-							)
+					? () => {
+							const key = codeRequestsKeys.sessionSummary(sessionId);
+							const sample = client.getQueryCache().get(hashKey(key));
+							if (sample && !refusedReads.has(sample)) {
+								return client.getQueryData<DesktopCodeRequestsList>(key);
+							}
+						}
 					: undefined,
 			retry: retryDesktopQuery,
 			staleTime: LEDGER_STALE_MS,

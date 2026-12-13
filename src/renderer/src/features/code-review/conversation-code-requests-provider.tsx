@@ -16,9 +16,9 @@ export const ConversationCodeRequestsProvider: FC<{
 	rows: ReadonlyArray<DesktopCodeRequestRow>;
 	sessionId?: string;
 	revision?: number;
-	refused?: boolean;
+	retryRefused?: (options: { cancelRefetch: boolean }) => void;
 	children: ReactNode;
-}> = ({ rows, sessionId, revision, refused, children }) => {
+}> = ({ rows, sessionId, revision, retryRefused, children }) => {
 	// The provider survives session switches. A previous transcript's effects
 	// clean up after render; they must never enable a read in the new session.
 	const [demand, setDemand] = useState({ sessionId, count: 0 });
@@ -45,19 +45,27 @@ export const ConversationCodeRequestsProvider: FC<{
 		visible: false,
 		sessionLive: false,
 		summaryOnly: false,
-		enabled: !refused && demand.sessionId === sessionId && demand.count > 0,
+		enabled:
+			!retryRefused && demand.sessionId === sessionId && demand.count > 0,
 	});
 	const { isFetching, isFetchedAfterMount, isError, refetch } = query;
-	const data = enabled && !query.isPlaceholderData ? query.data : undefined;
+	const data = !query.isPlaceholderData ? query.data : undefined;
 	const full =
 		data?.rows &&
 		!data.summary_only &&
 		(data.session_id == null || data.session_id === sessionId)
 			? data
 			: undefined;
-	const minimum = Math.max(revision ?? 0, feedRevision ?? 0);
-	const behind = full?.revision != null && full.revision < minimum;
-	const blocked = Boolean(!available || refused || denied);
+	// A late attention row is neither a status nor a reason to unsubscribe
+	// from the current full ledger. Both listings share the feed's revision.
+	const minimum = Math.max(
+		revision ?? 0,
+		feedRevision ?? 0,
+		full?.revision ?? 0,
+	);
+	const behind = enabled && full?.revision != null && full.revision < minimum;
+	const compactBehind = revision != null && revision < minimum;
+	const blocked = Boolean(!available || retryRefused || denied);
 	const reconciled = useRef<{ sessionId: string; revision: number } | null>(
 		null,
 	);
@@ -73,7 +81,7 @@ export const ConversationCodeRequestsProvider: FC<{
 		reconciled.current = { sessionId, revision: minimum };
 		void refetch({ cancelRefetch: false });
 	}, [sessionId, behind, minimum, isFetching, isError, blocked, refetch]);
-	const current = !blocked && !behind ? full : undefined;
+	const current = enabled && !blocked && !behind ? full : undefined;
 	const detailRows = current?.rows;
 	const index = useMemo(
 		() => detailRows && indexCodeRequestRows(detailRows),
@@ -85,7 +93,14 @@ export const ConversationCodeRequestsProvider: FC<{
 			observe,
 			rows: index,
 			refused: blocked,
+			compactBehind,
 			intent: () => {
+				// The refused parent gates full reads. Revalidate that session
+				// first; cancelRefetch:false joins any retry already in flight.
+				if (retryRefused) {
+					void retryRefused({ cancelRefetch: false });
+					return;
+				}
 				// A status observer can outlive the freshness window. Revalidate
 				// on intent, not on a continuous hover or idle timer.
 				if (enabled && !isFetching && (stale() || isError)) {
@@ -110,6 +125,8 @@ export const ConversationCodeRequestsProvider: FC<{
 		observe,
 		index,
 		blocked,
+		compactBehind,
+		retryRefused,
 		enabled,
 		isFetching,
 		isError,

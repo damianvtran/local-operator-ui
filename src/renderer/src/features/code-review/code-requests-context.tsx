@@ -131,6 +131,7 @@ type PreviewReader = {
 	intent: () => void;
 	rows?: ReadonlyMap<string, DesktopCodeRequestRow>;
 	refused: boolean;
+	compactBehind: boolean;
 	render: (props: InlinePreviewProps) => ReactNode;
 };
 const PreviewContext = createContext<PreviewReader | null>(null);
@@ -144,13 +145,13 @@ export function useInlineCodeRequest(
 ) {
 	const preview = useContext(PreviewContext);
 	const observe = preview?.observe;
-	const missing =
-		!compact || compact.stale || compact.fetch_state === "pending";
+	const sample = preview?.compactBehind ? null : compact;
+	const missing = !sample || sample.stale || sample.fetch_state === "pending";
 	useEffect(() => (missing ? observe?.() : undefined), [missing, observe]);
 	return {
 		row: preview?.refused
 			? null
-			: (lookupCodeRequestRow(parsed, preview?.rows) ?? compact),
+			: (lookupCodeRequestRow(parsed, preview?.rows) ?? sample),
 		intent: preview?.intent,
 	};
 }
