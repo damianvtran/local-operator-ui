@@ -37,24 +37,391 @@ type Spreadsheet = {
 	columns: string[];
 	rows: (string | number | null)[][];
 };
+
+/** Closed allowlist of destinations an inline `actions` card may open. */
+export const INLINE_ACTION_ROUTE_TARGETS = [
+	"agents",
+	"agent-hub",
+	"schedules",
+	"projects",
+	"browser",
+	"library",
+	"notifications",
+	"team-bridge",
+] as const;
+
+export const INLINE_ACTION_SETTINGS_TARGETS = [
+	"settings:general",
+	"settings:models",
+	"settings:integrations",
+	"settings:imports",
+	"settings:instructions",
+	"settings:notifications",
+	"settings:appearance",
+	"settings:voice",
+	"settings:shortcuts",
+	"settings:account",
+	"settings:privacy",
+] as const;
+
+export const INLINE_ACTION_TARGETS = [
+	...INLINE_ACTION_ROUTE_TARGETS,
+	...INLINE_ACTION_SETTINGS_TARGETS,
+] as const;
+
+export type InlineActionTarget = (typeof INLINE_ACTION_TARGETS)[number];
+
+const INLINE_ACTION_TARGET_SET: ReadonlySet<string> = new Set(
+	INLINE_ACTION_TARGETS,
+);
+
+export type InlineActionItem =
+	| {
+			label: string;
+			description?: string;
+			target: InlineActionTarget;
+			prompt?: undefined;
+	  }
+	| {
+			label: string;
+			description?: string;
+			prompt: string;
+			target?: undefined;
+	  };
+
+export type InlineActions = {
+	type: "actions";
+	title: string;
+	description?: string;
+	items: InlineActionItem[];
+};
+
+export type InlinePreferenceTextField = {
+	id: string;
+	label: string;
+	kind: "text";
+	placeholder?: string;
+	default?: string;
+};
+
+export type InlinePreferenceSingleField = {
+	id: string;
+	label: string;
+	kind: "single";
+	options: string[];
+	default?: string;
+};
+
+export type InlinePreferenceMultiField = {
+	id: string;
+	label: string;
+	kind: "multi";
+	options: string[];
+	default?: string[];
+};
+
+export type InlinePreferenceField =
+	| InlinePreferenceTextField
+	| InlinePreferenceSingleField
+	| InlinePreferenceMultiField;
+
+export type InlinePreferences = {
+	type: "preferences";
+	title: string;
+	description?: string;
+	submitLabel?: string;
+	fields: InlinePreferenceField[];
+};
+
 export type InlineUi =
 	| CategoryChart
 	| Scatter
 	| Table
 	| Spreadsheet
 	| Heatmap
-	| InlineSeries;
+	| InlineSeries
+	| InlineActions
+	| InlinePreferences;
 export type InlineUiPlacement = { offset: number; value: InlineUi };
 export type InlineUiOverlay = { text: string; widgets: InlineUiPlacement[] };
 
 // These bounds are the inline-ui-v1 payload schema, not transcript limits.
 const MAX_ROWS = 32;
 const MAX_COLUMNS = 8;
+const MAX_ACTION_ITEMS = 8;
+const MAX_PREFERENCE_FIELDS = 6;
+const MIN_PREFERENCE_OPTIONS = 2;
+const MAX_PREFERENCE_OPTIONS = 10;
+const MAX_FIELD_ID_LENGTH = 64;
+const MAX_PROMPT_LENGTH = 512;
 const isText = (value: unknown): value is string =>
 	typeof value === "string" && value.length <= 256;
 const isLabel = (value: unknown): value is string =>
 	isText(value) && value.trim().length > 0;
+const RESERVED_FIELD_IDS = new Set([
+	"__proto__",
+	"constructor",
+	"prototype",
+	"toString",
+	"valueOf",
+	"hasOwnProperty",
+	"__defineGetter__",
+	"__defineSetter__",
+	"__lookupGetter__",
+	"__lookupSetter__",
+]);
+// Preference field ids become form-state keys and DOM ids, so restrict them to
+// clean identifier slugs and explicitly reject prototype/Object.prototype names.
+const FIELD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const isFieldId = (value: unknown): value is string => {
+	if (typeof value !== "string" || value.length > MAX_FIELD_ID_LENGTH) {
+		return false;
+	}
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		FIELD_ID_RE.test(trimmed) &&
+		!RESERVED_FIELD_IDS.has(trimmed)
+	);
+};
+const isPrompt = (value: unknown): value is string =>
+	typeof value === "string" &&
+	value.trim().length > 0 &&
+	value.length <= MAX_PROMPT_LENGTH;
 const isNumber = isInlineNumber;
+
+export type ResolvedInlineActionTarget =
+	| { kind: "route"; path: string }
+	| { kind: "settings"; panel: string };
+
+/** Resolve a validated inline-action target into a route path or Settings panel id. */
+export function resolveInlineActionTarget(
+	target: InlineActionTarget,
+): ResolvedInlineActionTarget {
+	if (target.startsWith("settings:")) {
+		return { kind: "settings", panel: target.slice("settings:".length) };
+	}
+	return { kind: "route", path: `/${target}` };
+}
+
+/**
+ * Format answered preference fields into a natural, readable user message sent
+ * back to the active conversation so Aida can respond and store them in memory.
+ */
+export function formatPreferencesResponse(
+	card: InlinePreferences,
+	values: Readonly<Record<string, string | string[]>>,
+): string | null {
+	const lines: string[] = [];
+	for (const field of card.fields) {
+		const raw = Object.prototype.hasOwnProperty.call(values, field.id)
+			? values[field.id]
+			: undefined;
+		if (field.kind === "multi") {
+			const picked = Array.isArray(raw)
+				? raw.map((entry) => entry.trim()).filter(Boolean)
+				: [];
+			if (picked.length > 0) {
+				lines.push(`- ${field.label}: ${picked.join(", ")}`);
+			}
+			continue;
+		}
+		const text = typeof raw === "string" ? raw.trim() : "";
+		if (text.length > 0) {
+			lines.push(`- ${field.label}: ${text}`);
+		}
+	}
+	if (lines.length === 0) return null;
+	return `${card.title}:\n${lines.join("\n")}`;
+}
+
+function decodeActions(
+	title: string,
+	record: Record<string, unknown>,
+): InlineActions | null {
+	const { description, items } = record;
+	if (description !== undefined && !isText(description)) return null;
+	if (
+		!Array.isArray(items) ||
+		items.length === 0 ||
+		items.length > MAX_ACTION_ITEMS
+	) {
+		return null;
+	}
+	const decodedItems: InlineActionItem[] = [];
+	for (const rawItem of items) {
+		if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+			return null;
+		}
+		const item = rawItem as Record<string, unknown>;
+		if (!isLabel(item.label)) return null;
+		if (item.description !== undefined && !isText(item.description)) {
+			return null;
+		}
+		const hasTarget = item.target !== undefined;
+		const hasPrompt = item.prompt !== undefined;
+		// Strictly one of `target` or `prompt` so each tile has one unambiguous effect.
+		if (hasTarget === hasPrompt) return null;
+		const trimmedDesc =
+			typeof item.description === "string" && item.description.trim().length > 0
+				? item.description.trim()
+				: undefined;
+		if (hasTarget) {
+			if (
+				typeof item.target !== "string" ||
+				!INLINE_ACTION_TARGET_SET.has(item.target)
+			) {
+				return null;
+			}
+			decodedItems.push({
+				label: item.label.trim(),
+				...(trimmedDesc ? { description: trimmedDesc } : {}),
+				target: item.target as InlineActionTarget,
+			});
+		} else {
+			if (!isPrompt(item.prompt)) return null;
+			decodedItems.push({
+				label: item.label.trim(),
+				...(trimmedDesc ? { description: trimmedDesc } : {}),
+				prompt: item.prompt.trim(),
+			});
+		}
+	}
+	const trimmedDescription =
+		typeof description === "string" && description.trim().length > 0
+			? description.trim()
+			: undefined;
+	return {
+		type: "actions",
+		title: title.trim(),
+		...(trimmedDescription ? { description: trimmedDescription } : {}),
+		items: decodedItems,
+	};
+}
+
+function decodePreferences(
+	title: string,
+	record: Record<string, unknown>,
+): InlinePreferences | null {
+	const { description, submitLabel, fields } = record;
+	if (description !== undefined && !isText(description)) return null;
+	if (submitLabel !== undefined && !isLabel(submitLabel)) return null;
+	if (
+		!Array.isArray(fields) ||
+		fields.length === 0 ||
+		fields.length > MAX_PREFERENCE_FIELDS
+	) {
+		return null;
+	}
+	const seenIds = new Set<string>();
+	const decodedFields: InlinePreferenceField[] = [];
+	for (const rawField of fields) {
+		if (!rawField || typeof rawField !== "object" || Array.isArray(rawField)) {
+			return null;
+		}
+		const field = rawField as Record<string, unknown>;
+		if (!isFieldId(field.id) || !isLabel(field.label)) return null;
+		const id = field.id.trim();
+		if (seenIds.has(id)) return null;
+		seenIds.add(id);
+		const label = field.label.trim();
+		if (field.kind === "text") {
+			if (field.placeholder !== undefined && !isText(field.placeholder)) {
+				return null;
+			}
+			if (field.default !== undefined && !isText(field.default)) {
+				return null;
+			}
+			decodedFields.push({
+				id,
+				label,
+				kind: "text",
+				...(typeof field.placeholder === "string" &&
+				field.placeholder.trim().length > 0
+					? { placeholder: field.placeholder.trim() }
+					: {}),
+				...(typeof field.default === "string"
+					? { default: field.default }
+					: {}),
+			});
+			continue;
+		}
+		if (field.kind === "single" || field.kind === "multi") {
+			if (
+				!Array.isArray(field.options) ||
+				field.options.length < MIN_PREFERENCE_OPTIONS ||
+				field.options.length > MAX_PREFERENCE_OPTIONS ||
+				!field.options.every(isLabel)
+			) {
+				return null;
+			}
+			const options = field.options.map((opt) => opt.trim());
+			const optionSet = new Set(options);
+			if (optionSet.size !== options.length) return null;
+			if (field.kind === "single") {
+				if (field.default !== undefined) {
+					if (
+						typeof field.default !== "string" ||
+						!optionSet.has(field.default.trim())
+					) {
+						return null;
+					}
+				}
+				decodedFields.push({
+					id,
+					label,
+					kind: "single",
+					options,
+					...(typeof field.default === "string"
+						? { default: field.default.trim() }
+						: {}),
+				});
+			} else {
+				let defaults: string[] | undefined;
+				if (field.default !== undefined) {
+					if (
+						!Array.isArray(field.default) ||
+						field.default.length > options.length ||
+						!field.default.every(
+							(entry): entry is string =>
+								typeof entry === "string" && optionSet.has(entry.trim()),
+						)
+					) {
+						return null;
+					}
+					const normalized = field.default.map((entry) => entry.trim());
+					const uniqueDefaults = Array.from(new Set(normalized));
+					if (uniqueDefaults.length !== normalized.length) {
+						return null;
+					}
+					defaults = uniqueDefaults;
+				}
+				decodedFields.push({
+					id,
+					label,
+					kind: "multi",
+					options,
+					...(defaults ? { default: defaults } : {}),
+				});
+			}
+			continue;
+		}
+		return null;
+	}
+	const trimmedDescription =
+		typeof description === "string" && description.trim().length > 0
+			? description.trim()
+			: undefined;
+	const trimmedSubmitLabel =
+		typeof submitLabel === "string" ? submitLabel.trim() : undefined;
+	return {
+		type: "preferences",
+		title: title.trim(),
+		...(trimmedDescription ? { description: trimmedDescription } : {}),
+		...(trimmedSubmitLabel ? { submitLabel: trimmedSubmitLabel } : {}),
+		fields: decodedFields,
+	};
+}
 
 function decode(value: unknown): InlineUi | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -63,6 +430,8 @@ function decode(value: unknown): InlineUi | null {
 		record;
 	if (type === "series") return decodeInlineSeries(record);
 	if (!isLabel(title)) return null;
+	if (type === "actions") return decodeActions(title, record);
+	if (type === "preferences") return decodePreferences(title, record);
 	if (
 		type === "bar" ||
 		type === "line" ||

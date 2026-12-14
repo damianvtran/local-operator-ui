@@ -4340,5 +4340,145 @@
 		"role": "Transcript checklist update error",
 		"tone": "Concise, helpful, not blaming the reader.",
 		"note": "Shown when checking or unchecking a task in an assistant message fails. Keep it brief and calm, with an invitation to retry. No placeholders."
+	},
+	"ui.chat.canonical.aida_wake.waking_title": {
+		"role": "Status heading inside Aida's empty conversation while her first-run greeting is starting",
+		"tone": "Calm, reassuring",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.thinking_title": {
+		"role": "Status heading inside Aida's empty conversation while her LLM greeting turn is actively running",
+		"tone": "Calm, active",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.waking_detail": {
+		"role": "Reassuring note below the waking indicator telling the user they can reply as soon as she speaks",
+		"tone": "Warm, reassuring",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.chat.canonical.aida_wake.paused_title": {
+		"role": "Inline heading when Aida is paused and her first-run greeting is waiting",
+		"tone": "Factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.paused_detail": {
+		"role": "Explanation under the paused notice",
+		"tone": "Helpful"
+	},
+	"ui.chat.canonical.aida_wake.resume_action": {
+		"role": "Button to resume Aida and trigger her greeting",
+		"tone": "Action",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.resuming": {
+		"role": "In-flight button label while resuming Aida",
+		"tone": "Brief status",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.held_title": {
+		"role": "Inline heading when another Local Operator window holds Aida's live session",
+		"tone": "Factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.held_detail": {
+		"role": "Explanation under the held-in-another-window notice",
+		"tone": "Calm, clear",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.chat.canonical.aida_wake.check_again": {
+		"role": "Button to refresh Aida's status and conversation history",
+		"tone": "Action"
+	},
+	"ui.chat.canonical.aida_wake.wake_here": {
+		"role": "Button to wake Aida in the current window",
+		"tone": "Action"
+	},
+	"ui.chat.canonical.aida_wake.failed_title": {
+		"role": "Alert heading when Aida's first-run greeting turn failed",
+		"tone": "Calm, factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.failed_hint": {
+		"role": "Actionable guidance below a greeting failure",
+		"tone": "Helpful"
+	},
+	"ui.chat.canonical.aida_wake.stalled_title": {
+		"role": "Alert heading when Aida's first-run greeting has not started after waiting",
+		"tone": "Calm, factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.stalled_detail": {
+		"role": "Actionable guidance when Aida's wake appears stalled",
+		"tone": "Helpful"
+	},
+	"ui.chat.canonical.aida_wake.retry_action": {
+		"role": "Button to retry waking Aida",
+		"tone": "Action",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.retrying": {
+		"role": "In-flight label while retrying Aida's wake",
+		"tone": "Brief status",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.chat.canonical.aida_wake.provider_settings": {
+		"role": "Button opening Settings to the Model Providers panel",
+		"tone": "Action"
+	},
+	"ui.chat.canonical.inline_ui.actions.sent": {
+		"role": "Badge shown on an inline action tile after its prompt reply has been sent",
+		"tone": "Brief status"
+	},
+	"ui.chat.canonical.inline_ui.actions.send_unavailable": {
+		"role": "Hint when a prompt action tile cannot send in a read-only view",
+		"tone": "Neutral"
+	},
+	"ui.chat.canonical.inline_ui.preferences.submit": {
+		"role": "Default submit button label on an inline preferences card",
+		"tone": "Short imperative"
+	},
+	"ui.chat.canonical.inline_ui.preferences.sending": {
+		"role": "In-flight submit button label while sending preferences",
+		"tone": "Brief status"
+	},
+	"ui.chat.canonical.inline_ui.preferences.sent": {
+		"role": "Badge confirming preferences were sent to the assistant",
+		"tone": "Brief confirmation"
+	},
+	"ui.chat.canonical.inline_ui.preferences.edit": {
+		"role": "Button to re-open a submitted preferences card to edit and resend",
+		"tone": "Short imperative"
+	},
+	"ui.chat.canonical.inline_ui.preferences.empty_hint": {
+		"role": "Helper text shown when no preference field has been answered yet",
+		"tone": "Neutral"
+	},
+	"ui.chat.canonical.inline_ui.preferences.text_placeholder": {
+		"role": "Default placeholder for an inline preferences text input",
+		"tone": "Neutral"
+	},
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": {
+		"role": "Hint when submitting preferences is unavailable in a read-only view",
+		"tone": "Neutral"
 	}
 }

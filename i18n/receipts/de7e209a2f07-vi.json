@@ -1,0 +1,124 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-vi",
+  "locale": "vi",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+  },
+  "checks": "bạn register with natural pronoun drop; NFC verified; open-syllable first-vowel tone placement verified (khóa, tối ưu hóa); thiết lập (setup) vs cài đặt (settings) and thức dậy (intransitive) vs đánh thức (transitive) consistent; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "vi": "e6d3540da61c8cdd673e6c677140a16b10c5b000ab9f7534089aeb8e7ae8edfc"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.aida_wake.resume_action",
+          "current": "Tiếp tục {name}",
+          "issue": "In Vietnamese “tiếp tục” takes an activity rather than a person name; “Cho {name} tiếp tục” matches sibling aida_wake.paused_detail (“Cho cô ấy tiếp tục”).",
+          "suggestion": "Cho {name} tiếp tục"
+        },
+        {
+          "severity": "NIT",
+          "key": "ui.chat.canonical.aida_wake.resuming",
+          "current": "Đang tiếp tục {name}…",
+          "issue": "Pairs with resume_action; “Đang cho {name} tiếp tục…” reads more naturally with a person name.",
+          "suggestion": "Đang cho {name} tiếp tục…"
+        },
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.aida_wake.failed_hint",
+          "current": "Hãy kiểm tra xem nhà cung cấp mô hình của bạn đã kết nối và hoạt động bình thường chưa, rồi thử đánh thức cô ấy lại.",
+          "issue": "Separating “lại” from “đánh thức” by “cô ấy” (“đánh thức cô ấy lại”) sounds choppy; repo Vietnamese convention uses “lần nữa” after an object (or “đánh thức lại cô ấy”).",
+          "suggestion": "Hãy kiểm tra xem nhà cung cấp mô hình của bạn đã kết nối và hoạt động bình thường chưa, rồi thử đánh thức cô ấy lần nữa."
+        },
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.aida_wake.stalled_detail",
+          "current": "Lời giới thiệu của cô ấy chưa bắt đầu. Hãy thử đánh thức cô ấy lại, kiểm tra cài đặt nhà cung cấp hoặc gửi tin nhắn cho cô ấy bên dưới.",
+          "issue": "Same choppy “đánh thức cô ấy lại” word order as aida_wake.failed_hint; “đánh thức cô ấy lần nữa” reads naturally.",
+          "suggestion": "Lời giới thiệu của cô ấy chưa bắt đầu. Hãy thử đánh thức cô ấy lần nữa, kiểm tra cài đặt nhà cung cấp hoặc gửi tin nhắn cho cô ấy bên dưới."
+        },
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.aida_wake.retry_action",
+          "current": "Thử đánh thức {name} lại",
+          "issue": "Trailing bare “lại” after {name} is choppy; “Thử đánh thức lại {name}” (or “Thử đánh thức {name} lần nữa”) is natural Vietnamese.",
+          "suggestion": "Thử đánh thức lại {name}"
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "vi": "8e302fa16a92e046767a6aa37a71b25cc2488f98b65f707986d4168b1481874a"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "vi": "2af8578cb73ced8e93b51b331fc216906579ac881b598110edf8aee5476e7321"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "vi": "abaffd2e2069b7a012916bca1c2b4d93bd677453ad7c3f0c78f0b30f97fb662a"
+      },
+      "findings": []
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "vi": "7239a8d70084008d1a3d18d7a7229e83dae540ea986fe724643bff035946e140"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "vi": "ec4ac39f81fb01b3607359506708271c054cd03dbada67ba531b6aabcdbf8e27"
+      },
+      "findings": []
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "vi": "35ca34002644fe0634570d8494c66aceefbe4da20002f99ca2ae54d1009adebe"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "vi": "86e01db2400de43fde9094ebccbf6ece8d65afeabd4b196bc79ec5a3c179a284"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "vi": "3cf3565ae15e3cae69e36fd4e40d34187b701e51d164ff464ea6ded9a641ca0a"
+      },
+      "findings": []
+    }
+  }
+}

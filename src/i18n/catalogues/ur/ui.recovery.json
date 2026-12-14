@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "وہی نتیجہ · {time} پر جانچا گیا",
 	"ui.recovery.local.copy": "کاپی کریں",
 	"ui.recovery.local.alternative_body": "اس کمپیوٹر پر ماڈل نہیں چلانا چاہتے؟ Radient اکاؤنٹ کے لیے کسی سیٹ اپ کی ضرورت نہیں۔",
-	"ui.recovery.local.use_radient": "اس کے بجائے Radient اکاؤنٹ استعمال کریں"
+	"ui.recovery.local.use_radient": "اس کے بجائے Radient اکاؤنٹ استعمال کریں",
+	"ui.recovery.send.use_local_failed_detail": "{brand} کو چیٹس کے لیے سیٹ اپ نہیں کیا جا سکا: {detail}",
+	"ui.recovery.local.retry_use": "دوبارہ کوشش کریں"
 }

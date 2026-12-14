@@ -177,9 +177,9 @@ test("the shipped fr catalogue renders the report's strings in French", () => {
 	shipped.locale.setLocale("fr");
 	assert.equal(shipped.messages.t("ui.settings.page.title"), "Paramètres");
 	assert.notEqual(
-		shipped.messages.t("ui.settings.tour.action"),
-		"Take the tour",
-		"the tour button must not stay English under fr",
+		shipped.messages.t("ui.settings.language.dialog.title"),
+		"Interface language",
+		"the language dialog title must not stay English under fr",
 	);
 	assert.match(
 		shipped.messages.t("ui.settings.section.interface_language.label"),
@@ -190,7 +190,10 @@ test("the shipped fr catalogue renders the report's strings in French", () => {
 test("the same shipped keys render English again under en", () => {
 	shipped.locale.setLocale("en");
 	assert.equal(shipped.messages.t("ui.settings.page.title"), "Settings");
-	assert.equal(shipped.messages.t("ui.settings.tour.action"), "Take the tour");
+	assert.equal(
+		shipped.messages.t("ui.settings.language.dialog.title"),
+		"Interface language",
+	);
 });
 
 test("a key with no French value falls back to English SOURCE, not the key", () => {

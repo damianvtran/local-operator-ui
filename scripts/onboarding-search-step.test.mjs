@@ -96,6 +96,7 @@ const updates = [];
  * source reading.
  */
 let failUpdate = false;
+let pendingUpdateGate = null;
 globalThis.window.api = {
 	desktop: {
 		request: async (request) => {
@@ -110,6 +111,9 @@ globalThis.window.api = {
 						},
 					};
 				case "credentials.update": {
+					if (pendingUpdateGate) {
+						await pendingUpdateGate;
+					}
 					if (failUpdate) {
 						return {
 							status: 503,
@@ -233,7 +237,7 @@ const until = async (check, what, timeoutMs = 5000) => {
 	}
 };
 
-const mount = async () => {
+const mount = async (props = {}) => {
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: {
@@ -262,7 +266,7 @@ const mount = async () => {
 			createElement(
 				QueryClientProvider,
 				{ client },
-				createElement(SearchApiStep, {}),
+				createElement(SearchApiStep, props),
 			),
 		);
 	});
@@ -767,5 +771,165 @@ test("a successful save stays silent, a failed one still raises the backstop", a
 	} finally {
 		await unlinkSeam(toastStub).catch(() => {});
 		await unlinkSeam(apiStub).catch(() => {});
+	}
+});
+
+test("F4: blur + Continue awaits the same in-flight save and rethrows its failure", async () => {
+	storedKeys = [];
+	updates.length = 0;
+	failUpdate = true;
+	let releaseGate = null;
+	pendingUpdateGate = new Promise((resolve) => {
+		releaseGate = resolve;
+	});
+	let flushBeforeContinue = null;
+	const mounted = await mount({
+		onBeforeContinue: (run) => {
+			flushBeforeContinue = run;
+		},
+	});
+	try {
+		await click(keysRadio());
+		await type(inputFor("TAVILY_API_KEY"), "tvly-race-key");
+		assert.equal(typeof flushBeforeContinue, "function");
+
+		// Trigger onBlur (starts handleSave(false)), then immediately run beforeContinue
+		// (handleSave(true)) while the save is still in flight.
+		await blur(inputFor("TAVILY_API_KEY"));
+		let continueSettled = false;
+		let continueError = null;
+		const continuePromise = flushBeforeContinue()
+			.then(() => {
+				continueSettled = true;
+			})
+			.catch((err) => {
+				continueSettled = true;
+				continueError = err;
+			});
+
+		await settle(25);
+		assert.equal(
+			continueSettled,
+			false,
+			"Continue must wait for the in-flight blur save rather than returning early",
+		);
+
+		// Release the failed save: Continue must reject instead of silently advancing.
+		releaseGate();
+		await act(async () => {
+			await continuePromise;
+		});
+		assert.ok(
+			continueError,
+			"Continue must rethrow the failed in-flight blur save",
+		);
+
+		// Retry with a succeeding deferred save: Continue awaits and resolves cleanly.
+		failUpdate = false;
+		pendingUpdateGate = new Promise((resolve) => {
+			releaseGate = resolve;
+		});
+		await blur(inputFor("TAVILY_API_KEY"));
+		let retrySettled = false;
+		const retryContinue = flushBeforeContinue().then(() => {
+			retrySettled = true;
+		});
+		await settle(25);
+		assert.equal(
+			retrySettled,
+			false,
+			"Continue must wait for the succeeding in-flight save before advancing",
+		);
+		releaseGate();
+		await act(async () => {
+			await retryContinue;
+		});
+		assert.equal(retrySettled, true);
+		assert.equal(
+			updates.filter((u) => u.key === "TAVILY_API_KEY").length,
+			1,
+			"blur + Continue for the same value must issue a single write",
+		);
+	} finally {
+		failUpdate = false;
+		pendingUpdateGate = null;
+		await mounted.teardown();
+	}
+});
+
+test("F5: clicking Sign in with Radient after a failed attempt never locks aria-busy or Escape", async () => {
+	storedKeys = [];
+	updates.length = 0;
+	const radientProvider = {
+		id: "radient",
+		name: "Radient",
+		local: false,
+		credential_optional: false,
+		configured: false,
+		has_credential: false,
+		auth_methods: ["oauth"],
+	};
+	const mounted = await mount({
+		radient: radientProvider,
+		radientConnected: false,
+	});
+	try {
+		const radientRow = document.querySelector(
+			'[data-search-mode="onboarding-search-mode-radient"]',
+		);
+		const signInButton = radientRow?.querySelector("button");
+		assert.ok(signInButton, "Radient sign-in trigger button must render");
+
+		// Open well -> ProviderDetail autoStart fails against the stubbed 503 bridge
+		// and settles with radientWaiting = false while keeping the well open.
+		await click(signInButton);
+		await until(
+			() => Boolean(radientRow?.querySelector("[data-settings-escape-owner]")),
+			"Radient well to open",
+		);
+		await until(
+			() => signInButton.getAttribute("aria-busy") !== "true",
+			"failed OAuth flow to settle and clear aria-busy",
+		);
+
+		// Clicking Sign in with Radient again after failure must toggle the well
+		// closed cleanly rather than setting aria-busy="true" forever.
+		await click(signInButton);
+		assert.equal(
+			signInButton.getAttribute("aria-busy"),
+			null,
+			"re-clicking after a failed OAuth attempt must not lock aria-busy",
+		);
+		assert.equal(
+			radientRow?.querySelector("[data-settings-escape-owner]"),
+			null,
+			"re-clicking while settled must toggle the well closed",
+		);
+
+		// Re-open, wait for failure settle, and verify Escape closes the well cleanly.
+		await click(signInButton);
+		await until(
+			() => Boolean(radientRow?.querySelector("[data-settings-escape-owner]")),
+			"Radient well to reopen",
+		);
+		await until(
+			() => signInButton.getAttribute("aria-busy") !== "true",
+			"reopened failed flow to settle",
+		);
+		await act(async () => {
+			document.dispatchEvent(
+				new bootstrapDOM.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+				}),
+			);
+		});
+		assert.equal(
+			radientRow?.querySelector("[data-settings-escape-owner]"),
+			null,
+			"Escape must close the settled Radient well",
+		);
+	} finally {
+		await mounted.teardown();
 	}
 });

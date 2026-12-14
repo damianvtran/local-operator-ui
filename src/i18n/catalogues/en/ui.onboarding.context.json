@@ -221,5 +221,83 @@
 		"role": "Button label while a browser sign-in is waiting for the user",
 		"tone": "Status",
 		"note": "First-run setup stage. Radient, ChatGPT, Claude and Local Operator are product names; keep them untranslated."
+	},
+	"ui.onboarding.signin.loading": {
+		"role": "Loading status on Step 1 before the provider census returns",
+		"tone": "Brief status"
+	},
+	"ui.onboarding.signin.auth_unavailable.title": {
+		"role": "Heading on Step 1 when the connected backend does not advertise the auth capability",
+		"tone": "Factual"
+	},
+	"ui.onboarding.signin.auth_unavailable.detail": {
+		"role": "Remediation guidance when in-app sign-in is unavailable on an older backend",
+		"tone": "Helpful",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.onboarding.signin.auth_unavailable.open_settings": {
+		"role": "Button opening Settings from Step 1 fallback",
+		"tone": "Action"
+	},
+	"ui.onboarding.default_model.error.load_failed": {
+		"role": "Fallback error message on Step 2 when providers or config fail to load",
+		"tone": "Factual"
+	},
+	"ui.onboarding.default_model.error.models_failed": {
+		"role": "Warning message on Step 2 when fetching the model list fails",
+		"tone": "Helpful, factual"
+	},
+	"ui.onboarding.default_model.error.retry": {
+		"role": "Retry button on Step 2 provider/config error alert",
+		"tone": "Action"
+	},
+	"ui.onboarding.default_model.error.retry_models": {
+		"role": "Button retrying the model list fetch on Step 2",
+		"tone": "Action"
+	},
+	"ui.onboarding.default_model.refresh_models": {
+		"role": "Button refreshing the model catalogue on Step 2",
+		"tone": "Action"
+	},
+	"ui.onboarding.default_model.custom_hint": {
+		"role": "Hint explaining users can type a custom model ID directly when a provider lists no models",
+		"tone": "Helpful"
+	},
+	"ui.onboarding.search.row.save": {
+		"role": "Explicit save button beside a search API key field on Step 3",
+		"tone": "Short imperative"
+	},
+	"ui.onboarding.search.row.retry": {
+		"role": "Retry button beside a search API key field after a failed save",
+		"tone": "Short imperative"
+	},
+	"ui.onboarding.meet.error.title": {
+		"role": "Inline alert title on Step 4 when Meet Aida fails instead of closing onboarding",
+		"tone": "Calm, factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.onboarding.meet.error.status_failed": {
+		"role": "Warning on Step 4 when Aida's status endpoint temporarily failed",
+		"tone": "Helpful",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.onboarding.meet.error.retry_status": {
+		"role": "Button retrying Aida status check on Step 4",
+		"tone": "Action"
+	},
+	"ui.onboarding.meet.error.try_again": {
+		"role": "Button retrying Meet Aida from the inline error alert",
+		"tone": "Action"
+	},
+	"ui.onboarding.meet.action.opening": {
+		"role": "Primary button label while Meet Aida request is in flight",
+		"tone": "Brief status",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
 	}
 }

@@ -2115,6 +2115,7 @@ const api = {
 				"cancel-installation",
 				"retry-installation",
 				"installation-progress-replay",
+				"open-install-logs",
 			];
 			if (validChannels.includes(channel)) {
 				ipcRenderer.send(channel, ...args);

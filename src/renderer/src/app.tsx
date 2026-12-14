@@ -26,10 +26,14 @@ import {
 
 import { AgentMessagesOnboarding } from "@features/agent-messages/agent-messages-onboarding";
 import { useAgentMessagesBusy } from "@features/agent-messages/use-agent-messages-busy";
-import { isEmptyChatLanding } from "@features/aida/aida-control";
+import {
+	isAidaGreetingActive,
+	isEmptyChatLanding,
+} from "@features/aida/aida-control";
 import {
 	useAidaAutoGreetBusy,
 	useAidaFirstRunAutoGreet,
+	useAidaGreetingRequested,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
 import { BrowserRoutePending } from "@features/browser/components/browser-workspace";
@@ -117,6 +121,7 @@ import { useLowCreditsDialog } from "@shared/hooks/use-low-credits-dialog";
 import { useNavigationGestures } from "@shared/hooks/use-navigation-gestures";
 import { useSettingsUrlBridge } from "@shared/hooks/use-settings-route";
 import { useWindowChrome } from "@shared/hooks/use-window-chrome";
+import { useAgentMessagesOnboardingStore } from "@shared/store/agent-messages-onboarding-store";
 import {
 	panelSessionIdOfView,
 	useCanonicalSessionsStore,
@@ -292,6 +297,9 @@ const AidaFirstRunAutoGreetHost: FC<{
 		const connectDialogOpen = useConnectProviderStore((state) => state.open);
 		const settingsDialogOpen = useSettingsDialogStore((state) => state.open);
 		const languageDialogOpen = useLanguageDialogStore((state) => state.open);
+		const agentMessagesDialogOpen = useAgentMessagesOnboardingStore(
+			(state) => state.isDialogOpen,
+		);
 		const declinedMeetAida = useOnboardingStore(
 			(state) => state.declinedMeetAida,
 		);
@@ -316,7 +324,8 @@ const AidaFirstRunAutoGreetHost: FC<{
 			onboardingActive,
 			connectDialogOpen,
 			settingsDialogOpen,
-			otherModalOpen: baseModalOpen || languageDialogOpen,
+			otherModalOpen:
+				baseModalOpen || languageDialogOpen || agentMessagesDialogOpen,
 			declinedInSession: declinedMeetAida,
 			onEmptyChatLanding: isEmptyChatLanding({
 				pathname,
@@ -742,6 +751,9 @@ const App: FC = () => {
 	// Reuse `capabilities` read above rather than mounting a second observer.
 	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const durableAida = useAidaTarget(aidaCapable);
+	const aidaGreetingRequested = useAidaGreetingRequested(
+		durableAida.data?.session_id,
+	);
 	const displayedSessionId = useCanonicalSessionsStore((state) => {
 		const draft = state.activeDraftKey
 			? state.drafts[state.activeDraftKey]
@@ -1330,7 +1342,10 @@ const App: FC = () => {
 								isOnboardingActive ||
 								isLowCreditsDialogOpen ||
 								isCommandPaletteOpen ||
-								isCreateAgentDialogOpen
+								isCreateAgentDialogOpen ||
+								(aidaCapable &&
+									(isAidaGreetingActive(durableAida.data) ||
+										aidaGreetingRequested))
 							}
 							sessionId={durableAida.data?.session_id ?? null}
 						/>

@@ -1,3 +1,4 @@
+import type { AidaWakeStatusProps } from "@features/aida/aida-wake-status";
 import { ConversationCodeRequestsProvider } from "@features/code-review/conversation-code-requests-provider";
 import {
 	summarizeCodeRequests,
@@ -916,6 +917,8 @@ type ChatContentProps = {
 	 * whether the capability negotiated, and whether the status read answered.
 	 */
 	wakeAida: AidaWakeIdentity;
+	/** Inline status/recovery props while Aida's empty room is waking/thinking/paused/held/failed/stalled. */
+	aidaWake?: Omit<AidaWakeStatusProps, "footWorking"> | null;
 	/**
 	 * Whether a child's row can be opened: the `subagent_transcript` capability
 	 * (`§ 10.2`). False leaves the roster visible and quiet rather than lit and
@@ -1161,6 +1164,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		wakeControls,
 		jobControls,
 		wakeAida,
+		aidaWake = null,
 		childrenOpenable = false,
 		childrenMessageable = false,
 		/*
@@ -2744,6 +2748,18 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			/>
 		);
 
+		const inlineUiSendPrompt = useMemo(
+			() =>
+				!guardWork.readOnly && !conversationUnavailable
+					? async (text: string) => (await onSendMessage(text, [])) !== false
+					: undefined,
+			[conversationUnavailable, guardWork.readOnly, onSendMessage],
+		);
+		const aidaWakeActive = Boolean(
+			aidaWake &&
+				(!canonical || canonical.view.transcript.records.length === 0),
+		);
+
 		const paneRow = (
 			/*
 			 * The chat column's height chain, stated once so it cannot drift back.
@@ -2985,6 +3001,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										<MediaJobsLiveContext.Provider value={mediaJobsLive}>
 											<CanonicalTranscript
 												providerRecovery={providerRecovery}
+												aidaWake={aidaWake}
+												onSendPrompt={inlineUiSendPrompt}
 												pagingSessionId={sessionId ?? null}
 												pagingNewSession={createdHere}
 												frontend={canonical.view.frontend}
@@ -3435,7 +3453,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									placeholderOverride={
 										temporaryPlaceholderKey
 											? t(temporaryPlaceholderKey)
-											: undefined
+											: aidaWakeActive && aidaWake
+												? t("ui.chat.composer.placeholder.aida_waking", {
+														name: aidaWake.name,
+													})
+												: undefined
 									}
 									/*
 									 * THE WAY BACK TO THE FAILED ROW'S CONTROLS (UX round 1, U3): the
@@ -3528,7 +3550,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												 */
 												canonical.view.transcript.records.length > 0 ||
 												canonicalSpeaking(canonical, gone) ||
-												canonical.starting
+												canonical.starting ||
+												aidaWakeActive
 												? CANONICAL_NONEMPTY
 												: messages.length > 0
 													? messages

@@ -151,7 +151,7 @@ test("diagnostic identity reports installed modules from the test resolution pat
 	);
 	const child = spawn(
 		process.execPath,
-		[script, "--identity", "scripts/onboarding-tour-i18n.test.mjs"],
+		[script, "--identity", "scripts/onboarding-stage.test.mjs"],
 		{ stdio: ["ignore", "pipe", "pipe"] },
 	);
 	let output = "";

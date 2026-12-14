@@ -220,5 +220,6 @@
 	"ui.providers.google_ai_ultra.sign_in_with_google": "Google से साइन इन करें",
 	"ui.providers.google_ai_ultra.use_account": "खाते का उपयोग करें",
 	"ui.providers.google_ai_ultra.selected_account": "चयनित खाता",
-	"ui.providers.google_ai_ultra.switch_failed": "खाता बदला नहीं जा सका।"
+	"ui.providers.google_ai_ultra.switch_failed": "खाता बदला नहीं जा सका।",
+	"ui.providers.sign_in.expired_gone": "यह साइन इन अब उपलब्ध नहीं है। फिर से शुरू करें।"
 }

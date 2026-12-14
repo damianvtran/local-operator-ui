@@ -35,7 +35,10 @@ import {
 	CREDENTIAL_MANIFEST,
 	CredentialType,
 } from "@features/settings/components/credential-manifest";
-import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
+import {
+	type DesktopProvider,
+	userFacingMessage,
+} from "@shared/api/local-operator/desktop-api";
 import { Spinner } from "@shared/components/common/spinner";
 import { Badge, Button, Input, Label } from "@shared/components/ui";
 import { useCredentials } from "@shared/hooks/use-credentials";
@@ -44,7 +47,7 @@ import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { CircleCheck, ExternalLink } from "lucide-react";
 import type { FC, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchChoice } from "../onboarding-analytics";
 
 /** The providers a key can be added for, in the catalogue's own order. */
@@ -193,7 +196,8 @@ const SearchKeyRow: FC<{
 	showDescription: boolean;
 	isStored: boolean;
 	save: (key: string, value: string) => Promise<void>;
-}> = ({ credential, showDescription, isStored, save }) => {
+	registerFlush?: (key: string, flush: (() => Promise<void>) | null) => void;
+}> = ({ credential, showDescription, isStored, save, registerFlush }) => {
 	const [value, setValue] = useState("");
 	const [isSaving, setIsSaving] = useState(false);
 	/*
@@ -221,33 +225,86 @@ const SearchKeyRow: FC<{
 	 * (UX round 1, U2), the way the providers panel states a rejected key.
 	 */
 	const [saveError, setSaveError] = useState<string | null>(null);
+	/*
+	 * Track the active save promise so clicking Continue right after typing (which
+	 * fires `onBlur` -> `handleSave(false)` just before `beforeContinue` calls
+	 * `handleSave(true)`) awaits the same in-flight write and propagates its error
+	 * rather than returning early and advancing past a failed save.
+	 */
+	const inFlightSaveRef = useRef<{
+		value: string;
+		promise: Promise<void>;
+	} | null>(null);
 	const inputId = keyInputId(credential.key);
 	const showSaved = isStored || savedLocally;
+	const hasUnsavedInput = value.trim().length > 0 && value.trim() !== lastSaved;
 
-	const handleSave = async () => {
-		const trimmed = value.trim();
-		if (!trimmed || isSaving || trimmed === lastSaved) return;
-		try {
-			setIsSaving(true);
-			setSaveError(null);
-			await save(credential.key, trimmed);
-			setLastSaved(trimmed);
-			setSavedLocally(true);
-		} catch (error) {
-			/*
-			 * "Not saved" rather than "invalid": the row cannot tell a refusal from
-			 * an unreachable backend, and both leave the value in place for the next
-			 * blur to retry.
-			 */
-			const message =
-				error instanceof Error && error.message
-					? error.message
-					: t("ui.onboarding.search.row.save_failed");
-			setSaveError(t("ui.onboarding.search.row.not_saved", { message }));
-		} finally {
-			setIsSaving(false);
-		}
-	};
+	const handleSave = useCallback(
+		async (rethrow = false) => {
+			const trimmed = value.trim();
+			if (!trimmed || trimmed === lastSaved) return;
+			const inFlight = inFlightSaveRef.current;
+			if (inFlight) {
+				if (inFlight.value === trimmed) {
+					try {
+						await inFlight.promise;
+					} catch (error) {
+						if (rethrow) throw error;
+					}
+					return;
+				}
+				try {
+					await inFlight.promise;
+				} catch {
+					// Prior failure was already recorded on the row; proceed with the latest value.
+				}
+			}
+			const entry: { value: string; promise: Promise<void> } = {
+				value: trimmed,
+				promise: Promise.resolve(),
+			};
+			const run = (async () => {
+				setIsSaving(true);
+				setSaveError(null);
+				try {
+					await save(credential.key, trimmed);
+					setLastSaved(trimmed);
+					setSavedLocally(true);
+				} catch (error) {
+					/*
+					 * "Not saved" rather than "invalid": the row cannot tell a refusal from
+					 * an unreachable backend, and both leave the value in place for Retry
+					 * or the next blur.
+					 */
+					const message = userFacingMessage(
+						error,
+						t("ui.onboarding.search.row.save_failed"),
+					);
+					setSaveError(t("ui.onboarding.search.row.not_saved", { message }));
+					throw error;
+				} finally {
+					setIsSaving(false);
+					if (inFlightSaveRef.current === entry) {
+						inFlightSaveRef.current = null;
+					}
+				}
+			})();
+			entry.promise = run;
+			inFlightSaveRef.current = entry;
+			try {
+				await run;
+			} catch (error) {
+				if (rethrow) throw error;
+			}
+		},
+		[credential.key, lastSaved, save, value],
+	);
+
+	useEffect(() => {
+		if (!registerFlush) return undefined;
+		registerFlush(credential.key, () => handleSave(true));
+		return () => registerFlush(credential.key, null);
+	}, [credential.key, handleSave, registerFlush]);
 
 	return (
 		<div className="flex flex-col gap-2" data-search-key={credential.key}>
@@ -269,25 +326,40 @@ const SearchKeyRow: FC<{
 					) : null}
 				</span>
 			</div>
-			<Input
-				id={inputId}
-				inputSize="lg"
-				type="password"
-				value={value}
-				onChange={(event) => {
-					setValue(event.target.value);
-					setSavedLocally(false);
-					setSaveError(null);
-				}}
-				onBlur={handleSave}
-				onKeyDown={(event) => {
-					if (event.key === "Enter" && value.trim() && !isSaving) {
-						void handleSave();
-					}
-				}}
-				placeholder={t("ui.onboarding.search.row.placeholder")}
-				disabled={isSaving}
-			/>
+			<div className="flex items-center gap-2">
+				<Input
+					id={inputId}
+					inputSize="lg"
+					type="password"
+					value={value}
+					onChange={(event) => {
+						setValue(event.target.value);
+						setSavedLocally(false);
+						setSaveError(null);
+					}}
+					onBlur={() => void handleSave()}
+					onKeyDown={(event) => {
+						if (event.key === "Enter" && value.trim() && !isSaving) {
+							void handleSave();
+						}
+					}}
+					placeholder={t("ui.onboarding.search.row.placeholder")}
+					disabled={isSaving}
+				/>
+				{hasUnsavedInput ? (
+					<Button
+						type="button"
+						variant="secondary"
+						size="lg"
+						disabled={isSaving}
+						onClick={() => void handleSave()}
+					>
+						{saveError
+							? t("ui.onboarding.search.row.retry")
+							: t("ui.onboarding.search.row.save")}
+					</Button>
+				) : null}
+			</div>
 			{saveError ? (
 				<p className="text-danger text-meta" role="alert">
 					{saveError}
@@ -334,6 +406,11 @@ type SearchApiStepProps = {
 	 */
 	onChoiceChange?: (choice: SearchChoice) => void;
 	/**
+	 * Registers a flush callback so Continue persists any pasted search API key
+	 * before advancing instead of racing `onBlur` against step unmount.
+	 */
+	onBeforeContinue?: (run: (() => Promise<void>) | null) => void;
+	/**
 	 * What the step needs before Finish can mean what the radio says (UX round
 	 * 1, U2): the Radient option chosen but not signed in reports a sentence and
 	 * the footer disables its primary; `null` otherwise. Without it, Finish
@@ -350,13 +427,24 @@ export const SearchApiStep: FC<SearchApiStepProps> = ({
 	radient = null,
 	radientConnected = false,
 	onChoiceChange,
+	onBeforeContinue,
 	onBlockReason,
 }) => {
 	const [mode, setMode] = useState<SearchMode>(
 		radientConnected ? "radient" : "free",
 	);
-	/** Whether the Radient sign-in panel is open under its row. */
-	const [signingIn, setSigningIn] = useState(false);
+	/** Whether the Radient sign-in well is open under its row. */
+	const [radientWellOpen, setRadientWellOpen] = useState(false);
+	/** Whether the Radient browser flow is actively waiting (false once settled/failed). */
+	const [radientWaiting, setRadientWaiting] = useState(false);
+	const rowFlushers = useRef<Map<string, () => Promise<void>>>(new Map());
+	const registerRowFlush = useCallback(
+		(key: string, flush: (() => Promise<void>) | null) => {
+			if (flush) rowFlushers.current.set(key, flush);
+			else rowFlushers.current.delete(key);
+		},
+		[],
+	);
 	const { data: credentialsData } = useCredentials();
 	const updateCredentialMutation = useUpdateCredential({
 		successToasts: false,
@@ -370,8 +458,34 @@ export const SearchApiStep: FC<SearchApiStepProps> = ({
 	useEffect(() => {
 		if (!radientConnected) return;
 		setMode("radient");
-		setSigningIn(false);
+		setRadientWellOpen(false);
+		setRadientWaiting(false);
 	}, [radientConnected]);
+
+	useEffect(() => {
+		if (!radientWellOpen || radientWaiting) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setRadientWellOpen(false);
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [radientWellOpen, radientWaiting]);
+
+	useEffect(() => {
+		if (!onBeforeContinue) return undefined;
+		if (mode !== "keys" || radientConnected) {
+			onBeforeContinue(null);
+			return undefined;
+		}
+		onBeforeContinue(async () => {
+			for (const flush of rowFlushers.current.values()) {
+				await flush();
+			}
+		});
+		return () => onBeforeContinue(null);
+	}, [mode, onBeforeContinue, radientConnected]);
 
 	const effective: SearchChoice =
 		mode === "radient" && !radientConnected ? "free" : mode;
@@ -447,32 +561,47 @@ export const SearchApiStep: FC<SearchApiStepProps> = ({
 										variant="tonal"
 										size="md"
 										className="w-fit"
-										aria-busy={signingIn || undefined}
+										aria-busy={radientWaiting || undefined}
 										onClick={() => {
+											// Never collapse an actively waiting OAuth well on repeat clicks,
+											// and let `onFlowPhase` stay the sole writer of `radientWaiting`
+											// so clicking after a settled/failed attempt never locks the button.
+											if (radientWaiting) return;
 											setMode("radient");
-											setSigningIn(true);
+											setRadientWellOpen((open) => !open);
 										}}
 									>
-										{signingIn ? <Spinner size="sm" /> : null}
-										{signingIn
+										{radientWaiting ? <Spinner size="sm" /> : null}
+										{radientWaiting
 											? t("ui.onboarding.signin.waiting")
 											: t("ui.onboarding.search.mode.radient_action")}
 									</Button>
-									{signingIn ? (
-										<div className="rounded-[10px] bg-sunken p-4">
+									{radientWellOpen ? (
+										<div
+											data-settings-escape-owner=""
+											className="rounded-[10px] bg-sunken p-4"
+										>
 											<ProviderDetail
 												provider={radient}
 												context="dialog"
 												autoStart
-												onDone={() => setSigningIn(false)}
+												onDone={() => {
+													setRadientWellOpen(false);
+													setRadientWaiting(false);
+												}}
 												onFlowPhase={(phase) => {
+													setRadientWaiting(
+														phase === "starting" || phase === "active",
+													);
 													// Only a CANCEL reaches idle (the panel reports
 													// changes, never its mount): the sign-in was
 													// abandoned, so the choice falls back to Free rather
 													// than leaving a Radient radio that is not true
-													// (UX round 1, U2).
+													// (UX round 1, U2). On `settled` (including error),
+													// clear the spinner while keeping the well open so
+													// the inline error and retry button stay visible.
 													if (phase === "idle") {
-														setSigningIn(false);
+														setRadientWellOpen(false);
 														setMode("free");
 													}
 												}}
@@ -504,6 +633,7 @@ export const SearchApiStep: FC<SearchApiStepProps> = ({
 										showDescription={showCredentialDescription}
 										isStored={storedKeys.includes(credential.key)}
 										save={saveKey}
+										registerFlush={registerRowFlush}
 									/>
 								))}
 							</div>

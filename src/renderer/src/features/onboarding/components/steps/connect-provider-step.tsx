@@ -39,6 +39,7 @@ import {
 } from "@features/providers/provider-catalog";
 import { ProviderDetail } from "@features/providers/provider-detail";
 import { ProviderGrid } from "@features/providers/provider-grid";
+import { providerLoadErrorMessage } from "@features/providers/provider-labels";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { RadientMark } from "@shared/components/common/radient-mark";
 import { Spinner } from "@shared/components/common/spinner";
@@ -85,7 +86,13 @@ type ConnectProviderStepProps = {
 	providers: readonly DesktopProvider[] | undefined;
 	isLoading: boolean;
 	isError: boolean;
+	/** The transport/backend error when `isError` is true. */
+	error?: unknown;
+	/** True when the connected backend lacks the `auth` provider census capability. */
+	authUnavailable?: boolean;
 	onRetry: () => void;
+	/** Opens Settings > Models when the backend cannot serve the onboarding auth census. */
+	onOpenSettings?: () => void;
 	/** A panel's own success action ("Continue") moves straight to step 2. */
 	onContinue?: () => void;
 	/** The locale's list joiner, for "ChatGPT and Claude". */
@@ -118,7 +125,12 @@ const ConnectedRow: FC<{ brand: string; animate: boolean }> = ({
 
 /** The well a sign-in panel opens in: sunken, no border (spec § 5.1). */
 const Well: FC<{ children: ReactNode }> = ({ children }) => (
-	<div className="mt-2 rounded-[10px] bg-sunken p-4">{children}</div>
+	<div
+		data-settings-escape-owner=""
+		className="mt-2 rounded-[10px] bg-sunken p-4"
+	>
+		{children}
+	</div>
 );
 
 /**
@@ -146,7 +158,10 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 	providers,
 	isLoading,
 	isError,
+	error,
+	authUnavailable = false,
 	onRetry,
+	onOpenSettings,
 	onContinue,
 	listFormat,
 }) => {
@@ -159,11 +174,15 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 	const [active, setActive] = useState<string | null>(null);
 	/** Whether that sign-in is waiting on the browser (from the panel's flow). */
 	const [waiting, setWaiting] = useState(false);
+	/** Controlled open state for "Other ways to connect" so local panels can switch back to Radient cleanly. */
+	const [moreOpen, setMoreOpen] = useState(false);
 	/** A polite sentence for the live region when a source connects. */
 	const [announcement, setAnnouncement] = useState("");
 	/** Ids that connected WHILE this step was showing: those rows animate in. */
 	const [justConnected, setJustConnected] = useState<Set<string>>(new Set());
 	const seen = useRef<Set<string> | null>(null);
+	/** Top Radient card: scrolled back into view when "Use Radient instead" is clicked in a local panel. */
+	const radientSectionRef = useRef<HTMLElement>(null);
 	/** "Other ways to connect": scrolled to on open (see `revealMore`). */
 	const moreRef = useRef<HTMLDivElement>(null);
 
@@ -200,9 +219,58 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 	}, [connectedIds, isLoading]);
 
 	const start = (id: string) => {
+		// Never collapse an actively waiting OAuth well when the user clicks the
+		// trigger button twice — Cancel lives explicitly inside the well.
+		if (active === id && waiting) return;
 		setWaiting(false);
 		setActive((current) => (current === id ? null : id));
 	};
+
+	useEffect(() => {
+		if (!active || waiting) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setActive(null);
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [active, waiting]);
+
+	const useHostedRadient = () => {
+		setMoreOpen(false);
+		if (radient && !radientOn) {
+			setWaiting(false);
+			setActive(RECOMMENDED_PROVIDER_ID);
+		}
+		requestAnimationFrame(() => {
+			const reduced =
+				typeof window.matchMedia === "function" &&
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			radientSectionRef.current?.scrollIntoView({
+				block: "start",
+				behavior: reduced ? "auto" : "smooth",
+			});
+		});
+	};
+
+	if (authUnavailable) {
+		return (
+			<div className="onboarding-glass flex flex-col items-center gap-3 p-6 text-center">
+				<p className="font-medium text-body text-ink">
+					{t("ui.onboarding.signin.auth_unavailable.title")}
+				</p>
+				<p className="text-body-sm text-ink-muted">
+					{t("ui.onboarding.signin.auth_unavailable.detail")}
+				</p>
+				{onOpenSettings ? (
+					<Button variant="secondary" size="md" onClick={onOpenSettings}>
+						{t("ui.onboarding.signin.auth_unavailable.open_settings")}
+					</Button>
+				) : null}
+			</div>
+		);
+	}
 
 	if (isError) {
 		return (
@@ -211,12 +279,28 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 					{t("ui.onboarding.signin.error.title")}
 				</p>
 				<p className="text-body-sm text-ink-muted">
-					{t("ui.onboarding.signin.error.detail")}
+					{error !== undefined
+						? providerLoadErrorMessage(error)
+						: t("ui.onboarding.signin.error.detail")}
 				</p>
 				<Button variant="secondary" size="md" onClick={onRetry}>
 					{t("ui.onboarding.signin.error.retry")}
 				</Button>
 			</div>
+		);
+	}
+
+	if (isLoading && !providers) {
+		return (
+			<output
+				className="onboarding-glass flex items-center justify-center gap-3 py-8"
+				aria-live="polite"
+			>
+				<Spinner size="sm" />
+				<p className="text-body-sm text-ink-muted">
+					{t("ui.onboarding.signin.loading")}
+				</p>
+			</output>
 		);
 	}
 
@@ -259,6 +343,7 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 	 * frame so the opened panel has its height.
 	 */
 	const revealMore = (open: boolean) => {
+		setMoreOpen(open);
 		if (!open) return;
 		requestAnimationFrame(() => {
 			const reduced =
@@ -278,7 +363,8 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 			</p>
 			{radient ? (
 				<section
-					className="onboarding-glass flex flex-col p-5"
+					ref={radientSectionRef}
+					className="onboarding-glass flex scroll-mt-2 flex-col p-5"
 					aria-labelledby="onboarding-radient-eyebrow"
 					data-stage-radient=""
 				>
@@ -424,6 +510,7 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 				className="mt-6 flex scroll-mt-2 flex-col items-center"
 			>
 				<Disclosure
+					open={moreOpen}
 					onOpenChange={revealMore}
 					summary={
 						<span className="text-body-sm text-ink-muted">
@@ -446,6 +533,7 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 							exclude={STAGE_PROVIDER_IDS}
 							onDone={onContinue}
 							onChangeModel={onContinue}
+							onUseHosted={radient ? useHostedRadient : undefined}
 						/>
 					</div>
 				</Disclosure>

@@ -75,6 +75,7 @@ export function useInstallProgress(): {
 	view: InstallView;
 	cancel: () => void;
 	retry: () => void;
+	openLogs: () => void;
 } {
 	const [view, setView] = useState<InstallView>(INITIAL);
 
@@ -150,5 +151,7 @@ export function useInstallProgress(): {
 		view,
 		cancel: () => window.api?.ipcRenderer?.send(INSTALL_IPC_CHANNELS.cancel),
 		retry: () => window.api?.ipcRenderer?.send(INSTALL_IPC_CHANNELS.retry),
+		openLogs: () =>
+			window.api?.ipcRenderer?.send(INSTALL_IPC_CHANNELS.openLogs),
 	};
 }

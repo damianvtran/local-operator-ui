@@ -1,0 +1,104 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-fr",
+  "locale": "fr",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+  },
+  "checks": "vous register consistent; U+2019 apostrophes and U+202F thin spaces before : ; ? verified across all 80 keys; no article before Local Operator; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; NFC; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "fr": "8d813244cdd869832aee60bc243cf1b80ff022d754fe0924756942ca290e5730"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.inline_ui.preferences.empty_hint",
+          "current": "Répondez à au moins un champ pour continuer.",
+          "issue": "“répondre à un champ” is a literal calque of English “Answer at least one field”; French idiom uses “renseigner” or “remplir un champ”.",
+          "suggestion": "Renseignez au moins un champ pour continuer."
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "fr": "d0349b10742a225b8971df52c39b3c84cfc27245b2f4d21556db61f46266b775"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "fr": "61c85f779c2ef968179fbb39ef92185f5dbcd92c60dbeb29da8cd8abe7b07df2"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "fr": "adf15c0d9c962366a0110403fe5be81ee0a2bdf6a87f01c44244197151a2d04c"
+      },
+      "findings": []
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "fr": "20286cf3a75e4ebc148c6c7ef707fb213878e92b96753b4239f783259100781e"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "fr": "68452d39e47a35809512be981e165a09115b10b1bf5909acbb11a43d04c05001"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.onboarding.meet.error.status_failed",
+          "current": "Impossible de vérifier le statut de {name}. Vous pouvez réessayer de le vérifier ou essayer de la rencontrer maintenant.",
+          "issue": "Minor repetition of “vérifier” and “réessayer / essayer” in adjacent clauses.",
+          "suggestion": "Impossible de vérifier le statut de {name}. Vous pouvez réessayer ou tenter de la rencontrer maintenant."
+        }
+      ]
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "fr": "ab598d1828f034b84f082430df81d76a4fa6ec7441bf4e4d4d1e093d91ee872b"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "fr": "2e5a622bfef4f68d940fbfaf22232380914f6b78edb1ccf1795dd80cdb975f04"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "fr": "4c21c05d53bffb3ac4fbbe703a1a10f014d20329877164c6bce6b6ea26ac86f7"
+      },
+      "findings": []
+    }
+  }
+}

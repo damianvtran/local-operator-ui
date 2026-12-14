@@ -5583,6 +5583,14 @@ app
 			await backendService.start({ reuseDiscovery: true });
 		}
 
+		/*
+		 * For windowed first-run installs, open the main window immediately after
+		 * installation finishes (so `<BackendStartupPanel />` shows live startup
+		 * progress, Retry, and Copy diagnostics) rather than leaving a ~96s
+		 * windowless gap while up to 3 × 30s backend start attempts run.
+		 */
+		let deferPostInstallStart = false;
+
 		if (!hasExternalBackend && !isBackendManagerDisabled) {
 			// Check if local-operator command exists globally
 			const hasGlobalCommand = await backendService.checkLocalOperatorExists();
@@ -5617,120 +5625,98 @@ app
 					return; // Exit early to prevent window creation
 				}
 
-				// After successful installation, attempt to start the backend with retries
-				logger.info(
-					"Attempting to start backend service after installation",
-					LogFileType.INSTALLER,
-				);
-				let startAttempts = 0;
-				let backendStarted = false;
+				// Windowed launch: open the main window right away and start the
+				// backend immediately afterward so the user sees live startup progress
+				// and actionable recovery controls with zero windowless gap.
+				if (windowLaunch.mode !== "headless") {
+					deferPostInstallStart = true;
+				} else {
+					// Headless launch: settle backend startup synchronously before exit/handoff.
+					logger.info(
+						"Attempting to start backend service after installation",
+						LogFileType.INSTALLER,
+					);
+					let startAttempts = 0;
+					let backendStarted = false;
 
-				while (
-					startAttempts < FIRST_RUN_MAX_START_ATTEMPTS &&
-					!backendStarted
-				) {
-					if (windowLaunch.mode === "headless" && quitState.isQuitting())
-						return;
-					try {
-						const started =
-							windowLaunch.mode === "headless"
-								? await runHeadlessFirstRunAttempt(
-										// Native failure dialogs can stop the main thread (and its watchdog).
-										() => backendService.start({ quiet: true }),
-										HEADLESS_FIRST_RUN_ATTEMPT_MS,
-									)
-								: await backendService.start();
-						if (started === null) {
-							if (quitState.isQuitting()) return;
+					while (
+						startAttempts < FIRST_RUN_MAX_START_ATTEMPTS &&
+						!backendStarted
+					) {
+						if (quitState.isQuitting()) return;
+						try {
+							const started = await runHeadlessFirstRunAttempt(
+								// Native failure dialogs can stop the main thread (and its watchdog).
+								() => backendService.start({ quiet: true }),
+								HEADLESS_FIRST_RUN_ATTEMPT_MS,
+							);
+							if (started === null) {
+								if (quitState.isQuitting()) return;
+								logger.error(
+									`Backend start attempt ${startAttempts + 1} did not settle within ${HEADLESS_FIRST_RUN_ATTEMPT_MS} ms`,
+									LogFileType.INSTALLER,
+								);
+								headlessFirstRunSetup.settle("start-failed");
+								return;
+							}
+							backendStarted = started;
+							if (!backendStarted) {
+								logger.error(
+									`Backend start attempt ${startAttempts + 1} failed`,
+									LogFileType.INSTALLER,
+								);
+								// Wait before retrying
+								await new Promise((resolve) =>
+									setTimeout(resolve, FIRST_RUN_START_BACKOFF_MS),
+								);
+							}
+						} catch (error) {
 							logger.error(
-								`Backend start attempt ${startAttempts + 1} did not settle within ${HEADLESS_FIRST_RUN_ATTEMPT_MS} ms`,
+								`Error starting backend (attempt ${startAttempts + 1}):`,
+								LogFileType.INSTALLER,
+								error,
+							);
+						}
+						startAttempts++;
+					}
+
+					if (quitState.isQuitting()) return;
+					if (
+						headlessFirstRunSetup.settle(
+							backendStarted ? "reachable" : "start-failed",
+							!backendStarted && BrowserWindow.getAllWindows().length > 0,
+						)
+					)
+						return;
+					if (!backendStarted) {
+						if (backendService.startupFailureReported()) {
+							logger.error(
+								"Failed to start backend after installation; keeping the window, whose start-up panel reports the cause.",
 								LogFileType.INSTALLER,
 							);
-							headlessFirstRunSetup.settle("start-failed");
+						} else if (backendService.isStartBlockedByOccupiedAddress()) {
+							logger.error(
+								"Failed to start backend after installation: every address this app may serve on is held by something it does not own. Continuing without quitting; the status surface names the holder and the app keeps probing.",
+								LogFileType.INSTALLER,
+							);
+						} else {
+							logger.error(
+								"Failed to start backend after installation, quitting app",
+								LogFileType.INSTALLER,
+							);
+							const logPath =
+								typeof logger.getLogPath === "function"
+									? logger.getLogPath()
+									: null;
+							reportBackendFailure(
+								logPath
+									? `Failed to start the Local Operator backend service after installation. Check the logs at ${logPath} or restart Local Operator.`
+									: "Failed to start the Local Operator backend service after installation. Please restart the application.",
+								LogFileType.INSTALLER,
+							);
+							app.quit();
 							return;
 						}
-						backendStarted = started;
-						if (!backendStarted) {
-							logger.error(
-								`Backend start attempt ${startAttempts + 1} failed`,
-								LogFileType.INSTALLER,
-							);
-							// Wait before retrying
-							await new Promise((resolve) =>
-								setTimeout(resolve, FIRST_RUN_START_BACKOFF_MS),
-							);
-						}
-					} catch (error) {
-						logger.error(
-							`Error starting backend (attempt ${startAttempts + 1}):`,
-							LogFileType.INSTALLER,
-							error,
-						);
-					}
-					startAttempts++;
-				}
-
-				if (windowLaunch.mode === "headless" && quitState.isQuitting()) return;
-				if (
-					headlessFirstRunSetup.settle(
-						backendStarted ? "reachable" : "start-failed",
-						!backendStarted &&
-							windowLaunch.mode === "headless" &&
-							BrowserWindow.getAllWindows().length > 0,
-					)
-				)
-					return;
-				if (!backendStarted) {
-					/*
-					 * THE SAME DISPOSITION AS THE EXISTING-INSTALLATION ARM BELOW for launches with a
-					 * window (or a windowed mode), and for
-					 * the same reason (review round 1, R1-1). This site used to quit
-					 * unconditionally, and it is REACHABLE in exactly the state the incident
-					 * was measured in: `checkLocalOperatorExists()` false and
-					 * `backendInstaller.isInstalled()` false is a first launch, or an app whose
-					 * managed venv was invalidated, and with both spawn addresses held
-					 * `startOwned` refuses each address (`backend-service.ts`, the record arm
-					 * and `resolveSpawnTarget`), returns false three times, and this arm took
-					 * the window down with the modal - the twelve-minute incident one arm
-					 * down from where it was fixed. The previous round judged this site
-					 * unreachable on the machine it was measured on; the reachability argument
-					 * above is the answer to that, and it is the reason this is fixed rather
-					 * than ticketed.
-					 *
-					 * Falling THROUGH rather than returning is the point, as below: the early
-					 * `return` on the other arms exists to skip window creation, and skipping
-					 * it here would leave the operator with the same nothing, only quieter.
-					 */
-					if (backendService.startupFailureReported()) {
-						/*
-						 * A failed start this app RECORDED - exit code, stderr, the errno
-						 * a blocked executable leaves - keeps the window: its start-up
-						 * panel names the cause and offers Restart and Copy diagnostics.
-						 * The modal-and-quit below said "restart the application" and
-						 * nothing else, and took the only place the cause could be read
-						 * away with it (PostHog D2: 26% of Windows users' sessions carry
-						 * "Server is offline" errors).
-						 */
-						logger.error(
-							"Failed to start backend after installation; keeping the window, whose start-up panel reports the cause.",
-							LogFileType.INSTALLER,
-						);
-					} else if (backendService.isStartBlockedByOccupiedAddress()) {
-						logger.error(
-							"Failed to start backend after installation: every address this app may serve on is held by something it does not own. Continuing without quitting; the status surface names the holder and the app keeps probing.",
-							LogFileType.INSTALLER,
-						);
-					} else {
-						logger.error(
-							"Failed to start backend after installation, quitting app",
-							LogFileType.INSTALLER,
-						);
-						reportBackendFailure(
-							"Failed to start the Local Operator backend service after installation. Please restart the application.",
-							LogFileType.INSTALLER,
-						);
-						app.quit();
-						return;
 					}
 				}
 			} else {
@@ -5785,8 +5771,14 @@ app
 							"Failed to start backend with existing installation, quitting app",
 							LogFileType.BACKEND,
 						);
+						const logPath =
+							typeof logger.getLogPath === "function"
+								? logger.getLogPath()
+								: null;
 						reportBackendFailure(
-							"Failed to start the Local Operator backend service. Please restart the application.",
+							logPath
+								? `Failed to start the Local Operator backend service. Check the logs at ${logPath} or restart Local Operator.`
+								: "Failed to start the Local Operator backend service. Please restart the application.",
 							LogFileType.BACKEND,
 						);
 						app.quit();
@@ -6457,6 +6449,68 @@ app
 		 * and forget the others.
 		 */
 		setupMainWindowWithUpdateService(launchSession, launchCatalogue);
+
+		if (deferPostInstallStart) {
+			void (async () => {
+				logger.info(
+					"Starting backend service after installation with main window open",
+					LogFileType.INSTALLER,
+				);
+				let startAttempts = 0;
+				let backendStarted = false;
+				while (
+					startAttempts < FIRST_RUN_MAX_START_ATTEMPTS &&
+					!backendStarted
+				) {
+					if (quitState.isQuitting()) return;
+					try {
+						backendStarted = await backendService.start();
+						if (!backendStarted) {
+							logger.error(
+								`Post-install backend start attempt ${startAttempts + 1} failed`,
+								LogFileType.INSTALLER,
+							);
+							if (startAttempts + 1 < FIRST_RUN_MAX_START_ATTEMPTS) {
+								await new Promise((resolve) =>
+									setTimeout(resolve, FIRST_RUN_START_BACKOFF_MS),
+								);
+							}
+						}
+					} catch (error) {
+						logger.error(
+							`Error starting backend after installation (attempt ${startAttempts + 1}):`,
+							LogFileType.INSTALLER,
+							error,
+						);
+					}
+					startAttempts++;
+				}
+				if (quitState.isQuitting() || backendStarted) return;
+				if (BrowserWindow.getAllWindows().length > 0) {
+					// Keep the open window so `<BackendStartupPanel />` surfaces the
+					// failure cause, Restart server, and Copy diagnostics controls.
+					logger.error(
+						"Failed to start backend after installation; keeping the main window open so the startup panel can guide recovery.",
+						LogFileType.INSTALLER,
+					);
+					return;
+				}
+				if (
+					!backendService.startupFailureReported() &&
+					!backendService.isStartBlockedByOccupiedAddress()
+				) {
+					const logLocation =
+						typeof logger.getLogPath === "function"
+							? `at ${logger.getLogPath()} `
+							: "";
+					reportBackendFailure(
+						`Failed to start the Local Operator backend service after installation. Check the logs ${logLocation}or restart Local Operator.`,
+						LogFileType.INSTALLER,
+					);
+					app.quit();
+				}
+			})();
+		}
 
 		app.on("activate", () => {
 			/*

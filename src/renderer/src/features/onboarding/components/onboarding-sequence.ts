@@ -146,3 +146,42 @@ export function decideIncludeSearch(
 	if (previous === null || latchOpen) return !radientOn;
 	return previous;
 }
+
+/**
+ * Whether clicking a segment on the onboarding progress track is allowed.
+ *
+ * - Never allows navigation while an async continue/greet action is in flight.
+ * - Backward navigation to any earlier visited step is always allowed.
+ * - Forward navigation is restricted to the immediate next visited step AND
+ *   requires the current step to be unblocked (plus connected on Step 1) so
+ *   track clicks cannot bypass `beforeContinue`, `stepBlock`, or the search latch.
+ */
+export function canNavigateToTrackStep(input: {
+	targetStep: OnboardingStep;
+	targetIndex: number;
+	activeIndex: number;
+	currentStep: OnboardingStep;
+	visitedSteps: ReadonlySet<OnboardingStep>;
+	connected: boolean;
+	stepBlock: string | null;
+	busy: boolean;
+}): boolean {
+	if (
+		input.busy ||
+		input.activeIndex < 0 ||
+		input.targetIndex === input.activeIndex
+	) {
+		return false;
+	}
+	if (!input.visitedSteps.has(input.targetStep)) return false;
+	if (input.targetIndex < input.activeIndex) return true;
+	if (input.targetIndex !== input.activeIndex + 1) return false;
+	if (input.stepBlock !== null) return false;
+	if (
+		input.currentStep === OnboardingStep.CONNECT_PROVIDER &&
+		!input.connected
+	) {
+		return false;
+	}
+	return true;
+}

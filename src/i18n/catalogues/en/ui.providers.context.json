@@ -1115,5 +1115,9 @@
 	"ui.providers.google_ai_ultra.switch_failed": {
 		"role": "inline error below the list of stored accounts",
 		"note": "The app could not confirm the requested switch to a different stored Google account. No upstream error details are shown."
+	},
+	"ui.providers.sign_in.expired_gone": {
+		"role": "Status message when the backend no longer holds an in-flight OAuth sign-in operation",
+		"tone": "Factual, clear next step"
 	}
 }

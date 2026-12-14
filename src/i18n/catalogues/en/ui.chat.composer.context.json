@@ -602,5 +602,12 @@
 		"role": "name used for a live conversation that has no title",
 		"tone": "plain noun phrase",
 		"maxCells": 18
+	},
+	"ui.chat.composer.placeholder.aida_waking": {
+		"role": "Composer placeholder while Aida is waking up for her first-run introduction",
+		"tone": "Warm, inviting",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
 	}
 }

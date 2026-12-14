@@ -220,5 +220,6 @@
 	"ui.providers.google_ai_ultra.sign_in_with_google": "Đăng nhập bằng Google",
 	"ui.providers.google_ai_ultra.use_account": "Dùng tài khoản này",
 	"ui.providers.google_ai_ultra.selected_account": "Tài khoản đã chọn",
-	"ui.providers.google_ai_ultra.switch_failed": "Không thể đổi tài khoản."
+	"ui.providers.google_ai_ultra.switch_failed": "Không thể đổi tài khoản.",
+	"ui.providers.sign_in.expired_gone": "Lượt đăng nhập này không còn khả dụng nữa. Hãy bắt đầu lại."
 }

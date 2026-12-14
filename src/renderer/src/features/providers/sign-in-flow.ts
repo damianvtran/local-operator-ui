@@ -200,7 +200,7 @@ function goneSnapshot(id: string, provider: string): AuthOperation {
 		id,
 		provider,
 		state: "expired",
-		message: "This sign-in is no longer available. Start again.",
+		message: t("ui.providers.sign_in.expired_gone"),
 		auth_url: null,
 		instructions: null,
 		input_required: false,

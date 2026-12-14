@@ -261,7 +261,7 @@ function cases(root) {
 			// module. Drive its successful answer from this installed checkout so
 			// both spellings must resolve jsdom/nwsapi and hash the actual locks.
 			script: "desktop-test-lane-bound.mjs",
-			args: ["--identity", join(SCRIPTS, "onboarding-tour-i18n.test.mjs")],
+			args: ["--identity", join(SCRIPTS, "onboarding-stage.test.mjs")],
 			cwd: join(SCRIPTS, ".."),
 			env: {},
 			status: 0,

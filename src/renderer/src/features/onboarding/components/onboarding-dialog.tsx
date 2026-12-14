@@ -43,6 +43,7 @@ import { useServerHealth } from "@shared/hooks/use-connectivity-status";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { type ReactNode, type RefObject, forwardRef, useRef } from "react";
+import { onboardingEscapeIsClaimed } from "./onboarding-escape";
 import type { StagePhase } from "./onboarding-intro";
 import { ONBOARDING_COLUMN_WIDTH } from "./onboarding-layout";
 
@@ -118,6 +119,8 @@ export type OnboardingStageProps = {
 	footerLead?: ReactNode;
 	/** Escape: ends setup (as before; the close button is gone). */
 	onDismiss?: () => void;
+	/** Prevents Escape dismissal while a step write or Meet Aida request is in flight. */
+	dismissDisabled?: boolean;
 };
 
 /**
@@ -150,6 +153,7 @@ export const OnboardingStage = ({
 	footerNote,
 	footerLead,
 	onDismiss,
+	dismissDisabled = false,
 }: OnboardingStageProps): ReactNode => {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const intro = phase === "intro";
@@ -174,9 +178,19 @@ export const OnboardingStage = ({
 				overlayClassName="bg-transparent"
 				tabIndex={-1}
 				onEscapeKeyDown={(event) => {
-					// During the intro a key SKIPS it (see `useStageIntro`); Escape
-					// must not also end setup on the same press.
-					if (!onDismiss || intro) event.preventDefault();
+					// Block dismissal during intro/handoff, while a step action is in
+					// flight, or when an inner panel/OAuth well/combobox/input owns Escape.
+					if (
+						!onDismiss ||
+						onboardingEscapeIsClaimed({
+							event,
+							phase,
+							busy: dismissDisabled,
+							stage: rootRef.current,
+						})
+					) {
+						event.preventDefault();
+					}
 				}}
 				/* There is no "outside" any more; keep refusing it regardless. */
 				onPointerDownOutside={(event) => event.preventDefault()}
