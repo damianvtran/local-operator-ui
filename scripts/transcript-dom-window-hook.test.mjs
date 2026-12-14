@@ -48,9 +48,9 @@ const result = await build({
 import React, { useRef } from 'react';
 import { useTranscriptDomWindow } from './src/renderer/src/features/chat/canonical/use-transcript-dom-window';
 export { createScrollLayoutCoordinator } from './src/renderer/src/features/chat/canonical/transcript-scroll-layout';
-export function Harness({ entries, layout, requested, report }) {
+export function Harness({ entries, layout, requested, report, startAtTail }) {
  const region = useRef(null), area = useRef(null);
- const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey:'synthetic'});
+ const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey:'synthetic',startAtTail});
  report(window);
  return React.createElement('div',{ref:region,'data-region':true},React.createElement('div',{ref:area,'data-area':true},window.pieces.map(piece=>piece.kind==='entry' ? React.createElement('div',{key:entries[piece.index].key,'data-lo-entry-key':entries[piece.index].key,'data-record-id':entries[piece.index].recordIds[0]}) : React.createElement('div',{key:'spacer:'+piece.start,'data-spacer':true,style:{height:piece.height}}))));
 }`,
@@ -120,11 +120,13 @@ async function mounted(
 	requested,
 	chosenLayout = null,
 	chosenEntries = entries,
+	startAtTail = false,
 ) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	let current;
+	let first;
 	const layout = chosenLayout ?? {
 		begin() {},
 		commit() {
@@ -144,7 +146,9 @@ async function mounted(
 				entries: chosenEntries,
 				requested,
 				layout,
+				startAtTail,
 				report: (value) => {
+					first ??= value;
 					current = value;
 				},
 			}),
@@ -154,12 +158,66 @@ async function mounted(
 		host,
 		root,
 		get: () => current,
+		first,
 		close: async () => {
 			await act(async () => root.unmount());
 			host.remove();
 		},
 	};
 }
+
+test("the first tail projection skips distant mounts but keeps state leases and the latest row", async (t) => {
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+	};
+	const pinned = entries.map((entry, i) => ({ ...entry, unsafe: i === 0 }));
+	const height = window.innerHeight;
+	t.after(() => {
+		window.innerHeight = height;
+	});
+	window.innerHeight = 100;
+	const view = await mounted(true, layout, pinned, true);
+	try {
+		const mountedIndices = (state) =>
+			state.pieces.filter((p) => p.kind === "entry").map((p) => p.index);
+		// The very first projection matters: the settled DOM alone masks the
+		// cost of building 60 entries and immediately throwing 49 away.
+		assert.deepEqual(
+			mountedIndices(view.first),
+			[0, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
+		);
+		assert.deepEqual(mountedIndices(view.get()), mountedIndices(view.first));
+	} finally {
+		await view.close();
+	}
+	for (const [outer, tail, held] of [
+		[0, true, null],
+		[1500, true, null],
+		[100, false, null],
+		[100, true, "r30"],
+	]) {
+		window.innerHeight = outer;
+		const control = await mounted(
+			true,
+			{ ...layout, heldId: () => held },
+			entries,
+			tail,
+		);
+		try {
+			assert.equal(
+				control.first.enabled,
+				false,
+				`outer=${outer} tail=${tail} held=${held}`,
+			);
+			assert.equal(control.first.pieces.length, entries.length);
+			assert.equal(control.get().enabled, true, "measured pane wins on commit");
+		} finally {
+			await control.close();
+		}
+	}
+});
 
 test("flag off mounts all entries without window measurement or coordinator transactions", async () => {
 	reads = 0;

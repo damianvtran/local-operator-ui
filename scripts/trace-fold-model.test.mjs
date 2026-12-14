@@ -1346,6 +1346,49 @@ test("a turn's foot counts its own actions, and names its first failure", () => 
 	);
 });
 
+test("an append preserves all unchanged answer props, never a changed tally or jump", () => {
+	const rows = Array.from({ length: 30 }, (_, index) => [
+		{ record: { id: `u${index}`, kind: "user" }, gap: "turn" },
+		{ record: { id: `a${index}`, kind: "assistant" }, closesTurn: true },
+	]).flat();
+	const options = { failedOf: () => false, isAction: () => false };
+	const before = turnFeet(rows, options);
+	const next = turnFeet(
+		[...rows, { record: { id: "send", kind: "user" }, gap: "turn" }],
+		{
+			...options,
+			previous: before,
+		},
+	);
+	assert.equal(next.size, 30);
+	assert.equal(
+		[...next].filter(([id, foot]) => before.get(id) !== foot).length,
+		0,
+	);
+
+	const steps = ["t1", "t2", "answer"].map((id) => ({
+		record: { id },
+		closesTurn: id === "answer",
+	}));
+	const tally = {
+		isAction: (row) => !row.closesTurn,
+		failedOf: (row) => row.record.id === "t1",
+		durationOf: () => 1,
+	};
+	const previous = turnFeet(steps, tally);
+	for (const change of [
+		{ isAction: (row) => row.record.id === "t1", durationOf: () => 2 },
+		{ failedOf: () => true },
+		{ failedOf: (row) => row.record.id === "t2" },
+		{ durationOf: () => null },
+	]) {
+		const fresh = turnFeet(steps, { ...tally, ...change });
+		const updated = turnFeet(steps, { ...tally, ...change, previous });
+		assert.notDeepEqual(fresh, previous);
+		assert.deepEqual(updated, fresh);
+	}
+});
+
 /* --------------------------- the run's pictures --------------------------- */
 
 /**

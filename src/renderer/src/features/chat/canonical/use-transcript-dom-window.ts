@@ -156,6 +156,7 @@ export function useTranscriptDomWindow({
 	requested,
 	minSlots = TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	contentPresent = true,
+	startAtTail = false,
 	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
@@ -167,6 +168,8 @@ export function useTranscriptDomWindow({
 	/** Optional lower slot threshold (e.g. short transcripts with huge char count). */
 	minSlots?: number;
 	contentPresent?: boolean;
+	/** False while a saved reader position needs the original unwindowed mount. */
+	startAtTail?: boolean;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
@@ -342,11 +345,27 @@ export function useTranscriptDomWindow({
 	);
 	// Small/medium conversations stay intrinsic; estimates must not defeat mb-auto.
 	const viewportHeight = viewport.bottom - viewport.top;
+	// A new tail, including a short page growing past the window threshold,
+	// used to mount every entry just to measure the scroller, then tear most
+	// of them down before paint. The whole window bounds the pane from above;
+	// use it for the first reversed-tail slice only. The same layout effect
+	// still measures and corrects the slice before paint. Never guess where a
+	// returning reader was, or bypass a lease/fallback.
+	const initialTail =
+		reason === null &&
+		contentPresent &&
+		startAtTail &&
+		held === null &&
+		viewportHeight === 0 &&
+		viewport.width === 0 &&
+		typeof window !== "undefined";
+	const sliceHeight = initialTail ? window.innerHeight : viewportHeight;
+	const totalHeight = prefix[prefix.length - 1];
 	const enabled =
 		reason === null &&
 		entries.length > minSlots &&
-		viewportHeight > 0 &&
-		prefix[prefix.length - 1] > viewportHeight * 3;
+		sliceHeight > 0 &&
+		totalHeight > sliceHeight * 3;
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
@@ -368,14 +387,20 @@ export function useTranscriptDomWindow({
 		}
 	}
 	const overscanPx =
-		viewportHeight >= 300
-			? Math.max(TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX, viewportHeight)
-			: viewportHeight;
+		sliceHeight >= 300
+			? Math.max(TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX, sliceHeight)
+			: sliceHeight;
 	prefixRef.current = prefix;
 	overscanRef.current = overscanPx;
 	enabledRef.current = enabled;
 	const pieces = enabled
-		? windowSegments(prefix, viewport.top, viewport.bottom, overscanPx, leases)
+		? windowSegments(
+				prefix,
+				initialTail ? totalHeight - sliceHeight : viewport.top,
+				initialTail ? totalHeight : viewport.bottom,
+				overscanPx,
+				leases,
+			)
 		: entries.map((_, index) => ({ kind: "entry" as const, index }));
 	const entriesKey = useMemo(
 		() => (enabled ? entries.map((entry) => entry.key).join(",") : ""),

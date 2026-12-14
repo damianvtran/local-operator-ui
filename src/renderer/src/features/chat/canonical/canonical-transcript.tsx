@@ -6810,6 +6810,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * values are read by ID (`feet.get(row.record.id)`), so the
 	 * stale-by-identity map this holds between tokens is the same map.
 	 */
+	const previousFeet = useRef<ReadonlyMap<string, TurnFoot> | undefined>(
+		undefined,
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt from `visible` only when the content signature above moves; a `visible` dependency would rebuild it on every streamed token, which is the per-token cost this memo exists to remove.
 	const feet = useMemo(() => {
 		dbgFeetRebuilds.count += 1;
@@ -6825,6 +6828,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			runsOf(visible).map((run) => visible[run.openingIndex].record.id),
 		);
 		return turnFeet(visible, {
+			previous: previousFeet.current,
 			/*
 			 * `isFailedResult`, not `isError` alone: a `send` that settled `mailbox` or
 			 * `unconfirmed` is a non-failure the core leaves `is_error` false for, and the
@@ -6846,6 +6850,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			opensRun: (row) => openerIds.has(row.record.id),
 		});
 	}, [rowsKey]);
+	useLayoutEffect(() => {
+		previousFeet.current = feet;
+	}, [feet]);
 
 	/*
 	 * An empty transcript must not claim the column's free space - UNLESS the
@@ -9485,6 +9492,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
 			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 		contentPresent: !holdPlaceholder && !collapsed,
+		startAtTail: restoredScroll?.pinned !== false,
 		slotElementsRef,
 	});
 	mountAdapter.current = domWindow;
