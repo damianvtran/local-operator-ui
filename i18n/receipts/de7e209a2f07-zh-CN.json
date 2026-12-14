@@ -1,0 +1,104 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-zh-CN",
+  "locale": "zh-CN",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+  },
+  "checks": "你 register (zero 您); full-width prose punctuation and double-mark ellipsis (……) verified; zero spaces between CJK and Latin tokens; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; NFC; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "zh-CN": "04a5b4392e5c0b4df6df65cf2db05e6748176f213cb8321504aa59ab55f9fdab"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "zh-CN": "a8d30e383523d55623832e45389b20a0b7a8eda67d3364b16aea48f56339f32c"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "zh-CN": "d66b2e648f00ff0eb60605e3cfec87dbc2a58ece4cf3cbfd69841f277e637dd0"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "zh-CN": "928f00629721c1d09264833fecec81364463075923e3488c4a68dc3abb355fa0"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.installer.setup_cause.disk_full",
+          "current": "安装后端时，这台电脑的磁盘空间已用尽。请腾出一些空间后重试。",
+          "issue": "Retains pre-existing “请” where English has no “please” (zh-CN style guide reserves “请” for source “please”), unlike sibling not_started and file_missing.",
+          "suggestion": "安装后端时，这台电脑的磁盘空间已用尽。腾出一些空间后重试。"
+        }
+      ]
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "zh-CN": "4ac667d723333de50bdd90303d15e82e9ae46464db992c3e68a0bc05945636b0"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "zh-CN": "78b63ab27da7b6f7cef59df61757552bb29ac293cf4cab624caab35f0f1a3651"
+      },
+      "findings": []
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "zh-CN": "990d4cf78e419a0320754a44372b7227315f8a607b8e3794bda80ff5bfbf6690"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "zh-CN": "c46d576908a11db7eb921cad37f5b3ff06837e12871b1fd1f83a3845b1cd3b67"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "zh-CN": "f7fdeb913ae10dc0898abb0c5618859859d195d09c45b22d93f471bf5f8a4bee"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.settings.aida_guide.description",
+          "current": "{name}是Local Operator的主要向导。向她询问如何配置插件、组建智能体团队、导入对话或优化工作流。",
+          "issue": "Omits “your” from “your primary guide to Local Operator”, reading slightly as “Local Operator’s primary guide”.",
+          "suggestion": "{name}是你使用Local Operator的主要向导。向她询问如何配置插件、组建智能体团队、导入对话或优化工作流。"
+        }
+      ]
+    }
+  }
+}
