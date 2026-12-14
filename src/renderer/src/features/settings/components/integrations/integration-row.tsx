@@ -314,7 +314,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-status={row.status}
 			className={cn(
 				grouped && "ms-9 border-b-0 py-0",
-				grouped && (separated ? "mt-3 border-t border-hairline pt-3" : "mt-1"),
+				grouped && (separated ? "mt-3 border-t border-hairline pt-3" : "mt-2"),
 				highlighted &&
 					nameMode !== "header" &&
 					(grouped

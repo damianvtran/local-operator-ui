@@ -204,6 +204,7 @@ const ALIASES = new Map([
 	["google-developer-knowledge", "gdk developer docs"],
 	["github", "git pull request pr"],
 	["gitlab", "git merge request mr"],
+	["minerva", "aml fraud risk compliance screening"],
 	["cloudflare", "cf workers dns pages r2 kv d1"],
 	["datadog", "dd logs metrics traces monitoring apm incidents"],
 	["asana", "tasks projects portfolios"],
