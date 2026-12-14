@@ -663,7 +663,7 @@ type UseMessageInputOptions = {
 		onEchoPainted?: () => void,
 		options?: { delivery?: DeliveryMode | null },
 	) => SendOutcome | Promise<SendOutcome>;
-	scrollToBottom?: () => void;
+	scrollToBottom?: (source?: "echo") => void;
 };
 
 /**
@@ -1358,11 +1358,11 @@ export const useMessageInput = ({
 						 * message out of sight. Sending IS the request for the newest
 						 * row, so the composer asks for the tail here, with the echo,
 						 * rather than on receipt: by then the reader may have scrolled
-						 * again, and a scroll at settle would override that. The flight
-						 * is a no-op for a sender already at the tail, snaps under
-						 * reduced motion, and a gesture during it cancels it.
+						 * again, and a scroll at settle would override that. We're still
+						 * inside the echo batch: the page can capture the old viewport
+						 * before the transcript makes room for the new turn.
 						 */
-						scrollToBottom?.();
+						scrollToBottom?.("echo");
 					},
 					options,
 				);
