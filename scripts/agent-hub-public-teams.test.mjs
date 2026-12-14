@@ -791,6 +791,7 @@ test("recommendations follow listing ids only, keep the curated order and previe
 		...TEAM_ROWS[0],
 		id,
 		name: `renamed-${index}`,
+		label: "Unexpected catalogue metadata",
 		members: [{ role: `evidence-reviewer-${index}`, kind: "agent", count: 1 }],
 	}));
 	const namesake = { ...TEAM_ROWS[1], name: "software-development" };
@@ -817,6 +818,7 @@ test("recommendations follow listing ids only, keep the curated order and previe
 		);
 		assert.deepEqual(mounted.hubRequests, ["list"]);
 		const [first, second] = document.querySelectorAll(previewSelector);
+		assert.equal(computeAccessibleName(first), "Renamed 0");
 		assertIllustration(first, "@min-[30rem]/hub:size-20");
 		for (const [index, trigger] of [first, second].entries()) {
 			await act(async () => trigger.click());
@@ -849,6 +851,7 @@ test("recommendations follow listing ids only, keep the curated order and previe
 		assert.deepEqual(mounted.hubRequests, ["list", "get", "get"]);
 		const search = document.querySelector('input[type="search"]');
 		for (const [query, expected] of [
+			["Unexpected catalogue metadata", []],
 			["evidence reviewer 2", ["renamed-2"]],
 			["software development", ["software-development"]],
 			["guardrails", ["software-development"]],
@@ -1121,10 +1124,8 @@ test("a failed Add stays with the requesting dialog above its brief, then follow
 
 test("the prose about a name paints the derived form too", async () => {
 	/*
-	 * A SOURCE pin for the three surfaces this suite has no mount for: the delist
-	 * confirmation and the action-failure alert on the details page, the card
-	 * container's alert, and the roster's own failure sentence (whose fallback is
-	 * unreachable in the roster harness, whose transport always carries a message).
+	 * A SOURCE pin for the agent details and card surfaces this suite has no mount
+	 * for. Private team actions and refusals are exercised on the mounted roster.
 	 * The idiom is `agent-hub-org-sharing.test.mjs`'s own for that page.
 	 */
 	const details = read(
@@ -1196,26 +1197,6 @@ test("the prose about a name paints the derived form too", async () => {
 		container,
 		/hubDisplayName\(agent\.name\),/,
 		"the alert is composed from the derived name",
-	);
-
-	const roster = read(
-		"src/renderer/src/features/agent-hub/components/org-teams-list.tsx",
-	);
-	/*
-	 * THE PULL CONTROLS' PROSE, now that the sentences are catalogue copy: the pin
-	 * follows the KEY and checks that the catalogue is what carries the wording.
-	 * The subject is still for the roster to supply — the English template has a
-	 * `{name}` slot, and the name put in it is the hub's own `name` field.
-	 */
-	assert.match(
-		roster,
-		/t\(\s*"ui\.hub\.pages\.teams\.add_named",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
-		"the accessible name is composed from the derived name",
-	);
-	assert.match(
-		roster,
-		/t\(\s*"ui\.hub\.teams\.pull_failed",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
-		"the failure sentence is composed from the derived name",
 	);
 });
 

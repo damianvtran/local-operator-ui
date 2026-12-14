@@ -1,3 +1,5 @@
+import type { HubTeam } from "@shared/api/radient/types";
+
 /**
  * The display name a hub listing paints for a hub KEY.
  *
@@ -5,9 +7,9 @@
  *
  * The hub's public documents carry NO label field: a published team or agent is
  * addressed by a lowercase key (`data-quality`, `content-writer`,
- * `mathematician`) and `name` is the only spelling the wire has. Every listing
- * therefore DERIVES the human form, and one place owns that derivation so a team
- * cannot read two ways a tab apart.
+ * `mathematician`) and `name` is the only spelling the public wire has. Private
+ * team listings may also supply their own catalogue label. Neither scope reads
+ * this machine's labels, which can refer to unrelated teams with the same key.
  *
  * ## The derivation, copied from the core runtime
  *
@@ -25,26 +27,17 @@
  * field for the case a human does choose — inventing typography for it would be
  * noise.
  *
- * THE HUB HAS NO LABEL FIELD AT ALL, so the derived form IS the canonical
- * display: a lowercase `content` sitting between `Data Quality` and `Support
- * Desk` reads as a defect rather than as restraint, and there is no stored label
- * for a reader to have chosen instead. This surface therefore paints the derived
- * form for EVERY published key — teams and agents alike, which is why one helper
- * serves both — and keeps the KEY where the surface addresses it by name (the
- * rename notices quote the exact identifiers a reader may need to look up).
+ * On the Hub, prefer the published label alone when available, otherwise use
+ * the derived form even for single-word keys. A lowercase `content` sitting
+ * between `Data Quality` and `Support Desk` reads as a defect.
  *
  * ## What "by name" means, because it is narrower than it looks
  *
- * The raw key survives in exactly two places: text a reader is meant to match
- * against the HUB's own spelling, and the ROSTER SLOTS a team's document stores
- * (`qa-tester`, `manager`) — a slot is a role the team composition names, and
- * the hub's own team pages spell those raw, so deriving them here would invent a
- * convention the catalogue does not have. It does NOT survive in the prose about
- * a NAME — an alert, a confirmation or a button's accessible name paints the
- * derived form, or one row reads two ways on one screen (design round 1 asked
- * for this explicitly; agent review round 1, m4). An ordinary Add confirms the
- * display name of the team the registry stored. A rename or collision still
- * quotes both exact spellings for comparison with `lop teams list`.
+ * Role slots (`qa-tester`, `manager`) keep their raw spelling even when their
+ * keys match a team. Only references to teams in the same private catalogue
+ * resolve to their labels. Alerts, confirmations and accessible names use the
+ * same display form as the tile. A rename or collision still quotes both exact
+ * spellings for comparison with `lop teams list`.
  */
 
 /**
@@ -95,11 +88,14 @@ export const deriveHubDisplayName = (key: string): string =>
 		)
 		.join(" ");
 
-/**
- * What every hub listing paints for one published key.
- *
- * The derived form, always — see the divergence note above; a key the hub has
- * never been given a label for has no other spelling to fall back to.
- */
+/** Public listings and the fallback for older organization listings. */
 export const hubDisplayName = (key: string): string =>
 	deriveHubDisplayName(key);
+
+/** Wire metadata is unvalidated. Never coerce malformed labels into visible text. */
+export const orgTeamLabel = (label: unknown): string | undefined =>
+	typeof label === "string" ? label.trim() || undefined : undefined;
+
+export const orgTeamDisplayName = (
+	team: Pick<HubTeam, "name" | "label">,
+): string => orgTeamLabel(team.label) ?? hubDisplayName(team.name);

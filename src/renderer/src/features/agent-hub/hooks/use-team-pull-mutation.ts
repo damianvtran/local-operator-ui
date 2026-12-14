@@ -42,8 +42,9 @@ export type TeamPullVariables = {
 	teamId: string;
 	/** The organization the caller believes owns it, when known (§4.5). */
 	tenantId?: string;
-	/** The published name, for the one sentence this pull shows before it knows more. */
+	/** The key stays separate from the private catalogue label for rename diagnostics. */
 	name?: string;
+	label?: string;
 };
 
 export const useTeamPullMutation = () => {
@@ -64,11 +65,14 @@ export const useTeamPullMutation = () => {
 			/*
 			 * The report comes from the wire's own fields, and the wire shape is the
 			 * defect this reads around (Q-1): `invalid_name` is a boolean flag, so it is
-			 * read as one and the name to quote comes from `renamed_from`. Every sentence
-			 * below is derived locally from those two fields; nothing is inferred from a
-			 * field the server does not send.
+			 * read as one and the name to quote comes from `renamed_from`. Only an
+			 * ordinary Add can use the private listing's label.
 			 */
-			const report = describePulledTeam(data.result, variables.name);
+			const report = describePulledTeam(
+				data.result,
+				variables.name,
+				variables.tenantId ? variables.label : undefined,
+			);
 			if (report.level === "warning") {
 				showWarningToast(report.message);
 			} else {
