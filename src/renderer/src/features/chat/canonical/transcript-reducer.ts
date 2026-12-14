@@ -5847,6 +5847,9 @@ function parseCollapsedLabelKind(
 
 type CollapsedSpan = Extract<TranscriptRecord, { kind: "collapsed_segment" }>;
 
+/** View-local reads, keyed by raw start id. Never part of a cached transcript. */
+export type ExpandingSpans = ReadonlyMap<string, { spanEndId: string }>;
+
 function projectCollapsedSegment(
 	seg: DesktopCollapsedSegment,
 	journalMode: boolean | undefined,
@@ -6010,11 +6013,17 @@ function reconcileCollapsedSpans(
 	state: TranscriptState,
 	incoming: CollapsedSpan[],
 	tailRead: boolean,
+	expanding: ExpandingSpans | undefined,
 ): Set<CollapsedSpan> {
 	const retired = new Set<CollapsedSpan>();
 	const starts = new Map<string, CollapsedSpan>();
 	const ends = new Map<string, CollapsedSpan>();
-	const indexed: { first: number; last: number; row: CollapsedSpan }[] = [];
+	const indexed: {
+		first: number;
+		upper: number;
+		exact: boolean;
+		row: CollapsedSpan;
+	}[] = [];
 	for (const row of state.records) {
 		if (
 			row.kind !== "collapsed_segment" ||
@@ -6032,8 +6041,16 @@ function reconcileCollapsedSpans(
 		const last =
 			state.journalPositions?.get(row.spanEndId)?.seq ??
 			(stamped ? row.lastSeq : undefined);
-		if (first !== undefined && last !== undefined && first <= last)
-			indexed.push({ first, last, row });
+		if (first === undefined) continue;
+		if (last !== undefined) {
+			if (first <= last) indexed.push({ first, upper: last, exact: true, row });
+		} else if (row.spanBeforeId) {
+			// This read ended strictly BEFORE the named raw entry. Its current
+			// coordinate can prove containment, never an exact end or the reverse.
+			const before = state.journalPositions?.get(row.spanBeforeId)?.seq;
+			if (before !== undefined && first < before)
+				indexed.push({ first, upper: before, exact: false, row });
+		}
 	}
 	// The viewport can include unplaced rows. Only real ordinals in the current
 	// domain can participate in the ordered sweep; never sort by times or ids.
@@ -6042,6 +6059,15 @@ function reconcileCollapsedSpans(
 	for (const next of incoming) {
 		const head = starts.get(next.spanStartId);
 		const tail = ends.get(next.spanEndId);
+		// A shorter request and a wider replacement share a synthetic id. The
+		// reply may only consume the interval it actually asked to hydrate.
+		if (
+			head &&
+			expanding?.get(head.spanStartId)?.spanEndId === head.spanEndId
+		) {
+			retired.add(next);
+			continue;
+		}
 		// row_count is NOT an ordinal distance: silent bookkeeping can be
 		// filtered differently by cold and indexed projections of the same span.
 		const covered = new Set<CollapsedSpan>();
@@ -6066,16 +6092,16 @@ function reconcileCollapsedSpans(
 			next.lastSeq !== undefined
 		) {
 			// The wire orders its non-overlapping segments by journal position.
-			while (cursor < indexed.length && indexed[cursor].last < next.firstSeq)
+			while (cursor < indexed.length && indexed[cursor].upper < next.firstSeq)
 				cursor++;
 			for (
 				let i = cursor;
 				i < indexed.length && indexed[i].first <= next.lastSeq;
 				i++
 			) {
-				const { first, last, row } = indexed[i];
-				if (first >= next.firstSeq && last <= next.lastSeq) covered.add(row);
-				else if (first <= next.firstSeq && last >= next.lastSeq)
+				const { first, upper, exact, row } = indexed[i];
+				if (first >= next.firstSeq && upper <= next.lastSeq) covered.add(row);
+				else if (exact && first <= next.firstSeq && upper >= next.lastSeq)
 					retired.add(next);
 			}
 		}
@@ -6100,6 +6126,7 @@ function reconcileCollapsedSpans(
 		for (const row of covered) {
 			if (
 				row.continuationAfterId !== undefined ||
+				expanding?.get(row.spanStartId)?.spanEndId === row.spanEndId ||
 				state.hydratedSpans?.has(row.spanStartId)
 			)
 				retired.add(next);
@@ -6204,6 +6231,8 @@ export function applyHistoryPage(
 		 * mid-turn narration split cleanly around the newly returned prose rows.
 		 */
 		replaceCollapsed?: boolean;
+		/** The hook's live disclosure bounds at merge time, not dispatch time. */
+		expandingSpans?: ExpandingSpans;
 		keepPaging?: boolean;
 		/**
 		 * The receipt high-water mark the pane had when THIS read was dispatched.
@@ -6717,6 +6746,7 @@ export function applyHistoryPage(
 					projectedSegments,
 					options.pagedBefore === undefined &&
 						(options.authoritative === true || options.keepPaging === true),
+					options.expandingSpans,
 				)
 			: undefined;
 	const incomingSegments = retired?.size
