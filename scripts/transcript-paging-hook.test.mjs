@@ -695,6 +695,50 @@ test("stream wraps preserve every real wheel or touch step, even before scroll d
 	}
 });
 
+test("a retained disclosure cannot undo a coasting step when a wrap beats scroll dispatch", (t) => {
+	t.mock.method(performance, "now", () => 9000);
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollTop: 0,
+		scrollHeight: 6000,
+	});
+	t.after(hook.close);
+	let growth = 0;
+	const row = hook.scroller.querySelector("[data-record-id]");
+	row.getBoundingClientRect = () => {
+		const top = 120 - growth - hook.scrollTop;
+		return { top, bottom: top + 100 };
+	};
+	hook.readerInput(-2);
+	reach(hook, -2);
+	hook.emitInput("scrollend");
+	// A disclosure keeps this transaction alive on the same input revision.
+	const release = hook.layout.retainMotion();
+	hook.layout.begin();
+	hook.layout.commit();
+	assert.equal(hook.layout.heldId(), "held-row");
+
+	hook.setScrollTop(-82); // compositor advance, no new wheel or scroll event
+	for (const wrap of [45, 22]) {
+		const mutation = hook.layout.captureMutation(false);
+		hook.layout.begin();
+		growth += wrap;
+		hook.setScrollHeight(6000 + growth);
+		hook.bumpRowCount(0);
+		mutation?.commit();
+		// Short panes have no second, windowed commit to repair a missed wrap.
+		assert.equal(hook.scrollTop, -82 - growth, "only subtract the wrap");
+		hook.layout.commit();
+		assert.equal(hook.scrollTop, -82 - growth, "keep the coasting step");
+	}
+	assert.deepEqual(hook.writes, [-127, -149]);
+	assert.equal(hook.layout.heldId(), "held-row", "the motion lease survives");
+	release();
+	hook.scrollEvent();
+	hook.emitInput("scrollend");
+	assert.equal(hook.layout.heldId(), "held-row", "hold the new landing");
+});
+
 test("a delayed prepend restores only a proven origin shift, not the preceding or latest PageUp", async (t) => {
 	for (const step of [0, 20]) {
 		for (const shift of [0, 4419]) {

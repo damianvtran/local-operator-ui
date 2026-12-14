@@ -1062,7 +1062,11 @@ export function useScrollPaging({
 						(!prepend &&
 							(!motion ||
 								motion.source === "key" ||
-								(motion.phase !== "moving" && !pendingTravel())))
+								// More wraps can land after the first correction rebased
+								// the offset but before scroll delivers the native step.
+								(motion.phase !== "moving" &&
+									!motion.pendingStep &&
+									!pendingTravel())))
 					)
 						return null;
 					const el = containerRef.current;
@@ -1125,6 +1129,9 @@ export function useScrollPaging({
 							if (motion && step !== 0) {
 								motion.pendingStep = (motion.pendingStep ?? 0) + step;
 								anchor.current.sample = null;
+								// The write rebased pendingTravel() before scroll dispatch.
+								// A retained disclosure must not restore the pre-step row.
+								layout.drop();
 							}
 						},
 					};
