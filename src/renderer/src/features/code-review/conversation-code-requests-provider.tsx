@@ -38,6 +38,7 @@ export const ConversationCodeRequestsProvider: FC<{
 		query,
 		enabled,
 		available,
+		ledgerIdentity,
 		feedRevision,
 		refused: denied,
 		stale,
@@ -92,6 +93,14 @@ export const ConversationCodeRequestsProvider: FC<{
 		return {
 			observe,
 			rows: index,
+			ledgerIdentity,
+			// The compact sample can drop a match a render before its observer
+			// enables the full read. Only a current, finished scan settles a miss.
+			refreshing:
+				!enabled ||
+				behind ||
+				(!current && isFetching) ||
+				current?.scan_state === "refreshing",
 			refused: blocked,
 			compactBehind,
 			intent: () => {
@@ -124,6 +133,8 @@ export const ConversationCodeRequestsProvider: FC<{
 		sessionId,
 		observe,
 		index,
+		ledgerIdentity,
+		behind,
 		blocked,
 		compactBehind,
 		retryRefused,
@@ -177,5 +188,5 @@ const ConversationPreview: FC<
 		}, SCAN_POLL_MS);
 		return () => clearTimeout(timer);
 	}, [settled, cached, phase, row?.stale, refetch]);
-	return children(row, waiting || scanning);
+	return children(waiting || scanning);
 };

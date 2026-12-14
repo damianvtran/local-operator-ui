@@ -309,6 +309,8 @@ export function useCodeRequestsQuery(
 		enabled,
 		query,
 		available: capable && provided,
+		// A display snapshot must expire with this session's cache entry too.
+		ledgerIdentity: entry,
 		feedRevision: entry && feedRevisions.get(entry),
 		refused:
 			backendErrorKind(query.failureReason) === "unauthorized" ||
