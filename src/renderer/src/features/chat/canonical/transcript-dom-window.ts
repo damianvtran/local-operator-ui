@@ -17,12 +17,15 @@ export type EntryDescriptor = {
 	unsafe?: boolean;
 	omitted?: boolean;
 	collapsed?: boolean;
+	/** The summary's data-record-id, independent of its slot key and hidden children. */
+	summaryId?: string;
 	estimateKind?: string;
 	gapPx?: number;
 	estimateType?: string;
 	estimateText?: string;
 	/** Measured by the slot, but not part of the width-based body heuristic. */
 	estimateMarkHeight?: number;
+	estimateBodyClamp?: number;
 };
 
 /**
@@ -232,6 +235,7 @@ export function estimateEntryHeight(
 	text: string,
 	gap: number,
 	width: number,
+	bodyClamp?: number,
 ): number {
 	const columns = Math.max(24, Math.floor((width || 810) / 7.2));
 	// Scan newlines via native `indexOf` (SIMD-accelerated) without allocating
@@ -251,7 +255,12 @@ export function estimateEntryHeight(
 	if (kind === "fold" || kind === "turn") return gap + Math.max(20, lines * 20);
 	if (kind === "tool" || kind === "custom")
 		return gap + Math.max(20, lines * 20);
-	return gap + lines * 22.4 + (kind === "user" ? 48 : 32);
+	const body = lines * 22.4;
+	// Estimate the collapsed prose plus its disclosure (34px in the measured
+	// user-turn-clamp fixture), never clamp a measured slot or its outer gap.
+	if (kind === "user" && bodyClamp !== undefined && body > bodyClamp)
+		return gap + bodyClamp + 34 + 48;
+	return gap + body + (kind === "user" ? 48 : 32);
 }
 
 /**
@@ -271,6 +280,7 @@ export function seedEntryEstimates<
 		| "estimateType"
 		| "estimateText"
 		| "estimateMarkHeight"
+		| "estimateBodyClamp"
 		| "omitted"
 	>,
 >(
@@ -316,6 +326,7 @@ export function seedEntryEstimates<
 								entry.estimateText ?? "",
 								entry.gapPx ?? 0,
 								width,
+								entry.estimateBodyClamp,
 							) + (entry.estimateMarkHeight ?? 0)
 						: entry.estimate;
 			const height = Math.max(0, rawHeight);

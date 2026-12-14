@@ -2,12 +2,8 @@ import { formatNumber, t } from "@shared/i18n";
 /**
  * The tab's Board view: one column per status, cards of facts.
  *
- * WHAT A CARD SAYS, from the feature's own derivations rather than inline
- * formatting: the name, the meta chips `listRowMeta` already produces for the
- * list ("due Oct 15", "13 pt", "milestones 2/5", "2 live" — ONE derivation,
- * two surfaces, so a card and its list row cannot state two different facts),
- * the progress age with the stale badge, and an OVERDUE chip for a target day
- * that has passed with the work unfinished (`projectOverdue`).
+ * A single run of cards per status by default. The facts come from the
+ * same derivations as the list and detail; only Display changes the layout.
  *
  * COLUMNS REORDER BY THEIR HEADER, AND NOTHING ELSE DRAGS: a card's status
  * still moves through the card menu's `Set status` action, stated in the design
@@ -34,11 +30,8 @@ import { formatNumber, t } from "@shared/i18n";
  * with their columns, and the columns inside a band keep their own bounded
  * vertical scrollers (the per-column height cap from slice 3).
  *
- * COLUMNS ARE GROUPED BY TEAM, the same `groupByTeam` rule the list and the
- * timeline run: each team's cards sit under a strap pinned at the top of the
- * band scrollport (`top-0`), so the team you are reading stays named while its
- * cards pass under, and the next strap pushes the previous out — the ordinary
- * sticky contract.
+ * GROUPING IS OPTIONAL: each team's cards sit under a strap pinned at the
+ * top of the band scrollport. The next strap pushes the previous out.
  *
  * THE LIVE CHIP IS A POPOVER, and it is the board's own door into a
  * conversation: the listing carries session COUNTS, not ids, so the popover
@@ -72,16 +65,14 @@ import {
 } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-/*
- * THE UNION OF TWO SIDES, both of which changed this import block: the card
- * click target (`fix(projects): make the whole board card the click target`,
- * #616) brings `KeyboardEvent` for its card handler, and this branch brings
- * the grip, the pointer and layout-effect surface for the column reorder.
- * `KeyboardEvent` stays the React alias both sides use, so the grip handler
- * below reads it unaliased; aliasing it twice was the conflict's only real
- * choice and this is the one that keeps one name for one type.
- */
-import { GripVertical, MoreHorizontal } from "lucide-react";
+import {
+	CalendarDays,
+	CircleAlert,
+	GripVertical,
+	MessageCircle,
+	MoreHorizontal,
+	Users,
+} from "lucide-react";
 import type {
 	FC,
 	KeyboardEvent,
@@ -106,7 +97,9 @@ import {
 	boardProgressText,
 	groupByTeam,
 	listRowMeta,
+	milestoneCountLabel,
 	progressAge,
+	progressAgePhrase,
 	projectDisplayName,
 	projectOverdue,
 	projectStatusMeta,
@@ -117,9 +110,12 @@ import {
 	writeBoardColumnOrder,
 } from "../project-model";
 import { todayUtcMs } from "../timeline-model";
+import { ProjectStatusIcon } from "./project-status-icon";
 
 type ProjectBoardProps = {
 	projects: DesktopProject[];
+	grouped?: boolean;
+	showEmptyColumns?: boolean;
 	/** Read once per render by the page, the schedules page's own rule. */
 	nowMs: number;
 	onOpen: (project: DesktopProject) => void;
@@ -138,36 +134,18 @@ type ProjectBoardProps = {
 	teamLabelFor?: (slug: string) => string;
 };
 
-/** The column names, in the fixed order the derivation returns them in. */
-const COLUMN_NOTE: Record<string, string> = {
-	get active() {
-		return t("ui.projects.project_board.in_flight");
-	},
-	get paused() {
-		return t("ui.projects.project_board.on_hold");
-	},
-	get done() {
-		return t("ui.projects.project_board.finished");
-	},
-	/* archived has no note on purpose: a note that repeats the label ("Archived
-	 * Archived") is noise, not information (design round 1, D4). */
-};
-
-/**
- * A column's note, or `undefined` for a status that has none.
- *
- * OWN KEYS ONLY (QA round 3, Q10): `column.status` is the daemon's open status
- * vocabulary, so it can be any string - including a name `Object.prototype`
- * answers for. A bare `COLUMN_NOTE["__proto__"]` returns that prototype
- * object, which React refuses as a child (minified error #31) and takes the
- * whole app down; `constructor` / `toString` would print function source.
- * An unknown status has no note, the same answer `projectStatusMeta` gives for
- * its label (`project-model.ts`).
- */
-function columnNote(status: string): string | undefined {
-	return Object.prototype.hasOwnProperty.call(COLUMN_NOTE, status)
-		? COLUMN_NOTE[status]
-		: undefined;
+// The fallback owner can be a bare session key. Keep those addresses in the
+// detail and explicit grouping, not as a repeated byline on every card.
+const OPAQUE_OWNER =
+	/^(?:[\da-f]{12,}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
+function cardTeamLabel(
+	project: DesktopProject,
+	labelFor: (slug: string) => string,
+) {
+	const team = projectTeamName(project);
+	if (!team) return null;
+	const label = labelFor(team);
+	return OPAQUE_OWNER.test(label) ? null : label;
 }
 
 /**
@@ -224,6 +202,8 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 	onDelete,
 	onMove,
 	movingKeys = [],
+	grouped = false,
+	showEmptyColumns = false,
 	teamLabelFor = (name) => name,
 }) => {
 	useI18nLocale();
@@ -233,14 +213,18 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 	 * write falls back to the lifecycle and never fails a reorder.
 	 */
 	const [order, setOrder] = useState<string[]>(readBoardColumnOrder);
-	const columns = boardColumns(projects, order);
-	/*
-	 * THE BANDS: one per team over the WHOLE board (the same `groupByTeam` the
-	 * list's sections use), so every column-cell inside a band reads from the
-	 * shared `columns` derivation — one column order, one set of counts, and a
-	 * team's cards in one band at one scroll point (spec §2).
-	 */
-	const bands = groupByTeam(projects, projectTeamName);
+	const allColumns = boardColumns(projects, order);
+	const columns = showEmptyColumns
+		? allColumns
+		: allColumns.filter((column) => column.projects.length > 0);
+	const bands = grouped
+		? groupByTeam(projects, projectTeamName)
+		: [{ team: null, items: projects }];
+	// Both scrollports must use the same measure. Fill an ordinary board but
+	// keep a sparse board readable and a crowded one horizontally scrollable.
+	const columnStyle = {
+		width: `clamp(min(15rem, 100cqw - 3rem), (100cqw - 3rem - ${Math.max(0, columns.length - 1)} * 0.75rem) / ${Math.max(1, columns.length)}, 22rem)`,
+	};
 	const [drag, setDrag] = useState<DragState | null>(null);
 	const [announcement, setAnnouncement] = useState("");
 	const headerViewportRef = useRef<HTMLDivElement | null>(null);
@@ -363,19 +347,23 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 	} | null>(null);
 	const moving = new Set(movingKeys);
 
-	/**
-	 * Move a column and say so. The order written is the order of the columns on
-	 * SCREEN — a dormant stored rank is not preserved through a reorder (the
-	 * merge rule's other half, see `boardColumns`).
-	 */
+	// A move only permutes VISIBLE slots. Keep empty pipeline columns and
+	// previously ranked side states in place when a window or filter hides them.
 	const commitMove = (status: string, to: number) => {
-		const next = reorderColumnOrder(
-			columns.map((column) => column.status),
-			status,
-			to,
+		const visible = columns.map((column) => column.status);
+		if (!visible.includes(status)) return;
+		const next = reorderColumnOrder(visible, status, to);
+		const full = new Set([
+			...order,
+			...allColumns.map((column) => column.status),
+		]);
+		const slots = new Set(visible);
+		let index = 0;
+		const ranked = Array.from(full, (entry) =>
+			slots.has(entry) ? next[index++] : entry,
 		);
-		setOrder(next);
-		writeBoardColumnOrder(next);
+		setOrder(ranked);
+		writeBoardColumnOrder(ranked);
 		setAnnouncement(
 			t(
 				"ui.projects.project_board.moved_label_column_to_position_indexof_status_1_of_length",
@@ -578,9 +566,8 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 	 *   in the live region (UX round 1, Q-2) - and only when the gesture had
 	 *   actually armed, because a sub-threshold press never announced anything.
 	 * - A DROP THAT LANDS WHERE IT STARTED skips the commit entirely (review
-	 *   round 1, R1-3): writing the on-screen order for a move nobody made
-	 *   would rewrite the store for nothing - and silently drop the stored
-	 *   rank of a dormant column the user never touched - and announcing a
+	 *   round 1, R1-3): writing the order for a move nobody made
+	 *   would rewrite the store for nothing, and announcing a
 	 *   move for it would be a lie. The region is left empty, which is
 	 *   "nothing happened" (UX round 1, U5).
 	 */
@@ -835,44 +822,41 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 								onPointerMove={onHeaderPointerMove}
 								onPointerUp={onHeaderPointerUp}
 								onPointerCancel={onHeaderPointerCancel}
+								style={columnStyle}
 								className={cn(
-									"flex h-11 w-64 shrink-0 cursor-grab items-center justify-between gap-2 rounded-t-md bg-sunken px-3 active:cursor-grabbing",
+									"group/header flex h-11 shrink-0 cursor-grab items-center gap-2 rounded-t-md bg-sunken px-3 active:cursor-grabbing",
+									"bg-linear-to-b from-surface/60 to-transparent forced-colors:bg-none [[data-glass~=canvas]_&]:bg-none",
+									grouped && "rounded-b-md",
 									drag?.status === column.status && "opacity-85",
 								)}
 							>
-								<span className="flex min-w-0 flex-1 items-center gap-1.5">
-									<Button
-										type="button"
-										variant="ghost"
-										size="icon-sm"
-										data-board-column-grip={column.status}
-										aria-label={t(
-											"ui.projects.project_board.move_label_column",
-											{ label: String(meta.label) },
-										)}
-										aria-describedby={BOARD_MOVE_HINT_ID}
-										title={t(
-											"ui.projects.project_board.drag_the_header_or_press_the_arrow_keys_to_move_this_column",
-										)}
-										className="-ml-1.5 cursor-grab text-ink-muted active:cursor-grabbing"
-										onKeyDown={(event) => onGripKeyDown(event, column.status)}
-									>
-										<GripVertical aria-hidden="true" />
-									</Button>
-									<span className="flex min-w-0 items-baseline gap-2">
-										<span className="truncate text-body-sm font-medium text-ink">
-											{meta.label}
-										</span>
-										{columnNote(column.status) && (
-											<span className="truncate text-meta text-ink-muted">
-												{columnNote(column.status)}
-											</span>
-										)}
-									</span>
+								<ProjectStatusIcon status={column.status} />
+								<span
+									className="min-w-0 truncate text-body font-medium text-ink"
+									title={meta.label}
+								>
+									{meta.label}
 								</span>
-								<span className="text-meta text-ink-muted">
-									{column.projects.length}
+								<span className="me-auto text-meta text-ink-muted tabular-nums">
+									{formatNumber(column.projects.length)}
 								</span>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									data-board-column-grip={column.status}
+									aria-label={t("ui.projects.project_board.move_label_column", {
+										label: String(meta.label),
+									})}
+									aria-describedby={BOARD_MOVE_HINT_ID}
+									title={t(
+										"ui.projects.project_board.drag_the_header_or_press_the_arrow_keys_to_move_this_column",
+									)}
+									className="-me-1 cursor-grab text-ink-dim group-hover/header:text-ink-muted active:cursor-grabbing"
+									onKeyDown={(event) => onGripKeyDown(event, column.status)}
+								>
+									<GripVertical aria-hidden="true" />
+								</Button>
 							</header>
 						);
 					})}
@@ -892,9 +876,12 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 						className="pointer-events-none absolute top-3 bottom-3 w-0.5 rounded-full bg-accent"
 					/>
 				)}
-				<div className="flex w-max flex-col">
+				<div className={cn("flex w-max flex-col", !grouped && "h-full")}>
 					{bands.map((band) => (
-						<section key={band.team ?? ""} className="flex flex-col">
+						<section
+							key={band.team ?? ""}
+							className={cn("flex flex-col", !grouped && "min-h-0 flex-1")}
+						>
 							{/*
 							 * THE BAND HEADER = the list's section header, fixed at 32 (`h-8`)
 							 * so the offset below the column row stays a single constant. It is
@@ -911,98 +898,61 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 							 * dimensions): the team stays readable without clipping at the
 							 * window edge.
 							 */}
-							<div
-								data-board-team={band.team ?? ""}
-								className="sticky top-0 z-20 flex h-8 items-center bg-canvas px-3 text-meta"
-							>
-								<span className="sticky start-3 flex min-w-0 max-w-[calc(100cqw-2.25rem)] items-center gap-2">
-									<span className="truncate text-ink">
-										{band.team == null
-											? t("ui.projects.project_model.no_team")
-											: teamLabelFor(band.team)}
+							{grouped && (
+								<div
+									data-board-team={band.team ?? ""}
+									className="sticky top-0 z-20 flex h-8 items-center bg-canvas px-3 text-meta"
+								>
+									<span className="sticky start-3 flex min-w-0 max-w-[calc(100cqw-2.25rem)] items-center gap-2">
+										<span className="truncate text-ink">
+											{band.team == null
+												? t("ui.projects.project_model.no_team")
+												: teamLabelFor(band.team)}
+										</span>
+										<span className="shrink-0 text-ink-muted tabular-nums">
+											{formatNumber(band.items.length)}
+										</span>
 									</span>
-									<span className="shrink-0 text-ink-muted">
-										{band.items.length}
-									</span>
-								</span>
-							</div>
-							{/*
-							 * NO EMPTY-BAND SHAPE SHIPS HERE (design round 2, D4): an earlier draft
-							 * drew a flat line for a team with no tickets, but `groupByTeam`
-							 * omits empty groups by its own rule, so no team without tickets ever
-							 * reaches this map and the state is unrenderable - a branch nothing
-							 * can exercise is dead code, not a guard. The operator's "no empty
-							 * column space for a team with no tickets" is satisfied by the
-							 * omission itself: a zero-ticket team is not a section at all.
-							 *
-							 * THE WELL IS CAPPED AT ONE SCREEN (operator refinement): the section
-							 * never grows past the board viewport - every CELL is its own
-							 * bounded vertical scroller (`max-h` = one screen minus the pinned
-							 * row and this band's header, `100cqh - 92`), so a long queue
-							 * scrolls inside its column while a short one shrinks to content (a
-							 * max, not a height). Cells still cross-stretch to the well's
-							 * tallest, so the band stays one rectangle. NOTHING TRAPS THE
-							 * WHEEL: no `overscroll-behavior` anywhere on this path and no
-							 * `overflow: hidden` between the cells and the strip - a wheel over
-							 * a column that cannot scroll (or has hit its edge) chains to the
-							 * board's own scroller, which is how the next team comes into view.
-							 */}
-							{/*
-							 * THE LANE IS A SURFACE WASH ON GLASS, not a clear well.
-							 *
-							 * Round 2 cleared this well because the card above it carries the
-							 * block veil, and a SECOND INK under a veil breaks AA: ink 5% under
-							 * the veil measured `inkMuted` 4.03:1 on synthwave. The operator's
-							 * report is the other half of that trade: with the well clear the
-							 * board lost its lane structure and read as headers floating on
-							 * the page. The resolution is a token that is NOT ink - a derived
-							 * palette role at `pageAlpha * scale`
-							 * (`--lo-glass-a-lane`: `sunken` x 0.73 dark, `surface` x 0.72
-							 * light). It TRACKS the slider rather than sitting at a fixed alpha:
-							 * round 1 measured the fixed version vanishing at the opaque end
-							 * (ΔE00 0.59 dark at 25, 0.99 light at 0), because the page's own
-							 * alpha moves 0.66 -> 0.96 while a constant does not. The card
-							 * keeps its veil as the only ink layer under its text. Measured over
-							 * all 59 palettes at 80: the lane steps ΔE00 1.82-5.73 off the page
-							 * (floor 1.5), the card steps 4.39-6.37 off the lane (floor 4.0), and
-							 * `inkMuted` on the card holds 5.27:1. The contract asserts all 101
-							 * slider positions; the tightest is 1.53.
-							 *
-							 * THE WELL IS CAPPED AT ONE SCREEN (operator refinement): the
-							 * section never grows past the board viewport - every CELL is its
-							 * own bounded vertical scroller (`max-h` = one screen minus the
-							 * pinned row and this band's header, `100cqh - 92`), so a long
-							 * queue scrolls inside its column while a short one shrinks to
-							 * content (a max, not a height). Cells still cross-stretch to the
-							 * well's tallest, so the band stays one rectangle. NOTHING TRAPS
-							 * THE WHEEL: no `overscroll-behavior` anywhere on this path and no
-							 * `overflow: hidden` between the cells and the strip - a wheel
-							 * over a column that cannot scroll (or has hit its edge) chains to
-							 * the board's own scroller, which is how the next team comes into
-							 * view.
-							 */}
-							<div
-								data-glass-lane=""
-								className="flex gap-3 rounded-md bg-sunken py-2"
-							>
+								</div>
+							)}
+							{/* Keep one independently scrolling well per status. In grouped
+							 * mode only, cap each row below its sticky strap and let wheel
+							 * events chain through short cells to the next team. A glass
+							 * lane under each card's block veil is the tested contrast pair:
+							 * no extra ink layer and no wash bridging adjacent columns. */}
+							<div className={cn("flex gap-3", !grouped && "min-h-0 flex-1")}>
 								{columns.map((column) => {
-									const cards = band.items.filter(
-										(project) => project.status === column.status,
-									);
+									const cards = grouped
+										? band.items.filter(
+												(project) => project.status === column.status,
+											)
+										: column.projects;
 									return (
 										<div
 											key={column.status}
+											data-glass-lane=""
 											data-board-cell={column.status}
 											data-lo-pane-edge-cues=""
-											className="flex max-h-[calc(100cqh-92px)] w-64 shrink-0 flex-col gap-2 overflow-y-auto px-2"
+											style={columnStyle}
+											className={cn(
+												"shrink-0 overflow-y-auto rounded-b-md bg-sunken p-2",
+												grouped
+													? "max-h-[calc(100cqh-76px)] rounded-t-md"
+													: "pt-1",
+											)}
 										>
 											{cards.length > 0 && (
-												<ul className="flex flex-col gap-2">
+												<ul className="flex min-w-0 flex-col gap-2">
 													{cards.map((project) => (
 														<li key={project.id}>
 															<BoardCard
 																project={project}
 																nowMs={nowMs}
+																teamLabel={
+																	!grouped
+																		? cardTeamLabel(project, teamLabelFor)
+																		: null
+																}
 																busy={moving.has(project.id)}
 																onOpen={() => onOpen(project)}
 																onEdit={() => onEdit(project)}
@@ -1029,6 +979,7 @@ export const ProjectBoard: FC<ProjectBoardProps> = ({
 
 type BoardCardProps = {
 	project: DesktopProject;
+	teamLabel: string | null;
 	nowMs: number;
 	busy: boolean;
 	onOpen: () => void;
@@ -1039,6 +990,7 @@ type BoardCardProps = {
 
 const BoardCard: FC<BoardCardProps> = ({
 	project,
+	teamLabel,
 	nowMs,
 	busy,
 	onOpen,
@@ -1047,7 +999,11 @@ const BoardCard: FC<BoardCardProps> = ({
 	onMove,
 }) => {
 	const locale = useI18nLocale();
-	const meta = listRowMeta(project, locale);
+	// Keep milestones, dates and the single sessions door. Descriptions and
+	// estimates have room in detail; they crowd the title out on a small card.
+	const meta = listRowMeta(project, locale).filter(
+		(entry) => entry.key !== "live" && entry.key !== "estimate",
+	);
 	/*
 	 * THE CARD'S CHECK-IN DOOR (design note §1). The capability is read per card
 	 * through the shared react-query cache (one answer for every card), and the
@@ -1071,7 +1027,7 @@ const BoardCard: FC<BoardCardProps> = ({
 	const displayName = projectDisplayName(project);
 	/*
 	 * WHETHER THE TITLE IS ACTUALLY CLIPPED, measured rather than assumed
-	 * (operator, 2026-09-30): the title line is `truncate`, and the tooltip
+	 * (operator, 2026-09-30): the title clamps at two lines, and the tooltip
 	 * that reveals the full text belongs only on a title the column has really
 	 * cut - a panel repeating a fully visible title is noise, and a tab stop
 	 * that reveals nothing is worse.
@@ -1100,7 +1056,10 @@ const BoardCard: FC<BoardCardProps> = ({
 		if (!node) return;
 		const measure = () => {
 			if (!node.isConnected) return;
-			setTitleClipped(node.scrollWidth - node.clientWidth > 0.5);
+			setTitleClipped(
+				node.scrollHeight > node.clientHeight ||
+					node.scrollWidth > node.clientWidth,
+			);
 		};
 		const frame = requestAnimationFrame(measure);
 		const observer = new ResizeObserver(measure);
@@ -1113,6 +1072,7 @@ const BoardCard: FC<BoardCardProps> = ({
 	}, [displayName, titleClipped]);
 	const overdue = projectOverdue(project, todayUtcMs(nowMs));
 	const age = progressAge(project.progress_updated_at, nowMs);
+	const report = boardProgressText(age);
 	/*
 	 * THE WHOLE CARD IS THE TARGET (operator report, 2026-09-28: "only the
 	 * title opens the details"). Before this, the name/description button was
@@ -1198,7 +1158,8 @@ const BoardCard: FC<BoardCardProps> = ({
 			 */
 			data-glass-block=""
 			className={cn(
-				"group/card flex flex-col gap-2 rounded-sm bg-surface p-3",
+				"group/card flex flex-col gap-2 rounded-sm bg-surface p-3 forced-colors:border",
+				"bg-linear-to-br from-elevated/40 to-transparent to-70% forced-colors:bg-none [[data-glass~=canvas]_&]:bg-none",
 				"transition-colors duration-fast ease-out-quart hover:bg-elevated",
 				overdue && "border border-warning-border",
 			)}
@@ -1245,28 +1206,11 @@ const BoardCard: FC<BoardCardProps> = ({
 							   family; keyed by the project's key so a rig finds it by address. */
 							data-project-title={project.name}
 							tabIndex={titleClipped ? 0 : undefined}
-							className="block truncate text-body-sm font-medium text-ink"
+							className="line-clamp-2 text-body leading-5 font-semibold text-ink [overflow-wrap:anywhere]"
 						>
 							{displayName}
 						</span>
 					</Tooltip>
-					{/*
-					 * The KEY stays the secondary line when a title carries the
-					 * identity: the title names the work, the key keeps it
-					 * addressable at a glance (and `data-project-name` keeps it
-					 * programmatically). Titleless projects render one line — the
-					 * fallback in `projectDisplayName`.
-					 */}
-					{project.title && (
-						<span className="mt-0.5 block truncate text-meta text-ink-muted">
-							{project.name}
-						</span>
-					)}
-					{project.description && (
-						<span className="mt-0.5 block truncate text-meta text-ink-muted">
-							{project.description}
-						</span>
-					)}
 				</span>
 				<DropdownMenu>
 					<DropdownMenuTrigger
@@ -1284,7 +1228,7 @@ const BoardCard: FC<BoardCardProps> = ({
 						 * into `openFromCard`; this is where that bubble stops. */
 						onClick={(event) => event.stopPropagation()}
 						className={cn(
-							"shrink-0 rounded-sm p-1 text-ink-muted whitespace-nowrap",
+							"-me-1 -mt-0.5 shrink-0 rounded-sm p-1 text-ink-muted whitespace-nowrap",
 							/* SUNKEN, NOT ELEVATED (design round 1, D2 / UX round 1, U2):
 							 * the card now paints `elevated` while hovered, so the doors'
 							 * old hover - the same token - had no readable step left on a
@@ -1377,44 +1321,84 @@ const BoardCard: FC<BoardCardProps> = ({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
-			<div className="flex flex-wrap gap-1.5">
-				{/*
-				 * The LIVE token is dropped on purpose: the card's own popover
-				 * carries liveness (and is the door into a conversation), and a
-				 * second "2 live" on the facts line was rendering the same number
-				 * twice - measured in the first capture of this set.
-				 */}
-				{meta
-					.filter((entry) => entry.key !== "live")
-					.map((entry) => (
+			{(teamLabel || meta.length > 0 || overdue) && (
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-ink-muted">
+					{teamLabel && (
+						<span
+							title={teamLabel}
+							className="inline-flex min-w-0 max-w-full items-center gap-1"
+						>
+							<Users aria-hidden="true" className="size-3.5 shrink-0" />
+							<span className="truncate">{teamLabel}</span>
+						</span>
+					)}
+					{meta.map((entry) => (
 						<span
 							key={entry.key}
-							className="rounded-sm bg-sunken px-1.5 py-0.5 text-meta text-ink-muted"
+							data-project-fact={entry.key}
+							className="inline-flex min-w-0 items-center gap-1 tabular-nums [overflow-wrap:anywhere]"
 						>
-							{entry.text}
+							{(entry.key === "target" || entry.key === "completed") && (
+								<CalendarDays
+									className="size-3.5 shrink-0"
+									aria-hidden="true"
+								/>
+							)}
+							{entry.key === "milestones" ? (
+								<span
+									className="inline-flex items-center gap-1"
+									title={entry.text}
+								>
+									<span className="sr-only">{entry.text}</span>
+									<span
+										aria-hidden="true"
+										className="h-1 w-8 shrink-0 overflow-hidden bg-sunken forced-colors:hidden"
+									>
+										<span
+											className="block h-full bg-accent"
+											style={{
+												width: `${Math.min(100, Math.max(0, (100 * project.milestones_completed) / project.milestones_total))}%`,
+											}}
+										/>
+									</span>
+									<span aria-hidden="true">
+										{milestoneCountLabel(
+											project.milestones_completed,
+											project.milestones_total,
+										)}
+									</span>
+								</span>
+							) : (
+								entry.text
+							)}
 						</span>
 					))}
-				{overdue && (
-					<Badge variant="warning">
-						{t("ui.projects.project_board.overdue")}
-					</Badge>
-				)}
-			</div>
-			<div className="flex items-center justify-between gap-2">
-				<span className="min-w-0 truncate text-meta text-ink-muted">
-					{boardProgressText(age)}
-				</span>
-				<span className="flex shrink-0 items-center gap-1.5">
-					{/* No report says nothing about freshness; the daemon owns that flag. */}
+					{overdue && (
+						<Badge variant="warning">
+							{t("ui.projects.project_board.overdue")}
+						</Badge>
+					)}
+				</div>
+			)}
+			<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-meta text-ink-muted">
+				<span className="inline-flex min-w-0 items-center gap-1">
 					{project.progress_stale && (
 						<span
+							role="img"
 							aria-label={t("ui.projects.project_model.stale")}
 							title={t("ui.projects.project_model.stale")}
-							className="size-1.5 rounded-full bg-warning"
-						/>
+						>
+							<CircleAlert
+								aria-hidden="true"
+								className="size-3.5 text-warning"
+							/>
+						</span>
 					)}
-					{project.sessions > 0 && <CardSessionsPopover project={project} />}
+					<span title={report} aria-label={report} className="min-w-0 truncate">
+						{progressAgePhrase(age) || report}
+					</span>
 				</span>
+				{project.sessions > 0 && <CardSessionsPopover project={project} />}
 			</div>
 		</div>
 	);
@@ -1451,16 +1435,15 @@ const CardSessionsPopover: FC<{ project: DesktopProject }> = ({ project }) => {
 				 * opens the popover, the card does not navigate. */
 				onClick={(event) => event.stopPropagation()}
 				className={cn(
-					/* `whitespace-nowrap` + the row's `shrink-0`: the door is a
-					 * label, not prose - "2 sessions · 2 live" wrapped mid-phrase
-					 * ("2 sessions · 2 / live") when the card got narrow (design
-					 * round 2, D9). The row's left half truncates instead. */
-					"rounded-sm px-1 text-meta whitespace-nowrap",
+					// Wrap the door as a unit before clipping either fact; exceptional
+					// counts and longer translations may still wrap within the button.
+					"-mx-1 inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm px-1 text-start text-meta [overflow-wrap:anywhere]",
 					project.live_sessions > 0
 						? "text-success hover:bg-sunken"
 						: "text-ink-muted hover:bg-sunken",
 				)}
 			>
+				<MessageCircle aria-hidden="true" className="size-3.5 shrink-0" />
 				{linkLabel}
 			</PopoverTrigger>
 			<PopoverContent

@@ -106,5 +106,9 @@
 	"ui.notices.aida.open_fallback": "Không mở được cuộc trò chuyện của {name}, nên bạn đang ở cuộc trò chuyện mới. {detail}",
 	"ui.notices.aida.paused": "Aida đang tạm dừng.",
 	"ui.notices.aida.paused_receipt": "Aida đang tạm dừng. Cô ấy sẽ không hỏi thăm cho đến khi bạn cho tiếp tục.",
-	"ui.notices.aida.resumed_receipt": "Aida đã tiếp tục hoạt động. Cô ấy sẽ hỏi thăm theo lịch thường lệ."
+	"ui.notices.aida.resumed_receipt": "Aida đã tiếp tục hoạt động. Cô ấy sẽ hỏi thăm theo lịch thường lệ.",
+	"ui.notices.aida.disabled_sentence": "Chánh văn phòng đang tắt trên bản cài đặt này.",
+	"ui.notices.aida.held_other_window": "{name} đã mở ở một cửa sổ khác nên cô ấy sẽ chào bạn ở đó.",
+	"ui.notices.aida.paused_hello": "{name} đang tạm dừng nên cô ấy sẽ chào bạn khi bạn cho tiếp tục: gõ /aida resume.",
+	"ui.notices.aida.open_missing_session": "Không mở được cuộc trò chuyện của {name}."
 }

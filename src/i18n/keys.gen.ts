@@ -169,7 +169,6 @@ import enUiNotificationsBulkUpdates from "./catalogues/en/ui.notifications.bulk_
 import enUiNotifications from "./catalogues/en/ui.notifications.json";
 import enUiNotificationsOperation from "./catalogues/en/ui.notifications.operation.json";
 import enUiOnboarding from "./catalogues/en/ui.onboarding.json";
-import enUiOnboardingTour from "./catalogues/en/ui.onboarding.tour.json";
 import enUiOwnerAudit from "./catalogues/en/ui.ownerAudit.json";
 import enUiPhonePairing from "./catalogues/en/ui.phone_pairing.json";
 import enUiPluginsDescriptions from "./catalogues/en/ui.plugins.descriptions.json";
@@ -373,7 +372,6 @@ import esUiNotificationsBulkUpdates from "./catalogues/es/ui.notifications.bulk_
 import esUiNotifications from "./catalogues/es/ui.notifications.json";
 import esUiNotificationsOperation from "./catalogues/es/ui.notifications.operation.json";
 import esUiOnboarding from "./catalogues/es/ui.onboarding.json";
-import esUiOnboardingTour from "./catalogues/es/ui.onboarding.tour.json";
 import esUiOwnerAudit from "./catalogues/es/ui.ownerAudit.json";
 import esUiPhonePairing from "./catalogues/es/ui.phone_pairing.json";
 import esUiPluginsDescriptions from "./catalogues/es/ui.plugins.descriptions.json";
@@ -577,7 +575,6 @@ import frUiNotificationsBulkUpdates from "./catalogues/fr/ui.notifications.bulk_
 import frUiNotifications from "./catalogues/fr/ui.notifications.json";
 import frUiNotificationsOperation from "./catalogues/fr/ui.notifications.operation.json";
 import frUiOnboarding from "./catalogues/fr/ui.onboarding.json";
-import frUiOnboardingTour from "./catalogues/fr/ui.onboarding.tour.json";
 import frUiOwnerAudit from "./catalogues/fr/ui.ownerAudit.json";
 import frUiPhonePairing from "./catalogues/fr/ui.phone_pairing.json";
 import frUiPluginsDescriptions from "./catalogues/fr/ui.plugins.descriptions.json";
@@ -781,7 +778,6 @@ import hiUiNotificationsBulkUpdates from "./catalogues/hi/ui.notifications.bulk_
 import hiUiNotifications from "./catalogues/hi/ui.notifications.json";
 import hiUiNotificationsOperation from "./catalogues/hi/ui.notifications.operation.json";
 import hiUiOnboarding from "./catalogues/hi/ui.onboarding.json";
-import hiUiOnboardingTour from "./catalogues/hi/ui.onboarding.tour.json";
 import hiUiOwnerAudit from "./catalogues/hi/ui.ownerAudit.json";
 import hiUiPhonePairing from "./catalogues/hi/ui.phone_pairing.json";
 import hiUiPluginsDescriptions from "./catalogues/hi/ui.plugins.descriptions.json";
@@ -985,7 +981,6 @@ import ruUiNotificationsBulkUpdates from "./catalogues/ru/ui.notifications.bulk_
 import ruUiNotifications from "./catalogues/ru/ui.notifications.json";
 import ruUiNotificationsOperation from "./catalogues/ru/ui.notifications.operation.json";
 import ruUiOnboarding from "./catalogues/ru/ui.onboarding.json";
-import ruUiOnboardingTour from "./catalogues/ru/ui.onboarding.tour.json";
 import ruUiOwnerAudit from "./catalogues/ru/ui.ownerAudit.json";
 import ruUiPhonePairing from "./catalogues/ru/ui.phone_pairing.json";
 import ruUiPluginsDescriptions from "./catalogues/ru/ui.plugins.descriptions.json";
@@ -1189,7 +1184,6 @@ import urUiNotificationsBulkUpdates from "./catalogues/ur/ui.notifications.bulk_
 import urUiNotifications from "./catalogues/ur/ui.notifications.json";
 import urUiNotificationsOperation from "./catalogues/ur/ui.notifications.operation.json";
 import urUiOnboarding from "./catalogues/ur/ui.onboarding.json";
-import urUiOnboardingTour from "./catalogues/ur/ui.onboarding.tour.json";
 import urUiOwnerAudit from "./catalogues/ur/ui.ownerAudit.json";
 import urUiPhonePairing from "./catalogues/ur/ui.phone_pairing.json";
 import urUiPluginsDescriptions from "./catalogues/ur/ui.plugins.descriptions.json";
@@ -1393,7 +1387,6 @@ import viUiNotificationsBulkUpdates from "./catalogues/vi/ui.notifications.bulk_
 import viUiNotifications from "./catalogues/vi/ui.notifications.json";
 import viUiNotificationsOperation from "./catalogues/vi/ui.notifications.operation.json";
 import viUiOnboarding from "./catalogues/vi/ui.onboarding.json";
-import viUiOnboardingTour from "./catalogues/vi/ui.onboarding.tour.json";
 import viUiOwnerAudit from "./catalogues/vi/ui.ownerAudit.json";
 import viUiPhonePairing from "./catalogues/vi/ui.phone_pairing.json";
 import viUiPluginsDescriptions from "./catalogues/vi/ui.plugins.descriptions.json";
@@ -1597,7 +1590,6 @@ import zhCNUiNotificationsBulkUpdates from "./catalogues/zh-CN/ui.notifications.
 import zhCNUiNotifications from "./catalogues/zh-CN/ui.notifications.json";
 import zhCNUiNotificationsOperation from "./catalogues/zh-CN/ui.notifications.operation.json";
 import zhCNUiOnboarding from "./catalogues/zh-CN/ui.onboarding.json";
-import zhCNUiOnboardingTour from "./catalogues/zh-CN/ui.onboarding.tour.json";
 import zhCNUiOwnerAudit from "./catalogues/zh-CN/ui.ownerAudit.json";
 import zhCNUiPhonePairing from "./catalogues/zh-CN/ui.phone_pairing.json";
 import zhCNUiPluginsDescriptions from "./catalogues/zh-CN/ui.plugins.descriptions.json";
@@ -1804,7 +1796,6 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiNotifications,
 	...enUiNotificationsOperation,
 	...enUiOnboarding,
-	...enUiOnboardingTour,
 	...enUiOwnerAudit,
 	...enUiPhonePairing,
 	...enUiPluginsDescriptions,
@@ -2016,7 +2007,6 @@ export const bundledCatalogues: Readonly<
 		...esUiNotifications,
 		...esUiNotificationsOperation,
 		...esUiOnboarding,
-		...esUiOnboardingTour,
 		...esUiOwnerAudit,
 		...esUiPhonePairing,
 		...esUiPluginsDescriptions,
@@ -2222,7 +2212,6 @@ export const bundledCatalogues: Readonly<
 		...frUiNotifications,
 		...frUiNotificationsOperation,
 		...frUiOnboarding,
-		...frUiOnboardingTour,
 		...frUiOwnerAudit,
 		...frUiPhonePairing,
 		...frUiPluginsDescriptions,
@@ -2428,7 +2417,6 @@ export const bundledCatalogues: Readonly<
 		...hiUiNotifications,
 		...hiUiNotificationsOperation,
 		...hiUiOnboarding,
-		...hiUiOnboardingTour,
 		...hiUiOwnerAudit,
 		...hiUiPhonePairing,
 		...hiUiPluginsDescriptions,
@@ -2634,7 +2622,6 @@ export const bundledCatalogues: Readonly<
 		...ruUiNotifications,
 		...ruUiNotificationsOperation,
 		...ruUiOnboarding,
-		...ruUiOnboardingTour,
 		...ruUiOwnerAudit,
 		...ruUiPhonePairing,
 		...ruUiPluginsDescriptions,
@@ -2840,7 +2827,6 @@ export const bundledCatalogues: Readonly<
 		...urUiNotifications,
 		...urUiNotificationsOperation,
 		...urUiOnboarding,
-		...urUiOnboardingTour,
 		...urUiOwnerAudit,
 		...urUiPhonePairing,
 		...urUiPluginsDescriptions,
@@ -3046,7 +3032,6 @@ export const bundledCatalogues: Readonly<
 		...viUiNotifications,
 		...viUiNotificationsOperation,
 		...viUiOnboarding,
-		...viUiOnboardingTour,
 		...viUiOwnerAudit,
 		...viUiPhonePairing,
 		...viUiPluginsDescriptions,
@@ -3252,7 +3237,6 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiNotifications,
 		...zhCNUiNotificationsOperation,
 		...zhCNUiOnboarding,
-		...zhCNUiOnboardingTour,
 		...zhCNUiOwnerAudit,
 		...zhCNUiPhonePairing,
 		...zhCNUiPluginsDescriptions,
@@ -5666,6 +5650,24 @@ export type MessageParams = {
 	"ui.chat.bridgeReceipt.unavailable_reason.offline": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.other_account": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.signed_out": undefined;
+	"ui.chat.canonical.aida_wake.check_again": undefined;
+	"ui.chat.canonical.aida_wake.failed_hint": undefined;
+	"ui.chat.canonical.aida_wake.failed_title": { name: string };
+	"ui.chat.canonical.aida_wake.held_detail": undefined;
+	"ui.chat.canonical.aida_wake.held_title": { name: string };
+	"ui.chat.canonical.aida_wake.paused_detail": undefined;
+	"ui.chat.canonical.aida_wake.paused_title": { name: string };
+	"ui.chat.canonical.aida_wake.provider_settings": undefined;
+	"ui.chat.canonical.aida_wake.resume_action": { name: string };
+	"ui.chat.canonical.aida_wake.resuming": { name: string };
+	"ui.chat.canonical.aida_wake.retry_action": { name: string };
+	"ui.chat.canonical.aida_wake.retrying": { name: string };
+	"ui.chat.canonical.aida_wake.stalled_detail": undefined;
+	"ui.chat.canonical.aida_wake.stalled_title": { name: string };
+	"ui.chat.canonical.aida_wake.thinking_title": { name: string };
+	"ui.chat.canonical.aida_wake.wake_here": undefined;
+	"ui.chat.canonical.aida_wake.waking_detail": undefined;
+	"ui.chat.canonical.aida_wake.waking_title": { name: string };
 	"ui.chat.canonical.checkpoint_jump.miss": undefined;
 	"ui.chat.canonical.checkpoint_rail.label": undefined;
 	"ui.chat.canonical.condense.at_least": { stated: string };
@@ -5778,6 +5780,15 @@ export type MessageParams = {
 	};
 	"ui.chat.canonical.image_gen.state.writing_request": undefined;
 	"ui.chat.canonical.image_label": undefined;
+	"ui.chat.canonical.inline_ui.actions.send_unavailable": undefined;
+	"ui.chat.canonical.inline_ui.actions.sent": undefined;
+	"ui.chat.canonical.inline_ui.preferences.edit": undefined;
+	"ui.chat.canonical.inline_ui.preferences.empty_hint": undefined;
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": undefined;
+	"ui.chat.canonical.inline_ui.preferences.sending": undefined;
+	"ui.chat.canonical.inline_ui.preferences.sent": undefined;
+	"ui.chat.canonical.inline_ui.preferences.submit": undefined;
+	"ui.chat.canonical.inline_ui.preferences.text_placeholder": undefined;
 	"ui.chat.canonical.lightbox.filmstrip_aria": {
 		count: number;
 		count_display: string;
@@ -6381,6 +6392,7 @@ export type MessageParams = {
 	"ui.chat.composer.insert_transcript": undefined;
 	"ui.chat.composer.insert_transcript_hint": undefined;
 	"ui.chat.composer.message": undefined;
+	"ui.chat.composer.placeholder.aida_waking": { name: string };
 	"ui.chat.composer.placeholder.answer": undefined;
 	"ui.chat.composer.placeholder.aside": undefined;
 	"ui.chat.composer.placeholder.busy": undefined;
@@ -11137,13 +11149,38 @@ export type MessageParams = {
 	"ui.hub.viewer.like_unknown": undefined;
 	"ui.hub.viewer.unfavourite": undefined;
 	"ui.hub.viewer.unlike": undefined;
+	"ui.installer.dialog.keep_setting_up": undefined;
+	"ui.installer.dialog.quit_detail": undefined;
+	"ui.installer.dialog.quit_message": undefined;
+	"ui.installer.dialog.quit_title": undefined;
+	"ui.installer.dialog.quit_without_setup": undefined;
+	"ui.installer.dialog.retry_setup": undefined;
+	"ui.installer.dialog.setup_failed_default_cause": undefined;
+	"ui.installer.dialog.setup_failed_detail": {
+		cause: string;
+		raw: string;
+		envPath: string;
+	};
+	"ui.installer.dialog.setup_failed_message": undefined;
+	"ui.installer.dialog.setup_failed_title": undefined;
 	"ui.installer.expectation": undefined;
+	"ui.installer.failure.stopped_before_finish": undefined;
+	"ui.installer.failure.stopped_components": undefined;
+	"ui.installer.failure.stopped_environment": undefined;
+	"ui.installer.failure.stopped_python": undefined;
+	"ui.installer.failure.stopped_verify": undefined;
 	"ui.installer.installer_panel.cancel_setup": undefined;
+	"ui.installer.installer_panel.copied": undefined;
+	"ui.installer.installer_panel.copy_error": undefined;
+	"ui.installer.installer_panel.copy_failed": undefined;
 	"ui.installer.installer_panel.getting_started": undefined;
+	"ui.installer.installer_panel.hide_error_details": undefined;
 	"ui.installer.installer_panel.local_operator": undefined;
+	"ui.installer.installer_panel.open_logs": undefined;
 	"ui.installer.installer_panel.quit": undefined;
 	"ui.installer.installer_panel.setup_complete": undefined;
 	"ui.installer.installer_panel.setup_keeps_everything_it_installs_in_its_own_folder_nothing_of_y": undefined;
+	"ui.installer.installer_panel.show_error_details": undefined;
 	"ui.installer.installer_panel.you_can_minimize_this_window_and_keep_working_closing_it_stops_se": undefined;
 	"ui.installer.phase.detail.components": undefined;
 	"ui.installer.phase.detail.environment": undefined;
@@ -11982,8 +12019,12 @@ export type MessageParams = {
 	"ui.notices.agents.updated": undefined;
 	"ui.notices.aida.account_required": { name: string };
 	"ui.notices.aida.active": undefined;
+	"ui.notices.aida.disabled_sentence": undefined;
+	"ui.notices.aida.held_other_window": { name: string };
 	"ui.notices.aida.open_fallback": { name: string; detail: string };
+	"ui.notices.aida.open_missing_session": { name: string };
 	"ui.notices.aida.paused": undefined;
+	"ui.notices.aida.paused_hello": { name: string };
 	"ui.notices.aida.paused_receipt": undefined;
 	"ui.notices.aida.resumed_receipt": undefined;
 	"ui.notices.aida.unreachable": undefined;
@@ -12254,19 +12295,30 @@ export type MessageParams = {
 	"ui.onboarding.default_model.block.pick_a_model": undefined;
 	"ui.onboarding.default_model.change": undefined;
 	"ui.onboarding.default_model.connected_pick": { brand: string };
+	"ui.onboarding.default_model.custom_hint": undefined;
 	"ui.onboarding.default_model.empty_helper": undefined;
+	"ui.onboarding.default_model.error.load_failed": undefined;
+	"ui.onboarding.default_model.error.models_failed": undefined;
+	"ui.onboarding.default_model.error.retry": undefined;
+	"ui.onboarding.default_model.error.retry_models": undefined;
 	"ui.onboarding.default_model.fallback_name": { brand: string };
 	"ui.onboarding.default_model.intro": undefined;
 	"ui.onboarding.default_model.loading": undefined;
 	"ui.onboarding.default_model.none_connected": undefined;
 	"ui.onboarding.default_model.nothing_saved": { brand: string };
 	"ui.onboarding.default_model.provider_fallback": undefined;
+	"ui.onboarding.default_model.refresh_models": undefined;
 	"ui.onboarding.default_model.tag.applied": undefined;
 	"ui.onboarding.default_model.tag.suggested": undefined;
 	"ui.onboarding.intro.skip_hint": undefined;
 	"ui.onboarding.intro.subtitle": undefined;
 	"ui.onboarding.intro.title": undefined;
+	"ui.onboarding.meet.action.opening": { name: string };
 	"ui.onboarding.meet.done": undefined;
+	"ui.onboarding.meet.error.retry_status": undefined;
+	"ui.onboarding.meet.error.status_failed": { name: string };
+	"ui.onboarding.meet.error.title": { name: string };
+	"ui.onboarding.meet.error.try_again": undefined;
 	"ui.onboarding.meet.owed": undefined;
 	"ui.onboarding.modal.action.back": undefined;
 	"ui.onboarding.modal.action.continue": undefined;
@@ -12300,10 +12352,15 @@ export type MessageParams = {
 	"ui.onboarding.search.row.get_your": { name: string };
 	"ui.onboarding.search.row.not_saved": { message: string };
 	"ui.onboarding.search.row.placeholder": undefined;
+	"ui.onboarding.search.row.retry": undefined;
+	"ui.onboarding.search.row.save": undefined;
 	"ui.onboarding.search.row.save_failed": undefined;
 	"ui.onboarding.search.row.saved": undefined;
 	"ui.onboarding.search.row.saving": { name: string };
 	"ui.onboarding.signin.announce_connected": { brand: string };
+	"ui.onboarding.signin.auth_unavailable.detail": undefined;
+	"ui.onboarding.signin.auth_unavailable.open_settings": undefined;
+	"ui.onboarding.signin.auth_unavailable.title": undefined;
 	"ui.onboarding.signin.chatgpt.action": undefined;
 	"ui.onboarding.signin.claude.action": undefined;
 	"ui.onboarding.signin.connected": undefined;
@@ -12311,6 +12368,7 @@ export type MessageParams = {
 	"ui.onboarding.signin.error.detail": undefined;
 	"ui.onboarding.signin.error.retry": undefined;
 	"ui.onboarding.signin.error.title": undefined;
+	"ui.onboarding.signin.loading": undefined;
 	"ui.onboarding.signin.more": undefined;
 	"ui.onboarding.signin.more_detail": undefined;
 	"ui.onboarding.signin.radient.action": undefined;
@@ -12331,129 +12389,6 @@ export type MessageParams = {
 	"ui.onboarding.signin.title": undefined;
 	"ui.onboarding.signin.title_connected": undefined;
 	"ui.onboarding.signin.waiting": undefined;
-	"ui.onboarding.tour.action.back": undefined;
-	"ui.onboarding.tour.action.close": undefined;
-	"ui.onboarding.tour.action.finish": undefined;
-	"ui.onboarding.tour.action.next": undefined;
-	"ui.onboarding.tour.agent_capabilities.body.1": undefined;
-	"ui.onboarding.tour.agent_capabilities.body.2": undefined;
-	"ui.onboarding.tour.agent_capabilities.image.1.alt": undefined;
-	"ui.onboarding.tour.agent_capabilities.title": undefined;
-	"ui.onboarding.tour.agent_hub_view.body.1": undefined;
-	"ui.onboarding.tour.agent_hub_view.title": undefined;
-	"ui.onboarding.tour.agent_list.body.1": undefined;
-	"ui.onboarding.tour.agent_list.body.2": undefined;
-	"ui.onboarding.tour.agent_list.title": undefined;
-	"ui.onboarding.tour.agent_naming_guidelines.body.1": undefined;
-	"ui.onboarding.tour.agent_naming_guidelines.body.2": undefined;
-	"ui.onboarding.tour.agent_naming_guidelines.title": undefined;
-	"ui.onboarding.tour.agent_options.body.1": undefined;
-	"ui.onboarding.tour.agent_options.title": undefined;
-	"ui.onboarding.tour.appearance_settings.body.1": undefined;
-	"ui.onboarding.tour.appearance_settings.title": undefined;
-	"ui.onboarding.tour.application_updates_settings.body.1": undefined;
-	"ui.onboarding.tour.application_updates_settings.title": undefined;
-	"ui.onboarding.tour.attachments.body.1": undefined;
-	"ui.onboarding.tour.attachments.body.2": undefined;
-	"ui.onboarding.tour.attachments.body.3": undefined;
-	"ui.onboarding.tour.attachments.body.4": undefined;
-	"ui.onboarding.tour.attachments.title": undefined;
-	"ui.onboarding.tour.canvas_documents_view.body.1": undefined;
-	"ui.onboarding.tour.canvas_documents_view.body.2": undefined;
-	"ui.onboarding.tour.canvas_documents_view.body.3": undefined;
-	"ui.onboarding.tour.canvas_documents_view.body.4": undefined;
-	"ui.onboarding.tour.canvas_documents_view.title": undefined;
-	"ui.onboarding.tour.canvas_feature.body.1": undefined;
-	"ui.onboarding.tour.canvas_feature.body.2": undefined;
-	"ui.onboarding.tour.canvas_feature.title": undefined;
-	"ui.onboarding.tour.canvas_files_view.body.1": undefined;
-	"ui.onboarding.tour.canvas_files_view.title": undefined;
-	"ui.onboarding.tour.canvas_open_button.body.1": undefined;
-	"ui.onboarding.tour.canvas_open_button.title": undefined;
-	"ui.onboarding.tour.canvas_variables_view.body.1": undefined;
-	"ui.onboarding.tour.canvas_variables_view.body.2": undefined;
-	"ui.onboarding.tour.canvas_variables_view.title": undefined;
-	"ui.onboarding.tour.chat_input.body.1": undefined;
-	"ui.onboarding.tour.chat_input.body.2": undefined;
-	"ui.onboarding.tour.chat_input.body.3": undefined;
-	"ui.onboarding.tour.chat_input.list.1.item.1": undefined;
-	"ui.onboarding.tour.chat_input.list.1.item.2": undefined;
-	"ui.onboarding.tour.chat_input.list.1.item.3": undefined;
-	"ui.onboarding.tour.chat_input.title": undefined;
-	"ui.onboarding.tour.click_view_settings_from_chat.body.1": undefined;
-	"ui.onboarding.tour.click_view_settings_from_chat.title": undefined;
-	"ui.onboarding.tour.create_new_agent.body.1": undefined;
-	"ui.onboarding.tour.create_new_agent.title": undefined;
-	"ui.onboarding.tour.create_schedule.body.1": undefined;
-	"ui.onboarding.tour.create_schedule.body.2": undefined;
-	"ui.onboarding.tour.create_schedule.title": undefined;
-	"ui.onboarding.tour.create_schedule_dialog.body.1": undefined;
-	"ui.onboarding.tour.create_schedule_dialog.body.2": undefined;
-	"ui.onboarding.tour.create_schedule_dialog.body.3": undefined;
-	"ui.onboarding.tour.create_schedule_dialog.title": undefined;
-	"ui.onboarding.tour.download_agent.body.1": undefined;
-	"ui.onboarding.tour.download_agent.title": undefined;
-	"ui.onboarding.tour.general_settings.body.1": undefined;
-	"ui.onboarding.tour.general_settings.title": undefined;
-	"ui.onboarding.tour.integrations_settings.body.1": undefined;
-	"ui.onboarding.tour.integrations_settings.body.2": undefined;
-	"ui.onboarding.tour.integrations_settings.title": undefined;
-	"ui.onboarding.tour.modify_agent_prompt.body.1": undefined;
-	"ui.onboarding.tour.modify_agent_prompt.title": undefined;
-	"ui.onboarding.tour.modify_security_prompt.body.1": undefined;
-	"ui.onboarding.tour.modify_security_prompt.title": undefined;
-	"ui.onboarding.tour.navigate_agent_hub.body.1": undefined;
-	"ui.onboarding.tour.navigate_agent_hub.title": undefined;
-	"ui.onboarding.tour.navigate_schedules.body.1": undefined;
-	"ui.onboarding.tour.navigate_schedules.title": undefined;
-	"ui.onboarding.tour.navigate_settings.body.1": undefined;
-	"ui.onboarding.tour.navigate_settings.title": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.1": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.3": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.4": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.5": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.6": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.1.7": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.2.1": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.2.3": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.body.2.5": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.connector.on_mac_and": undefined;
-	"ui.onboarding.tour.pre_command_palette_open_canvas.title": undefined;
-	"ui.onboarding.tour.radient_account_settings.body.1": undefined;
-	"ui.onboarding.tour.radient_account_settings.body.2": undefined;
-	"ui.onboarding.tour.radient_account_settings.title": undefined;
-	"ui.onboarding.tour.schedules_overview.body.1": undefined;
-	"ui.onboarding.tour.schedules_overview.body.2": undefined;
-	"ui.onboarding.tour.schedules_overview.body.3": undefined;
-	"ui.onboarding.tour.schedules_overview.title": undefined;
-	"ui.onboarding.tour.select_agent.body.1": undefined;
-	"ui.onboarding.tour.select_agent.title": undefined;
-	"ui.onboarding.tour.select_model.body.1": undefined;
-	"ui.onboarding.tour.select_model.title": undefined;
-	"ui.onboarding.tour.select_provider.body.1": undefined;
-	"ui.onboarding.tour.select_provider.title": undefined;
-	"ui.onboarding.tour.tour_complete.body.1": undefined;
-	"ui.onboarding.tour.tour_complete.title": undefined;
-	"ui.onboarding.tour.upload_agent_hub.body.1": undefined;
-	"ui.onboarding.tour.upload_agent_hub.title": undefined;
-	"ui.onboarding.tour.upload_agent_hub_dialog.body.1": undefined;
-	"ui.onboarding.tour.upload_agent_hub_dialog.title": undefined;
-	"ui.onboarding.tour.view_agent_settings.body.1": undefined;
-	"ui.onboarding.tour.view_agent_settings.body.2": undefined;
-	"ui.onboarding.tour.view_agent_settings.title": undefined;
-	"ui.onboarding.tour.welcome.body.1": undefined;
-	"ui.onboarding.tour.welcome.body.2": undefined;
-	"ui.onboarding.tour.welcome.body.3": undefined;
-	"ui.onboarding.tour.welcome.body.4": undefined;
-	"ui.onboarding.tour.welcome.image.1.alt": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.1": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.2": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.3": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.4": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.5": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.6": undefined;
-	"ui.onboarding.tour.welcome.list.1.item.7": undefined;
-	"ui.onboarding.tour.welcome.title": undefined;
 	"ui.ownerAudit.active": undefined;
 	"ui.ownerAudit.admitted": undefined;
 	"ui.ownerAudit.agent": undefined;
@@ -12689,6 +12624,9 @@ export type MessageParams = {
 	"ui.projects.count.todo": { count: number };
 	"ui.projects.count.undated": { count: number };
 	"ui.projects.count.update": { count: number };
+	"ui.projects.display.group_by_team": undefined;
+	"ui.projects.display.options": undefined;
+	"ui.projects.display.show_empty_columns": undefined;
 	"ui.projects.examples.owner": undefined;
 	"ui.projects.examples.team": undefined;
 	"ui.projects.project_board.actions_for_displayname": { displayName: string };
@@ -13095,6 +13033,8 @@ export type MessageParams = {
 	"ui.projects.project_start_session.this_server_does_not_offer_the_team_or_agent_catalogues_yet_so_on": undefined;
 	"ui.projects.project_start_session.work_with": undefined;
 	"ui.projects.project_timeline.days": undefined;
+	"ui.projects.project_timeline.fit": undefined;
+	"ui.projects.project_timeline.fit_hint": undefined;
 	"ui.projects.project_timeline.length_dated_length_2_without_dates_value3": {
 		length: string;
 		length_2: string;
@@ -13573,6 +13513,7 @@ export type MessageParams = {
 	"ui.providers.provider_labels.sign_in_or_api_key": undefined;
 	"ui.providers.provider_labels.this_app_could_not_confirm_the_sign": undefined;
 	"ui.providers.provider_labels.unavailable": undefined;
+	"ui.providers.sign_in.expired_gone": undefined;
 	"ui.providers.sign_in_flow.sign_in_could_not_start": undefined;
 	"ui.providers.stored_key.remove": undefined;
 	"ui.providers.stored_key.remove_confirm": undefined;
@@ -13604,6 +13545,7 @@ export type MessageParams = {
 	"ui.recovery.local.no_answer_title": { address: string };
 	"ui.recovery.local.not_running_body": { address: string; brand: string };
 	"ui.recovery.local.not_running_title": { brand: string };
+	"ui.recovery.local.retry_use": undefined;
 	"ui.recovery.local.running": { brand: string };
 	"ui.recovery.local.running_with_models": { count: number; brand: string };
 	"ui.recovery.local.same_result": { time: string };
@@ -13626,6 +13568,7 @@ export type MessageParams = {
 	"ui.recovery.send.reconnecting": undefined;
 	"ui.recovery.send.still_offline": { time: string };
 	"ui.recovery.send.use_local_failed": { brand: string };
+	"ui.recovery.send.use_local_failed_detail": { brand: string; detail: string };
 	"ui.schedules.errors.agent_id_missing": undefined;
 	"ui.schedules.errors.agent_id_required": undefined;
 	"ui.schedules.errors.base_url_missing": undefined;
@@ -14755,6 +14698,9 @@ export type MessageParams = {
 	};
 	"ui.settings.integrations.use_integrations.keys_not_saved": { keys: string };
 	"ui.settings.integrations.use_integrations.that_header_can_t_carry_this_key_it_may_already_be_set_on_the_ser": undefined;
+	"ui.settings.aida_guide.action": { name: string };
+	"ui.settings.aida_guide.description": { name: string };
+	"ui.settings.aida_guide.title": { name: string };
 	"ui.settings.language.dialog.description": undefined;
 	"ui.settings.language.dialog.loading": undefined;
 	"ui.settings.language.dialog.retry": undefined;
@@ -14842,9 +14788,6 @@ export type MessageParams = {
 	"ui.settings.section.interface_language.help": undefined;
 	"ui.settings.section.interface_language.label": undefined;
 	"ui.settings.section.session_delegated.title": undefined;
-	"ui.settings.tour.action": undefined;
-	"ui.settings.tour.description": undefined;
-	"ui.settings.tour.title": undefined;
 	"ui.settings.model.default_effort.busy": undefined;
 	"ui.settings.model.default_effort.clamped": {
 		level: string;

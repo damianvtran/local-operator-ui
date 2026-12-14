@@ -482,24 +482,26 @@ const CURRENT = [
 		},
 		ground: true,
 	},
-	{
-		what: "the entity row's wrapper",
-		file: SIDEBAR,
-		expression: () => expressionAfter(SIDEBAR, "data-entity-row={key}"),
-		stubs: {
+	// A review adds a second grid column. Both layouts must leave the
+	// wrapper in charge of hover over the whole row, including that column.
+	...[null, { count: 1 }].map((teamReview) => {
+		const row = {
 			revealArmed: true,
 			rowCurrent,
-			staged: true,
 			entityMenuOpen: false,
-		},
-		ground: true,
-		notCurrent: {
-			revealArmed: true,
-			rowCurrent,
-			staged: false,
-			entityMenuOpen: false,
-		},
-	},
+			teamReview,
+		};
+		return {
+			what: teamReview
+				? "the reviewable team row's wrapper"
+				: "the entity row's wrapper",
+			file: SIDEBAR,
+			expression: () => expressionAfter(SIDEBAR, "data-entity-row={key}"),
+			stubs: { ...row, staged: true },
+			ground: true,
+			notCurrent: { ...row, staged: false },
+		};
+	}),
 	{
 		/* The element round 1's MAJOR was about: it carries `rowStyle`, so its
 		   hover step is what used to paint over the wrapper's ground. It carries
@@ -1110,7 +1112,12 @@ test("the entity row highlights only its matching dedicated draft", () => {
 	const target = { kind: "agent", name: "coder" };
 	const dedicated = "draft:agent:coder";
 	const independent = "draft:00000000-0000-4000-8000-000000000003";
-	const drafts = { [dedicated]: { target }, [independent]: { target } };
+	const teamDraft = "draft:team:coder";
+	const drafts = {
+		[dedicated]: { target },
+		[independent]: { target },
+		[teamDraft]: { target: { kind: "team", name: "coder" } },
+	};
 	const highlighted = (activeDraftKey, kind, name) => {
 		const staged = isStaged({
 			draft: drafts[activeDraftKey],
@@ -1121,13 +1128,20 @@ test("the entity row highlights only its matching dedicated draft", () => {
 			isTargetDraftEntry,
 		});
 		return carriesGround(
-			merged(SIDEBAR, wrapper, { rowCurrent, entityMenuOpen: false, staged }),
+			merged(SIDEBAR, wrapper, {
+				rowCurrent,
+				entityMenuOpen: false,
+				staged,
+				teamReview: kind === "team" ? { count: 1 } : null,
+			}),
 		);
 	};
 	assert.equal(highlighted(dedicated, "agent", "coder"), true);
 	assert.equal(highlighted(independent, "agent", "coder"), false);
 	assert.equal(highlighted(dedicated, "agent", "reviewer"), false);
 	assert.equal(highlighted(dedicated, "team", "coder"), false);
+	assert.equal(highlighted(teamDraft, "team", "coder"), true);
+	assert.equal(highlighted(teamDraft, "agent", "coder"), false);
 });
 
 test("the merge is load-bearing rather than incidental", () => {

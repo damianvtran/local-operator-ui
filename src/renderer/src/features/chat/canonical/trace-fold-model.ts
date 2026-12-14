@@ -1565,6 +1565,7 @@ export function turnFeet(
 		 * record-space walk) keep the proxy.
 		 */
 		opensRun?: (row: Row) => boolean;
+		previous?: ReadonlyMap<string, TurnFoot>;
 	},
 ): Map<string, TurnFoot> {
 	const feet = new Map<string, TurnFoot>();
@@ -1598,7 +1599,19 @@ export function turnFeet(
 			if (typeof seconds === "number") durationS = (durationS ?? 0) + seconds;
 		}
 		if (row.closesTurn) {
-			feet.set(row.record.id, { actions, failed, durationS, firstFailedId });
+			// The map changes on append, but a memoized answer only consumes its
+			// own foot. Preserve that prop unless the tally or jump target moved.
+			const prior = options.previous?.get(row.record.id);
+			feet.set(
+				row.record.id,
+				prior &&
+					prior.actions === actions &&
+					prior.failed === failed &&
+					prior.durationS === durationS &&
+					prior.firstFailedId === firstFailedId
+					? prior
+					: { actions, failed, durationS, firstFailedId },
+			);
 		}
 	}
 	return feet;

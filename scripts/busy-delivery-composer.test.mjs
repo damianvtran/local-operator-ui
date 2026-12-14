@@ -441,7 +441,6 @@ test("evaluateBusySend: busy + supported + queue chord puts queue on the body", 
 	assert.deepEqual(result, {
 		refused: false,
 		delivery: "queue",
-		waitMode: "queue",
 	});
 });
 
@@ -455,7 +454,6 @@ test("evaluateBusySend: busy + unsupported + queue chord refuses, with no body",
 	assert.deepEqual(result, {
 		refused: true,
 		delivery: undefined,
-		waitMode: null,
 	});
 });
 
@@ -469,7 +467,6 @@ test("evaluateBusySend: idle + queue chord puts nothing on the body", () => {
 	assert.deepEqual(result, {
 		refused: false,
 		delivery: undefined,
-		waitMode: null,
 	});
 });
 
@@ -485,7 +482,6 @@ test("evaluateBusySend: a steer chord on an unsupported backend is not refused",
 	assert.deepEqual(result, {
 		refused: false,
 		delivery: undefined,
-		waitMode: "steer",
 	});
 });
 
@@ -500,7 +496,7 @@ test("evaluateBusySend: the settings default, read at the press, drives plain En
 			busy: true,
 			busyDeliverySupported: true,
 		}),
-		{ refused: false, delivery: "queue", waitMode: "queue" },
+		{ refused: false, delivery: "queue" },
 	);
 	assert.deepEqual(
 		evaluateBusySend({
@@ -509,7 +505,7 @@ test("evaluateBusySend: the settings default, read at the press, drives plain En
 			busy: true,
 			busyDeliverySupported: false,
 		}),
-		{ refused: true, delivery: undefined, waitMode: null },
+		{ refused: true, delivery: undefined },
 		"a queue default on an unsupported backend refuses, never sends steer",
 	);
 	assert.deepEqual(
@@ -519,7 +515,7 @@ test("evaluateBusySend: the settings default, read at the press, drives plain En
 			busy: true,
 			busyDeliverySupported: true,
 		}),
-		{ refused: false, delivery: "both", waitMode: "both" },
+		{ refused: false, delivery: "both" },
 		"a chord mode wins over the default",
 	);
 });

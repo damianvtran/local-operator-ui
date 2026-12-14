@@ -30,9 +30,6 @@
 	"ui.settings.profile.title": "Профиль пользователя",
 	"ui.settings.section.interface_language.help": "Язык интерфейса — общая настройка приложения и терминала. auto использует язык операционной системы; если он недоступен, используется английский.",
 	"ui.settings.section.interface_language.label": "Язык интерфейса",
-	"ui.settings.tour.action": "Начать обзор",
-	"ui.settings.tour.description": "Пропустили знакомство с приложением или хотите освежить память? Здесь можно запустить обзор заново.",
-	"ui.settings.tour.title": "Обзор приложения",
 	"ui.settings.profile.account_checking": "Проверка учётной записи Radient…",
 	"ui.settings.profile.account_read_failed_retry": "Не удалось прочитать данные учётной записи Radient, поэтому имя и адрес почты ниже — лишь примеры, а не данные вашей учётной записи. Повторите попытку.",
 	"ui.settings.profile.account_read_failed_refused": "Не удалось прочитать данные учётной записи Radient, поэтому имя и адрес почты ниже — лишь примеры, а не данные вашей учётной записи. Повторите попытку или войдите в Radient заново.",
@@ -85,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "Продолжить редактирование",
 	"ui.settings.personal_profile.edit": "Изменить профиль",
 	"ui.settings.personal_profile.description_lines": "Не более {count} строк.",
-	"ui.settings.personal_profile.field_too_long": "Не более {count} символов."
+	"ui.settings.personal_profile.field_too_long": "Не более {count} символов.",
+	"ui.settings.aida_guide.title": "Осваивайте и оптимизируйте работу с {name}",
+	"ui.settings.aida_guide.description": "{name} — ваш главный проводник в Local Operator. Спросите её, как настроить плагины, собрать команды агентов, импортировать разговоры или оптимизировать рабочий процесс.",
+	"ui.settings.aida_guide.action": "Спросить {name}"
 }

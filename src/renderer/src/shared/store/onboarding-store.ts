@@ -56,9 +56,12 @@ type OnboardingState = {
 	 */
 	isModalComplete: boolean;
 	/**
-	 * Whether the onboarding tour has been completed
+	 * Whether first-run onboarding was actively opened in this profile and has
+	 * not yet been completed. Persisted so reloading mid-onboarding (for example
+	 * right after connecting a provider on Step 1) resumes Steps 2-4 instead of
+	 * immediately classifying the profile as returning and dropping the wizard.
 	 */
-	isTourComplete: boolean;
+	hasStartedOnboarding: boolean;
 	/**
 	 * Current step in the onboarding process
 	 */
@@ -81,10 +84,6 @@ type OnboardingState = {
 	 * Record that the user explicitly declined Meet Aida in this session
 	 */
 	markMeetAidaDeclined: () => void;
-	/**
-	 * Mark onboarding tour as complete
-	 */
-	completeTourOnboarding: () => void;
 	/**
 	 * Set the current onboarding step
 	 * @param step - The step to set as current
@@ -112,7 +111,7 @@ export const useOnboardingStore = create<OnboardingState>()(
 	persist(
 		(set, _) => ({
 			isModalComplete: false,
-			isTourComplete: false,
+			hasStartedOnboarding: false,
 			// Default to the provider grid; the modal no longer gates on Radient.
 			currentStep: OnboardingStep.CONNECT_PROVIDER,
 			isModalActive: false,
@@ -121,14 +120,8 @@ export const useOnboardingStore = create<OnboardingState>()(
 			completeModalOnboarding: () => {
 				set({
 					isModalComplete: true,
+					hasStartedOnboarding: false,
 					isModalActive: false, // Modal is no longer active once completed
-					/*
-					 * The walkthrough tour no longer starts itself after setup. It used
-					 * to open as a second modal the instant this one closed (UX U9),
-					 * which is two dialogs in a row before the first chat. It stays
-					 * one click away in Settings > Application tour.
-					 */
-					isTourComplete: true,
 				});
 			},
 
@@ -136,18 +129,12 @@ export const useOnboardingStore = create<OnboardingState>()(
 				set({ declinedMeetAida: true });
 			},
 
-			completeTourOnboarding: () => {
-				set({
-					isTourComplete: true,
-				});
-			},
-
 			setCurrentStep: (step) => {
 				set({ currentStep: step });
 			},
 
 			activateModalOnboarding: () => {
-				set({ isModalActive: true });
+				set({ isModalActive: true, hasStartedOnboarding: true });
 			},
 
 			deactivateModalOnboarding: () => {
@@ -157,7 +144,7 @@ export const useOnboardingStore = create<OnboardingState>()(
 			resetOnboarding: () => {
 				set({
 					isModalComplete: false,
-					isTourComplete: false,
+					hasStartedOnboarding: false,
 					// Reset to the provider grid as well
 					currentStep: OnboardingStep.CONNECT_PROVIDER,
 					isModalActive: false,
@@ -172,18 +159,31 @@ export const useOnboardingStore = create<OnboardingState>()(
 			// it meant one launch that (wrongly) opened setup pinned the modal
 			// open on every later launch, even after the decision was fixed --
 			// which is exactly how 0.15.0 users who saw onboarding once would
-			// keep seeing it. Only the completion flags and the step persist.
+			// keep seeing it. Only completion, in-progress resumption, and the
+			// current step persist.
 			partialize: (state) => ({
 				isModalComplete: state.isModalComplete,
-				isTourComplete: state.isTourComplete,
+				hasStartedOnboarding: state.hasStartedOnboarding,
 				currentStep: state.currentStep,
 			}),
-			// A 0.15.0 install already wrote `isModalActive: true`; partialize
-			// stops new writes but rehydration would still merge the old value
-			// in, so it is dropped here too.
+			// Drop legacy `isModalActive` (0.15.0) and retired `isTourComplete` /
+			// `isComplete` keys cleanly during rehydration, and migrate legacy
+			// `isComplete: true` -> `isModalComplete: true`.
 			merge: (persisted, current) => {
-				const { isModalActive: _stale, ...rest } = (persisted ??
-					{}) as Partial<OnboardingState>;
+				const raw = (persisted ?? {}) as Partial<OnboardingState> & {
+					isComplete?: boolean;
+					isTourComplete?: boolean;
+				};
+				const {
+					isModalActive: _stale,
+					isTourComplete: _retiredTour,
+					isComplete: legacyComplete,
+					...rest
+				} = raw;
+				if (legacyComplete === true && !rest.isModalComplete) {
+					rest.isModalComplete = true;
+					rest.hasStartedOnboarding = false;
+				}
 				if (rest.currentStep !== undefined) {
 					rest.currentStep = migrateLegacyStep(
 						rest.currentStep,
@@ -195,22 +195,19 @@ export const useOnboardingStore = create<OnboardingState>()(
 				if (error) {
 					console.error("Failed to rehydrate onboarding store:", error);
 				} else if (state) {
-					// Check for the old 'isComplete' key from a previous version of the store state
-					// This is a simplified one-time migration logic.
-					const rawPersistedState = JSON.parse(
-						localStorage.getItem("onboarding-storage") || "{}",
-					);
-
-					if (
-						rawPersistedState?.state?.isComplete === true &&
-						!state.isModalComplete
-					) {
-						console.log(
-							"Migrating old 'isComplete:true' state to 'isModalComplete:true'",
+					try {
+						const rawPersistedState = JSON.parse(
+							localStorage.getItem("onboarding-storage") || "{}",
 						);
-						// Directly update the state that will be applied to the store
-						// This ensures that if the old key indicated modal completion, the new key reflects it.
-						state.isModalComplete = true;
+						if (
+							rawPersistedState?.state?.isComplete === true &&
+							!state.isModalComplete
+						) {
+							state.isModalComplete = true;
+							state.hasStartedOnboarding = false;
+						}
+					} catch {
+						// Ignore malformed legacy storage payloads during migration.
 					}
 				}
 			},

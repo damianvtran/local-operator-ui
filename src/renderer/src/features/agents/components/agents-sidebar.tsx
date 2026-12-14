@@ -149,8 +149,7 @@ export const AgentsSidebarItem: FC<AgentsSidebarItemProps> = ({
 				// The selected row is styled *and* announced: colour alone leaves a
 				// screen reader with no way to tell which agent is open.
 				aria-current={isSelected ? "true" : undefined}
-				// Matched by `use-onboarding-tour.ts` on the bare attribute. The value
-				// is fixed; changing it breaks the tour silently.
+				// Stable DOM selector for agent list items.
 				data-tour-tag="agent-list-item-button"
 				className={cn(
 					"flex w-full items-center gap-2 rounded-sm py-1.5 pe-9 ps-2 text-start",

@@ -82,12 +82,7 @@ export type ProjectsSearchControlsProps = {
 	todayMs: number;
 	/** `12 of 74 projects` (or the Board's windowed count); `null` hides the line. */
 	resultText: string | null;
-	/**
-	 * The class that reveals the count at the width its own row can hold it
-	 * (see the count's comment): List and Timeline reveal at 47rem of
-	 * container, the Board at 57rem, whose row also carries the window
-	 * control. The default is the List/Timeline constant.
-	 */
+	/** Allow more room when the window selector is also present. */
 	countRevealClass?: string;
 	/**
 	 * Closes the cluster: the Board's window select (when the Board is the
@@ -115,7 +110,7 @@ export const ProjectsSearchControls: FC<ProjectsSearchControlsProps> = ({
 	onClearAll,
 	todayMs,
 	resultText,
-	countRevealClass = "@[47rem]:inline",
+	countRevealClass = "@[64rem]:inline",
 	trailing,
 	disabled = false,
 	searchFieldRef,
@@ -136,8 +131,8 @@ export const ProjectsSearchControls: FC<ProjectsSearchControlsProps> = ({
 	const settledResult = useDebouncedValue(resultText ?? "", 300);
 	const showCount = query.trim() !== "" || !isFilterEmpty(filters);
 	return (
-		<div className="ms-auto flex min-w-0 items-center gap-3">
-			<div className="relative w-full min-w-0 max-w-[400px]">
+		<div className="ms-auto flex min-w-0 flex-1 basis-full flex-wrap items-center justify-end gap-2 @[43rem]:basis-[26rem]">
+			<div className="relative min-w-[min(100%,10rem)] flex-1 basis-0 @[43rem]:max-w-60">
 				<Search
 					size={16}
 					className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-ink-dim"
@@ -163,7 +158,7 @@ export const ProjectsSearchControls: FC<ProjectsSearchControlsProps> = ({
 					aria-label={t("ui.projects.projects_toolbar.search_projects")}
 					autoComplete="off"
 					spellCheck={false}
-					className="ps-9"
+					className="border-0 bg-surface pe-9 ps-9 forced-colors:border"
 				/>
 				{query ? (
 					<Button
@@ -197,14 +192,20 @@ export const ProjectsSearchControls: FC<ProjectsSearchControlsProps> = ({
 					    not what opens here. Disabled with the failed read (R2).
 					*/}
 					<Button
-						variant="secondary"
+						variant={activeCount > 0 ? "tonal" : "ghost"}
 						size="sm"
+						className="px-2 text-ink-muted data-[state=open]:bg-row-hover"
+						title={t("ui.projects.projects_toolbar.filters")}
 						disabled={disabled}
 						data-project-filters-button=""
 					>
 						<ListFilter size={14} aria-hidden="true" />
-						{t("ui.projects.projects_toolbar.filters")}
-						{activeCount > 0 && <Badge variant="neutral">{activeCount}</Badge>}
+						<span className="sr-only @[58rem]:not-sr-only">
+							{t("ui.projects.projects_toolbar.filters")}
+						</span>
+						{activeCount > 0 && (
+							<span className="tabular-nums">{formatNumber(activeCount)}</span>
+						)}
 					</Button>
 				</PopoverTrigger>
 				<PopoverContent
@@ -249,23 +250,8 @@ export const ProjectsSearchControls: FC<ProjectsSearchControlsProps> = ({
 				</PopoverContent>
 			</Popover>
 			{showCount && resultText !== null && (
-				/*
-				 * SHED BELOW THE ROW'S OWN FIT WIDTH (U7): the count is the one item
-				 * in this cluster that appears on the first keystroke, and below its
-				 * fit width it pushed the cluster past the row — the first character
-				 * wrapped the switcher row (32 -> 72px on the List) and moved the
-				 * content below down with it, the same jump U1 was raised to remove.
-				 * The reveal is the MEASURED fit boundary per row: the List/Timeline
-				 * row fits the count from 592px of container (572 wrapped, 592 fit),
-				 * the Board's from 752px (732 wrapped, 752 fit) because it carries
-				 * the window control as well; the page passes the Board's constant
-				 * down. Those fits predate the page's refresh / New project moving
-				 * into `trailing` (the lone header row's removal); the reveals now
-				 * add that group's ~152px, rounded up to 10rem (47 / 57rem) - a
-				 * derived boundary, not re-measured. Below the boundary the row stays single-line in state 0 AND
-				 * state 1. The sr-only announcement above stays unconditional — the
-				 * shed is a layout decision, not an information one.
-				 */
+				/* Counts are secondary: shed them before typing would wrap the
+				 * controls. Their debounced announcement remains available. */
 				<span
 					className={cn(
 						"hidden whitespace-nowrap text-meta text-ink-dim",

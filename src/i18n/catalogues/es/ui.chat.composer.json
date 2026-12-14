@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "Nuevo chat",
 	"ui.chat.composer.dictated_away.untitled_chat": "Chat sin título",
 	"ui.chat.composer.dictated_away.origin_gone": "No se envió a “{title}”: ese chat ya no existe, así que el texto dictado también se ha perdido.",
-	"ui.chat.composer.dictated_away.origin_gone_body": "No se envió: ese chat ya no existe, así que el texto dictado también se ha perdido."
+	"ui.chat.composer.dictated_away.origin_gone_body": "No se envió: ese chat ya no existe, así que el texto dictado también se ha perdido.",
+	"ui.chat.composer.placeholder.aida_waking": "Responde a {name} en cualquier momento…"
 }

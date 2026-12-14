@@ -224,6 +224,39 @@ test("a transaction's original held identity remains leased when a same-input pa
 	);
 });
 
+test("a confirmed orphan drops only the matching lease, not a refreshed pager row", () => {
+	let held = { id: "original", viewportOffset: 0, extent: 500 };
+	let present = true;
+	const layout = model.createScrollLayoutCoordinator({
+		held: () => held,
+		sample: () => held,
+		measure: () => (present ? held : null),
+		inputRevision: () => 1,
+		following: () => false,
+		replaceHeld: (sample) => {
+			held = sample;
+		},
+		write: () => assert.fail("no sibling corrections"),
+	});
+	const release = layout.retainMotion();
+	layout.begin();
+	assert.equal(layout.retireMissing("original"), false, "still in the DOM");
+	present = false;
+	assert.equal(
+		layout.commit(),
+		false,
+		"a transient miss alone cannot retire a lease",
+	);
+	assert.equal(layout.heldId(), "original");
+	held = { ...held, id: "refreshed" };
+	assert.equal(layout.retireMissing("original"), true);
+	assert.equal(layout.heldId(), "refreshed");
+	layout.begin();
+	assert.equal(layout.retireMissing("refreshed"), true);
+	assert.equal(layout.heldId(), null);
+	release();
+});
+
 test("a held transaction writes nothing once the reader is at the tail (PR #2068, R1-1)", () => {
 	/*
 	 * The entry slot's 240 ms height transition retains one transaction and
@@ -380,6 +413,50 @@ test("cold text estimates scale with wrapping and per-kind calibration freezes u
 		model.seedEntryEstimates(entries, measured, frozen, 500)[3].estimate,
 		96,
 	);
+});
+
+test("a cold collapsed paste estimates the visible body, not all 250 lines", () => {
+	const text = "pasted stack trace line\n".repeat(250);
+	const entry = {
+		key: "paste",
+		signature: "collapsed",
+		estimate: 0,
+		estimateType: "user",
+		estimateText: text,
+		gapPx: 32,
+		estimateBodyClamp: 174,
+	};
+	const frozen = new Map();
+	for (const width of [572, 810]) {
+		const [collapsed] = model.seedEntryEstimates(
+			[entry],
+			new Map(),
+			frozen,
+			width,
+		);
+		assert.equal(collapsed.estimate, 32 + 174 + 34 + 48);
+		const [expanded] = model.seedEntryEstimates(
+			[{ ...entry, signature: "expanded", estimateBodyClamp: undefined }],
+			new Map(),
+			frozen,
+			width,
+		);
+		assert.equal(
+			expanded.estimate,
+			model.estimateEntryHeight("user", text, 32, width),
+		);
+		assert.ok(expanded.estimate > collapsed.estimate);
+		assert.deepEqual(
+			model.buildHeightIndex(
+				[collapsed],
+				new Map([
+					[entry.key, { signature: entry.signature, width, height: 296 }],
+				]),
+				width,
+			),
+			[0, 296],
+		);
+	}
 });
 
 test("a cold Ask slot adds the owned mark to its width-based estimate", () => {

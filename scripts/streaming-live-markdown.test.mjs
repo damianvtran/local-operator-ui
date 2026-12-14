@@ -32,6 +32,9 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -57,7 +60,11 @@ const CACHE = resolve(
 mkdirSync(CACHE, { recursive: true });
 const bundle = await build({
 	stdin: {
-		contents: `export { StreamingMarkdown, streamingRenderStats } from "./src/renderer/src/features/chat/components/markdown-renderer";`,
+		contents: `
+			export { StreamingMarkdown, streamingRenderStats } from "./src/renderer/src/features/chat/components/markdown-renderer";
+			export { closeOpenMarkdown } from "./src/renderer/src/features/chat/utils/markdown-remend";
+			export { remarkStreamingProse } from "./src/renderer/src/features/chat/utils/remark-streaming-prose";
+		`,
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -91,9 +98,12 @@ const bundle = await build({
 });
 const bundlePath = resolve(CACHE, "streaming-live-markdown.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
-const { StreamingMarkdown, streamingRenderStats } = await import(
-	pathToFileURL(bundlePath).href
-);
+const {
+	StreamingMarkdown,
+	streamingRenderStats,
+	closeOpenMarkdown,
+	remarkStreamingProse,
+} = await import(pathToFileURL(bundlePath).href);
 const createElement = React.createElement;
 
 function mountDom() {
@@ -155,6 +165,69 @@ function mountDom() {
 		},
 	};
 }
+
+test("open prose skips the tokenizer only for exact GFM trees, including source positions", () => {
+	const normal = unified().use(remarkParse).use(remarkGfm);
+	let parsed = false;
+	const streaming = normal()
+		.use(function observeParser() {
+			const parse = this.parser;
+			this.parser = (...args) => {
+				parsed = true;
+				return parse(...args);
+			};
+		})
+		.use(remarkStreamingProse);
+	const check = (display, expectParse) => {
+		parsed = false;
+		assert.deepEqual(streaming.parse(display), normal.parse(display), display);
+		if (expectParse !== undefined) assert.equal(parsed, expectParse, display);
+	};
+	for (const line of [
+		"It’s ready: a plain sentence (and another) — yes!",
+		"**First** and **two words**. A **third**?",
+		"مرحبا بالعالم. 你好!",
+		"Cafe\u0301 **test** alongside 𐐀.",
+		"Report 1 shows **a test**. ".repeat(100).trimEnd(),
+	])
+		check(line, false);
+	for (const line of [
+		"",
+		" indented",
+		"trailing ",
+		"1. list",
+		"---",
+		"A\tB",
+		"A\0B",
+		"Text\n---",
+		"A | B\n--|--",
+		"A &amp; B",
+		"A \\*",
+		"A <br>",
+		"A [doc](url)",
+		"A $x$",
+		"A `code`",
+		"A ~~word~~",
+		"A _word_",
+		"A WWW.example.org",
+		"A https://example.org",
+		"A t@example.org",
+		"A **bold**glued",
+		"A**bold**",
+		"A **open",
+		"A ** b**",
+		"A **b **",
+		"A ***b***",
+		"A **b *c* d**",
+		"A **b****c**",
+		"A **a** b *",
+	])
+		check(line, true);
+	// Remend can first complete a bold run, then retreat or expose syntax.
+	const draft = "Read **this part**. Next **term**s and [docs](url)\n---";
+	for (let i = 1; i <= draft.length; i++)
+		check(closeOpenMarkdown(draft.slice(0, i).trimEnd()));
+});
 
 const PARAGRAPHS = Array.from({ length: 24 }, (_, i) =>
 	i % 6 === 3
@@ -262,6 +335,27 @@ test("seed, correction and remount are static; a live suffix keeps earlier selec
 		assert.equal(container.querySelector(".lo-stream-ink"), null);
 		await paint("Authoritative correction, no fade", { key: "remounted" });
 		assert.equal(container.querySelector(".lo-stream-ink"), null);
+	}));
+
+test("falling back to Markdown keeps the selected strong leaf, its ink and its clock", (t) =>
+	withLiveRenderer(async ({ container, document, paint }) => {
+		let tick = 0;
+		t.mock.method(performance, "now", () => tick);
+		const lead = "Select **these words**";
+		await paint(lead, { revealOnMount: true });
+		const span = container.querySelector("strong .lo-stream-ink");
+		const node = span.firstChild;
+		const selection = document.getSelection();
+		selection.setBaseAndExtent(node, 1, node, 5);
+		for (const tail of [" now.", " now. `code`", " now. `code`\n\nNext"]) {
+			tick += 100;
+			await paint(lead + tail);
+			assert.ok(container.querySelector("strong .lo-stream-ink") === span);
+			assert.equal(span.style.animationDelay, "");
+			assert.ok(selection.anchorNode === node && selection.focusNode === node);
+			assert.equal(selection.toString(), "hese");
+		}
+		assert.equal(container.querySelector("code").textContent, "code");
 	}));
 
 test("a genuinely new stream fades once; a split Arabic word or emoji stays in one text leaf", () =>

@@ -3594,7 +3594,7 @@ test("the setup failure dialog says what happened before what was recorded", asy
 		),
 		support,
 	);
-	assert.match(full, /^What happened: This Mac ran out of disk space/);
+	assert.match(full, /^What happened: This computer ran out of disk space/);
 	assert.match(full, /The app recorded: ditto: /);
 	assert.match(full, /Where its environment lives: .*managed-python$/);
 
@@ -3638,7 +3638,7 @@ test("the setup failure dialog says what happened before what was recorded", asy
 	);
 	assert.match(
 		preparation,
-		/^What happened: The backend could not be set up on this Mac/,
+		/^What happened: The backend could not be set up on this computer/,
 	);
 	assert.match(
 		preparation,
@@ -4318,7 +4318,7 @@ test("a rejected macOS headless preparation reaches the app failure terminal", a
 			${firstRunFragment("function endHeadlessRun(", "/** The launcher watch,")}
 			${firstRunFragment("const headlessFirstRunSetup =", "let backendQuitPending")}
 			return (async () => {
-				${firstRunFragment("headlessFirstRunSetup.begin();", "// After successful installation,")}
+				${firstRunFragment("headlessFirstRunSetup.begin();", "// Windowed launch:")}
 				assert.fail("the backend must not start after a failed install");
 			})();
 		`,

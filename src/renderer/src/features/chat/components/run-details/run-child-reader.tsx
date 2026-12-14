@@ -1176,6 +1176,7 @@ export const RunChildReader = ({
 							onLoadOlderOutcome={loadOlderDetailed}
 							olderFailed={olderFailed}
 							containerRef={containerRef}
+							onJumpToLatest={scrollToBottom}
 							/*
 							 * The pane is 420px by default and the reader is its own column, so the
 							 * transcript's narrow rules do not apply: those exist for a chat column

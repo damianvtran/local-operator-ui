@@ -90,7 +90,7 @@ export function spanDays(startMs: number, endMs: number): number {
  * pixels): starting from `day` and coarsening until the axis fits means a
  * short span is drawn at day resolution and a multi-year one falls to
  * quarters, and a budget no tier can meet still returns the coarsest — the
- * pane then scrolls horizontally rather than dropping below the vocabulary.
+ * scale can still compress the spacing without changing the label vocabulary.
  */
 export function autoTimelineTier(
 	dayCount: number,
@@ -101,6 +101,58 @@ export function autoTimelineTier(
 	}
 	return TIMELINE_TIERS[TIMELINE_TIERS.length - 1];
 }
+
+/**
+ * The scrollport contains the pinned name and the entire calendar. Fit uses
+ * every available pixel, even when a multi-year span exceeds the quarter
+ * tier's nominal width. Manual tiers leave real calendar days either side:
+ * even the first/last day can be centred without blank, undated gutters.
+ */
+export function timelineLayout(
+	span: { startMs: number; endMs: number },
+	width: number,
+	manual: TimelineTier | null,
+) {
+	const namePx = Math.min(248, Math.round(width * 0.4));
+	const viewportPx = width - namePx;
+	// An edge diamond and its outline must clear both the pin and the scrollbar.
+	const budget = Math.max(1, viewportPx - 16);
+	const days = spanDays(span.startMs, span.endMs);
+	const tier = manual ?? autoTimelineTier(days, budget);
+	const pxPerDay = manual
+		? TIMELINE_TIER_PX_PER_DAY[manual]
+		: Math.min(TIMELINE_TIER_PX_PER_DAY.day, budget / days);
+	const context = manual
+		? Math.ceil(viewportPx / (2 * pxPerDay))
+		: Math.max(0, Math.floor((budget / pxPerDay - days) / 2));
+	const startMs = span.startMs - context * DAY_MS;
+	const endMs = span.endMs + context * DAY_MS;
+	const calendarPx = (days + 2 * context) * pxPerDay;
+	const trackPx = manual ? calendarPx + 16 : viewportPx;
+	const inset = (trackPx - calendarPx) / 2;
+	const dayStart = (ms: number) => inset + dayOffset(startMs, ms) * pxPerDay;
+	const dayCenter = (ms: number) => dayStart(ms) + pxPerDay / 2;
+	// Keep a fractional UTC timestamp, not a rounded day or a percentage of
+	// the old scroll range. Milestones can extend either end while zoomed.
+	const centerMs = (offset: number) =>
+		startMs + ((offset + viewportPx / 2 - inset) / pxPerDay - 0.5) * DAY_MS;
+	const scrollFor = (ms: number) =>
+		inset + ((ms - startMs) / DAY_MS + 0.5) * pxPerDay - viewportPx / 2;
+	return {
+		namePx,
+		trackPx,
+		tier,
+		pxPerDay,
+		startMs,
+		endMs,
+		dayStart,
+		dayCenter,
+		centerMs,
+		scrollFor,
+	};
+}
+
+export type TimelineLayout = ReturnType<typeof timelineLayout>;
 
 /**
  * One timeline row's inputs: the listing row plus the project's milestones.

@@ -106,5 +106,9 @@
 	"ui.notices.aida.open_fallback": "无法打开{name}的对话，已改为打开新对话。{detail}",
 	"ui.notices.aida.paused": "Aida已暂停",
 	"ui.notices.aida.paused_receipt": "Aida已暂停，恢复前不会主动联系。",
-	"ui.notices.aida.resumed_receipt": "Aida已恢复，将按原定时间主动联系。"
+	"ui.notices.aida.resumed_receipt": "Aida已恢复，将按原定时间主动联系。",
+	"ui.notices.aida.disabled_sentence": "此安装中已关闭首席助理。",
+	"ui.notices.aida.held_other_window": "{name}已在另一个窗口中打开，会在那里向你打招呼。",
+	"ui.notices.aida.paused_hello": "{name}已暂停，恢复后她会向你打招呼：输入/aida resume。",
+	"ui.notices.aida.open_missing_session": "无法打开{name}的对话。"
 }

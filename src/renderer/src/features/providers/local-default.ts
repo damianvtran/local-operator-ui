@@ -20,8 +20,12 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	desktopResult,
+	userFacingMessage,
+} from "@shared/api/local-operator/desktop-api";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
+import { t } from "@shared/i18n";
 import { useCallback, useState } from "react";
 import { writeModelDefaultSettings } from "../chat/pickers/model-default-settings";
 import { CONFIG_QUERY_KEY } from "./use-provider-status";
@@ -74,7 +78,12 @@ export function useMakeLocalDefault(): {
 				void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 				return true;
 			} catch (caught) {
-				setError(caught instanceof Error ? caught.message : String(caught));
+				setError(
+					userFacingMessage(
+						caught,
+						t("ui.common.errors.desktop_transport_failed"),
+					),
+				);
 				return false;
 			} finally {
 				setBusy(false);

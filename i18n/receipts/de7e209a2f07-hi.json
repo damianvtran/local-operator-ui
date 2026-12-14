@@ -1,0 +1,104 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-hi",
+  "locale": "hi",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+  },
+  "checks": "आप polite register consistent; nukta (फ़, ज़, ड़) and danda (।) verified across all 80 keys; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; NFC; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "hi": "a0e18043edd8de3a18d881785c1f137681c133bb5fcd90e8392fb1268981f977"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.chat.canonical.inline_ui.preferences.empty_hint",
+          "current": "आगे बढ़ने के लिए कम से कम एक फ़ील्ड का जवाब दें।",
+          "issue": "“फ़ील्ड का जवाब दें” (“answer a field”) is slightly literal; “कम से कम एक फ़ील्ड भरें” reads more idiomatically.",
+          "suggestion": "आगे बढ़ने के लिए कम से कम एक फ़ील्ड भरें।"
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "hi": "930a555b507336b0e8ae8c45e01159ccab30437721494093d1eee744a8522a1e"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "hi": "6ba58ba3fe4b132a0952da9631b7831b14ec9b44e8871ca3ed579168c8075ccf"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "hi": "a1ac8de9ebe53588a8086f00f8b73ade2094e328c898a2e444e8fe2275f27bd5"
+      },
+      "findings": []
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "hi": "836960fbc4290dcbd0154573324327343ece3e8220fca02e524bb7528fb9ba22"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "hi": "58c1ff37ede0c3d9896e859de2064472b2fd48f51369696eb2c9f21104c28c2b"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.onboarding.meet.action.opening",
+          "current": "{name} को खोला जा रहा है…",
+          "issue": "“{name} को खोला जा रहा है…” is slightly literal for a person display name; adding “की चैट” (“{name} की चैट खोली जा रही है…”) reads more naturally.",
+          "suggestion": "{name} की चैट खोली जा रही है…"
+        }
+      ]
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "hi": "2d87571e8199c454c414025ddf09ded9317eb87b7b1582a775def9949dd9ce6c"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "hi": "a21d01c6581f8df6a0e9f209e05aff538035dd8420158cb6ceccd09c4d9d7e7b"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "hi": "4a3bb1d9f19296038cdc464fd0c290a4d7f8669095d6848eec7e9ad1f1f3a1e0"
+      },
+      "findings": []
+    }
+  }
+}

@@ -30,6 +30,7 @@ const bundle = await build({
 			'export * from "./src/renderer/src/features/chat/canonical/open-frame";',
 			'export * from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { runsOf, closingAnswerIds, buildRows, ledgerName } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
+			'export { projectTranscriptRows, topRunOf } from "./src/renderer/src/features/chat/canonical/transcript-row-projection";',
 			'export { foldRuns } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { isQuietTurnCall, isQuietTurnClose } from "./src/renderer/src/features/chat/canonical/turn-segments";',
 			'export { applyEvent, applyHistoryPage, applyHistorySpan, applyLiveSeed, appendPendingUser, transcriptForPaint, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
@@ -79,6 +80,8 @@ const {
 	runIsCondensed,
 	closingAnswerIds,
 	buildRows,
+	projectTranscriptRows,
+	topRunOf,
 	applyHistoryPage,
 	applyHistorySpan,
 	appendPendingUser,
@@ -151,6 +154,74 @@ const segmentKeysOf = (rows) =>
 	collapsePlan(rows, { live: false }).runs.flatMap((run) =>
 		run.segments.map((segment) => segment.key),
 	);
+
+test("streaming the painted tail reuses the loaded partition without reading old tool payloads", () => {
+	const records = Array.from({ length: 500 }, (_, i) => [
+		user(`u${i}`).record,
+		tool(`t${i}`).record,
+		tool(`s${i}`).record,
+		answer(`a${i}`).record,
+	]).flat();
+	let reads = 0;
+	// Both a full row build and a fresh window partition inspect this tool.
+	// Reference comparison is allowed; reading its fields on a token is not.
+	Object.defineProperty(records[1], "kind", {
+		get() {
+			reads++;
+			return "tool";
+		},
+	});
+	const tail = { ...records.at(-1), text: "First", streaming: true };
+	records[records.length - 1] = tail;
+	const initial = projectTranscriptRows(records, null);
+	const top = topRunOf(initial, 60);
+	assert.ok(top && reads > 0);
+	reads = 0;
+	const tick = records.slice();
+	const next = { ...tail, text: "First token", frame: { epoch: "e", seq: 2 } };
+	tick[tick.length - 1] = next;
+	const live = projectTranscriptRows(tick, initial);
+	assert.equal(topRunOf(live, 60), top);
+	assert.equal(reads, 0);
+	assert.equal(live.rows[1], initial.rows[1]);
+	assert.equal(live.rows.at(-1).record, next);
+	assert.equal(initial.rows.at(-1).record, tail);
+	assert.deepEqual(live.rows, buildRows(tick, []));
+	// A wider read and an interrupted render returning to the old size must
+	// each resolve the right edge, even though they share a partition.
+	assert.deepEqual(topRunOf(live, 311), windowTopRun(live.rows, 311));
+	assert.deepEqual(topRunOf(initial, 60), top);
+});
+
+test("late edits, hidden rows, paging and streaming boundaries take the full projection", () => {
+	const head = user("u1").record;
+	const done = answer("a1").record;
+	const hidden = answer("hidden", { text: "", callsTools: true }).record;
+	const prompt = user("u2").record;
+	const prefix = [head, done, hidden, prompt];
+	const tail = answer("live", { streaming: true }).record;
+	const delta = { ...tail, text: "corrected" };
+	const initial = projectTranscriptRows([...prefix, tail], null);
+	topRunOf(initial, 2);
+	for (const records of [
+		[head, { ...done, callsTools: true }, hidden, prompt, delta],
+		[head, done, { ...hidden, text: "late" }, prompt, delta],
+		[user("older").record, ...prefix, delta],
+		[...prefix, { ...delta, id: "replacement" }],
+		[...prefix, { ...delta, streaming: false }],
+		[...prefix, { ...delta, text: "" }],
+		[...prefix, tool("new").record],
+	]) {
+		const current = projectTranscriptRows(records, initial);
+		const full = buildRows(records, []);
+		assert.notEqual(current.turnPartition, initial.turnPartition);
+		assert.deepEqual(current.rows, full);
+		assert.deepEqual(topRunOf(current, 2), windowTopRun(full, 2));
+		// The first token after any of these changes must use the new history.
+		const resumed = projectTranscriptRows([...prefix, delta], current);
+		assert.deepEqual(resumed.rows, buildRows([...prefix, delta], []));
+	}
+});
 
 /* ------------------------- the run partition (F2) ------------------------ */
 

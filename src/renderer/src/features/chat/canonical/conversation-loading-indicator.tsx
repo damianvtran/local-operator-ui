@@ -83,11 +83,9 @@ import type { FC } from "react";
  * composite over `canvas`, `surface` and `elevated`). Short, sentence case, trailing ellipsis.
  *
  * NO HEIGHT OF ITS OWN. The row is `text-meta` (12px x 1.45 = 17.4px) and the
- * spinner is 16px centred beside it, and the pill adds only horizontal padding,
- * so the indicator's line box is exactly one
- * `text-meta` line - the same 17.4px as the foot slot's `min-h-[1lh]` reserve
- * (`text-mono-sm`, also 12px x 1.45) and well inside the older-history slot's
- * `h-7`. Mounting it changes what is IN a slot, never the slot.
+ * spinner is 16px centred beside it. The pill adds only horizontal padding.
+ * Below a terminal tool bar, the scroller's bottom inset is exactly one spinner
+ * high: use the same leading there without shrinking the type or the mark.
  *
  * STABLE ACROSS LABELS. A slot that moves from one loading state to another
  * (cold -> remote when the placement fact arrives) re-renders this same element

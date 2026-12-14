@@ -535,3 +535,30 @@ test("Take over outranks a pending dispatch but cannot outlive its authority", a
 	);
 	controller.finishActuation(params);
 });
+
+test("R1-2 & S1-3: takeover refuses network_start and record_start at both admit and authorized gates", async () => {
+	const { tab, controller } = rig();
+	controller.takeOver(tab);
+	for (const method of ["network_start", "record_start"]) {
+		await assert.rejects(
+			controller.admit(tab, method, {}),
+			refusedWith("user_takeover"),
+			`admit refuses ${method}`,
+		);
+		assert.throws(
+			() => controller.authorized(tab, method, {}, true),
+			refusedWith("user_takeover"),
+			`authorized refuses ${method}`,
+		);
+	}
+	// Read-only / stop counterparts remain admitted.
+	for (const method of [
+		"network_read",
+		"network_stop",
+		"network_clear",
+		"record_stop",
+	]) {
+		await controller.admit(tab, method, {});
+		controller.authorized(tab, method, {}, true);
+	}
+});

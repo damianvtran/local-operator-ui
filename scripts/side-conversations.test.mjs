@@ -77,7 +77,6 @@ globalThis.sideFixtures = {
 	paintPendingSend: (id, entry) => echoes.add(`${id}:${entry.id}`),
 	replacePendingSendText: (id, requestId) =>
 		assert.ok(echoes.has(`${id}:${requestId}`)),
-	noteBusySend: (requestId) => assert.ok(requestId),
 	settlePendingSend: (id, requestId) => echoes.delete(`${id}:${requestId}`),
 	retractLocalEcho: (id, requestId) => {
 		echoes.delete(`${id}:${requestId}`);
@@ -490,6 +489,30 @@ test("an attachment-only receipt keeps its media through hydration; replacing th
 	assert.notEqual(last.requestId, admission.requestId);
 	assert.equal(last.files, undefined);
 	assert.equal(last.inputMode, "mixed");
+});
+
+test("busy child snapshots remember a queue send before the owner registers the row", async () => {
+	request = () => ({});
+	await sendSideMessage("busy-child", "Also check the notes", {
+		mode: "steer",
+		delivery: "queue",
+		images: [],
+		attachments: [],
+	});
+	const admission = useSideAdmissions.getState()["busy-child"];
+	const { transcript } = mod.sideTranscript(
+		history(inherited),
+		side,
+		admission,
+	);
+	assert.deepEqual(
+		transcript.records.map((row) => row.id),
+		[admission.requestId],
+	);
+	assert.equal(transcript.records[0].busyEcho, true);
+	assert.equal(calls.at(-1).delivery, "queue");
+	assert.ok(!("busy" in calls.at(-1)));
+	mod.forgetSideAdmission("busy-child", admission.requestId);
 });
 
 test("a deferred expansion runs in the child and an unchanged retry reuses its exact body", async () => {

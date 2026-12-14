@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Aida روک دی گئی ہے۔",
 	"ui.notices.aida.active": "Aida فعال ہے۔",
 	"ui.notices.aida.account_required": "مصنوعی ذہانت کا اکاؤنٹ منسلک ہونے پر {name} سلام کرے گی۔ شروع کرنے کے لیے چیٹ سے اکاؤنٹ منسلک کریں۔",
-	"ui.notices.aida.open_fallback": "{name} کی گفتگو نہیں کھولی جا سکی، اس لیے اس کے بجائے نئی چیٹ کھولی گئی ہے۔ {detail}"
+	"ui.notices.aida.open_fallback": "{name} کی گفتگو نہیں کھولی جا سکی، اس لیے اس کے بجائے نئی چیٹ کھولی گئی ہے۔ {detail}",
+	"ui.notices.aida.disabled_sentence": "اس تنصیب پر چیف آف اسٹاف بند ہے۔",
+	"ui.notices.aida.held_other_window": "{name} پہلے سے دوسری ونڈو میں کھلی ہے، اس لیے وہ وہیں سلام کرے گی۔",
+	"ui.notices.aida.paused_hello": "{name} روک دی گئی ہے، اس لیے جب آپ اسے دوبارہ جاری کریں گے تب وہ سلام کرے گی: /aida resume لکھیں۔",
+	"ui.notices.aida.open_missing_session": "{name} کی گفتگو نہیں کھولی جا سکی۔"
 }

@@ -7,6 +7,7 @@ import {
 	type ConfigUpdate,
 	createLocalOperatorClient,
 } from "@shared/api/local-operator";
+import { userFacingMessage } from "@shared/api/local-operator/desktop-api";
 import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
 import { showErrorToast } from "@shared/utils/toast-manager";
@@ -35,10 +36,10 @@ export const useUpdateConfig = () => {
 
 				return response.result;
 			} catch (error) {
-				const errorMessage =
-					error instanceof Error
-						? error.message
-						: t("ui.common.errors.configuration_update_unknown");
+				const errorMessage = userFacingMessage(
+					error,
+					t("ui.common.errors.configuration_update_unknown"),
+				);
 
 				showErrorToast(errorMessage);
 				throw error;

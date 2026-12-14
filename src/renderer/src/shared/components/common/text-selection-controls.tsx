@@ -29,6 +29,7 @@ import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 
 const URL_REGEX = /https?:\/\/[^\s]+/i;
+const PEER_TOOLBAR = "[data-lo-quote-toolkit], [data-lo-link-toolbar]";
 
 // Props for the TextSelectionControls component
 type TextSelectionControlsProps = {
@@ -99,27 +100,6 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	 * unmount with their own selection; the DOM is the only place both facts meet.
 	 */
 	const [peerObserved, setPeerObserved] = useState(false);
-	useEffect(() => {
-		const root = targetRef.current;
-		if (!root) return;
-		const check = () => {
-			setPeerObserved(
-				root.querySelector(
-					"[data-lo-quote-toolkit], [data-lo-link-toolbar]",
-				) !== null,
-			);
-		};
-		check();
-		/*
-		 * A jsdom harness that never installed MutationObserver still mounts the
-		 * transcript; the only consequence is that the cross-toolbar guard cannot
-		 * observe a late mount there. The browser always has it.
-		 */
-		if (typeof MutationObserver === "undefined") return;
-		const observer = new MutationObserver(check);
-		observer.observe(root, { childList: true, subtree: true });
-		return () => observer.disconnect();
-	}, [targetRef]);
 
 	/*
 	 * The selection's Speak, through the ONE control every speech surface renders
@@ -349,7 +329,7 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	};
 
 	/*
-	 * THE SYNCHRONOUS HALF OF "ONE HIGHLIGHT, ONE STRIP". The observer above
+	 * THE SYNCHRONOUS HALF OF "ONE HIGHLIGHT, ONE STRIP". The observer below
 	 * answers a tick later, which was the frame this component could paint in
 	 * beside an already-mounted quote strip. The DOM query in the render path
 	 * cannot be a tick late: if an owning strip is in the document at the moment
@@ -357,12 +337,8 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	 * the value current for a later unmount; the query closes the mount frame.
 	 */
 	const peerOwnsNow =
-		peerObserved ||
-		Boolean(
-			targetRef.current?.querySelector(
-				"[data-lo-quote-toolkit], [data-lo-link-toolbar]",
-			),
-		);
+		Boolean(selection.text) &&
+		(peerObserved || Boolean(targetRef.current?.querySelector(PEER_TOOLBAR)));
 	/*
 	 * THE PRE-PAINT HALF, and the reason a state read in render is not enough.
 	 * The render that first shows this component runs BEFORE the rows commit
@@ -375,18 +351,18 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	 * catch up" and "no frame exists in which both are painted".
 	 */
 	useLayoutEffect(() => {
-		/*
-		 * Only a live selection can raise a competing strip; reading the text here
-		 * is also what makes it a genuine dependency rather than a trigger the
-		 * linter would have to be told about.
-		 */
+		// A streaming answer mutates this entire subtree on every flush. Nothing
+		// can compete for the strip until we actually have a highlight to show.
 		if (!selection.text) return;
 		const root = targetRef.current;
 		if (!root) return;
-		setPeerObserved(
-			root.querySelector("[data-lo-quote-toolkit], [data-lo-link-toolbar]") !==
-				null,
-		);
+		const check = () =>
+			setPeerObserved(root.querySelector(PEER_TOOLBAR) !== null);
+		check();
+		if (typeof MutationObserver === "undefined") return;
+		const observer = new MutationObserver(check);
+		observer.observe(root, { childList: true, subtree: true });
+		return () => observer.disconnect();
 	}, [targetRef, selection.text]);
 
 	/*

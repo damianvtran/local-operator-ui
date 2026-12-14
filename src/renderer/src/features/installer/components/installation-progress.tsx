@@ -13,7 +13,7 @@ import { InstallPanel } from "./installer-panel";
  * a main process to talk to.
  */
 export const InstallationProgress: React.FC = () => {
-	const { view, cancel, retry } = useInstallProgress();
+	const { view, cancel, retry, openLogs } = useInstallProgress();
 	return (
 		<InstallPanel
 			phase={view.phase}
@@ -22,6 +22,7 @@ export const InstallationProgress: React.FC = () => {
 			timing={view.timing}
 			onCancel={cancel}
 			onRetry={retry}
+			onOpenLogs={openLogs}
 		/>
 	);
 };

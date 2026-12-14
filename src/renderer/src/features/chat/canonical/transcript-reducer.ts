@@ -96,13 +96,13 @@ import {
 	type SourceCoordinate,
 	isEphemeralNestedToolRecord,
 	isLiveOnlyId,
-	isReusableComposeId,
 	isUnboundNestedToolRecord,
 	journalOrderedRecords,
 	outerToolCallId,
 	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
+	sendPredecessor,
 } from "./journal-order";
 import { type MusicReceipt, musicReceiptOf } from "./music-receipt-model";
 import { type NoticeCopy, noticeCopyText } from "./notice-copy";
@@ -362,6 +362,8 @@ type TranscriptPayloadRecord =
 			 * the echo above the page's pre-send rows (review round 1, F2).
 			 */
 			provisional?: boolean;
+			/** Only until the owner sees the press: the previous turn can still emit rows. */
+			busyEcho?: true;
 			/**
 			 * The `$skill` invocation this row's text is a payload for, when it is one
 			 * (`skill-row.ts`).
@@ -2329,9 +2331,16 @@ export function unsettledEchoIds(state: TranscriptState): string[] {
 }
 
 function paintedEchoIds(state: TranscriptState): string[] {
+	let keepNeighbour = false;
 	const ids = (state.echoCandidates ?? []).filter((id) => {
 		const row = state.records[state.index.get(id) ?? -1];
-		return row?.kind === "user" && !isDurableOwnerRow(row);
+		if (row?.kind !== "user") return false;
+		// In the journal lane a third press must not prune the registered
+		// neighbour that still places its predecessor (`alignEchoRanks`).
+		const pending = !isDurableOwnerRow(row);
+		const keep = pending || keepNeighbour;
+		keepNeighbour = state.journalMode === true && pending;
+		return keep;
 	});
 	// Preserve the visible order for a pass whose first read can carry later IDs.
 	return ids.sort(
@@ -2399,10 +2408,19 @@ function withTimeOrder(
 		if (!tailAppended && ownerIds.size > 0) {
 			const frontier = pendingEchoFrontier(records);
 			if (frontier < records.length) {
+				// A page replacing a later press is not older, newly loaded
+				// history. Keep its slot beside the other sends until the ranker
+				// can compare their positions, even on a mixed history page.
+				const sends = new Set(orderState.echoCandidates);
+				const hoistable = (row: TranscriptRecord) =>
+					ownerIds.has(row.id) &&
+					!isPendingEcho(row) &&
+					!sends.has(row.id) &&
+					!(row.sourceAdmissionAnchor && sends.has(row.sourceAdmissionAnchor));
 				let hasHoistableOwner = false;
 				for (let i = frontier + 1; i < records.length; i += 1) {
 					const record = records[i];
-					if (ownerIds.has(record.id) && !isPendingEcho(record)) {
+					if (hoistable(record)) {
 						hasHoistableOwner = true;
 						break;
 					}
@@ -2413,26 +2431,15 @@ function withTimeOrder(
 					for (let i = 0; i < records.length; i += 1) {
 						const record = records[i];
 						const inTail =
-							isPendingEcho(record) ||
-							(i > frontier && !ownerIds.has(record.id));
+							isPendingEcho(record) || (i > frontier && !hoistable(record));
 						if (inTail) tailBlock.push(record);
 						else beforeTail.push(record);
 					}
 					if (!orderState.journalPeerSource && beforeTail.length > 0) {
-						let predecessorId: string | undefined;
-						for (let i = beforeTail.length - 1; i >= 0; i -= 1) {
-							const row = beforeTail[i];
-							if (
-								isPendingEcho(row) ||
-								isLiveOnlyId(row.id) ||
-								isReusableComposeId(row.id) ||
-								isUnboundNestedToolRecord(row, orderState.journalCallOwners)
-							) {
-								continue;
-							}
-							predecessorId = row.id;
-							break;
-						}
+						const predecessorId = sendPredecessor({
+							...orderState,
+							records: beforeTail,
+						});
 						if (predecessorId !== undefined) {
 							for (let i = 0; i < tailBlock.length; i += 1) {
 								const row = tailBlock[i];
@@ -2632,8 +2639,13 @@ function releasedEchoes(
  * every following merge and re-render it each time.
  */
 function releaseHeldPosition(record: TranscriptRecord): TranscriptRecord {
-	const { provisional: _released, ...rest } = record as TranscriptRecord & {
+	const {
+		provisional: _released,
+		busyEcho: _busy,
+		...rest
+	} = record as TranscriptRecord & {
 		provisional?: boolean;
+		busyEcho?: true;
 	};
 	return freezeRecordDeep(rest as TranscriptRecord);
 }
@@ -2954,12 +2966,10 @@ function upsert(
 			current.sourceAdmissionProofFallback ===
 				next.sourceAdmissionProofFallback &&
 			current.sourcePrecedes === next.sourcePrecedes &&
-			(current.kind !== "assistant" ||
-				(next.kind === "assistant" && current.streaming === next.streaming)) &&
+			// The press, not a changing streaming/phase bit, now fixes which
+			// arrivals belong before it. Pure settles can reuse the index too.
 			(current.kind !== "tool" ||
-				(next.kind === "tool" &&
-					current.toolCallId === next.toolCallId &&
-					current.phase === next.phase)) &&
+				(next.kind === "tool" && current.toolCallId === next.toolCallId)) &&
 			(current.kind !== "supplement" ||
 				(next.kind === "supplement" && current.anchor === next.anchor));
 		const alreadyStampedOrPlaced =
@@ -2978,12 +2988,7 @@ function upsert(
 		// `journalOrderedRecords` cannot reorder or mutate `records`, so skip
 		// O(N log N) sorting and index rebuilding.
 		if (orderUnchanged && alreadyStampedOrPlaced) {
-			if (
-				current.kind !== "assistant" ||
-				(next.kind === "assistant" && current.streaming === next.streaming)
-			) {
-				preserveJournalOrderMeta(nextStateBase.records, records);
-			}
+			preserveJournalOrderMeta(nextStateBase.records, records);
 			return { ...nextStateBase, records };
 		}
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, nextStateBase);
@@ -3001,11 +3006,38 @@ function upsert(
 	const nextStateBase = clearPending
 		? clearPendingInvocationStart(state)
 		: state;
-	const appended = [...nextStateBase.records, appendedRecord];
+	// A busy press is an optimistic tail, not the end of the running turn.
+	// Keep its live continuations together even in the gap between message_end
+	// and the next tool start, or when there is not a single usable ordinal.
+	// A restated user no longer carries busyEcho; a peer coordinate can place
+	// the send before the body arrives, without releasing its local hold.
+	const previous = nextStateBase.records;
+	let insertAt = previous.length;
+	// Renderer-only notices are part of that same live tail: appending one
+	// after a busy send would hide the boundary from the next parallel call.
+	if (
+		appendedRecord.kind === "assistant" ||
+		appendedRecord.kind === "tool" ||
+		(appendedRecord.kind === "notice" && isLiveOnlyId(appendedRecord.id))
+	) {
+		while (insertAt > 0) {
+			const tail = previous[insertAt - 1];
+			if (
+				tail.kind !== "user" ||
+				!tail.busyEcho ||
+				nextStateBase.journalPositions?.has(tail.id)
+			)
+				break;
+			insertAt--;
+		}
+	}
+	const atTail = insertAt === previous.length;
+	const appended = atTail ? [...previous, appendedRecord] : previous.slice();
+	if (!atTail) appended.splice(insertAt, 0, appendedRecord);
 	const records = nextStateBase.journalMode
-		? withTimeOrder(appended, NO_OWNER_IDS, nextStateBase, true)
+		? withTimeOrder(appended, NO_OWNER_IDS, nextStateBase, atTail)
 		: appended;
-	let stayedAtTail = records === appended;
+	let stayedAtTail = atTail && records === appended;
 	if (
 		!stayedAtTail &&
 		records.length === nextStateBase.records.length + 1 &&
@@ -5220,6 +5252,7 @@ function admitPeerBodyRecord(
 		really all the durable fields, is the incoming row's. */
 		const {
 			provisional: _provisional,
+			busyEcho: _busy,
 			local: _local,
 			...released
 		} = admitted as Extract<TranscriptRecord, { kind: "user" }>;
@@ -5588,6 +5621,51 @@ export function applyPeerSourceFacts(
 }
 
 /**
+ * A partial page or verified subset can replace a sent body before earlier
+ * rows have positions. Keep the same-domain predecessor across that swap,
+ * never a transient projection. Peer history otherwise keeps its usual
+ * body-only admission: the exception is for this pane's own sends and
+ * their directly anchored replies.
+ */
+function carrySendArrival(
+	state: TranscriptState,
+	record: TranscriptRecord,
+	previous: TranscriptRecord | undefined,
+	peer: boolean,
+): TranscriptRecord {
+	if (record.sourcePrecedes !== undefined) return record;
+	// A subset can contain the reply before its user's predecessor. Losing
+	// that live edge lets the reply leapfrog even a confirmed user in a gap.
+	if (
+		record.kind === "assistant" &&
+		previous?.kind === "assistant" &&
+		previous.sourceAdmissionAnchor &&
+		state.echoCandidates?.includes(previous.sourceAdmissionAnchor)
+	)
+		return { ...record, sourceAdmissionAnchor: previous.sourceAdmissionAnchor };
+	if (
+		record.kind !== "user" ||
+		previous?.kind !== "user" ||
+		(peer && !state.echoCandidates?.includes(previous.id))
+	)
+		return record;
+	const predecessor = previous.busyEcho
+		? sendPredecessor(state, state.index.get(previous.id))
+		: previous.sourceAdmissionAnchor;
+	if (predecessor === undefined || isLiveOnlyId(predecessor)) return record;
+	const anchor = state.records[state.index.get(predecessor) ?? -1];
+	if (anchor && isUnboundNestedToolRecord(anchor, state.journalCallOwners))
+		return record;
+	return {
+		...record,
+		sourceAdmissionAnchor: predecessor,
+		...(previous.sourceAdmissionProofFallback !== undefined
+			? { sourceAdmissionProofFallback: previous.sourceAdmissionProofFallback }
+			: {}),
+	};
+}
+
+/**
  * THE VERIFIED-SUBSET COMMIT: one `source_read=payload` answer.
  *
  * A subset answer is NOT a page. It may never move a cursor, `has_more`, the
@@ -5659,9 +5737,8 @@ export function applyPeerSourcePayload(
 			 * lacks) with nothing of its own page to rank beside, and it drops to
 			 * the boundary of the row the page was loaded in front of (QA round 3
 			 * Q8, `y0 y2 y3 y1 t4 t5`). `durableRecord` never sets one, so the
-			 * carry cannot overwrite a fresher stamp. The arrival anchor is not
-			 * carried here, which is unchanged from v0.44.0 and matches a page
-			 * re-read (`applyHistoryPage` carries only this stamp).
+			 * carry cannot overwrite a fresher stamp. Sent users also retain their own arrival witness
+			 * through the same guard as a page re-read.
 			 */
 			record = {
 				...record,
@@ -5670,6 +5747,7 @@ export function applyPeerSourcePayload(
 					? { sourcePrecedes: current.sourcePrecedes }
 					: {}),
 			};
+			record = carrySendArrival(next, record, current, true);
 			if (peerOrdinal(entry.journal_seq)) {
 				record = admitPeerBodyRecord(
 					record,
@@ -6267,39 +6345,13 @@ export function applyHistoryPage(
 					: undefined);
 			if (precedes !== undefined && record.sourcePrecedes !== precedes)
 				record = { ...record, sourcePrecedes: precedes };
-			// The owner replaces the sent body, not its live ordering witness. A
-			// partial tail page can know this ordinal while older rows still cannot rank.
-			// Never carry an anchor across a full replacement, nor onto a live-only
-			// projection or ephemeral nested `eval` sub-call; carry any proof fallback
-			// alongside a reusable-compose-slot anchor so `proofPredecessor` stays whole.
-			if (
-				!options.replace &&
-				!generationRotated &&
-				!options.peerSource &&
-				!state.journalPeerSource &&
-				record.kind === "user" &&
-				previous?.kind === "user" &&
-				previous.sourceAdmissionAnchor !== undefined &&
-				!isLiveOnlyId(previous.sourceAdmissionAnchor)
-			) {
-				const anchorTarget =
-					state.records[state.index.get(previous.sourceAdmissionAnchor) ?? -1];
-				if (
-					!anchorTarget ||
-					!isUnboundNestedToolRecord(anchorTarget, state.journalCallOwners)
-				) {
-					record = {
-						...record,
-						sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
-						...(previous.sourceAdmissionProofFallback !== undefined
-							? {
-									sourceAdmissionProofFallback:
-										previous.sourceAdmissionProofFallback,
-								}
-							: {}),
-					};
-				}
-			}
+			if (!options.replace && !generationRotated)
+				record = carrySendArrival(
+					state,
+					record,
+					previous,
+					Boolean(options.peerSource || state.journalPeerSource),
+				);
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -8315,9 +8367,16 @@ export function applyEvent(
 				 * payload shapes, and a session reopened from a page would otherwise
 				 * disagree with the one that painted it live. */
 				const skill = skillOf(text);
+				const predecessor =
+					current?.kind === "user" && current.busyEcho
+						? sendPredecessor(state, state.index.get(messageId))
+						: undefined;
 				return upsert(state, {
 					kind: "user",
 					id: messageId,
+					...(predecessor !== undefined
+						? { sourceAdmissionAnchor: predecessor }
+						: {}),
 					// A restatement has no journal instant. Stamping a painted user at
 					// receipt moved old messages to the tail on the next bounded merge.
 					// Only mint a stamp for a newly observed user, never for the same ID.
@@ -11372,9 +11431,8 @@ function monotonicStamp(state: TranscriptState, now: number): number {
  * other key — a local uuid, a timestamp, an index — paints the message twice,
  * permanently.
  *
- * The record is an ordinary `user` record with no pending flag: a distinct
- * variant would break `shallowEqual`'s key-count comparison, so the durable
- * row arriving would always count as changed and re-render.
+ * The row stays an ordinary `user` record; the temporary busy placement hint
+ * expires at the owner's same-id message_start, before any eventual order proof.
  */
 export function appendPendingUser(
 	state: TranscriptState,
@@ -11388,13 +11446,11 @@ export function appendPendingUser(
 	 * from the first frame instead of showing a bubble that grows a file when the
 	 * owner's row coalesces onto it.
 	 *
-	 * LAST, after `now`, because `now` was the fourth positional argument every
-	 * existing caller (and six `.mjs` tests) already passed: putting a new
-	 * parameter in front of it made `Date.now()` the echo's stamp under the
-	 * client's timestamp, silently. A new optional parameter belongs where it
-	 * cannot shift an established one (agent review round 1, M3).
+	 * Keep this after `now`: existing callers pass their own press timestamp.
 	 */
 	documents: TranscriptDocument[] = EMPTY_DOCUMENTS,
+	/** Snapshot at the press, not a later, possibly idle, frontend frame. */
+	busy?: boolean,
 ): TranscriptState {
 	// The owner's row wins over a later echo for the same id: re-echoing would
 	// otherwise overwrite reconciled content with the composer's original text.
@@ -11413,21 +11469,16 @@ export function appendPendingUser(
 	// the unplaced history and out of the visible tail. Skip renderer-only ids,
 	// reusable compose slots, and other held sends (the owner may deliver this
 	// one before a still-queued draft).
-	let predecessorId: string | undefined;
-	if (state.journalMode && !state.journalPeerSource) {
-		for (let position = state.records.length - 1; position >= 0; position--) {
-			const row = state.records[position];
-			if (
-				isPendingEcho(row) ||
-				isLiveOnlyId(row.id) ||
-				isReusableComposeId(row.id) ||
-				isUnboundNestedToolRecord(row, state.journalCallOwners)
-			)
-				continue;
-			predecessorId = row.id;
-			break;
-		}
-	}
+	const predecessorId = sendPredecessor(state);
+	// Callers with a real press know the mode even between tools. For an
+	// older cached entry, only infer activity from the visible tail at paint,
+	// never from a later frame which might already be a reply to this send.
+	const tail = state.records.at(-1);
+	const busyEcho =
+		busy ??
+		((tail?.kind === "assistant" && tail.streaming) ||
+			(tail?.kind === "tool" && tail.phase !== "done") ||
+			(tail?.kind === "user" && tail.busyEcho === true));
 	const echoCandidates = paintedEchoIds(state);
 	echoCandidates.push(id);
 	return upsert(
@@ -11444,6 +11495,7 @@ export function appendPendingUser(
 			...(documents.length ? { documents } : {}),
 			...(skill ? { skill } : {}),
 			local: true,
+			...(busyEcho ? { busyEcho: true } : {}),
 			// Every echo holds its place until the owner states the row: "no rows
 			// painted" was never the boundary (agent review round 1, F1/F3 — an
 			// echo over painted rows, cached or live, faces the same unchecked

@@ -95,15 +95,22 @@ export function resolveChatTitle(input: {
 	draftSessionId?: string | null;
 	draftTarget?: string | null;
 	liveTitle?: string | null;
+	/** Display-only name while the catalogue can still supply an opener. */
+	firstSendTitle?: string;
 	catalogueTitle?: string | null;
 }): string {
 	const { draftKey, draftSessionId, draftTarget, liveTitle, catalogueTitle } =
 		input;
-	if (draftKey && !draftSessionId)
+	if (draftKey && !draftSessionId) {
+		// A pressed draft already has a sidebar identity, even while create
+		// is pending. Only an unsent draft still names its target here.
+		if (input.firstSendTitle) return input.firstSendTitle;
 		return draftTarget
 			? t("ui.chat.header.new_chat_with", { target: draftTarget })
 			: t("ui.chat.header.new_chat");
+	}
 	if (!isBlankTitle(liveTitle)) return liveTitle as string;
+	if (input.firstSendTitle) return input.firstSendTitle;
 	if (!isBlankTitle(catalogueTitle)) return catalogueTitle as string;
 	/*
 	 * A CONVERSATION THAT HAS NO NAME YET KEEPS THE DRAFT'S OWN SENTENCE (design

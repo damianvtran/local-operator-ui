@@ -45,6 +45,10 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 
 import {
+	AidaWakeStatus,
+	type AidaWakeStatusProps,
+} from "@features/aida/aida-wake-status";
+import {
 	FlagLine,
 	FlagLinesProvider,
 	useFlaggedItem,
@@ -68,18 +72,11 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
-import {
-	type WithoutParams,
-	formatDateTime,
-	formatList,
-	formatTime,
-	t,
-} from "@shared/i18n";
+import { formatDateTime, formatList, formatTime, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { scrollRegionToTop } from "@shared/lib/scroll";
 import { cn } from "@shared/lib/utils";
 import {
-	busySendModes,
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
@@ -113,7 +110,6 @@ import {
 	type PointerEvent,
 	type ReactNode,
 	type RefObject,
-	createContext,
 	memo,
 	useCallback,
 	useContext,
@@ -244,7 +240,6 @@ import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
 import { extractInlineQuotes, parseReplies } from "../utils/reply-utils";
-import { type BusyWaitState, busyWaitLabels } from "./busy-wait";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
 import { CheckpointRail } from "./checkpoint-rail";
@@ -269,6 +264,7 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import { InlineUiProvider } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -370,10 +366,14 @@ import {
 	withRecoveredOutcome,
 } from "./transcript-reducer";
 import {
+	type TranscriptRows,
+	projectTranscriptRows,
+	topRunOf,
+} from "./transcript-row-projection";
+import {
 	GAP,
 	type Row,
 	agentTurnHeads,
-	buildRows,
 	paintsSomething,
 	runsOf,
 	slotCarriesTurnHead,
@@ -408,7 +408,6 @@ import {
 	trimSegmentReplacedRow,
 	trimSegmentRows,
 	widenTarget,
-	windowTopRun,
 } from "./turn-collapse-model";
 import { isFinalResponse, isQuietTurnCall } from "./turn-segments";
 import { useActiveCheckpoint } from "./use-active-checkpoint";
@@ -438,6 +437,7 @@ import {
 	refusalVerdict,
 } from "./user-attachments";
 import {
+	USER_TURN_CLAMP_PX,
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
@@ -734,6 +734,18 @@ function planRowIds(runs: readonly RunCollapsePlan[]): Set<string> {
 export type CanonicalTranscriptProps = {
 	/** Supplied only by a writable local session. Child and library panes reset it. */
 	providerRecovery?: ProviderRecovery | null;
+	/**
+	 * Inline status/recovery surface when Aida's empty conversation is actively
+	 * waking, thinking, paused, held in another window, failed, or stalled.
+	 */
+	aidaWake?: Omit<AidaWakeStatusProps, "footWorking"> | null;
+	/**
+	 * Send handler for interactive inline generative UI cards (`actions` prompt
+	 * tiles and `preferences` cards). Omitted on read-only or unavailable panes.
+	 */
+	onSendPrompt?: (
+		text: string,
+	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -941,6 +953,8 @@ export type CanonicalTranscriptProps = {
 	 */
 	cachedOlderRowsExist?: boolean;
 	containerRef: RefObject<HTMLDivElement>;
+	/** Reuse the page's Jump to latest flight for a focused End. */
+	onJumpToLatest?: () => void;
 	isSmallView: boolean;
 
 	/**
@@ -1417,38 +1431,6 @@ const toolAudioLabel = (
 	count: number,
 ): string => audio.name ?? soundLabel(index + 1, count);
 
-/**
- * THE BUSY-SEND WAITING LABELS, provided by the pane and read by a row.
- *
- * WHY A CONTEXT RATHER THAN PROPS. `UserRow` is memoised on its record and the
- * pane is what holds the `frontend` frame, so threading the queue into every
- * row's props would hand every row a new prop on every token and re-render the
- * whole window; a context value that only changes when the queue or the
- * streaming flag changes keeps the rows' own memo intact. `busy-wait.ts` owns
- * the rule - which ids get a label and which sentence each state earns - and
- * this is only the seam between the frame and the rows.
- *
- * `null` outside the pane (a row rendered on its own, a story that mounts only
- * the row): a row with no provider draws nothing, which is the same answer as
- * "not queued".
- */
-const BusyWaitLabels = createContext<ReadonlyMap<string, BusyWaitState> | null>(
-	null,
-);
-
-/**
- * The one sentence each waiting state says, as explicit ids rather than a
- * composed string: `t` is typed against `keys.gen.ts`, and a template literal
- * would widen the key to `string` and lose that contract.
- */
-const BUSY_WAIT_KEYS: Record<BusyWaitState, WithoutParams> = {
-	steer: "ui.chat.canonical.transcript.busy_wait.steer",
-	queue: "ui.chat.canonical.transcript.busy_wait.queue",
-	both: "ui.chat.canonical.transcript.busy_wait.both",
-	joined: "ui.chat.canonical.transcript.busy_wait.joined",
-	deferred: "ui.chat.canonical.transcript.busy_wait.deferred",
-};
-
 const UserRow = memo(function UserRow({
 	record,
 	isSmallView,
@@ -1494,13 +1476,6 @@ const UserRow = memo(function UserRow({
 	 * per-surface one the mesh components carry for the same reason.
 	 */
 	useI18nLocale();
-	/*
-	 * The waiting label, when the backend holds this exact message in the running
-	 * turn's queue (`busy-wait.ts` owns the rule). Read off the pane's context
-	 * rather than passed down, and `null` when this row is not queued - which is
-	 * the ordinary case: nothing is drawn.
-	 */
-	const busyWait = useContext(BusyWaitLabels)?.get(record.id) ?? null;
 	/*
 	 * Which link on this turn the toolbar is about, if any. ONE subject per row,
 	 * decided by one hook (`use-link-subject.ts`), because the alternative is one
@@ -2170,43 +2145,6 @@ const UserRow = memo(function UserRow({
 				)}
 				<TurnTimestamp timestamp={record.ts} scope="turn" />
 			</span>
-			{/*
-			 * THE WAITING LINE, ONE ROW BELOW THE MESSAGE IT IS ABOUT (spec §C).
-			 *
-			 * It says what Enter did while the turn runs - steers, queues, queues then
-			 * steers - and it is drawn ONLY while the backend holds this id in
-			 * `frontend.queued_steering` (`busy-wait.ts`), so it cannot claim a wait that
-			 * is not happening. The mode itself is the client's own record of the press;
-			 * the queue is the owner's fact (`backend session/frontend_state.py`).
-			 *
-			 * NO ICON AND NO LIVE REGION: the connection strip owns the one live region
-			 * (the undelivered line below records the same rule), and the row is a status
-			 * line the reader reaches by reading, not an interruption. It is NOT shown
-			 * beside the undelivered line: a message that failed to be delivered is not
-			 * waiting - the failure sentence is the truth about it and this would
-			 * contradict it.
-			 *
-			 * `data-busy-wait` is the rig's address for the line, the same structural-
-			 * marker rule the undelivered row follows.
-			 *
-			 * `justify-end` PLACES THE BOX; `text-end` ALIGNS WHAT WRAPS INSIDE IT
-			 * (agent review round 1, D1). A sentence long enough to take a second line
-			 * starts that line at the box's start edge - the left in LTR, under the
-			 * bubble rather than under the stamp - because the default `text-align`
-			 * never follows the flex axis. `text-end` is the writing-direction end
-			 * (right in LTR, left in RTL), which is the edge the stamp above it sits
-			 * on, so a wrapped line stays flush with the message it belongs to.
-			 */}
-			{busyWait !== null && undelivered === null && (
-				<div
-					data-busy-wait
-					className={cn(
-						"flex w-full justify-end text-end text-meta text-ink-muted",
-					)}
-				>
-					{t(BUSY_WAIT_KEYS[busyWait])}
-				</div>
-			)}
 			{/*
 			 * §F3's LINE, ONE ROW UNDER THE BLOCK IT IS ABOUT.
 			 *
@@ -5430,6 +5368,8 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 );
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
+	aidaWake = null,
+	onSendPrompt,
 	frontend,
 	transcript,
 	inlineAskFeed,
@@ -5456,6 +5396,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	openFrame,
 	cachedOlderRowsExist = false,
 	containerRef,
+	onJumpToLatest,
 	isSmallView,
 	agentMark = null,
 	agentName = null,
@@ -5509,40 +5450,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		anchors: new Set(),
 	});
 	const sessionId = frontend?.session_id ?? null;
-	/*
-	 * THE WAITING LABELS FOR BUSY SENDS THE OWNER HAS QUEUED.
-	 *
-	 * Two sources meet here and nowhere else: `frontend.queued_steering` (the
-	 * daemon's own list; its ids are the ids the send's echo row carries) says
-	 * WHICH messages are waiting, and `noteBusySend`'s map says how each was
-	 * sent. The fold itself is `busyWaitLabels` in `busy-wait.ts`; this is only
-	 * the wiring.
-	 *
-	 * THE HOOK IS KEYED ON A CHEAP SIGNATURE, not on the frame: `queued_steering`
-	 * is a new array on every frame, so a memo keyed on it would hand React a
-	 * new map every time and re-render every user row in the list on every
-	 * streamed token. The map is empty until the backend reports an id that
-	 * `noteBusySend` knows, so the one string below changes exactly when a
-	 * label can appear or disappear. And `busyWaitLabels` answers the empty case
-	 * with ONE shared frozen instance, so a turn's start and end hand the rows
-	 * the same value rather than a fresh empty map.
-	 */
-	const busyWaitQueueSignature = useMemo(() => {
-		const ids = (frontend?.queued_steering ?? [])
-			.map((item) => (typeof item.id === "string" ? item.id : ""))
-			.join("\u0000");
-		return `${frontend?.streaming ? "1" : "0"}\u0001${ids}`;
-	}, [frontend?.queued_steering, frontend?.streaming]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands in for both frame inputs (rebuilt whenever the queue or the streaming flag changes); listing them directly would re-derive the map on every streamed token and re-render every user row. The modes map is not a dependency: it only matters for an id that has since entered the queue, and that entry moves the signature.
-	const busyWaitByRecord = useMemo(
-		() =>
-			busyWaitLabels(
-				frontend?.queued_steering ?? [],
-				Boolean(frontend?.streaming),
-				busySendModes(),
-			),
-		[busyWaitQueueSignature],
-	);
 	/*
 	 * THE CONVERSATION KEY THE READER'S STORES ARE KEYED BY (operator report,
 	 * 2026-10-21). `frontend` is null until the owner publishes a snapshot AND
@@ -5827,13 +5734,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
 	useCompletionView(frontend, status === "live", containerRef, waiting);
-	const previousRows = useRef<Row[]>([]);
-	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
-		const prev = previousRows.current;
-		const next = buildRows(shownRecords, prev);
+	const previousRows = useRef<TranscriptRows | null>(null);
+	const { projection, rowsArePureAssistantDelta } = useMemo(() => {
+		const previous = previousRows.current;
+		const projection = projectTranscriptRows(shownRecords, previous);
+		const prev = previous?.rows ?? [];
+		const next = projection.rows;
 		let pureDelta = prev.length > 0 && prev.length === next.length;
 		if (pureDelta) {
-			for (let i = 0; i < next.length; i += 1) {
+			// Only the tail can differ on a proven patch. Still check it: a
+			// new inline widget, for example, is not a pure prose delta.
+			const start =
+				previous?.turnPartition === projection.turnPartition
+					? next.length - 1
+					: 0;
+			for (let i = start; i < next.length; i += 1) {
 				if (prev[i] === next[i]) continue;
 				if (!isPureAssistantProseDelta(prev[i], next[i])) {
 					pureDelta = false;
@@ -5841,9 +5756,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				}
 			}
 		}
-		previousRows.current = next;
-		return { rows: next, rowsArePureAssistantDelta: pureDelta };
+		previousRows.current = projection;
+		return { projection, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
+	const { rows } = projection;
 	// First Send paints before create, and create can name the pane before its
 	// snapshot. Those echoes belong to this pane but cannot authorize a read.
 	// A peer or a snapshot for a different selection owns neither input.
@@ -5969,7 +5885,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// belongs to the previous transcript.
 	const [windowSession, setWindowSession] = useState(conversation);
 	const [windowEpoch, setWindowEpoch] = useState(transcript.viewEpoch);
-	const [windowSize, setWindowSize] = useState(WINDOW);
+	// A cached reader names a row already in memory. Size the model window
+	// for it on the first pass, not after mounting a throwaway tail. Count
+	// painted rows, not raw record indices (empty assistant rows are absent).
+	const [windowSize, setWindowSize] = useState(() => {
+		if (restoredScroll?.pinned !== false || rows.length <= WINDOW)
+			return WINDOW;
+		// A condensed bar exposes firstId, not the journal placeholder's
+		// seg-span id. Match the same anchor the paint cache retained.
+		const index = rows.findIndex(({ record }) =>
+			record.kind === "collapsed_segment"
+				? record.firstId === restoredScroll.id
+				: record.id === restoredScroll.id,
+		);
+		return index < 0 ? WINDOW : Math.max(WINDOW, rows.length - index);
+	});
 	// Oldest row mounted in the last committed view for this `(conversation,
 	// viewEpoch)`. Used during render to retain already-visible turns when new
 	// rows append at the tail or expand in-window, without swallowing rows
@@ -6625,13 +6555,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	/*
 	 * The run under the RAW window edge, computed ONCE (agent review round 2,
 	 * R2-2): `windowTopRun` is a whole-store partition, and both the snap below and
-	 * the walk's store confirmation read the same run — this is the one partition
-	 * per render they share, rather than one each.
+	 * the walk's store confirmation read the same run. A streaming tail keeps
+	 * that query valid until the window moves or the partition changes.
 	 */
-	const storeTopRun = useMemo(
-		() => windowTopRun(rows, activeWindowSize),
-		[rows, activeWindowSize],
-	);
+	const storeTopRun = topRunOf(projection, activeWindowSize);
 	const alignSize = useMemo(
 		() =>
 			snapWindowToRunBoundary(
@@ -6837,6 +6764,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * values are read by ID (`feet.get(row.record.id)`), so the
 	 * stale-by-identity map this holds between tokens is the same map.
 	 */
+	const previousFeet = useRef<ReadonlyMap<string, TurnFoot> | undefined>(
+		undefined,
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt from `visible` only when the content signature above moves; a `visible` dependency would rebuild it on every streamed token, which is the per-token cost this memo exists to remove.
 	const feet = useMemo(() => {
 		dbgFeetRebuilds.count += 1;
@@ -6852,6 +6782,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			runsOf(visible).map((run) => visible[run.openingIndex].record.id),
 		);
 		return turnFeet(visible, {
+			previous: previousFeet.current,
 			/*
 			 * `isFailedResult`, not `isError` alone: a `send` that settled `mailbox` or
 			 * `unconfirmed` is a non-failure the core leaves `is_error` false for, and the
@@ -6873,6 +6804,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			opensRun: (row) => openerIds.has(row.record.id),
 		});
 	}, [rowsKey]);
+	useLayoutEffect(() => {
+		previousFeet.current = feet;
+	}, [feet]);
 
 	/*
 	 * An empty transcript must not claim the column's free space - UNLESS the
@@ -6987,6 +6921,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * the length of the hold. See `transcript-pane.ts`.
 		 */
 		filterHeld: holdFiltering,
+		aidaWake: Boolean(aidaWake) && transcript.records.length === 0,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
 	useLayoutEffect(() => {
@@ -7291,6 +7226,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		onJumpToLatest,
 		startSlotRef,
 		cachedStartReserve: showOlderHistoryReserve,
 		startMarkerEnabled:
@@ -7335,11 +7271,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * pressed-bar correction's is: this scroller's listeners would otherwise read
 	 * it as the reader travelling older-ward and arm a page demand from it.
 	 *
-	 * A row that is not mounted (the render window is the newest 60) widens the
-	 * window to its own distance and re-runs; a row the transcript no longer
-	 * holds - the reconcile dropped it, or the paint is older than the page - is
-	 * a missing anchor, and the tail is the honest fallback rather than a guess
-	 * at the nearest neighbour.
+	 * The initial model window already includes the saved row and the DOM
+	 * window leases its slot for this commit. If the row is folded away or
+	 * the page no longer holds it, keep the tail; never guess a neighbour.
 	 */
 	const restorePending = useRef<PaintedScroll | null>(restoredScroll);
 	useLayoutEffect(() => {
@@ -7354,27 +7288,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				element.dataset.recordId === anchor.id ||
 				element.dataset.askRequestId === anchor.id,
 		);
-		if (!row) {
-			const index = rowsRef.current.findIndex(
-				(entry) => entry.record.id === anchor.id,
-			);
-			if (index === -1) {
-				restorePending.current = null;
-				return;
-			}
-			const distance = rowsRef.current.length - index;
-			if (distance > alignSize) {
-				setWindowSize(distance);
-				return;
-			}
-			restorePending.current = null;
-			return;
-		}
-		const before = region.scrollTop;
-		scrollRegionToTop(region, row, "reversed", anchor.offsetPx);
-		acknowledgeOwnWrite(before, region.scrollTop);
 		restorePending.current = null;
-	}, [acknowledgeOwnWrite, alignSize, containerRef]);
+		if (!row) return;
+		// The write is ours, so its scroll event cannot seed the reader's
+		// standing hold. Rebase it here, before any measured spacers replace
+		// estimates or a fresh page replaces the cached records.
+		const release = scrollLayout.retainNavigation();
+		try {
+			const before = region.scrollTop;
+			scrollRegionToTop(region, row, "reversed", anchor.offsetPx);
+			acknowledgeOwnWrite(before, region.scrollTop);
+		} finally {
+			release();
+		}
+	}, [acknowledgeOwnWrite, containerRef, scrollLayout]);
 	/*
 	 * REMEMBER THE READER'S PLACE ON THE WAY OUT.
 	 *
@@ -8434,9 +8361,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * KEYING THE EFFECT ON THIS STRING, NOT ON `rows`, IS THE PERF FIX: a streaming
 	 * flush moves `rows` on every frame, so the effect used to re-run — and pay a
 	 * whole-store `collapsePlan` — on each one even when no run it can act on had
-	 * changed. The store confirmation costs one `windowTopRun` per render, and only
-	 * while a cut bar is actually painted (the plan key short-circuits to null
-	 * otherwise), which is exactly when the walk has something to decide.
+	 * changed. Store confirmation uses the same top run as the window snap;
+	 * the plan key short-circuits to null when no cut bar is painted.
 	 */
 	const alignWalkKey = useMemo(
 		() => alignWalkRunKeyConfirmed(collapse, storeTopRun, openRuns),
@@ -9088,7 +9014,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
 	const showFootCaption = !working && stale && showStaleCaption;
-	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking && !stale;
+	// A terminal disclosure occupies the activity row even on the first cached
+	// paint. Only a separate working line needs another row below that bar.
+	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking;
 	// A new trace after a user row uses the same turn gap as the reserved foot.
 	const footGap =
 		tailEntry?.kind === "group" && tailEntry.group.row.record.kind === "user"
@@ -9114,6 +9042,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	type EntryFact = {
 		key: string;
 		firstId: string;
+		summaryId?: string;
 		ids: readonly string[];
 		gap: keyof typeof GAP_PX;
 		type: string;
@@ -9270,6 +9199,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								.join(",")
 				}`,
 				firstId: mountKeyOf(first.record),
+				summaryId: entry.kind === "bar" ? entry.segment.firstId : undefined,
 				ids,
 				gap,
 				open,
@@ -9430,6 +9360,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
+			// Only plain collapsed prompts have a known body limit. Attachments
+			// live outside the clamp; expanded turns retain their natural height.
+			const bodyClamp =
+				first.type === "user" && !first.userExpanded && !first.unsafe
+					? USER_TURN_CLAMP_PX
+					: undefined;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9449,16 +9385,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
+											bodyClamp,
 										) + (fact.marksHead ? fact.markHeight : 0)),
 							0,
 						),
 				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
 				estimateMarkHeight: askMark,
+				estimateBodyClamp: bodyClamp,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
 				omitted: facts.every((fact) => fact.omitted),
 				collapsed: first.representation !== "inline" && !first.open,
+				summaryId: first.summaryId,
 				active: facts.some((fact) => fact.active),
 				unsafe: facts.some((fact) => fact.unsafe),
 			};
@@ -9512,6 +9451,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
 			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 		contentPresent: !holdPlaceholder && !collapsed,
+		modelReady:
+			!stale &&
+			!missing &&
+			!holdFiltering &&
+			!awaitingHydration &&
+			hydrationProven,
+		startAtTail: restoredScroll?.pinned !== false,
+		restoreAnchor:
+			restorePending.current?.pinned === false ? restorePending.current : null,
 		slotElementsRef,
 	});
 	mountAdapter.current = domWindow;
@@ -9645,6 +9593,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const byKey = new Map<string, EntryDescriptor>();
 		const byRecordId = new Map<string, EntryDescriptor>();
 		const heights = new Map<string, number>();
+		// A new projection invalidates this plan. Read its committed extents:
+		// the earlier window effect can measure a wrap without another render.
+		void domWindow.prefix;
+		const prefix = domWindow.committedPrefix.current;
 		const representations = new Map<string, string>();
 		for (let index = 0; index < descriptors.length; index += 1) {
 			const entry = descriptors[index];
@@ -9656,7 +9608,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			heights.set(
 				entry.key,
 				domWindow.enabled
-					? domWindow.prefix[index + 1] - domWindow.prefix[index]
+					? prefix[index + 1] - prefix[index]
 					: (extent?.height ?? entry.estimate) + (extent?.gap ?? 0),
 			);
 			representations.set(
@@ -9686,6 +9638,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		entryFacts,
 		domWindow.enabled,
 		domWindow.prefix,
+		domWindow.committedPrefix,
 	]);
 
 	/*
@@ -10502,6 +10455,24 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								isSmallView={isSmallView}
 							/>
 						)}
+						{aidaWake &&
+							transcript.records.length === 0 &&
+							!missing &&
+							!holdFiltering && (
+								<AidaWakeStatus
+									{...aidaWake}
+									footWorking={
+										footWorking
+											? {
+													activity: footWorking.activity,
+													phase: footWorking.phase,
+													startedAt: footWorking.startedAt,
+													clock: footWorking.clock,
+												}
+											: null
+									}
+								/>
+							)}
 						{/* Durable pages, then the local window, then the proven start.
 						    Omit the empty box in a fresh short view; once the reserve has
 						    been used, keep it independent of the marker's visibility. */}
@@ -11142,7 +11113,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * Reserve the same gap and height that the first activity bar uses.
 						 * When a bar takes that place at the very tail, it consumes the reserve:
 						 * keeping an empty slot after it would add a second row and move the
-						 * bottom-anchored conversation. Idle and revalidation still share a slot.
+						 * bottom-anchored conversation. Its caption fits in the scroller's
+						 * existing `pb-4`: `h-4 -mb-4` starts AFTER the disclosure and adds
+						 * no height to the column. Keep the padding itself constant: the
+						 * local prompt's 75% minimum is relative to that inner scrollport.
 						 *
 						 * This is the older-history slot's rule, one element down ("One
 						 * fixed-height slot for every state of both, so a state change above the
@@ -11157,10 +11131,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							<div
 								data-lo-transcript-foot={true}
 								className={cn(
-									!tailBarUsesFoot && [
-										GAP[footGap][isSmallView ? 1 : 0],
-										ACTIVITY_ROW_MIN_HEIGHT,
-									],
+									tailBarUsesFoot
+										? "-mb-4 h-4 [&_[data-lo-loading-pill]]:leading-4"
+										: [
+												GAP[footGap][isSmallView ? 1 : 0],
+												ACTIVITY_ROW_MIN_HEIGHT,
+											],
 									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
@@ -11193,8 +11169,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									 * The cached paint's revalidation, as the shared loading
 									 * indicator (operator 2026-11-11: the faint `ink-dim`
 									 * sentence that stood here was easy to miss and did not read
-									 * as loading). Its line box is one `text-meta` line, 12px x
-									 * 1.45 = 17.4px, which fits the reserved line without growing it.
+									 * as loading). Below a terminal bar its one line matches
+									 * the spinner's height to fit the bottom inset exactly.
 									 * `data-lo-stale-caption` stays as the
 									 * probe name the switch-latency rig and the tests read.
 									 * "Remote" behind the same proof gate as the cold slot and
@@ -11283,14 +11259,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * renders exactly as before.
 	 */
 	return (
-		<BusyWaitLabels.Provider value={busyWaitByRecord}>
-			<FlagLinesProvider sessionId={sessionId}>
+		<FlagLinesProvider sessionId={sessionId}>
+			<InlineUiProvider onSendPrompt={onSendPrompt}>
 				<ChecklistContext.Provider value={checklist}>
 					<ToolFileCanvas.Provider value={toolCanvas}>
 						{transcriptColumn}
 					</ToolFileCanvas.Provider>
 				</ChecklistContext.Provider>
-			</FlagLinesProvider>
-		</BusyWaitLabels.Provider>
+			</InlineUiProvider>
+		</FlagLinesProvider>
 	);
 };

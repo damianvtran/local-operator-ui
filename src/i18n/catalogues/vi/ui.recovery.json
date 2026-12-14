@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "Kết quả như cũ · đã kiểm tra lúc {time}",
 	"ui.recovery.local.copy": "Sao chép",
 	"ui.recovery.local.alternative_body": "Không muốn chạy mô hình trên máy tính này? Tài khoản Radient không cần thiết lập.",
-	"ui.recovery.local.use_radient": "Dùng tài khoản Radient thay vào đó"
+	"ui.recovery.local.use_radient": "Dùng tài khoản Radient thay vào đó",
+	"ui.recovery.send.use_local_failed_detail": "Không thể thiết lập {brand} cho trò chuyện: {detail}",
+	"ui.recovery.local.retry_use": "Thử lại"
 }

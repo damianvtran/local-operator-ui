@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "结果相同 · 检查于{time}",
 	"ui.recovery.local.copy": "复制",
 	"ui.recovery.local.alternative_body": "不想在这台电脑上运行模型？使用Radient账户无需任何设置。",
-	"ui.recovery.local.use_radient": "改用Radient账户"
+	"ui.recovery.local.use_radient": "改用Radient账户",
+	"ui.recovery.send.use_local_failed_detail": "无法将{brand}设为对话使用的提供商：{detail}",
+	"ui.recovery.local.retry_use": "重试"
 }

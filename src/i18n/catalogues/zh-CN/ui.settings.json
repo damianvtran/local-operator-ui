@@ -30,9 +30,6 @@
 	"ui.settings.profile.title": "个人资料",
 	"ui.settings.section.interface_language.help": "应用界面和终端共用此语言设置。auto跟随操作系统语言，无法匹配时使用英语。",
 	"ui.settings.section.interface_language.label": "界面语言",
-	"ui.settings.tour.action": "开始导览",
-	"ui.settings.tour.description": "错过了应用导览，或想再熟悉一下？在这里重新开始。",
-	"ui.settings.tour.title": "应用导览",
 	"ui.settings.profile.account_checking": "正在检查Radient账户……",
 	"ui.settings.profile.account_read_failed_retry": "无法读取Radient账户，因此下方的姓名和邮箱只是占位内容，并非你的账户信息。重试。",
 	"ui.settings.profile.account_read_failed_refused": "无法读取Radient账户，因此下方的姓名和邮箱只是占位内容，并非你的账户信息。重试，或重新登录Radient。",
@@ -85,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "继续编辑",
 	"ui.settings.personal_profile.edit": "编辑资料",
 	"ui.settings.personal_profile.description_lines": "最多输入{count}行。",
-	"ui.settings.personal_profile.field_too_long": "最多输入{count}个字符。"
+	"ui.settings.personal_profile.field_too_long": "最多输入{count}个字符。",
+	"ui.settings.aida_guide.title": "与{name}一起学习并优化",
+	"ui.settings.aida_guide.description": "{name}是Local Operator的主要向导。向她询问如何配置插件、组建智能体团队、导入对话或优化工作流。",
+	"ui.settings.aida_guide.action": "询问{name}"
 }

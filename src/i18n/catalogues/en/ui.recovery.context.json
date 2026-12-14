@@ -350,5 +350,17 @@
 		"length": "4-5 words",
 		"placeholders": {},
 		"note": "Opens the Radient sign-in. Radient is a product name."
+	},
+	"ui.recovery.send.use_local_failed_detail": {
+		"role": "Error message below Use <brand> for chats when a sanitized backend reason is available",
+		"tone": "Factual",
+		"placeholders": {
+			"brand": "Local runtime name such as Ollama",
+			"detail": "Sanitized failure reason"
+		}
+	},
+	"ui.recovery.local.retry_use": {
+		"role": "Retry button beside a failed Use <brand> for chats error",
+		"tone": "Short imperative"
 	}
 }

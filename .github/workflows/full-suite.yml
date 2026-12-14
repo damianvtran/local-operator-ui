@@ -804,8 +804,8 @@ jobs:
         env:
           ASK_HANDOFF_SOURCE: ${{ inputs.ask_browser_handoff_source }}
           ASK_HANDOFF_CHECKOUT: ${{ github.sha }}
-          # UX control only: this main predates the presentation IPC (not an R4 repro).
-          ASKS_CONTROL_OVERRIDE: cd4a48e2cea24c3c38ab640500778f270df45a63
+          # Same-lock, pre-feature UX control only; not an R4 reproduction.
+          ASKS_CONTROL_OVERRIDE: 2e2bb10c12c8079c54ff41000d47996ba14a3904
           ASK_HANDOFF_BUILD_RECEIPT: ${{ runner.temp }}/model-case-build.json
           LOCAL_OPERATOR_UI_NATIVE_SCENE: ask-browser-handoff
           VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'

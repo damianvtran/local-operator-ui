@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "新对话",
 	"ui.chat.composer.dictated_away.untitled_chat": "未命名对话",
 	"ui.chat.composer.dictated_away.origin_gone": "未发送到“{title}”：该对话已不存在，听写内容也随之丢失。",
-	"ui.chat.composer.dictated_away.origin_gone_body": "未发送：该对话已不存在，听写内容也随之丢失。"
+	"ui.chat.composer.dictated_away.origin_gone_body": "未发送：该对话已不存在，听写内容也随之丢失。",
+	"ui.chat.composer.placeholder.aida_waking": "随时回复{name}……"
 }

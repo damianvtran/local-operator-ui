@@ -1,0 +1,119 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-ru",
+  "locale": "ru",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+  },
+  "checks": "lowercase вы mid-sentence and ё (её, всё, ещё, подключён, начнётся, отключён, ждёт) verified across all 80 keys; infinitive action labels; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; NFC; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "ru": "efb9fc29152667f76502f351f8775369c6262041d7ac8ee7cfbad1cbb7f9b44a"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.aida_wake.paused_title",
+          "current": "Работа {name} приостановлена, поэтому её приветствие ждёт.",
+          "issue": "“её приветствие ждёт” (“her greeting is waiting”) is a slightly literal personification in Russian.",
+          "suggestion": "Работа {name} приостановлена, поэтому её приветствие отложено."
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "ru": "a91356e28d681fd3aa3db45a47fcec187707e332579d9fc8811161756eca7dde"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "ru": "9d4575e5d3f007a79f241ed6327a13294d55089be3e3b75ce8360d5a68ca623b"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "ru": "43c79665b52d2a477d20efe6e3ee61066fb6ec6fab6dba05b4b3ae5280c65b39"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.installer.setup_cause.not_started",
+          "current": "Бэкенд установлен, но запустился неправильно. Повторите настройку, проверьте, не заблокировал ли его антивирус или защитное ПО, или откройте журналы настройки для подробностей.",
+          "issue": "Adjacent “или … или” (“антивирус или защитное ПО, или откройте”); sibling file_missing uses “либо откройте” cleanly.",
+          "suggestion": "Бэкенд установлен, но запустился неправильно. Повторите настройку, проверьте, не заблокировал ли его антивирус или защитное ПО, либо откройте журналы настройки для подробностей."
+        }
+      ]
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "ru": "cb48665a04e6d7b2a7e147395d60d1d251efd2deaa0db867db6533b9187057c2"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "ru": "b29b5a2420fb4b5bbd05e883e8bd4592607082dc4014e762bd0c5390d383d4a4"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.onboarding.meet.error.title",
+          "current": "Сейчас не удалось открыть {name}.",
+          "issue": "Applying “открыть” directly to a person name reads as an English calque, unlike sibling aida_wake.held_title and ui.notices.aida.held_other_window which idiomatically add “Разговор с {name}”.",
+          "suggestion": "Сейчас не удалось открыть чат с {name}."
+        },
+        {
+          "severity": "MINOR",
+          "key": "ui.onboarding.meet.action.opening",
+          "current": "Открытие {name}…",
+          "issue": "“Открытие {name}…” literally reads as “Opening/Discovery of {name}…”; adding “чата с” makes it natural Russian UI copy.",
+          "suggestion": "Открытие чата с {name}…"
+        }
+      ]
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "ru": "97dcc09850e42b4084afa8aaca238510ae4484667c08400793f4364af5fdce44"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "ru": "c115482f939682a230891e38b5782b64d71b850d843335fded474c271ae41d63"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "ru": "430f25e0f166b3133100442f506b23e8ee056cc55a013ac35c20471f19caac11"
+      },
+      "findings": []
+    }
+  }
+}

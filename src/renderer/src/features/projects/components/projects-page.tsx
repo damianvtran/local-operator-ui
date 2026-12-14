@@ -131,6 +131,11 @@ import { ProjectFormDialog } from "./project-form-dialog";
 import { ProjectList } from "./project-list";
 import { ProjectTimeline } from "./project-timeline";
 import {
+	ProjectsDisplayMenu,
+	readProjectsDisplay,
+	writeProjectsDisplay,
+} from "./projects-display";
+import {
 	ProjectsFilterChips,
 	ProjectsSearchControls,
 } from "./projects-toolbar";
@@ -210,6 +215,10 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 	 * with the inline-edit slice, so there is no edit target to hold here.
 	 */
 	const [view, setView] = useState<ProjectsView>(() => readProjectsView());
+	const [display, setDisplay] = useState(readProjectsDisplay);
+	const grouped = display.grouped[view];
+	// Only a confirmed empty store supplies its own primary creation action.
+	const storeEmpty = list.isSuccess && list.data.length === 0;
 	/*
 	 * The board's time window, read once at mount like the view above: the
 	 * board's own preference (the List and the Timeline stay whole - their job
@@ -230,7 +239,12 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 	 */
 	const [query, setQuery] = useState("");
 	const [filters, setFilters] = useState<FilterState>(NO_FILTERS);
-	const [sort, setSort] = useState<SortSpec | null>(() => readProjectsSort());
+	const [listSort, setSort] = useState<SortSpec | null>(() =>
+		readProjectsSort(),
+	);
+	// Only List applies a sort. Neither the other views' chips nor their Clear
+	// all action should claim a sort or erase the List's remembered choice.
+	const sort = view === "list" ? listSort : null;
 	/*
 	 * THE SENTENCE A SORT CHANGE OR A CLEAR FEEDS THE LIVE REGION (U15), and
 	 * the shape that keeps it AUDIBLE EVERY TIME and HONEST BETWEEN TIMES
@@ -835,7 +849,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 				 */}
 				<div className="flex shrink-0 flex-col gap-2">
 					<div
-						className="flex flex-wrap items-center gap-3"
+						className="flex flex-wrap items-center gap-x-3 gap-y-2"
 						data-project-search-row=""
 					>
 						<ProjectsViewSwitcher
@@ -854,11 +868,8 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 							onClearAll={clearSearchAndFilters}
 							todayMs={todayMs}
 							resultText={resultText}
-							/* The Board's row carries the window control, so its count waits
-							 * for a wider container than the List/Timeline's (U7's measured
-							 * fit boundaries; the control's default is the narrower one). */
 							countRevealClass={
-								view === "board" ? "@[57rem]:inline" : undefined
+								view === "board" ? "@[73rem]:inline" : "@[64rem]:inline"
 							}
 							/* The failed read closes the Filters door (R2); the field stays
 							 * enabled so the query survives the retry. */
@@ -866,6 +877,14 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 							searchFieldRef={searchFieldRef}
 							trailing={
 								<>
+									<ProjectsDisplayMenu
+										view={view}
+										value={display}
+										onChange={(next) => {
+											setDisplay(next);
+											writeProjectsDisplay(next);
+										}}
+									/>
 									{/*
 									 * The window control is the BOARD's, so it appears only where
 									 * the board does: not in List/Timeline, and not over the
@@ -874,8 +893,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 									 * widen). It is otherwise not data-gated, so a loading or
 									 * failed read still shows the reader's stored choice.
 									 */}
-									{view === "board" &&
-									!(list.isSuccess && list.data.length === 0) ? (
+									{view === "board" && !storeEmpty ? (
 										<BoardWindowSelect
 											value={boardWindow}
 											onChange={(next) => {
@@ -884,24 +902,8 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 											}}
 										/>
 									) : null}
-									{/*
-									 * THE PAGE'S COMMANDS CLOSE THE SEARCH CLUSTER, not a sibling
-									 * group of the row. The cluster is one non-wrapping flex group
-									 * whose field is `min-w-0`, so at narrow widths the FIELD
-									 * shrinks and the actions stay beside it; as a separate
-									 * `flex-wrap` item they would drop to their own line first
-									 * (an item wraps at its basis, it shrinks only once alone).
-									 * `ms-auto` (never `ml-auto`) keeps them at the inline END in
-									 * RTL too; ghost at `sm`/`icon-sm` gives the Filters button's
-									 * 28px height and stays quieter than the field they follow.
-									 * Their ~152px (28 + 8 + ~104 + the cluster's 12 gap) moved
-									 * U7's count boundaries by 10rem: 37->47 (List/Timeline, the
-									 * toolbar default) and 47->57 (Board) - derived from the old
-									 * measured fits plus that width, rounded UP so the count sheds
-									 * early rather than wrapping the row.
-									 */}
 									<div
-										className="ms-auto flex shrink-0 items-center gap-2"
+										className="flex shrink-0 items-center gap-1"
 										data-projects-actions=""
 									>
 										<Button
@@ -917,15 +919,17 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 										>
 											<RefreshCw />
 										</Button>
-										<Button
-											variant="ghost"
-											size="sm"
-											onClick={() => setCreateOpen(true)}
-											data-tour-tag="create-project-button"
-										>
-											<Plus />
-											{t("ui.projects.projects_page.new_project")}
-										</Button>
+										{!storeEmpty && (
+											<Button
+												variant="tonal"
+												size="sm"
+												onClick={() => setCreateOpen(true)}
+												data-tour-tag="create-project-button"
+											>
+												<Plus />
+												{t("ui.projects.projects_page.new_project")}
+											</Button>
+										)}
 									</div>
 								</>
 							}
@@ -1144,6 +1148,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 
 				{listReady && !noMatch && !searchPendingEmpty && view === "list" && (
 					<ProjectList
+						grouped={grouped}
 						projects={visibleProjects}
 						nowMs={nowMs}
 						onOpen={(project) => void navigate(`/projects/${project.id}`)}
@@ -1173,6 +1178,8 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 					view === "board" &&
 					boardVisible.length > 0 && (
 						<ProjectBoard
+							grouped={grouped}
+							showEmptyColumns={display.showEmptyColumns}
 							projects={boardVisible}
 							nowMs={nowMs}
 							onOpen={(project) => void navigate(`/projects/${project.id}`)}
@@ -1238,6 +1245,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 					!searchPendingEmpty &&
 					view === "timeline" && (
 						<ProjectTimeline
+							grouped={grouped}
 							items={timelineItems}
 							nowMs={nowMs}
 							onOpen={(item) => void navigate(`/projects/${item.project.id}`)}

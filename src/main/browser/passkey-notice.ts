@@ -137,10 +137,13 @@ export const PASSKEY_NOTICE_MIN_GAP_MS = 30_000;
  * module's code exists. The nonce is a parameter of the outer function so the
  * wrappers below refer to it by identifier only.
  *
- * IDEMPOTENT: main runs it on a frame's commit AND on its finish-load (the
- * second is the safety net for a commit-time run that raced the document's
- * creation). The marker on the prototype stops the second run from wrapping the
- * wrapper, which would signal twice per call.
+ * NO PROTOTYPE MARKER, AND CLEAN CROSS-ORIGIN IFRAMES:
+ * - Cross-origin subframes whose Permissions Policy disallows both
+ *   `publickey-credentials-get` and `publickey-credentials-create` (the default
+ *   for embedded third-party frames without `allow=`) return immediately BEFORE
+ *   touching `CredentialsContainer.prototype`.
+ * - Injection idempotency per navigation commit is tracked in main (`index.ts`),
+ *   so no custom Symbol or property is stamped onto `CredentialsContainer.prototype`.
  */
 export function passkeyShimSource(
 	nonce: string,
@@ -149,11 +152,9 @@ export function passkeyShimSource(
 	pendingMs: number = PASSKEY_PENDING_MS,
 ): string {
 	return `(function (nonce, sentinel, delay, pendingMs) {
+  if (typeof window !== "undefined" && window !== window.top && typeof document !== "undefined" && document.featurePolicy && !document.featurePolicy.allowsFeature("publickey-credentials-get") && !document.featurePolicy.allowsFeature("publickey-credentials-create")) return;
   var container = typeof CredentialsContainer === "function" ? CredentialsContainer.prototype : null;
   if (!container) return;
-  var marker = Symbol.for("local-operator.passkey-notice");
-  if (container[marker]) return;
-  Object.defineProperty(container, marker, { value: true });
   var emit = console.debug.bind(console);
   var later = setTimeout;
   var observe = Promise.prototype.then;

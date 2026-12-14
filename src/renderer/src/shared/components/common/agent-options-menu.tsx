@@ -160,18 +160,6 @@ export const AgentOptionsMenu: FC<AgentOptionsMenuProps> = ({
 					align="end"
 					className="min-w-45"
 					onClick={(e) => e.stopPropagation()}
-					onInteractOutside={(e) => {
-						// The tour attaches a step to a row of this menu, so pressing the
-						// tour's own "Next" must not dismiss the menu out from under the
-						// click it is about to make.
-						const target = e.detail.originalEvent.target;
-						if (
-							target instanceof Element &&
-							target.closest(".shepherd-element")
-						) {
-							e.preventDefault();
-						}
-					}}
 					onCloseAutoFocus={(e) => {
 						if (opensModalRef.current) {
 							opensModalRef.current = false;

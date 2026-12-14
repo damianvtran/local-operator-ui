@@ -1,0 +1,68 @@
+import type { TranscriptRecord } from "./transcript-reducer";
+import { type Row, type TurnRun, buildRows } from "./transcript-rows";
+import { windowTopRun } from "./turn-collapse-model";
+
+export type TranscriptRows = {
+	records: TranscriptRecord[];
+	rows: Row[];
+	/** Shared only by projections that differ in the streaming tail alone. */
+	turnPartition: { top?: { size: number; run: TurnRun | null } };
+};
+
+/**
+ * A painted, still-streaming assistant at the very end cannot close a cycle,
+ * change an earlier answer's election, or move a gap. Prove the entire prefix
+ * by immutable record identity, INCLUDING records that paint no row: a late
+ * correction there can change the turn boundary. This leaves one cheap array
+ * comparison and a shallow row copy instead of rebuilding the id map and
+ * electing every turn in loaded history on each token.
+ */
+export function projectTranscriptRows(
+	records: TranscriptRecord[],
+	previous: TranscriptRows | null,
+): TranscriptRows {
+	const tail = records.at(-1);
+	const prior = previous?.rows.at(-1);
+	if (
+		previous &&
+		previous.records.length === records.length &&
+		tail?.kind === "assistant" &&
+		tail.streaming &&
+		tail.text &&
+		prior?.record.kind === "assistant" &&
+		prior.record === previous.records.at(-1) &&
+		prior.record.streaming &&
+		prior.record.text &&
+		prior.record.id === tail.id
+	) {
+		let i = 0;
+		while (i < records.length - 1 && records[i] === previous.records[i]) i++;
+		if (i === records.length - 1) {
+			const rows = previous.rows.slice();
+			if (prior.record !== tail)
+				rows[rows.length - 1] = { ...prior, record: tail };
+			return { records, rows, turnPartition: previous.turnPartition };
+		}
+	}
+	return {
+		records,
+		rows: buildRows(records, previous?.rows ?? []),
+		turnPartition: {},
+	};
+}
+
+/**
+ * The pane queries the run under its raw window edge after resolving its
+ * mounted anchor. Cache only the indices and ids, never the old prose. A
+ * widen/restore can move that edge on the same token, and an interrupted
+ * render may resume with a different partition, so both keys matter.
+ */
+export function topRunOf(
+	{ rows, turnPartition }: TranscriptRows,
+	size: number,
+): TurnRun | null {
+	if (turnPartition.top?.size !== size) {
+		turnPartition.top = { size, run: windowTopRun(rows, size) };
+	}
+	return turnPartition.top.run;
+}

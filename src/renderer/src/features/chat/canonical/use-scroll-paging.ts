@@ -133,6 +133,8 @@ const COMMIT_WAIT_FRAMES = 8;
 export type ScrollPagingOptions = {
 	/** The scroll container (`column-reverse`). */
 	containerRef: RefObject<HTMLDivElement>;
+	/** The host's existing Jump to latest command, if this pane has one. */
+	onJumpToLatest?: () => void;
 	/** The fixed history box, excluded from the one-screen threshold. */
 	startSlotRef?: RefObject<HTMLDivElement>;
 	/** False for a stale paint, navigation mismatch, or newly admitted send. */
@@ -357,6 +359,7 @@ const paintDelta = (
 
 export function useScrollPaging({
 	containerRef,
+	onJumpToLatest,
 	startSlotRef,
 	startMarkerEnabled = false,
 	cachedStartReserve = false,
@@ -551,6 +554,12 @@ export function useScrollPaging({
 		(before: number, after: number) => {
 			if (after === before) return;
 			ownWritePosition.current = after;
+			const motion = nativeScroll.current;
+			if (motion) {
+				motion.fromTail = Math.abs(after);
+				const el = containerRef.current;
+				if (el) motion.range = el.scrollHeight - el.clientHeight;
+			}
 			const pending = startVisit.current;
 			// A correction can share its scroll event with native motion before
 			// ResizeObserver runs. Baseline the written offset and its extent together
@@ -595,6 +604,26 @@ export function useScrollPaging({
 	 * mid-gesture is a position the reader is still leaving.
 	 */
 	const scrollSettle = useRef<number>(0);
+	// Only a scroll (not a queued scrollend) can prove movement. A busy
+	// streaming commit can outlast the debounce between keyboard frames;
+	// free gestures may also resume after a scrollend, without new input.
+	const nativeScroll = useRef<{
+		phase: "waiting" | "moving" | "idle";
+		source: "key" | "wheel" | "touch" | "drag";
+		lastStepAt: number;
+		// Keys animate to a target. Free gestures can reverse between events.
+		direction: 1 | -1 | 0;
+		fromTail: number;
+		range: number;
+		/** scrollend beat the virtual refill; no visible record to hold yet. */
+		awaitingLanding?: boolean;
+		/** Native travel already applied before an acknowledged layout write. */
+		pendingStep?: number;
+		/** A prepend can reach the compositor after all React layout effects. */
+		checkOrigin?: () => void;
+		/** A corrected key can emit residual steps after its final scrollend. */
+		correctedOrigin?: boolean;
+	} | null>(null);
 	/**
 	 * True while a scroll-to-tail flight (`scroll-to-tail.ts`) is moving this
 	 * scroller. Every hold path stands down for its duration: the flight writes
@@ -705,7 +734,7 @@ export function useScrollPaging({
 	const sampleAnchor = useCallback((): AnchorSample | null => {
 		const el = containerRef.current;
 		if (!el) return null;
-		const top = el.getBoundingClientRect().top;
+		const { top, bottom } = el.getBoundingClientRect();
 		const rows = el.querySelectorAll<HTMLElement>(
 			"[data-record-id], [data-lo-layout-anchor]",
 		);
@@ -737,7 +766,24 @@ export function useScrollPaging({
 			const rect = measureRow(row);
 			// The first row whose BOTTOM is still below the viewport top: the row
 			// the reader is actually looking at, including one scrolled halfway off.
+			// A large step can land entirely inside a spacer before the window's
+			// next frame. The first mounted row below it isn't the landing.
+			if (rect.top >= bottom) break;
 			if (rect.bottom > top) {
+				// The old slice can still cover the *bottom* of the viewport.
+				// If a spacer precedes that row and covers the top, wait for
+				// the real top record rather than leasing the half-visible slice.
+				if (rect.top > top && nativeScroll.current) {
+					const previous = row.closest(
+						"[data-lo-entry-key]",
+					)?.previousElementSibling;
+					if (
+						previous &&
+						!previous.hasAttribute("data-lo-entry-key") &&
+						previous.getBoundingClientRect().bottom > top
+					)
+						return null;
+				}
 				const id = row.dataset.recordId ?? row.dataset.loLayoutAnchor;
 				if (!id) continue;
 				return {
@@ -827,6 +873,14 @@ export function useScrollPaging({
 	 * the transcript out from under them (see `anchorDrift`).
 	 */
 	const refreshReaderHold = useCallback(() => {
+		const motion = nativeScroll.current;
+		if (
+			motion?.source === "key" &&
+			motion.phase === "moving" &&
+			!motion.correctedOrigin
+		)
+			return;
+		if (motion) motion.phase = "idle";
 		const el = containerRef.current;
 		if (!el || flying.current) return;
 		/*
@@ -853,6 +907,7 @@ export function useScrollPaging({
 			return;
 		}
 		const sample = sampleAnchor();
+		if (motion) motion.awaitingLanding = !sample;
 		if (!sample) return;
 		anchor.current = {
 			sample,
@@ -861,12 +916,53 @@ export function useScrollPaging({
 		};
 	}, [containerRef, sampleAnchor]);
 
+	const hasWallHold = useCallback((range: number, fromTail: number) => {
+		const held = anchor.current;
+		return (
+			held.sample !== null &&
+			Number.isFinite(held.until) &&
+			held.until >= performance.now() &&
+			Math.abs(range - fromTail) <= HARD_TOP_PX
+		);
+	}, []);
+
+	// The compositor can advance scrollTop *before* dispatching scroll. A
+	// transaction opened since the last wheel event is then already stale, as
+	// is a reveal's finite hold if the reader left the old history wall.
+	const pendingTravel = useCallback(() => {
+		const motion = nativeScroll.current;
+		const el = containerRef.current;
+		if (
+			!motion ||
+			!el ||
+			(motion.phase === "idle" &&
+				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS)
+		)
+			return false;
+		const fromTail = Math.abs(el.scrollTop);
+		if (fromTail === motion.fromTail) return false;
+		// A finite reveal can move the hard clamp itself. Only discount the
+		// matching range change at BOTH walls; partial travel is still real.
+		if (hasWallHold(motion.range, motion.fromTail)) {
+			const range = el.scrollHeight - el.clientHeight;
+			if (
+				range > motion.range &&
+				Math.abs(range - fromTail) <= HARD_TOP_PX &&
+				Math.abs(range - motion.range - (fromTail - motion.fromTail)) <= 1
+			)
+				return false;
+		}
+		return true;
+	}, [containerRef, hasWallHold]);
+
 	const navigating = useRef(false);
 	const writeLayout = useCallback(
 		(drift: number | "tail") => {
 			const el = containerRef.current;
 			if (!el) return;
 			const before = el.scrollTop;
+			// Even assigning the current value can cancel a native departure.
+			if (drift === "tail" && before === 0) return;
 			el.scrollTop = drift === "tail" ? 0 : before + drift;
 			acknowledgeOwnWrite(before, el.scrollTop);
 		},
@@ -878,7 +974,8 @@ export function useScrollPaging({
 		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
 		// so token-stream commits while no anchor is held force zero layout reads.
 		const held = anchor.current.sample;
-		if (!held || navigating.current || flying.current) return;
+		if (!held || navigating.current || flying.current || pendingTravel())
+			return;
 		const el = containerRef.current;
 		if (!el) return;
 		/*
@@ -940,7 +1037,13 @@ export function useScrollPaging({
 		// invariant being defended, and re-reading it would let each correction
 		// ratify whatever the previous one failed to fix.
 		anchor.current.sample = { ...held, extent: el.scrollHeight };
-	}, [containerRef, measureHeld, refreshReaderHold, writeLayout]);
+	}, [
+		containerRef,
+		measureHeld,
+		pendingTravel,
+		refreshReaderHold,
+		writeLayout,
+	]);
 
 	const followingLayout = useCallback(() => {
 		const region = containerRef.current;
@@ -949,6 +1052,91 @@ export function useScrollPaging({
 	const layout = useMemo(
 		() =>
 			createScrollLayoutCoordinator({
+				captureMutation: (prepend) => {
+					const motion = nativeScroll.current;
+					// Never defend a waypoint of a native key animation. Its only
+					// exception is a prepend that demonstrably replaced the origin.
+					if (
+						flying.current ||
+						navigating.current ||
+						(!prepend &&
+							(!motion ||
+								motion.source === "key" ||
+								// More wraps can land after the first correction rebased
+								// the offset but before scroll delivers the native step.
+								(motion.phase !== "moving" &&
+									!motion.pendingStep &&
+									!pendingTravel())))
+					)
+						return null;
+					const el = containerRef.current;
+					if (!el || el.scrollTop >= 0) return null;
+					const { scrollTop, clientHeight } = el;
+					const sample = sampleAnchor();
+					if (!sample || clientHeight <= 0) return null;
+					const input = travel.current.revision;
+					const snapshot = {
+						sample,
+						commit() {
+							if (
+								input !== travel.current.revision ||
+								motion !== nativeScroll.current ||
+								flying.current ||
+								navigating.current ||
+								el !== containerRef.current ||
+								el.clientHeight !== clientHeight ||
+								el.scrollTop >= 0
+							)
+								return;
+							const after = measureHeld(sample.id);
+							if (!after || after.extent <= sample.extent) return;
+							const growth = after.extent - sample.extent;
+							const drift = after.viewportOffset - sample.viewportOffset;
+							const current = el.scrollTop;
+							if (prepend) {
+								// A new key may have moved again during commit. Undo only the
+								// added range, never that real step. Require an impossible trip
+								// across the entire old range, a translated point inside it and
+								// corroboration by the same row (scrollHeight is rounded).
+								const range = sample.extent - clientHeight;
+								// Chromium may keep the correct offset through several synchronous
+								// measurement commits, then report the old animation in the new
+								// coordinate system. Check that key's first scroll before any recut.
+								if (
+									current === scrollTop &&
+									motion?.source === "key" &&
+									motion.phase !== "idle"
+								) {
+									motion.checkOrigin = snapshot.commit;
+									return;
+								}
+								if (
+									scrollTop - current <= range ||
+									current + growth > 0 ||
+									current + growth < -range ||
+									Math.abs(drift + current - scrollTop) > 1
+								)
+									return;
+							} else if (current !== scrollTop || drift >= 0) return;
+							// Credit a real step even when the browser coalesces its scroll
+							// event with this write. Never report the layout delta as input.
+							const nativeTop = prepend ? current + growth : scrollTop;
+							const step = motion ? -nativeTop - motion.fromTail : 0;
+							writeLayout(prepend ? growth : drift);
+							if (prepend && motion?.source === "key")
+								motion.correctedOrigin = true;
+							if (!prepend) travel.current.fromTail += current - el.scrollTop;
+							if (motion && step !== 0) {
+								motion.pendingStep = (motion.pendingStep ?? 0) + step;
+								anchor.current.sample = null;
+								// The write rebased pendingTravel() before scroll dispatch.
+								// A retained disclosure must not restore the pre-step row.
+								layout.drop();
+							}
+						},
+					};
+					return snapshot;
+				},
 				held: () =>
 					anchor.current.inputRevision === travel.current.revision &&
 					anchor.current.until > performance.now()
@@ -957,6 +1145,12 @@ export function useScrollPaging({
 				sample: sampleAnchor,
 				measure: measureHeld,
 				inputRevision: () => travel.current.revision,
+				nativeKeyActive: () => {
+					const motion = nativeScroll.current;
+					if (motion?.source !== "key" || motion.phase === "idle") return false;
+					const el = containerRef.current;
+					return el !== null && el.ownerDocument.activeElement === el;
+				},
 				// The policy's 24px epsilon grants ownership; it is not permission
 				// to undo a reader's deliberate small scroll away from the tail.
 				following: followingLayout,
@@ -969,6 +1163,7 @@ export function useScrollPaging({
 				onMissingAnchor: (id) =>
 					console.warn("Transcript layout lost its leased anchor", id),
 				onNavigation: (active) => {
+					if (active) nativeScroll.current = null;
 					// A leased navigation can write and release before its scroll
 					// event arrives. Take the new drag baseline on release too.
 					if (active || navigating.current) {
@@ -981,12 +1176,27 @@ export function useScrollPaging({
 					}
 					navigating.current = active;
 				},
-				suspended: () => flying.current,
+				// Input invalidates the PREVIOUS transaction. Don't recapture a
+				// waypoint on the new revision either. A stationary wheel or drag
+				// still permits real redistribution at an unchanged scrollTop;
+				// so does a reveal's own hold at the wall, until travel resumes.
+				suspended: () => {
+					if (flying.current || pendingTravel()) return true;
+					const motion = nativeScroll.current;
+					return Boolean(
+						motion &&
+							motion.phase !== "idle" &&
+							(motion.source === "key" ||
+								(motion.phase === "moving" && motion.source !== "drag")) &&
+							anchor.current.sample === null,
+					);
+				},
 			}),
 		[
 			sampleAnchor,
 			measureHeld,
 			followingLayout,
+			pendingTravel,
 			writeLayout,
 			refreshReaderHold,
 			containerRef,
@@ -1033,6 +1243,17 @@ export function useScrollPaging({
 			const el = containerRef.current;
 			const geo = measure();
 			if (!el || !geo) return;
+			// A prefetch inside the near zone would install its own anchor in
+			// the middle of native travel. Preserve the demand until landing;
+			// the actual wall still needs the reveal to make progress.
+			const motion = nativeScroll.current;
+			if (
+				motion &&
+				motion.phase !== "idle" &&
+				(motion.source === "key" || motion.phase === "moving") &&
+				geo.distanceFromTopPx > HARD_TOP_PX
+			)
+				return;
 			/*
 			 * ONE clock for the decision and for the paint it drives (agent review
 			 * round 1, R1-1). `decide` and `slotClaimsLoad` both read `now` against
@@ -1463,6 +1684,15 @@ export function useScrollPaging({
 		});
 	}, [holdAnchor, measure, sampleAnchor, measureHeld, settle]);
 
+	const armReaderSettle = useCallback(() => {
+		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
+		scrollSettle.current = window.setTimeout(() => {
+			scrollSettle.current = 0;
+			refreshReaderHold();
+			if (nativeScroll.current) schedule();
+		}, SETTLE_MS);
+	}, [refreshReaderHold, schedule]);
+
 	/** Fold one real gesture in, then re-decide. */
 	const input = useCallback(
 		(
@@ -1470,6 +1700,7 @@ export function useScrollPaging({
 			continuous: boolean,
 			deliberate: PagingState["deliberate"] = false,
 		) => {
+			nativeScroll.current = null;
 			const el = containerRef.current;
 			const at = performance.now();
 			const geo = measure();
@@ -1553,11 +1784,10 @@ export function useScrollPaging({
 			 * moves nothing - there is no scroll event to come - and the hold must
 			 * still re-arm for the place they are actually at.
 			 */
-			if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-			scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
+			armReaderSettle();
 			schedule();
 		},
-		[containerRef, holdAnchor, measure, refreshReaderHold, schedule],
+		[armReaderSettle, containerRef, holdAnchor, measure, schedule],
 	);
 
 	const requestOlder = useCallback(() => {
@@ -1570,6 +1800,10 @@ export function useScrollPaging({
 	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
+		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
+		scrollSettle.current = 0;
+		ownWritePosition.current = null;
+		nativeScroll.current = null;
 		backfillStoppedAt.current = null;
 		anchor.current = {
 			sample: null,
@@ -1677,6 +1911,7 @@ export function useScrollPaging({
 		return registerScrollerWriteSink(el, {
 			acknowledge: acknowledgeOwnWrite,
 			releaseHold: () => {
+				nativeScroll.current = null;
 				anchor.current = { sample: null, until: 0, inputRevision: 0 };
 				// The layout transaction is the same hold by another route (R1-1),
 				// and a settle still pending from the reader's last scroll would
@@ -1737,7 +1972,35 @@ export function useScrollPaging({
 		const endStartVisit = () => {
 			startVisit.current = null;
 		};
+		const beginGesture = (source: "wheel" | "touch" | "drag") => {
+			nativeScroll.current = {
+				source,
+				lastStepAt: performance.now(),
+				phase: source === "drag" ? "moving" : "waiting",
+				direction: 0,
+				fromTail: source === "touch" ? lastFromTail : travel.current.fromTail,
+				range: el.scrollHeight - el.clientHeight,
+			};
+			// A click's drag grace must not reattribute a wheel or touch step.
+			if (source !== "drag") dragUntil = Number.NEGATIVE_INFINITY;
+		};
 		const onScrollEnd = () => {
+			// Chromium can deliver the preceding scrollend before the first
+			// scroll of this key, with the *new* offset already in the DOM.
+			const motion = nativeScroll.current;
+			if (
+				motion?.phase === "moving" &&
+				motion.fromTail === Math.abs(el.scrollTop)
+			) {
+				// A wheel coast can produce scrollend on *each* step. Rebase now
+				// but keep the offset witness for the next compositor update.
+				motion.phase = "idle";
+				motion.checkOrigin = undefined;
+				window.clearTimeout(scrollSettle.current);
+				scrollSettle.current = 0;
+				refreshReaderHold();
+				schedule();
+			}
 			const pending = startVisit.current;
 			// scrollend has no input identity. An interrupted PageUp can end
 			// after the next keydown but before that key moves anything. Only
@@ -1749,28 +2012,69 @@ export function useScrollPaging({
 				endStartVisit();
 		};
 		const onWheel = (event: WheelEvent) => {
-			if (event.deltaY === 0) return;
-			if (!event.defaultPrevented && !event.ctrlKey) {
-				if (event.deltaY < 0) beginStartVisit("gesture");
-				else endStartVisit();
+			if (event.deltaY === 0 || event.defaultPrevented || event.ctrlKey) return;
+			// A scrollable tool result consumes its own wheel until the boundary.
+			// Only an event that can chain out belongs to this transcript.
+			// Tool results use overflow utilities; skip geometry and computed
+			// style entirely on ordinary prose, even in a deeply nested row.
+			const selector =
+				".overflow-auto,.overflow-y-auto,.overflow-scroll,.overflow-y-scroll,textarea,[style*='overflow']";
+			for (
+				let node =
+					event.target instanceof Element
+						? event.target.closest(selector)
+						: null;
+				node && node !== el && el.contains(node);
+				node = node.parentElement?.closest(selector) ?? null
+			) {
+				if (node.scrollHeight <= node.clientHeight) continue;
+				const style = window.getComputedStyle(node);
+				const overflow = style.overflowY || style.overflow;
+				if (overflow !== "auto" && overflow !== "scroll") continue;
+				if (
+					style.overscrollBehaviorY === "contain" ||
+					style.overscrollBehaviorY === "none" ||
+					(event.deltaY < 0
+						? node.scrollTop > 0
+						: node.scrollTop + node.clientHeight < node.scrollHeight)
+				)
+					return;
 			}
+			if (event.deltaY < 0) beginStartVisit("gesture");
+			else endStartVisit();
 			// `deltaY < 0` is a push toward older content in a `column-reverse`
 			// scroller exactly as it is in a normal one: the wheel's sign is about
 			// the viewport's direction of travel, not the container's axis origin.
 			input(event.deltaY < 0 ? "up" : "down", true);
+			beginGesture("wheel");
 		};
-		const onTouch = () => {
+		const onTouch = (event: TouchEvent) => {
+			if (event.defaultPrevented || event.touches?.length > 1) return;
 			beginStartVisit("gesture");
-			const fromTail = Math.abs(el.scrollTop);
-			// A touch drag reports no delta of its own; the offset it produced is
-			// the only statement of direction available.
-			if (fromTail !== lastFromTail) {
-				input(fromTail > lastFromTail ? "up" : "down", true);
-				lastFromTail = fromTail;
-			}
+			// touchmove can precede its first offset change. Wait for travel on
+			// THIS scroller before spending demand (not a nested tool's drag).
+			beginGesture("touch");
+			armReaderSettle();
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
+			const pageKey =
+				event.key === "ArrowUp" ||
+				event.key === "ArrowDown" ||
+				event.key === "PageUp" ||
+				event.key === "PageDown" ||
+				event.key === "End";
+			if (
+				pageKey &&
+				(event.target !== el ||
+					event.isComposing ||
+					event.altKey ||
+					event.ctrlKey ||
+					event.metaKey ||
+					event.shiftKey ||
+					el.ownerDocument.getSelection()?.isCollapsed === false)
+			)
+				return;
 			switch (event.key) {
 				case "Home":
 					// The one keystroke that means "start of conversation". Deliberate,
@@ -1817,6 +2121,37 @@ export function useScrollPaging({
 					break;
 				default:
 					break;
+			}
+			if (pageKey) {
+				// A click to focus may still be inside the drag grace period. The
+				// key supersedes that attribution; a new pointerdown can take it back.
+				dragUntil = Number.NEGATIVE_INFINITY;
+				markerPointerId = null;
+				const { clamped, fromTail, extent } = travel.current;
+				const up = event.key === "PageUp" || event.key === "ArrowUp";
+				if (up ? clamped : fromTail === 0) {
+					refreshReaderHold();
+				} else if (
+					event.key === "End" &&
+					onJumpToLatest &&
+					event.cancelable &&
+					el.ownerDocument.activeElement === el
+				) {
+					// Native End targets a moving extent and Chromium can cancel it
+					// on growth alone. The host already owns a cancellable flight to
+					// exactly zero, including reduced motion and conversation changes.
+					event.preventDefault();
+					onJumpToLatest();
+				} else {
+					nativeScroll.current = {
+						source: "key",
+						lastStepAt: travel.current.at,
+						phase: "waiting",
+						direction: up ? 1 : -1,
+						fromTail,
+						range: extent - el.clientHeight,
+					};
+				}
 			}
 		};
 		const onPointerDown = (event: PointerEvent) => {
@@ -1872,8 +2207,18 @@ export function useScrollPaging({
 			releaseStartDrag();
 		};
 		const onScroll = () => {
+			const motion = nativeScroll.current;
+			if (motion?.checkOrigin) {
+				motion.checkOrigin();
+				motion.checkOrigin = undefined;
+			}
 			const fromTail = Math.abs(el.scrollTop);
-			const moved = fromTail - lastFromTail;
+			const step = motion?.pendingStep ?? 0;
+			if (motion) motion.pendingStep = 0;
+			const moved =
+				step && motion
+					? fromTail - motion.fromTail + step
+					: fromTail - lastFromTail;
 			lastFromTail = fromTail;
 			if (ownWritePosition.current !== null) {
 				const ours = Math.abs(el.scrollTop - ownWritePosition.current) <= 1;
@@ -1883,10 +2228,60 @@ export function useScrollPaging({
 				 * The claim was taken from our own write, so it is spent either
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
-				if (ours) {
+				if (ours && !step) {
 					observeStart(el, fromTail, "layout");
 					return;
 				}
+			}
+			if (
+				motion &&
+				motion.phase === "idle" &&
+				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS
+			)
+				nativeScroll.current = null;
+			else if (motion) {
+				// In reverse flow, adding 22px at the tail can move scrollTop
+				// by -22px without moving the reader. Require travel in the key's
+				// direction relative to *both* ends. Only the range is rounded.
+				const range = el.scrollHeight - el.clientHeight;
+				const travelDelta = fromTail - motion.fromTail + step;
+				const direction = motion.direction || Math.sign(travelDelta);
+				const delta = direction * travelDelta;
+				const growth = direction * (range - motion.range);
+				// After revealing history at the old wall, a key can advance into
+				// the new space by LESS than the growth. Only following the new
+				// clamp exactly is passive; don't restore the old hold on repaint.
+				const reveal = growth > 0 && hasWallHold(motion.range, motion.fromTail);
+				const progressed =
+					motion.source === "key" && !reveal
+						? delta > growth + 1
+						: Math.abs(delta - growth) > 1;
+				if (delta > 0 && (growth === 0 || progressed)) {
+					if (motion.source === "touch" && motion.phase === "waiting") {
+						input(direction > 0 ? "up" : "down", true);
+						nativeScroll.current = motion;
+					}
+					// A delayed step or continued momentum past a reveal supersedes
+					// both the pager's sample and any transaction retaining that row.
+					anchor.current.sample = null;
+					layout.drop();
+					motion.phase = "moving";
+					motion.lastStepAt = performance.now();
+					if (motion.source === "key") {
+						window.clearTimeout(scrollSettle.current);
+						scrollSettle.current = 0;
+					}
+				} else if (
+					motion.phase === "moving" &&
+					growth !== 0 &&
+					Math.abs(delta - growth) <= 1
+				) {
+					// Even mid-trip a content-only scroll can emit its own scrollend.
+					// Wait for fresh travel, or settle normally if the reader stopped.
+					motion.phase = "waiting";
+				}
+				motion.fromTail = fromTail;
+				motion.range = range;
 			}
 			const pending = startVisit.current;
 			if (
@@ -1907,12 +2302,24 @@ export function useScrollPaging({
 			 * Not while a flight owns the offset (`flying`): the landing's own
 			 * unclaimed event schedules the re-read once it is over.
 			 */
-			if (!flying.current) {
-				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-				scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
-			}
+			// While still waiting for the first native step, a stream's own
+			// range changes must not restart the input settle indefinitely.
+			if (
+				!flying.current &&
+				!(motion?.phase === "waiting" && scrollSettle.current) &&
+				// After a proven origin correction the browser can report its
+				// last step *after* scrollend. Reuse the reader debounce for that
+				// residual, without timing out ordinary long-running native keys.
+				!(
+					motion?.source === "key" &&
+					motion.phase === "moving" &&
+					!motion.correctedOrigin
+				)
+			)
+				armReaderSettle();
 			if (moved !== 0 && performance.now() <= dragUntil) {
 				input(moved > 0 ? "up" : "down", true);
+				beginGesture("drag");
 				return;
 			}
 			// An observation. It can still complete a decision an earlier gesture
@@ -1954,11 +2361,16 @@ export function useScrollPaging({
 			settleTimer.current = 0;
 			if (scrollSettle.current) clearTimeout(scrollSettle.current);
 			scrollSettle.current = 0;
+			nativeScroll.current = null;
 		};
 	}, [
+		armReaderSettle,
 		containerRef,
+		hasWallHold,
 		input,
+		layout,
 		observeStart,
+		onJumpToLatest,
 		refreshReaderHold,
 		schedule,
 		startSlotRef,
@@ -2056,6 +2468,11 @@ export function useScrollPaging({
 		// the caller's row-arrival signal, now one of the commits this runs on
 		// rather than the only trigger.
 		void rowCount;
+		// Re-sample the filled window before paint, but not if another step
+		// has already superseded this landing. No reads on ordinary commits.
+		const motion = nativeScroll.current;
+		if (motion?.awaitingLanding && motion.phase === "idle" && !pendingTravel())
+			refreshReaderHold();
 		// Short-circuit before touching any DOM layout property (`scrollTop`,
 		// `getBoundingClientRect`) when no anchor sample is held (e.g. tail-pinned
 		// streaming commits).

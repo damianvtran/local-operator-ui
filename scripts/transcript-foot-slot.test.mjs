@@ -105,7 +105,7 @@ after(() => {
  * hook inside it and the provider below share ONE copy.
  */
 const queryClient = new QueryClient({
-	defaultOptions: { queries: { retry: false } },
+	defaultOptions: { queries: { retry: false, gcTime: 0 } },
 });
 
 const bundle = await build({
@@ -208,11 +208,12 @@ const WORKING = [userRecord("user:1")];
  */
 const WHITESPACE = /\s+/;
 
-const mount = (records, over = {}) => {
+const mount = (records, initial = {}) => {
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const root = createRoot(container);
-	act(() => {
+	const containerRef = { current: container };
+	const render = (over) => {
 		root.render(
 			h(
 				QueryClientProvider,
@@ -224,8 +225,10 @@ const mount = (records, over = {}) => {
 					workingLine: over.workingLine,
 					loadingOlder: false,
 					onLoadOlder: async () => true,
-					containerRef: { current: container },
-					isSmallView: false,
+					containerRef,
+					isSmallView: over.isSmallView ?? false,
+					remote: over.remote,
+					hydrationProven: over.hydrationProven,
 					status: over.status ?? "live",
 					failure: null,
 					awaitingHydration: over.awaitingHydration ?? false,
@@ -238,9 +241,12 @@ const mount = (records, over = {}) => {
 				}),
 			),
 		);
-	});
+	};
+	const rerender = (over) => act(() => render(over));
+	rerender(initial);
 	return {
 		container,
+		rerender,
 		unmount: () => {
 			act(() => root.unmount());
 			container.remove();
@@ -250,6 +256,20 @@ const mount = (records, over = {}) => {
 
 const footSlot = (container) =>
 	container.querySelector("[data-lo-transcript-foot]");
+
+const hasBottomPadding = (container) =>
+	container
+		.querySelector("[data-lo-transcript-scroll]")
+		.classList.contains("pb-4");
+
+// The disclosure takes the activity row. Its foot fits the existing inset
+// without moving the bar or resizing the scrollport used by the prompt.
+const assertBarInset = (container) => {
+	const classes = footSlot(container).classList;
+	assert.ok(hasBottomPadding(container));
+	assert.ok(classes.contains("h-4") && classes.contains("-mb-4"));
+	assert.ok(!classes.contains("min-h-8") && !classes.contains("mt-3"));
+};
 
 test("the idle pane reserves the working line's row", () => {
 	const { container, unmount } = mount(SETTLED);
@@ -268,6 +288,7 @@ test("the idle pane reserves the working line's row", () => {
 	 * With the same settled rows above it, idle, revalidation and renewed work
 	 * use one reserved box; the browser story checks the actual pixels at handoff.
 	 */
+	assert.ok(hasBottomPadding(container));
 	const tokens = new Set(slot.className.split(WHITESPACE));
 	for (const token of ["mt-3", "min-h-8", "text-body-sm"])
 		assert.ok(
@@ -376,13 +397,74 @@ test("the first expandable trace takes up the foot reserve, not a second row", (
 		assert.ok(line.classList.contains(token));
 		assert.ok(trigger.classList.contains(token));
 	}
-	const reserve = footSlot(after.container);
-	assert.equal(reserve.textContent, "");
-	assert.ok(
-		!reserve.classList.contains("min-h-8") &&
-			!reserve.classList.contains("mt-3"),
-	);
+	assert.ok(hasBottomPadding(before.container));
+	assert.equal(footSlot(after.container).textContent, "");
+	assertBarInset(after.container);
 });
+
+for (const isSmallView of [false, true]) {
+	test(`a terminal tool summary keeps the same inset across cached refresh (small: ${isSmallView})`, (t) => {
+		const records = [
+			...WORKING,
+			{ ...runningToolRecord("last:trace"), phase: "done", output: "ok" },
+		];
+		const held = { isSmallView, stale: true, staleIndicatorDelayMs: 500 };
+		const { container, rerender, unmount } = mount(records, held);
+		t.after(unmount);
+		const check = (variant = null, active = false) => {
+			assertBarInset(container);
+			const bar = container.querySelector("[data-turn-summary]");
+			assert.ok(bar?.querySelector("button[aria-expanded]"));
+			assert.equal(bar.hasAttribute("data-segment-active"), active);
+			assert.equal(container.querySelector("[data-lo-working-line]"), null);
+			const captions = container.querySelectorAll("[data-lo-stale-caption]");
+			assert.equal(captions.length, variant ? 1 : 0);
+			if (!variant) return;
+			const status = footSlot(container).querySelector(
+				"[data-lo-stale-caption] output",
+			);
+			assert.equal(status?.dataset.loConversationLoading, variant);
+			assert.ok(status.querySelector("[data-lo-loading-pill]")?.textContent);
+			assert.ok(
+				footSlot(container).classList.contains(
+					"[&_[data-lo-loading-pill]]:leading-4",
+				),
+			);
+		};
+		check(); // First cached frame, before the hold elapses.
+		rerender({ isSmallView });
+		check(); // Fast refresh never shows the caption.
+		rerender(held);
+		check();
+		rerender({ isSmallView, stale: true });
+		check("revalidating");
+		rerender({ isSmallView });
+		check(); // Slow refresh removes the caption, not the inset.
+		rerender({ ...held, remote: true, hydrationProven: false });
+		check("remote");
+		rerender({ isSmallView, stale: true, paintRunning: true });
+		check(null, true);
+		rerender({ isSmallView, waiting: true });
+		check(null, true);
+		rerender({ isSmallView });
+		check();
+
+		// Work not claimed by the bar still needs the full working line.
+		rerender({
+			isSmallView,
+			stale: true,
+			workingLine: {
+				activity: { kind: "waiting_for_agent" },
+				phase: "admitted",
+				clock: false,
+			},
+		});
+		const slot = footSlot(container);
+		assert.ok(slot.classList.contains("min-h-8"));
+		assert.ok(slot.querySelector("[data-lo-working-line]"));
+		assert.equal(container.querySelector("[data-lo-stale-caption]"), null);
+	});
+}
 
 test("no conversation rows, no foot slot", () => {
 	const { container, unmount } = mount([]);

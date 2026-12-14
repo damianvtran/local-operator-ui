@@ -123,6 +123,31 @@ export const isLiveOnlyRecord = (
 ): boolean =>
 	isLiveOnlyId(record.id) || isEphemeralNestedToolRecord(record, callOwners);
 
+/**
+ * Busy work can still enter before the echo after the press. Read its final
+ * predecessor when it registers or first gets a position, not on each live
+ * insertion: streaming the old turn must not keep replacing the user row.
+ * A still-held sibling can drain in either order, so is never a proof gap.
+ */
+export function sendPredecessor(
+	state: TranscriptState,
+	before = state.records.length,
+) {
+	if (!state.journalMode) return undefined;
+	for (let index = before - 1; index >= 0; index--) {
+		const row = state.records[index];
+		if (
+			(row.kind === "user" && row.provisional) ||
+			isLiveOnlyId(row.id) ||
+			isReusableComposeId(row.id) ||
+			isUnboundNestedToolRecord(row, state.journalCallOwners)
+		)
+			continue;
+		return row.id;
+	}
+	return undefined;
+}
+
 /** Compose slots repeat across steps; only a promoted call id names the call. */
 export const isReusableComposeId = (id: string): boolean =>
 	id.startsWith("tool:compose:");
@@ -373,35 +398,79 @@ export function rememberJournalCalls(
 function stampArrival(
 	records: TranscriptRecord[],
 	placed: (record: TranscriptRecord) => boolean,
-	local = false,
-	callOwners?: ReadonlyMap<string, string>,
+	state: TranscriptState,
+	peerPosition?: (record: TranscriptRecord) => number | undefined,
 ): boolean {
+	const local = !state.journalPeerSource;
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
 	let previous: TranscriptRecord | undefined;
-	let priorTurnInFlight = false;
+	// A partial read can lend a later press's visual rank to its neighbour.
+	// Once the block gets its real positions, its live reply belongs behind
+	// the last *source* user, not necessarily the last painted one. Repair
+	// the witness itself so subsequent deltas and descendants agree.
+	const sends = state.echoCandidates?.length
+		? new Set(state.echoCandidates)
+		: undefined;
+	let latest: TranscriptRecord | undefined;
+	let latestSeq = -1;
+	let tailSeq: number | undefined;
+	let predecessor: string | undefined;
 	for (let i = 0; i < records.length; i++) {
-		const record = records[i];
-		if (record.kind === "user" && record.provisional === true) {
-			// When a user queues or steers a message while the preceding turn is
-			// still actively running (streaming assistant prose or an in-flight tool
-			// call), keep `previous` pointing at the active turn's last row so
-			// continuation rows from that turn anchor onto their own turn instead of
-			// getting trapped behind the provisional echo. Once the prior turn is
-			// idle, the provisional echo becomes `previous` so replies to it stay
-			// behind it.
-			if (!priorTurnInFlight) {
-				previous = record;
+		let record = records[i];
+		if (record.kind === "user" && sends?.has(record.id)) {
+			tailSeq = peerPosition
+				? peerPosition(record)
+				: placed(record)
+					? record.journalSeq
+					: undefined;
+			if (tailSeq !== undefined) {
+				// A fact can arrive before registration or body. Resolve the
+				// busy boundary once per run, without admitting any peer body.
+				const prior = state.records[state.index.get(record.id) ?? -1];
+				if (
+					prior?.kind === "user" &&
+					prior.busyEcho &&
+					record.sourcePrecedes === undefined
+				) {
+					predecessor ??= sendPredecessor(state, state.index.get(record.id));
+					if (
+						predecessor !== undefined &&
+						predecessor !== record.sourceAdmissionAnchor
+					) {
+						record = { ...record, sourceAdmissionAnchor: predecessor };
+						records[i] = record;
+						changed = true;
+					}
+				}
+				if (tailSeq > latestSeq) {
+					latest = record;
+					latestSeq = tailSeq;
+				}
 			}
-			continue;
+		} else if (latest) {
+			if (
+				tailSeq !== undefined &&
+				latestSeq > tailSeq &&
+				previous &&
+				(record.kind === "assistant" || record.kind === "tool") &&
+				!placed(record) &&
+				record.sourceAdmissionAnchor === previous.id
+			) {
+				record = stampBehind(record, latest, local);
+				records[i] = record;
+				changed = true;
+			}
+			latest = undefined;
+			latestSeq = -1;
+			predecessor = undefined;
 		}
-		if (record.kind === "user") {
-			priorTurnInFlight = false;
-		} else if (
-			(record.kind === "assistant" && record.streaming) ||
-			(record.kind === "tool" && record.phase !== "done")
-		) {
-			priorTurnInFlight = true;
+		if (record.kind === "user" && record.provisional === true) {
+			// Busy continuations enter before their pending sends in `upsert`.
+			// A row actually admitted after an echo must follow it, including
+			// replies after message_start while a previous tool is still live.
+			previous = record;
+			continue;
 		}
 		// A LOADED row is not an arrival (`JournalPosition.sourcePrecedes`): it
 		// never takes an arrival anchor, and one it already carries is dropped, so
@@ -431,7 +500,9 @@ function stampArrival(
 		// Unbound live nested `eval` sub-calls have no journal coordinate yet (and
 		// ordinary ones never receive one). Keep `previous` on the last non-nested
 		// row in the local lane so later arrivals never chain onto a transient row.
-		if (!(local && isUnboundNestedToolRecord(records[i], callOwners))) {
+		if (
+			!(local && isUnboundNestedToolRecord(records[i], state.journalCallOwners))
+		) {
 			previous = records[i];
 		}
 	}
@@ -720,8 +791,9 @@ function precedesFloor(
  * (QA round 2 N1). Keep the coordinate as a fact, but rank the live arrival by
  * its chain until all earlier arrivals in that chain are placed. Durable rows
  * loaded without an arrival anchor keep their authoritative order immediately.
- * Only local order can step past renderer-only projections. Peer facts still
- * wait on the raw arrival chain, without changing body provenance or facts.
+ * Neither lane can ever get an ordinal for a renderer-only notice. Follow
+ * its predecessor so real gaps still block. Peer tools (including compose
+ * slots) keep their stricter raw-chain and body admission rules.
  */
 function gapSafeCoordinates(
 	byId: ReadonlyMap<string, TranscriptRecord>,
@@ -758,9 +830,10 @@ function gapSafeCoordinates(
 			}
 			if (
 				raw(at) === undefined &&
+				!isLiveOnlyId(at.id) &&
 				!(
 					local &&
-					(isLiveOnlyRecord(at, callOwners) ||
+					(isEphemeralNestedToolRecord(at, callOwners) ||
 						isUnboundNestedToolRecord(at, callOwners))
 				)
 			) {
@@ -876,7 +949,6 @@ type TailOrderMeta = {
 	callOwners: TranscriptState["journalCallOwners"];
 	callSlots: TranscriptState["journalCallSlots"];
 	argsByCall: TranscriptState["argsByCall"];
-	priorTurnInFlight: boolean;
 	lastArrivalPrevId: string | undefined;
 	lastArrivalPrevSeq: number | undefined;
 	maxRankGroup: number;
@@ -971,7 +1043,12 @@ function resolveLocalFact(
 	if (next.kind === "user") {
 		// Index truth is stronger than an RPC failure/streamed settle. Keep the
 		// user's message protected, but no longer retract it as a local echo.
-		const { provisional: _held, local: _echo, ...durable } = next;
+		const {
+			provisional: _held,
+			busyEcho: _busy,
+			local: _echo,
+			...durable
+		} = next;
 		next = durable;
 		// The source lane never seals rows using a clock cutoff.
 	}
@@ -1017,15 +1094,6 @@ function tryTailAppendFastPath(
 	let nextTail = resolveLocalFact(tail, generation, state.journalPositions);
 	const placed =
 		nextTail.journalGeneration === generation && ordinal(nextTail.journalSeq);
-	const nextPriorTurnInFlight =
-		nextTail.kind === "user" && nextTail.provisional === true
-			? meta.priorTurnInFlight
-			: nextTail.kind === "user"
-				? false
-				: (nextTail.kind === "assistant" && nextTail.streaming) ||
-						(nextTail.kind === "tool" && nextTail.phase !== "done")
-					? true
-					: meta.priorTurnInFlight;
 
 	let maxRankGroup: number;
 	let maxRankPlacement: number;
@@ -1038,12 +1106,8 @@ function tryTailAppendFastPath(
 		maxRankGroup = 1;
 		maxRankPlacement = prevLen;
 		maxRankSlot = 0;
-		lastArrivalPrevId = meta.priorTurnInFlight
-			? meta.lastArrivalPrevId
-			: nextTail.id;
-		lastArrivalPrevSeq = meta.priorTurnInFlight
-			? meta.lastArrivalPrevSeq
-			: undefined;
+		lastArrivalPrevId = nextTail.id;
+		lastArrivalPrevSeq = undefined;
 	} else if (!placed) {
 		if (
 			nextTail.sourceAdmissionAnchor === undefined ||
@@ -1098,7 +1162,6 @@ function tryTailAppendFastPath(
 		callOwners: meta.callOwners,
 		callSlots: meta.callSlots,
 		argsByCall: meta.argsByCall,
-		priorTurnInFlight: nextPriorTurnInFlight,
 		lastArrivalPrevId,
 		lastArrivalPrevSeq,
 		maxRankGroup,
@@ -1107,6 +1170,59 @@ function tryTailAppendFastPath(
 		hasDanglingAnchor: false,
 	});
 	return input;
+}
+
+/**
+ * A page or position can confirm the second press before the first. Keep
+ * the still-unplaced press and its direct, unplaced replies immediately
+ * before that confirmed neighbour. Borrow only the visual rank; the last
+ * tuple field (input index) preserves order within the block. No proof or
+ * body depends on a sibling: it might fail, or drain in the opposite order.
+ *
+ * Collect in the existing forward rank pass, only for multiple sends. A
+ * known coordinate, an owned tool or an unrelated arrival breaks the run.
+ */
+function alignEchoRanks(
+	state: TranscriptState,
+	byId: ReadonlyMap<string, TranscriptRecord>,
+	rank: (record: TranscriptRecord, index: number) => number[],
+) {
+	// Candidates compact at the next press, not at every frame. Do no
+	// per-row work after a burst has completely settled.
+	if (
+		!state.echoCandidates ||
+		state.echoCandidates.length < 2 ||
+		!state.echoCandidates.some((id) => {
+			const row = byId.get(id);
+			return row?.kind === "user" && row.provisional;
+		})
+	)
+		return rank;
+	const sends = new Set(state.echoCandidates);
+	const pending: number[][] = [];
+	let previous: string | undefined;
+	return (record: TranscriptRecord, index: number) => {
+		const tuple = rank(record, index);
+		if (record.kind === "user" && sends.has(record.id)) {
+			if (tuple[0] === 0) {
+				for (const earlier of pending) {
+					for (let i = 0; i < tuple.length - 1; i++) earlier[i] = tuple[i];
+				}
+				pending.length = 0;
+			} else if (record.provisional) pending.push(tuple);
+			else pending.length = 0;
+		} else if (pending.length) {
+			if (
+				(record.kind === "assistant" || record.kind === "tool") &&
+				tuple[0] === 1 &&
+				record.sourceAdmissionAnchor === previous
+			)
+				pending.push(tuple);
+			else pending.length = 0;
+		}
+		previous = record.id;
+		return tuple;
+	};
 }
 
 /**
@@ -1142,8 +1258,7 @@ export function journalOrderedRecords(
 	// An unplaced row keeps the slot its ARRIVAL gave it; see `stampArrival`.
 	const isPlaced = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, isPlaced, true, state.journalCallOwners))
-		changed = true;
+	if (stampArrival(records, isPlaced, state)) changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
 	const seqOf = gapSafeCoordinates(
@@ -1212,8 +1327,9 @@ export function journalOrderedRecords(
 			index,
 		];
 	};
+	const alignedRank = alignEchoRanks(state, byId, rank);
 	const ranked = records.map((record, index) => {
-		const tuple = rank(record, index);
+		const tuple = alignedRank(record, index);
 		let settledRecord = record;
 		// Once a non-provisional row's own coordinate is proven (prefix chain
 		// complete in this generation), retire its live admission witness so a
@@ -1254,7 +1370,6 @@ export function journalOrderedRecords(
 					ranked.map((row) => row.record),
 				);
 	if (!anyLoaded && result.length > 0 && ranked.length > 0) {
-		let priorTurnInFlight = false;
 		let lastArrivalPrev: TranscriptRecord | undefined;
 		let hasDanglingAnchor = false;
 		for (let i = 0; i < result.length; i += 1) {
@@ -1292,18 +1407,6 @@ export function journalOrderedRecords(
 					}
 				}
 			}
-			if (record.kind === "user" && record.provisional === true) {
-				if (!priorTurnInFlight) lastArrivalPrev = record;
-				continue;
-			}
-			if (record.kind === "user") {
-				priorTurnInFlight = false;
-			} else if (
-				(record.kind === "assistant" && record.streaming) ||
-				(record.kind === "tool" && record.phase !== "done")
-			) {
-				priorTurnInFlight = true;
-			}
 			if (!isUnboundNestedToolRecord(record, state.journalCallOwners)) {
 				lastArrivalPrev = record;
 			}
@@ -1315,7 +1418,6 @@ export function journalOrderedRecords(
 			callOwners: state.journalCallOwners,
 			callSlots: state.journalCallSlots,
 			argsByCall: state.argsByCall,
-			priorTurnInFlight,
 			lastArrivalPrevId: lastArrivalPrev?.id,
 			lastArrivalPrevSeq: lastArrivalPrev
 				? arrivalPlacement(lastArrivalPrev, byId, rankPlaced, seqOf, chain)
@@ -1418,7 +1520,10 @@ function journalOrderedPeerRecords(
 	// placed by a FACT alone is stamped too (harmless: its own coordinate wins).
 	const admittedBody = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, admittedBody)) changed = true;
+	if (
+		stampArrival(records, admittedBody, state, (record) => factFor(record)?.seq)
+	)
+		changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
 	/*
@@ -1481,10 +1586,11 @@ function journalOrderedPeerRecords(
 			index,
 		];
 	};
+	const alignedRank = alignEchoRanks(state, byId, rank);
 	const ranked = records.map((record, index) => ({
 		record,
 		index,
-		rank: rank(record, index),
+		rank: alignedRank(record, index),
 	}));
 	ranked.sort((a, b) => {
 		for (let i = 0; i < a.rank.length; i++) {

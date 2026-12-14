@@ -93,6 +93,24 @@
 			"count": "Raw numeric count passed to ICU; not a preformatted string. ICU number ::group-off preserves ungrouped English digits."
 		}
 	},
+	"ui.projects.display.group_by_team": {
+		"role": "Checkbox in the Projects display menu",
+		"tone": "Short action label in sentence case.",
+		"note": "Groups projects under their team names in the current view only. Does not filter projects or change team assignments.",
+		"length": "One menu row."
+	},
+	"ui.projects.display.options": {
+		"role": "Projects toolbar button that opens the display menu",
+		"tone": "Short noun label in sentence case.",
+		"note": "Display means how projects appear in the current view, not a physical screen or a command to show a project.",
+		"length": "Compact toolbar label."
+	},
+	"ui.projects.display.show_empty_columns": {
+		"role": "Board-only checkbox in the Projects display menu",
+		"tone": "Short action label in sentence case.",
+		"note": "Keeps status columns visible even when they contain no project cards. These are board columns, not list fields.",
+		"length": "One menu row."
+	},
 	"ui.projects.examples.owner": {
 		"role": "Owner input illustrative placeholder in create form and inline property editor",
 		"tone": "Neutral example name, lowercase like the existing English placeholder.",
@@ -2320,6 +2338,18 @@
 		"tone": "Concise neutral label, retaining English sentence case.",
 		"note": "English source: Days.  Markup and emphasized user names stay outside this message.",
 		"length": "English is 4 source characters. Keep this as a compact single control/status label; prefer comparable width, do not add an explanatory sentence."
+	},
+	"ui.projects.project_timeline.fit": {
+		"role": "Visible button label beside the timeline zoom controls",
+		"tone": "Brief action label in sentence case.",
+		"note": "Adjusts the time scale to fit the timeline in the available width. The longer fit_hint supplies the accessible name and tooltip.",
+		"length": "Keep to one or two short words."
+	},
+	"ui.projects.project_timeline.fit_hint": {
+		"role": "Accessible name and tooltip for the Fit button in the project timeline",
+		"tone": "Direct action label in sentence case.",
+		"note": "Describe fitting the timeline to the available width by changing the zoom, not changing project dates. Include the visible Fit label in the translation.",
+		"length": "One short phrase."
 	},
 	"ui.projects.project_timeline.length_dated_length_2_without_dates_value3": {
 		"role": "project timeline: explanatory sentence for “… dated · … without dates…”",

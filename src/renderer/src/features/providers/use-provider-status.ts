@@ -37,6 +37,9 @@ export function useDefaultModel(): {
 	hosting: string | null;
 	model: string | null;
 	isLoading: boolean;
+	isError: boolean;
+	error: unknown;
+	refetch: () => Promise<unknown>;
 } {
 	const config = useQuery({
 		queryKey: CONFIG_QUERY_KEY,
@@ -53,6 +56,9 @@ export function useDefaultModel(): {
 		hosting: values?.hosting || null,
 		model: values?.model_name || null,
 		isLoading: config.isLoading,
+		isError: config.isError,
+		error: config.error,
+		refetch: () => config.refetch(),
 	};
 }
 

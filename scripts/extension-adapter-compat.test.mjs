@@ -94,6 +94,27 @@ test("extension pages (renderer) are left untouched", async () => {
 	assert.deepEqual(JSON.parse(JSON.stringify(seen)), [{ type: "window" }]);
 });
 
+test("ordinary web service workers never run injectExtensionAPIs or expose globalThis.electron", async () => {
+	for (const href of [
+		"https://example.com/sw.js",
+		"http://127.0.0.1:8080/sw.js",
+		"",
+	]) {
+		const { context, seen } = runPreload("service-worker", href);
+		assert.equal(
+			"electron" in context,
+			false,
+			`no globalThis.electron exposed for ${href || "(empty)"}`,
+		);
+		await context.clients.matchAll({ type: "window" });
+		assert.deepEqual(
+			JSON.parse(JSON.stringify(seen)),
+			[{ type: "window" }],
+			`clients.matchAll untouched for ${href || "(empty)"}`,
+		);
+	}
+});
+
 function getLastFocusedFrom(file) {
 	const source = readFileSync(join(root, file), "utf8");
 	const match = /\n {2}getLastFocused\(event\) \{\n([\s\S]*?)\n {2}\}\n/.exec(

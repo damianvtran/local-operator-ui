@@ -1,4 +1,4 @@
-import { installClipboardShim } from "./actions/clipboard-shim";
+import { clearHostClipboardArm } from "./actions/clipboard-shim";
 import { stopNetworkCapture } from "./actions/network";
 import { abortRecording } from "./actions/recording";
 import { BrowserHostError } from "./errors";
@@ -85,6 +85,7 @@ export interface CdpContents {
 	id: number;
 	debugger: DebuggerLike;
 	isDestroyed(): boolean;
+	isFocused?(): boolean;
 	getURL(): string;
 	loadURL(url: string): Promise<void>;
 }
@@ -146,6 +147,9 @@ export interface CdpSendOptions {
 export interface CdpPoolOptions {
 	/** Called for anything worth putting in the app log. */
 	log?: (message: string) => void;
+	/** Native focus check for a view, so `withFocusEmulation` can skip toggling
+	 * emulation on a tab the user is already focused in. */
+	isFocused?: (webContentsId: number) => boolean;
 }
 
 /**
@@ -218,6 +222,29 @@ const AUTH_CAPTURE_METHODS: ReadonlySet<string> = new Set([
  * Not a CDP event: Chromium says nothing when the screencast it ends goes quiet. */
 export const PAGE_DISABLED_EVENT = "LocalOperator.pageDisabled";
 
+/**
+ * How long file-chooser interception stays armed after a `click` with
+ * `userGesture: true` finishes: Chromium grants a 5 s transient user activation
+ * window, so holding interception for 5.5 s prevents a deferred
+ * `setTimeout(() => fileInput.click(), ...)` from popping an OS dialog while
+ * still disarming cleanly once activation expires (or earlier on navigation,
+ * human click, takeover, or detach).
+ */
+export const FILE_CHOOSER_INTERCEPT_HOLD_MS = 5_500;
+
+export interface FileChooserInterceptLease {
+	ok: boolean;
+	release: (holdMs?: number) => void;
+}
+
+interface FileChooserInterceptState {
+	contents: CdpContents;
+	attachment: Attachment;
+	activeCount: number;
+	ownsPageDisable: boolean;
+	timer: ReturnType<typeof setTimeout> | null;
+}
+
 export class CdpPool {
 	private readonly attachments = new Map<number, Attachment>();
 	private readonly keyDispatches = new Map<number, number>();
@@ -284,6 +311,78 @@ export class CdpPool {
 	/** Attaches in flight, by `<webContentsId>:<frameId>`, shared by concurrent
 	 * callers (see `attachFrame`). */
 	private readonly frameAttaches = new Map<string, Promise<string>>();
+
+	/** Monotonic per-view attach generation, bumped on `forget`, `detach`, and
+	 * `detachPreservingLogs` so an in-flight `performAttach` superseded across
+	 * any `await` aborts cleanly without leaving CDP attached or wiping logs. */
+	private readonly attachGeneration = new Map<number, number>();
+
+	/** Page-level attaches in flight, by webContents id, so concurrent callers
+	 * share one debugger attach instead of racing `ALREADY_ATTACHED`. Tagged
+	 * with `gen` so a detach invalidates the shared entry for newer callers. */
+	private readonly attaching = new Map<
+		number,
+		{ gen: number; promise: Promise<void> }
+	>();
+
+	/** Ref-counted transient focus emulation, keyed by `<webContentsId>:<sessionId>`. */
+	private readonly focusEmulation = new Map<
+		string,
+		{ count: number; enabling: Promise<void> }
+	>();
+
+	/** Count of in-flight `Emulation.setFocusEmulationEnabled({ enabled: false })`
+	 * teardowns per view so `isEmulatingFocus` stays true until disable settles. */
+	private readonly focusEmulationClearing = new Map<number, number>();
+
+	/** Attachments whose page-level `Page` CDP domain is currently enabled. */
+	private readonly pageEnabledAttachments = new WeakSet<Attachment>();
+
+	/** Per-view ref-counted / timed `Page.setInterceptFileChooserDialog` state. */
+	private readonly fileChooserIntercepts = new Map<
+		number,
+		FileChooserInterceptState
+	>();
+
+	/** Monotonic per-view generation for file-chooser intercept invalidation. */
+	private readonly fileChooserGeneration = new Map<number, number>();
+
+	private generationOf(webContentsId: number): number {
+		return this.attachGeneration.get(webContentsId) ?? 0;
+	}
+
+	private bumpGeneration(webContentsId: number): number {
+		const next = this.generationOf(webContentsId) + 1;
+		this.attachGeneration.set(webContentsId, next);
+		this.attaching.delete(webContentsId);
+		return next;
+	}
+
+	private fileChooserGenOf(webContentsId: number): number {
+		return this.fileChooserGeneration.get(webContentsId) ?? 0;
+	}
+
+	private bumpFileChooserGen(webContentsId: number): number {
+		const next = this.fileChooserGenOf(webContentsId) + 1;
+		this.fileChooserGeneration.set(webContentsId, next);
+		return next;
+	}
+
+	/** Whether transient focus emulation is currently active (or disabling) on
+	 * this view on its page session or any child frame session. */
+	isEmulatingFocus(webContentsId: number): boolean {
+		if ((this.focusEmulationClearing.get(webContentsId) ?? 0) > 0) return true;
+		const prefix = `${webContentsId}:`;
+		for (const key of this.focusEmulation.keys()) {
+			if (key.startsWith(prefix)) return true;
+		}
+		return false;
+	}
+
+	/** Whether file-chooser interception is currently active or held on this view. */
+	isFileChooserInterceptActive(webContentsId: number): boolean {
+		return this.fileChooserIntercepts.has(webContentsId);
+	}
 
 	private authRequests: CdpAuthRequestGate | null = null;
 
@@ -357,15 +456,66 @@ export class CdpPool {
 		return !!attachment && attachment.detachedReason === null;
 	}
 
+	/** Whether this view has an attachment record (live or DevTools-detached).
+	 * Used by `host.ts` to auto-attach unattached tabs (e.g. after handover or
+	 * `takeOver` -> `resumeAgent`) without masking a DevTools `debugger_conflict`. */
+	hasAttachment(webContentsId: number): boolean {
+		return this.attachments.has(webContentsId);
+	}
+
 	/**
 	 * Attach to a view, or adopt the attachment we already hold.
 	 *
-	 * Enables `Runtime` and `Log` on the way in. That is part of attach rather
-	 * than of `logs` because `logs` is defined as "everything since the surface
-	 * opened" — enabling lazily would silently lose exactly the early console
-	 * error that a debugging session is looking for.
+	 * Enables ONLY `Log` on the way in:
+	 * - `Runtime.enable` is intentionally omitted because it causes V8/Blink to
+	 *   eagerly format objects/errors passed to `console.*` (triggering
+	 *   `Error.prepareStackTrace` / custom `.stack` traps that challenge scripts
+	 *   use to detect DevTools). Console messages and uncaught exceptions are
+	 *   captured via Electron's native `console-message` event instead.
+	 * - `Emulation.setFocusEmulationEnabled` is intentionally NOT left enabled
+	 *   permanently; actions that require focus on an unfocused view (`type`,
+	 *   `click`, sized recording frame settle) acquire it transiently via
+	 *   `withFocusEmulation`.
 	 */
 	async attach(contents: CdpContents): Promise<void> {
+		if (contents.isDestroyed()) {
+			throw new BrowserHostError("tab_closed", "that browser tab is gone");
+		}
+		const existing = this.attachments.get(contents.id);
+		if (existing && existing.detachedReason === null) return;
+		const gen = this.generationOf(contents.id);
+		const inFlight = this.attaching.get(contents.id);
+		if (inFlight && inFlight.gen === gen) return inFlight.promise;
+		const work = this.performAttach(contents, gen).finally(() => {
+			if (this.attaching.get(contents.id)?.promise === work) {
+				this.attaching.delete(contents.id);
+			}
+		});
+		this.attaching.set(contents.id, { gen, promise: work });
+		return work;
+	}
+
+	private async performAttach(
+		contents: CdpContents,
+		gen: number,
+	): Promise<void> {
+		const superseded = (): boolean =>
+			this.generationOf(contents.id) !== gen || contents.isDestroyed();
+		const hasNewerAttach = (): boolean => {
+			const active = this.attaching.get(contents.id);
+			return (
+				this.attachments.has(contents.id) ||
+				(active !== undefined && active.gen !== gen)
+			);
+		};
+		const abortSuperseded = (): never => {
+			throw new BrowserHostError(
+				"tab_closed",
+				"that browser tab was detached while attaching",
+				{ reason: "detached_during_attach" },
+			);
+		};
+
 		if (contents.isDestroyed()) {
 			throw new BrowserHostError("tab_closed", "that browser tab is gone");
 		}
@@ -375,27 +525,30 @@ export class CdpPool {
 		// this same `Debugger`, so they go first (see `AttachmentListeners`).
 		if (existing) this.releaseListeners(existing);
 		this.frames.delete(contents.id);
+		this.clearFocusEmulation(contents.id);
 
 		// Give the view a document BEFORE attaching.
 		//
 		// Measured, not assumed: Chromium does not create a renderer process for a
 		// fresh `WebContents` until it navigates, and CDP commands to a target with no
-		// renderer never get a reply — `Runtime.enable` on a brand-new view timed out
-		// at 8 s and answered in 9 s only because the load finally happened. So a view
-		// that has never navigated is not drivable, and `about:blank` is the
-		// pre-navigation document the design already specifies for `open`
-		// (`commands/nav.ts:179` does the same in the extension). `getURL()` is empty
-		// exactly until the first navigation.
+		// renderer never get a reply — `Log.enable` on a brand-new view times out
+		// until the load happens. So a view that has never navigated is not drivable,
+		// and `about:blank` is the pre-navigation document the design already specifies
+		// for `open` (`commands/nav.ts:179` does the same in the extension). `getURL()`
+		// is empty exactly until the first navigation.
 		if (!contents.getURL()) {
 			await deadline(
 				contents.loadURL("about:blank"),
 				WEB_CONTENTS_DEADLINE_MS,
 				"loadURL(about:blank)",
 			);
+			if (superseded()) abortSuperseded();
 		}
 
+		let attachedHere = false;
 		try {
 			contents.debugger.attach(PROTOCOL_VERSION);
+			attachedHere = true;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (!ALREADY_ATTACHED.test(message)) {
@@ -409,12 +562,27 @@ export class CdpPool {
 			// after a detach/attach cycle instead of reporting a conflict that does
 			// not exist.
 			const ours = await this.probeOwnAttachment(contents);
+			if (superseded()) {
+				// If a detach superseded us while probing our own surviving attachment,
+				// release the underlying debugger unless a newer attach owns it.
+				if (ours && !hasNewerAttach()) {
+					await this.detachRawDebugger(contents);
+				}
+				abortSuperseded();
+			}
 			if (!ours) {
 				throw new BrowserHostError(
 					"debugger_conflict",
 					"DevTools is attached to the driven tab; close it and retry",
 				);
 			}
+		}
+
+		if (superseded()) {
+			if (attachedHere && !hasNewerAttach()) {
+				await this.detachRawDebugger(contents);
+			}
+			abortSuperseded();
 		}
 
 		const messageListener: AttachmentListeners["message"] = (
@@ -441,12 +609,15 @@ export class CdpPool {
 			);
 		};
 		const detachListener: AttachmentListeners["detach"] = (_event, reason) => {
+			if (this.attachments.get(contents.id) !== attachment) return;
 			// Deliberately does NOT delete the attachment: the entry is what lets a
 			// later command explain itself ("DevTools took the target") instead of
 			// reporting a generic stall. It is removed by `detach`/`forget`.
 			attachment.detachedReason = reason || "detached";
 			// Child sessions die with the page's (measured: "No target available").
 			this.frames.delete(contents.id);
+			this.clearFocusEmulation(contents.id);
+			this.dropFileChooserState(contents.id);
 			// The detach EVENT is the one boundary where the tab survives: DevTools has
 			// taken it, so a later `record_stop` can still be answered with why its
 			// clip is gone (D7's tombstone).
@@ -466,57 +637,371 @@ export class CdpPool {
 
 		if (!hasLogCapture(contents.id)) startLogCapture(contents.id);
 		try {
-			await this.sendTo(contents, "Runtime.enable", {}, CDP_DEADLINE_MS);
 			await this.sendTo(contents, "Log.enable", {}, CDP_DEADLINE_MS);
-			// MEASURED, and the reason this line is load-bearing rather than hygiene:
-			// on a view whose page has no focus — which every agent tab is, because the
-			// app never raises a window — `Input.insertText` delivers the text but NEVER
-			// REPLIES to the CDP command. The probe: insertText on an unfocused view
-			// timed out at 8 s while the field's value still changed to "alpha"; after
-			// `Emulation.setFocusEmulationEnabled(true)` the same command answered in
-			// 9 ms. So without this, every `type` that reached the primary path burned
-			// its whole ceiling and reported a stall for work that had actually
-			// happened. Focus emulation makes the page believe it is focused, which is
-			// what an interactive browser does — the alternative (driving the value
-			// setter directly) stays as the fallback for fields that ignore insertText.
-			await this.sendTo(
+		} catch (error) {
+			// Only drop the attachment and log ring when THIS attachment is still
+			// current. If `detachPreservingLogs` or a newer attach superseded us
+			// while `Log.enable` was in flight, leave the preserved log ring (and
+			// any newer attachment) untouched.
+			if (
+				this.attachments.get(contents.id) === attachment &&
+				this.generationOf(contents.id) === gen
+			) {
+				this.forget(contents.id);
+				throw error;
+			}
+			if (this.attachments.get(contents.id) === attachment) {
+				this.releaseListeners(attachment);
+				this.attachments.delete(contents.id);
+				this.frames.delete(contents.id);
+				this.clearFocusEmulation(contents.id);
+			}
+			if (!hasNewerAttach()) {
+				await this.detachRawDebugger(contents);
+			}
+			abortSuperseded();
+		}
+
+		if (superseded()) {
+			if (this.attachments.get(contents.id) === attachment) {
+				this.releaseListeners(attachment);
+				this.attachments.delete(contents.id);
+				this.frames.delete(contents.id);
+				this.clearFocusEmulation(contents.id);
+			}
+			if (!hasNewerAttach()) {
+				await this.detachRawDebugger(contents);
+			}
+			abortSuperseded();
+		}
+	}
+
+	/**
+	 * Run `fn` with `Emulation.setFocusEmulationEnabled({ enabled: true })`
+	 * ref-counted per `(webContentsId, sessionId)` and restored to `false` in
+	 * `finally`.
+	 *
+	 * WHY TRANSIENT AND REF-COUNTED: `Input.insertText`, unfocused clipboard
+	 * writes during `click`, and `requestAnimationFrame` frame settling on hidden
+	 * views require the page to believe it has focus, whereas leaving focus
+	 * emulation on permanently makes unfocused tabs lie to `document.hasFocus()`
+	 * at rest. Swallows cleanup errors (`tab_closed`, `debugger_conflict`, stale
+	 * frame) so teardown never masks the primary result or error.
+	 */
+	async withFocusEmulation<T>(
+		contents: CdpContents,
+		fn: () => Promise<T>,
+		options: { sessionId?: string; skipIfFocused?: boolean } = {},
+	): Promise<T> {
+		if (options.skipIfFocused && !options.sessionId) {
+			const focused =
+				this.options.isFocused?.(contents.id) ??
+				contents.isFocused?.() ??
+				false;
+			if (focused) return fn();
+		}
+		const key = `${contents.id}:${options.sessionId ?? ""}`;
+		const sendOptions = options.sessionId
+			? { sessionId: options.sessionId }
+			: {};
+		let entry = this.focusEmulation.get(key);
+		if (entry) {
+			entry.count += 1;
+			try {
+				await entry.enabling;
+			} catch (error) {
+				entry.count -= 1;
+				if (entry.count <= 0 && this.focusEmulation.get(key) === entry) {
+					this.focusEmulation.delete(key);
+				}
+				throw error;
+			}
+		} else {
+			const enabling = this.send(
 				contents,
 				"Emulation.setFocusEmulationEnabled",
-				{
-					enabled: true,
-				},
-				CDP_DEADLINE_MS,
-			);
-			/*
-			 * The page's OWN clipboard write, served by a host-authored program in the
-			 * page's main world (see `actions/clipboard-shim.ts` for the measurement
-			 * that made a permission grant impossible: this runtime gates
-			 * `navigator.clipboard.writeText` on `clipboard-read`, which would also let
-			 * every page READ the user's clipboard). Installed on EVERY attach, not
-			 * once per tab: a re-attach is a fresh debugger session whose
-			 * `Page.addScriptToEvaluateOnNewDocument` registrations are gone, and the
-			 * shim's own `runImmediately` covers the document already loaded.
-			 *
-			 * A view that cannot take it is NOT an attach failure: a page whose write
-			 * keeps the native refusal is the state this host shipped before, and
-			 * failing the attach would take `read`, `click` and every other action down
-			 * with it. The reason is logged WITHOUT the payload.
-			 */
+				{ enabled: true },
+				sendOptions,
+			).then(() => undefined);
+			entry = { count: 1, enabling };
+			this.focusEmulation.set(key, entry);
 			try {
-				await installClipboardShim(this, contents, contents.id, {
-					log: this.options.log,
-				});
+				await enabling;
 			} catch (error) {
-				this.options.log?.(
-					`[browser] could not install the page clipboard write on view ${contents.id}: ${error instanceof Error ? error.message : String(error)}`,
-				);
+				entry.count -= 1;
+				if (entry.count <= 0 && this.focusEmulation.get(key) === entry) {
+					this.focusEmulation.delete(key);
+				}
+				throw error;
 			}
-		} catch (error) {
-			// A view that closed between attach and enable is not an attach failure
-			// worth keeping the attachment for.
-			this.forget(contents.id);
-			throw error;
 		}
+		try {
+			return await fn();
+		} finally {
+			if (this.focusEmulation.get(key) === entry) {
+				entry.count -= 1;
+				if (entry.count <= 0) {
+					this.focusEmulation.delete(key);
+					if (!contents.isDestroyed() && this.isAttached(contents.id)) {
+						this.focusEmulationClearing.set(
+							contents.id,
+							(this.focusEmulationClearing.get(contents.id) ?? 0) + 1,
+						);
+						try {
+							await this.send(
+								contents,
+								"Emulation.setFocusEmulationEnabled",
+								{ enabled: false },
+								sendOptions,
+							).catch(() => undefined);
+						} finally {
+							const left =
+								(this.focusEmulationClearing.get(contents.id) ?? 1) - 1;
+							if (left <= 0) this.focusEmulationClearing.delete(contents.id);
+							else this.focusEmulationClearing.set(contents.id, left);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private clearFocusEmulation(webContentsId: number, sessionId?: string): void {
+		if (sessionId !== undefined) {
+			this.focusEmulation.delete(`${webContentsId}:${sessionId}`);
+			return;
+		}
+		this.focusEmulationClearing.delete(webContentsId);
+		const prefix = `${webContentsId}:`;
+		for (const key of [...this.focusEmulation.keys()]) {
+			if (key.startsWith(prefix)) this.focusEmulation.delete(key);
+		}
+	}
+
+	/**
+	 * Acquire ref-counted / timed `Page.setInterceptFileChooserDialog` protection
+	 * for a main-frame `click` that intends to pass `userGesture: true`.
+	 *
+	 * MEASURED ON ELECTRON 45.1.0 / CHROMIUM 156:
+	 * - `Page.setInterceptFileChooserDialog({ enabled: true, cancel: true })`
+	 *   only intercepts & cancels `<input type="file">` dialogs while the `Page`
+	 *   domain is enabled (`Page.enable`). Sending `Page.disable` (which
+	 *   `withOriginGate` does at 1200 ms) silently stops interception!
+	 * - Therefore, this helper ensures `Page` is enabled (reusing the gate's
+	 *   enable when already active) and `CdpPool.send` defers any page-level
+	 *   `Page.disable` until this intercept disarms.
+	 * - Fail-closed on error or timeout: returns `ok: false` (so `click` passes
+	 *   `userGesture: false`) AND sends best-effort `{ enabled: false }` so a
+	 *   timed-out enable never leaves human file pickers stuck disabled.
+	 */
+	async acquireFileChooserIntercept(
+		contents: CdpContents,
+	): Promise<FileChooserInterceptLease> {
+		const noopLease: FileChooserInterceptLease = {
+			ok: false,
+			release: () => undefined,
+		};
+		const attachment = this.attachments.get(contents.id);
+		if (
+			contents.isDestroyed() ||
+			!attachment ||
+			attachment.detachedReason !== null
+		) {
+			return noopLease;
+		}
+		const existing = this.fileChooserIntercepts.get(contents.id);
+		if (existing && existing.attachment === attachment) {
+			if (existing.timer) {
+				clearTimeout(existing.timer);
+				existing.timer = null;
+			}
+			existing.activeCount += 1;
+			return {
+				ok: true,
+				release: this.makeFileChooserRelease(contents.id, existing),
+			};
+		}
+
+		const attachGen = this.generationOf(contents.id);
+		const fcGen = this.fileChooserGenOf(contents.id);
+		const stillSame = (): boolean =>
+			!contents.isDestroyed() &&
+			this.attachments.get(contents.id) === attachment &&
+			attachment.detachedReason === null &&
+			this.generationOf(contents.id) === attachGen &&
+			this.fileChooserGenOf(contents.id) === fcGen;
+
+		let enabledPageHere = false;
+		const cleanupFailedEnable = (): void => {
+			if (
+				contents.isDestroyed() ||
+				this.attachments.get(contents.id) !== attachment ||
+				attachment.detachedReason !== null ||
+				this.fileChooserIntercepts.has(contents.id)
+			) {
+				return;
+			}
+			void this.send(contents, "Page.setInterceptFileChooserDialog", {
+				enabled: false,
+			})
+				.catch(() => undefined)
+				.finally(() => {
+					if (
+						enabledPageHere &&
+						!this.fileChooserIntercepts.has(contents.id) &&
+						this.attachments.get(contents.id) === attachment &&
+						attachment.detachedReason === null &&
+						!contents.isDestroyed()
+					) {
+						void this.send(contents, "Page.disable", {}).catch(() => undefined);
+					}
+				});
+		};
+
+		try {
+			if (!this.pageEnabledAttachments.has(attachment)) {
+				await this.send(contents, "Page.enable", {});
+				enabledPageHere = true;
+			}
+			if (!stillSame()) {
+				if (
+					enabledPageHere &&
+					!this.fileChooserIntercepts.has(contents.id) &&
+					this.attachments.get(contents.id) === attachment &&
+					attachment.detachedReason === null &&
+					!contents.isDestroyed()
+				) {
+					void this.send(contents, "Page.disable", {}).catch(() => undefined);
+				}
+				return noopLease;
+			}
+			await this.send(contents, "Page.setInterceptFileChooserDialog", {
+				enabled: true,
+				cancel: true,
+			});
+		} catch {
+			// A timeout may have fired after Chromium already applied `{ enabled: true }`.
+			// Always attempt best-effort disarm so human file pickers stay usable.
+			cleanupFailedEnable();
+			return noopLease;
+		}
+
+		if (!stillSame()) {
+			cleanupFailedEnable();
+			return noopLease;
+		}
+
+		const concurrent = this.fileChooserIntercepts.get(contents.id);
+		if (concurrent && concurrent.attachment === attachment) {
+			if (enabledPageHere) concurrent.ownsPageDisable = true;
+			if (concurrent.timer) {
+				clearTimeout(concurrent.timer);
+				concurrent.timer = null;
+			}
+			concurrent.activeCount += 1;
+			return {
+				ok: true,
+				release: this.makeFileChooserRelease(contents.id, concurrent),
+			};
+		}
+
+		const state: FileChooserInterceptState = {
+			contents,
+			attachment,
+			activeCount: 1,
+			ownsPageDisable: enabledPageHere,
+			timer: null,
+		};
+		this.fileChooserIntercepts.set(contents.id, state);
+		return {
+			ok: true,
+			release: this.makeFileChooserRelease(contents.id, state),
+		};
+	}
+
+	private makeFileChooserRelease(
+		webContentsId: number,
+		state: FileChooserInterceptState,
+	): (holdMs?: number) => void {
+		let released = false;
+		return (holdMs = 0) => {
+			if (released) return;
+			released = true;
+			if (this.fileChooserIntercepts.get(webContentsId) !== state) return;
+			state.activeCount = Math.max(0, state.activeCount - 1);
+			if (state.activeCount > 0) return;
+			if (Number.isFinite(holdMs) && holdMs > 0) {
+				if (state.timer) clearTimeout(state.timer);
+				state.timer = setTimeout(() => {
+					state.timer = null;
+					void this.disarmFileChooserIntercept(webContentsId, state);
+				}, holdMs);
+				state.timer.unref?.();
+				return;
+			}
+			void this.disarmFileChooserIntercept(webContentsId, state);
+		};
+	}
+
+	private async disarmFileChooserIntercept(
+		webContentsId: number,
+		expected?: FileChooserInterceptState,
+	): Promise<void> {
+		const state = this.fileChooserIntercepts.get(webContentsId);
+		if (!state || (expected && state !== expected)) return;
+		if (state.timer) {
+			clearTimeout(state.timer);
+			state.timer = null;
+		}
+		this.fileChooserIntercepts.delete(webContentsId);
+		if (
+			state.contents.isDestroyed() ||
+			this.attachments.get(webContentsId) !== state.attachment ||
+			state.attachment.detachedReason !== null
+		) {
+			return;
+		}
+		await this.send(state.contents, "Page.setInterceptFileChooserDialog", {
+			enabled: false,
+		}).catch(() => undefined);
+		if (
+			state.ownsPageDisable &&
+			!this.fileChooserIntercepts.has(webContentsId) &&
+			this.attachments.get(webContentsId) === state.attachment &&
+			state.attachment.detachedReason === null &&
+			!state.contents.isDestroyed()
+		) {
+			await this.send(state.contents, "Page.disable", {}).catch(
+				() => undefined,
+			);
+		}
+	}
+
+	/** Immediately cancel & disarm any active or timed file-chooser intercept on
+	 * `webContentsId` (called on main-frame navigation). */
+	clearFileChooserIntercept(webContentsId: number): void {
+		this.bumpFileChooserGen(webContentsId);
+		void this.disarmFileChooserIntercept(webContentsId);
+	}
+
+	/** Immediately disarm any lingering post-click file-chooser intercept when a
+	 * real human clicks into the tab so their own `<input type="file">` picker
+	 * is never blocked by an expiring agent timer. */
+	releaseFileChooserInterceptNow(webContentsId: number): void {
+		this.clearFileChooserIntercept(webContentsId);
+	}
+
+	/** Drop file-chooser intercept bookkeeping when the debugger session itself
+	 * is detaching or gone (no CDP traffic needed). */
+	private dropFileChooserState(webContentsId: number): void {
+		this.bumpFileChooserGen(webContentsId);
+		const state = this.fileChooserIntercepts.get(webContentsId);
+		if (!state) return;
+		if (state.timer) {
+			clearTimeout(state.timer);
+			state.timer = null;
+		}
+		this.fileChooserIntercepts.delete(webContentsId);
 	}
 
 	/** A bounded, catch-all probe: a view that does not answer is one we cannot
@@ -555,6 +1040,24 @@ export class CdpPool {
 				"that browser tab is gone; dropped the handle. Use 'open' with a URL to get a new tab",
 			);
 		}
+		const liveAttachment = this.attachments.get(contents.id);
+		// While file-chooser interception holds the page's `Page` domain open
+		// across a click's 5 s transient activation window, defer any page-level
+		// `Page.disable` (such as `withOriginGate`'s at 1200 ms) until interception
+		// disarms — measured on Electron 45.1.0, `Page.disable` silently stops
+		// `Page.setInterceptFileChooserDialog` from intercepting.
+		if (method === "Page.disable" && !options.sessionId) {
+			const intercept = this.fileChooserIntercepts.get(contents.id);
+			if (
+				intercept &&
+				liveAttachment &&
+				intercept.attachment === liveAttachment &&
+				liveAttachment.detachedReason === null
+			) {
+				intercept.ownsPageDisable = true;
+				return {} as T;
+			}
+		}
 		const sent = this.sendTo<T>(
 			contents,
 			method,
@@ -562,6 +1065,17 @@ export class CdpPool {
 			options.deadlineMs ?? CDP_DEADLINE_MS,
 			options.sessionId,
 		);
+		if (method === "Page.enable" && !options.sessionId) {
+			return sent.then((value) => {
+				if (
+					liveAttachment &&
+					this.attachments.get(contents.id) === liveAttachment
+				) {
+					this.pageEnabledAttachments.add(liveAttachment);
+				}
+				return value;
+			});
+		}
 		if (method !== "Page.disable" || options.sessionId) return sent;
 		// DISABLING `Page` ENDS A RUNNING SCREENCAST, and enabling it again does not
 		// restart one (measured on Electron 45, QA round 1 Q1: a `Page.disable` mid
@@ -571,6 +1085,7 @@ export class CdpPool {
 		// the stop on the wire, so the pool says so, once the command has been
 		// attempted (a timed-out disable may still have landed).
 		const announce = (): void => {
+			if (liveAttachment) this.pageEnabledAttachments.delete(liveAttachment);
 			for (const listener of [...(this.subscribers.get(contents.id) ?? [])]) {
 				try {
 					listener(PAGE_DISABLED_EVENT, {});
@@ -595,9 +1110,9 @@ export class CdpPool {
 	 * The flattened session for one child frame, attached on first use.
 	 *
 	 * Attached from the PAGE session even for a grandchild (measured: the top
-	 * session reaches any frame target by id). Focus emulation goes to the child
-	 * for the reason `attach` gives it to the page: `Input.insertText` on an
-	 * unfocused target delivers but never replies. `Fetch` is NEVER enabled on a
+	 * session reaches any frame target by id). Focus emulation is NOT enabled on
+	 * attach: actions that need it on a child session acquire it transiently via
+	 * `withFocusEmulation(..., { sessionId })`. `Fetch` is NEVER enabled on a
 	 * child: a pause nobody continues would hang the frame.
 	 */
 	async attachFrame(contents: CdpContents, frameId: string): Promise<string> {
@@ -646,29 +1161,6 @@ export class CdpPool {
 				{ reason: FRAME_DETACHED },
 			);
 		}
-		try {
-			await this.send(
-				contents,
-				"Emulation.setFocusEmulationEnabled",
-				{ enabled: true },
-				{ sessionId },
-			);
-		} catch (error) {
-			// The session exists but is not usable for input: release it rather than
-			// leave an uncached session open on a frame that may still be alive. A
-			// stale session needs no release (Chromium already dropped it).
-			if (
-				!(
-					error instanceof BrowserHostError &&
-					error.data?.reason === FRAME_DETACHED
-				)
-			) {
-				await this.send(contents, "Target.detachFromTarget", {
-					sessionId,
-				}).catch(() => undefined);
-			}
-			throw error;
-		}
 		let sessions = this.frames.get(contents.id);
 		if (!sessions) {
 			sessions = new Map();
@@ -681,6 +1173,7 @@ export class CdpPool {
 	private dropFrameSession(webContentsId: number, sessionId: string): void {
 		const sessions = this.frames.get(webContentsId);
 		if (!sessions || !sessionId) return;
+		this.clearFocusEmulation(webContentsId, sessionId);
 		for (const [frameId, cached] of sessions) {
 			if (cached === sessionId) sessions.delete(frameId);
 		}
@@ -807,11 +1300,13 @@ export class CdpPool {
 	 */
 	private dropCaptures(webContentsId: number, detachedReason?: string): void {
 		if (detachedReason === undefined) stopLogCapture(webContentsId);
+		clearHostClipboardArm(webContentsId);
 		stopNetworkCapture(webContentsId);
 		abortRecording(webContentsId, detachedReason ?? "detached", {
 			tombstone: detachedReason !== undefined,
 			// `forget`/`detach` end the handle, so an uncollected result dies with it;
-			// the detach EVENT hands a live tab over and must leave it alone.
+			// the detach EVENT (or takeover detach) hands a live tab over and must
+			// leave it alone.
 			clearSettled: detachedReason === undefined,
 		});
 	}
@@ -819,22 +1314,75 @@ export class CdpPool {
 	/** Drop the attachment record and its log buffer, without talking to the view.
 	 * Used when the view is already gone. */
 	forget(webContentsId: number): void {
+		this.bumpGeneration(webContentsId);
+		this.dropFileChooserState(webContentsId);
 		const attachment = this.attachments.get(webContentsId);
 		if (attachment) this.releaseListeners(attachment);
 		this.attachments.delete(webContentsId);
 		this.subscribers.delete(webContentsId);
 		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
 		this.dropCaptures(webContentsId);
 	}
 
 	/** Detach cleanly: release the debugger session and the log buffer. */
 	async detach(webContentsId: number): Promise<void> {
+		this.bumpGeneration(webContentsId);
+		this.dropFileChooserState(webContentsId);
 		const attachment = this.attachments.get(webContentsId);
 		if (attachment) this.releaseListeners(attachment);
 		this.attachments.delete(webContentsId);
 		this.subscribers.delete(webContentsId);
 		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
 		this.dropCaptures(webContentsId);
+		await this.releaseDebugger(webContentsId, attachment);
+	}
+
+	/**
+	 * Detach the debugger session cleanly while PRESERVING the `log-capture`
+	 * ring buffer (and its unreported error counts).
+	 *
+	 * Used on `takeOver`: while a human has claimed an agent tab to interact
+	 * with a site or security check, no CDP debugger session stays attached,
+	 * yet `logs` and `console_errors` continue to reflect the tab's history and
+	 * native `console-message` events keep feeding the ring. Any active
+	 * recording is aborted with a tombstone so `record_stop` reports cleanly.
+	 */
+	async detachPreservingLogs(
+		webContentsId: number,
+		reason = "user_takeover",
+	): Promise<void> {
+		this.bumpGeneration(webContentsId);
+		this.dropFileChooserState(webContentsId);
+		const attachment = this.attachments.get(webContentsId);
+		if (attachment) this.releaseListeners(attachment);
+		this.attachments.delete(webContentsId);
+		this.subscribers.delete(webContentsId);
+		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
+		this.dropCaptures(webContentsId, reason);
+		await this.releaseDebugger(webContentsId, attachment);
+	}
+
+	private async detachRawDebugger(contents: CdpContents): Promise<void> {
+		try {
+			if (!contents.isDestroyed() && contents.debugger.isAttached()) {
+				await deadline(
+					Promise.resolve(contents.debugger.detach()),
+					CDP_ATTACH_DEADLINE_MS,
+					`debugger detach on view ${contents.id}`,
+				);
+			}
+		} catch {
+			// Idempotent: a view that closed already achieved the same thing.
+		}
+	}
+
+	private async releaseDebugger(
+		webContentsId: number,
+		attachment: Attachment | undefined,
+	): Promise<void> {
 		if (!attachment) return;
 		try {
 			if (attachment.contents.debugger.isAttached()) {
@@ -850,8 +1398,13 @@ export class CdpPool {
 		}
 	}
 
-	/** Detach everything. Called on host stop and on app quit. */
+	/** Detach everything (including any attaches in flight). Called on host stop and on app quit. */
 	async close(): Promise<void> {
-		for (const id of [...this.attachments.keys()]) await this.detach(id);
+		const ids = new Set<number>([
+			...this.attachments.keys(),
+			...this.attaching.keys(),
+			...this.fileChooserIntercepts.keys(),
+		]);
+		for (const id of ids) await this.detach(id);
 	}
 }

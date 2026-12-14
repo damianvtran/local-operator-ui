@@ -36,11 +36,9 @@ const SettingsBody = lazy(() =>
 
 /**
  * Elements outside the dialog's DOM whose clicks must NOT close Settings:
- * the onboarding tour's popover (its Next/Back buttons drive panels inside
- * this dialog) and the toaster (a toast's action is not "click outside").
+ * the toaster (a toast's action is not "click outside").
  */
-const OUTSIDE_EXEMPT_SELECTOR =
-	".shepherd-element, [data-sonner-toaster], [data-sonner-toast]";
+const OUTSIDE_EXEMPT_SELECTOR = "[data-sonner-toaster], [data-sonner-toast]";
 
 function outsideIsExempt(target: EventTarget | null): boolean {
 	const element = target as Element | null;

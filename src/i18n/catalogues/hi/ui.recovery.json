@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "वही नतीजा · {time} पर जाँचा गया",
 	"ui.recovery.local.copy": "कॉपी करें",
 	"ui.recovery.local.alternative_body": "इस कंप्यूटर पर मॉडल नहीं चलाना चाहते? Radient खाते के लिए किसी सेटअप की ज़रूरत नहीं है।",
-	"ui.recovery.local.use_radient": "इसके बजाय Radient खाता इस्तेमाल करें"
+	"ui.recovery.local.use_radient": "इसके बजाय Radient खाता इस्तेमाल करें",
+	"ui.recovery.send.use_local_failed_detail": "{brand} को चैट के लिए सेट अप नहीं किया जा सका: {detail}",
+	"ui.recovery.local.retry_use": "फिर कोशिश करें"
 }

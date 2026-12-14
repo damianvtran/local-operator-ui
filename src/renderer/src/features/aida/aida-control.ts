@@ -14,7 +14,10 @@
  */
 
 import { t } from "../../../../i18n";
-import type { DesktopAidaControlResult } from "../../../../shared/desktop-control-contract";
+import type {
+	DesktopAidaControlResult,
+	DesktopAidaState,
+} from "../../../../shared/desktop-control-contract";
 import {
 	DesktopControlError,
 	userFacingMessage,
@@ -139,8 +142,9 @@ export function aidaControlFailureCopy(error: unknown): string {
  * honestly do. One sentence, one place, per the design's own cross-surface
  * rule (§E.5).
  */
-export const AIDA_DISABLED_SENTENCE =
-	"The chief of staff is switched off on this install.";
+export function aidaDisabledSentence(): string {
+	return t("ui.notices.aida.disabled_sentence");
+}
 
 /**
  * Where first-run setup lands, and what it says, when `greet` did not open her
@@ -217,7 +221,7 @@ export function aidaGreetHeldNotice(
 	name: string,
 ): string | null {
 	if (state.held === true)
-		return `${name} is already open in another window, so she will say hello there.`;
+		return t("ui.notices.aida.held_other_window", { name });
 	/*
 	 * "Settled" is delivered-or-skipped, and `greeted` is the OLDER spelling of
 	 * exactly those two states for a backend that predates the ledger: it is the
@@ -231,7 +235,7 @@ export function aidaGreetHeldNotice(
 		state.greeting_state === "skipped" ||
 		(state.greeting_state == null && state.greeted === true);
 	if (state.paused && !settled)
-		return `${name} is paused, so she will say hello when you resume her: type /aida resume.`;
+		return t("ui.notices.aida.paused_hello", { name });
 	return null;
 }
 
@@ -399,4 +403,128 @@ export function shouldGreetOnAidaOpen(
 	}
 	const word = state.greeting_state;
 	return word == null || word === "owed" || word === "requested";
+}
+
+/** How long Aida's empty room waits in `waking` with no live turn before offering stall recovery. */
+export const AIDA_WAKE_STALL_MS = 25_000;
+
+export type AidaEmptyRoomPhase =
+	| "none"
+	| "waking"
+	| "thinking"
+	| "paused"
+	| "held"
+	| "failed"
+	| "stalled";
+
+export type AidaEmptyRoomView = {
+	phase: AidaEmptyRoomPhase;
+	/** Sanitized error message from `greeting.last_error` when `phase === "failed"`. */
+	errorDetail: string | null;
+};
+
+/**
+ * Whether Aida's first-run greeting is actively pending or in flight, so
+ * competing on-ramps (like Agent Messages onboarding) wait until she settles.
+ */
+export function isAidaGreetingActive(
+	state:
+		| Pick<
+				DesktopAidaState,
+				| "enabled"
+				| "paused"
+				| "first_run_pending"
+				| "greeting_state"
+				| "greeting"
+		  >
+		| null
+		| undefined,
+): boolean {
+	if (!state || state.enabled !== true || state.paused === true) return false;
+	const word = state.greeting?.state ?? state.greeting_state ?? null;
+	if (word === "delivered" || word === "skipped") return false;
+	return (
+		word === "requested" || word === "armed" || state.first_run_pending === true
+	);
+}
+
+/**
+ * Derive what Aida's empty conversation pane should show while her first-run
+ * greeting is waking, thinking, paused, held in another window, failed, or stalled.
+ *
+ * Returns `{ phase: "none", errorDetail: null }` as soon as any visible record
+ * exists in the transcript so her LLM-generated introduction owns the conversation
+ * seamlessly.
+ */
+export function deriveAidaEmptyRoomState(input: {
+	isAidaSession: boolean;
+	recordCount: number;
+	aidaState:
+		| Pick<
+				DesktopAidaState,
+				| "enabled"
+				| "paused"
+				| "held"
+				| "greeted"
+				| "greeting_state"
+				| "greeting"
+				| "first_run_pending"
+		  >
+		| null
+		| undefined;
+	turnAlive: boolean;
+	awaitingHydration?: boolean;
+	stalled?: boolean;
+	justGreeted?: boolean;
+}): AidaEmptyRoomView {
+	if (!input.isAidaSession || input.recordCount > 0) {
+		return { phase: "none", errorDetail: null };
+	}
+	const state = input.aidaState;
+	if (state?.enabled === false) {
+		return { phase: "none", errorDetail: null };
+	}
+	const word = state?.greeting?.state ?? state?.greeting_state ?? null;
+	const settled =
+		word === "delivered" ||
+		word === "skipped" ||
+		(word == null && state?.greeted === true);
+	const rawLastError = state?.greeting?.last_error?.trim() || null;
+	const pendingGreeting =
+		!settled &&
+		(word === "requested" ||
+			word === "armed" ||
+			state?.first_run_pending === true ||
+			rawLastError !== null ||
+			input.justGreeted === true);
+
+	// Phase B: an active LLM turn on Aida's unsettled empty room (never claim
+	// first-run thinking over an already-settled room or while a returning user's
+	// history page is still hydrating).
+	if (
+		!settled &&
+		input.turnAlive &&
+		(pendingGreeting || !input.awaitingHydration)
+	) {
+		return { phase: "thinking", errorDetail: null };
+	}
+	if (!pendingGreeting) {
+		return { phase: "none", errorDetail: null };
+	}
+	if (state?.paused === true) {
+		return { phase: "paused", errorDetail: null };
+	}
+	if (state?.held === true) {
+		return { phase: "held", errorDetail: null };
+	}
+	if (rawLastError) {
+		return {
+			phase: "failed",
+			errorDetail: rawLastError,
+		};
+	}
+	if (input.stalled === true) {
+		return { phase: "stalled", errorDetail: null };
+	}
+	return { phase: "waking", errorDetail: null };
 }

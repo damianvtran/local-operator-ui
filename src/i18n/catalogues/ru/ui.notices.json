@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Работа Aida приостановлена.",
 	"ui.notices.aida.active": "Aida работает.",
 	"ui.notices.aida.account_required": "После подключения учётной записи ИИ появится приветствие от {name}. Для начала подключите учётную запись в чате.",
-	"ui.notices.aida.open_fallback": "Не удалось открыть разговор с {name}, поэтому вместо него открыт новый чат. {detail}"
+	"ui.notices.aida.open_fallback": "Не удалось открыть разговор с {name}, поэтому вместо него открыт новый чат. {detail}",
+	"ui.notices.aida.disabled_sentence": "Координатор отключён в этой установке.",
+	"ui.notices.aida.held_other_window": "Разговор с {name} уже открыт в другом окне, поэтому она поздоровается там.",
+	"ui.notices.aida.paused_hello": "Работа {name} приостановлена, поэтому она поздоровается, когда вы возобновите её работу: введите /aida resume.",
+	"ui.notices.aida.open_missing_session": "Не удалось открыть разговор с {name}."
 }

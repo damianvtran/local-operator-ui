@@ -34,10 +34,12 @@ import {
 	useWebauthnEnding,
 	useWebauthnRequests,
 } from "@shared/browser-webauthn-queue";
+import { t } from "@shared/i18n";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
+import { showInfoToast } from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { NavigateFunction } from "react-router-dom";
 import type {
 	DesktopAidaControlResult,
@@ -47,6 +49,7 @@ import {
 	AIDA_DISABLED_CODE,
 	AIDA_NO_PROVIDER_CODE,
 	type AidaControlAction,
+	aidaGreetHeldNotice,
 	shouldAutoGreetAida,
 	shouldGreetOnAidaOpen,
 } from "./aida-control";
@@ -56,6 +59,45 @@ import {
  * the dispatcher) shares the answer and a control's invalidation reaches both.
  */
 export const aidaStatusKey = ["desktop", "aida"] as const;
+
+/**
+ * Session-scoped latch set the instant an explicit "Meet Aida", manual open, or
+ * auto-greet triggers `greet`, so frame 1 inside Aida's empty room renders the
+ * waking status immediately without waiting for `aida.status` refetch to settle.
+ */
+let pendingGreetSessionId: string | null = null;
+const pendingGreetListeners = new Set<() => void>();
+
+export function markAidaGreetingRequested(sessionId: string): void {
+	if (pendingGreetSessionId === sessionId) return;
+	pendingGreetSessionId = sessionId;
+	for (const listener of pendingGreetListeners) listener();
+}
+
+export function clearAidaGreetingRequested(sessionId?: string | null): void {
+	if (pendingGreetSessionId === null) return;
+	if (sessionId && pendingGreetSessionId !== sessionId) return;
+	pendingGreetSessionId = null;
+	for (const listener of pendingGreetListeners) listener();
+}
+
+function subscribePendingGreet(listener: () => void): () => void {
+	pendingGreetListeners.add(listener);
+	return () => {
+		pendingGreetListeners.delete(listener);
+	};
+}
+
+export function useAidaGreetingRequested(
+	sessionId: string | null | undefined,
+): boolean {
+	const current = useSyncExternalStore(
+		subscribePendingGreet,
+		() => pendingGreetSessionId,
+		() => null,
+	);
+	return Boolean(sessionId && current === sessionId);
+}
 
 /**
  * The REGISTRY name of her seat: the attachment key, never a label.
@@ -171,10 +213,16 @@ export function useAidaResolver() {
 			known: DesktopAidaState | undefined,
 			options?: { greetIfPending?: boolean },
 		): Promise<string> => {
+			const name = known?.name?.trim() || "Aida";
 			if (shouldGreetOnAidaOpen(known, options)) {
 				try {
 					const greeted = await control("greet");
-					if (greeted.session_id) return greeted.session_id;
+					if (greeted.session_id) {
+						markAidaGreetingRequested(greeted.session_id);
+						const notice = aidaGreetHeldNotice(greeted, name);
+						if (notice) showInfoToast(notice);
+						return greeted.session_id;
+					}
 				} catch (error) {
 					/*
 					 * A `no-provider` refusal while clicking Aida manually must still open
@@ -201,7 +249,12 @@ export function useAidaResolver() {
 				 * navigated on: `/chat/null` would be a pane showing nothing, which
 				 * is the dead end the honest error a toast renders avoids.
 				 */
-				throw new Error("Aida's conversation could not be opened.");
+				throw new Error(t("ui.notices.aida.open_missing_session", { name }));
+			}
+			const heldState = created ?? known;
+			if (heldState && options?.greetIfPending) {
+				const notice = aidaGreetHeldNotice(heldState, name);
+				if (notice) showInfoToast(notice);
 			}
 			return sessionId;
 		},
@@ -323,6 +376,8 @@ export function useAidaAutoGreetBusy(input: {
  * retries after transient backend errors only when a newer status snapshot
  * arrives (never looping on the same snapshot).
  */
+const AUTO_GREET_RETRY_DELAYS_MS = [5_000, 15_000] as const;
+
 export function useAidaFirstRunAutoGreet(input: {
 	aidaCapable: boolean;
 	aidaState: DesktopAidaState | undefined;
@@ -338,19 +393,59 @@ export function useAidaFirstRunAutoGreet(input: {
 	navigate: NavigateFunction;
 }): void {
 	const control = useAidaControl();
+	const queryClient = useQueryClient();
 	const mountedRef = useRef(true);
 	const inFlightRef = useRef(false);
 	const doneRef = useRef(false);
 	const failedSnapshotRef = useRef<number | null>(null);
+	const retryCountRef = useRef(0);
+	const retryTimerRef = useRef<number | null>(null);
 	const navigateRef = useRef(input.navigate);
 	navigateRef.current = input.navigate;
 
+	// Live guard snapshot checked right before navigating after async `greet`
+	// resolves, so a user who starts typing or opens Settings mid-flight is never
+	// yanked into Aida's room.
+	const liveGuardRef = useRef({
+		onEmptyChatLanding: input.onEmptyChatLanding,
+		busy: input.busy,
+		onboardingActive: input.onboardingActive,
+		connectDialogOpen: input.connectDialogOpen,
+		settingsDialogOpen: input.settingsDialogOpen,
+		otherModalOpen: input.otherModalOpen ?? false,
+		declinedInSession: input.declinedInSession,
+	});
+	liveGuardRef.current = {
+		onEmptyChatLanding: input.onEmptyChatLanding,
+		busy: input.busy,
+		onboardingActive: input.onboardingActive,
+		connectDialogOpen: input.connectDialogOpen,
+		settingsDialogOpen: input.settingsDialogOpen,
+		otherModalOpen: input.otherModalOpen ?? false,
+		declinedInSession: input.declinedInSession,
+	};
+
 	useEffect(() => {
 		mountedRef.current = true;
+		const recover = () => {
+			if (doneRef.current || inFlightRef.current) return;
+			if (failedSnapshotRef.current === null) return;
+			failedSnapshotRef.current = null;
+			retryCountRef.current = 0;
+			void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
+		};
+		window.addEventListener("focus", recover);
+		window.addEventListener("online", recover);
 		return () => {
 			mountedRef.current = false;
+			if (retryTimerRef.current !== null) {
+				window.clearTimeout(retryTimerRef.current);
+				retryTimerRef.current = null;
+			}
+			window.removeEventListener("focus", recover);
+			window.removeEventListener("online", recover);
 		};
-	}, []);
+	}, [queryClient]);
 
 	const {
 		aidaCapable,
@@ -388,14 +483,35 @@ export function useAidaFirstRunAutoGreet(input: {
 		if (!shouldRun) return;
 		inFlightRef.current = true;
 		const snapshotAtLaunch = statusUpdatedAt;
+		const fallbackName = aidaState?.name?.trim() || "Aida";
 		void control("greet")
 			.then((state) => {
 				inFlightRef.current = false;
 				doneRef.current = true;
 				failedSnapshotRef.current = null;
+				retryCountRef.current = 0;
 				if (!mountedRef.current) return;
-				if (state.session_id && state.greeting_state !== "skipped") {
+				const guard = liveGuardRef.current;
+				const stillSafeToOpen =
+					guard.onEmptyChatLanding &&
+					!guard.busy &&
+					!guard.onboardingActive &&
+					!guard.connectDialogOpen &&
+					!guard.settingsDialogOpen &&
+					!guard.otherModalOpen &&
+					!guard.declinedInSession;
+				if (
+					stillSafeToOpen &&
+					state.session_id &&
+					state.greeting_state !== "skipped"
+				) {
+					markAidaGreetingRequested(state.session_id);
 					openAidaConversation(navigateRef.current, state.session_id);
+					const notice = aidaGreetHeldNotice(
+						state,
+						state.name?.trim() || fallbackName,
+					);
+					if (notice) showInfoToast(notice);
 				}
 			})
 			.catch((error) => {
@@ -408,10 +524,23 @@ export function useAidaFirstRunAutoGreet(input: {
 				} else {
 					/*
 					 * Transient failure (e.g. wake lock busy / network blip): suppress
-					 * retries for this exact query snapshot so we never spin, while
-					 * allowing a clean retry once a newer `aida.status` fetch settles.
+					 * immediate spin on the same snapshot, schedule a bounded retry
+					 * with backoff, and also allow recovery on focus/reconnect.
 					 */
 					failedSnapshotRef.current = snapshotAtLaunch;
+					const delay = AUTO_GREET_RETRY_DELAYS_MS[retryCountRef.current];
+					if (delay !== undefined && mountedRef.current) {
+						retryCountRef.current += 1;
+						if (retryTimerRef.current !== null) {
+							window.clearTimeout(retryTimerRef.current);
+						}
+						retryTimerRef.current = window.setTimeout(() => {
+							retryTimerRef.current = null;
+							if (!mountedRef.current || doneRef.current) return;
+							failedSnapshotRef.current = null;
+							void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
+						}, delay);
+					}
 				}
 			});
 	}, [
@@ -427,5 +556,6 @@ export function useAidaFirstRunAutoGreet(input: {
 		onEmptyChatLanding,
 		busy,
 		control,
+		queryClient,
 	]);
 }

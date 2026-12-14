@@ -49,21 +49,6 @@
 		"tone": "two-word noun phrase",
 		"note": "Must contain the word for 'language' so the settings search finds it; scoped to the whole app."
 	},
-	"ui.settings.tour.action": {
-		"role": "button label",
-		"tone": "imperative, three words",
-		"note": "Starts the onboarding tour. Sits beside a play-in-circle icon."
-	},
-	"ui.settings.tour.description": {
-		"role": "section description",
-		"tone": "two-question sentence, friendly",
-		"note": "Asks whether the reader missed or wants a refresher, then says to start it here."
-	},
-	"ui.settings.tour.title": {
-		"role": "settings section heading",
-		"tone": "two-word noun phrase",
-		"note": "Names the section that restarts the onboarding tour."
-	},
 	"ui.settings.profile.account_checking": {
 		"role": "profile section status line while the account read is in flight",
 		"tone": "plain present-progressive sentence, ends with an ellipsis",
@@ -334,5 +319,27 @@
 		"role": "field validation message",
 		"tone": "One short imperative sentence; follow the locale style guide.",
 		"note": "Shown under ONE profile text field (display name 64, title 80, About you 500) when its draft is too long for the service. {count} is that field's limit in characters (Unicode code points). The field label is already above it, so do not repeat the field name."
+	},
+	"ui.settings.aida_guide.title": {
+		"role": "Settings General panel section heading replacing the retired onboarding tour",
+		"tone": "Warm, direct",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.settings.aida_guide.description": {
+		"role": "Settings General panel section description encouraging users to ask Aida how to operate and optimize Local Operator",
+		"tone": "Helpful, plain",
+		"note": "Local Operator is a product name and stays untranslated.",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.settings.aida_guide.action": {
+		"role": "Primary button opening Aida conversation from Settings General",
+		"tone": "Short imperative",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
 	}
 }

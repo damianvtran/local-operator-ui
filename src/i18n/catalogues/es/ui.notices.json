@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Aida está en pausa.",
 	"ui.notices.aida.active": "Aida está activa.",
 	"ui.notices.aida.account_required": "{name} te saludará cuando haya una cuenta de IA conectada. Conecta una desde el chat para empezar.",
-	"ui.notices.aida.open_fallback": "No se pudo abrir la conversación de {name}, así que estás en un chat nuevo. {detail}"
+	"ui.notices.aida.open_fallback": "No se pudo abrir la conversación de {name}, así que estás en un chat nuevo. {detail}",
+	"ui.notices.aida.disabled_sentence": "La jefa de gabinete está desactivada en esta instalación.",
+	"ui.notices.aida.held_other_window": "{name} ya está abierta en otra ventana, así que te saludará allí.",
+	"ui.notices.aida.paused_hello": "{name} está en pausa, así que te saludará cuando la reanudes: escribe /aida resume.",
+	"ui.notices.aida.open_missing_session": "No se pudo abrir la conversación de {name}."
 }

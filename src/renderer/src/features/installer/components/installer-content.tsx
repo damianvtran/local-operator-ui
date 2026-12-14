@@ -13,7 +13,7 @@ import { InstallationProgress } from "./installation-progress";
 export const InstallerShell: React.FC<{ children: React.ReactNode }> = ({
 	children,
 }) => (
-	<div className="flex size-full items-center justify-center bg-canvas px-8 py-10">
+	<div className="flex size-full min-h-0 flex-col items-center overflow-y-auto bg-canvas px-8 py-6">
 		{children}
 	</div>
 );

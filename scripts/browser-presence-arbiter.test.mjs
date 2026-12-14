@@ -510,7 +510,11 @@ test("acting verbs are held and refused; close is refused under takeover but nev
 		"upload",
 	]);
 	assert.ok(TAKEOVER_REFUSED_METHODS.has("close"));
+	assert.ok(TAKEOVER_REFUSED_METHODS.has("network_start"));
+	assert.ok(TAKEOVER_REFUSED_METHODS.has("record_start"));
 	assert.ok(!ACTUATING_METHODS.has("close"));
+	assert.ok(!ACTUATING_METHODS.has("network_start"));
+	assert.ok(!ACTUATING_METHODS.has("record_start"));
 	for (const read of [
 		"snapshot",
 		"read",
@@ -521,6 +525,10 @@ test("acting verbs are held and refused; close is refused under takeover but nev
 		"hit_test",
 		"logs",
 		"tabs",
+		"network_read",
+		"network_stop",
+		"network_clear",
+		"record_stop",
 	])
 		assert.ok(!TAKEOVER_REFUSED_METHODS.has(read), `${read} is never refused`);
 });
@@ -548,7 +556,21 @@ test("open is two verbs: with a tab and a url it acts like goto, otherwise it is
 	}
 	assert.equal(actuates("close", TABBED), false, "close is never held");
 	assert.equal(refusedUnderTakeover("close", {}), true);
-	for (const read of ["snapshot", "read", "screenshot", "query", "tabs"]) {
+	for (const starter of ["network_start", "record_start"]) {
+		assert.equal(actuates(starter, TABBED), false, `${starter} is never held`);
+		assert.equal(refusedUnderTakeover(starter, {}), true, starter);
+	}
+	for (const read of [
+		"snapshot",
+		"read",
+		"screenshot",
+		"query",
+		"tabs",
+		"network_read",
+		"network_stop",
+		"network_clear",
+		"record_stop",
+	]) {
 		assert.equal(actuates(read, TABBED), false, read);
 		assert.equal(refusedUnderTakeover(read, TABBED), false, read);
 	}

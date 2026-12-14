@@ -94,6 +94,17 @@ import {
 	targetDraftEntryKey,
 } from "../../features/chat/draft-target-entry";
 import {
+	FIRST_SEND_NAME,
+	type FirstSendName,
+	type FirstSends,
+	firstSendName,
+	headCanSettleFirstSend,
+	openerLabel,
+	reconcileFirstSends,
+	sessionStart,
+	settleFirstSendNames,
+} from "../../features/chat/first-send-sidebar";
+import {
 	type FailureCause,
 	failureCauseOf,
 } from "../../features/chat/send-recovery";
@@ -279,6 +290,8 @@ import {
 
 export type CanonicalSessionRow = {
 	session_id: string;
+	/** Local display guard only; never a title to journal or serialize. */
+	[FIRST_SEND_NAME]?: FirstSendName;
 	title?: string | null;
 	cwd?: string | null;
 	updated_at?: number | null;
@@ -3220,6 +3233,13 @@ export function noteAdmissionFailed(
 			sessionId: baseDraft.sessionId ?? (sessionId || saved?.sessionId),
 			...patch,
 		};
+		// A team draft key can already belong to the next conversation.
+		// Roll back the rejected request, not the new occupant of that key.
+		if (current.firstSends[requestId]) {
+			const firstSends = { ...current.firstSends };
+			delete firstSends[requestId];
+			return { drafts, firstSends };
+		}
 		return { drafts };
 	});
 	// Only cache the failure verdict when neither an active waiter nor a draft
@@ -3273,6 +3293,16 @@ export function confirmDurableAdmission(requestId: string): void {
 	earlyAdmittedDrafts.delete(requestId);
 	earlyAdmissionVerdicts.delete(requestId);
 	const current = useCanonicalSessionsStore.getState();
+	// `admission.accepted` only means the host recorded the request. An
+	// idle list can still race the actual owner until HTTP or a durable echo.
+	const start = current.firstSends[requestId];
+	if (start && start.admittedAt === undefined)
+		useCanonicalSessionsStore.setState({
+			firstSends: {
+				...current.firstSends,
+				[requestId]: { ...start, admittedAt: current.answerSeq },
+			},
+		});
 	let removeKey: string | null = null;
 	let hasOtherPending = false;
 	for (const [key, draft] of Object.entries(current.drafts)) {
@@ -3498,45 +3528,6 @@ function draftModelsEqual(
 	);
 }
 
-/**
- * The delivery mode each busy send was pressed with, by request id.
- *
- * THE ONE CLIENT-SIDE SOURCE THE WAITING LABEL NEEDS. The backend publishes
- * WHICH messages wait (`frontend.queued_steering[]`, whose `id` is this same
- * request id) but not HOW each one will reach the turn, so the mode is
- * remembered here at the press and joined to the queue by id in
- * `busy-wait.ts`. It is client-local by design (spec §C): a reload loses the
- * entries and the row loses its label rather than mislabelling it.
- *
- * BOUNDED AT 100, oldest out first: an entry is dead the moment its id leaves
- * the queue, but nothing tells this module when that happens (the queue is read
- * by the transcript, not written by this store), so the bound is what keeps a
- * long session's map from growing without one. 100 is larger than the queue any
- * turn holds in practice and small enough to stay a rounding error.
- */
-const BUSY_SEND_MODES_LIMIT = 100;
-const busySendModeById = new Map<string, "steer" | "queue" | "both">();
-
-/** Record the mode a busy send was pressed with, for the transcript's label. */
-export function noteBusySend(
-	requestId: string,
-	mode: "steer" | "queue" | "both" | undefined,
-): void {
-	if (mode === undefined) return;
-	busySendModeById.set(requestId, mode);
-	// A `Map` iterates in insertion order, so the first key is the oldest.
-	while (busySendModeById.size > BUSY_SEND_MODES_LIMIT) {
-		const oldest = busySendModeById.keys().next().value;
-		if (oldest === undefined) break;
-		busySendModeById.delete(oldest);
-	}
-}
-
-/** The modes recorded so far, for `busyWaitLabels`. Read-only to callers. */
-export function busySendModes(): ReadonlyMap<string, string> {
-	return busySendModeById;
-}
-
 /** Create and admission are intentionally separate receipts. A response lost
  * between them retains its exact IDs and payload; retry never reallocates or
  * deletes work that may already have been admitted by the owner. */
@@ -3560,13 +3551,6 @@ export async function admitChatDraft(
 		 * caller; the store only pins it so a replay resends the same body.
 		 */
 		delivery?: "steer" | "queue" | "both";
-		/**
-		 * The same press's mode even when `delivery` does not ride the body (a
-		 * plain-Enter steer send is the legacy body). Recorded with
-		 * `noteBusySend` for the transcript's waiting label only: it never
-		 * reaches the wire.
-		 */
-		busyMode?: "steer" | "queue" | "both";
 		/**
 		 * How the message was produced (arch §4.2): `typed`, `dictated`, or
 		 * `mixed` since the box last emptied. Carriage only.
@@ -3841,6 +3825,7 @@ export async function admitChatDraft(
 		paintPendingSend(paintIdentity, {
 			id: admissionRequestId,
 			submittedAt,
+			busy: mode === "steer",
 			text,
 			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
@@ -4069,32 +4054,6 @@ export async function admitChatDraft(
 		 * for the create hop, and this only settles its final text.
 		 */
 		if (id) replacePendingSendText(id, admissionRequestId, rendered);
-		/*
-		 * THE LABEL'S MODE IS THE BODY'S MODE, NOT THIS PRESS'S (agent review
-		 * round 1, R-1). On a replay `delivery` above is the FIRST attempt's pinned
-		 * value - the receipt hash demands it - while `input.busyMode` is whatever
-		 * THIS retry pressed. A lost-response retry of a queued message sent with
-		 * plain Enter (the default steer) would otherwise record `steer` for a body
-		 * the owner holds as `queue`, and the row would claim a steer that never
-		 * happened; a queue chord over a pinned steer body would claim the reverse.
-		 * So the entry is read off the body actually sent: the effective `delivery`,
-		 * whose absence already means steer.
-		 *
-		 * ONLY A BUSY SEND EARNS AN ENTRY. A first attempt's busy-ness is the
-		 * press's own (`busyMode` is present exactly when the page decided the turn
-		 * was running); a replay's is pinned with its body, where `mode` is `steer`
-		 * for a busy send and `prompt` for an idle one. Deriving on a replay also
-		 * repairs an entry the 100-entry bound evicted between attempts, or one a
-		 * first attempt never wrote. A press the gate refused has no entry and no replay:
-		 * nothing was admitted.
-		 *
-		 * Recorded just before the request, as before: an entry no queue will ever
-		 * name draws nothing, so a failed attempt costs a slot and nothing else.
-		 */
-		const bodyMode = delivery ?? "steer";
-		const busySend =
-			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
-		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
 		// Explicit retry reuses `admissionRequestId` for backend receipt dedup;
 		// drop any stale verdict left by the previous attempt so Retry #1 sends HTTP.
@@ -5048,6 +5007,8 @@ export function scopeAnswerRows(args: {
 }
 
 type CanonicalSessionsState = {
+	/** Local first-press receipts only. Never persisted or sent to the owner. */
+	firstSends: FirstSends;
 	sessions: CanonicalSessionRow[];
 	/**
 	 * O(1) id -> row lookup kept in lockstep with `sessions` on every state write.
@@ -6161,7 +6122,7 @@ type CanonicalSessionsState = {
 	 */
 	retractUndelivered: (draftKey: string, recordId: string) => void;
 	bindSession: (legacyAgentId: string, sessionId: string) => void;
-	upsertSession: (row: CanonicalSessionRow) => void;
+	upsertSession: (row: CanonicalSessionRow, createId?: string) => void;
 	/**
 	 * SETTLE A ROW'S PLACEMENT FROM A MOVE'S RECEIPT **OR A CREATE'S PEER PICK**
 	 * (see the implementation for why the receipt and not the ask). `locality`/
@@ -6230,8 +6191,9 @@ type CanonicalSessionsState = {
 function mergeRow(
 	current: CanonicalSessionRow | undefined,
 	incoming: CanonicalSessionRow,
+	liveTitle = false,
 ): CanonicalSessionRow {
-	return {
+	const row = {
 		...current,
 		...incoming,
 		// Settled as a WHOLE, and before the guard: a spread cannot tell a stamp
@@ -6245,6 +6207,9 @@ function mergeRow(
 			incoming.session_id,
 		),
 	};
+	const name = current?.[FIRST_SEND_NAME];
+	if (name) row[FIRST_SEND_NAME] = firstSendName(name, row, liveTitle);
+	return row;
 }
 
 /** The sidebar's completion receipt set. Live work and decisions can
@@ -7163,6 +7128,24 @@ function buildSessionsById(
 	return map;
 }
 
+/** A staged draft can be showing the same conversation, or already be
+ * showing a new one while activeSessionId still points at the old one. */
+function chatViewId(
+	state: CanonicalSessionsState,
+	patch: Partial<CanonicalSessionsState> = state,
+) {
+	const {
+		activeDraftKey: key = state.activeDraftKey,
+		activeSessionId = state.activeSessionId,
+		drafts = state.drafts,
+	} = patch;
+	return panelSessionIdOfView(
+		key,
+		key ? drafts[key]?.sessionId : undefined,
+		activeSessionId,
+	);
+}
+
 function withSessionInvariants(
 	state: CanonicalSessionsState,
 	patch: unknown,
@@ -7197,7 +7180,43 @@ function withSessionInvariants(
 			record.sessionsById !== state.sessionsById
 		)
 	) {
-		return { ...record, sessionsById: buildSessionsById(record.sessions) };
+		record = { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	// The admission, catalogue and fleet all write here. Reconcile the local
+	// overlay against the winning row (after revision/epoch arbitration) in
+	// the same publication, never a corrective render or timer later.
+	let released: ReadonlyMap<string, FirstSendName> | undefined;
+	if (record.sessions || record.drafts) {
+		const starts = record.firstSends ?? state.firstSends;
+		const next = reconcileFirstSends(
+			starts,
+			record.drafts ?? state.drafts,
+			record.sessionsById ?? state.sessionsById,
+			state.sessionsById,
+			state.answerSeq,
+			record.head !== state.head ? record.head : undefined,
+		);
+		if (next.starts !== starts) record = { ...record, firstSends: next.starts };
+		released = next.released;
+	}
+	const viewId = chatViewId(state, record);
+	if (
+		released ||
+		(record.sessions && record.sessions !== state.sessions) ||
+		viewId !== chatViewId(state)
+	) {
+		const sessions = settleFirstSendNames(
+			record.sessions ?? state.sessions,
+			released,
+			viewId,
+		);
+		if (sessions) {
+			record = {
+				...record,
+				sessions,
+				sessionsById: buildSessionsById(sessions),
+			};
+		}
 	}
 	return record;
 }
@@ -7405,6 +7424,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		createWithSessionsById((set, get) => ({
 			sessions: [],
 			sessionsById: EMPTY_SESSIONS_BY_ID,
+			firstSends: {},
 			settingsIntents: EMPTY_SETTINGS_INTENTS,
 			/*
 			 * Each writer commits only when the transition returned a NEW mirror: the
@@ -7901,6 +7921,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(state.activeSessionId === null
 									? []
 									: [state.activeSessionId]),
+								// Neither a partial page nor a read issued before admission
+								// can disprove this create, even after navigating away.
+								...Object.values(state.firstSends).flatMap((start) =>
+									start.sessionId &&
+									(!answerComplete || !headCanSettleFirstSend(start, answerAt))
+										? [start.sessionId]
+										: [],
+								),
 								...placementHeldIds(state.placementFacts),
 							],
 							/*
@@ -8861,30 +8889,33 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						(row) => row.session_id === result.session_id,
 					);
 					const bornAt = Date.now() / 1000;
-					get().upsertSession({
-						session_id: result.session_id,
-						cwd,
-						binding: result.binding,
-						...(listed ? {} : { created_at: bornAt, updated_at: bornAt }),
-						/*
-						 * A temporary create is held as temporary from its first frame, so it
-						 * never flashes into the normal list before the next list read. The
-						 * core refuses a create whose mark it could not write, so the claim is
-						 * the create's own; `hold: "running"` is what the first turn is about
-						 * to be, and the next list read replaces the whole object with the
-						 * core's answer (idle window included).
-						 */
-						...(temporary
-							? {
-									temporary: {
-										marked_at: Date.now() / 1000,
-										idle_minutes: 30,
-										deletes_at: null,
-										hold: "running",
-									},
-								}
-							: {}),
-					});
+					get().upsertSession(
+						{
+							session_id: result.session_id,
+							cwd,
+							binding: result.binding,
+							...(listed ? {} : { created_at: bornAt, updated_at: bornAt }),
+							/*
+							 * A temporary create is held as temporary from its first frame, so it
+							 * never flashes into the normal list before the next list read. The
+							 * core refuses a create whose mark it could not write, so the claim is
+							 * the create's own; `hold: "running"` is what the first turn is about
+							 * to be, and the next list read replaces the whole object with the
+							 * core's answer (idle window included).
+							 */
+							...(temporary
+								? {
+										temporary: {
+											marked_at: Date.now() / 1000,
+											idle_minutes: 30,
+											deletes_at: null,
+											hold: "running",
+										},
+									}
+								: {}),
+						},
+						requestId,
+					);
 					/*
 					 * A CONVERSATION BORN ON A PEER SAYS SO ON ITS ROW, and the write that says
 					 * it is the SAME one a move's receipt uses (`settlePlacement` below), so
@@ -9688,12 +9719,38 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						patch.createRequestId !== undefined &&
 						patch.admissionRequestId !== undefined;
 					if (!present && !complete) return {};
-					return {
-						drafts: {
-							...state.drafts,
-							[key]: { ...state.drafts[key], ...patch },
-						},
-					};
+					const draft = { ...present, ...patch };
+					let firstSends = state.firstSends;
+					const requestId = draft.admissionRequestId;
+					if (
+						patch.pending &&
+						patch.submittedAt !== undefined &&
+						key.startsWith("draft:") &&
+						!draftCreatesTemporary(draft, state.temporaryChats)
+					) {
+						firstSends = {
+							...firstSends,
+							[requestId]: {
+								key,
+								requestId,
+								createId: draft.createRequestId,
+								warmId: draft.warmId,
+								sessionId: draft.sessionId,
+								coldCreate:
+									!draft.sessionId && !draft.warmId && !draft.peer
+										? {
+												listed: new Set(Object.keys(state.sessionsById)),
+												target: draft.target,
+											}
+										: undefined,
+								submittedAt: patch.submittedAt,
+								// Compare the visible echo, not the admission seam's
+								// expanded skills, file references, or credential payload.
+								opener: openerLabel(draft.submittedText ?? ""),
+							},
+						};
+					}
+					return { firstSends, drafts: { ...state.drafts, [key]: draft } };
 				}),
 			setDraftPeer: (key, peer) =>
 				set((state) => {
@@ -10704,16 +10761,39 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return false;
 				}
 			},
-			upsertSession: (row) =>
+			upsertSession: (row, createId) =>
 				set((state) => {
+					// Bind before the row can be drawn alongside its draft. Live
+					// frontend titles are journalled, even when a manual rename
+					// happens to match the opening message exactly.
+					const start = createId
+						? Object.values(state.firstSends).find(
+								(item) => item.createId === createId,
+							)
+						: row.title
+							? sessionStart(state.firstSends, row.session_id)
+							: undefined;
+					const firstSends =
+						start && (createId || start.title !== row.title)
+							? {
+									...state.firstSends,
+									[start.requestId]: {
+										...start,
+										sessionId: row.session_id,
+										coldCreate: undefined,
+										title: row.title ?? start.title,
+									},
+								}
+							: state.firstSends;
 					const present = state.sessions.some(
 						(item) => item.session_id === row.session_id,
 					);
 					return {
+						firstSends,
 						sessions: present
 							? state.sessions.map((item) =>
 									item.session_id === row.session_id
-										? mergeRow(item, row)
+										? mergeRow(item, row, !!row.title?.trim())
 										: item,
 								)
 							: [...state.sessions, row],
