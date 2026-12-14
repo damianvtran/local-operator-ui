@@ -8977,7 +8977,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
 	const showFootCaption = !working && stale && showStaleCaption;
-	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking && !stale;
+	// A terminal disclosure occupies the activity row even on the first cached
+	// paint. Only a separate working line needs another row below that bar.
+	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking;
 	// A new trace after a user row uses the same turn gap as the reserved foot.
 	const footGap =
 		tailEntry?.kind === "group" && tailEntry.group.row.record.kind === "user"
@@ -11045,7 +11047,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * Reserve the same gap and height that the first activity bar uses.
 						 * When a bar takes that place at the very tail, it consumes the reserve:
 						 * keeping an empty slot after it would add a second row and move the
-						 * bottom-anchored conversation. Idle and revalidation still share a slot.
+						 * bottom-anchored conversation. Its caption fits in the scroller's
+						 * existing `pb-4`: `h-4 -mb-4` starts AFTER the disclosure and adds
+						 * no height to the column. Keep the padding itself constant: the
+						 * local prompt's 75% minimum is relative to that inner scrollport.
 						 *
 						 * This is the older-history slot's rule, one element down ("One
 						 * fixed-height slot for every state of both, so a state change above the
@@ -11060,10 +11065,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							<div
 								data-lo-transcript-foot={true}
 								className={cn(
-									!tailBarUsesFoot && [
-										GAP[footGap][isSmallView ? 1 : 0],
-										ACTIVITY_ROW_MIN_HEIGHT,
-									],
+									tailBarUsesFoot
+										? "-mb-4 h-4 [&_[data-lo-loading-pill]]:leading-4"
+										: [
+												GAP[footGap][isSmallView ? 1 : 0],
+												ACTIVITY_ROW_MIN_HEIGHT,
+											],
 									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
@@ -11096,8 +11103,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									 * The cached paint's revalidation, as the shared loading
 									 * indicator (operator 2026-11-11: the faint `ink-dim`
 									 * sentence that stood here was easy to miss and did not read
-									 * as loading). Its line box is one `text-meta` line, 12px x
-									 * 1.45 = 17.4px, which fits the reserved line without growing it.
+									 * as loading). Below a terminal bar its one line matches
+									 * the spinner's height to fit the bottom inset exactly.
 									 * `data-lo-stale-caption` stays as the
 									 * probe name the switch-latency rig and the tests read.
 									 * "Remote" behind the same proof gate as the cold slot and
