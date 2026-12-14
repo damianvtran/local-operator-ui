@@ -652,6 +652,15 @@ test("legacy Shepherd tour is removed and Settings guides users to Aida instead"
 	assert.doesNotMatch(settingsPage, /ui\.settings\.tour\./);
 	assert.match(settingsPage, /ui\.settings\.aida_guide\.title/);
 	assert.match(settingsPage, /ui\.settings\.aida_guide\.action/);
+	const pkg = JSON.parse(source("package.json"));
+	for (const section of [
+		"dependencies",
+		"devDependencies",
+		"optionalDependencies",
+	]) {
+		assert.equal(pkg[section]?.["react-shepherd"], undefined);
+		assert.equal(pkg[section]?.["shepherd.js"], undefined);
+	}
 });
 
 test("local-only Ollama configuration unlocks Step 1 and mid-onboarding reload resumes onboarding", () => {
