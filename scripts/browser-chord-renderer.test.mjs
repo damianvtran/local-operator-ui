@@ -85,6 +85,7 @@ async function rig({
 		value: platform,
 	});
 	const events = [];
+	const activateCalls = [];
 	const incoming = new Set();
 	let nextId = 10;
 	let tabs = tabIds.map((tabId) => ({ tabId, sessionId: "a" }));
@@ -153,8 +154,9 @@ async function rig({
 			timers.add(timer);
 			return true;
 		},
-		activateTab: async (id) => {
+		activateTab: async (id, trusted) => {
 			events.push(["activate", id]);
+			activateCalls.push([id, trusted]);
 			active = id;
 			redraw();
 		},
@@ -280,6 +282,7 @@ async function rig({
 		dom,
 		returnToPage: () => returnRef.current,
 		events,
+		activateCalls,
 		root,
 		flush,
 		key,
@@ -1478,4 +1481,21 @@ test("S5: the surface hands the chords the same own-state as the menu", () => {
 		2,
 		"Find and zoom both take the shared guard",
 	);
+});
+
+test("D5: useBrowserChords forwards trusted=true for main IPC chords and event.isTrusted for DOM keydown", async () => {
+	const r = await rig({ tabIds: [1, 3], activeId: 1 });
+	try {
+		await r.focus("toolbar");
+		// Main-process IPC chord (`onChord`) is authenticated by main -> trusted = true.
+		await act(async () => r.incoming({ intent: "next-tab", origin: "chrome" }));
+		await r.flush(20);
+		assert.deepEqual(r.activateCalls.at(-1), [3, true]);
+		// Synthetic jsdom KeyboardEvent has `event.isTrusted === false` -> trusted = false.
+		await r.key("1", { metaKey: true });
+		assert.deepEqual(r.activateCalls.at(-1), [1, false]);
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
 });

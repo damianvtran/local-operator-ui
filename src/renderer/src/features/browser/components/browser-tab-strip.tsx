@@ -988,7 +988,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 			}
 			switch (selection) {
 				case "watch":
-					onActivate(tab.tabId);
+					onActivate(tab.tabId, true);
 					break;
 				case "hand-over":
 					onHandOver(tab);
@@ -1240,7 +1240,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										}
 										if (!event.dataTransfer) return;
 										setDragging(tab.tabId);
-										onActivate(tab.tabId);
+										onActivate(tab.tabId, event.nativeEvent.isTrusted);
 										event.dataTransfer.effectAllowed = "move";
 										event.dataTransfer.setData(
 											"application/x-local-operator-browser-tab",

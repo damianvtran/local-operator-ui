@@ -570,6 +570,9 @@ export interface BrowserHostOptions {
 	/** Debug-level log for the arbiter's observed hold durations (counts and
 	 * milliseconds only). Falls back to `log`. */
 	debug?: (message: string) => void;
+	/** Called when an agent actuates on a tab so direct human page interaction
+	 * (`tab-engagement.ts`) is revoked immediately. */
+	onAgentActuation?: (tabId: number) => void;
 	log: (message: string) => void;
 	onChanged: () => void;
 	facts: () => HostFacts;
@@ -836,6 +839,7 @@ export class BrowserHost implements BrowserActionContext {
 				config: JSON.stringify(PRESENCE_PAGE_CONFIG),
 			},
 			onChanged: () => this.onChanged(),
+			onActuation: options.onAgentActuation,
 			debug: options.debug ?? options.log,
 		});
 		this.presence = createActionPresence(
