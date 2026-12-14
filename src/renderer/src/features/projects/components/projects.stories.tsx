@@ -58,6 +58,7 @@ import { type SortSpec, writeProjectsSort } from "../project-sort";
 import { REQUEST_UPDATE_NEVER_STARTED_DETAIL } from "../request-update";
 import { BOARD_WINDOW_HINT } from "./board-window-select";
 import { ProjectUpdates } from "./project-updates";
+import { writeProjectsDisplay } from "./projects-display";
 import { ProjectsPage } from "./projects-page";
 
 /** Sunday 20 September 2026, 2:00 PM local — every label derives from this. */
@@ -1463,6 +1464,8 @@ const page = (
 	state: Partial<StubState> & {
 		view?: "list" | "board" | "timeline";
 		columnOrder?: string[];
+		grouped?: boolean;
+		showEmptyColumns?: boolean;
 		window?: BoardWindow;
 		sort?: SortSpec | null;
 	},
@@ -1503,6 +1506,15 @@ const page = (
 	 * and the app cannot drift on the key.
 	 */
 	writeBoardColumnOrder(state.columnOrder ?? []);
+	writeProjectsDisplay({
+		grouped: {
+			list: false,
+			board: false,
+			timeline: false,
+			[state.view ?? "board"]: state.grouped ?? false,
+		},
+		showEmptyColumns: state.showEmptyColumns ?? false,
+	});
 	/*
 	 * The board's window is persisted the same way, so every story states it or
 	 * clears it: a 24h story leaking into the next story's default-7d frame is
@@ -1563,7 +1575,7 @@ export const LoadError: Story = {
 
 /** Three projects: the list's ordinary shape. */
 export const Populated: Story = {
-	render: () => page({ view: "list", projects: THREE }),
+	render: () => page({ view: "list", grouped: true, projects: THREE }),
 	play: playOnce("populated-band", async () => {
 		await bandsReady();
 		assertTeamBand("[data-project-team]", "Platform Delivery", "platform");
@@ -1591,7 +1603,7 @@ export const DefaultBoard: Story = { render: () => page({ projects: THREE }) };
  * proof as well as the width proof.
  */
 export const NarrowColumns: Story = {
-	render: () => page({ view: "list", projects: THREE }),
+	render: () => page({ view: "list", grouped: true, projects: THREE }),
 	play: playOnce("narrow-columns-band", async () => {
 		await bandsReady();
 		assertTeamBand("[data-project-team]", "Platform Delivery", "platform");
@@ -1652,7 +1664,7 @@ export const NarrowSearchActive: Story = {
 
 /** Twelve projects: the list under a scrollbar. */
 export const Many: Story = {
-	render: () => page({ view: "list", projects: MANY }),
+	render: () => page({ view: "list", grouped: true, projects: MANY }),
 	play: playOnce("many-band", async () => {
 		await bandsReady();
 		assertTeamBand("[data-project-team]", "Platform Delivery", "platform");
@@ -2591,7 +2603,7 @@ export const SearchIndexFailed: Story = {
  * drift or a theme's metrics differ.
  */
 export const ListTeamsSticky: Story = {
-	render: () => page({ view: "list", projects: MANY_LONG }),
+	render: () => page({ view: "list", grouped: true, projects: MANY_LONG }),
 	play: playOnce("list-teams-sticky", async () => {
 		const scroller = () =>
 			document.querySelector<HTMLElement>('[data-testid="project-list"] ul');
@@ -4450,6 +4462,93 @@ export const BoardSearchOffWindow: Story = {
 	}),
 };
 
+/** A mixed workspace for switching views without changing the data. Only the
+ * payments row has sessions; its detail, milestones and links agree with it. */
+const PORTFOLIO: DesktopProject[] = [
+	project("p4", "tax-regions", {
+		title: "Expand regional tax support",
+		status: "planning",
+		team: "atlas",
+		start_date: "2026-09-22",
+		target_date: "2026-10-13",
+		progress_stale: false,
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - 3 * HOUR_S,
+	}),
+	{
+		...THREE[0],
+		title: DETAIL.project.title,
+		milestones_completed: 1,
+		milestones_total: 3,
+	},
+	project("p5", "onboarding", {
+		title: "Shorten the welcome flow",
+		status: "qa",
+		owner: "Mira",
+		start_date: "2026-09-12",
+		target_date: "2026-09-23",
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - HOUR_S,
+		progress_stale: false,
+	}),
+	project("p6", "search-index", {
+		title: "Index shared workspaces for faster search",
+		owner: "7e84c3d8562a",
+		start_date: "2026-09-14",
+		target_date: "2026-09-25",
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - 4 * HOUR_S,
+		progress_stale: false,
+	}),
+	{
+		...THREE[2],
+		title: "Publish the new CLI guides",
+		start_date: "2026-09-04",
+		sessions: 0,
+	},
+	project("p7", "import-guide", {
+		title: "Design the first import for teams moving from spreadsheets",
+		status: "planning",
+		owner: "Rowan",
+		progress_stale: false,
+	}),
+	project("p8", "keyboard-shortcuts", {
+		title: "Keyboard shortcuts",
+		team: "platform",
+		target_date: "2026-09-18",
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - 6 * DAY_S,
+	}),
+	project("p9", "digest", {
+		title: "Weekly activity digest",
+		status: "qa",
+		start_date: "2026-09-18",
+		target_date: "2026-10-01",
+		progress_stale: false,
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - 5 * HOUR_S,
+	}),
+	project("p10", "payouts", {
+		title: "Reconcile failed payouts",
+		status: "done",
+		team: "atlas",
+		start_date: "2026-09-11",
+		completed_at: "2026-09-19",
+		progress_stale: false,
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - DAY_S,
+	}),
+	project("p11", "archive-policy", {
+		title: "Archive inactive workspaces",
+		owner: "Sam",
+		progress_stale: false,
+		progress_updated_at: FIXTURE_NOW_MS / 1000 - 11 * HOUR_S,
+	}),
+];
+
+export const Portfolio: Story = {
+	render: () =>
+		page({
+			view: "board",
+			projects: PORTFOLIO,
+			details: { ...detailsFor(PORTFOLIO), p1: DETAIL },
+		}),
+};
+
 /** The board with all three columns populated — the ordinary shape. */
 export const Board: Story = {
 	render: () =>
@@ -4510,6 +4609,7 @@ export const BoardEmptyColumns: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
 			projects: [THREE[0], THREE[2]],
 			details: detailsFor([THREE[0], THREE[2]]),
 		}),
@@ -4593,6 +4693,7 @@ export const BoardColumnOrderStored: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
 			columnOrder: ["planning", "qa", "active", "validation", "done"],
 			projects: THREE,
 			details: detailsFor(THREE),
@@ -4615,6 +4716,7 @@ export const BoardColumnDrag: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
 			projects: THREE,
 			details: detailsFor(THREE),
 		}),
@@ -4630,6 +4732,7 @@ export const BoardColumnKeyboardMove: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
 			projects: THREE,
 			details: detailsFor(THREE),
 		}),
@@ -4693,6 +4796,7 @@ export const BoardColumnDropCommits: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
 			projects: THREE,
 			details: detailsFor(THREE),
 		}),
@@ -4844,6 +4948,8 @@ export const BoardSticky: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5024,6 +5130,8 @@ export const BoardContinuousScroll: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5064,6 +5172,8 @@ export const BoardCellScroll: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5116,6 +5226,8 @@ export const BoardHorizontalScroll: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5216,6 +5328,8 @@ export const BoardHeaderBoundary: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5263,6 +5377,8 @@ export const BoardScrollChain: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5278,6 +5394,8 @@ export const BoardScrollEdge: Story = {
 	render: () =>
 		page({
 			view: "board",
+			showEmptyColumns: true,
+			grouped: true,
 			projects: BOARD_LONG,
 			details: detailsFor(BOARD_LONG),
 		}),
@@ -5359,7 +5477,10 @@ export const BoardWindow24h: Story = {
 			throw new Error("the 24h rung was not written to the store");
 		}
 		const hotfix = need<HTMLElement>('[data-project-name="hotfix-drill"]');
-		if (!hotfix.textContent?.includes("reported 12d ago")) {
+		if (
+			!hotfix.textContent?.includes("12d ago") ||
+			!hotfix.querySelector('[title="reported 12d ago"]')
+		) {
 			throw new Error(
 				"the R5 card does not print its 12d-old progress line - the fixture no longer discriminates",
 			);
@@ -5801,7 +5922,8 @@ export const BoardWindowNoProjects: Story = {
  * gets the reveal and the tab stop; the whole one gets neither.
  */
 const TITLE_LONG_ROW = project("t1", "gateway-migration", {
-	title: "Split the payments gateway onto the new reconciliation service",
+	title:
+		"Split the payments gateway onto the new reconciliation service before migrating international transfers and recurring invoices",
 	team: "platform",
 	updated_at: FIXTURE_NOW_MS / 1000 - 3 * HOUR_S,
 	progress_stale: false,
@@ -5837,15 +5959,21 @@ export const BoardTitleTooltip: Story = {
 				null,
 			"the long-titled card",
 		);
-		const long = need<HTMLElement>('[data-project-title="gateway-migration"]');
+		// The reveal replaces its trigger when clipping is first detected. Read
+		// the connected title again before dispatching pointer and focus events.
+		const longTitle = () =>
+			need<HTMLElement>('[data-project-title="gateway-migration"]');
 		const short = need<HTMLElement>('[data-project-title="dashboard-qa"]');
 		/* The story photographs the state the feature exists for. */
-		if (long.scrollWidth - long.clientWidth <= 0.5) {
+		if (longTitle().scrollHeight <= longTitle().clientHeight) {
 			throw new Error(
 				"the long title is not clipped - this story would prove nothing",
 			);
 		}
-		if (short.scrollWidth - short.clientWidth > 0.5) {
+		if (
+			short.scrollHeight > short.clientHeight ||
+			short.scrollWidth > short.clientWidth
+		) {
 			throw new Error(
 				"the short title is clipped - the fixture no longer discriminates",
 			);
@@ -5857,7 +5985,11 @@ export const BoardTitleTooltip: Story = {
 		 * clipped both times. Wait for the state instead of failing the story:
 		 * the assertion stands (a title that never becomes focusable still
 		 * fails), only the race goes. */
-		await poll(() => long.tabIndex === 0, "the clipped title's tab stop");
+		await poll(
+			() => longTitle().tabIndex === 0,
+			"the clipped title's tab stop",
+		);
+		const long = longTitle();
 		if (short.hasAttribute("tabindex")) {
 			throw new Error("the unclipped title grew a tab stop");
 		}
@@ -5870,27 +6002,8 @@ export const BoardTitleTooltip: Story = {
 				).includes("Split the payments gateway"),
 			"the tooltip on hover",
 		);
-		/*
-		 * The keyboard path, which is the state the shutter lands on: focus alone
-		 * must open the panel (Radix opens on focus as well as hover).
-		 */
-		/*
-		 * The pointer path, then THE PANEL MUST LEAVE WITH THE POINTER (QA round 1,
-		 * Q1): the primitive's default keeps the panel painted after the trigger
-		 * is left (measured 12s+, because a close waits for the pointer to enter a
-		 * panel that is `pointer-events: none`), which is why this call site
-		 * passes `disableHoverableContent`. The frame that proves it is the ABSENCE
-		 * of the panel after `unhover`, so it is asserted before the keyboard half
-		 * opens it again.
-		 */
-		await userEvent.hover(long);
-		await poll(
-			() =>
-				(
-					document.querySelector("[data-lo-tooltip-panel]")?.textContent ?? ""
-				).includes("Split the payments gateway"),
-			"the tooltip on hover",
-		);
+		/* The panel must leave with the pointer before the keyboard path
+		 * can independently prove focus opens it. */
 		await userEvent.unhover(long);
 		await poll(
 			() =>

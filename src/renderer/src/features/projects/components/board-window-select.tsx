@@ -98,7 +98,10 @@ export const BoardWindowSelect: FC<{
 					 * and only tailwind-merge (which `cn` registers the app's scales
 					 * with) can drop it in favour of the fixed width.
 					 */
-					className={cn("w-36 shrink-0")}
+					selectSize="sm"
+					className={cn(
+						"w-36 shrink-0 border-0 bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink data-[state=open]:bg-row-hover",
+					)}
 					data-tour-tag="projects-board-window"
 				>
 					<SelectValue />

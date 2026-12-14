@@ -12689,6 +12689,9 @@ export type MessageParams = {
 	"ui.projects.count.todo": { count: number };
 	"ui.projects.count.undated": { count: number };
 	"ui.projects.count.update": { count: number };
+	"ui.projects.display.group_by_team": undefined;
+	"ui.projects.display.options": undefined;
+	"ui.projects.display.show_empty_columns": undefined;
 	"ui.projects.examples.owner": undefined;
 	"ui.projects.examples.team": undefined;
 	"ui.projects.project_board.actions_for_displayname": { displayName: string };
@@ -13095,6 +13098,8 @@ export type MessageParams = {
 	"ui.projects.project_start_session.this_server_does_not_offer_the_team_or_agent_catalogues_yet_so_on": undefined;
 	"ui.projects.project_start_session.work_with": undefined;
 	"ui.projects.project_timeline.days": undefined;
+	"ui.projects.project_timeline.fit": undefined;
+	"ui.projects.project_timeline.fit_hint": undefined;
 	"ui.projects.project_timeline.length_dated_length_2_without_dates_value3": {
 		length: string;
 		length_2: string;

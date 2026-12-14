@@ -364,10 +364,18 @@ const cards = () =>
 	);
 
 /** Mount the shipped page against the stub, with its stored choices set. */
-async function openPage({ rows = [], details = {}, view, windowToken } = {}) {
+async function openPage({
+	rows = [],
+	details = {},
+	view,
+	windowToken,
+	settings = {},
+} = {}) {
 	stub.rows = rows;
 	stub.details = details;
 	localStorage.clear();
+	for (const [key, value] of Object.entries(settings))
+		localStorage.setItem(key, value);
 	if (view) localStorage.setItem("projects-view", view);
 	if (windowToken) {
 		localStorage.setItem(PROJECTS_BOARD_WINDOW_STORAGE_KEY, windowToken);
@@ -604,6 +612,131 @@ test("the window narrows the board - and only the board", async () => {
 	);
 });
 
+// Drive the same board that changes shape under the time window. A display
+// choice must never filter projects or replace a hidden column's rank.
+const boardStatuses = () =>
+	Array.from(
+		document.querySelectorAll("[data-board-column]"),
+		(node) => node.dataset.boardColumn,
+	);
+async function keyDown(element, key) {
+	assert.ok(element, `found the target for ${key}`);
+	await act(() =>
+		element.dispatchEvent(
+			new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+		),
+	);
+}
+async function toggleDisplay(label, expected, board) {
+	const trigger = document.querySelector('button[aria-label="Display"]');
+	await keyDown(trigger, "ArrowDown");
+	const items = [...document.querySelectorAll('[role="menuitemcheckbox"]')];
+	assert.equal(items.length, board ? 2 : 1);
+	const option = items.find((item) => item.textContent === label);
+	assert.ok(option, label);
+	assert.equal(option.getAttribute("aria-checked"), String(expected));
+	await act(() => option.click());
+	await waitFor(
+		() => !document.querySelector('[role="menuitemcheckbox"]'),
+		"display menu closed",
+	);
+}
+
+test("display settings survive remount, keep visible reorders stable, and never apply a List sort to Board", async () => {
+	const rows = [
+		row("one", "launch", HOUR_S, {
+			team: "platform",
+			start_date: "2026-09-12",
+			target_date: "2026-09-23",
+		}),
+		row("two", "research", HOUR_S, {
+			owner: "Alex",
+			status: "done",
+			start_date: "2026-09-10",
+			target_date: "2026-09-21",
+		}),
+	];
+	const details = Object.fromEntries(
+		rows.map((project) => [project.id, detailForRow(project)]),
+	);
+	const settings = {
+		"projects-sort": "status:asc",
+		"projects-display": '{"grouped":{"board":"false"},"showEmptyColumns":1}',
+	};
+	await withPage({ rows, details, view: "board", settings }, async () => {
+		await waitFor(() => cards().length === 2, "two cards");
+		assert.deepEqual(boardStatuses(), ["active", "done"]);
+		assert.equal(document.querySelector("[data-board-team]"), null);
+		assert.equal(document.querySelector("[data-project-chip]"), null);
+		assert.ok(
+			document
+				.querySelector('[data-project-name="launch"]')
+				.textContent.includes("platform"),
+		);
+		const grip = document.querySelector('[data-board-column-grip="active"]');
+		grip.focus();
+		await keyDown(grip, "ArrowRight");
+		assert.equal(document.activeElement, grip);
+		assert.deepEqual(boardStatuses(), ["done", "active"]);
+		await toggleDisplay("Show empty columns", false, true);
+		assert.deepEqual(boardStatuses(), [
+			"planning",
+			"done",
+			"qa",
+			"validation",
+			"active",
+		]);
+		await toggleDisplay("Group by team", false, true);
+		assert.equal(document.querySelectorAll("[data-board-team]").length, 2);
+		assert.deepEqual(cards().sort(), ["launch", "research"]);
+		await keyDown(
+			document.querySelector('[role="tab"][aria-label="List"]'),
+			"Enter",
+		);
+		await waitFor(
+			() => document.querySelector('[data-testid="project-list"]'),
+			"List",
+		);
+		assert.ok(document.querySelector("[data-project-chip]"));
+		assert.equal(document.querySelector("[data-project-team]"), null);
+		await toggleDisplay("Group by team", false, false);
+		assert.equal(document.querySelectorAll("[data-project-team]").length, 2);
+		await keyDown(
+			document.querySelector('[role="tab"][aria-label="Timeline"]'),
+			"Enter",
+		);
+		await waitFor(
+			() =>
+				document.querySelector('[data-testid="project-timeline"]') &&
+				cards().length === 2,
+			"Timeline",
+		);
+		assert.equal(document.querySelector("[data-project-chip]"), null);
+		assert.equal(document.querySelector("[data-project-team]"), null);
+		await keyDown(
+			document.querySelector('[role="tab"][aria-label="Board"]'),
+			"Enter",
+		);
+		assert.equal(document.querySelectorAll("[data-board-team]").length, 2);
+		settings["projects-display"] = localStorage.getItem("projects-display");
+	});
+	await withPage({ rows, view: "board", settings }, async () => {
+		await waitFor(() => cards().length === 2, "restored board");
+		assert.equal(document.querySelectorAll("[data-board-team]").length, 2);
+		assert.deepEqual(boardStatuses(), [
+			"planning",
+			"done",
+			"qa",
+			"validation",
+			"active",
+		]);
+		await toggleDisplay("Show empty columns", true, true);
+		assert.deepEqual(boardStatuses(), ["done", "active"]);
+		await toggleDisplay("Group by team", true, true);
+		assert.equal(document.querySelector("[data-board-team]"), null);
+	});
+});
+
 test("the window control appears only where the board can render", async () => {
 	const rows = [row("a", "one", HOUR_S)];
 	/* On the board: present. */
@@ -630,6 +763,13 @@ test("the window control appears only where the board can render", async () => {
 		await waitFor(
 			() => (document.body.textContent ?? "").includes("No projects yet."),
 			"the store-empty state",
+		);
+		assert.equal(
+			document.querySelectorAll('[data-tour-tag^="create-project-"]').length,
+			1,
+		);
+		assert.ok(
+			document.querySelector('[data-tour-tag="create-project-empty-button"]'),
 		);
 		assert.equal(
 			document.querySelector('[data-tour-tag="projects-board-window"]'),

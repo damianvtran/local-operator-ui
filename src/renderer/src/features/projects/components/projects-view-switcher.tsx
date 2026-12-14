@@ -25,27 +25,36 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { Tabs, TabsList, TabsTrigger } from "@shared/components/ui";
+import {
+	ChartNoAxesGantt,
+	Columns3,
+	List,
+	type LucideIcon,
+} from "lucide-react";
 import type { FC } from "react";
 
 export type ProjectsView = "list" | "board" | "timeline";
 
 export const PROJECTS_VIEW_STORAGE_KEY = "projects-view";
 
-const VIEWS: { value: ProjectsView; label: string }[] = [
+const VIEWS: { value: ProjectsView; label: string; icon: LucideIcon }[] = [
 	{
 		value: "list",
+		icon: List,
 		get label() {
 			return t("ui.projects.projects_view_switcher.list");
 		},
 	},
 	{
 		value: "board",
+		icon: Columns3,
 		get label() {
 			return t("ui.projects.projects_view_switcher.board");
 		},
 	},
 	{
 		value: "timeline",
+		icon: ChartNoAxesGantt,
 		get label() {
 			return t("ui.projects.projects_view_switcher.timeline");
 		},
@@ -92,10 +101,21 @@ export const ProjectsViewSwitcher: FC<{
 			<TabsList
 				aria-label={t("ui.projects.projects_view_switcher.project_view")}
 				data-tour-tag="projects-view-switcher"
+				className="h-8 gap-1 bg-transparent p-0"
 			>
 				{VIEWS.map((view) => (
-					<TabsTrigger key={view.value} value={view.value}>
-						{view.label}
+					<TabsTrigger
+						key={view.value}
+						value={view.value}
+						title={view.label}
+						aria-label={view.label}
+						className="h-7 px-2 hover:bg-row-hover data-[state=active]:bg-surface forced-colors:data-[state=active]:outline"
+					>
+						<view.icon
+							aria-hidden="true"
+							className="@[28rem]:hidden @[52rem]:block"
+						/>
+						<span className="hidden @[28rem]:inline">{view.label}</span>
 					</TabsTrigger>
 				))}
 			</TabsList>

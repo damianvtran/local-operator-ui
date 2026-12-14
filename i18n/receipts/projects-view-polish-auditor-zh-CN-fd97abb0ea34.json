@@ -1,0 +1,61 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"locale": "zh-CN",
+	"namespace": "ui.projects",
+	"date": "2026-12-14",
+	"base_commit": "76802365352fa9798c6ec26e5ad298720f226174",
+	"scope": "Working diff only: five new Projects display and timeline messages against English and its context sidecar. No rendered-fit claim.",
+	"instance": "projects-view-polish-auditor-zh-CN-fd97abb0ea34",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "fd97abb0ea34",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"independence": "Independent of the translator; no machine translation or catalogue edits. One consolidated pass, one receipt per locale."
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "b684712838c7",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-14",
+		"receipt": "i18n/receipts/projects-view-polish-translator-zh-CN-b684712838c7.json",
+		"receipt_sha256": "7d3c729353b48292b291b7d8fb02d08b33733b6cd638272e22f088474e7f9ea4"
+	},
+	"source_path": "src/i18n/catalogues/en/ui.projects.json",
+	"context_path": "src/i18n/catalogues/en/ui.projects.context.json",
+	"target_path": "src/i18n/catalogues/zh-CN/ui.projects.json",
+	"sha256": {
+		"en": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+		"context": "c9ea301c664b5b64ef93cadbafcb64e19e5044089598cb4a83b91b8c9fa398ad",
+		"zh-CN": "9075b7b08871c15dc51aba191813a4061419843ff95cd3831367af2f445cf8b3"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"audited_values": {
+		"ui.projects.display.group_by_team": "按团队分组",
+		"ui.projects.display.options": "显示选项",
+		"ui.projects.display.show_empty_columns": "显示空列",
+		"ui.projects.project_timeline.fit": "适应窗口",
+		"ui.projects.project_timeline.fit_hint": "缩放时间轴以适应窗口"
+	},
+	"checks": {
+		"language": "显示选项 denotes display options, 按团队分组 groups by team and 显示空列 keeps empty columns visible. The hint names zooming the 时间轴 to fit the window and retains 适应窗口.",
+		"mechanical": "Five additions only. Exact key parity, NFC, plain ICU literals round-tripped in IntlMessageFormat; no arguments, plural/select branches, markup, commands or bidi controls.",
+		"fit": "One or two short words; visible label occurs in the accessible name ignoring case. No numeric width caps. Cell counts are a text proxy, not pixel measurements.",
+		"cell_widths": {
+			"ui.projects.display.group_by_team": 10,
+			"ui.projects.display.options": 8,
+			"ui.projects.display.show_empty_columns": 8,
+			"ui.projects.project_timeline.fit": 8,
+			"ui.projects.project_timeline.fit_hint": 20
+		}
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

@@ -1,0 +1,34 @@
+{
+	"schema": 1,
+	"receipt_kind": "translation-only",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "b684712838c7",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-14"
+	},
+	"locale": "hi",
+	"namespace": "ui.projects",
+	"status": "translated",
+	"keys_translated": [
+		"ui.projects.display.group_by_team",
+		"ui.projects.display.options",
+		"ui.projects.display.show_empty_columns",
+		"ui.projects.project_timeline.fit",
+		"ui.projects.project_timeline.fit_hint"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.projects.json",
+	"context_path": "src/i18n/catalogues/en/ui.projects.context.json",
+	"target_path": "src/i18n/catalogues/hi/ui.projects.json",
+	"sha256": {
+		"en": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+		"context": "c9ea301c664b5b64ef93cadbafcb64e19e5044089598cb4a83b91b8c9fa398ad",
+		"hi": "6ee9f5582478410a4cdfdf8ab274d4f2d55d086f42283af34e4338cfa94efcaf"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+	}
+}
