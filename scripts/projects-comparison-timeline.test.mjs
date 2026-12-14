@@ -5,6 +5,8 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { compile } from "tailwindcss";
+import { over, ratio } from "../src/shared/theme-engine/color.mjs";
+import { loadPalettes } from "./palette-source.mjs";
 
 // Exercise the shipped views, including the shared Radix tooltip. jsdom drives
 // focus and event flow; the budget check below is not browser pixel evidence.
@@ -64,6 +66,7 @@ const bundle = await build({
 			export { ProjectTimeline } from "@features/projects/components/project-timeline";
 			export { NO_FILTERS } from "@features/projects/project-filters";
 			export { timelineLayout } from "@features/projects/timeline-model";
+			export { formatDate, setLocale, t } from "@shared/i18n";
 		`,
 	},
 	bundle: true,
@@ -86,8 +89,15 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 	module,
 	module.exports,
 );
-const { ProjectList, ProjectTimeline, NO_FILTERS, timelineLayout } =
-	module.exports;
+const {
+	ProjectList,
+	ProjectTimeline,
+	NO_FILTERS,
+	timelineLayout,
+	formatDate,
+	setLocale,
+	t,
+} = module.exports;
 const page = document.querySelector("main");
 const root = createRoot(page);
 const render = (view, props) =>
@@ -151,6 +161,8 @@ const timeline = {
 
 afterEach(async () => {
 	await act(async () => root.render(null));
+	page.removeAttribute("dir");
+	setLocale("en");
 });
 after(async () => {
 	await act(async () => root.unmount());
@@ -320,24 +332,51 @@ test("Narrow Fit contains multi-year schedules, and extreme dates can centre in 
 	}
 });
 
-for (const dir of ["ltr", "rtl"]) {
-	test(`Timeline ${dir}: Today centres UTC, zoom retains a panned date, Fit restores the viewport`, async () => {
-		await render(ProjectTimeline, timeline);
+for (const [locale, dir] of [
+	["en", "ltr"],
+	["ur", "rtl"],
+]) {
+	test(`Timeline under ${dir}: pins left, centres Today, retains a panned date through zoom and restores Fit`, async (context) => {
+		page.dir = dir;
+		setLocale(locale);
+		await render(ProjectTimeline, { ...timeline, grouped: true });
+		const today = control(t("ui.projects.project_model.today"));
+		const fit = control(t("ui.projects.project_timeline.fit"));
 		const scroller = page.querySelector("[data-lo-pane-edge-cues]");
-		scroller.style.direction = dir;
+		assert.equal(today.closest("[dir]"), page);
+		assert.equal(scroller.dir, "ltr");
 		const axis = page.querySelector("[data-timeline-axis]");
-		const namePx = Number.parseFloat(axis.firstElementChild.style.width);
+		const corner = axis.firstElementChild;
+		const team = page.querySelector("[data-project-team] h3");
+		const name = rows()[0].firstElementChild;
+		// jsdom has no layout engine. Resolve the actual sticky utilities and
+		// inspect the physical coordinates the component gives the browser.
+		const tw = await compile(
+			"@theme { --spacing: 0.25rem; } @tailwind utilities;",
+		);
+		const style = document.createElement("style");
+		style.textContent = tw.build(["sticky", "left-0"]).replace(spacing, "0px");
+		document.head.append(style);
+		context.after(() => style.remove());
+		for (const pin of [corner, team, name]) {
+			assert.equal(getComputedStyle(pin).position, "sticky");
+			assert.equal(getComputedStyle(pin).left, "0px");
+			assert.equal(pin.style.width, corner.style.width);
+		}
+		assert.equal(name.lastElementChild.dir, "auto");
+		assert.equal(team.firstElementChild.dir, "auto");
+		assert.equal(corner.firstElementChild.dir, dir);
+		const namePx = Number.parseFloat(corner.style.width);
 		const midpoint = (width - namePx) / 2;
-		const marker = () =>
-			Number.parseFloat(
-				page.querySelector("[data-timeline-today]").style.insetInlineStart,
-			);
-		assert.equal(control("Fit").disabled, true);
+		const left = (selector) =>
+			Number.parseFloat(page.querySelector(selector).style.left);
+		const marker = () => left("[data-timeline-today]");
+		assert.equal(fit.disabled, true);
 		assert.equal(Number.parseFloat(axis.parentElement.style.width), width);
-		await click(control("Today"));
-		const sign = dir === "rtl" ? -1 : 1;
-		assert.equal(sign * scroller.scrollLeft + midpoint, marker());
-		assert.equal(control("Today").disabled, true);
+		await click(today);
+		assert.ok(scroller.scrollLeft > 0);
+		assert.equal(scroller.scrollLeft + midpoint, marker());
+		assert.equal(today.disabled, true);
 		const manual = timelineLayout(
 			{ startMs: Date.parse("2026-07-01"), endMs: Date.parse("2026-10-30") },
 			width,
@@ -345,42 +384,81 @@ for (const dir of ["ltr", "rtl"]) {
 		);
 		const panned = todayMs - 6 * 86400000;
 		await act(async () => {
-			scroller.scrollLeft = sign * manual.scrollFor(panned);
+			scroller.scrollLeft = manual.scrollFor(panned);
 			scroller.dispatchEvent(new Event("scroll"));
 		});
-		assert.equal(control("Today").disabled, false);
-		await click(control("Zoom in"));
-		assert.equal(marker() - sign * scroller.scrollLeft - midpoint, 6 * 24);
-		assert.ok(axis.firstElementChild.textContent.includes("Sep 2026"));
+		assert.equal(today.disabled, false);
+		await click(control(t("ui.projects.project_timeline.zoom_in")));
+		assert.equal(marker() - scroller.scrollLeft - midpoint, 6 * 24);
+		assert.equal(left("[data-timeline-today-line]"), marker());
+		assert.equal(left("[data-milestone]"), marker() - 24);
+		assert.ok(left("[data-timeline-bar]") < left("[data-milestone]"));
+		const month = (ms) =>
+			formatDate(new Date(ms), {
+				month: "short",
+				year: "numeric",
+				timeZone: "UTC",
+			});
+		assert.equal(corner.lastElementChild.dir, dir);
+		assert.equal(corner.lastElementChild.textContent, month(panned));
 		// At day resolution the first major tick can be far outside the
 		// viewport: panning across a month updates the pinned calendar cue.
 		await act(async () => {
-			scroller.scrollLeft -= sign * 28 * 24;
+			scroller.scrollLeft -= 28 * 24;
 			scroller.dispatchEvent(new Event("scroll"));
 		});
-		assert.ok(axis.firstElementChild.textContent.includes("Aug 2026"));
+		assert.equal(
+			corner.lastElementChild.textContent,
+			month(panned - 28 * 86400000),
+		);
 		const labels = [...axis.querySelectorAll("[data-timeline-label]")].filter(
 			(label) => label.style.visibility === "visible",
 		);
 		assert.ok(labels.length > 1);
 		let right = 0;
 		for (const label of labels) {
-			const x =
-				Number.parseFloat(label.parentElement.style.insetInlineStart) + 4;
+			assert.equal(label.dir, dir);
+			const x = Number.parseFloat(label.parentElement.style.left) + 4;
 			assert.ok(x > right);
 			right = x + label.offsetWidth;
 		}
 		assert.ok(
 			right <= Number.parseFloat(axis.parentElement.style.width) - namePx,
 		);
-		await click(control("Today"));
-		assert.equal(sign * scroller.scrollLeft + midpoint, marker());
-		await click(control("Fit"));
+		await click(today);
+		assert.equal(scroller.scrollLeft + midpoint, marker());
+		await click(fit);
 		assert.equal(scroller.scrollLeft, 0);
 		assert.equal(Number.parseFloat(axis.parentElement.style.width), width);
-		assert.equal(control("Fit").disabled, true);
+		assert.equal(fit.disabled, true);
 	});
 }
+
+test("Timeline bars and both Today marks independently clear the graphics contrast floor", async () => {
+	await render(ProjectTimeline, timeline);
+	// The gradient adds accent over this base; glass removes the gradient.
+	// Neither treatment can rely on the highlight to clear the floor.
+	const bar = page.querySelector("[data-timeline-bar]");
+	assert.ok(bar.classList.contains("bg-accent/75"));
+	for (const selector of [
+		"[data-timeline-today]",
+		"[data-timeline-today-line]",
+	]) {
+		assert.ok(
+			page.querySelector(selector).classList.contains("bg-ink"),
+			selector,
+		);
+	}
+	for (const { id, palette } of loadPalettes()) {
+		for (const ground of [palette.canvas, palette.rowHover]) {
+			assert.ok(
+				ratio(over(palette.accent, ground, 0.75), ground) >= 3,
+				`${id}: bar`,
+			);
+			assert.ok(ratio(palette.ink, ground) >= 3, `${id}: Today`);
+		}
+	}
+});
 
 test("Timeline focus discloses every coincident milestone and exact dates; retry and undated projects remain reachable", async () => {
 	let opened;

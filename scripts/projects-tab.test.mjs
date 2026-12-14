@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -956,27 +955,6 @@ test("a unit label that would collide with the one before it stands down", () =>
 		quarters.map((tick) => tick.label),
 		["Q4", "Q2", "Q3"],
 	);
-});
-
-test("the timeline's alpha steps are the measured floor, not taste", () => {
-	/*
-	 * DESIGN ROUND 1, D2/D3: at `accent/70` the bar measured 2.97:1
-	 * (localOperatorLight) and 2.98:1 (sage) over the surface; the today marker
-	 * at `accent/30` measured 1.52–2.57:1 in EVERY theme. Both now sit at
-	 * `accent/75` (3.27:1 on the light palettes), and this pin is the decision
-	 * itself: a restyle that changes the step has to come back here and bring
-	 * a measurement with it.
-	 */
-	const source = readFileSync(
-		"src/renderer/src/features/projects/components/project-timeline.tsx",
-		"utf8",
-	);
-	assert.ok(
-		source.includes("bg-accent/75"),
-		"the bar and the today marker share the measured step",
-	);
-	assert.ok(!source.includes("bg-accent/70"), "the 2.97:1 step");
-	assert.ok(!source.includes("bg-accent/30"), "the 1.52:1 step");
 });
 
 test("milestone marks carry the store's state and only dated milestones", () => {

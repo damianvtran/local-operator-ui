@@ -1,4 +1,4 @@
-import { formatDate, formatNumber, t } from "@shared/i18n";
+import { formatDate, formatNumber, t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
  * The tab's Timeline view: a time-scaled schedule — bars, milestone marks and
@@ -143,7 +143,7 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 	const readPosition = useCallback(
 		(element: HTMLDivElement) => {
 			if (!layout) return;
-			const offset = Math.abs(element.scrollLeft);
+			const offset = element.scrollLeft;
 			const center = layout.centerMs(offset);
 			anchor.current = manual ? center : null;
 			setCentered(
@@ -168,10 +168,7 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 		(ms: number | null) => {
 			const element = scrollRef.current;
 			if (!element || !layout) return;
-			// CSS uses logical coordinates; Chromium reports negative scrollLeft
-			// in RTL. Translate only at the scrollport boundary.
-			const sign = getComputedStyle(element).direction === "rtl" ? -1 : 1;
-			element.scrollLeft = ms === null ? 0 : sign * layout.scrollFor(ms);
+			element.scrollLeft = ms === null ? 0 : layout.scrollFor(ms);
 			readPosition(element);
 		},
 		[layout, readPosition],
@@ -299,8 +296,11 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 			</div>
 
 			{layout && (
+				// Time and scrollLeft advance to the right in every locale. Keep
+				// that boundary on the calendar, not the toolbar or disclosure.
 				<div
 					ref={scrollRef}
+					dir="ltr"
 					data-lo-pane-edge-cues="bottom"
 					className={cn(
 						"isolate min-h-0 flex-1 overflow-auto pb-6",
@@ -321,10 +321,10 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 										data-glass-plane="band-backdrop"
 									>
 										<h3
-											className="sticky start-0 flex shrink-0 items-center gap-2 ps-4 pe-3 text-meta @[30rem]:ps-9"
+											className="sticky left-0 flex shrink-0 items-center gap-2 ps-4 pe-3 text-meta @[30rem]:ps-9"
 											style={{ width: layout.namePx }}
 										>
-											<span className="truncate text-ink">
+											<span dir="auto" className="truncate text-ink">
 												{group.team == null
 													? t("ui.projects.project_model.no_team")
 													: teamLabelFor(group.team)}
@@ -427,6 +427,7 @@ const Axis: FC<{
 	month: string;
 }> = ({ layout, today, locale, month }) => {
 	const { startMs, endMs, tier, namePx, trackPx, dayStart, dayCenter } = layout;
+	const direction = textDirectionFor(locale);
 	const ticks = useMemo(() => {
 		const units = timelineTicks(startMs, endMs, tier);
 		// The first visible week need not include a Monday. Give bare day
@@ -478,15 +479,22 @@ const Axis: FC<{
 			data-timeline-axis=""
 		>
 			<span
-				className="sticky start-0 z-10 flex shrink-0 items-center bg-canvas ps-4 pe-3 @[30rem]:ps-9"
+				className="sticky left-0 z-10 flex shrink-0 items-center bg-canvas ps-4 pe-3 @[30rem]:ps-9"
 				data-glass-plane="band-backdrop"
 				style={{ width: namePx }}
 			>
-				<span className={cn("truncate", month && "hidden @[36rem]:block")}>
+				<span
+					dir={direction}
+					className={cn("truncate", month && "hidden @[36rem]:block")}
+				>
 					{t("ui.projects.project_list.project")}
 				</span>
 				{month && (
-					<span className="ms-auto truncate font-medium text-ink" title={month}>
+					<span
+						dir={direction}
+						className="ml-auto truncate font-medium text-ink"
+						title={month}
+					>
 						{month}
 					</span>
 				)}
@@ -499,17 +507,18 @@ const Axis: FC<{
 					<span
 						key={tick.dayMs}
 						className="absolute inset-y-0 flex items-center ps-1"
-						style={{ insetInlineStart: dayStart(tick.dayMs) }}
+						style={{ left: dayStart(tick.dayMs) }}
 					>
 						<span
 							aria-hidden="true"
 							className={cn(
-								"absolute start-0 bottom-0 w-px bg-hairline",
+								"absolute bottom-0 left-0 w-px bg-hairline",
 								tick.major ? "h-5" : "h-2",
 							)}
 						/>
 						<span
 							data-timeline-label=""
+							dir={direction}
 							className={cn(
 								"whitespace-nowrap",
 								tick.major && "font-medium text-ink",
@@ -521,8 +530,8 @@ const Axis: FC<{
 				))}
 				<span
 					data-timeline-today=""
-					className="absolute bottom-0 size-2 -translate-x-1/2 rounded-full bg-ink rtl:translate-x-1/2 forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
-					style={{ insetInlineStart: dayCenter(today) }}
+					className="absolute bottom-0 size-2 -translate-x-1/2 rounded-full bg-ink forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+					style={{ left: dayCenter(today) }}
 					title={formatDay(today)}
 				/>
 			</span>
@@ -579,30 +588,35 @@ const TimelineRow: FC<{
 				className="group flex h-10 w-full items-stretch text-start transition-colors duration-fast ease-out-quart hover:bg-row-hover focus-visible:-outline-offset-2!"
 			>
 				<span
-					className="sticky start-0 z-10 flex shrink-0 items-center gap-2 border-e border-hairline bg-canvas ps-4 pe-3 group-hover:bg-row-hover @[30rem]:ps-9"
+					className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-e border-hairline bg-canvas ps-4 pe-3 group-hover:bg-row-hover @[30rem]:ps-9"
 					data-glass-plane="band-backdrop"
 					style={{ width: namePx }}
 				>
 					<ProjectStatusIcon status={project.status} />
-					<span className="sr-only">
+					<span dir="auto" className="sr-only">
 						{projectStatusMeta(project.status).label}
 					</span>
-					<span className="truncate text-body-sm font-medium text-ink">
+					<span
+						dir="auto"
+						className="truncate text-body-sm font-medium text-ink"
+					>
 						{name}
 					</span>
 				</span>
 				<span aria-hidden="true" className="relative block min-w-0 flex-1">
 					<span
-						className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink rtl:translate-x-1/2 forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
-						style={{ insetInlineStart: dayCenter(today) }}
+						data-timeline-today-line=""
+						className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+						style={{ left: dayCenter(today) }}
 					/>
 					{bar && (
 						// Keep the whole span at or above the accent/75 floor;
 						// the matte highlight adds only the same palette ink.
 						<span
+							data-timeline-bar=""
 							className="absolute top-1/2 h-2.5 min-w-px -translate-y-1/2 rounded-xs bg-accent/75 bg-gradient-to-b from-accent/50 to-transparent [[data-glass~=canvas]_&]:bg-none forced-colors:bg-none forced-colors:bg-[Highlight] forced-colors:forced-color-adjust-none"
 							style={{
-								insetInlineStart: dayStart(bar.fromMs),
+								left: dayStart(bar.fromMs),
 								width: spanDays(bar.fromMs, bar.toMs) * pxPerDay,
 							}}
 						/>
@@ -612,12 +626,12 @@ const TimelineRow: FC<{
 							key={`${mark.name}-${mark.dayMs}`}
 							data-milestone={mark.status}
 							className={cn(
-								"absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-canvas rtl:translate-x-1/2 forced-colors:border-[CanvasText]",
+								"absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-canvas forced-colors:border-[CanvasText]",
 								mark.status === "completed" && "bg-success",
 								mark.status === "overdue" && "bg-warning",
 								mark.status === "upcoming" && "border-ink-muted bg-surface",
 							)}
-							style={{ insetInlineStart: dayCenter(mark.dayMs) }}
+							style={{ left: dayCenter(mark.dayMs) }}
 						/>
 					))}
 				</span>
