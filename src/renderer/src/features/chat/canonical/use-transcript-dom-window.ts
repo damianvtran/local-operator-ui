@@ -207,6 +207,7 @@ export function useTranscriptDomWindow({
 	faultRef.current = fault;
 	const generation = useRef(sessionKey);
 	const committedSession = useRef(sessionKey);
+	const committedEntries = useRef(entries);
 	const descriptorIndex = useMemo(() => {
 		const map = new Map<
 			string,
@@ -242,7 +243,7 @@ export function useTranscriptDomWindow({
 		setViewport(EMPTY_VIEWPORT);
 	}
 	const refresh = useCallback(
-		(beginLayoutOnCommit = false) => {
+		(beginLayoutOnCommit = false, nativeKeyActive = false) => {
 			const region = regionRef.current;
 			const area = entriesRef.current;
 			if (!region || !area) return;
@@ -280,11 +281,7 @@ export function useTranscriptDomWindow({
 				previous.width !== next.width ||
 				Math.abs(prevHeight - clientHeight) > 0.5 ||
 				prevHeight === 0;
-			if (
-				!sizeChanged &&
-				enabledRef.current &&
-				(previous.tailInset === null) === (tailInset === null)
-			) {
+			if (!sizeChanged && enabledRef.current) {
 				// Avoid per-scroll-frame React re-renders while the mounted `[lo, hi)`
 				// viewport + overscan slice is completely unchanged.
 				const currentPrefix = prefixRef.current;
@@ -295,13 +292,29 @@ export function useTranscriptDomWindow({
 					previous.bottom,
 					overscan,
 				);
+				// Replacing a spacer with rows can stop Chromium's native key
+				// animation even at identical extent. Spend the existing contiguous
+				// overscan first, including on departure from the reversed tail.
+				// Don't advance `previous`: repeated keys must not outrun real rows.
+				if (
+					nativeKeyActive &&
+					prevLo < prevHi &&
+					(prevLo === 0 || next.top >= currentPrefix[prevLo]) &&
+					(prevHi === currentPrefix.length - 1 ||
+						next.bottom <= currentPrefix[prevHi])
+				)
+					return;
 				const [nextLo, nextHi] = viewportSliceRange(
 					currentPrefix,
 					next.top,
 					next.bottom,
 					overscan,
 				);
-				if (prevLo === nextLo && prevHi === nextHi) {
+				if (
+					(previous.tailInset === null) === (tailInset === null) &&
+					prevLo === nextLo &&
+					prevHi === nextHi
+				) {
 					// A wrap can consume part of the send minimum without moving
 					// the slice. Keep the measured inset for the next projection.
 					viewportRef.current = next;
@@ -327,6 +340,21 @@ export function useTranscriptDomWindow({
 		});
 		return map;
 	}, [entries]);
+	// Only a leading insertion in the committed session can move the origin.
+	// Sample at render, not when history was requested: a subsequent gesture
+	// may already have moved to another passage, even in the intrinsic pane.
+	const previous = committedEntries.current;
+	const first = previous[0];
+	const prepend =
+		entries.length > previous.length &&
+		first !== undefined &&
+		(descriptorIndex.get(first.key)?.index ?? 0) > 0;
+	const mutation =
+		contentPresent && committedSession.current === sessionKey
+			? layout.captureMutation?.(prepend)
+			: null;
+	const passage =
+		prepend && mutation ? recordToEntry.get(mutation.sample.id) : undefined;
 	// Capture BEFORE projecting leases/ranges. Beginning only after projection
 	// can choose a row the projection has just scheduled for unmount.
 	if (requested) {
@@ -469,7 +497,11 @@ export function useTranscriptDomWindow({
 	// unmounts a live echo or DOM Range even if the next commit repairs the view.
 	const { tailInset } = viewportRef.current;
 	let bottom = viewport.bottom;
-	if (restoring && restoreAnchor) {
+	if (passage !== undefined && mutation) {
+		// An isolated id lease still leaves spacers across the viewport. Project
+		// normal contiguous overscan around the surviving row on this first cut.
+		bottom = prefix[passage] - mutation.sample.viewportOffset + sliceHeight;
+	} else if (restoring && restoreAnchor) {
 		// Only choose the surrounding slots here. The scroll write uses the
 		// actual record's DOM rect, not the slot estimate (a slot may group rows).
 		bottom = prefix[restoreIndex] - restoreAnchor.offsetPx + sliceHeight;
@@ -550,6 +582,13 @@ export function useTranscriptDomWindow({
 	// balances 1:1 even when the 16-dep measurement effect below skips.
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
+		committedEntries.current = entries;
+		if (!prepend || passage !== undefined) mutation?.commit();
+		if (passage !== undefined) {
+			// The old viewport state uses the pre-insertion prefix. Publish the
+			// corrected coordinates even if the projection was already exact.
+			viewportRef.current = EMPTY_VIEWPORT;
+		}
 		if (requested && contentPresent) {
 			// A full fallback just committed. Only if this model no longer owns
 			// the id AND the DOM confirms its absence may the pager forget it.
@@ -746,13 +785,21 @@ export function useTranscriptDomWindow({
 				setRevision((value) => value + 1);
 			});
 		};
+		let keyInFlight = false;
 		const scheduleViewportRefresh = () => {
 			if (scrollRaf !== 0) return;
 			scrollRaf = requestAnimationFrame(() => {
 				scrollRaf = 0;
 				if (generation.current !== capturedGeneration) return;
-				refresh(true);
+				keyInFlight = layout.nativeKeyActive?.() ?? false;
+				refresh(true, keyInFlight);
 			});
+		};
+		// Read the pager's decision in the frame, after both listeners ran.
+		// A stale scrollend during a repeat must not force a recut. If no end
+		// arrives, the next scroll still checks coverage and current ownership.
+		const scrollEnd = () => {
+			if (keyInFlight) scheduleViewportRefresh();
 		};
 		// Single persistent ResizeObserver across window shifts; delta slot
 		// observe/unobserve runs in `syncObserved` so scrolling never disconnects
@@ -840,7 +887,7 @@ export function useTranscriptDomWindow({
 		}
 		// Coalesce scroll viewport updates onto requestAnimationFrame rather than
 		// blocking passive scroll handlers with synchronous layout flushes.
-		// `layout.begin()` runs inside `refresh(true)` only when `setViewport` will
+		// `layout.begin()` runs inside `refresh` only when `setViewport` will
 		// actually fire, preventing unbalanced open transactions on no-op scrolls.
 		const scroll = scheduleViewportRefresh;
 		const focus = () =>
@@ -922,6 +969,7 @@ export function useTranscriptDomWindow({
 			setRevision((value) => value + 1);
 		};
 		region.addEventListener("scroll", scroll, { passive: true });
+		region.addEventListener("scrollend", scrollEnd);
 		region.addEventListener("focusin", focus);
 		region.addEventListener("focusout", focus);
 		document.addEventListener("selectionchange", select);
@@ -935,6 +983,7 @@ export function useTranscriptDomWindow({
 				observerRef.current = null;
 			observedNodesRef.current.clear();
 			region.removeEventListener("scroll", scroll);
+			region.removeEventListener("scrollend", scrollEnd);
 			region.removeEventListener("focusin", focus);
 			region.removeEventListener("focusout", focus);
 			document.removeEventListener("selectionchange", select);
