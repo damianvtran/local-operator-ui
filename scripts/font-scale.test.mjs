@@ -64,6 +64,8 @@ const bundle = await build({
 				rowLabel,
 				buildRenderedEntries,
 			} from "./src/renderer/src/features/settings/search/settings-search-index";
+			export { ThemeOptionTile } from "./src/renderer/src/features/settings/components/theme-selector";
+			export { TooltipProvider } from "./src/renderer/src/shared/components/ui/tooltip";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -872,4 +874,54 @@ test("FontSizeSetting reverts uncommitted document preview on unmount and commit
 		});
 		blurHost.remove();
 	}
+});
+
+test("D6: ThemeOptionTile constrains button and label row to its grid track for truncation at 135% scale", async (t) => {
+	const { createElement, ThemeOptionTile, TooltipProvider } = mod;
+	const host = await mount(
+		t,
+		createElement(
+			TooltipProvider,
+			null,
+			createElement(ThemeOptionTile, {
+				id: "localOperatorLight",
+				name: "Local Operator Light",
+				description: "Crisp light appearance.",
+				isSelected: false,
+				isTabStop: true,
+				onSelect: () => {},
+				onFocusTile: () => {},
+			}),
+		),
+	);
+
+	const button = host.querySelector("[data-theme-tile='localOperatorLight']");
+	assert.ok(button, "ThemeOptionTile button renders");
+	assert.equal(
+		button.classList.contains("w-full"),
+		true,
+		"tile button fills its grid cell rather than sizing to max-content",
+	);
+	assert.equal(
+		button.classList.contains("min-w-0"),
+		true,
+		"tile button allows shrinking inside its grid track",
+	);
+
+	const nameText = [...button.querySelectorAll("span")].find(
+		(span) =>
+			span.textContent === "Local Operator Light" && span.children.length === 0,
+	);
+	assert.ok(nameText, "tile name span renders");
+	assert.equal(nameText.classList.contains("truncate"), true);
+	assert.equal(nameText.classList.contains("min-w-0"), true);
+
+	const nameRow = nameText.parentElement;
+	assert.ok(nameRow, "tile name row wraps icon and label");
+	assert.equal(nameRow.classList.contains("flex"), true);
+	assert.equal(
+		nameRow.classList.contains("min-w-0"),
+		true,
+		"name row carries min-w-0 so its truncated child cannot overflow the tile",
+	);
 });
