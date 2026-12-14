@@ -243,10 +243,10 @@ export function TeamBridgeMessageEditor({
 				aria-label={label}
 				aria-describedby={describedBy}
 				aria-invalid={failure ? true : undefined}
-				className="min-h-16 resize-none text-[14px]"
+				className="min-h-16 resize-none text-body"
 			/>
 			{failure && (
-				<p id={errorId} role="alert" className="text-[12px] text-danger">
+				<p id={errorId} role="alert" className="text-meta text-danger">
 					{failureCopy}
 				</p>
 			)}
@@ -262,10 +262,10 @@ export function TeamBridgeMessageEditor({
 					dir={userTextDir(latest)}
 					className="m-0 min-w-0 border-hairline border-s-2 ps-3"
 				>
-					<figcaption className="text-[12px] text-ink-dim">
+					<figcaption className="text-meta text-ink-dim">
 						<bdi>{t("ui.teamBridge.messageEdit.latest_label")}</bdi>
 					</figcaption>
-					<blockquote className="m-0 whitespace-pre-wrap break-words text-[14px] text-ink-muted">
+					<blockquote className="m-0 whitespace-pre-wrap break-words text-body text-ink-muted">
 						{latest}
 					</blockquote>
 				</figure>
@@ -277,7 +277,7 @@ export function TeamBridgeMessageEditor({
 				    instead of squeezing the hint into a 5-6 line column. */}
 				<p
 					id={hintId}
-					className="min-w-0 grow basis-48 text-[12px] text-ink-dim leading-snug"
+					className="min-w-0 grow basis-48 text-meta text-ink-dim leading-snug"
 				>
 					<span>{t("ui.teamBridge.messageEdit.key_hint")}</span>{" "}
 					<span>{t("ui.teamBridge.messageEdit.no_notify_hint")}</span>

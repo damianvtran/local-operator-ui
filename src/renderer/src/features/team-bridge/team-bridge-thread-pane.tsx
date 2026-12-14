@@ -446,7 +446,7 @@ function TeamBridgeThreadPaneBody({
 				    line appears only when there is something to count. */}
 				{(state === "ready" || root?.reply_count !== undefined) &&
 					(root?.reply_count ?? replies.length) > 0 && (
-						<div className="px-5 py-3 text-[12px] text-ink-dim">
+						<div className="px-5 py-3 text-meta text-ink-dim">
 							{t("ui.teamBridge.replies.count", {
 								count: root?.reply_count ?? replies.length,
 							})}
@@ -487,7 +487,7 @@ function TeamBridgeThreadPaneBody({
 							<Spinner size="sm" label={t("ui.teamBridge.thread.loading")} />
 						</div>
 					) : state === "error" ? (
-						<div role="alert" className="px-5 py-6 text-[13px] text-ink-muted">
+						<div role="alert" className="px-5 py-6 text-body-sm text-ink-muted">
 							<p>{t("ui.teamBridge.thread.error")}</p>
 							<Button variant="ghost" size="sm" onClick={onRetry}>
 								{t("ui.teamBridge.list.retry")}
@@ -495,7 +495,7 @@ function TeamBridgeThreadPaneBody({
 						</div>
 					) : replies.length === 0 ? (
 						canStartThread ? (
-							<p className="px-5 py-6 text-[13px] text-ink-muted">
+							<p className="px-5 py-6 text-body-sm text-ink-muted">
 								{t("ui.teamBridge.replies.empty")}
 							</p>
 						) : null
@@ -545,13 +545,13 @@ function TeamBridgeThreadPaneBody({
 				)}
 			</ScrollArea>
 			{readOnly ? (
-				<p className="px-5 pb-4 text-[12px] text-ink-dim">
+				<p className="px-5 pb-4 text-meta text-ink-dim">
 					{t("ui.teamBridge.read_only.composer")}
 				</p>
 			) : (
 				<div className="shrink-0 px-4 pb-4">
 					{failed && (
-						<p role="alert" className="pb-1 text-[12px] text-danger">
+						<p role="alert" className="pb-1 text-meta text-danger">
 							{t("ui.teamBridge.composer.error")}
 						</p>
 					)}
@@ -559,7 +559,7 @@ function TeamBridgeThreadPaneBody({
 					   unsupported note; this alert is only for error-marked chips (R2-02). */}
 					<MentionNotice mentions={mentions} />
 					{imagesBlocked && images.blocked && !images.unsupported && (
-						<p role="alert" className="pb-1 text-[12px] text-danger">
+						<p role="alert" className="pb-1 text-meta text-danger">
 							{t("ui.teamBridge.attachments.send_blocked")}
 						</p>
 					)}
@@ -607,7 +607,7 @@ function TeamBridgeThreadPaneBody({
 										}
 									},
 								})}
-								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] text-ink outline-none placeholder:text-ink-dim"
+								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body text-ink outline-none placeholder:text-ink-dim"
 							/>
 						</MentionField>
 						<div className="flex items-center gap-2 px-2 pb-2">

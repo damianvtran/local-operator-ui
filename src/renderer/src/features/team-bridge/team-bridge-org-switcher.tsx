@@ -184,7 +184,7 @@ export const TeamBridgeOrgSwitcher: FC<{
 							<Building2 size={16} />
 						)}
 					</span>
-					<span className="min-w-0 flex-1 truncate font-semibold text-[15px]">
+					<span className="min-w-0 flex-1 truncate font-semibold text-body">
 						{title}
 					</span>
 					<ChevronDown

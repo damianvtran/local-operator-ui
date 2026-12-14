@@ -116,7 +116,8 @@ export const AttentionBadge = forwardRef<HTMLSpanElement, AttentionBadgeProps>(
 				data-attention-badge=""
 				data-attention-register={register}
 				className={cn(
-					placement === "corner" && "h-3.5 min-w-3.5 px-0.75 leading-none",
+					placement === "corner" &&
+						"h-3.5 min-h-0 min-w-3.5 px-0.75 py-0 leading-none [font-size:clamp(0.625rem,var(--text-meta-sm),0.75rem)]",
 					className,
 				)}
 				{...props}

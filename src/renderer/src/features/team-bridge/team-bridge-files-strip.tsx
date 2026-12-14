@@ -54,14 +54,14 @@ export function TeamBridgeFilesStrip({
 										aria-hidden="true"
 										className="mt-1 shrink-0 text-ink-muted group-open/file-name:rotate-90"
 									/>
-									<bdi className="block min-w-0 truncate text-sm text-ink group-open/file-name:whitespace-normal group-open/file-name:break-all">
+									<bdi className="block min-w-0 truncate text-body-sm text-ink group-open/file-name:whitespace-normal group-open/file-name:break-all">
 										{chip.file.name}
 									</bdi>
 								</summary>
 							</details>
 							<span
 								className={cn(
-									"text-xs",
+									"text-meta",
 									chip.status === "error" && state.enabled
 										? "text-danger"
 										: "text-ink-muted",
@@ -104,7 +104,7 @@ export function TeamBridgeFilesStrip({
 				))}
 			</ul>
 			{!state.enabled && (
-				<output className="pt-1 text-xs text-ink-muted">
+				<output className="pt-1 text-meta text-ink-muted">
 					{t("ui.teamBridge.files.unavailable")}
 				</output>
 			)}

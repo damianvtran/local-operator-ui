@@ -129,9 +129,7 @@ export const DetailLine = ({ row }: { row: SubagentRow }) => {
 	if (row.errorLine) {
 		return (
 			<span
-				className={cn(
-					"line-clamp-2 font-mono text-ink-muted text-mono-sm leading-4",
-				)}
+				className={cn("line-clamp-2 font-mono text-ink-muted text-mono-sm")}
 				title={row.errorLine}
 			>
 				{row.errorLine}
@@ -141,7 +139,7 @@ export const DetailLine = ({ row }: { row: SubagentRow }) => {
 	if (row.activity) {
 		return (
 			<span
-				className={cn("truncate text-ink-muted text-meta leading-4")}
+				className={cn("truncate text-ink-muted text-meta")}
 				title={row.activity}
 			>
 				{row.activity}
@@ -218,7 +216,7 @@ export const SubagentRowBody = ({
 			<div className={cn("flex items-baseline gap-2")}>
 				<span
 					className={cn(
-						"min-w-0 flex-1 truncate text-body-sm leading-5",
+						"min-w-0 flex-1 truncate text-body-sm",
 						mutedLabel
 							? "text-ink-muted transition-colors group-hover:text-ink"
 							: "text-ink",

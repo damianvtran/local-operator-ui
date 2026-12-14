@@ -20,6 +20,7 @@
  * rect move rather than by a poll.
  */
 
+import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import { useEffect, useRef } from "react";
 import { lastDeliveredContentRect } from "../hooks/use-browser-chrome";
 import {
@@ -288,6 +289,7 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 			};
 			const view = viewOf(current);
 			const theme = resolveTheme();
+			const fontScale = readFontScaleFromDocument(document.documentElement);
 			const dir: "ltr" | "rtl" =
 				window.getComputedStyle(document.documentElement).direction === "rtl"
 					? "rtl"
@@ -302,6 +304,7 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 				view,
 				label: current.label,
 				dir,
+				fontScale,
 				...(theme ? { theme } : {}),
 			};
 			if (pending) {

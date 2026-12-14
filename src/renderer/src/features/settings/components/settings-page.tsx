@@ -124,6 +124,7 @@ import { PrivacySection } from "./privacy-section";
 
 import { AgentAvatarSizeSetting } from "./agent-avatar-size-setting";
 import { AppearanceLayers } from "./appearance-layers";
+import { FontSizeSetting } from "./font-size-setting";
 import { KeyboardShortcutsSection } from "./keyboard-shortcuts-section";
 import { McpManagementSection } from "./mcp-management-section";
 import { NotificationsSection } from "./notifications-section";
@@ -402,6 +403,8 @@ export const SettingsPage: FC = () => {
 	const setTranscriptDisplayMode = useUiPreferencesStore(
 		(state) => state.setTranscriptDisplayMode,
 	);
+	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const setFontScale = useUiPreferencesStore((state) => state.setFontScale);
 	// The agent picture size, read raw and parsed where it is consumed (the
 	// rehydration rule `transcriptDisplayMode` above follows).
 	const agentAvatarSize = useUiPreferencesStore(
@@ -1372,6 +1375,11 @@ export const SettingsPage: FC = () => {
 							<AppearanceLayers
 								gallery={<ThemeSelector />}
 								glass={glass.state}
+							/>
+							<FontSizeSetting
+								searchRow="appearance.font-size"
+								value={fontScale}
+								onChange={setFontScale}
 							/>
 							{/*
 							 * The transcript display mode: this row changes how RESPONSES are

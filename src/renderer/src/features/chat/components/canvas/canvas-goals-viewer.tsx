@@ -104,7 +104,7 @@ const GoalHistoryRow: FC<{ entry: CanonicalGoalHistoryEntry }> = ({
 		<li className={cn("flex flex-col")}>
 			<Disclosure
 				disabled={!hasDetail}
-				rowClassName={cn("h-6 rounded-sm px-3 py-0")}
+				rowClassName={cn("min-h-6 rounded-sm px-3 py-0.5")}
 				summaryAlign="center"
 				triggerLabel={`${entry.text} — ${tag}`}
 				triggerTooltip={entry.text}
@@ -125,7 +125,7 @@ const GoalHistoryRow: FC<{ entry: CanonicalGoalHistoryEntry }> = ({
 						</span>
 						<span
 							className={cn(
-								"min-w-0 flex-1 truncate text-body-sm leading-5",
+								"min-w-0 flex-1 truncate text-body-sm",
 								done && "line-through text-ink-dim",
 							)}
 							title={entry.text}
@@ -148,7 +148,7 @@ const GoalHistoryRow: FC<{ entry: CanonicalGoalHistoryEntry }> = ({
 						 */
 						<span
 							aria-hidden={true}
-							className={cn("line-clamp-2 text-ink-muted text-meta leading-4")}
+							className={cn("line-clamp-2 text-ink-muted text-meta")}
 							title={entry.reason}
 						>
 							{entry.reason}

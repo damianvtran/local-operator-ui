@@ -629,6 +629,7 @@ export interface BrowserHostOptions {
 			theme?: "light" | "dark";
 			palette?: string | null;
 			paletteVars?: Record<string, string> | null;
+			fontScale?: number;
 			requesterLabels?: Readonly<Record<string, string>>;
 		}) => void;
 		close: () => void;
@@ -638,6 +639,7 @@ export interface BrowserHostOptions {
 			theme?: "light" | "dark";
 			palette?: string | null;
 			paletteVars?: Record<string, string> | null;
+			fontScale?: number;
 			requesterLabels?: Readonly<Record<string, string>>;
 		}) => void;
 		state: () => { available: boolean; open: boolean };
@@ -3145,7 +3147,16 @@ export class BrowserHost implements BrowserActionContext {
 			request.paletteVars && typeof request.paletteVars === "object"
 				? (request.paletteVars as Record<string, string>)
 				: null;
-		this.approvalsCard?.open({ locale, dir, theme, palette, paletteVars });
+		const fontScale =
+			typeof request.fontScale === "number" ? request.fontScale : undefined;
+		this.approvalsCard?.open({
+			locale,
+			dir,
+			theme,
+			palette,
+			paletteVars,
+			fontScale,
+		});
 		// The renderer discards the returned projection for the shield toggle
 		// (M2); the push is what makes aria-expanded and the button's selected
 		// style follow main. `onChanged` also re-renders a route that mounted
@@ -3195,6 +3206,9 @@ export class BrowserHost implements BrowserActionContext {
 						}
 					: {}),
 			...(labels ? { requesterLabels: labels } : {}),
+			...(typeof request.fontScale === "number"
+				? { fontScale: request.fontScale }
+				: {}),
 		});
 	}
 

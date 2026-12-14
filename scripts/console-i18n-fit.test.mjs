@@ -83,7 +83,7 @@ test("header reserves command cells while only summary text yields", () => {
 	assert.match(source, /min-w-\[3ch\] max-w-\[40%\] shrink-0/);
 	assert.match(source, /min-w-\[3ch\] truncate text-ink-muted text-mono-sm/);
 	assert.match(source, /flex min-w-0 flex-1 items-center justify-end gap-1/);
-	assert.match(source, /min-w-0 shrink whitespace-nowrap px-1 text-xs/);
+	assert.match(source, /min-w-0 shrink whitespace-nowrap px-1 text-meta/);
 	assert.match(source, /aria-label=\{capacityDescription\}/);
 	assert.match(source, /<span className="min-w-0 truncate">/);
 	assert.equal(

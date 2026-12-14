@@ -273,7 +273,7 @@ const useHeaderAvatar = (
 	};
 };
 
-const NO_MARK_ROW = "h-5";
+const NO_MARK_ROW = "min-h-5";
 
 type HeaderAvatarParts = { avatar: ReactNode; rowClassName: string };
 
@@ -930,7 +930,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 				{({ avatar, rowClassName }) => (
 					<div
 						className={cn(
-							"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip",
+							"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip leading-snug",
 							rowClassName,
 						)}
 					>

@@ -162,6 +162,7 @@ export interface AddressListProjectionV2 {
 	dir: "ltr" | "rtl";
 	theme: AddressListTheme | null;
 	themeFact: AddressListThemeFact;
+	fontScale?: number;
 }
 
 /**
@@ -184,6 +185,7 @@ export interface AddressListProjectionV1 {
 	dir: "ltr" | "rtl";
 	theme: AddressListTheme | null;
 	themeFact: AddressListThemeFact;
+	fontScale?: number;
 }
 
 export type AddressListProjection =
@@ -213,6 +215,7 @@ const PROJECTION_KEYS_V1 = new Set([
 	"label",
 	"dir",
 	"theme",
+	"fontScale",
 ]);
 const PROJECTION_KEYS_V2 = new Set([
 	"v",
@@ -226,6 +229,7 @@ const PROJECTION_KEYS_V2 = new Set([
 	"label",
 	"dir",
 	"theme",
+	"fontScale",
 ]);
 const ANCHOR_KEYS = ["x", "width"] as const;
 const RECT_KEYS = ["x", "y", "width", "height"] as const;
@@ -498,6 +502,15 @@ export function sanitizeProjection(raw: unknown): AddressListSanitizeResult {
 		return { ok: false, reason: "bad_dir" };
 	}
 	const { theme, fact } = sanitizeTheme(raw.theme);
+	const rawFontScale = raw.fontScale;
+	let fontScale = 1;
+	if (rawFontScale !== undefined) {
+		if (typeof rawFontScale !== "number" || !Number.isFinite(rawFontScale)) {
+			return { ok: false, reason: "bad_font_scale" };
+		}
+		const clamped = Math.min(1.35, Math.max(0.85, rawFontScale));
+		fontScale = Number((Math.round(clamped * 20) / 20).toFixed(2));
+	}
 
 	if (version === 2) {
 		if (anchor === null) return { ok: false, reason: "bad_anchor" };
@@ -516,6 +529,7 @@ export function sanitizeProjection(raw: unknown): AddressListSanitizeResult {
 				dir: raw.dir,
 				theme,
 				themeFact: fact,
+				fontScale,
 			},
 		};
 	}
@@ -536,6 +550,7 @@ export function sanitizeProjection(raw: unknown): AddressListSanitizeResult {
 			dir: raw.dir,
 			theme,
 			themeFact: fact,
+			fontScale,
 		},
 	};
 }
@@ -811,6 +826,7 @@ export interface AddressListViewModel {
 	 * (a hidden window can defer one for a second); the view is a paint box. */
 	height: number;
 	theme: AddressListTheme;
+	fontScale: number;
 }
 
 export function addressListViewModel(
@@ -827,6 +843,11 @@ export function addressListViewModel(
 		control: "#3a4048",
 	};
 	const theme = projection.theme ?? fallback;
+	const fontScale =
+		typeof projection.fontScale === "number" &&
+		Number.isFinite(projection.fontScale)
+			? projection.fontScale
+			: 1;
 	return {
 		v: 1,
 		seq: projection.seq,
@@ -836,5 +857,6 @@ export function addressListViewModel(
 		view: projection.view,
 		height: addressListHeightFor(projection.view),
 		theme,
+		fontScale,
 	};
 }

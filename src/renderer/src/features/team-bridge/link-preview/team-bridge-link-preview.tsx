@@ -153,7 +153,7 @@ const TEXT_GROUP_CLASS = cn("flex min-w-0 flex-col gap-1");
  * column: it does not lower the min-content width.
  */
 const TITLE_CLASS = cn(
-	"line-clamp-2 font-medium text-body-sm text-ink leading-5",
+	"line-clamp-2 font-medium text-body-sm text-ink leading-snug",
 	"[overflow-wrap:anywhere]",
 );
 

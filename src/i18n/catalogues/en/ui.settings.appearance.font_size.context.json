@@ -1,0 +1,68 @@
+{
+	"ui.settings.appearance.font_size.label": {
+		"role": "Slider label in Settings > Appearance",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "One line beside the percentage readout; English is 9 characters.",
+		"note": "Controls the global proportional font scale across the application."
+	},
+	"ui.settings.appearance.font_size.description": {
+		"role": "Help paragraph under the slider label",
+		"tone": "Plain, concise present tense.",
+		"length": "One or two short sentences wrapping in the settings column.",
+		"note": "Explains which surfaces scale (sidebars, conversations, composer, code) and clarifies that layout geometry (panel widths and spacing) stays fixed."
+	},
+	"ui.settings.appearance.font_size.value": {
+		"role": "Compact numeric readout beside the slider label when non-default",
+		"tone": "Short, numeric.",
+		"length": "Under 8 characters.",
+		"note": "Displayed when the user selects any scale other than 100% (range 85-135 in steps of 5).",
+		"placeholders": {
+			"value": "Whole number percentage from 85 to 135 in steps of 5"
+		}
+	},
+	"ui.settings.appearance.font_size.value_default": {
+		"role": "Numeric readout beside the slider label at the 100% default",
+		"tone": "Short, neutral.",
+		"length": "Under 24 characters.",
+		"note": "Shown instead of the bare percentage when the slider is at its 100% default so the user knows no custom scaling is active.",
+		"placeholders": {
+			"value": "Whole number percentage (100 at the default step)"
+		}
+	},
+	"ui.settings.appearance.font_size.aria_value": {
+		"role": "Accessible aria-valuetext for the slider when non-default",
+		"tone": "Plain spoken reading.",
+		"length": "Under 24 characters.",
+		"note": "Spoken by screen readers as the user drags or steps the range input to a non-default percentage.",
+		"placeholders": {
+			"value": "Whole number percentage from 85 to 135 in steps of 5"
+		}
+	},
+	"ui.settings.appearance.font_size.aria_value_default": {
+		"role": "Accessible aria-valuetext for the slider at the 100% default",
+		"tone": "Plain spoken reading.",
+		"length": "Under 32 characters.",
+		"note": "Spoken by screen readers when the slider is at the 100% default step.",
+		"placeholders": {
+			"value": "Whole number percentage (100 at the default step)"
+		}
+	},
+	"ui.settings.appearance.font_size.start": {
+		"role": "Axis end label under the minimum end of the slider",
+		"tone": "One word, sentence case.",
+		"length": "One word; English is 7 characters.",
+		"note": "Labels the 85% minimum end of the font-size slider."
+	},
+	"ui.settings.appearance.font_size.end": {
+		"role": "Axis end label under the maximum end of the slider",
+		"tone": "One word, sentence case.",
+		"length": "One word; English is 6 characters.",
+		"note": "Labels the 135% maximum end of the font-size slider."
+	},
+	"ui.settings.appearance.font_size.reset": {
+		"role": "Quiet link action button beside the readout when non-default",
+		"tone": "Concise imperative in sentence case.",
+		"length": "Short link label; English is 16 characters.",
+		"note": "Rendered only when the font size differs from 100%; clicking resets the scale to 100% and returns focus to the slider."
+	}
+}

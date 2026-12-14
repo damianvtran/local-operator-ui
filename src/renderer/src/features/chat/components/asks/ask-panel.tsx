@@ -1581,7 +1581,7 @@ const AskRow = ({
 										disabled={busy || !changeReady}
 										onClick={confirmChange}
 										className={cn(
-											"rounded-md border px-3 py-1.5 text-sm",
+											"rounded-md border px-3 py-1.5 text-body-sm",
 											busy || !changeReady
 												? "border-hairline bg-surface text-ink-dim"
 												: "border-control text-ink hover:bg-sunken",

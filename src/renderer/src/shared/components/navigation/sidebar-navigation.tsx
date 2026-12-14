@@ -370,7 +370,7 @@ export const StripFeedKeeper: FC = () => {
 // Destinations split the row and button to leave room for a sibling menu.
 // New chat and More are their own rows. All three inherit the same body type.
 const DESTINATION_ROW =
-	"flex h-[30px] w-full items-center rounded-md transition-colors duration-fast ease-out-quart";
+	"flex min-h-[30px] w-full items-center rounded-md py-1 transition-colors duration-fast ease-out-quart";
 const EXPANDED_BUTTON_SPACING = "gap-2 px-2";
 const STANDALONE_ROW = cn("group", DESTINATION_ROW, EXPANDED_BUTTON_SPACING);
 

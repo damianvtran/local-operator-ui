@@ -63,6 +63,7 @@ const TYPOGRAPHY_REGIME_VARS = [
 	"--text-display--line-height",
 	"--text-display--font-weight",
 	"--text-display--letter-spacing",
+	"--lo-font-scale",
 	"--lo-display-scale",
 	"--lo-display-font",
 ] as const;
@@ -1101,7 +1102,7 @@ export function useTranscriptDomWindow({
 			)
 				theme.observe(ancestor, {
 					attributes: true,
-					attributeFilter: ["class", "style", "data-theme"],
+					attributeFilter: ["class", "style", "data-theme", "data-font-scale"],
 				});
 		}
 		return () => {

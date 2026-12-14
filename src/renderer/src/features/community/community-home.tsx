@@ -103,7 +103,7 @@ const RailRow: FC<{
 			onClick={onSelect}
 			{...attr}
 			className={cn(
-				"flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-[13px]",
+				"flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-body-sm",
 				selected
 					? "bg-elevated text-ink"
 					: unread > 0
@@ -176,7 +176,7 @@ export const CommunityRailView: FC<{
 					data-community-action="browse"
 					aria-keyshortcuts={browseShortcutAria}
 					onClick={onBrowse}
-					className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-[13px] text-ink-muted hover:bg-surface"
+					className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-body-sm text-ink-muted hover:bg-surface"
 				>
 					<Search size={13} aria-hidden="true" />
 					<span className="flex-1 text-start">
@@ -273,7 +273,7 @@ export const CommunityChannelHeader: FC<{
 		) : (
 			<Hash size={15} aria-hidden="true" className="text-ink-dim" />
 		)}
-		<h1 className="truncate text-[15px] font-medium text-ink">
+		<h1 className="truncate text-heading font-medium text-ink">
 			{channel?.name ?? t("ui.community.channel.pick")}
 		</h1>
 		<span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-hairline px-1.5 text-meta-sm text-ink-muted">
@@ -306,10 +306,10 @@ export const CommunityRequestsPane: FC = () => {
 			>
 				<Inbox size={16} />
 			</span>
-			<h1 className="text-[15px] font-medium text-ink">
+			<h1 className="text-heading font-medium text-ink">
 				{t("ui.community.requests.title")}
 			</h1>
-			<p className="mt-2 max-w-sm text-[13px] text-ink-muted">
+			<p className="mt-2 max-w-sm text-body-sm text-ink-muted">
 				{t("ui.community.requests.placeholder")}
 			</p>
 		</div>

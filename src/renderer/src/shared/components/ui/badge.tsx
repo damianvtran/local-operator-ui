@@ -127,9 +127,10 @@ const badgeVariants = cva(
 				pill: "rounded-full",
 			},
 			size: {
-				/** Fixed height, a minimum width, and tabular digits so the mark does not
-				 * change width as the count is decided down. */
-				count: "h-4 min-w-4 justify-center px-1 tabular-nums",
+				/** Minimum 16px height/width with tabular digits so the mark grows
+				 * cleanly at larger font scales without clipping or width jitter. */
+				count:
+					"min-h-4 min-w-4 justify-center px-1 py-0.5 leading-none tabular-nums",
 			},
 		},
 		defaultVariants: { variant: "neutral", shape: "rounded" },

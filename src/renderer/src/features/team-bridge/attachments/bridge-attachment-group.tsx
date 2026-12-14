@@ -403,7 +403,7 @@ function AttachmentChip({
 				<Icon size={16} aria-hidden="true" className="text-ink-muted" />
 			</span>
 			<span className="min-w-0 flex-1">
-				<span className="block truncate font-medium text-[13px] text-ink">
+				<span className="block truncate font-medium text-body-sm text-ink">
 					{name}
 				</span>
 				{meta && (
@@ -660,7 +660,7 @@ export function BridgeFileCardView({
 	 */
 	const failed = available && phase === "failed";
 	const body = (
-		<span className="min-w-0 flex-1 text-[13px]">
+		<span className="min-w-0 flex-1 text-body-sm">
 			{name ? (
 				<FileNameLabel
 					id={previewIssue ? nameId : undefined}
@@ -875,7 +875,7 @@ export function BridgeFileGroup({
 					<span className={cn(CHIP_TILE_CLASS, "text-ink-muted")}>
 						<FileIcon size={16} aria-hidden="true" />
 					</span>
-					<span className="min-w-0 flex-1 text-[13px]">
+					<span className="min-w-0 flex-1 text-body-sm">
 						<span dir="auto" className="block truncate font-medium text-ink">
 							{t("ui.teamBridge.fileCard.list", { count: unseen })}
 						</span>

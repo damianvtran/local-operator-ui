@@ -140,7 +140,7 @@ const OverviewTodoRow: FC<{ item: TodoItemView }> = ({ item }) => {
 				<span
 					title={item.text}
 					className={cn(
-						"truncate text-body-sm leading-5",
+						"truncate text-body-sm",
 						TODO_INK[item.status],
 						settled && "line-through",
 					)}
@@ -150,7 +150,7 @@ const OverviewTodoRow: FC<{ item: TodoItemView }> = ({ item }) => {
 				{blockedReason && (
 					<span
 						title={item.reason ?? undefined}
-						className="line-clamp-2 text-ink-muted text-meta leading-4"
+						className="line-clamp-2 text-ink-muted text-meta"
 					>
 						{blockedReason}
 					</span>
@@ -347,7 +347,7 @@ const SubagentHoverCardBody: FC<{
 						<p
 							dir="auto"
 							className={cn(
-								"line-clamp-4 break-words font-mono text-ink-muted text-mono-sm leading-4",
+								"line-clamp-4 break-words font-mono text-ink-muted text-mono-sm",
 								USER_CONTENT_CLASS,
 							)}
 						>
@@ -357,7 +357,7 @@ const SubagentHoverCardBody: FC<{
 						<p
 							dir="auto"
 							className={cn(
-								"line-clamp-3 break-words text-ink-muted text-meta leading-4",
+								"line-clamp-3 break-words text-ink-muted text-meta",
 								USER_CONTENT_CLASS,
 							)}
 						>

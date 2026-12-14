@@ -3,12 +3,12 @@ import { subscribeLocale, t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { resolveAppearance } from "@shared/themes/appearance";
-import { captureTheme } from "@shared/themes/terminal-theme";
 import {
-	TERMINAL_FONT_SIZE,
+	captureTheme,
 	measureCell,
 	readTerminalTheme,
 	terminalFontFamily,
+	terminalFontSize,
 } from "@shared/themes/terminal-theme";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
@@ -294,7 +294,7 @@ export const ConsoleMirror: FC<ConsoleMirrorProps> = ({
 				initialMode === "capture" ? undefined : host,
 			),
 			fontFamily: terminalFontFamily(),
-			fontSize: TERMINAL_FONT_SIZE,
+			fontSize: terminalFontSize(document.documentElement),
 			allowProposedApi: true,
 			cursorBlink: initialMode === "interactive",
 			/*
@@ -695,6 +695,10 @@ export const ConsoleMirror: FC<ConsoleMirrorProps> = ({
 				themeMode,
 				mode === "capture" ? undefined : host,
 			);
+			const nextFontSize = terminalFontSize(document.documentElement);
+			if (terminal.options.fontSize !== nextFontSize) {
+				terminal.options.fontSize = nextFontSize;
+			}
 		};
 		/**
 		 * THE MODE TRANSITION, APPLIED TO THE TERMINAL THAT IS ALREADY THERE.
@@ -720,7 +724,10 @@ export const ConsoleMirror: FC<ConsoleMirrorProps> = ({
 			if (!report) return;
 			const rect = host.getBoundingClientRect();
 			if (rect.width <= 0 || rect.height <= 0) return;
-			const cell = measureCell(terminalFontFamily(), TERMINAL_FONT_SIZE);
+			const cell = measureCell(
+				terminalFontFamily(),
+				terminalFontSize(document.documentElement),
+			);
 			report({
 				contentRect: {
 					x: rect.left,
@@ -750,7 +757,13 @@ export const ConsoleMirror: FC<ConsoleMirrorProps> = ({
 		const theme = new MutationObserver(refresh);
 		theme.observe(document.documentElement, {
 			attributes: true,
-			attributeFilter: ["data-theme", "class", "data-glass", "style"],
+			attributeFilter: [
+				"data-theme",
+				"class",
+				"data-glass",
+				"data-font-scale",
+				"style",
+			],
 		});
 		return () => {
 			resize.disconnect();

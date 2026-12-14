@@ -76,7 +76,7 @@ export const TeamBridgeComposeBar: FC<{
 	return (
 		<div className="relative shrink-0 px-5 pt-3 pb-2">
 			<div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg bg-elevated px-2 py-1">
-				<span className="pe-1 text-[13px] text-ink-dim">
+				<span className="pe-1 text-body-sm text-ink-dim">
 					{t("ui.teamBridge.compose.to")}
 				</span>
 				{recipients.map((recipient) => {
@@ -84,7 +84,7 @@ export const TeamBridgeComposeBar: FC<{
 					return (
 						<span
 							key={recipientKey(recipient)}
-							className="flex h-6 items-center gap-1 rounded-md bg-accent-wash pe-0.5 ps-1.5 text-[13px] text-ink"
+							className="flex min-h-6 items-center gap-1 rounded-md bg-accent-wash py-0.5 pe-0.5 ps-1.5 text-body-sm text-ink"
 						>
 							{member ? (
 								<TeamBridgeProfileCard
@@ -194,7 +194,7 @@ export const TeamBridgeComposeBar: FC<{
 							onChange(recipients.slice(0, -1));
 						}
 					}}
-					className="h-7 min-w-32 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-dim"
+					className="min-h-7 min-w-32 flex-1 bg-transparent py-0.5 text-body-sm text-ink outline-none placeholder:text-ink-dim"
 				/>
 			</div>
 			{showList && (
@@ -225,7 +225,7 @@ export const TeamBridgeComposeBar: FC<{
 								onClick={() => add(option)}
 								onMouseEnter={() => setActive(index)}
 								className={cn(
-									"flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-start text-[13px]",
+									"flex min-h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 py-1 text-start text-body-sm",
 									index === active ? "bg-row-hover text-ink" : "text-ink-muted",
 								)}
 							>

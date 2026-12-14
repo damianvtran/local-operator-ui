@@ -17,6 +17,10 @@
  * header and a sticky footer, so the native view's clamped height never cuts a
  * decision off mid-glyph and never hides the failure line.
  */
+:root {
+	--lo-font-scale: 1;
+}
+
 html,
 body {
 	margin: 0;
@@ -72,7 +76,7 @@ html[data-opaque="1"] #approvals-card {
 	margin: 0;
 	padding: 8px 12px 0;
 	color: var(--lo-ink-muted);
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 	font-weight: 500;
 	line-height: 1.3;
 	letter-spacing: 0.02em;
@@ -88,7 +92,7 @@ html[data-opaque="1"] #approvals-card {
 .card-header h1 {
 	flex: 1;
 	margin: 0;
-	font-size: 13px;
+	font-size: calc(13px * var(--lo-font-scale, 1));
 	font-weight: 600;
 	line-height: 1.4;
 	color: var(--lo-ink);
@@ -115,7 +119,7 @@ html[data-opaque="1"] #approvals-card {
 	/* The app's 28px control ladder; the earlier 19px button read as a tag. */
 	min-height: 28px;
 	padding: 0 8px;
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 }
 
 .card-close-x-hidden {
@@ -219,7 +223,7 @@ html[data-opaque="1"] #approvals-card {
 	flex: 1;
 	margin: 0;
 	color: var(--lo-ink);
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	line-height: 1.45;
 }
 
@@ -243,14 +247,14 @@ html[data-opaque="1"] #approvals-card {
 .card-request-line {
 	margin: 4px 0 0;
 	color: var(--lo-ink-muted);
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 }
 
 .card-origin {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	color: var(--lo-ink);
 	overflow-wrap: anywhere;
 }
@@ -258,7 +262,7 @@ html[data-opaque="1"] #approvals-card {
 .card-expiry {
 	margin: 4px 0 0;
 	color: var(--lo-ink-dim);
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 	line-height: 1.4;
 }
 
@@ -272,7 +276,7 @@ html[data-opaque="1"] #approvals-card {
 	background: var(--lo-accent);
 	color: var(--lo-on-accent);
 	font: inherit;
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	font-weight: 600;
 	cursor: pointer;
 }
@@ -300,7 +304,7 @@ html[data-opaque="1"] #approvals-card {
 	min-height: 1.4em;
 	overflow-y: auto;
 	color: var(--lo-ink-dim);
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 	line-height: 1.4;
 	/* Keep gutter width stable when scopes start overflowing. A visible track
 	 * and border mark the explanation as scrollable without moving targets. */
@@ -336,7 +340,7 @@ html[data-opaque="1"] #approvals-card {
 	background: transparent;
 	color: var(--lo-ink);
 	font: inherit;
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	line-height: 1.35;
 	text-align: start;
 	cursor: pointer;
@@ -361,7 +365,7 @@ html[data-opaque="1"] #approvals-card {
 	width: 100%;
 	min-height: 28px;
 	padding: 4px 8px;
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 }
 
 /*
@@ -407,14 +411,14 @@ html[dir="rtl"] .card-review::after {
 }
 
 .card-row-origin {
-	font-size: 12px;
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }
 
 .card-row-meta {
 	color: var(--lo-ink-dim);
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }
@@ -422,6 +426,6 @@ html[dir="rtl"] .card-review::after {
 .card-error {
 	margin: 0 0 6px;
 	color: var(--lo-danger);
-	font-size: 11px;
+	font-size: calc(11px * var(--lo-font-scale, 1));
 	line-height: 1.4;
 }

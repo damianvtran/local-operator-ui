@@ -1,6 +1,15 @@
 import { t } from "../../../../i18n/messages";
 import type { ThemeCollection, ThemeName, ThemeOption } from "../types/theme";
 import { createBaseTheme } from "./base-theme";
+import {
+	DEFAULT_FONT_SCALE,
+	FONT_SCALE_STEP,
+	MAX_FONT_SCALE,
+	MIN_FONT_SCALE,
+	applyFontScaleToDocument,
+	readFontScaleFromDocument,
+	sanitizeFontScale,
+} from "./font-scale";
 import type { ThemeDefinition } from "./palette-contract";
 import { alucard } from "./palettes/alucard";
 import { arcade } from "./palettes/arcade";
@@ -289,6 +298,22 @@ if (
 	applyThemeToDocument(DEFAULT_THEME);
 }
 
+if (
+	typeof document !== "undefined" &&
+	!document.documentElement.dataset.fontScale
+) {
+	applyFontScaleToDocument(DEFAULT_FONT_SCALE);
+}
+
+export {
+	DEFAULT_FONT_SCALE,
+	FONT_SCALE_STEP,
+	MAX_FONT_SCALE,
+	MIN_FONT_SCALE,
+	applyFontScaleToDocument,
+	readFontScaleFromDocument,
+	sanitizeFontScale,
+};
 export type { ThemeName, ThemeOption };
 
 /*

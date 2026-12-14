@@ -5989,7 +5989,7 @@ test("composer chips say their own state: Attached, Upload failed, Not uploaded"
 		const lines = [...element.querySelectorAll("[data-file-chip]")].map(
 			(chip) => [
 				chip.dataset.fileChip,
-				chip.querySelector("span.text-xs").textContent,
+				chip.querySelector("span.text-meta").textContent,
 			],
 		);
 		await act(async () => root.unmount());
