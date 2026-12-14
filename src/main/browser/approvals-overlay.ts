@@ -438,7 +438,10 @@ export class ApprovalsOverlayController {
 			this.theme = input.theme;
 		}
 		if ("palette" in input) this.adoptPalette(input);
-		if (typeof input.fontScale === "number") {
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
 			this.fontScale = sanitizeApprovalsFontScale(input.fontScale);
 		}
 		if (input.requesterLabels) {
@@ -589,7 +592,10 @@ export class ApprovalsOverlayController {
 			this.theme = input.theme;
 		}
 		if ("palette" in input) this.adoptPalette(input);
-		if (typeof input.fontScale === "number") {
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
 			this.fontScale = sanitizeApprovalsFontScale(input.fontScale);
 		}
 		if (input.requesterLabels) {
@@ -697,7 +703,10 @@ export class ApprovalsOverlayController {
 			this.adoptPalette(input);
 			changed = true;
 		}
-		if (typeof input.fontScale === "number") {
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
 			const nextScale = sanitizeApprovalsFontScale(input.fontScale);
 			if (nextScale !== this.fontScale) {
 				this.fontScale = nextScale;

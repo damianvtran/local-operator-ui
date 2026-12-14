@@ -3148,7 +3148,10 @@ export class BrowserHost implements BrowserActionContext {
 				? (request.paletteVars as Record<string, string>)
 				: null;
 		const fontScale =
-			typeof request.fontScale === "number" ? request.fontScale : undefined;
+			typeof request.fontScale === "number" &&
+			Number.isFinite(request.fontScale)
+				? request.fontScale
+				: undefined;
 		this.approvalsCard?.open({
 			locale,
 			dir,
@@ -3206,7 +3209,8 @@ export class BrowserHost implements BrowserActionContext {
 						}
 					: {}),
 			...(labels ? { requesterLabels: labels } : {}),
-			...(typeof request.fontScale === "number"
+			...(typeof request.fontScale === "number" &&
+			Number.isFinite(request.fontScale)
 				? { fontScale: request.fontScale }
 				: {}),
 		});

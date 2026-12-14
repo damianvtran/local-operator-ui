@@ -50,10 +50,9 @@ export function findScrollableAncestor(
 		if (typeof getComputedStyle === "function") {
 			const overflowY = getComputedStyle(node).overflowY;
 			if (
-				(overflowY === "auto" ||
-					overflowY === "scroll" ||
-					overflowY === "overlay") &&
-				node.scrollHeight > node.clientHeight
+				overflowY === "auto" ||
+				overflowY === "scroll" ||
+				overflowY === "overlay"
 			) {
 				return node;
 			}
@@ -104,6 +103,10 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 	const sliderId = useId();
 	const descriptionId = useId();
 	const sliderRef = useRef<HTMLInputElement | null>(null);
+	const committedRef = useRef(committed);
+	committedRef.current = committed;
+	const previewRef = useRef(onPreview);
+	previewRef.current = onPreview;
 	const latestScaleRef = useRef(shownScale);
 	latestScaleRef.current = shownScale;
 	const draggingRef = useRef(false);
@@ -114,6 +117,17 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 		() => () => {
 			pointerCleanupRef.current?.();
 			pointerCleanupRef.current = null;
+			// Revert any live preview if the row unmounts mid-drag or mid-key-step so
+			// the document root is never left stranded at an uncommitted scale.
+			if (
+				draggingRef.current ||
+				keyPendingRef.current ||
+				latestScaleRef.current !== committedRef.current
+			) {
+				draggingRef.current = false;
+				keyPendingRef.current = false;
+				(previewRef.current ?? applyFontScaleToDocument)(committedRef.current);
+			}
 		},
 		[],
 	);
@@ -128,7 +142,14 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 			} else {
 				applyFontScaleToDocument(nextScale);
 			}
-			if (slider && scroller && beforeTop !== null) {
+			// Check overflow after the preview write so anchoring also covers the
+			// non-overflowing -> overflowing transition when scaling up.
+			if (
+				slider &&
+				scroller &&
+				beforeTop !== null &&
+				scroller.scrollHeight > scroller.clientHeight
+			) {
 				const afterTop = slider.getBoundingClientRect().top;
 				const delta = afterTop - beforeTop;
 				if (delta !== 0) {
@@ -144,14 +165,17 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 			const safe = sanitizeFontScale(nextScale);
 			setDraftScale(null);
 			latestScaleRef.current = safe;
-			if (safe !== committed) {
+			if (safe !== committedRef.current) {
+				committedRef.current = safe;
 				onChange(safe);
 			} else {
-				applyAnchoredPreview(committed);
+				applyAnchoredPreview(committedRef.current);
 			}
 		},
-		[applyAnchoredPreview, committed, onChange],
+		[applyAnchoredPreview, onChange],
 	);
+	const commitScaleRef = useRef(commitScale);
+	commitScaleRef.current = commitScale;
 
 	const handlePointerDown = (event: PointerEvent<HTMLInputElement>) => {
 		if (event.button !== 0) return;
@@ -160,16 +184,19 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 		const finishDrag = () => {
 			window.removeEventListener("pointerup", finishDrag);
 			window.removeEventListener("pointercancel", finishDrag);
+			window.removeEventListener("blur", finishDrag);
 			pointerCleanupRef.current = null;
 			draggingRef.current = false;
-			commitScale(latestScaleRef.current);
+			commitScaleRef.current(latestScaleRef.current);
 		};
 		pointerCleanupRef.current = () => {
 			window.removeEventListener("pointerup", finishDrag);
 			window.removeEventListener("pointercancel", finishDrag);
+			window.removeEventListener("blur", finishDrag);
 		};
 		window.addEventListener("pointerup", finishDrag);
 		window.addEventListener("pointercancel", finishDrag);
+		window.addEventListener("blur", finishDrag);
 	};
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -199,10 +226,11 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 		keyPendingRef.current = false;
 		applyAnchoredPreview(DEFAULT_FONT_SCALE);
 		// Move keyboard focus back to the slider before the Reset button unmounts.
-		sliderRef.current?.focus();
+		sliderRef.current?.focus({ preventScroll: true });
 		setDraftScale(null);
 		latestScaleRef.current = DEFAULT_FONT_SCALE;
-		if (committed !== DEFAULT_FONT_SCALE) {
+		if (committedRef.current !== DEFAULT_FONT_SCALE) {
+			committedRef.current = DEFAULT_FONT_SCALE;
 			onChange(DEFAULT_FONT_SCALE);
 		}
 	};
@@ -230,13 +258,17 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 			className="flex flex-col"
 		>
 			<div className="flex min-h-6 items-center justify-between gap-3">
-				<label htmlFor={sliderId} className="text-body text-ink">
+				<label
+					htmlFor={sliderId}
+					data-search-label=""
+					className="text-body text-ink"
+				>
 					{t("ui.settings.appearance.font_size.label")}
 				</label>
 				<div className="flex shrink-0 items-center gap-3">
 					{!isDefault && (
 						<Button
-							variant="linkQuiet"
+							variant="link"
 							data-font-size-reset=""
 							onClick={handleReset}
 							className="min-h-6 text-meta"
@@ -263,7 +295,7 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 				<span
 					aria-hidden="true"
 					data-font-size-default-tick=""
-					className="pointer-events-none absolute start-[calc(8px+(100%-16px)*0.3)] top-1/2 h-2 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-control rtl:translate-x-1/2"
+					className="pointer-events-none absolute start-[calc(8px+(100%-16px)*0.3)] top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-control rtl:translate-x-1/2"
 				/>
 				<input
 					ref={sliderRef}
@@ -296,7 +328,7 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 					}}
 					style={{ "--fill": `${fillPct}%` } as CSSProperties}
 					className={cn(
-						"relative z-[1] h-6 w-full cursor-pointer appearance-none bg-transparent bg-center bg-no-repeat",
+						"relative z-[1] h-6 w-full cursor-pointer appearance-none rounded-sm bg-transparent bg-center bg-no-repeat",
 						"bg-[length:100%_6px]",
 						"bg-[linear-gradient(to_right,var(--color-accent)_0_var(--fill),var(--color-sunken)_var(--fill)_100%)]",
 						"rtl:bg-[linear-gradient(to_left,var(--color-accent)_0_var(--fill),var(--color-sunken)_var(--fill)_100%)]",

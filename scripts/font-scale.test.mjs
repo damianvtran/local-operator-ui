@@ -60,6 +60,10 @@ const bundle = await build({
 				FontSizeSetting,
 				findScrollableAncestor,
 			} from "./src/renderer/src/features/settings/components/font-size-setting";
+			export {
+				rowLabel,
+				buildRenderedEntries,
+			} from "./src/renderer/src/features/settings/search/settings-search-index";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -542,6 +546,13 @@ test("FontSizeSetting Reset returns focus to the slider before unmounting and co
 	const reset = host.querySelector("[data-font-size-reset]");
 	assert.ok(reset, "Reset button is visible when scaled away from 100%");
 
+	const focusCalls = [];
+	const nativeFocus = slider.focus.bind(slider);
+	slider.focus = (options) => {
+		focusCalls.push(options);
+		return nativeFocus(options);
+	};
+
 	await act(async () => {
 		reset.focus();
 		reset.click();
@@ -555,6 +566,11 @@ test("FontSizeSetting Reset returns focus to the slider before unmounting and co
 		document.activeElement,
 		slider,
 		"focus moves to the slider before Reset unmounts",
+	);
+	assert.deepEqual(
+		focusCalls,
+		[{ preventScroll: true }],
+		"Reset focuses the slider without triggering a scroll jump",
 	);
 });
 
@@ -612,4 +628,248 @@ test("FontSizeSetting scroll-anchors the nearest scrollable ancestor during live
 		224,
 		"scrollTop compensates for the exact +24px layout shift so the thumb stays pinned",
 	);
+});
+
+test("FontSizeSetting scroll-anchors across the non-overflowing to overflowing transition", async (t) => {
+	const { createElement, FontSizeSetting, findScrollableAncestor } = mod;
+	const scroller = document.createElement("div");
+	scroller.style.overflowY = "auto";
+	let currentScrollHeight = 400;
+	Object.defineProperty(scroller, "scrollHeight", {
+		get: () => currentScrollHeight,
+		configurable: true,
+	});
+	Object.defineProperty(scroller, "clientHeight", {
+		value: 400,
+		configurable: true,
+	});
+	scroller.scrollTop = 0;
+	document.body.append(scroller);
+
+	const inner = document.createElement("div");
+	scroller.append(inner);
+	t.after(() => scroller.remove());
+
+	let currentTop = 300;
+	const host = await mount(
+		t,
+		createElement(FontSizeSetting, {
+			value: 0.85,
+			onChange: () => {},
+			onPreview: (scale) => {
+				if (scale >= 1.15) {
+					currentScrollHeight = 520;
+					currentTop = 324;
+				} else {
+					currentScrollHeight = 400;
+					currentTop = 308;
+				}
+			},
+		}),
+		inner,
+	);
+
+	const slider = host.querySelector("[data-font-size-slider]");
+	assert.equal(
+		findScrollableAncestor(slider),
+		scroller,
+		"overflow-y:auto ancestor is located even before it overflows",
+	);
+	slider.getBoundingClientRect = () => ({
+		top: currentTop,
+		left: 0,
+		right: 200,
+		bottom: currentTop + 24,
+		width: 200,
+		height: 24,
+		x: 0,
+		y: currentTop,
+		toJSON: () => {},
+	});
+
+	// Still non-overflowing after preview -> scrollTop stays untouched.
+	await act(async () => {
+		setInputValue(slider, 100);
+	});
+	assert.equal(scroller.scrollTop, 0);
+
+	// Crossing into overflow adjusts scrollTop by the exact shift.
+	currentTop = 300;
+	await act(async () => {
+		setInputValue(slider, 120);
+	});
+	assert.equal(scroller.scrollTop, 24);
+});
+
+test("Settings search resolves FontSizeSetting row label cleanly at default and non-default scales", async (t) => {
+	const { createElement, FontSizeSetting, rowLabel, buildRenderedEntries } =
+		mod;
+	for (const value of [1, 1.25]) {
+		const section = document.createElement("section");
+		section.setAttribute("data-search-section", "appearance");
+		document.body.append(section);
+		t.after(() => section.remove());
+
+		await mount(
+			t,
+			createElement(FontSizeSetting, {
+				value,
+				searchRow: "appearance.font-size",
+				onChange: () => {},
+			}),
+			section,
+		);
+
+		const row = section.querySelector(
+			"[data-search-row='appearance.font-size']",
+		);
+		assert.ok(row);
+		assert.equal(
+			rowLabel(row),
+			"Font size",
+			`rowLabel must exclude readout/reset text at scale ${value}`,
+		);
+		const entries = buildRenderedEntries(section);
+		assert.equal(entries.length, 1);
+		assert.equal(entries[0].id, "page:appearance.font-size");
+		assert.equal(entries[0].label, "Font size");
+	}
+});
+
+test("FontSizeSetting reverts uncommitted document preview on unmount and commits on window blur", async () => {
+	const { createElement, FontSizeSetting, applyFontScaleToDocument } = mod;
+
+	// 1. Unmount mid-pointer-drag reverts documentElement to committed scale.
+	applyFontScaleToDocument(1.05, document.documentElement);
+	const dragCommits = [];
+	const dragHost = document.createElement("div");
+	document.body.append(dragHost);
+	const dragRoot = createRoot(dragHost);
+	await act(async () => {
+		dragRoot.render(
+			createElement(FontSizeSetting, {
+				value: 1.05,
+				onChange: (scale) => dragCommits.push(scale),
+			}),
+		);
+	});
+	const dragSlider = dragHost.querySelector("[data-font-size-slider]");
+	await act(async () => {
+		dragSlider.dispatchEvent(
+			new dom.window.MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+		);
+	});
+	await act(async () => {
+		setInputValue(dragSlider, 130);
+	});
+	assert.equal(
+		document.documentElement.style.getPropertyValue("--lo-font-scale"),
+		"1.3",
+	);
+	assert.equal(document.documentElement.dataset.fontScale, "1.3");
+	assert.deepEqual(dragCommits, []);
+	await act(async () => {
+		dragRoot.unmount();
+	});
+	dragHost.remove();
+	assert.equal(
+		document.documentElement.style.getPropertyValue("--lo-font-scale"),
+		"1.05",
+		"unmounting mid-drag restores committed --lo-font-scale",
+	);
+	assert.equal(
+		document.documentElement.dataset.fontScale,
+		"1.05",
+		"unmounting mid-drag restores committed data-font-scale",
+	);
+	assert.deepEqual(dragCommits, []);
+
+	// 2. Unmount mid-keyboard-preview reverts documentElement to committed scale.
+	applyFontScaleToDocument(1.1, document.documentElement);
+	const keyCommits = [];
+	const keyHost = document.createElement("div");
+	document.body.append(keyHost);
+	const keyRoot = createRoot(keyHost);
+	await act(async () => {
+		keyRoot.render(
+			createElement(FontSizeSetting, {
+				value: 1.1,
+				onChange: (scale) => keyCommits.push(scale),
+			}),
+		);
+	});
+	const keySlider = keyHost.querySelector("[data-font-size-slider]");
+	await act(async () => {
+		keySlider.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "ArrowRight",
+				bubbles: true,
+			}),
+		);
+	});
+	await act(async () => {
+		setInputValue(keySlider, 120);
+	});
+	assert.equal(document.documentElement.dataset.fontScale, "1.2");
+	assert.deepEqual(keyCommits, []);
+	await act(async () => {
+		keyRoot.unmount();
+	});
+	keyHost.remove();
+	assert.equal(
+		document.documentElement.style.getPropertyValue("--lo-font-scale"),
+		"1.1",
+	);
+	assert.equal(document.documentElement.dataset.fontScale, "1.1");
+	assert.deepEqual(keyCommits, []);
+
+	// 3. Losing window focus mid-pointer-drag commits cleanly and clears drag state.
+	applyFontScaleToDocument(1, document.documentElement);
+	const blurCommits = [];
+	const blurHost = document.createElement("div");
+	document.body.append(blurHost);
+	const blurRoot = createRoot(blurHost);
+	try {
+		await act(async () => {
+			blurRoot.render(
+				createElement(FontSizeSetting, {
+					value: 1,
+					onChange: (scale) => blurCommits.push(scale),
+				}),
+			);
+		});
+		const blurSlider = blurHost.querySelector("[data-font-size-slider]");
+		await act(async () => {
+			blurSlider.dispatchEvent(
+				new dom.window.MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+			);
+		});
+		await act(async () => {
+			setInputValue(blurSlider, 125);
+		});
+		assert.deepEqual(blurCommits, []);
+		await act(async () => {
+			window.dispatchEvent(new dom.window.Event("blur"));
+		});
+		assert.deepEqual(
+			blurCommits,
+			[1.25],
+			"window blur finishes pointer drag and commits once",
+		);
+		// Listeners are detached, so a stale pointerup does not double-commit.
+		await act(async () => {
+			window.dispatchEvent(new dom.window.Event("pointerup"));
+		});
+		assert.deepEqual(blurCommits, [1.25]);
+		// Drag flag was cleared, so a subsequent direct AT/programmatic change commits immediately.
+		await act(async () => {
+			setInputValue(blurSlider, 130);
+		});
+		assert.deepEqual(blurCommits, [1.25, 1.3]);
+	} finally {
+		await act(async () => {
+			blurRoot.unmount();
+		});
+		blurHost.remove();
+	}
 });

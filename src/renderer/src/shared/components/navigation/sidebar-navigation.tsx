@@ -370,9 +370,12 @@ export const StripFeedKeeper: FC = () => {
 // Destinations split the row and button to leave room for a sibling menu.
 // New chat and More are their own rows. All three inherit the same body type.
 const DESTINATION_ROW =
-	"flex min-h-[30px] w-full items-center rounded-md py-1 transition-colors duration-fast ease-out-quart";
+	"flex min-h-[30px] w-full items-stretch rounded-md transition-colors duration-fast ease-out-quart";
 const EXPANDED_BUTTON_SPACING = "gap-2 px-2";
-const STANDALONE_ROW = cn("group", DESTINATION_ROW, EXPANDED_BUTTON_SPACING);
+const STANDALONE_ROW = cn(
+	"group flex min-h-[30px] w-full items-center rounded-md py-1 transition-colors duration-fast ease-out-quart",
+	EXPANDED_BUTTON_SPACING,
+);
 
 export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	useI18nLocale();
@@ -1653,8 +1656,10 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					expanded && markLabel === item.label ? undefined : markLabel
 				}
 				className={cn(
-					"flex h-full min-w-0 flex-1 items-center rounded-md",
-					expanded ? EXPANDED_BUTTON_SPACING : "justify-center gap-2 px-0",
+					"flex min-h-[30px] min-w-0 flex-1 items-center rounded-md",
+					expanded
+						? cn("py-1", EXPANDED_BUTTON_SPACING)
+						: "justify-center gap-2 px-0",
 				)}
 			>
 				{expanded ? (
@@ -1739,7 +1744,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 								name: item.label,
 							})}
 							className={cn(
-								"me-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm",
+								"me-0.5 flex size-6 shrink-0 self-center items-center justify-center rounded-sm",
 								"text-ink-muted opacity-0 transition-opacity duration-fast ease-out-quart",
 								"hover:bg-row-hover hover:text-ink",
 								"group-hover/row:opacity-100 group-focus-within/row:opacity-100",

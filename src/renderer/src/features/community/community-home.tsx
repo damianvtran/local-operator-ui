@@ -103,7 +103,7 @@ const RailRow: FC<{
 			onClick={onSelect}
 			{...attr}
 			className={cn(
-				"flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-body-sm",
+				"flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-start text-body-sm",
 				selected
 					? "bg-elevated text-ink"
 					: unread > 0
@@ -176,7 +176,9 @@ export const CommunityRailView: FC<{
 					data-community-action="browse"
 					aria-keyshortcuts={browseShortcutAria}
 					onClick={onBrowse}
-					className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-body-sm text-ink-muted hover:bg-surface"
+					className={cn(
+						"flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-body-sm text-ink-muted hover:bg-surface",
+					)}
 				>
 					<Search size={13} aria-hidden="true" />
 					<span className="flex-1 text-start">
