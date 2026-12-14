@@ -1995,16 +1995,17 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		"session_catalogue",
 		2,
 	);
-	const activeDraftKey = useCanonicalSessionsStore(
-		(state) => state.activeDraftKey,
+	// Once Send reserves the conversation row, the launcher is no longer
+	// the current destination, even while create still has no session id.
+	const untargetedDraft = useCanonicalSessionsStore(
+		({ activeDraftKey, drafts, firstSends }) => {
+			const draft = activeDraftKey ? drafts[activeDraftKey] : undefined;
+			return (
+				newChatCurrent(activeDraftKey, drafts) &&
+				!(draft && firstSends[draft.admissionRequestId])
+			);
+		},
 	);
-	const drafts = useCanonicalSessionsStore((state) => state.drafts);
-	/*
-	 * An untargeted draft is the one THIS row stages, so it is the row marked
-	 * current while one is up - the same terms the list's old `New chat` row
-	 * used. A draft with a target belongs to its agent's row.
-	 */
-	const untargetedDraft = newChatCurrent(activeDraftKey, drafts);
 	const stageNewChat = () => {
 		useCanonicalSessionsStore.getState().stageDraft(undefined, true);
 		navigate("/chat");

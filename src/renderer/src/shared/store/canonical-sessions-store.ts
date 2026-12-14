@@ -94,6 +94,12 @@ import {
 	targetDraftEntryKey,
 } from "../../features/chat/draft-target-entry";
 import {
+	type FirstSends,
+	openerLabel,
+	reconcileFirstSends,
+	sessionStart,
+} from "../../features/chat/first-send-sidebar";
+import {
 	type FailureCause,
 	failureCauseOf,
 } from "../../features/chat/send-recovery";
@@ -3220,6 +3226,13 @@ export function noteAdmissionFailed(
 			sessionId: baseDraft.sessionId ?? (sessionId || saved?.sessionId),
 			...patch,
 		};
+		// A team draft key can already belong to the next conversation.
+		// Roll back the rejected request, not the new occupant of that key.
+		if (current.firstSends[requestId]) {
+			const firstSends = { ...current.firstSends };
+			delete firstSends[requestId];
+			return { drafts, firstSends };
+		}
 		return { drafts };
 	});
 	// Only cache the failure verdict when neither an active waiter nor a draft
@@ -3273,6 +3286,16 @@ export function confirmDurableAdmission(requestId: string): void {
 	earlyAdmittedDrafts.delete(requestId);
 	earlyAdmissionVerdicts.delete(requestId);
 	const current = useCanonicalSessionsStore.getState();
+	// `admission.accepted` only means the host recorded the request. An
+	// idle list can still race the actual owner until HTTP or a durable echo.
+	const start = current.firstSends[requestId];
+	if (start && start.admittedAt === undefined)
+		useCanonicalSessionsStore.setState({
+			firstSends: {
+				...current.firstSends,
+				[requestId]: { ...start, admittedAt: current.answerSeq },
+			},
+		});
 	let removeKey: string | null = null;
 	let hasOtherPending = false;
 	for (const [key, draft] of Object.entries(current.drafts)) {
@@ -5048,6 +5071,8 @@ export function scopeAnswerRows(args: {
 }
 
 type CanonicalSessionsState = {
+	/** Local first-press receipts only. Never persisted or sent to the owner. */
+	firstSends: FirstSends;
 	sessions: CanonicalSessionRow[];
 	/**
 	 * O(1) id -> row lookup kept in lockstep with `sessions` on every state write.
@@ -6161,7 +6186,7 @@ type CanonicalSessionsState = {
 	 */
 	retractUndelivered: (draftKey: string, recordId: string) => void;
 	bindSession: (legacyAgentId: string, sessionId: string) => void;
-	upsertSession: (row: CanonicalSessionRow) => void;
+	upsertSession: (row: CanonicalSessionRow, createId?: string) => void;
 	/**
 	 * SETTLE A ROW'S PLACEMENT FROM A MOVE'S RECEIPT **OR A CREATE'S PEER PICK**
 	 * (see the implementation for why the receipt and not the ask). `locality`/
@@ -7197,7 +7222,20 @@ function withSessionInvariants(
 			record.sessionsById !== state.sessionsById
 		)
 	) {
-		return { ...record, sessionsById: buildSessionsById(record.sessions) };
+		record = { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	// The admission, catalogue and fleet all write here. Reconcile the local
+	// overlay against the winning row (after revision/epoch arbitration) in
+	// the same publication, never a corrective render or timer later.
+	if (record.sessions || record.drafts) {
+		const starts = record.firstSends ?? state.firstSends;
+		const next = reconcileFirstSends(
+			starts,
+			record.drafts ?? state.drafts,
+			record.sessionsById ?? state.sessionsById,
+			record.head !== state.head ? record.head : undefined,
+		);
+		if (next !== starts) record = { ...record, firstSends: next };
 	}
 	return record;
 }
@@ -7405,6 +7443,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		createWithSessionsById((set, get) => ({
 			sessions: [],
 			sessionsById: EMPTY_SESSIONS_BY_ID,
+			firstSends: {},
 			settingsIntents: EMPTY_SETTINGS_INTENTS,
 			/*
 			 * Each writer commits only when the transition returned a NEW mirror: the
@@ -7901,6 +7940,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(state.activeSessionId === null
 									? []
 									: [state.activeSessionId]),
+								// A read issued before admission cannot disprove this create,
+								// including after the reader moved to a second new chat.
+								...Object.values(state.firstSends).flatMap((start) =>
+									start.sessionId &&
+									(start.admittedAt === undefined ||
+										start.admittedAt >= answerAt)
+										? [start.sessionId]
+										: [],
+								),
 								...placementHeldIds(state.placementFacts),
 							],
 							/*
@@ -8861,30 +8909,33 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						(row) => row.session_id === result.session_id,
 					);
 					const bornAt = Date.now() / 1000;
-					get().upsertSession({
-						session_id: result.session_id,
-						cwd,
-						binding: result.binding,
-						...(listed ? {} : { created_at: bornAt, updated_at: bornAt }),
-						/*
-						 * A temporary create is held as temporary from its first frame, so it
-						 * never flashes into the normal list before the next list read. The
-						 * core refuses a create whose mark it could not write, so the claim is
-						 * the create's own; `hold: "running"` is what the first turn is about
-						 * to be, and the next list read replaces the whole object with the
-						 * core's answer (idle window included).
-						 */
-						...(temporary
-							? {
-									temporary: {
-										marked_at: Date.now() / 1000,
-										idle_minutes: 30,
-										deletes_at: null,
-										hold: "running",
-									},
-								}
-							: {}),
-					});
+					get().upsertSession(
+						{
+							session_id: result.session_id,
+							cwd,
+							binding: result.binding,
+							...(listed ? {} : { created_at: bornAt, updated_at: bornAt }),
+							/*
+							 * A temporary create is held as temporary from its first frame, so it
+							 * never flashes into the normal list before the next list read. The
+							 * core refuses a create whose mark it could not write, so the claim is
+							 * the create's own; `hold: "running"` is what the first turn is about
+							 * to be, and the next list read replaces the whole object with the
+							 * core's answer (idle window included).
+							 */
+							...(temporary
+								? {
+										temporary: {
+											marked_at: Date.now() / 1000,
+											idle_minutes: 30,
+											deletes_at: null,
+											hold: "running",
+										},
+									}
+								: {}),
+						},
+						requestId,
+					);
 					/*
 					 * A CONVERSATION BORN ON A PEER SAYS SO ON ITS ROW, and the write that says
 					 * it is the SAME one a move's receipt uses (`settlePlacement` below), so
@@ -9688,12 +9739,31 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						patch.createRequestId !== undefined &&
 						patch.admissionRequestId !== undefined;
 					if (!present && !complete) return {};
-					return {
-						drafts: {
-							...state.drafts,
-							[key]: { ...state.drafts[key], ...patch },
-						},
-					};
+					const draft = { ...present, ...patch };
+					let firstSends = state.firstSends;
+					const requestId = draft.admissionRequestId;
+					if (
+						patch.pending &&
+						patch.submittedAt !== undefined &&
+						key.startsWith("draft:") &&
+						!draftCreatesTemporary(draft, state.temporaryChats)
+					) {
+						firstSends = {
+							...firstSends,
+							[requestId]: {
+								key,
+								requestId,
+								createId: draft.createRequestId,
+								warmId: draft.warmId,
+								sessionId: draft.sessionId,
+								submittedAt: patch.submittedAt,
+								// Compare the visible echo, not the admission seam's
+								// expanded skills, file references, or credential payload.
+								opener: openerLabel(draft.submittedText ?? ""),
+							},
+						};
+					}
+					return { firstSends, drafts: { ...state.drafts, [key]: draft } };
 				}),
 			setDraftPeer: (key, peer) =>
 				set((state) => {
@@ -10704,12 +10774,34 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return false;
 				}
 			},
-			upsertSession: (row) =>
+			upsertSession: (row, createId) =>
 				set((state) => {
+					// Bind before the row can be drawn alongside its draft. Live
+					// frontend titles are journalled, even when a manual rename
+					// happens to match the opening message exactly.
+					const start = createId
+						? Object.values(state.firstSends).find(
+								(item) => item.createId === createId,
+							)
+						: row.title
+							? sessionStart(state.firstSends, row.session_id)
+							: undefined;
+					const firstSends =
+						start && (createId || start.title !== row.title)
+							? {
+									...state.firstSends,
+									[start.requestId]: {
+										...start,
+										sessionId: row.session_id,
+										title: row.title ?? start.title,
+									},
+								}
+							: state.firstSends;
 					const present = state.sessions.some(
 						(item) => item.session_id === row.session_id,
 					);
 					return {
+						firstSends,
 						sessions: present
 							? state.sessions.map((item) =>
 									item.session_id === row.session_id

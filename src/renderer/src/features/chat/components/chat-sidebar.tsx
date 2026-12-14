@@ -220,6 +220,7 @@ import {
 	relativeTimeSentence,
 	sectionRows,
 } from "../chat-list-sections";
+import { FIRST_SEND, type SidebarRow } from "../chat-list-sections";
 import {
 	type PinMoveStep,
 	appendPinnedOrder,
@@ -344,6 +345,11 @@ import {
 	untargetedDraftRows,
 } from "../draft-rows";
 import { isTargetDraftEntry } from "../draft-target-entry";
+import {
+	firstSendTitle,
+	sessionStart,
+	sidebarFirstSends,
+} from "../first-send-sidebar";
 import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
@@ -1723,6 +1729,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const livenessUnread = statusUnavailable.includes("liveness");
 	const activeDraftKey = useCanonicalSessionsStore((s) => s.activeDraftKey);
 	const drafts = useCanonicalSessionsStore((s) => s.drafts);
+	const firstSends = useCanonicalSessionsStore((s) => s.firstSends);
 	const openDraft = useCanonicalSessionsStore((s) => s.openDraft);
 	const discardDraft = useCanonicalSessionsStore((s) => s.discardDraft);
 	const discardDrafts = useCanonicalSessionsStore((s) => s.discardDrafts);
@@ -3521,6 +3528,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => unpinnedRows(matching, pinsEnabled, promote),
 		[matching, pinsEnabled, promote],
 	);
+	// Pinned and entity rows retain their ordinary membership. Place local
+	// drafts only on the unpinned timeline, before its sort and page cut.
+	const reserveDrafts = groupBy === "section" && !query.trim();
+	const { rows: timeline, admissions } = useMemo(
+		() => sidebarFirstSends(rest, firstSends, reserveDrafts, matching),
+		[rest, firstSends, reserveDrafts, matching],
+	);
 	/*
 	 * THE RUNG THE PAGE IS CUT AT: `view.loads`, except that Tag mode starts on
 	 * the held fifty-row head (`effectiveLoads`). The cut, the foot label and the
@@ -4219,8 +4233,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * so the way back is the same key that put them there.
 	 */
 	const listedSessionIds = useMemo(
-		() => new Set(matching.map((row) => row.session_id)),
-		[matching],
+		() => new Set([...matching, ...temporaryRows].map((row) => row.session_id)),
+		[matching, temporaryRows],
 	);
 	/* Read the input snapshot when presence changes, not on every keystroke. */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `draftPresence` re-derives the rows when text or files arrive or clear; title edits are handled by `LiveDraftRow`.
@@ -4230,8 +4244,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				drafts,
 				useConversationInputStore.getState().inputByConversation,
 				listedSessionIds,
-			),
-		[drafts, draftPresence, listedSessionIds],
+			).filter((row) => !admissions.has(drafts[row.key].admissionRequestId)),
+		[drafts, draftPresence, listedSessionIds, admissions],
 	);
 	/*
 	 * THE ROWS `Clear all` MAY ACT ON: the listed rows minus the ones whose send hop
@@ -4273,8 +4287,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		[searchActive, horizonComplete, catalogueActivityHead, horizonFrontierMs],
 	);
 	const reachable = useMemo(
-		() => withholdPastHorizon(rest, horizonMs, view.basis),
-		[rest, horizonMs, view.basis],
+		() => withholdPastHorizon(timeline, horizonMs, view.basis),
+		[timeline, horizonMs, view.basis],
 	);
 	const arranged = useMemo(
 		() =>
@@ -4610,11 +4624,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const draft = activeDraftKey ? drafts[activeDraftKey] : undefined;
 	// The row marked current, which follows the active draft's session from the
 	// create's answer (`currentSessionRowId`, design round 1 D3).
-	const currentRowId = currentSessionRowId(
-		activeDraftKey,
-		drafts,
-		selectedConversation,
-	);
+	const activeStart = draft && firstSends[draft.admissionRequestId];
+	const currentRowId =
+		currentSessionRowId(activeDraftKey, drafts, selectedConversation) ??
+		activeStart?.sessionId ??
+		(activeStart?.warmId && listedSessionIds.has(activeStart.warmId)
+			? activeStart.warmId
+			: activeStart?.key);
 	const bindingName = (row: CanonicalSessionRow) =>
 		row.binding?.team || row.binding?.agent || "";
 	/*
@@ -5104,7 +5120,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		});
 	};
 	const sessionRow = (
-		row: CanonicalSessionRow,
+		row: SidebarRow,
 		nested = false,
 		tagDraggable = false,
 	) => {
@@ -5131,7 +5147,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			row.link_down === true ? peerLinkDownLabel(row, listNow / 1000) : "";
 		return (
 			<MemoizedSessionRow
-				key={id}
+				key={row[FIRST_SEND]?.requestId ?? id}
 				row={row}
 				nested={nested}
 				tagDraggable={tagDraggable}
@@ -5177,7 +5193,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 	};
 	const renderSessionRow = (
-		row: CanonicalSessionRow,
+		row: SidebarRow,
 		nested = false,
 		tagDraggable = false,
 		openAsks?: number,
@@ -5190,6 +5206,50 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * the section it sits in reading one row. A second derivation here is the copy
 		 * that lets the two disagree.
 		 */
+		const start =
+			row[FIRST_SEND] ??
+			(!searchActive && (nested || row.pinned)
+				? sessionStart(firstSends, row.session_id)
+				: undefined);
+		/** The row is the CURRENT one, read ONCE and shared by the wrapper and the button:
+		 * two elements paint one state, so two copies of this expression would be two chances
+		 * for them to disagree (review round 1, A7 — a predicate spelled more than once is
+		 * what let the deleted browser mark paint its hover fill over the selected row). */
+		const current =
+			currentRowId !== undefined && currentRowId === row.session_id;
+		/** The row's own name, used by the archive control's accessible name and tooltip
+		 * and by the marker's `sr-only` sentence: one string, so the two channels cannot
+		 * name the same row differently. */
+		const label = start
+			? firstSendTitle(start)
+			: conversationTitleForDisplay(row.title);
+		if (start && !start.sessionId) {
+			// Same footprint as the session button. Before create, no server
+			// action (including hover prewarm) has a session to address.
+			return (
+				<div
+					className={cn(rowBoxStyle, current && rowCurrent, USER_CONTENT_CLASS)}
+					data-workspace-current={current ? "" : undefined}
+				>
+					<button
+						type="button"
+						data-chat-row
+						data-starting-draft={start.key}
+						aria-current={current ? "page" : undefined}
+						className={cn(rowStyle, "grow text-start", current && rowCurrent)}
+						onClick={() => {
+							openDraft(start.key);
+							navigate("/chat");
+						}}
+					>
+						<ChatRowTitle text={label} />
+						<span className="sr-only">
+							{t("ui.chat.header.starting_session")}
+						</span>
+					</button>
+				</div>
+			);
+		}
 		const trailing = rowTrailingStatement({
 			marked: conversationMatches.has(row.session_id),
 			unstarted: notSent.has(row.session_id),
@@ -5341,10 +5401,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		// line and the `sr-only` sentence both append it after what precedes them.
 		const subagentSentence =
 			backgroundClause === "" || clauseIsStatus ? "" : ` · ${backgroundClause}`;
-		/** The row's own name, used by the archive control's accessible name and tooltip
-		 * and by the marker's `sr-only` sentence: one string, so the two channels cannot
-		 * name the same row differently. */
-		const label = conversationTitleForDisplay(row.title);
 		/*
 		 * ARCHIVED, as THIS row knows it: the wire's value, or the client's own when it
 		 * has written one that this row's answer predates (`archiveFacts` - the same
@@ -5355,12 +5411,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * the catalogue last saw, and the control could never undo its own press.
 		 */
 		const archived = archiveFactValues[row.session_id] ?? row.archived === true;
-		/** The row is the CURRENT one, read ONCE and shared by the wrapper and the button:
-		 * two elements paint one state, so two copies of this expression would be two chances
-		 * for them to disagree (review round 1, A7 — a predicate spelled more than once is
-		 * what let the deleted browser mark paint its hover fill over the selected row). */
-		const current =
-			currentRowId !== undefined && currentRowId === row.session_id;
 		/*
 		 * WHETHER THIS ROW CARRIES THE MENU AT ALL, read once beside `current` for
 		 * the same reason: three consumers hang off it - the button's
@@ -5542,7 +5592,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const rowTooltip = (
 			<>
 				<span className="block">
-					{conversationTitleForDisplay(row.title)}
+					{label}
 					{bindingClause(row)}
 				</span>
 				<span className="block">
@@ -5752,7 +5802,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<ChatSessionPicture row={row} />
-						<ChatRowTitle text={conversationTitleForDisplay(row.title)} />
+						<ChatRowTitle text={label} />
 					</span>
 					{/*
 					 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
@@ -9452,6 +9502,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		    asked only about `sessions`, and a query was the other half of
 		    the claim). */}
 			{!sessions.length &&
+				!timeline.length &&
 				!matching.length &&
 				!loading &&
 				!query.trim() &&

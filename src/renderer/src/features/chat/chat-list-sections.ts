@@ -56,6 +56,12 @@ import { type WithoutParams, t } from "@shared/i18n";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
 import { sidebarReadToken } from "../../../../shared/completion-attention";
 import { hasBackgroundWork } from "./chat-session-subagents";
+import type { FirstSend } from "./first-send-sidebar";
+
+// View-only: a symbol prevents any owner field (including future extensions)
+// from being read as a local reservation. Never write this to a catalogue row.
+export const FIRST_SEND = Symbol("sidebar-first-send");
+export type SidebarRow = CanonicalSessionRow & { [FIRST_SEND]?: FirstSend };
 
 export type ChatListSection =
 	| "unread"
@@ -132,7 +138,7 @@ export const RUNNING_CODES = new Set([
 ]);
 
 /**
- * Running = a live code OR work still running after the turn.
+ * Running = a local first-send reservation, a live code or work still running after the turn.
  *
  * The second arm is the operator's report (2026-11-07): a session whose own
  * turn had ended but whose subagent and background job were still at work
@@ -142,8 +148,12 @@ export const RUNNING_CODES = new Set([
  * When the last child ends the flag and the code arrive in one frame, so the
  * row re-files to Today in the same render its lane disappears.
  */
-export function isRunningRow(row: CanonicalSessionRow): boolean {
-	return RUNNING_CODES.has(row.status?.code ?? "") || hasBackgroundWork(row);
+export function isRunningRow(row: SidebarRow): boolean {
+	return (
+		!!row[FIRST_SEND] ||
+		RUNNING_CODES.has(row.status?.code ?? "") ||
+		hasBackgroundWork(row)
+	);
 }
 
 /**
@@ -237,13 +247,9 @@ export function rowTimeMs(
  * The row field a RUNNING row's order reads: the time of the last USER message,
  * in epoch SECONDS - the wire's `last_user_at`.
  *
- * ONE CONSTANT, because this field is the seam between two repositories and
- * will be renamed or re-homed exactly once: core does NOT publish it yet (the
- * mesh lane owns the remote-row stamps, and a core change is a separate lane),
- * so `runningOrderMs` below falls back to `created_at` and the arrangement is
- * a creation order for running rows today. The declared property on
- * `CanonicalSessionRow` is the other half of the spelling; the read below is
- * typed through it, and the declaration's own comment names this constant.
+ * Core supplies it on running rows. Older owners or an unreadable clock
+ * still fall back to birth. For a new local conversation the press itself
+ * is the first-user clock: creation and admission may finish out of order.
  */
 export const LAST_USER_AT_FIELD = "last_user_at";
 
@@ -257,9 +263,8 @@ export const LAST_USER_AT_FIELD = "last_user_at";
  * on the time of the last user message, so if I send a more recent message to a
  * session that session will pop to the top ... but any responses or non-user
  * messages will not reorder those by activity." So a response landing in a
- * running chat must NOT move it; sending a message MAY; and until the wire
- * carries the user-message clock, a running row is keyed by its birth, which
- * does not move at all.
+ * running chat must NOT move it; sending a message MAY. A missing user
+ * clock falls back to birth, which does not move at all.
  *
  * THE READ IS TYPED THROUGH THE DECLARATION, which is the half of the link a
  * rename breaks: `CanonicalSessionRow` carries an index signature, so a read of
@@ -268,7 +273,8 @@ export const LAST_USER_AT_FIELD = "last_user_at";
  * the same refusal `rowTimeMs` applies to a zero is applied here (`last_user_at
  * <= 0` is "no claim", never 1970).
  */
-export function runningOrderMs(row: CanonicalSessionRow): number | null {
+export function runningOrderMs(row: SidebarRow): number | null {
+	if (row[FIRST_SEND]) return row[FIRST_SEND].submittedAt;
 	const lastUser: number | null | undefined = row[LAST_USER_AT_FIELD];
 	const seconds =
 		typeof lastUser === "number" && Number.isFinite(lastUser) && lastUser > 0

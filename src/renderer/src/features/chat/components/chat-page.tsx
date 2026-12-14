@@ -207,6 +207,7 @@ import {
 	draftPreviewQuery,
 	fastUnavailableSentence,
 } from "../draft-selection";
+import { firstSendTitle, sessionStart } from "../first-send-sidebar";
 import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "../fleet-asks";
 import { useInterruptOnEscape } from "../hooks/use-interrupt-on-escape";
 import {
@@ -4244,6 +4245,9 @@ function SessionPanel({
 	// READ — the stand-in is never written back, or the backend's naming errand
 	// would be told this conversation already has a name it chose for itself.
 	// See chat-title.ts for the TUI precedent both rules follow.
+	const firstSend = useCanonicalSessionsStore((state) =>
+		sessionId ? sessionStart(state.firstSends, sessionId) : undefined,
+	);
 	const title = resolveChatTitle({
 		draftKey,
 		/*
@@ -4268,6 +4272,7 @@ function SessionPanel({
 			boundRow?.title ??
 			forgottenTitle ??
 			canonical.cachedFrontend?.conversation_title,
+		firstSendTitle: firstSend ? firstSendTitle(firstSend) : undefined,
 	});
 	const view = useMemo(
 		() =>
