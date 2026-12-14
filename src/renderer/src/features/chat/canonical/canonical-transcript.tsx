@@ -438,6 +438,7 @@ import {
 	refusalVerdict,
 } from "./user-attachments";
 import {
+	USER_TURN_CLAMP_PX,
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
@@ -9437,6 +9438,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
+			// Only plain collapsed prompts have a known body limit. Attachments
+			// live outside the clamp; expanded turns retain their natural height.
+			const bodyClamp =
+				first.type === "user" && !first.userExpanded && !first.unsafe
+					? USER_TURN_CLAMP_PX
+					: undefined;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9456,11 +9463,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
+											bodyClamp,
 										) + (fact.marksHead ? fact.markHeight : 0)),
 							0,
 						),
 				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
 				estimateMarkHeight: askMark,
+				estimateBodyClamp: bodyClamp,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -9653,6 +9662,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const byKey = new Map<string, EntryDescriptor>();
 		const byRecordId = new Map<string, EntryDescriptor>();
 		const heights = new Map<string, number>();
+		// A new projection invalidates this plan. Read its committed extents:
+		// the earlier window effect can measure a wrap without another render.
+		void domWindow.prefix;
+		const prefix = domWindow.committedPrefix.current;
 		const representations = new Map<string, string>();
 		for (let index = 0; index < descriptors.length; index += 1) {
 			const entry = descriptors[index];
@@ -9664,7 +9677,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			heights.set(
 				entry.key,
 				domWindow.enabled
-					? domWindow.prefix[index + 1] - domWindow.prefix[index]
+					? prefix[index + 1] - prefix[index]
 					: (extent?.height ?? entry.estimate) + (extent?.gap ?? 0),
 			);
 			representations.set(
@@ -9694,6 +9707,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		entryFacts,
 		domWindow.enabled,
 		domWindow.prefix,
+		domWindow.committedPrefix,
 	]);
 
 	/*

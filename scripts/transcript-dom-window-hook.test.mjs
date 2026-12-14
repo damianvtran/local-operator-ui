@@ -48,10 +48,11 @@ const result = await build({
 import React, { useRef } from 'react';
 import { useTranscriptDomWindow } from './src/renderer/src/features/chat/canonical/use-transcript-dom-window';
 export { createScrollLayoutCoordinator } from './src/renderer/src/features/chat/canonical/transcript-scroll-layout';
-export function Harness({ entries, layout, requested, report, startAtTail }) {
+export function Harness({ entries, layout, requested, report, startAtTail, onCommit }) {
  const region = useRef(null), area = useRef(null);
  const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey:'synthetic',startAtTail});
  report(window);
+ React.useLayoutEffect(() => onCommit?.(window));
  return React.createElement('div',{ref:region,'data-region':true},React.createElement('div',{ref:area,'data-area':true},window.pieces.map(piece=>piece.kind==='entry' ? React.createElement('div',{key:entries[piece.index].key,'data-lo-entry-key':entries[piece.index].key,'data-record-id':entries[piece.index].recordIds[0]}) : React.createElement('div',{key:'spacer:'+piece.start,'data-spacer':true,style:{height:piece.height}}))));
 }`,
 		resolveDir: process.cwd(),
@@ -217,6 +218,101 @@ test("the first tail projection skips distant mounts but keeps state leases and 
 			await control.close();
 		}
 	}
+});
+
+test("a pinned answer commits its exact endpoint once unless the range or lease changes", async (t) => {
+	// 100px pane + 100px overscan, with 8px below the entries. The first
+	// 8px wrap stays inside the slice; the next one crosses a slot boundary.
+	let height = 20;
+	const proto = dom.window.HTMLElement.prototype;
+	const rect = proto.getBoundingClientRect;
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		const box = rect.call(this);
+		if (this.hasAttribute("data-area")) {
+			const extent = 59 * 20 + height;
+			return { ...box, height: extent, top: 100 - extent - 8, bottom: 92 };
+		}
+		return this.dataset.loEntryKey === "e59" ? { ...box, height } : box;
+	});
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+		retainNavigation: () => () => {},
+	};
+	const tail = {
+		...entries.at(-1),
+		active: true,
+		estimateType: "assistant",
+		estimateKind: "answer",
+	};
+	const history = entries.slice(0, -1);
+	const view = await mounted(true, layout, [...history, tail], true);
+	t.after(view.close);
+	const region = view.host.querySelector("[data-region]");
+	const cues = [];
+	const first = () =>
+		region.querySelector("[data-lo-entry-key]").dataset.loEntryKey;
+	region.addEventListener("lo:transcript-layout", () => cues.push(first()));
+	const commits = [];
+	let current;
+	const render = async (rows) => {
+		commits.length = 0;
+		cues.length = 0;
+		await act(async () =>
+			view.root.render(
+				React.createElement(Harness, {
+					entries: rows,
+					requested: true,
+					startAtTail: true,
+					layout,
+					report: (state) => {
+						current = state;
+					},
+					onCommit: (state) => {
+						commits.push(state.committedPrefix.current.at(-1));
+					},
+				}),
+			),
+		);
+		assert.equal(commits.at(-1), 59 * 20 + height);
+	};
+	const initial = view.get();
+	const row = region.querySelector('[data-lo-entry-key="e59"]');
+	height = 28;
+	const wrapped = [...history, { ...tail, signature: "wrap" }];
+	await render(wrapped);
+	assert.deepEqual(commits, [1208]);
+	assert.deepEqual(cues, ["e50"]);
+	assert.equal(initial.prefix.at(-1), 1200, "published prefix stays immutable");
+	await render(wrapped);
+	assert.equal(
+		current.prefix.at(-1),
+		1208,
+		"unrelated render retains committed height",
+	);
+	assert.deepEqual(cues, []);
+	height = 36;
+	await render([...history, { ...tail, signature: "cross" }]);
+	assert.equal(first(), "e51");
+	assert.equal(current.pieces[0].height, 1020);
+	assert.deepEqual(cues, ["e51"], "only the corrected range is announced");
+	assert.equal(current.revision, initial.revision);
+	assert.equal(region.querySelector('[data-lo-entry-key="e59"]'), row);
+	// A fractional departure is a reader position, not a pinned stream.
+	region.scrollTop = -0.5;
+	height = 40;
+	await render([...history, { ...tail, signature: "away" }]);
+	assert.ok(current.revision > initial.revision);
+	const away = current.revision;
+	region.scrollTop = 0;
+	height = 24;
+	await render([...history, { ...tail, signature: "shrink" }]);
+	assert.ok(current.revision > away);
+	const shrunk = current.revision;
+	height = 28;
+	await render([...history, { ...tail, active: false, signature: "settled" }]);
+	assert.ok(current.revision > shrunk);
 });
 
 test("flag off mounts all entries without window measurement or coordinator transactions", async () => {
