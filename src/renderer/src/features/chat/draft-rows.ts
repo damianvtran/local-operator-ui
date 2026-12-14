@@ -326,15 +326,18 @@ export function unsentSessionIds(
  * && !activeDraftKey` painted that new row unselected for ~125 ms - and the
  * `New chat` item still selected - before both swapped. The pane is already
  * showing that session (`panelSessionIdOfView`), so the row it lists is the
- * current one from its first commit.
+ * current one from its first commit. Before the create answers, only the
+ * active draft can claim its pending first-send row, never a stale route.
  */
 export function currentSessionRowId(
 	activeDraftKey: string | null,
 	drafts: Record<string, ChatDraft>,
 	selectedConversation: string | undefined,
+	firstSendRowId?: string,
 ): string | undefined {
 	if (!activeDraftKey) return selectedConversation;
-	return drafts[activeDraftKey]?.sessionId;
+	const draft = drafts[activeDraftKey];
+	return draft && (draft.sessionId ?? firstSendRowId);
 }
 
 /**
