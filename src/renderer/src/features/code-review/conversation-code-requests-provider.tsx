@@ -38,7 +38,8 @@ export const ConversationCodeRequestsProvider: FC<{
 		query,
 		enabled,
 		available,
-		feedRevision,
+		ledgerIdentity,
+		feed,
 		refused: denied,
 		stale,
 	} = useCodeRequestsQuery(sessionId ?? null, {
@@ -58,13 +59,24 @@ export const ConversationCodeRequestsProvider: FC<{
 			: undefined;
 	// A late attention row is neither a status nor a reason to unsubscribe
 	// from the current full ledger. Both listings share the feed's revision.
+	// The full reset can finish before the compact read. Its old sample is
+	// neither current detail nor a reason to catch up to the deleted index.
+	const previousSample =
+		full?.revision === 0 &&
+		revision != null &&
+		revision > 0 &&
+		revision <= (feed?.resetFrom ?? 0);
 	const minimum = Math.max(
-		revision ?? 0,
-		feedRevision ?? 0,
+		previousSample ? 0 : (revision ?? 0),
+		feed?.revision ?? 0,
 		full?.revision ?? 0,
 	);
-	const behind = enabled && full?.revision != null && full.revision < minimum;
-	const compactBehind = revision != null && revision < minimum;
+	const behind =
+		enabled &&
+		full?.revision != null &&
+		(feed?.resetPending || full.revision < minimum);
+	const compactBehind =
+		previousSample || (revision != null && revision < minimum);
 	const blocked = Boolean(!available || retryRefused || denied);
 	const reconciled = useRef<{ sessionId: string; revision: number } | null>(
 		null,
@@ -92,6 +104,14 @@ export const ConversationCodeRequestsProvider: FC<{
 		return {
 			observe,
 			rows: index,
+			ledgerIdentity,
+			// The compact sample can drop a match a render before its observer
+			// enables the full read. Only a current, finished scan settles a miss.
+			refreshing:
+				!enabled ||
+				behind ||
+				(!current && isFetching) ||
+				current?.scan_state === "refreshing",
 			refused: blocked,
 			compactBehind,
 			intent: () => {
@@ -124,6 +144,8 @@ export const ConversationCodeRequestsProvider: FC<{
 		sessionId,
 		observe,
 		index,
+		ledgerIdentity,
+		behind,
 		blocked,
 		compactBehind,
 		retryRefused,
@@ -177,5 +199,5 @@ const ConversationPreview: FC<
 		}, SCAN_POLL_MS);
 		return () => clearTimeout(timer);
 	}, [settled, cached, phase, row?.stale, refetch]);
-	return children(row, waiting || scanning);
+	return children(waiting || scanning);
 };

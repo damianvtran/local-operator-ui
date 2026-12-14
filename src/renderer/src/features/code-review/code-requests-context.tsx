@@ -13,7 +13,14 @@
  */
 
 import type { FC, ReactNode } from "react";
-import { createContext, useContext, useEffect, useMemo } from "react";
+import {
+	createContext,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import type { DesktopCodeRequestRow } from "../../../../shared/desktop-contract";
 import {
 	type ParsedCodeRequestUrl,
@@ -120,7 +127,7 @@ export const useCodeRequestsMap = (): ReadonlyMap<
 
 type PreviewProps = {
 	row: DesktopCodeRequestRow | null;
-	children: (row: DesktopCodeRequestRow | null, loading: boolean) => ReactNode;
+	children: (loading: boolean) => ReactNode;
 };
 
 export type InlinePreviewProps = PreviewProps & {
@@ -130,6 +137,8 @@ type PreviewReader = {
 	observe: () => () => void;
 	intent: () => void;
 	rows?: ReadonlyMap<string, DesktopCodeRequestRow>;
+	ledgerIdentity: object | undefined;
+	refreshing: boolean;
 	refused: boolean;
 	compactBehind: boolean;
 	render: (props: InlinePreviewProps) => ReactNode;
@@ -148,12 +157,33 @@ export function useInlineCodeRequest(
 	const sample = preview?.compactBehind ? null : compact;
 	const missing = !sample || sample.stale || sample.fetch_state === "pending";
 	useEffect(() => (missing ? observe?.() : undefined), [missing, observe]);
-	return {
-		row: preview?.refused
-			? null
-			: (lookupCodeRequestRow(parsed, preview?.rows) ?? sample),
-		intent: preview?.intent,
-	};
+	const sourceRow = preview?.refused
+		? null
+		: (lookupCodeRequestRow(parsed, preview?.rows) ?? sample);
+
+	// Keep only what this anchor actually displayed, never an uncommitted or
+	// behind-watermark reply. A refusal, link-only result or settled miss must
+	// replace it immediately. Demand and preview follow-ups use live data.
+	const last = useRef<{
+		ledger: object;
+		url: string;
+		row: DesktopCodeRequestRow;
+	} | null>(null);
+	const ledger = preview?.refused ? undefined : preview?.ledgerIdentity;
+	const url = parsed.canonicalUrl;
+	const transient = sourceRow
+		? sourceRow.fetch_state === "pending"
+		: preview?.refreshing;
+	const prior = last.current;
+	const row =
+		transient && prior && prior.ledger === ledger && prior.url === url
+			? prior.row
+			: sourceRow;
+	useLayoutEffect(() => {
+		last.current =
+			ledger && row?.summary && !row.link_only ? { ledger, url, row } : null;
+	}, [ledger, url, row]);
+	return { row, sourceRow, intent: preview?.intent };
 }
 
 /** Only mounted inside Radix's open portal. Keeping the reader on the chat
@@ -166,5 +196,5 @@ export const CodeRequestPreview: FC<
 	const read = useContext(PreviewContext);
 	return read && parsed
 		? read.render({ ...props, parsed })
-		: props.children(props.row, false);
+		: props.children(false);
 };

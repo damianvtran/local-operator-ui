@@ -750,9 +750,9 @@ function previewLedger(t, list, capable = true, summary = null) {
 								codeRequestsKeys.sessionSummary(request.sessionId),
 							)
 						: await (request.summaryOnly ? summary : list)(request);
-				return typeof result === "number"
-					? { status: result, body: {} }
-					: { status: 200, body: { result } };
+				if (typeof result === "number") return { status: result, body: {} };
+				if (result?.status != null) return result;
+				return { status: 200, body: { result } };
 			},
 			feed: {
 				subscribe: (listener) => {
@@ -1086,6 +1086,437 @@ test("a compact refusal followed by 503 never resurrects either cached listing",
 	await tick(1_000);
 	assert.equal(pill.dataset.codeRequestState, "link-only");
 });
+
+const mrUrl = "https://gitlab.com/group/project/-/merge_requests/57";
+
+test("feed revisions keep resolved conversation pills and the open preview stable until a real update", async (t) => {
+	const tick = previewClock(t);
+	const session = "abc123def456";
+	const pr = makeRow();
+	const mr = makeRow(parseCodeRequestUrl(mrUrl));
+	mr.summary.title = "MR awaiting review";
+	const rows = [pr, mr];
+	let full = { revision: 1, rows };
+	let compact = { revision: 1, rows: [pr], summary_only: true };
+	const { chat, calls, revise } = previewLedger(
+		t,
+		() => full,
+		true,
+		() => compact,
+	);
+	const container = renderInto(chat(session, `${pr.url} ${mr.url}`, null));
+	const pills = [...container.querySelectorAll("a[data-lo-code-request-pill]")];
+	assert.equal(pills.length, 2);
+	act(() => pills[1].focus());
+	await tick(300);
+	const card = document.querySelector("[data-lo-floating]");
+	const states = () => pills.map((pill) => pill.dataset.codeRequestState);
+	assert.deepEqual(states(), ["open", "open"]);
+	assert.ok(card.textContent.includes(mr.summary.title));
+	const labels = pills.map((pill) => pill.getAttribute("aria-label"));
+	// A flash can land and clear within one tick. Observe every committed
+	// transition, not just the resolved state at the end of each act().
+	const changes = [];
+	const observer = new window.MutationObserver((records) => {
+		for (const record of records) changes.push(record.oldValue);
+	});
+	observer.observe(container, {
+		subtree: true,
+		attributeOldValue: true,
+		attributeFilter: ["data-code-request-state"],
+	});
+	t.after(() => observer.disconnect());
+	const stable = (phase) => {
+		assert.deepEqual(
+			states(),
+			["open", "open"],
+			`${phase}: ${states()} | ${card.textContent}`,
+		);
+		assert.deepEqual(
+			pills.map((pill) => pill.getAttribute("aria-label")),
+			labels,
+		);
+		assert.ok(
+			pills.every((pill) => pill.querySelector("svg.lucide-git-pull-request")),
+		);
+		assert.ok(card.textContent.includes(mr.summary.title), card.textContent);
+		assert.deepEqual(changes, [], phase);
+	};
+	let superseded;
+	for (const revision of [2, 3, 4, 5]) {
+		const detail = Promise.withResolvers();
+		const sample = Promise.withResolvers();
+		full = detail.promise;
+		compact = sample.promise;
+		act(() => revise(session, revision));
+		await tick();
+		stable(`revision ${revision} in flight`);
+		if (revision === 3) {
+			superseded = { detail, sample };
+			continue;
+		}
+		if (revision === 4) {
+			superseded.sample.resolve({ revision: 3, rows: [], summary_only: true });
+			superseded.detail.resolve({ revision: 3, rows: [] });
+			await tick();
+			stable("overtaken revision 3 returned");
+		}
+		sample.resolve({ revision, rows: [pr], summary_only: true });
+		await tick();
+		stable(`revision ${revision} compact only`);
+		const merged = { ...mr, summary: { ...mr.summary, state: "merged" } };
+		detail.resolve({ revision, rows: revision === 5 ? [pr, merged] : rows });
+		await tick();
+		if (revision < 5) stable(`revision ${revision} settled`);
+	}
+	assert.deepEqual(states(), ["open", "merged"]);
+	assert.deepEqual(changes, ["open"]);
+	assert.ok(card.textContent.includes("Merged"), card.textContent);
+	await tick(60_000);
+	assert.equal(calls.filter((request) => !request.summaryOnly).length, 5);
+	assert.equal(calls.filter((request) => request.summaryOnly).length, 5);
+});
+
+test("a compact hit survives a sample miss, scan and pending row without suppressing preview follow-ups", async (t) => {
+	const scan = Promise.withResolvers();
+	const answers = {
+		full: scan.promise,
+		compact: { revision: 2, summary_only: true, rows: [] },
+	};
+	const { tick, session, row, pill, open, calls, revise } = mountedListings(
+		t,
+		answers,
+		true,
+	);
+	assert.equal(calls.length, 0);
+	assert.equal(pill.dataset.codeRequestState, "open");
+	act(() => revise(session, 2));
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "open");
+	const card = await open();
+	const stable = () => {
+		assert.ok(card.textContent.includes(row.summary.title), card.textContent);
+		assert.equal(pill.dataset.codeRequestState, "open");
+	};
+	stable();
+	scan.resolve({ revision: 2, scan_state: "refreshing", rows: [] });
+	await tick();
+	stable();
+	answers.full = {
+		revision: 3,
+		scan_state: "ready",
+		rows: [makeRow({ link_only: true, fetch_state: "pending", summary: null })],
+	};
+	await tick(SCAN_POLL_MS);
+	stable();
+	assert.equal(calls.length, 3);
+	const merged = { ...row, summary: { ...row.summary, state: "merged" } };
+	answers.full = { revision: 4, scan_state: "ready", rows: [merged] };
+	await tick(SCAN_POLL_MS);
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	assert.ok(card.textContent.includes("Merged"), card.textContent);
+	await tick(SCAN_POLL_MS * 4);
+	assert.equal(calls.length, 4);
+});
+
+for (const result of ["removed", "unauthenticated", 403]) {
+	test(`a refresh ending in ${result} clears the prior summary even across another pending read`, async (t) => {
+		const answers = {
+			compact: { revision: 1, rows: [], summary_only: true },
+			full: { revision: 1, rows: [makeRow()] },
+		};
+		const { tick, session, row, pill, open, revise } = mountedListings(
+			t,
+			answers,
+		);
+		const card = await open();
+		const refresh = Promise.withResolvers();
+		answers.full = refresh.promise;
+		act(() => revise(session, 2));
+		await tick();
+		assert.ok(
+			card.textContent.includes(row.summary.body_excerpt),
+			card.textContent,
+		);
+		const link = makeRow({
+			link_only: true,
+			fetch_state: "unauthenticated",
+			summary: null,
+			reason: "Sign in on this host",
+		});
+		refresh.resolve(
+			result === 403
+				? result
+				: {
+						revision: 2,
+						scan_state: "ready",
+						rows: result === "removed" ? [] : [link],
+					},
+		);
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "link-only");
+		if (result === 403) await tick(1_000);
+		assert.ok(
+			card.textContent.includes(
+				result === "unauthenticated" ? link.reason : "Open in browser",
+			),
+			card.textContent,
+		);
+		assert.ok(!pill.getAttribute("aria-label").includes(row.summary.title));
+		answers.full = {
+			revision: 3,
+			rows: [{ ...link, fetch_state: "pending", reason: null }],
+		};
+		act(() => revise(session, 3));
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "pending");
+		assert.ok(card.textContent.includes("Fetching"), card.textContent);
+		assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+	});
+}
+
+for (const result of ["ready", "missing", "session_not_found"]) {
+	test(`a focused pill drops its last summary on index removal (${result})`, async (t) => {
+		const answers = {
+			compact: { revision: 9, rows: [], summary_only: true },
+			full: { revision: 9, rows: [makeRow()] },
+		};
+		const { tick, session, row, pill, open, revise, calls, client } =
+			mountedListings(t, answers);
+		const card = await open(true);
+		assert.equal(pill.dataset.codeRequestState, "open");
+		// Warm the feed watermark, not just the two query caches.
+		const summary = { ...row.summary, state: "merged", title: "Delivered" };
+		answers.full = { revision: 10, rows: [{ ...row, summary }] };
+		const fullFirst = result === "missing";
+		answers.compact = {
+			summary_only: true,
+			revision: 10,
+			rows: fullFirst ? answers.full.rows : [],
+		};
+		act(() => revise(session, 10));
+		await tick();
+		const held = () => {
+			assert.equal(pill.dataset.codeRequestState, "merged");
+			assert.ok(pill.getAttribute("aria-label").includes(summary.title));
+			assert.ok(card.textContent.includes(summary.body_excerpt));
+		};
+		held();
+		const detail = Promise.withResolvers();
+		const sample = Promise.withResolvers();
+		answers.full = detail.promise;
+		answers.compact = sample.promise;
+		const deleted = result === "session_not_found";
+		act(() => revise(session, deleted ? 11 : 0));
+		await tick();
+		held();
+		assert.equal(calls.length, 6);
+		const cleared = () => {
+			assert.equal(document.activeElement, pill);
+			assert.ok(card.isConnected);
+			assert.equal(pill.dataset.codeRequestState, "link-only");
+			assert.ok(!pill.getAttribute("aria-label").includes(summary.title));
+			assert.ok(!pill.querySelector("svg.lucide-git-merge"));
+			assert.ok(!card.textContent.includes(summary.body_excerpt));
+		};
+		if (deleted) {
+			answers.full = answers.compact = {
+				status: 404,
+				body: { detail: { code: result, params: { session_id: session } } },
+			};
+			detail.resolve(answers.full);
+			sample.resolve(answers.compact);
+			await tick();
+			await tick(1_000); // retryDesktopQuery
+			cleared();
+			act(() => revise(session, 0));
+			await tick();
+			await tick(1_000);
+		} else {
+			answers.full = { revision: 0, rows: [], scan_state: result };
+			answers.compact = { ...answers.full, summary_only: true, total_count: 0 };
+			if (fullFirst) {
+				detail.resolve(answers.full);
+				await tick();
+				cleared(); // Don't fall back to the previous compact hit.
+				sample.resolve(answers.compact);
+			} else {
+				sample.resolve(answers.compact);
+				await tick();
+				held();
+				detail.resolve(answers.full);
+			}
+			await tick();
+			assert.equal(calls.length, 6, "no catch-up to the deleted index");
+		}
+		cleared();
+		await tick(SCAN_POLL_MS); // One existing append follow-up for a ready miss.
+		const reads = calls.length;
+		await tick(60_000);
+		assert.equal(client.isFetching(), 0);
+		assert.equal(calls.length, reads);
+		cleared();
+	});
+}
+
+for (const scan of ["ready", "missing"]) {
+	test(`a first-frame reset clears a focused summary despite a failed compact refresh (${scan})`, async (t) => {
+		const answers = {
+			compact: { revision: 9, rows: [], summary_only: true },
+			full: { revision: 9, rows: [makeRow()] },
+		};
+		const { tick, session, row, pill, open, revise, calls, client } =
+			mountedListings(t, answers);
+		const card = await open(true);
+		const detail = Promise.withResolvers();
+		const sample = Promise.withResolvers();
+		answers.full = detail.promise;
+		answers.compact = sample.promise;
+		act(() => revise(session, 0)); // Both queries know r9, the feed never did.
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "open");
+		assert.ok(card.textContent.includes(row.summary.body_excerpt));
+
+		const cleared = () => {
+			assert.equal(document.activeElement, pill);
+			assert.ok(card.isConnected);
+			assert.equal(pill.dataset.codeRequestState, "link-only");
+			assert.ok(!pill.getAttribute("aria-label").includes(row.summary.title));
+			assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+		};
+		answers.full = { revision: 0, rows: [], scan_state: scan };
+		detail.resolve(answers.full);
+		await tick();
+		cleared(); // The compact read is still in flight.
+		assert.equal(calls.length, 4, "no catch-up to the removed index");
+		answers.compact = 503;
+		sample.resolve(answers.compact);
+		await tick();
+		await tick(1_000); // retryDesktopQuery
+		await tick(60_000);
+		const queryKey = codeRequestsKeys.sessionSummary(session);
+		assert.equal(client.getQueryState(queryKey).error.status, 503);
+		assert.equal(client.getQueryData(queryKey).revision, 9);
+		assert.equal(client.isFetching(), 0);
+		assert.equal(calls.length, scan === "ready" ? 6 : 5); // One ready-miss follow-up.
+		cleared();
+
+		// A newer sample can arrive independently, before another feed frame.
+		const summary = { ...row.summary, state: "closed", title: "Closed later" };
+		answers.compact = {
+			revision: 10,
+			summary_only: true,
+			rows: [{ ...row, summary }],
+		};
+		await act(() => client.refetchQueries({ queryKey }));
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "closed");
+		assert.ok(card.textContent.includes(summary.title));
+	});
+}
+
+test("a reset joined to the first full read waits for one post-reset answer", async (t) => {
+	const first = Promise.withResolvers();
+	const answers = {
+		compact: { revision: 9, summary_only: true, rows: [makeRow()] },
+		full: first.promise,
+	};
+	const { tick, session, row, pill, open, revise, calls } = mountedListings(
+		t,
+		answers,
+	);
+	const card = await open(true);
+	const merged = { ...row, summary: { ...row.summary, state: "merged" } };
+	answers.compact = { revision: 10, summary_only: true, rows: [merged] };
+	act(() => revise(session, 10));
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	const reset = Promise.withResolvers();
+	answers.full = reset.promise;
+	answers.compact = { revision: 0, summary_only: true, rows: [] };
+	act(() => revise(session, 0));
+	await tick();
+	first.resolve({ revision: 10, rows: [row] });
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	assert.ok(card.textContent.includes(row.summary.body_excerpt));
+	reset.resolve({ revision: 0, rows: [], scan_state: "missing" });
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+	assert.equal(calls.filter((call) => !call.summaryOnly).length, 2);
+});
+
+test("a superseded empty revision zero and an active reset scan keep the focused summary", async (t) => {
+	const answers = {
+		compact: { revision: 9, rows: [], summary_only: true },
+		full: { revision: 9, rows: [makeRow()] },
+	};
+	const { tick, session, row, pill, open, revise, calls } = mountedListings(
+		t,
+		answers,
+	);
+	const card = await open(true);
+	const held = () => {
+		assert.equal(pill.dataset.codeRequestState, "open");
+		assert.ok(card.textContent.includes(row.summary.body_excerpt));
+	};
+	answers.full = { revision: 0, rows: [], scan_state: "ready" };
+	answers.compact = { ...answers.full, summary_only: true };
+	act(() => revise(session, 10));
+	await tick();
+	await tick(); // Even the one catch-up missed r10. This isn't a removal.
+	held();
+	const scan = Promise.withResolvers();
+	answers.full = scan.promise;
+	answers.compact = { ...answers.compact, scan_state: "refreshing" };
+	act(() => revise(session, 0));
+	await tick();
+	held();
+	scan.resolve({ revision: 0, rows: [], scan_state: "refreshing" });
+	await tick();
+	held();
+	const reads = calls.length;
+	answers.full = { revision: 0, rows: [], scan_state: "ready" };
+	await tick(SCAN_POLL_MS);
+	assert.equal(calls.length, reads + 1);
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+	assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+});
+
+for (const next of ["session", "request", "host"]) {
+	test(`a held MR summary cannot cross a change of ${next}`, async (t) => {
+		const tick = previewClock(t);
+		const session = "abc123def456";
+		const mr = makeRow(parseCodeRequestUrl(mrUrl));
+		let full = { revision: 1, rows: [mr] };
+		const { chat, revise } = previewLedger(t, () => full);
+		const container = renderInto(chat(session, mr.url));
+		const { root } = mountedRoots.at(-1);
+		const pill = container.querySelector("a[data-lo-code-request-pill]");
+		act(() => pill.focus());
+		await tick(300);
+		full = { revision: 2, scan_state: "refreshing", rows: [] };
+		act(() => revise(session, 2));
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "open");
+		assert.ok(document.body.textContent.includes(mr.summary.title));
+		const url =
+			next === "host"
+				? mr.url.replace("gitlab.com", "gitlab.example.org")
+				: next === "request"
+					? mr.url.replace("57", "58")
+					: mr.url;
+		act(() =>
+			root.render(chat(next === "session" ? "def456abc123" : session, url)),
+		);
+		await tick();
+		// Reusing the mounted anchor exercises the snapshot guard, not unmount.
+		assert.ok(pill === container.querySelector("a[data-lo-code-request-pill]"));
+		assert.equal(pill.dataset.codeRequestState, "link-only");
+		assert.ok(!pill.getAttribute("aria-label").includes(mr.summary.title));
+		assert.ok(!document.body.textContent.includes(mr.summary.body_excerpt));
+	});
+}
 
 for (const compactFirst of [true, false]) {
 	test(`a late compact attention row cannot displace newer mounted status (compact first: ${compactFirst})`, async (t) => {
