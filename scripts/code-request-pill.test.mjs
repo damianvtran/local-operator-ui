@@ -750,9 +750,9 @@ function previewLedger(t, list, capable = true, summary = null) {
 								codeRequestsKeys.sessionSummary(request.sessionId),
 							)
 						: await (request.summaryOnly ? summary : list)(request);
-				return typeof result === "number"
-					? { status: result, body: {} }
-					: { status: 200, body: { result } };
+				if (typeof result === "number") return { status: result, body: {} };
+				if (result?.status != null) return result;
+				return { status: 200, body: { result } };
 			},
 			feed: {
 				subscribe: (listener) => {
@@ -1274,6 +1274,158 @@ for (const result of ["removed", "unauthenticated", 403]) {
 		assert.ok(!card.textContent.includes(row.summary.body_excerpt));
 	});
 }
+
+for (const result of ["ready", "missing", "session_not_found"]) {
+	test(`a focused pill drops its last summary on index removal (${result})`, async (t) => {
+		const answers = {
+			compact: { revision: 9, rows: [], summary_only: true },
+			full: { revision: 9, rows: [makeRow()] },
+		};
+		const { tick, session, row, pill, open, revise, calls, client } =
+			mountedListings(t, answers);
+		const card = await open(true);
+		assert.equal(pill.dataset.codeRequestState, "open");
+		// Warm the feed watermark, not just the two query caches.
+		const summary = { ...row.summary, state: "merged", title: "Delivered" };
+		answers.full = { revision: 10, rows: [{ ...row, summary }] };
+		const fullFirst = result === "missing";
+		answers.compact = {
+			summary_only: true,
+			revision: 10,
+			rows: fullFirst ? answers.full.rows : [],
+		};
+		act(() => revise(session, 10));
+		await tick();
+		const held = () => {
+			assert.equal(pill.dataset.codeRequestState, "merged");
+			assert.ok(pill.getAttribute("aria-label").includes(summary.title));
+			assert.ok(card.textContent.includes(summary.body_excerpt));
+		};
+		held();
+		const detail = Promise.withResolvers();
+		const sample = Promise.withResolvers();
+		answers.full = detail.promise;
+		answers.compact = sample.promise;
+		const deleted = result === "session_not_found";
+		act(() => revise(session, deleted ? 11 : 0));
+		await tick();
+		held();
+		assert.equal(calls.length, 6);
+		const cleared = () => {
+			assert.equal(document.activeElement, pill);
+			assert.ok(card.isConnected);
+			assert.equal(pill.dataset.codeRequestState, "link-only");
+			assert.ok(!pill.getAttribute("aria-label").includes(summary.title));
+			assert.ok(!pill.querySelector("svg.lucide-git-merge"));
+			assert.ok(!card.textContent.includes(summary.body_excerpt));
+		};
+		if (deleted) {
+			answers.full = answers.compact = {
+				status: 404,
+				body: { detail: { code: result, params: { session_id: session } } },
+			};
+			detail.resolve(answers.full);
+			sample.resolve(answers.compact);
+			await tick();
+			await tick(1_000); // retryDesktopQuery
+			cleared();
+			act(() => revise(session, 0));
+			await tick();
+			await tick(1_000);
+		} else {
+			answers.full = { revision: 0, rows: [], scan_state: result };
+			answers.compact = { ...answers.full, summary_only: true, total_count: 0 };
+			if (fullFirst) {
+				detail.resolve(answers.full);
+				await tick();
+				cleared(); // Don't fall back to the previous compact hit.
+				sample.resolve(answers.compact);
+			} else {
+				sample.resolve(answers.compact);
+				await tick();
+				held();
+				detail.resolve(answers.full);
+			}
+			await tick();
+			assert.equal(calls.length, 6, "no catch-up to the deleted index");
+		}
+		cleared();
+		await tick(SCAN_POLL_MS); // One existing append follow-up for a ready miss.
+		const reads = calls.length;
+		await tick(60_000);
+		assert.equal(client.isFetching(), 0);
+		assert.equal(calls.length, reads);
+		cleared();
+	});
+}
+
+test("a reset joined to the first full read waits for one post-reset answer", async (t) => {
+	const first = Promise.withResolvers();
+	const answers = {
+		compact: { revision: 9, summary_only: true, rows: [makeRow()] },
+		full: first.promise,
+	};
+	const { tick, session, row, pill, open, revise, calls } = mountedListings(
+		t,
+		answers,
+	);
+	const card = await open(true);
+	const merged = { ...row, summary: { ...row.summary, state: "merged" } };
+	answers.compact = { revision: 10, summary_only: true, rows: [merged] };
+	act(() => revise(session, 10));
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	const reset = Promise.withResolvers();
+	answers.full = reset.promise;
+	answers.compact = { revision: 0, summary_only: true, rows: [] };
+	act(() => revise(session, 0));
+	await tick();
+	first.resolve({ revision: 10, rows: [row] });
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "merged");
+	assert.ok(card.textContent.includes(row.summary.body_excerpt));
+	reset.resolve({ revision: 0, rows: [], scan_state: "missing" });
+	await tick();
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+	assert.equal(calls.filter((call) => !call.summaryOnly).length, 2);
+});
+
+test("a superseded empty revision zero and an active reset scan keep the focused summary", async (t) => {
+	const answers = {
+		compact: { revision: 9, rows: [], summary_only: true },
+		full: { revision: 9, rows: [makeRow()] },
+	};
+	const { tick, session, row, pill, open, revise, calls } = mountedListings(
+		t,
+		answers,
+	);
+	const card = await open(true);
+	const held = () => {
+		assert.equal(pill.dataset.codeRequestState, "open");
+		assert.ok(card.textContent.includes(row.summary.body_excerpt));
+	};
+	answers.full = { revision: 0, rows: [], scan_state: "ready" };
+	answers.compact = { ...answers.full, summary_only: true };
+	act(() => revise(session, 10));
+	await tick();
+	await tick(); // Even the one catch-up missed r10. This isn't a removal.
+	held();
+	const scan = Promise.withResolvers();
+	answers.full = scan.promise;
+	answers.compact = { ...answers.compact, scan_state: "refreshing" };
+	act(() => revise(session, 0));
+	await tick();
+	held();
+	scan.resolve({ revision: 0, rows: [], scan_state: "refreshing" });
+	await tick();
+	held();
+	const reads = calls.length;
+	answers.full = { revision: 0, rows: [], scan_state: "ready" };
+	await tick(SCAN_POLL_MS);
+	assert.equal(calls.length, reads + 1);
+	assert.equal(pill.dataset.codeRequestState, "link-only");
+	assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+});
 
 for (const next of ["session", "request", "host"]) {
 	test(`a held MR summary cannot cross a change of ${next}`, async (t) => {

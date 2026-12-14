@@ -39,7 +39,7 @@ export const ConversationCodeRequestsProvider: FC<{
 		enabled,
 		available,
 		ledgerIdentity,
-		feedRevision,
+		feed,
 		refused: denied,
 		stale,
 	} = useCodeRequestsQuery(sessionId ?? null, {
@@ -59,13 +59,24 @@ export const ConversationCodeRequestsProvider: FC<{
 			: undefined;
 	// A late attention row is neither a status nor a reason to unsubscribe
 	// from the current full ledger. Both listings share the feed's revision.
+	// The full reset can finish before the compact read. Its old sample is
+	// neither current detail nor a reason to catch up to the deleted index.
+	const previousSample =
+		full?.revision === 0 &&
+		revision != null &&
+		revision > 0 &&
+		revision <= (feed?.resetFrom ?? 0);
 	const minimum = Math.max(
-		revision ?? 0,
-		feedRevision ?? 0,
+		previousSample ? 0 : (revision ?? 0),
+		feed?.revision ?? 0,
 		full?.revision ?? 0,
 	);
-	const behind = enabled && full?.revision != null && full.revision < minimum;
-	const compactBehind = revision != null && revision < minimum;
+	const behind =
+		enabled &&
+		full?.revision != null &&
+		(feed?.resetPending || full.revision < minimum);
+	const compactBehind =
+		previousSample || (revision != null && revision < minimum);
 	const blocked = Boolean(!available || retryRefused || denied);
 	const reconciled = useRef<{ sessionId: string; revision: number } | null>(
 		null,
