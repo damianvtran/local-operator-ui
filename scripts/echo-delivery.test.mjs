@@ -1366,6 +1366,48 @@ test("a send threads its paint callback through `admitChatDraft`", async () => {
 	assert.equal(isRefusedBeforeAdmission(new Error("fetch failed")), false);
 });
 
+test("the busy press survives the between-tools gap on both the mounted and seeded transcript", async (t) => {
+	reset();
+	const key = `send:${SESSION_ID}`;
+	const pane = await mountTranscript(SESSION_ID);
+	t.after(() => {
+		pane.unregister();
+		discardPendingSends(SESSION_ID);
+	});
+	let sent;
+	globalThis.__echoRequest = async (request) => {
+		if (request.op === "sessions.message") sent = request;
+		return { status: "admitted" };
+	};
+	await admitChatDraft(
+		key,
+		{ ...input, mode: "steer", delivery: "queue" },
+		SESSION_ID,
+	);
+	assert.equal(sent.delivery, "queue");
+	assert.ok(!("busy" in sent));
+	for (const transcript of [
+		pane.state(),
+		seedPendingSends(SESSION_ID, EMPTY_TRANSCRIPT),
+	]) {
+		assert.deepEqual(
+			transcript.records.map((row) => row.id),
+			[sent.requestId],
+		);
+		const next = applyEvent(transcript, {
+			type: "tool_execution_start",
+			tool_call_id: "running",
+			tool_name: "read",
+			args: { path: "file.ts" },
+		});
+		assert.deepEqual(
+			next.records.map((row) => row.id),
+			["tool:running", sent.requestId],
+		);
+		assert.equal(next.index.get(sent.requestId), 1);
+	}
+});
+
 test("the row's paint callback fires with the paint, on both delivery paths, and only once", async () => {
 	reset();
 	let drained = 0;

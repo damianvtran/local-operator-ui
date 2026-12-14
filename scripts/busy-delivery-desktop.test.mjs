@@ -44,9 +44,6 @@ const EVALUATE_BUSY_SEND_CALL_RE =
 	/evaluateBusySend\(\s*\{\s*chordDelivery: delivery \?\? null,\s*settings: busyDefaultQuery\.data\?\.settings,\s*busy: turnAliveRef\.current,\s*busyDeliverySupported,\s*\}\)/;
 const DELIVERY_VALUE_READ_RE = /const deliveryValue = evaluation\.delivery;/;
 const DELIVERY_ON_BODY_RE = /\bdelivery: deliveryValue,/;
-const BUSY_MODE_ON_BODY_RE = /\bbusyMode: evaluation\.waitMode \?\? undefined,/;
-const NOTE_BUSY_SEND_CALL_RE =
-	/noteBusySend\(\s*admissionRequestId,\s*busySend \? bodyMode : undefined,?\s*\)/;
 const EVALUATE_BUSY_SEND_RE = /evaluateBusySend\(/;
 const BUSY_DEFAULT_FROM_SETTINGS_RE = /busyDefaultFromSettings\(/;
 const DESKTOP_SETTINGS_KEY_RE = /desktopKeys\.settings/;
@@ -182,8 +179,6 @@ const module = await import(
 const {
 	useCanonicalSessionsStore: store,
 	admitChatDraft,
-	busySendModes,
-	noteBusySend,
 	desktopRequestSchema,
 	desktopEndpoint,
 	BUSY_DEFAULT_STALE_TIME,
@@ -495,47 +490,6 @@ test("a busy send carries delivery on the body; a legacy send carries no key", a
 	assert.ok(!("delivery" in desktopEndpoint(legacyLast).body));
 });
 
-test("the mode the transcript's waiting label reads is recorded under the wire request id", async () => {
-	// The label joins two sources (spec §C): the backend's `queued_steering` id
-	// and a client-local mode. This drives the REAL admission so the mode is
-	// stored under the id the request actually leaves with — a locally minted
-	// id would never meet the queue.
-	resetStore();
-	const key = store.getState().stageDraft({ kind: "agent", name: "reviewer" });
-	await admitChatDraft(
-		key,
-		{ ...SEND_INPUT, delivery: "queue", busyMode: "queue" },
-		"111111111111",
-	);
-	const last = calls.filter((call) => call.op === "sessions.message").at(-1);
-	assert.equal(
-		busySendModes().get(last.requestId),
-		"queue",
-		"the mode is keyed by the request id the queue will carry",
-	);
-	assert.ok(
-		!("busyMode" in desktopEndpoint(last).body),
-		"the label's mode never reaches the wire",
-	);
-
-	// A plain-Enter steer send is the case the body cannot describe: no
-	// `delivery` field, and the row still says it is steering.
-	resetStore();
-	const steerKey = store
-		.getState()
-		.stageDraft({ kind: "agent", name: "reviewer" });
-	await admitChatDraft(
-		steerKey,
-		{ ...SEND_INPUT, busyMode: "steer" },
-		"111111111111",
-	);
-	const steerLast = calls
-		.filter((call) => call.op === "sessions.message")
-		.at(-1);
-	assert.equal(busySendModes().get(steerLast.requestId), "steer");
-	assert.ok(!("delivery" in desktopEndpoint(steerLast).body));
-});
-
 test("a lost admission response replays the SAME delivery (no 409)", async () => {
 	resetStore();
 	// The REAL receipt rule: sha256 of the whole body (`delivery` included);
@@ -583,61 +537,37 @@ test("a lost admission response replays the SAME delivery (no 409)", async () =>
 	};
 });
 
-/*
- * R-1: THE WAITING LABEL BELONGS TO THE BODY, NOT TO THE PRESS THAT RETRIES IT.
- *
- * A replay resends the first attempt's `delivery` (the receipt hash demands
- * it), while the retry's own press answers a different mode. The label used to
- * be recorded from the press, so a lost-response retry could say "steering"
- * over a body the owner held as queued - a claim about a delivery that never
- * happened - or the reverse. Each case below drops the first response, retries
- * with the OPPOSITE mode, and reads both the body that left and the mode the
- * row would draw.
- */
-test("a queued body retried with plain Enter keeps the queued label", async () => {
+test("a queued body retried with plain Enter keeps the queue delivery", async () => {
 	resetStore();
 	const server = lostResponseServer();
 	const key = store.getState().stageDraft({ kind: "agent", name: "reviewer" });
 	await assert.rejects(
-		admitChatDraft(
-			key,
-			{ ...SEND_INPUT, delivery: "queue", busyMode: "queue" },
-			"111111111111",
-		),
+		admitChatDraft(key, { ...SEND_INPUT, delivery: "queue" }, "111111111111"),
 		CONNECTION_RESET_RE,
 	);
 	server.deliver();
 	// The retry presses plain Enter: the default steer, no chord, no delivery.
-	await admitChatDraft(
-		key,
-		{ ...SEND_INPUT, busyMode: "steer" },
-		"111111111111",
-	);
+	await admitChatDraft(key, { ...SEND_INPUT }, "111111111111");
 	const last = calls.filter((call) => call.op === "sessions.message").at(-1);
 	assert.equal(
 		last.delivery,
 		"queue",
 		"the replayed body is the first attempt's, as the receipt requires",
 	);
-	assert.equal(
-		busySendModes().get(last.requestId),
-		"queue",
-		"and the row says what that body does, not what the retry pressed",
-	);
 });
 
-test("a steer body retried with a queue chord keeps the steer label", async () => {
+test("a steer body retried with a queue chord keeps the legacy wire body", async () => {
 	resetStore();
 	const server = lostResponseServer();
 	const key = store.getState().stageDraft({ kind: "agent", name: "reviewer" });
 	await assert.rejects(
-		admitChatDraft(key, { ...SEND_INPUT, busyMode: "steer" }, "111111111111"),
+		admitChatDraft(key, { ...SEND_INPUT }, "111111111111"),
 		CONNECTION_RESET_RE,
 	);
 	server.deliver();
 	await admitChatDraft(
 		key,
-		{ ...SEND_INPUT, delivery: "queue", busyMode: "queue" },
+		{ ...SEND_INPUT, delivery: "queue" },
 		"111111111111",
 	);
 	const last = calls.filter((call) => call.op === "sessions.message").at(-1);
@@ -645,94 +575,6 @@ test("a steer body retried with a queue chord keeps the steer label", async () =
 		!("delivery" in desktopEndpoint(last).body),
 		"the legacy steer body is the one that is resent, not the chord's queue body",
 	);
-	assert.equal(
-		busySendModes().get(last.requestId),
-		"steer",
-		"the label still says what the pinned body does",
-	);
-});
-
-test("a replay rebuilds a mode entry the bound dropped, or that was never written", async () => {
-	// A long session: the 100-entry bound evicts this message's entry between
-	// the lost response and the retry. The pinned body still knows the mode.
-	resetStore();
-	const evicted = lostResponseServer();
-	const evictedKey = store
-		.getState()
-		.stageDraft({ kind: "agent", name: "reviewer" });
-	await assert.rejects(
-		admitChatDraft(
-			evictedKey,
-			{ ...SEND_INPUT, delivery: "queue", busyMode: "queue" },
-			"111111111111",
-		),
-		CONNECTION_RESET_RE,
-	);
-	const firstId = calls
-		.filter((call) => call.op === "sessions.message")
-		.at(-1).requestId;
-	for (let index = 0; index < 101; index += 1)
-		noteBusySend(`between-${index}`, "steer");
-	assert.equal(
-		busySendModes().has(firstId),
-		false,
-		"the bound really dropped it",
-	);
-	evicted.deliver();
-	await admitChatDraft(
-		evictedKey,
-		{ ...SEND_INPUT, busyMode: "steer" },
-		"111111111111",
-	);
-	assert.equal(
-		busySendModes().get(firstId),
-		"queue",
-		"the replay restores the label from the pinned body",
-	);
-
-	// An original attempt that recorded nothing (a caller that carried a
-	// delivery but no press mode) is repaired the same way on its replay.
-	resetStore();
-	const silent = lostResponseServer();
-	const silentKey = store
-		.getState()
-		.stageDraft({ kind: "agent", name: "reviewer" });
-	await assert.rejects(
-		admitChatDraft(
-			silentKey,
-			{ ...SEND_INPUT, delivery: "queue" },
-			"111111111111",
-		),
-		CONNECTION_RESET_RE,
-	);
-	const unwrittenId = calls
-		.filter((call) => call.op === "sessions.message")
-		.at(-1).requestId;
-	assert.equal(
-		busySendModes().has(unwrittenId),
-		false,
-		"nothing recorded a mode for that first attempt",
-	);
-	silent.deliver();
-	await admitChatDraft(silentKey, { ...SEND_INPUT }, "111111111111");
-	assert.equal(busySendModes().get(unwrittenId), "queue");
-});
-
-test("the mode map is bounded at 100, oldest out first", () => {
-	// A run of uniquely named inserts: whatever earlier cases left in the map is
-	// older than all of these, so the 100 newest are exactly this run.
-	for (let index = 0; index < 100; index += 1)
-		noteBusySend(`bound-${index}`, "steer");
-	assert.equal(busySendModes().size, 100, "a hundred entries fit");
-	assert.equal(busySendModes().has("bound-0"), true);
-	noteBusySend("bound-100", "both");
-	assert.equal(
-		busySendModes().has("bound-0"),
-		false,
-		"the 101st insert drops the oldest entry",
-	);
-	assert.equal(busySendModes().get("bound-100"), "both");
-	assert.equal(busySendModes().size, 100, "and the map stays at the bound");
 });
 
 /* ------------------------------------------------------------------ *
@@ -821,16 +663,6 @@ test("the gate lives at the one seam (chat-page send), and refuses before admiss
 		source,
 		DELIVERY_ON_BODY_RE,
 		"regex pin: the resolved delivery rides the admission body",
-	);
-	assert.match(
-		source,
-		BUSY_MODE_ON_BODY_RE,
-		"regex pin: the press's mode rides the admission body for the waiting label (it is not the wire's `delivery`)",
-	);
-	assert.match(
-		codeOf("src/renderer/src/shared/store/canonical-sessions-store.ts"),
-		NOTE_BUSY_SEND_CALL_RE,
-		"regex pin: the store records the mode under the admission id (the id the backend's queue carries), and the value is the body's mode - never the retry press's",
 	);
 	assert.match(
 		source,
@@ -927,7 +759,6 @@ test("the seam refuses before it resolves, in the page's own order", () => {
 	assert.deepEqual(refused, {
 		refused: true,
 		delivery: undefined,
-		waitMode: null,
 	});
 	const admitted = evaluateBusySend({
 		chordDelivery: "queue",
@@ -938,6 +769,5 @@ test("the seam refuses before it resolves, in the page's own order", () => {
 	assert.deepEqual(admitted, {
 		refused: false,
 		delivery: "queue",
-		waitMode: "queue",
 	});
 });
