@@ -5,7 +5,9 @@ import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
+import { InlineActionsCard } from "./inline-ui-actions-card";
 import type { InlineUi } from "./inline-ui-parts";
+import { InlinePreferencesCard } from "./inline-ui-preferences-card";
 
 type Table = Extract<InlineUi, { type: "table" | "spreadsheet" }>;
 
@@ -153,6 +155,10 @@ export const InlineUiHost = memo(function InlineUiHost({
 		case "spreadsheet":
 		case "table":
 			return <InlineTable value={value} />;
+		case "actions":
+			return <InlineActionsCard value={value} />;
+		case "preferences":
+			return <InlinePreferencesCard value={value} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;

@@ -311,6 +311,72 @@ const followup =
 	"Compare the regional breakdown before planning next quarter.\n\n";
 const example =
 	'```lop-ui\n{"type":"bar","title":"Literal example","data":[["North",7]]}\n```';
+const aidaActions = {
+	type: "actions",
+	title: "Explore Local Operator",
+	description:
+		"Jump straight into setup sections or pick a quick topic to walk through with Aida.",
+	items: [
+		{
+			label: "Connect tools & plugins",
+			description: "Add MCP integrations and local tools.",
+			target: "settings:integrations",
+		},
+		{
+			label: "Import past conversations",
+			description: "Bring context over from other AI tools.",
+			target: "settings:imports",
+		},
+		{
+			label: "Browse Agent Hub",
+			description: "Discover specialist teams and reusable skills.",
+			target: "agent-hub",
+		},
+		{
+			label: "Set up my first team",
+			description: "Walk through creating a team for daily work.",
+			prompt: "Help me set up my first agent team for my daily workflow.",
+		},
+	],
+};
+const aidaPreferences = {
+	type: "preferences",
+	title: "Tell Aida how you work",
+	description:
+		"Aida saves these preferences to global memory so every conversation starts with the right context.",
+	submitLabel: "Save preferences",
+	fields: [
+		{
+			id: "role",
+			label: "What do you mainly work on?",
+			kind: "text",
+			placeholder: "e.g., Full-stack engineering, product research, ops",
+		},
+		{
+			id: "style",
+			label: "How should Aida communicate?",
+			kind: "single",
+			options: [
+				"Concise & direct",
+				"Detailed walkthroughs",
+				"Proactive suggestions",
+			],
+			default: "Concise & direct",
+		},
+		{
+			id: "focus",
+			label: "What would you like to set up first?",
+			kind: "multi",
+			options: [
+				"Plugins & MCP",
+				"Specialist teams",
+				"Import chat history",
+				"Scheduled automations",
+			],
+			default: ["Plugins & MCP"],
+		},
+	],
+};
 const scenarios = {
 	catalog: [
 		sample,
@@ -354,6 +420,14 @@ const scenarios = {
 	partial: [sample, bar, followup],
 	settled: [sample, bar, followup, table],
 	legacy: [sample, example],
+	actions: [
+		"Here are a few quick places to explore as we get your workspace tailored.\n\n",
+		aidaActions,
+	],
+	preferences: [
+		"Share a few quick details below and I will remember them across future sessions.\n\n",
+		aidaPreferences,
+	],
 };
 
 function Fixture({
@@ -513,6 +587,7 @@ function Fixture({
 					starting={false}
 					loadingOlder={false}
 					onLoadOlder={async () => true}
+					onSendPrompt={async () => {}}
 					containerRef={containerRef}
 					isSmallView={width === 172}
 					status="live"
@@ -740,4 +815,22 @@ export const SharesLight: Story = {
 };
 export const SharesNarrow: Story = {
 	args: { ...SharesDark.args, width: 360 },
+};
+export const ActionsDark: Story = {
+	args: { scenario: "actions", theme: "localOperatorDark", glass: "on" },
+};
+export const ActionsLight: Story = {
+	args: { scenario: "actions", theme: "localOperatorLight", glass: "off" },
+};
+export const ActionsNarrow: Story = {
+	args: { ...ActionsDark.args, width: 360 },
+};
+export const PreferencesDark: Story = {
+	args: { scenario: "preferences", theme: "localOperatorDark", glass: "on" },
+};
+export const PreferencesLight: Story = {
+	args: { scenario: "preferences", theme: "localOperatorLight", glass: "off" },
+};
+export const PreferencesNarrow: Story = {
+	args: { ...PreferencesDark.args, width: 360 },
 };

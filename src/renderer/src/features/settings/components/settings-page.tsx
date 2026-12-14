@@ -1,9 +1,10 @@
+import { aidaControlFailureCopy } from "@features/aida/aida-control";
+import { useAidaOpener, useAidaTarget } from "@features/aida/use-aida-target";
 import { parseAgentAvatarSize } from "@features/chat/agent-avatar-size";
 import { attachableSessions } from "@features/chat/chat-temporary";
 import { openConversation } from "@features/chat/open-conversation";
 import { formatDayBucket } from "@features/chat/pickers/panels/formatters";
 import { parseTranscriptDisplayMode } from "@features/chat/transcript-display-mode";
-import { useOnboardingTour } from "@features/onboarding/hooks/use-onboarding-tour";
 import { ProviderGrid } from "@features/providers/provider-grid";
 import { useProviderStatus } from "@features/providers/use-provider-status";
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
@@ -43,10 +44,10 @@ import {
 	formatCalendarDate,
 	formatCalendarDateTime,
 } from "@shared/utils/date-utils";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { format, formatRFC3339, parseISO, subDays } from "date-fns";
 import {
 	ChartLine,
-	CirclePlay,
 	CirclePlus,
 	Contrast,
 	CreditCard,
@@ -55,6 +56,7 @@ import {
 	MessageSquare,
 	Plug,
 	SlidersHorizontal,
+	Sparkles,
 	User,
 } from "lucide-react";
 import {
@@ -577,8 +579,9 @@ export const SettingsPage: FC = () => {
 	const closeSettings = useSettingsDialogStore((state) => state.closeSettings);
 	const contentContainerRef = useRef<HTMLDivElement>(null);
 
-	const { startTour: startOnboardingTour } = useOnboardingTour();
 	const navigate = useNavigate();
+	const openAida = useAidaOpener();
+	const [openingAidaGuide, setOpeningAidaGuide] = useState(false);
 
 	const { data: credentialsData, refetch: refetchCredentials } =
 		useCredentials();
@@ -672,6 +675,10 @@ export const SettingsPage: FC = () => {
 	 */
 	const savedSearchScrollRef = useRef<number | null>(null);
 	const capabilities = useDesktopCapabilities();
+	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
+	const aidaTarget = useAidaTarget(aidaCapable);
+	const aidaGuideAvailable = aidaCapable && aidaTarget.data?.enabled === true;
+	const aidaGuideName = aidaTarget.data?.name?.trim() || "Aida";
 	const settingsFeatureEnabled = desktopFeatureEnabled(
 		capabilities.data,
 		"settings",
@@ -1307,22 +1314,42 @@ export const SettingsPage: FC = () => {
 							</div>
 						</SettingsSection>
 
-						<SettingsSection
-							title={t("ui.settings.tour.title")}
-							description={t("ui.settings.tour.description")}
-						>
-							<Button
-								variant="secondary"
-								data-search-row="general.tour"
-								data-search-control
-								onClick={() => {
-									startOnboardingTour({ forceModalCompleted: true });
-								}}
+						{aidaGuideAvailable ? (
+							<SettingsSection
+								title={t("ui.settings.aida_guide.title", {
+									name: aidaGuideName,
+								})}
+								description={t("ui.settings.aida_guide.description", {
+									name: aidaGuideName,
+								})}
 							>
-								<CirclePlay />
-								{t("ui.settings.tour.action")}
-							</Button>
-						</SettingsSection>
+								<Button
+									variant="secondary"
+									data-search-row="general.aida-guide"
+									data-search-control
+									disabled={openingAidaGuide}
+									onClick={() => {
+										if (openingAidaGuide) return;
+										setOpeningAidaGuide(true);
+										void openAida(navigate, aidaTarget.data)
+											.then(() => {
+												closeSettings();
+											})
+											.catch((error) => {
+												showErrorToast(aidaControlFailureCopy(error));
+											})
+											.finally(() => {
+												setOpeningAidaGuide(false);
+											});
+									}}
+								>
+									{openingAidaGuide ? <Spinner size="sm" /> : <Sparkles />}
+									{t("ui.settings.aida_guide.action", {
+										name: aidaGuideName,
+									})}
+								</Button>
+							</SettingsSection>
+						) : null}
 					</div>
 				</SettingsPanel>
 

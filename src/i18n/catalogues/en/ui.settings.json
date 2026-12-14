@@ -36,9 +36,6 @@
 	"ui.settings.section.delegated_max_age.help": "The retention window: how long a delegated session (a subagent or background run) can sit idle before it is removed.",
 	"ui.settings.section.delegated_max_age.label": "Remove after",
 	"ui.settings.section.session_delegated.title": "Delegated work: subagents and background sessions",
-	"ui.settings.tour.action": "Take the tour",
-	"ui.settings.tour.description": "Missed the application onboarding tour or want a refresher? Start it again here.",
-	"ui.settings.tour.title": "Application tour",
 	"ui.settings.profile.account_checking": "Checking your Radient account…",
 	"ui.settings.profile.account_read_failed_retry": "Your Radient account could not be read, so the name and email below are placeholders rather than your account details. Retry.",
 	"ui.settings.profile.account_read_failed_refused": "Your Radient account could not be read, so the name and email below are placeholders rather than your account details. Retry, or sign in to Radient again.",
@@ -85,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "Keep editing",
 	"ui.settings.personal_profile.edit": "Edit profile",
 	"ui.settings.personal_profile.description_lines": "Use no more than {count} lines.",
-	"ui.settings.personal_profile.field_too_long": "Use no more than {count} characters."
+	"ui.settings.personal_profile.field_too_long": "Use no more than {count} characters.",
+	"ui.settings.aida_guide.title": "Learn and optimize with {name}",
+	"ui.settings.aida_guide.description": "{name} is your primary guide to Local Operator. Ask her how to set up plugins, build agent teams, import conversations, or optimize your workflow.",
+	"ui.settings.aida_guide.action": "Ask {name}"
 }

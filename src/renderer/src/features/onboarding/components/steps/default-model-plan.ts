@@ -36,7 +36,7 @@ export type DefaultModelPlanInput = {
 	/** `config.model`. */
 	model: string | null;
 	/** The providers this Local Operator can list at least one model for. */
-	catalogue: { ready: boolean; providers: readonly string[] };
+	catalogue: { ready: boolean; failed?: boolean; providers: readonly string[] };
 };
 
 export type DefaultModelPlan = {
@@ -126,7 +126,9 @@ export function planDefaultModelWrite(
 				? t(PICK_A_MODEL_KEY)
 				: catalogue.ready
 					? null
-					: t(LOADING_MODELS_KEY)
+					: catalogue.failed
+						? null
+						: t(LOADING_MODELS_KEY)
 			: null,
 		/*
 		 * Only a READY catalogue that lists nothing for this provider can say the

@@ -24,6 +24,8 @@
  * not reach for `node:*` or `electron`.
  */
 
+import { t } from "../i18n";
+
 /**
  * The phases, in order. Index is the step; nothing else encodes the sequence.
  *
@@ -515,29 +517,18 @@ export type InstallFailure = {
  * printed "setting up local operator" in the one sentence a user reads on a bad
  * day. A clause per phase keeps the name capitalised and the grammar whole.
  */
-const INSTALL_PHASE_FAILURE_CLAUSE: Record<InstallPhase, string> = {
-	python: "getting ready",
-	environment: "setting up Local Operator",
-	components: "downloading what it needs",
-	verify: "starting Local Operator",
-};
+const INSTALL_PHASE_FAILURE_KEY = {
+	python: "ui.installer.failure.stopped_python",
+	environment: "ui.installer.failure.stopped_environment",
+	components: "ui.installer.failure.stopped_components",
+	verify: "ui.installer.failure.stopped_verify",
+} as const;
 
-/**
- * The sentence the panel says when no cause in the table matches.
- *
- * WHY THIS EXISTS rather than the raw captured line (design D3): a failure the
- * table does not recognise is the common case, not the corner, and the line it
- * falls back to is written for whoever debugged the script. This says what
- * happened and stops - the phase is the "what", the line below it is the
- * evidence, and `docs/branding.md` section 8's "what to do" is answered by the
- * Retry the panel puts under both.
- *
- * A THROWN FAILURE HAS NO PHASE, and the sentence has to stay true when it does:
- * the pre-script and retry paths can fail before any milestone was announced.
- */
 export function installFailureSentence(phase: InstallPhase | null): string {
-	if (phase === null) return "Setup stopped before it could finish.";
-	return `Setup stopped while ${INSTALL_PHASE_FAILURE_CLAUSE[phase]}.`;
+	if (phase === null) {
+		return t("ui.installer.failure.stopped_before_finish");
+	}
+	return t(INSTALL_PHASE_FAILURE_KEY[phase]);
 }
 
 /**
@@ -746,4 +737,6 @@ export const INSTALL_IPC_CHANNELS = {
 	cancel: "cancel-installation",
 	/** renderer -> main: run the install again after a failure. */
 	retry: "retry-installation",
+	/** renderer -> main: open the persistent installer logs directory. */
+	openLogs: "open-install-logs",
 } as const;

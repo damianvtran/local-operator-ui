@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Aida is paused.",
 	"ui.notices.aida.active": "Aida is active.",
 	"ui.notices.aida.account_required": "{name} will say hello once an AI account is connected. Connect one from the chat to start.",
-	"ui.notices.aida.open_fallback": "{name}'s conversation could not be opened, so you are in a new chat instead. {detail}"
+	"ui.notices.aida.open_fallback": "{name}'s conversation could not be opened, so you are in a new chat instead. {detail}",
+	"ui.notices.aida.disabled_sentence": "The chief of staff is switched off on this install.",
+	"ui.notices.aida.held_other_window": "{name} is already open in another window, so she will say hello there.",
+	"ui.notices.aida.paused_hello": "{name} is paused, so she will say hello when you resume her: type /aida resume.",
+	"ui.notices.aida.open_missing_session": "{name}'s conversation could not be opened."
 }

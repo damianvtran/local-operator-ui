@@ -17,7 +17,9 @@ import {
 	app,
 	dialog as electronDialog,
 	ipcMain,
+	shell,
 } from "electron";
+import { t } from "../../i18n";
 import RUNTIME_LAYOUT from "../../shared/bundled-runtime-layout.json";
 import type {
 	InstallFailure,
@@ -88,12 +90,13 @@ export function backendSetupFailureDetail(
 	 * derivation, asked through the shared leaf.
 	 */
 	const cause =
-		setupFailureCause(error) ?? "The backend could not be set up on this Mac.";
-	return [
-		`What happened: ${cause}`,
-		`The app recorded: ${raw}`,
-		`Where its environment lives: ${support}/managed-python`,
-	].join("\n\n");
+		setupFailureCause(error) ??
+		t("ui.installer.dialog.setup_failed_default_cause");
+	return t("ui.installer.dialog.setup_failed_detail", {
+		cause,
+		raw,
+		envPath: `${support}/managed-python`,
+	});
 }
 
 /**
@@ -657,14 +660,16 @@ export class BackendInstaller {
 						if (!this.hasLivePreparationWindow()) {
 							const { response } = await electronDialog.showMessageBox({
 								type: "error",
-								title: "Backend setup could not finish",
-								message:
-									"Your existing environment and data were preserved. Retry setup to start this version of Local Operator.",
+								title: t("ui.installer.dialog.setup_failed_title"),
+								message: t("ui.installer.dialog.setup_failed_message"),
 								detail: backendSetupFailureDetail(
 									error,
 									this.managedOptions().support,
 								),
-								buttons: ["Retry setup", "Quit"],
+								buttons: [
+									t("ui.installer.dialog.retry_setup"),
+									t("ui.installer.installer_panel.quit"),
+								],
 								defaultId: 0,
 								cancelId: 1,
 							});
@@ -1266,13 +1271,25 @@ export class BackendInstaller {
 			void this.quitFromWindow();
 		};
 
+		const openLogsHandler = () => {
+			if (show === "never") return;
+			const logPath = logger.getLogPath();
+			logger.info(
+				`Opening installer logs directory: ${logPath}`,
+				LogFileType.INSTALLER,
+			);
+			void shell.openPath(logPath);
+		};
+
 		ipcMain.on(INSTALL_IPC_CHANNELS.replay, replayHandler);
 		ipcMain.on(INSTALL_IPC_CHANNELS.cancel, cancelHandler);
 		ipcMain.on(INSTALL_IPC_CHANNELS.retry, retryHandler);
+		ipcMain.on(INSTALL_IPC_CHANNELS.openLogs, openLogsHandler);
 		listeners.push(() => {
 			ipcMain.removeListener(INSTALL_IPC_CHANNELS.replay, replayHandler);
 			ipcMain.removeListener(INSTALL_IPC_CHANNELS.cancel, cancelHandler);
 			ipcMain.removeListener(INSTALL_IPC_CHANNELS.retry, retryHandler);
+			ipcMain.removeListener(INSTALL_IPC_CHANNELS.openLogs, openLogsHandler);
 		});
 
 		/*
@@ -1417,11 +1434,14 @@ export class BackendInstaller {
 		const inFlight = this.runActive;
 		const { response } = await electronDialog.showMessageBox({
 			type: "question",
-			buttons: ["Keep setting up", "Quit without setup"],
+			buttons: [
+				t("ui.installer.dialog.keep_setting_up"),
+				t("ui.installer.dialog.quit_without_setup"),
+			],
 			defaultId: 0,
 			cancelId: 0,
-			title: "Quit without setup?",
-			message: "Local Operator needs this setup to run.",
+			title: t("ui.installer.dialog.quit_title"),
+			message: t("ui.installer.dialog.quit_message"),
 			/*
 			 * THE SECOND HALF OF DESIGN D13. "Nothing that was already on this computer
 			 * is changed" is false on Windows, where the install script persists
@@ -1429,8 +1449,7 @@ export class BackendInstaller {
 			 * step most likely to fail - and the dialog said it on every platform. What
 			 * is true everywhere is which files are touched, so that is what it says.
 			 */
-			detail:
-				"Quitting now stops it. Setup keeps everything it installs in its own folder; nothing of yours was touched, and the next launch starts the setup again.",
+			detail: t("ui.installer.dialog.quit_detail"),
 		});
 		if (response !== 1) {
 			logger.info(

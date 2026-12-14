@@ -24,20 +24,36 @@
  */
 
 import {
+	AIDA_DISABLED_CODE,
 	aidaGreetFailure,
 	aidaGreetHeldNotice,
 	aidaOwesGreeting,
 } from "@features/aida/aida-control";
-import { useAidaControl, useAidaTarget } from "@features/aida/use-aida-target";
+import {
+	markAidaGreetingRequested,
+	useAidaControl,
+	useAidaTarget,
+} from "@features/aida/use-aida-target";
 import { openConversation } from "@features/chat/open-conversation";
 import { RECOMMENDED_PROVIDER_ID } from "@features/providers/provider-catalog";
+import { useDefaultModel } from "@features/providers/use-provider-status";
+import { openSettings } from "@features/settings/settings-dialog-store";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 	useDesktopProviders,
 } from "@shared/api/local-operator/desktop-hooks";
-import { Button, Tooltip } from "@shared/components/ui";
-import { hasConnectedProvider } from "@shared/hooks/first-time-user";
+import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
+	Tooltip,
+} from "@shared/components/ui";
+import {
+	hasConfiguredLocalHosting,
+	hasConnectedProvider,
+} from "@shared/hooks/first-time-user";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -45,7 +61,7 @@ import {
 	OnboardingStep,
 	useOnboardingStore,
 } from "@shared/store/onboarding-store";
-import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
+import { showInfoToast } from "@shared/utils/toast-manager";
 import type { FC } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -58,6 +74,7 @@ import { OnboardingStage } from "./onboarding-dialog";
 import { onboardingFooter } from "./onboarding-footer";
 import { type IntroMode, useStageIntro } from "./onboarding-intro";
 import {
+	canNavigateToTrackStep,
 	decideIncludeSearch,
 	fallbackStep,
 	onboardingSequence,
@@ -102,9 +119,13 @@ function trackTitle(step: OnboardingStep, aidaName: string): string {
 function connectedProviderId(
 	providers: readonly { id: string; local?: boolean }[],
 	isConnected: (id: string) => boolean,
+	localHosting?: string | null,
 ): string | null {
 	if (isConnected(RECOMMENDED_PROVIDER_ID)) return RECOMMENDED_PROVIDER_ID;
-	return providers.find((row) => isConnected(row.id))?.id ?? null;
+	return (
+		providers.find((row) => isConnected(row.id))?.id ??
+		(localHosting?.trim() || null)
+	);
 }
 
 type OnboardingModalProps = {
@@ -131,27 +152,32 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 		markMeetAidaDeclined,
 	} = useOnboardingStore();
 	const navigate = useNavigate();
+	const capabilities = useDesktopCapabilities();
+	const authCapable = desktopFeatureEnabled(capabilities.data, "auth");
+	const authUnavailable = !capabilities.isPending && !authCapable;
 	/*
-	 * Whether step 1 has done its job. Read from the census, the same predicate
-	 * the first-run gate uses, so "Continue" appears exactly when a provider is
-	 * connected and never before (design D6: an enabled Next with nothing
-	 * connected let a user finish setup into a chat that could not run).
+	 * Whether step 1 has done its job. Read from the census AND the configured
+	 * default hosting (so a user who clicks "Use Ollama for chats" inside "Other
+	 * ways to connect" unlocks Continue instead of being trapped on Step 1).
 	 */
-	const providers = useDesktopProviders(open);
+	const providers = useDesktopProviders(open && authCapable);
+	const defaultModel = useDefaultModel();
 	const census = providers.data ?? [];
-	const connected = hasConnectedProvider(census);
+	const localConnected = hasConfiguredLocalHosting(
+		census,
+		defaultModel.hosting,
+	);
+	const connected = hasConnectedProvider(census) || localConnected;
 	const radientOn = radientConnected(census);
 	/*
-	 * Whether setup can end in her conversation: the capability gate the rail's
-	 * row uses (`features.aida`, fail-closed - the UI must not call her route on
-	 * a backend without it) AND the install's own switch, read from the status
-	 * document, so a backend with her switched off finishes into the chat with
-	 * no button promising someone who will never answer.
+	 * Whether setup can end in her conversation: the capability gate (`features.aida`)
+	 * AND not explicitly disabled (`enabled !== false`). Keeping Step 4 reachable
+	 * on a transient status fetch failure lets the user retry or click "Meet Aida"
+	 * directly rather than silently dropping her intro.
 	 */
-	const capabilities = useDesktopCapabilities();
 	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const aida = useAidaTarget(open && aidaCapable);
-	const aidaAvailable = aidaCapable && aida.data?.enabled === true;
+	const aidaAvailable = aidaCapable && aida.data?.enabled !== false;
 	/*
 	 * `.trim() ||` rather than `??`: whitespace is a name the backend can hold
 	 * (a rename to "   " is a string), and `??` would render "Meet " on the first
@@ -203,7 +229,8 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 		[sequence, aidaName, locale],
 	);
 	const [meeting, setMeeting] = useState(false);
-	/** Step 2 registers the write a PROPOSED default needs on Continue. */
+	const [meetError, setMeetError] = useState<string | null>(null);
+	/** Step 2 or Step 3 registers a flush/write needed on Continue. */
 	const beforeContinue = useRef<(() => Promise<void>) | null>(null);
 	/*
 	 * And what it still needs from the user before Continue can mean anything.
@@ -339,42 +366,44 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	 */
 	const meetAida = useCallback(async () => {
 		setMeeting(true);
+		setMeetError(null);
 		try {
 			const state = await aidaControl("greet");
-			completeModalOnboarding();
 			if (!state.session_id) {
 				/*
-				 * UNREACHABLE BY THE CONTRACT (`greet` ensures her session), and handled
-				 * here rather than thrown (code review round 1, R6): a throw lands in the
-				 * catch below, which re-describes it through `aidaGreetFailure` and appends
-				 * the transport's own fallback sentence - so the user read "could not be
-				 * opened" followed by "could not reach the backend" on a path where the
-				 * backend answered 200. `/chat/null` is a pane showing nothing, so the
-				 * landing is the chat either way; only this sentence belongs to it.
+				 * Stay on Step 4 with an actionable inline error rather than closing
+				 * setup and dropping the user into `/chat`, so they can retry opening
+				 * Aida or explicitly choose "Skip to chat".
 				 */
-				markMeetAidaDeclined();
-				navigate("/chat");
-				showErrorToast(
+				setMeetError(
 					t("ui.onboarding.modal.error.aida_open_failed", { name: aidaName }),
 				);
 				return;
 			}
+			markAidaGreetingRequested(state.session_id);
+			completeModalOnboarding();
 			void openConversation(navigate, state.session_id);
 			const notice = aidaGreetHeldNotice(state, aidaName);
 			if (notice) showInfoToast(notice);
 		} catch (error) {
-			/*
-			 * The explicit "Meet Aida" press already tried `greet` and will surface
-			 * its fallback toast on `/chat`; mark declined for this launch so
-			 * `useAidaFirstRunAutoGreet` does not immediately fire a duplicate `greet`
-			 * against the same stale status snapshot when the modal closes.
-			 */
-			markMeetAidaDeclined();
-			completeModalOnboarding();
-			navigate("/chat");
+			const code =
+				error !== null && typeof error === "object" && "code" in error
+					? String((error as { code?: unknown }).code)
+					: "";
 			const failure = aidaGreetFailure(error, aidaName);
-			if (failure?.kind === "info") showInfoToast(failure.text);
-			else if (failure) showErrorToast(failure.text);
+			if (code === AIDA_DISABLED_CODE) {
+				markMeetAidaDeclined();
+				completeModalOnboarding();
+				navigate("/chat");
+				if (failure) showInfoToast(failure.text);
+				return;
+			}
+			// Keep the user on Step 4 with a clear retryable inline alert instead
+			// of silently closing onboarding and marking Meet Aida declined.
+			setMeetError(
+				failure?.text ??
+					t("ui.onboarding.modal.error.aida_open_failed", { name: aidaName }),
+			);
 		} finally {
 			setMeeting(false);
 		}
@@ -394,14 +423,15 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	const handleNext = useCallback(async () => {
 		const index = sequence.indexOf(currentStep);
 		if (
-			currentStep === OnboardingStep.DEFAULT_MODEL &&
+			(currentStep === OnboardingStep.DEFAULT_MODEL ||
+				currentStep === OnboardingStep.SEARCH) &&
 			beforeContinue.current
 		) {
 			setContinuing(true);
 			try {
 				await beforeContinue.current();
 			} catch {
-				// `useUpdateConfig` already toasted the reason; stay on the step.
+				// Step or config mutation already surfaced the failure; stay on the step.
 				setContinuing(false);
 				return;
 			}
@@ -410,7 +440,11 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 		trackOnboardingStepCompleted(
 			currentStep,
 			currentStep === OnboardingStep.CONNECT_PROVIDER
-				? connectedProviderId(census, isConnected)
+				? connectedProviderId(
+						census,
+						isConnected,
+						localConnected ? defaultModel.hosting : null,
+					)
 				: currentStep === OnboardingStep.SEARCH
 					? searchChoice.current
 					: null,
@@ -439,6 +473,8 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 		sequence,
 		census,
 		isConnected,
+		localConnected,
+		defaultModel.hosting,
 		radientOn,
 		setCurrentStep,
 		finish,
@@ -447,9 +483,11 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	]);
 
 	const handleBack = useCallback(() => {
+		if (continuing) return;
+		setMeetError(null);
 		const index = sequence.indexOf(currentStep);
 		if (index > 0) setCurrentStep(sequence[index - 1]);
-	}, [currentStep, sequence, setCurrentStep]);
+	}, [continuing, currentStep, sequence, setCurrentStep]);
 
 	const listFormat = useCallback(
 		(items: string[]) => {
@@ -473,9 +511,15 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 				return (
 					<ConnectProviderStep
 						providers={providers.data}
-						isLoading={providers.isLoading}
+						isLoading={capabilities.isPending || providers.isLoading}
 						isError={providers.isError}
+						error={providers.error}
+						authUnavailable={authUnavailable}
 						onRetry={() => void providers.refetch()}
+						onOpenSettings={() => {
+							finish();
+							openSettings({ panel: "models" });
+						}}
 						onContinue={() => void handleNext()}
 						listFormat={listFormat}
 					/>
@@ -494,9 +538,59 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 						radient={radientRow}
 						radientConnected={radientOn}
 						onChoiceChange={onSearchChoice}
+						onBeforeContinue={registerBeforeContinue}
 						onBlockReason={registerStepBlock}
 					/>
 				);
+			case OnboardingStep.MEET:
+				if (meetError) {
+					return (
+						<Alert variant="danger" className="text-start">
+							<AlertTitle>
+								{t("ui.onboarding.meet.error.title", { name: aidaName })}
+							</AlertTitle>
+							<AlertDescription className="mt-1 flex flex-col gap-3">
+								<span>{meetError}</span>
+								<div>
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										disabled={meeting}
+										onClick={() => void meetAida()}
+									>
+										{t("ui.onboarding.meet.error.try_again")}
+									</Button>
+								</div>
+							</AlertDescription>
+						</Alert>
+					);
+				}
+				if (aida.isError && !aida.data) {
+					return (
+						<Alert variant="neutral" className="text-start">
+							<AlertDescription className="flex flex-col gap-3">
+								<span>
+									{t("ui.onboarding.meet.error.status_failed", {
+										name: aidaName,
+									})}
+								</span>
+								<div>
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										disabled={aida.isFetching}
+										onClick={() => void aida.refetch()}
+									>
+										{t("ui.onboarding.meet.error.retry_status")}
+									</Button>
+								</div>
+							</AlertDescription>
+						</Alert>
+					);
+				}
+				return null;
 			default:
 				return null;
 		}
@@ -569,7 +663,12 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 			</Button>
 		)
 	) : (
-		<Button variant="ghost" size="lg" onClick={handleBack}>
+		<Button
+			variant="ghost"
+			size="lg"
+			onClick={handleBack}
+			disabled={continuing}
+		>
 			{t("ui.onboarding.modal.action.back")}
 		</Button>
 	);
@@ -592,7 +691,9 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 				>
 					{isLast
 						? aidaAvailable
-							? t("ui.onboarding.modal.action.meet", { name: aidaName })
+							? meeting
+								? t("ui.onboarding.meet.action.opening", { name: aidaName })
+								: t("ui.onboarding.modal.action.meet", { name: aidaName })
 							: t("ui.onboarding.modal.action.finish")
 						: t("ui.onboarding.modal.action.continue")}
 				</Button>
@@ -624,7 +725,16 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 			>
 				{sequence.map((step, index) => {
 					const isActive = currentStep === step;
-					const canNavigate = visitedSteps.has(step) && !isActive;
+					const canNavigate = canNavigateToTrackStep({
+						targetStep: step,
+						targetIndex: index,
+						activeIndex,
+						currentStep,
+						visitedSteps,
+						connected,
+						stepBlock,
+						busy: continuing,
+					});
 					// Filled up to and including the current step: distance covered.
 					const isCovered = index <= activeIndex;
 					return (
@@ -642,7 +752,13 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 									aria-current={isActive ? "step" : undefined}
 									aria-disabled={!canNavigate}
 									onClick={() => {
-										if (canNavigate) setCurrentStep(step);
+										if (!canNavigate) return;
+										if (index > activeIndex) {
+											void handleNext();
+										} else {
+											setMeetError(null);
+											setCurrentStep(step);
+										}
 									}}
 									/* A 24px hit box around a 2px bar. */
 									className="flex h-6 w-6 items-center"
@@ -693,6 +809,7 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 				) : null
 			}
 			onDismiss={finish}
+			dismissDisabled={continuing}
 		>
 			{stepContent}
 		</OnboardingStage>

@@ -84,8 +84,33 @@ const CONTRACT = [
 		"steps/default-model-step.tsx",
 	],
 	[
+		"ui.onboarding.default_model.custom_hint",
+		"You can also type a model ID directly in the model field below.",
+		"steps/default-model-step.tsx",
+	],
+	[
 		"ui.onboarding.default_model.empty_helper",
 		"No providers are connected yet. Go back a step to connect one.",
+		"steps/default-model-step.tsx",
+	],
+	[
+		"ui.onboarding.default_model.error.load_failed",
+		"Couldn't load your provider or configuration settings.",
+		"steps/default-model-step.tsx",
+	],
+	[
+		"ui.onboarding.default_model.error.models_failed",
+		"Couldn't load the model list. Retry loading models, or type a model ID directly below.",
+		"steps/default-model-step.tsx",
+	],
+	[
+		"ui.onboarding.default_model.error.retry",
+		"Retry",
+		"steps/default-model-step.tsx",
+	],
+	[
+		"ui.onboarding.default_model.error.retry_models",
+		"Retry loading models",
 		"steps/default-model-step.tsx",
 	],
 	[
@@ -119,6 +144,11 @@ const CONTRACT = [
 		"steps/default-model-step.tsx",
 	],
 	[
+		"ui.onboarding.default_model.refresh_models",
+		"Refresh models",
+		"steps/default-model-step.tsx",
+	],
+	[
 		"ui.onboarding.default_model.tag.applied",
 		"your default",
 		"steps/default-model-step.tsx",
@@ -144,10 +174,27 @@ const CONTRACT = [
 		"onboarding-dialog.tsx",
 	],
 	[
+		"ui.onboarding.meet.action.opening",
+		"Opening {name}…",
+		"onboarding-modal.tsx",
+	],
+	[
 		"ui.onboarding.meet.done",
 		"She's your chief of staff. Her conversation is one keystroke away in the sidebar.",
 		"steps/meet-aida-step.tsx",
 	],
+	["ui.onboarding.meet.error.retry_status", "Retry", "onboarding-modal.tsx"],
+	[
+		"ui.onboarding.meet.error.status_failed",
+		"Couldn't check {name}'s status. You can retry checking or try meeting her now.",
+		"onboarding-modal.tsx",
+	],
+	[
+		"ui.onboarding.meet.error.title",
+		"Couldn't open {name} just now.",
+		"onboarding-modal.tsx",
+	],
+	["ui.onboarding.meet.error.try_again", "Try again", "onboarding-modal.tsx"],
 	[
 		"ui.onboarding.meet.owed",
 		"She's your chief of staff. She'll say hello, ask what to call you, and show you around.",
@@ -169,7 +216,7 @@ const CONTRACT = [
 	],
 	[
 		"ui.onboarding.modal.error.aida_open_failed",
-		"{name}'s conversation could not be opened, so you are in a new chat instead.",
+		"{name}'s conversation could not be opened just now. Try again, or skip to chat.",
 		"onboarding-modal.tsx",
 	],
 	[
@@ -285,6 +332,8 @@ const CONTRACT = [
 		"Paste your API key",
 		"steps/search-api-step.tsx",
 	],
+	["ui.onboarding.search.row.retry", "Retry", "steps/search-api-step.tsx"],
+	["ui.onboarding.search.row.save", "Save", "steps/search-api-step.tsx"],
 	[
 		"ui.onboarding.search.row.save_failed",
 		"The key could not be saved.",
@@ -299,6 +348,21 @@ const CONTRACT = [
 	[
 		"ui.onboarding.signin.announce_connected",
 		"{brand} connected.",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.auth_unavailable.detail",
+		"Restart or update Local Operator's backend, or skip setup and add API keys in Settings.",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.auth_unavailable.open_settings",
+		"Open Settings",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.auth_unavailable.title",
+		"In-app sign-in isn't available with this backend version.",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -334,6 +398,11 @@ const CONTRACT = [
 	[
 		"ui.onboarding.signin.error.title",
 		"Couldn't reach Local Operator's server.",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.loading",
+		"Loading sign-in options…",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -448,6 +517,9 @@ const CONTRACT = [
 const PARAM_SITES = [
 	["ui.onboarding.modal.title.meet", [["name", "aidaName"]]],
 	["ui.onboarding.modal.action.meet", [["name", "aidaName"]]],
+	["ui.onboarding.meet.action.opening", [["name", "aidaName"]]],
+	["ui.onboarding.meet.error.title", [["name", "aidaName"]]],
+	["ui.onboarding.meet.error.status_failed", [["name", "aidaName"]]],
 	["ui.onboarding.modal.error.aida_open_failed", [["name", "aidaName"]]],
 	[
 		"ui.onboarding.modal.step_of",

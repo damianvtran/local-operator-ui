@@ -96,6 +96,8 @@ export type InstallPanelProps = {
 	now?: number;
 	onCancel: () => void;
 	onRetry: () => void;
+	/** Opens the persistent installer logs directory when available. */
+	onOpenLogs?: () => void;
 };
 
 /**
@@ -493,9 +495,15 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 	now: pinnedNow,
 	onCancel,
 	onRetry,
+	onOpenLogs,
 }) => {
 	useI18nLocale();
 	const reasonRef = useRef<HTMLParagraphElement | null>(null);
+	const [detailExpanded, setDetailExpanded] = useState(false);
+	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
+		"idle",
+	);
+	const copyTimerRef = useRef<number | null>(null);
 	const running = !installed && failure === null;
 	const now = useTick(running && Boolean(timing), pinnedNow);
 	const statusLine = running ? installStatusLine(phase, timing, now) : null;
@@ -515,8 +523,46 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 	 * the sentence is what the decision needs.
 	 */
 	useEffect(() => {
-		if (failure) reasonRef.current?.focus();
+		if (failure) {
+			reasonRef.current?.focus();
+		} else {
+			setDetailExpanded(false);
+			setCopyState("idle");
+		}
 	}, [failure]);
+
+	useEffect(() => {
+		return () => {
+			if (copyTimerRef.current !== null) {
+				window.clearTimeout(copyTimerRef.current);
+			}
+		};
+	}, []);
+
+	const copyErrorDetails = async () => {
+		if (!failure) return;
+		const lines = [failure.reason];
+		if (failure.detail) lines.push(failure.detail);
+		if (failure.phase) lines.push(`phase=${failure.phase}`);
+		if (failure.exitCode !== null) lines.push(`exitCode=${failure.exitCode}`);
+		const text = lines.join("\n");
+		try {
+			if (!navigator.clipboard?.writeText) {
+				throw new Error("Clipboard unavailable");
+			}
+			await navigator.clipboard.writeText(text);
+			setCopyState("copied");
+		} catch {
+			setCopyState("failed");
+		}
+		if (copyTimerRef.current !== null) {
+			window.clearTimeout(copyTimerRef.current);
+		}
+		copyTimerRef.current = window.setTimeout(() => {
+			setCopyState("idle");
+			copyTimerRef.current = null;
+		}, 3_000);
+	};
 
 	/*
 	 * One line for a flow that is otherwise silent. See the `<output>` below for
@@ -738,9 +784,34 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 					 * failure state still has ground under its buttons at 480px.
 					 */}
 					{failure.detail && (
-						<p className="mt-2 line-clamp-2 max-w-90 break-words font-mono text-meta text-ink-dim">
-							{failure.detail}
-						</p>
+						<div className="mt-2 flex w-full max-w-90 flex-col items-center gap-1">
+							{detailExpanded ? (
+								<pre
+									data-install-error-detail="expanded"
+									className="max-h-24 w-full overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-sunken p-2 text-start font-mono text-meta text-ink-muted select-text"
+								>
+									{failure.detail}
+								</pre>
+							) : (
+								<p
+									data-install-error-detail="collapsed"
+									className="line-clamp-2 w-full break-words font-mono text-meta text-ink-dim select-text"
+								>
+									{failure.detail}
+								</p>
+							)}
+							<button
+								type="button"
+								data-install-error-toggle=""
+								aria-expanded={detailExpanded}
+								onClick={() => setDetailExpanded((open) => !open)}
+								className="text-accent text-meta underline-offset-4 hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+							>
+								{detailExpanded
+									? t("ui.installer.installer_panel.hide_error_details")
+									: t("ui.installer.installer_panel.show_error_details")}
+							</button>
+						</div>
 					)}
 					{/*
 					 * What survived, because "did this destroy my work" is the first
@@ -756,10 +827,34 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 							"ui.installer.installer_panel.setup_keeps_everything_it_installs_in_its_own_folder_nothing_of_y",
 						)}
 					</p>
-					<div className="mt-3 flex items-center gap-3">
+					<div className="mt-3 flex flex-wrap items-center justify-center gap-2">
 						<Button variant="secondary" onClick={onRetry}>
 							{t("ui.common.actions.retry_again")}
 						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							data-install-copy-error=""
+							onClick={() => void copyErrorDetails()}
+						>
+							{copyState === "copied"
+								? t("ui.installer.installer_panel.copied")
+								: copyState === "failed"
+									? t("ui.installer.installer_panel.copy_failed")
+									: t("ui.installer.installer_panel.copy_error")}
+						</Button>
+						{onOpenLogs ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								data-install-open-logs=""
+								onClick={onOpenLogs}
+							>
+								{t("ui.installer.installer_panel.open_logs")}
+							</Button>
+						) : null}
 						{/*
 						 * "Quit" and not "Close": this window is the whole app, so the
 						 * button that ends the process is not dismissing anything (UX U11).

@@ -1,7 +1,18 @@
 import {
+	AIDA_WAKE_STALL_MS,
+	deriveAidaEmptyRoomState,
+} from "@features/aida/aida-control";
+import type { AidaWakeStatusProps } from "@features/aida/aida-wake-status";
+import {
+	clearAidaGreetingRequested,
+	markAidaGreetingRequested,
+	useAidaControl,
 	useAidaDisplayName,
+	useAidaGreetingRequested,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
+import { useAidaWorking } from "@features/aida/use-aida-working";
+import { openSettings } from "@features/settings/settings-dialog-store";
 import { sessionPictureEditable } from "@shared/agent-avatar/agent-avatar-meta";
 import { useAgentSlotMark } from "@shared/agent-avatar/agent-avatar-slot";
 import { diagnoseSendFailure } from "@shared/analytics/first-run-reasons";
@@ -1348,12 +1359,209 @@ function SessionPanel({
 	const wakeAidaEnabled = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const wakeAidaTarget = useAidaTarget(wakeAidaEnabled);
 	const wakeAidaName = useAidaDisplayName();
+	const wakeAidaControl = useAidaControl();
 	const wakeAida: AidaWakeIdentity = {
 		capability: wakeAidaEnabled,
 		statusResolved: wakeAidaTarget.isSuccess,
 		sessionId: wakeAidaTarget.data?.session_id ?? null,
 		name: wakeAidaName,
 	};
+	const isAidaConversation = Boolean(
+		wakeAidaEnabled &&
+			sessionId &&
+			wakeAidaTarget.data?.session_id &&
+			sessionId === wakeAidaTarget.data.session_id,
+	);
+	const aidaWorking = useAidaWorking(isAidaConversation ? sessionId : null);
+	const aidaJustGreeted = useAidaGreetingRequested(
+		isAidaConversation ? sessionId : null,
+	);
+	const aidaRecordCount = canonical.transcript.records.length;
+	const aidaTurnAlive = turnAlive || aidaWorking;
+	const [aidaWakeStalled, setAidaWakeStalled] = useState(false);
+	const [aidaWakeBusyAction, setAidaWakeBusyAction] = useState<
+		"resume" | "wake" | "check" | null
+	>(null);
+	const [aidaWakeActionError, setAidaWakeActionError] = useState<string | null>(
+		null,
+	);
+	const prevAidaTurnAliveRef = useRef(false);
+
+	// Clear the transient "just greeted" mark as soon as Aida's visible intro arrives.
+	useEffect(() => {
+		if (
+			isAidaConversation &&
+			sessionId &&
+			aidaRecordCount > 0 &&
+			aidaJustGreeted
+		) {
+			clearAidaGreetingRequested(sessionId);
+		}
+	}, [aidaJustGreeted, aidaRecordCount, isAidaConversation, sessionId]);
+
+	// Reset local wake recovery UI whenever switching conversations or receiving rows.
+	useEffect(() => {
+		if (!isAidaConversation || aidaRecordCount > 0) {
+			setAidaWakeStalled(false);
+			setAidaWakeActionError(null);
+			setAidaWakeBusyAction(null);
+		}
+	}, [aidaRecordCount, isAidaConversation]);
+
+	const rawAidaEmptyRoom = useMemo(
+		() =>
+			deriveAidaEmptyRoomState({
+				isAidaSession: isAidaConversation,
+				recordCount: aidaRecordCount,
+				aidaState: wakeAidaTarget.data,
+				turnAlive: aidaTurnAlive,
+				awaitingHydration: canonical.awaitingHydration,
+				stalled: aidaWakeStalled,
+				justGreeted: aidaJustGreeted,
+			}),
+		[
+			aidaJustGreeted,
+			aidaRecordCount,
+			aidaTurnAlive,
+			aidaWakeStalled,
+			canonical.awaitingHydration,
+			isAidaConversation,
+			wakeAidaTarget.data,
+		],
+	);
+
+	// Surface stall recovery if Aida stays in Phase A (`waking`) without an active
+	// turn for 25s, and clear immediately if the turn starts or settles.
+	useEffect(() => {
+		if (rawAidaEmptyRoom.phase !== "waking") {
+			if (rawAidaEmptyRoom.phase !== "stalled") {
+				setAidaWakeStalled(false);
+			}
+			return;
+		}
+		const timer = window.setTimeout(() => {
+			setAidaWakeStalled(true);
+			void wakeAidaTarget.refetch();
+		}, AIDA_WAKE_STALL_MS);
+		return () => window.clearTimeout(timer);
+	}, [rawAidaEmptyRoom.phase, wakeAidaTarget.refetch]);
+
+	// Poll `aida.status` every 4s while Aida's empty room is waking/thinking so
+	// paused/held/last_error transitions surface promptly instead of waiting 30s.
+	useEffect(() => {
+		if (
+			rawAidaEmptyRoom.phase !== "waking" &&
+			rawAidaEmptyRoom.phase !== "thinking"
+		) {
+			return;
+		}
+		const interval = window.setInterval(() => {
+			void wakeAidaTarget.refetch();
+		}, 4_000);
+		return () => window.clearInterval(interval);
+	}, [rawAidaEmptyRoom.phase, wakeAidaTarget.refetch]);
+
+	// If an active LLM wake turn drops back to idle with 0 visible records,
+	// immediately re-read `aida.status` so `greeting.last_error` displays at once.
+	useEffect(() => {
+		const wasAlive = prevAidaTurnAliveRef.current;
+		prevAidaTurnAliveRef.current = aidaTurnAlive;
+		if (
+			wasAlive &&
+			!aidaTurnAlive &&
+			isAidaConversation &&
+			aidaRecordCount === 0
+		) {
+			void wakeAidaTarget.refetch();
+		}
+	}, [
+		aidaRecordCount,
+		aidaTurnAlive,
+		isAidaConversation,
+		wakeAidaTarget.refetch,
+	]);
+
+	const handleAidaWakeRetry = useCallback(async () => {
+		if (aidaWakeBusyAction !== null) return;
+		setAidaWakeBusyAction("wake");
+		setAidaWakeActionError(null);
+		setAidaWakeStalled(false);
+		try {
+			const next = await wakeAidaControl("greet");
+			if (next.session_id) {
+				markAidaGreetingRequested(next.session_id);
+			}
+		} catch (error) {
+			setAidaWakeActionError(
+				userFacingMessage(error, t("ui.chat.canonical.aida_wake.failed_hint")),
+			);
+		} finally {
+			setAidaWakeBusyAction(null);
+		}
+	}, [aidaWakeBusyAction, wakeAidaControl]);
+
+	const handleAidaWakeResume = useCallback(async () => {
+		if (aidaWakeBusyAction !== null) return;
+		setAidaWakeBusyAction("resume");
+		setAidaWakeActionError(null);
+		setAidaWakeStalled(false);
+		try {
+			await wakeAidaControl("resume");
+			const next = await wakeAidaControl("greet");
+			if (next.session_id) {
+				markAidaGreetingRequested(next.session_id);
+			}
+		} catch (error) {
+			setAidaWakeActionError(
+				userFacingMessage(error, t("ui.chat.canonical.aida_wake.failed_hint")),
+			);
+		} finally {
+			setAidaWakeBusyAction(null);
+		}
+	}, [aidaWakeBusyAction, wakeAidaControl]);
+
+	const handleAidaWakeCheckAgain = useCallback(async () => {
+		if (aidaWakeBusyAction !== null) return;
+		setAidaWakeBusyAction("check");
+		setAidaWakeActionError(null);
+		try {
+			await wakeAidaTarget.refetch();
+		} finally {
+			setAidaWakeBusyAction(null);
+		}
+	}, [aidaWakeBusyAction, wakeAidaTarget]);
+
+	const handleAidaWakeOpenProviders = useCallback(() => {
+		openSettings({ panel: "models" });
+	}, []);
+
+	const aidaWake = useMemo<Omit<
+		AidaWakeStatusProps,
+		"footWorking"
+	> | null>(() => {
+		if (rawAidaEmptyRoom.phase === "none") return null;
+		return {
+			phase: rawAidaEmptyRoom.phase,
+			name: wakeAidaName,
+			errorDetail: rawAidaEmptyRoom.errorDetail,
+			busyAction: aidaWakeBusyAction,
+			actionError: aidaWakeActionError,
+			onResume: handleAidaWakeResume,
+			onWake: handleAidaWakeRetry,
+			onCheckAgain: handleAidaWakeCheckAgain,
+			onOpenProviders: handleAidaWakeOpenProviders,
+		};
+	}, [
+		aidaWakeActionError,
+		aidaWakeBusyAction,
+		handleAidaWakeCheckAgain,
+		handleAidaWakeOpenProviders,
+		handleAidaWakeResume,
+		handleAidaWakeRetry,
+		rawAidaEmptyRoom.errorDetail,
+		rawAidaEmptyRoom.phase,
+		wakeAidaName,
+	]);
 	/*
 	 * The child reader is the one part of the panel that needs a route an older
 	 * backend does not have (`docs/run-sidebar.md` § 10.2), so it is the part that
@@ -5762,6 +5970,7 @@ function SessionPanel({
 					wakeControls={wakeControls}
 					jobControls={jobControls}
 					wakeAida={wakeAida}
+					aidaWake={aidaWake}
 					childrenOpenable={childrenOpenable}
 					childrenMessageable={childrenMessageable}
 					mentionsEnabled={mentionsEnabled}

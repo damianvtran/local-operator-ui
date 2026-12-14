@@ -892,8 +892,13 @@ test("provider writes invalidate aida.status, app wires empty landing + boot set
 	);
 	assert.match(
 		modal,
-		/catch \(error\) \{[\s\S]{0,400}?markMeetAidaDeclined\(\);/,
-		"a failed Meet Aida press marks declined for this launch so auto-greet does not immediately duplicate it",
+		/if \(code === AIDA_DISABLED_CODE\)\s*\{\s*markMeetAidaDeclined\(\);/,
+		"a disabled Aida response marks declined and exits cleanly",
+	);
+	assert.match(
+		modal,
+		/setMeetError\(\s*failure\?\.text\s*\?\?/,
+		"a transient Meet Aida failure keeps the user on Step 4 with an inline retryable error instead of silently closing onboarding",
 	);
 	assert.match(
 		target,

@@ -139,5 +139,98 @@
 		"tone": "Concise, factual and actionable where the state has a next step.",
 		"length": "One compact status line, placeholder, button, or spoken suffix.",
 		"note": "English source:  - waiting"
+	},
+	"ui.installer.installer_panel.show_error_details": {
+		"role": "Toggle button expanding the full captured installer error line",
+		"tone": "Short action"
+	},
+	"ui.installer.installer_panel.hide_error_details": {
+		"role": "Toggle button collapsing the expanded installer error line",
+		"tone": "Short action"
+	},
+	"ui.installer.installer_panel.copy_error": {
+		"role": "Button copying installer failure details to clipboard",
+		"tone": "Action"
+	},
+	"ui.installer.installer_panel.copied": {
+		"role": "Brief live status confirming error details were copied",
+		"tone": "Confirmation"
+	},
+	"ui.installer.installer_panel.copy_failed": {
+		"role": "Brief live status when clipboard write failed",
+		"tone": "Factual"
+	},
+	"ui.installer.installer_panel.open_logs": {
+		"role": "Button opening the installer log folder",
+		"tone": "Action"
+	},
+	"ui.installer.failure.stopped_before_finish": {
+		"role": "Generic installer failure headline when no phase was announced",
+		"tone": "Factual"
+	},
+	"ui.installer.failure.stopped_python": {
+		"role": "Installer failure headline during the getting-ready phase",
+		"tone": "Factual"
+	},
+	"ui.installer.failure.stopped_environment": {
+		"role": "Installer failure headline during environment creation",
+		"tone": "Factual",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.installer.failure.stopped_components": {
+		"role": "Installer failure headline while downloading packages",
+		"tone": "Factual"
+	},
+	"ui.installer.failure.stopped_verify": {
+		"role": "Installer failure headline during startup verification",
+		"tone": "Factual",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.installer.dialog.setup_failed_title": {
+		"role": "Native fallback dialog title when setup fails with no window open",
+		"tone": "Factual"
+	},
+	"ui.installer.dialog.setup_failed_message": {
+		"role": "Native fallback dialog body reassuring user data was preserved",
+		"tone": "Calm, reassuring",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.installer.dialog.setup_failed_default_cause": {
+		"role": "Platform-neutral fallback failure cause in setup dialog",
+		"tone": "Factual"
+	},
+	"ui.installer.dialog.setup_failed_detail": {
+		"role": "Structured diagnostic detail block in native setup failure dialog",
+		"tone": "Factual",
+		"placeholders": {
+			"cause": "Plain-language cause sentence",
+			"raw": "Recorded error message",
+			"envPath": "Filesystem path to managed-python environment"
+		}
+	},
+	"ui.installer.dialog.retry_setup": {
+		"role": "Native fallback dialog primary button to retry setup",
+		"tone": "Action"
+	},
+	"ui.installer.dialog.quit_title": {
+		"role": "Native confirmation dialog title when quitting during setup",
+		"tone": "Neutral question"
+	},
+	"ui.installer.dialog.quit_message": {
+		"role": "Native confirmation dialog heading explaining setup is required",
+		"tone": "Factual",
+		"note": "Local Operator is a product name and stays untranslated."
+	},
+	"ui.installer.dialog.quit_detail": {
+		"role": "Native confirmation dialog detail explaining quitting stops setup and next launch restarts it",
+		"tone": "Calm, factual"
+	},
+	"ui.installer.dialog.keep_setting_up": {
+		"role": "Native confirmation dialog button to stay in setup",
+		"tone": "Action"
+	},
+	"ui.installer.dialog.quit_without_setup": {
+		"role": "Native confirmation dialog button confirming quit",
+		"tone": "Action"
 	}
 }

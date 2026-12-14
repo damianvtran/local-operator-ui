@@ -1,0 +1,904 @@
+/**
+ * Regression suite for onboarding hardening, Aida first-time wake visibility &
+ * recovery, inline interactive generative UI cards (`actions` & `preferences`),
+ * legacy Shepherd tour removal, and installer/startup recovery CTAs.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { build } from "esbuild";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+const root = import.meta.dirname.replace(/\/scripts$/, "");
+const { outputFiles } = await build({
+	stdin: {
+		contents: `
+export {
+	AIDA_WAKE_STALL_MS,
+	aidaDisabledSentence,
+	aidaGreetHeldNotice,
+	deriveAidaEmptyRoomState,
+	isAidaGreetingActive,
+} from './src/renderer/src/features/aida/aida-control';
+export { AidaWakeStatus } from './src/renderer/src/features/aida/aida-wake-status';
+export {
+	transcriptPaneCollapses,
+	transcriptPaneHoldsPlaceholder,
+} from './src/renderer/src/features/chat/canonical/transcript-pane';
+export {
+	INLINE_ACTION_ROUTE_TARGETS,
+	INLINE_ACTION_SETTINGS_TARGETS,
+	INLINE_ACTION_TARGETS,
+	formatPreferencesResponse,
+	readInlineUi,
+	resolveInlineActionTarget,
+} from './src/renderer/src/features/chat/canonical/inline-ui-parts';
+export { InlineUiProvider } from './src/renderer/src/features/chat/canonical/inline-ui-context';
+export { InlineUiHost } from './src/renderer/src/features/chat/canonical/inline-ui-host';
+export {
+	decideFirstTimeUser,
+	hasConfiguredLocalHosting,
+	hasConnectedProvider,
+} from './src/renderer/src/shared/hooks/first-time-user';
+export {
+	canNavigateToTrackStep,
+	onboardingSequence,
+} from './src/renderer/src/features/onboarding/components/onboarding-sequence';
+export { onboardingEscapeIsClaimed } from './src/renderer/src/features/onboarding/components/onboarding-escape';
+export {
+	LOADING_MODELS_KEY,
+	PICK_A_MODEL_KEY,
+	planDefaultModelWrite,
+} from './src/renderer/src/features/onboarding/components/steps/default-model-plan';
+export { OnboardingStep } from './src/renderer/src/shared/store/onboarding-store';
+export { InstallPanel } from './src/renderer/src/features/installer/components/installer-panel';
+export { INSTALL_IPC_CHANNELS, installFailureSentence } from './src/shared/install-progress';
+`,
+		resolveDir: root,
+	},
+	bundle: true,
+	platform: "node",
+	format: "cjs",
+	write: false,
+	jsx: "automatic",
+	mainFields: ["module", "main"],
+	loader: { ".css": "empty", ".svg": "text", ".png": "dataurl" },
+	alias: {
+		"@shared": `${root}/src/renderer/src/shared`,
+		"@assets": `${root}/src/renderer/src/assets`,
+		"@features": `${root}/src/renderer/src/features`,
+	},
+	external: ["react", "react-dom", "@tanstack/react-query"],
+	define: { "import.meta.env": "{}" },
+});
+
+const loaded = { exports: {} };
+new Function("require", "module", "exports", outputFiles[0].text)(
+	createRequire(import.meta.url),
+	loaded,
+	loaded.exports,
+);
+
+const {
+	AIDA_WAKE_STALL_MS,
+	AidaWakeStatus,
+	INLINE_ACTION_ROUTE_TARGETS,
+	INLINE_ACTION_SETTINGS_TARGETS,
+	INLINE_ACTION_TARGETS,
+	INSTALL_IPC_CHANNELS,
+	InlineUiHost,
+	InlineUiProvider,
+	LOADING_MODELS_KEY,
+	OnboardingStep,
+	PICK_A_MODEL_KEY,
+	aidaDisabledSentence,
+	aidaGreetHeldNotice,
+	canNavigateToTrackStep,
+	decideFirstTimeUser,
+	deriveAidaEmptyRoomState,
+	formatPreferencesResponse,
+	hasConfiguredLocalHosting,
+	installFailureSentence,
+	isAidaGreetingActive,
+	onboardingEscapeIsClaimed,
+	planDefaultModelWrite,
+	readInlineUi,
+	resolveInlineActionTarget,
+	transcriptPaneCollapses,
+	transcriptPaneHoldsPlaceholder,
+	InstallPanel,
+} = loaded.exports;
+
+const source = (rel) => readFileSync(`${root}/${rel}`, "utf8");
+
+test("Aida empty-room derivation covers waking, thinking, paused, held, failed, stalled, and settled transitions", () => {
+	assert.equal(AIDA_WAKE_STALL_MS, 25_000);
+	assert.equal(
+		aidaDisabledSentence(),
+		"The chief of staff is switched off on this install.",
+	);
+
+	// Phase A: waking before turn starts
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "requested",
+			},
+			turnAlive: false,
+		}),
+		{ phase: "waking", errorDetail: null },
+	);
+
+	// Phase B: active LLM turn while still zero visible records
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "armed",
+			},
+			turnAlive: true,
+		}),
+		{ phase: "thinking", errorDetail: null },
+	);
+
+	// Returning user hydrating history: must not falsely show first-run thinking
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: true,
+				first_run_pending: false,
+				greeting_state: "delivered",
+			},
+			turnAlive: true,
+			awaitingHydration: true,
+		}),
+		{ phase: "none", errorDetail: null },
+	);
+
+	// Paused while greeting pending
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: true,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "requested",
+			},
+			turnAlive: false,
+		}),
+		{ phase: "paused", errorDetail: null },
+	);
+
+	// Held in another window
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: true,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "requested",
+			},
+			turnAlive: false,
+		}),
+		{ phase: "held", errorDetail: null },
+	);
+
+	// Failed with optional greeting.last_error
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "requested",
+				greeting: {
+					state: "requested",
+					surface: "desktop",
+					last_error: "Provider returned 401 unauthorized",
+					failed_at: "2026-12-14T10:00:00Z",
+				},
+			},
+			turnAlive: false,
+		}),
+		{ phase: "failed", errorDetail: "Provider returned 401 unauthorized" },
+	);
+
+	// Stalled after 25s with no live turn
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 0,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "armed",
+			},
+			turnAlive: false,
+			stalled: true,
+		}),
+		{ phase: "stalled", errorDetail: null },
+	);
+
+	// Once first LLM message renders (recordCount > 0), clears seamlessly
+	assert.deepEqual(
+		deriveAidaEmptyRoomState({
+			isAidaSession: true,
+			recordCount: 1,
+			aidaState: {
+				enabled: true,
+				paused: false,
+				held: false,
+				greeted: false,
+				first_run_pending: true,
+				greeting_state: "armed",
+			},
+			turnAlive: true,
+		}),
+		{ phase: "none", errorDetail: null },
+	);
+
+	assert.equal(
+		isAidaGreetingActive({
+			enabled: true,
+			paused: false,
+			first_run_pending: true,
+			greeting_state: "armed",
+		}),
+		true,
+	);
+	assert.equal(
+		isAidaGreetingActive({
+			enabled: true,
+			paused: true,
+			first_run_pending: true,
+			greeting_state: "requested",
+		}),
+		false,
+	);
+	assert.equal(
+		isAidaGreetingActive({
+			enabled: true,
+			paused: false,
+			first_run_pending: false,
+			greeting_state: "delivered",
+		}),
+		false,
+	);
+	assert.match(
+		aidaGreetHeldNotice({ held: true, paused: false }, "Aida") ?? "",
+		/another window/i,
+	);
+	assert.match(
+		aidaGreetHeldNotice({ held: false, paused: true }, "Aida") ?? "",
+		/paused/i,
+	);
+});
+
+test("transcriptPane never collapses or paints generic loading placeholder during active Aida wake", () => {
+	const view = {
+		status: "live",
+		failure: null,
+		awaitingHydration: true,
+		recordCount: 0,
+		admittedSend: false,
+		aidaWake: true,
+	};
+	assert.equal(transcriptPaneHoldsPlaceholder(view), false);
+	assert.equal(transcriptPaneCollapses(view), false);
+	assert.equal(
+		transcriptPaneCollapses({
+			...view,
+			awaitingHydration: false,
+			aidaWake: false,
+		}),
+		true,
+	);
+});
+
+test("AidaWakeStatus renders live indicators and actionable CTAs for all 6 phases without hardcoded greeting prose", () => {
+	const wakingHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, { phase: "waking", name: "Aida" }),
+	);
+	assert.match(wakingHtml, /data-aida-wake-status="waking"/);
+	assert.match(wakingHtml, /Aida is waking up/);
+
+	const thinkingHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "thinking",
+			name: "Aida",
+			footWorking: {
+				activity: { kind: "thinking" },
+				phase: "thinking",
+				startedAt: Date.now() - 2000,
+			},
+		}),
+	);
+	assert.match(thinkingHtml, /data-aida-wake-status="thinking"/);
+	assert.match(thinkingHtml, /putting her introduction together/);
+
+	const pausedHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "paused",
+			name: "Aida",
+			onResume: () => {},
+		}),
+	);
+	assert.match(pausedHtml, /data-aida-wake-action="resume"/);
+	assert.match(pausedHtml, /Resume Aida/);
+
+	const heldHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "held",
+			name: "Aida",
+			onWake: () => {},
+			onCheckAgain: () => {},
+		}),
+	);
+	assert.match(heldHtml, /data-aida-wake-action="wake-here"/);
+	assert.match(heldHtml, /data-aida-wake-action="check-again"/);
+
+	const failedHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "failed",
+			name: "Aida",
+			errorDetail: "Invalid API key",
+			onWake: () => {},
+			onOpenProviders: () => {},
+		}),
+	);
+	assert.match(failedHtml, /Invalid API key/);
+	assert.match(failedHtml, /data-aida-wake-action="retry"/);
+	assert.match(failedHtml, /data-aida-wake-action="provider-settings"/);
+
+	const stalledHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "stalled",
+			name: "Aida",
+			onWake: () => {},
+			onOpenProviders: () => {},
+		}),
+	);
+	assert.match(stalledHtml, /taking longer than expected/);
+	assert.match(stalledHtml, /data-aida-wake-action="retry"/);
+	assert.match(stalledHtml, /data-aida-wake-action="provider-settings"/);
+});
+
+test("inline UI decodes actions & preferences strictly, rejects malformed/disallowed targets, and renders cleanly", () => {
+	assert.equal(INLINE_ACTION_ROUTE_TARGETS.length, 8);
+	assert.equal(INLINE_ACTION_SETTINGS_TARGETS.length, 11);
+	assert.equal(INLINE_ACTION_TARGETS.length, 19);
+
+	assert.deepEqual(resolveInlineActionTarget("agent-hub"), {
+		kind: "route",
+		path: "/agent-hub",
+	});
+	assert.deepEqual(resolveInlineActionTarget("settings:integrations"), {
+		kind: "settings",
+		panel: "integrations",
+	});
+
+	const validActions = {
+		type: "actions",
+		title: "Explore Local Operator",
+		description: "Pick a next step",
+		items: [
+			{
+				label: "Plugins & MCP",
+				description: "Connect your tools",
+				target: "settings:integrations",
+			},
+			{
+				label: "Build a team",
+				prompt: "Help me set up my first agent team.",
+			},
+		],
+	};
+	const parsedActions = readInlineUi(
+		{
+			version: 1,
+			text: "Hello\n",
+			widgets: [{ offset: 6, payload: validActions }],
+		},
+		"Hello\n",
+	);
+	assert.equal(parsedActions?.widgets.length, 1);
+	assert.equal(parsedActions?.widgets[0].value.type, "actions");
+
+	// Malformed actions rejected: disallowed target, both target & prompt, neither, >8 items
+	for (const bad of [
+		{
+			type: "actions",
+			title: "Bad target",
+			items: [{ label: "Oops", target: "settings:not-allowed" }],
+		},
+		{
+			type: "actions",
+			title: "Both",
+			items: [{ label: "Oops", target: "agents", prompt: "Hi" }],
+		},
+		{
+			type: "actions",
+			title: "Neither",
+			items: [{ label: "Oops" }],
+		},
+		{
+			type: "actions",
+			title: "Too many",
+			items: Array.from({ length: 9 }, (_, i) => ({
+				label: `Item ${i}`,
+				prompt: `Prompt ${i}`,
+			})),
+		},
+	]) {
+		assert.equal(
+			readInlineUi(
+				{ version: 1, text: "", widgets: [{ offset: 0, payload: bad }] },
+				"",
+			),
+			undefined,
+		);
+	}
+
+	const validPreferences = {
+		type: "preferences",
+		title: "Tell Aida how you work",
+		description: "Saved to global memory",
+		submitLabel: "Save preferences",
+		fields: [
+			{ id: "role", label: "Role", kind: "text", placeholder: "Engineer" },
+			{
+				id: "style",
+				label: "Reply style",
+				kind: "single",
+				options: ["Concise", "Detailed"],
+				default: "Concise",
+			},
+			{
+				id: "focus",
+				label: "Setup focus",
+				kind: "multi",
+				options: ["Plugins", "Teams", "Imports"],
+				default: ["Plugins"],
+			},
+		],
+	};
+	const parsedPrefs = readInlineUi(
+		{
+			version: 1,
+			text: "",
+			widgets: [{ offset: 0, payload: validPreferences }],
+		},
+		"",
+	);
+	assert.equal(parsedPrefs?.widgets.length, 1);
+	assert.equal(parsedPrefs?.widgets[0].value.type, "preferences");
+
+	// Malformed preferences rejected: duplicate field ids, <2 options, invalid default
+	for (const bad of [
+		{
+			type: "preferences",
+			title: "Dup ids",
+			fields: [
+				{ id: "a", label: "One", kind: "text" },
+				{ id: "a", label: "Two", kind: "text" },
+			],
+		},
+		{
+			type: "preferences",
+			title: "Too few options",
+			fields: [{ id: "a", label: "Pick", kind: "single", options: ["Only"] }],
+		},
+		{
+			type: "preferences",
+			title: "Invalid default",
+			fields: [
+				{
+					id: "a",
+					label: "Pick",
+					kind: "single",
+					options: ["A", "B"],
+					default: "C",
+				},
+			],
+		},
+	]) {
+		assert.equal(
+			readInlineUi(
+				{ version: 1, text: "", widgets: [{ offset: 0, payload: bad }] },
+				"",
+			),
+			undefined,
+		);
+	}
+
+	// Formatting preferences payload
+	assert.equal(
+		formatPreferencesResponse(validPreferences, {
+			role: "Staff engineer",
+			style: "Concise",
+			focus: ["Plugins", "Imports"],
+		}),
+		"Tell Aida how you work:\n- Role: Staff engineer\n- Reply style: Concise\n- Setup focus: Plugins, Imports",
+	);
+	assert.equal(
+		formatPreferencesResponse(validPreferences, {
+			role: "   ",
+			style: "",
+			focus: [],
+		}),
+		null,
+	);
+
+	// Render both cards through InlineUiHost with InlineUiProvider
+	const actionsHtml = renderToStaticMarkup(
+		React.createElement(
+			InlineUiProvider,
+			{ onSendPrompt: () => {} },
+			React.createElement(InlineUiHost, { value: validActions }),
+		),
+	);
+	assert.match(actionsHtml, /data-lo-inline-ui="actions"/);
+	assert.match(
+		actionsHtml,
+		/data-inline-action-target="settings:integrations"/,
+	);
+	assert.match(actionsHtml, /data-inline-action-kind="prompt"/);
+
+	const prefsHtml = renderToStaticMarkup(
+		React.createElement(
+			InlineUiProvider,
+			{ onSendPrompt: () => {} },
+			React.createElement(InlineUiHost, { value: validPreferences }),
+		),
+	);
+	assert.match(prefsHtml, /data-lo-inline-ui="preferences"/);
+	assert.match(prefsHtml, /role="radiogroup"/);
+	assert.match(prefsHtml, /aria-pressed="true"/);
+	assert.match(prefsHtml, /data-inline-preferences-submit=""/);
+});
+
+test("legacy Shepherd tour is removed and Settings guides users to Aida instead", () => {
+	for (const deleted of [
+		"src/renderer/src/features/onboarding/hooks/use-onboarding-tour.ts",
+		"src/renderer/src/features/onboarding/onboarding-tour.css",
+		"src/renderer/src/features/onboarding/tour/tour-steps.ts",
+		"src/i18n/catalogues/en/ui.onboarding.tour.json",
+		"scripts/onboarding-tour-i18n.test.mjs",
+		"scripts/onboarding-tour-targets.test.mjs",
+	]) {
+		assert.equal(
+			existsSync(`${root}/${deleted}`),
+			false,
+			`${deleted} must be deleted`,
+		);
+	}
+	const provider = source(
+		"src/renderer/src/features/onboarding/components/onboarding-provider.tsx",
+	);
+	assert.doesNotMatch(
+		provider,
+		/react-shepherd|shepherd\.js|TourInitiator|onboarding-tour\.css/,
+	);
+	const settingsPage = source(
+		"src/renderer/src/features/settings/components/settings-page.tsx",
+	);
+	assert.doesNotMatch(settingsPage, /ui\.settings\.tour\./);
+	assert.match(settingsPage, /ui\.settings\.aida_guide\.title/);
+	assert.match(settingsPage, /ui\.settings\.aida_guide\.action/);
+});
+
+test("local-only Ollama configuration unlocks Step 1 and mid-onboarding reload resumes onboarding", () => {
+	const providers = [
+		{
+			id: "ollama",
+			local: true,
+			credential_optional: true,
+			configured: true,
+			has_credential: false,
+		},
+		{
+			id: "radient",
+			local: false,
+			credential_optional: false,
+			configured: false,
+			has_credential: false,
+		},
+	];
+	assert.equal(hasConfiguredLocalHosting(providers, "ollama"), true);
+	assert.equal(hasConfiguredLocalHosting(providers, "radient"), false);
+	assert.equal(hasConfiguredLocalHosting(providers, null), false);
+
+	// Returning local-only user outside onboarding
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: false,
+			census: { status: "ready", providers },
+			legacy: { status: "loading" },
+			configuredHosting: "ollama",
+			configuredModel: "llama3.2",
+			midOnboarding: false,
+		}),
+		"returning",
+	);
+
+	// Reload mid-onboarding right after connecting Radient on Step 1 must resume onboarding!
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: false,
+			census: {
+				status: "ready",
+				providers: [
+					{
+						id: "radient",
+						local: false,
+						credential_optional: false,
+						configured: true,
+						has_credential: true,
+					},
+				],
+			},
+			legacy: { status: "loading" },
+			midOnboarding: true,
+		}),
+		"first_time",
+	);
+
+	// Completed onboarding always returns returning
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: true,
+			census: { status: "ready", providers: [] },
+			legacy: { status: "loading" },
+			midOnboarding: true,
+		}),
+		"returning",
+	);
+});
+
+test("progress-track navigation & Escape guards prevent bypassing validation or dismissing during active controls", () => {
+	const visited = new Set([
+		OnboardingStep.CONNECT_PROVIDER,
+		OnboardingStep.DEFAULT_MODEL,
+		OnboardingStep.SEARCH,
+		OnboardingStep.MEET,
+	]);
+
+	// Busy blocks all track clicks
+	assert.equal(
+		canNavigateToTrackStep({
+			targetStep: OnboardingStep.CONNECT_PROVIDER,
+			targetIndex: 0,
+			activeIndex: 1,
+			currentStep: OnboardingStep.DEFAULT_MODEL,
+			visitedSteps: visited,
+			connected: true,
+			stepBlock: null,
+			busy: true,
+		}),
+		false,
+	);
+
+	// Cannot jump 2 steps forward bypassing Step 2 / search latch
+	assert.equal(
+		canNavigateToTrackStep({
+			targetStep: OnboardingStep.SEARCH,
+			targetIndex: 2,
+			activeIndex: 0,
+			currentStep: OnboardingStep.CONNECT_PROVIDER,
+			visitedSteps: visited,
+			connected: true,
+			stepBlock: null,
+			busy: false,
+		}),
+		false,
+	);
+
+	// Cannot advance forward when stepBlock is active
+	assert.equal(
+		canNavigateToTrackStep({
+			targetStep: OnboardingStep.SEARCH,
+			targetIndex: 2,
+			activeIndex: 1,
+			currentStep: OnboardingStep.DEFAULT_MODEL,
+			visitedSteps: visited,
+			connected: true,
+			stepBlock: "Pick a model to continue.",
+			busy: false,
+		}),
+		false,
+	);
+
+	// Backward navigation is allowed even while current step is blocked
+	assert.equal(
+		canNavigateToTrackStep({
+			targetStep: OnboardingStep.CONNECT_PROVIDER,
+			targetIndex: 0,
+			activeIndex: 1,
+			currentStep: OnboardingStep.DEFAULT_MODEL,
+			visitedSteps: visited,
+			connected: true,
+			stepBlock: "Pick a model to continue.",
+			busy: false,
+		}),
+		true,
+	);
+
+	// Escape guard checks
+	const bareEsc = { key: "Escape", target: null };
+	assert.equal(
+		onboardingEscapeIsClaimed({ event: bareEsc, phase: "intro" }),
+		true,
+	);
+	assert.equal(
+		onboardingEscapeIsClaimed({ event: bareEsc, phase: "handoff" }),
+		true,
+	);
+	assert.equal(
+		onboardingEscapeIsClaimed({ event: bareEsc, phase: "steps", busy: true }),
+		true,
+	);
+	assert.equal(
+		onboardingEscapeIsClaimed({
+			event: { key: "Escape", ctrlKey: true, target: null },
+			phase: "steps",
+		}),
+		true,
+	);
+	// Visible inner escape owner (e.g. ProviderGrid panel or OAuth Well) claims Escape
+	const fakeStageWithOwner = {
+		querySelectorAll: () => [{ closest: () => null }],
+	};
+	assert.equal(
+		onboardingEscapeIsClaimed({
+			event: bareEsc,
+			phase: "steps",
+			stage: fakeStageWithOwner,
+		}),
+		true,
+	);
+	// Bare Escape on clean step without inner owners is allowed
+	const fakeCleanStage = { querySelectorAll: () => [] };
+	assert.equal(
+		onboardingEscapeIsClaimed({
+			event: bareEsc,
+			phase: "steps",
+			stage: fakeCleanStage,
+		}),
+		false,
+	);
+});
+
+test("DefaultModelStep plan unblocks Continue when model-list fetch fails instead of locking forever", () => {
+	const choice = {
+		kind: "choose",
+		provider: {
+			id: "openai",
+			name: "OpenAI",
+			local: false,
+			credential_optional: false,
+			configured: true,
+			has_credential: true,
+		},
+	};
+	const loadingPlan = planDefaultModelWrite({
+		choice,
+		hosting: null,
+		model: null,
+		catalogue: { ready: false, failed: false, providers: [] },
+	});
+	assert.ok(loadingPlan.block?.includes("Loading"));
+	assert.equal(
+		LOADING_MODELS_KEY,
+		"ui.onboarding.default_model.block.loading_models",
+	);
+
+	const failedPlan = planDefaultModelWrite({
+		choice,
+		hosting: null,
+		model: null,
+		catalogue: { ready: false, failed: true, providers: [] },
+	});
+	assert.equal(failedPlan.block, null);
+
+	const readyWithModels = planDefaultModelWrite({
+		choice,
+		hosting: null,
+		model: null,
+		catalogue: { ready: true, failed: false, providers: ["openai"] },
+	});
+	assert.ok(readyWithModels.block?.includes("Pick a model"));
+	assert.equal(
+		PICK_A_MODEL_KEY,
+		"ui.onboarding.default_model.block.pick_a_model",
+	);
+});
+
+test("installer failure UI exposes expandable details, copy error, and open logs CTAs + zero windowless gap wiring", () => {
+	assert.equal(INSTALL_IPC_CHANNELS.openLogs, "open-install-logs");
+	assert.equal(
+		installFailureSentence(null),
+		"Setup stopped before it could finish.",
+	);
+	assert.equal(
+		installFailureSentence("components"),
+		"Setup stopped while downloading what it needs.",
+	);
+
+	const html = renderToStaticMarkup(
+		React.createElement(InstallPanel, {
+			phase: "components",
+			installed: false,
+			failure: {
+				phase: "components",
+				reason: "Setup stopped while downloading what it needs.",
+				detail: "ERROR: Could not find a version that satisfies local-operator",
+				exitCode: 1,
+			},
+			onCancel: () => {},
+			onRetry: () => {},
+			onOpenLogs: () => {},
+		}),
+	);
+	assert.match(html, /data-install-error-detail="collapsed"/);
+	assert.match(html, /data-install-error-toggle=""/);
+	assert.match(html, /data-install-copy-error=""/);
+	assert.match(html, /data-install-open-logs=""/);
+	assert.match(html, /Show full error/);
+	assert.match(html, /Copy error details/);
+	assert.match(html, /Open logs/);
+
+	// Windowed post-install defers backendService.start() until after setupMainWindowWithUpdateService
+	const mainIndex = source("src/main/index.ts");
+	const deferSet = mainIndex.indexOf("deferPostInstallStart = true;");
+	const openWindow = mainIndex.indexOf(
+		"setupMainWindowWithUpdateService(launchSession, launchCatalogue);",
+	);
+	const deferredLoop = mainIndex.indexOf("if (deferPostInstallStart) {");
+	assert.ok(deferSet > 0 && openWindow > deferSet && deferredLoop > openWindow);
+
+	// Auto-greet re-checks live state before navigating after greet resolves, and Agent Messages yields to Aida
+	const aidaTarget = source(
+		"src/renderer/src/features/aida/use-aida-target.ts",
+	);
+	assert.match(aidaTarget, /liveGuardRef/);
+	assert.match(aidaTarget, /stillSafeToOpen/);
+	const app = source("src/renderer/src/app.tsx");
+	assert.match(app, /isAidaGreetingActive\(durableAida\.data\)/);
+	assert.match(app, /agentMessagesDialogOpen/);
+});

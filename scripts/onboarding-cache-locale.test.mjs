@@ -21,7 +21,7 @@ for (const key of [
 	globalThis[key] = dom.window[key];
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const PORTS =
-	/use-aida-target$|open-conversation$|desktop-hooks$|first-time-user$|react-router-dom$|onboarding-store$|steps\/(connect-provider-step|default-model-step|search-api-step|meet-aida-step)$|onboarding-dialog$/;
+	/use-aida-target$|open-conversation$|desktop-hooks$|first-time-user$|use-provider-status$|react-router-dom$|onboarding-store$|steps\/(connect-provider-step|default-model-step|search-api-step|meet-aida-step)$|onboarding-dialog$/;
 const ALL = /.*/;
 const built = await build({
 	stdin: {
@@ -62,14 +62,18 @@ const built = await build({
 					let contents;
 					if (path.endsWith("use-aida-target"))
 						contents =
-							"export const useAidaTarget = () => ({}); export const useAidaControl = () => ({});";
+							"export const useAidaTarget = () => ({}); export const useAidaControl = () => ({}); export const markAidaGreetingRequested = () => {};";
 					else if (path.endsWith("open-conversation"))
 						contents = "export const openConversation = () => {};";
 					else if (path.endsWith("desktop-hooks"))
 						contents =
 							"export const useDesktopCapabilities = () => ({data: {}}); export const desktopFeatureEnabled = () => false; export const useDesktopProviders = () => ({data: []});";
 					else if (path.endsWith("first-time-user"))
-						contents = "export const hasConnectedProvider = () => false;";
+						contents =
+							"export const hasConnectedProvider = () => false; export const hasConfiguredLocalHosting = () => false;";
+					else if (path.endsWith("use-provider-status"))
+						contents =
+							"export const useDefaultModel = () => ({ hosting: null, model: null, isLoading: false, isError: false, error: null, refetch: async () => {} });";
 					else if (path === "react-router-dom")
 						contents = "export const useNavigate = () => () => {};";
 					else if (path.endsWith("onboarding-store"))
