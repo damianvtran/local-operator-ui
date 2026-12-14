@@ -222,6 +222,7 @@ export function useTranscriptDomWindow({
 	const latest = useRef(descriptorIndex);
 	latest.current = descriptorIndex;
 	const prefixRef = useRef<readonly number[]>([0]);
+	const offTailTailRef = useRef<EntryDescriptor | null>(null);
 	const overscanRef = useRef(0);
 	const enabledRef = useRef(false);
 	const generationChanged = generation.current !== sessionKey;
@@ -477,9 +478,8 @@ export function useTranscriptDomWindow({
 	overscanRef.current = overscanPx;
 	enabledRef.current = enabled;
 	const last = entries.at(-1);
-	const streamingTail =
+	const liveTail =
 		enabled &&
-		held === null &&
 		!interaction &&
 		!selection &&
 		!selectionKeys &&
@@ -491,6 +491,19 @@ export function useTranscriptDomWindow({
 		!last.omitted &&
 		!last.collapsed
 			? last
+			: null;
+	const streamingTail = held === null ? liveTail : null;
+	// Off the tail the pager keeps a standing reader hold (and every render's
+	// transaction samples a visible row), so `held` is practically never null
+	// there and `streamingTail` cannot describe that reader. A hold on another
+	// row is leased and already defended by this render's own commit; only a
+	// hold inside the growing answer itself keeps the full re-projection, as its
+	// defended point moves with the very height being measured. Kept in a ref,
+	// not an effect dependency, so at-tail effect scheduling is unchanged.
+	offTailTailRef.current =
+		liveTail &&
+		(held === null || recordToEntry.get(held) !== entries.length - 1)
+			? liveTail
 			: null;
 	// A width change or a first batch of measurements can replace the whole
 	// estimated prefix. Mixing its new extent with the old absolute viewport
@@ -723,6 +736,35 @@ export function useTranscriptDomWindow({
 					kind !== undefined &&
 					height >= old.height &&
 					prefix[entryIndex] + height > viewportHeight * 3
+				)
+					tailEndpoint = prefix[entryIndex] + height;
+				// The same endpoint-only growth seen by a reader parked above the
+				// tail. This commit's layout transaction has already defended the
+				// reader's row, and the answer is an active (leased) last slot, so
+				// no spacer can depend on its height: a revision would re-render an
+				// identical slice and open a second anchor transaction per token
+				// flush - the off-tail scroll jitter. `refresh(false)` below still
+				// recuts if the viewport really left its slice.
+				// "Parked" needs a resolved sample, not just `scrollTop !== 0`: the
+				// last viewport refresh must already have measured this reader off
+				// the tail (`tailInset === null`). The first frame of a departure
+				// (even a fractional -0.5) still carries the tail's inset and keeps
+				// the full path until a scroll frame has re-measured it.
+				else if (
+					!changed &&
+					descriptor === offTailTailRef.current &&
+					viewportRef.current.measured &&
+					viewportRef.current.tailInset === null &&
+					old &&
+					old.width === width &&
+					width === viewport.width &&
+					width > 0 &&
+					old.kind !== undefined &&
+					kind !== undefined &&
+					height >= old.height &&
+					prefix[entryIndex] + height > viewportHeight * 3 &&
+					regionRef.current !== null &&
+					regionRef.current.scrollTop !== 0
 				)
 					tailEndpoint = prefix[entryIndex] + height;
 				else changed = true;
