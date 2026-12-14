@@ -1,4 +1,4 @@
-import { formatNumber, t } from "@shared/i18n";
+import { formatDate, formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
  * The tab's Timeline view: a time-scaled schedule — bars, milestone marks and
@@ -18,44 +18,34 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  * yet; the toolbar says how many are still arriving rather than a frame
  * pretending the marks are all there are.
  *
- * THE VIEW IS BORDERLESS (slice 3): the panel ground retired with the list's,
- * and the three chrome rules it carried — the toolbar's, the axis' and the
- * undated footer's — went with it. The pinned name column KEEPS its `border-r`
- * because that hairline is structural, not decorative: it is the edge that
- * separates a pinned strip from content scrolling under it.
- *
- * THE SECTIONS ARE TEAMS: the same `groupByTeam` rule as the list and the
- * board, pinned `top-0` inside the scroller; the header's label pins `left-0`
- * with the name column so a horizontally scrolled axis cannot carry the team
- * name off-screen while its rows are in view.
- *
- * THE TIER IS AUTO UNTIL TOUCHED: the finest tier whose axis fits the measured
- * track wins, and `+`/`-` coarsen or refine it from there (zoom is level of
- * detail; `+` moves toward days). The manual choice is this mount's, the same
- * scope the TUI gives its zoom.
+ * The sticky time axis and names share a scrollport. Optional team bands
+ * stick below the axis; neither pan nor vertical scroll loses the headers.
+ * Fit follows the available width. Manual zoom keeps the date at the centre
+ * of the visible calendar stable, independent of the pinned name column.
  */
 
-import { Button } from "@shared/components/ui";
+import { Button, Tooltip } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { cn } from "@shared/lib/utils";
-import { CalendarOff, Minus, Plus } from "lucide-react";
+import { CalendarDays, CalendarOff, Minus, Plus } from "lucide-react";
 import type { FC } from "react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-	formatProjectDay,
 	groupByTeam,
+	milestoneStatusMeta,
 	projectDisplayName,
+	projectStatusMeta,
 	projectTeamName,
+	projectsCountLabel,
 } from "../project-model";
 import {
 	TIMELINE_TIERS,
-	TIMELINE_TIER_PX_PER_DAY,
 	type TimelineItem,
+	type TimelineLayout,
 	type TimelineTier,
-	autoTimelineTier,
-	dayOffset,
 	spanDays,
 	timelineBar,
+	timelineLayout,
 	timelineMarks,
 	timelineSections,
 	timelineSpan,
@@ -63,12 +53,7 @@ import {
 	todayUtcMs,
 	undatedCountLabel,
 } from "../timeline-model";
-
-/** The pinned name column's width in px — one value for the axis and rows. */
-const NAME_COL_PX = 224;
-
-/** The row's height; the bar and the diamonds centre in it. */
-const ROW_PX = 36;
+import { ProjectStatusIcon } from "./project-status-icon";
 
 const TIER_LABEL: Record<TimelineTier, string> = {
 	get day() {
@@ -87,6 +72,7 @@ const TIER_LABEL: Record<TimelineTier, string> = {
 
 type ProjectTimelineProps = {
 	items: TimelineItem[];
+	grouped?: boolean;
 	/** Read once per render by the page, the schedules page's own rule. */
 	nowMs: number;
 	onOpen: (item: TimelineItem) => void;
@@ -106,6 +92,7 @@ type ProjectTimelineProps = {
 
 export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 	items,
+	grouped = false,
 	nowMs,
 	onOpen,
 	pendingDetails,
@@ -113,178 +100,249 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 	onRetryDetails,
 	teamLabelFor = (name) => name,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
 	const [manual, setManual] = useState<TimelineTier | null>(null);
 	const [width, setWidth] = useState(0);
-	/*
-	 * THE PANEL is what is measured, not the track: the panel always mounts
-	 * (the track appears only once something is dated), so one observer covers
-	 * every frame the component ever draws — and the budget is derived from
-	 * the panel's own width, the number the auto tier is really a function of.
-	 */
-	const panelRef = useRef<HTMLDivElement | null>(null);
-
+	const scrollRef = useRef<HTMLDivElement>(null);
+	const anchor = useRef<number | null>(null);
+	const [centered, setCentered] = useState(false);
 	const today = todayUtcMs(nowMs);
 	const span = useMemo(() => timelineSpan(items, today), [items, today]);
 	const sections = useMemo(() => timelineSections(items), [items]);
-	/*
-	 * Grouped from the SECTION's dated items, so the team rule cannot reorder
-	 * what `timelineSections` split; the undated footer stays one line.
-	 */
 	const groups = useMemo(
-		() => groupByTeam(sections.dated, (item) => projectTeamName(item.project)),
-		[sections],
+		() =>
+			grouped
+				? groupByTeam(sections.dated, (item) => projectTeamName(item.project))
+				: [{ team: null, items: sections.dated }],
+		[sections, grouped],
 	);
+	const dated = span !== null;
 	useLayoutEffect(() => {
-		const element = panelRef.current;
-		if (!element) return;
+		const element = scrollRef.current;
+		if (!dated || !element) return;
+		// clientWidth excludes a classic scrollbar. Measuring the outer panel
+		// would leave Fit horizontally scrollable as soon as a bar appeared.
 		const measure = () => setWidth(element.clientWidth);
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(measure);
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [dated]);
 
-	const budget = Math.max(width - NAME_COL_PX - 24, 160);
-	const autoTier = span
-		? autoTimelineTier(spanDays(span.startMs, span.endMs), budget)
-		: "month";
-	const tier = manual ?? autoTier;
+	const layout = useMemo(
+		() => span && timelineLayout(span, width, manual),
+		[span, width, manual],
+	);
+	const tier = layout?.tier ?? "month";
 	const step = (direction: -1 | 1) => {
-		const index = TIMELINE_TIERS.indexOf(tier);
-		const next = TIMELINE_TIERS[index - direction];
+		const next = TIMELINE_TIERS[TIMELINE_TIERS.indexOf(tier) - direction];
 		if (next) setManual(next);
 	};
-	const pxPerDay = TIMELINE_TIER_PX_PER_DAY[tier];
-	const trackPx = span ? spanDays(span.startMs, span.endMs) * pxPerDay : 0;
+	const [month, setMonth] = useState("");
+	const readPosition = useCallback(
+		(element: HTMLDivElement) => {
+			if (!layout) return;
+			const offset = Math.abs(element.scrollLeft);
+			const center = layout.centerMs(offset);
+			anchor.current = manual ? center : null;
+			setCentered(
+				(manual !== null || tier === "day") &&
+					Math.abs(offset - layout.scrollFor(today)) < 1,
+			);
+			// A zoomed viewport can contain nothing but bare day numbers. Keep
+			// its month and year in the pinned corner when the first tick leaves.
+			setMonth(
+				tier === "day"
+					? formatDate(
+							new Date(center),
+							{ month: "short", year: "numeric", timeZone: "UTC" },
+							locale,
+						)
+					: "",
+			);
+		},
+		[layout, manual, tier, today, locale],
+	);
+	const moveTo = useCallback(
+		(ms: number | null) => {
+			const element = scrollRef.current;
+			if (!element || !layout) return;
+			// CSS uses logical coordinates; Chromium reports negative scrollLeft
+			// in RTL. Translate only at the scrollport boundary.
+			const sign = getComputedStyle(element).direction === "rtl" ? -1 : 1;
+			element.scrollLeft = ms === null ? 0 : sign * layout.scrollFor(ms);
+			readPosition(element);
+		},
+		[layout, readPosition],
+	);
+	useLayoutEffect(() => {
+		if (!span) {
+			anchor.current = null;
+			return;
+		}
+		moveTo(manual ? (anchor.current ?? (span.startMs + span.endMs) / 2) : null);
+	}, [span, manual, moveTo]);
+	const jumpToday = () => {
+		// Fit already contains today. Zoom one level to make the jump useful,
+		// then subsequent jumps pan the user's chosen scale without changing it.
+		if (manual) moveTo(today);
+		else {
+			anchor.current = today;
+			setManual(TIMELINE_TIERS[Math.max(0, TIMELINE_TIERS.indexOf(tier) - 1)]);
+		}
+	};
 
 	return (
 		<div
-			ref={panelRef}
-			className="flex min-h-0 flex-1 flex-col"
+			className="@container flex min-h-0 min-w-0 flex-1 flex-col"
 			data-testid="project-timeline"
 		>
-			<div className="flex shrink-0 items-center justify-between gap-3 px-9 py-2">
-				<span className="truncate text-meta text-ink-muted" data-timeline-note>
-					{failedDetails > 0
-						? t("ui.projects.timeline.read_failed", { count: failedDetails })
-						: /*
-							 * THE PENDING CLAUSE IS APPENDED, NOT SWAPPED (design item 1/
-							 * §3): the sentence keeps saying the counts it already gave,
-							 * and the arrival of milestone detail is a clause on the end —
-							 * the old swap read as the toolbar re-indexing live while the
-							 * reader watched.
-							 */
-							t(
-								"ui.projects.project_timeline.length_dated_length_2_without_dates_value3",
-								{
-									length: formatNumber(sections.dated.length, {
-										useGrouping: false,
-									}),
-									length_2: formatNumber(sections.undated.length, {
-										useGrouping: false,
-									}),
-									value3: String(
-										pendingDetails > 0
-											? t(
-													"ui.projects.project_timeline.loading_milestones_for_pendingdetails",
-													{
-														pendingDetails: formatNumber(pendingDetails, {
-															useGrouping: false,
-														}),
-													},
-												)
-											: "",
-									),
-								},
-							)}
-				</span>
-				<span className="flex shrink-0 items-center gap-1">
+			<div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 @[30rem]:px-9">
+				<div className="flex min-w-0 items-center gap-2">
+					<span
+						className={cn(
+							"text-meta",
+							failedDetails ? "text-warning" : "text-ink-muted",
+						)}
+						data-timeline-note
+					>
+						{failedDetails > 0
+							? t("ui.projects.timeline.read_failed", { count: failedDetails })
+							: /*
+								 * THE PENDING CLAUSE IS APPENDED, NOT SWAPPED (design item 1/
+								 * §3): the sentence keeps saying the counts it already gave,
+								 * and the arrival of milestone detail is a clause on the end —
+								 * the old swap read as the toolbar re-indexing live while the
+								 * reader watched.
+								 */
+								t(
+									"ui.projects.project_timeline.length_dated_length_2_without_dates_value3",
+									{
+										length: formatNumber(sections.dated.length, {
+											useGrouping: false,
+										}),
+										length_2: formatNumber(sections.undated.length, {
+											useGrouping: false,
+										}),
+										value3: String(
+											pendingDetails > 0
+												? t(
+														"ui.projects.project_timeline.loading_milestones_for_pendingdetails",
+														{
+															pendingDetails: formatNumber(pendingDetails, {
+																useGrouping: false,
+															}),
+														},
+													)
+												: "",
+										),
+									},
+								)}
+					</span>
 					{failedDetails > 0 && (
-						/* The detail screen's own rule: a failed read gets a sentence and
-						 * a door back (review round 1) — this surface would otherwise
-						 * draw a bar with silently missing marks. */
-						<Button variant="secondary" size="sm" onClick={onRetryDetails}>
+						<Button variant="tonal" size="sm" onClick={onRetryDetails}>
 							{t("ui.projects.project_timeline.try_again")}
 						</Button>
 					)}
-					<Button
-						variant="secondary"
-						size="icon"
-						aria-label={t("ui.projects.project_timeline.zoom_in")}
-						title={t("ui.projects.project_timeline.zoom_in_finer")}
-						disabled={!span || tier === TIMELINE_TIERS[0]}
-						onClick={() => step(1)}
-					>
-						<Plus />
-					</Button>
-					<span className="w-16 text-center text-meta text-ink-muted">
-						{TIER_LABEL[tier]}
-					</span>
-					<Button
-						variant="secondary"
-						size="icon"
-						aria-label={t("ui.projects.project_timeline.zoom_out")}
-						title={t("ui.projects.project_timeline.zoom_out_coarser")}
-						disabled={
-							!span || tier === TIMELINE_TIERS[TIMELINE_TIERS.length - 1]
-						}
-						onClick={() => step(-1)}
-					>
-						<Minus />
-					</Button>
-				</span>
+				</div>
+				{layout && (
+					<div className="flex flex-wrap items-center gap-1">
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={centered}
+							onClick={jumpToday}
+						>
+							<CalendarDays aria-hidden="true" />
+							{t("ui.projects.project_model.today")}
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={!manual}
+							onClick={() => setManual(null)}
+							title={t("ui.projects.project_timeline.fit_hint")}
+						>
+							{t("ui.projects.project_timeline.fit")}
+						</Button>
+						<span className="flex items-center gap-1">
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.projects.project_timeline.zoom_out")}
+								title={t("ui.projects.project_timeline.zoom_out_coarser")}
+								disabled={tier === TIMELINE_TIERS[TIMELINE_TIERS.length - 1]}
+								onClick={() => step(-1)}
+							>
+								<Minus />
+							</Button>
+							<span
+								className="min-w-14 text-center text-meta text-ink-muted"
+								aria-live="polite"
+							>
+								{TIER_LABEL[tier]}
+							</span>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.projects.project_timeline.zoom_in")}
+								title={t("ui.projects.project_timeline.zoom_in_finer")}
+								disabled={tier === TIMELINE_TIERS[0]}
+								onClick={() => step(1)}
+							>
+								<Plus />
+							</Button>
+						</span>
+					</div>
+				)}
 			</div>
 
-			{span && sections.dated.length > 0 ? (
+			{layout && (
 				<div
+					ref={scrollRef}
 					data-lo-pane-edge-cues="bottom"
-					className="min-h-0 flex-1 overflow-auto px-6 pb-6"
+					className={cn(
+						"isolate min-h-0 flex-1 overflow-auto pb-6",
+						grouped ? "scroll-pt-15" : "scroll-pt-8",
+					)}
+					onScroll={({ currentTarget }) => readPosition(currentTarget)}
 				>
-					<div className="min-w-max">
-						<Axis
-							startMs={span.startMs}
-							endMs={span.endMs}
-							tier={tier}
-							pxPerDay={pxPerDay}
-							trackPx={trackPx}
-						/>
+					<div style={{ width: layout.namePx + layout.trackPx }}>
+						<Axis layout={layout} today={today} locale={locale} month={month} />
 						{groups.map((group) => (
-							/*
-							 * THE GROUP IS THE HEADER'S CONTAINING BLOCK (round 1, Q1/U1): a
-							 * header that is a sibling of its rows has no box to stick inside,
-							 * so it parks at the offset and the next header covers it — the
-							 * stacking the round-1 frames measured. Wrapping the group restores
-							 * the ordinary push-out contract: the incoming header displaces the
-							 * outgoing one as its own group reaches the top.
-							 */
+							// Each heading sticks within its own group, one axis height
+							// below the top; the next group pushes it out, not over the axis.
 							<div key={group.team ?? ""}>
-								<div
-									className="sticky top-0 z-20 flex items-stretch bg-canvas"
-									data-project-team={group.team ?? ""}
-								>
-									<span
-										className="sticky left-0 z-20 flex shrink-0 items-center gap-2 bg-canvas px-3 py-1 text-meta"
-										style={{ width: NAME_COL_PX }}
+								{grouped && (
+									<div
+										className="sticky top-8 z-20 flex h-7 items-stretch bg-surface"
+										data-project-team={group.team ?? ""}
+										data-glass-plane="band-backdrop"
 									>
-										<span className="truncate text-ink">
-											{group.team == null
-												? t("ui.projects.project_model.no_team")
-												: teamLabelFor(group.team)}
-										</span>
-										<span className="shrink-0 text-ink-muted">
-											{group.items.length}
-										</span>
-									</span>
-								</div>
+										<h3
+											className="sticky start-0 flex shrink-0 items-center gap-2 ps-4 pe-3 text-meta @[30rem]:ps-9"
+											style={{ width: layout.namePx }}
+										>
+											<span className="truncate text-ink">
+												{group.team == null
+													? t("ui.projects.project_model.no_team")
+													: teamLabelFor(group.team)}
+											</span>
+											<span
+												className="shrink-0 text-ink-muted tabular-nums"
+												aria-label={projectsCountLabel(group.items.length)}
+											>
+												{formatNumber(group.items.length)}
+											</span>
+										</h3>
+									</div>
+								)}
 								{group.items.map((item) => (
 									<TimelineRow
 										key={item.project.id}
 										item={item}
-										spanStart={span.startMs}
-										pxPerDay={pxPerDay}
-										trackPx={trackPx}
+										layout={layout}
 										today={today}
 										onOpen={() => onOpen(item)}
 									/>
@@ -293,7 +351,7 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 						))}
 					</div>
 				</div>
-			) : null}
+			)}
 
 			{/*
 			 * THE NO-DATES CALLOUT (design §3): one line that replaces the two
@@ -309,8 +367,12 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 			 * disagree about what exists.
 			 */}
 			{sections.undated.length > 0 && (
-				<div className="shrink-0 px-9 py-2" data-project-undated-callout="">
+				<div
+					className="shrink-0 px-4 py-2 @[30rem]:px-9"
+					data-project-undated-callout=""
+				>
 					<Disclosure
+						key={dated ? "mixed" : "undated"}
 						defaultOpen={sections.dated.length === 0}
 						triggerClassName="text-ink hover:bg-row-hover hover:text-ink"
 						chevronClassName="text-ink-dim"
@@ -340,7 +402,7 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 								<li key={item.project.id}>
 									<button
 										type="button"
-										className="rounded-sm text-meta text-ink hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+										className="min-h-6 rounded-sm text-start text-body-sm text-ink [overflow-wrap:anywhere] hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
 										onClick={() => onOpen(item)}
 									>
 										{projectDisplayName(item.project)}
@@ -355,123 +417,211 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 	);
 };
 
-/** The axis row: hairline ticks with their labels, on the pinned-left grid. */
+/** Labels sit at calendar boundaries. The model knows day spacing but not
+ * the translated label widths or the user's font; suppress collisions before
+ * paint, measuring the actual type rather than assuming an English month. */
 const Axis: FC<{
-	startMs: number;
-	endMs: number;
-	tier: TimelineTier;
-	pxPerDay: number;
-	trackPx: number;
-}> = ({ startMs, endMs, tier, pxPerDay, trackPx }) => {
-	const ticks = timelineTicks(startMs, endMs, tier);
+	layout: TimelineLayout;
+	today: number;
+	locale: string;
+	month: string;
+}> = ({ layout, today, locale, month }) => {
+	const { startMs, endMs, tier, namePx, trackPx, dayStart, dayCenter } = layout;
+	const ticks = useMemo(() => {
+		const units = timelineTicks(startMs, endMs, tier);
+		// The first visible week need not include a Monday. Give bare day
+		// numbers a month to belong to even on a short, mid-month schedule.
+		if (tier === "week" || tier === "day") {
+			if (units[0]?.dayMs === startMs) units.shift();
+			units.unshift({
+				dayMs: startMs,
+				major: true,
+				label: formatDate(
+					new Date(startMs),
+					{ month: "short", day: "numeric", timeZone: "UTC" },
+					locale,
+				),
+			});
+		}
+		return units;
+	}, [startMs, endMs, tier, locale]);
+	const labelsRef = useRef<HTMLSpanElement>(null);
+	useLayoutEffect(() => {
+		const axis = labelsRef.current;
+		if (!axis) return;
+		const labels = [
+			...axis.querySelectorAll<HTMLElement>("[data-timeline-label]"),
+		];
+		const measure = () => {
+			// Batch reads before writes. Hidden labels retain their dimensions for
+			// the next resize, including a font change without a tier change.
+			const widths = labels.map((label) => label.offsetWidth);
+			let free = 0;
+			for (const [index, label] of labels.entries()) {
+				const start = dayStart(ticks[index].dayMs) + 4;
+				const end = start + widths[index];
+				const show = widths[index] > 0 && start >= free && end <= trackPx;
+				label.style.visibility = show ? "visible" : "hidden";
+				if (show) free = end + 6;
+			}
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		for (const label of labels) observer.observe(label);
+		return () => observer.disconnect();
+	}, [ticks, trackPx, dayStart]);
 	return (
-		<div className="flex items-stretch">
+		<div
+			className="sticky top-0 z-30 flex h-8 items-stretch bg-canvas text-meta text-ink-muted"
+			data-glass-plane="band-backdrop"
+			data-timeline-axis=""
+		>
 			<span
-				className="sticky left-0 z-10 shrink-0 bg-canvas"
-				style={{ width: NAME_COL_PX }}
-			/>
-			<span className="relative block h-6" style={{ width: trackPx }}>
+				className="sticky start-0 z-10 flex shrink-0 items-center bg-canvas ps-4 pe-3 @[30rem]:ps-9"
+				data-glass-plane="band-backdrop"
+				style={{ width: namePx }}
+			>
+				<span className={cn("truncate", month && "hidden @[36rem]:block")}>
+					{t("ui.projects.project_list.project")}
+				</span>
+				{month && (
+					<span className="ms-auto truncate font-medium text-ink" title={month}>
+						{month}
+					</span>
+				)}
+			</span>
+			<span
+				ref={labelsRef}
+				className="relative block min-w-0 flex-1 overflow-hidden tabular-nums"
+			>
 				{ticks.map((tick) => (
 					<span
 						key={tick.dayMs}
-						className="absolute top-0 h-full"
-						style={{ left: dayOffset(startMs, tick.dayMs) * pxPerDay }}
+						className="absolute inset-y-0 flex items-center ps-1"
+						style={{ insetInlineStart: dayStart(tick.dayMs) }}
 					>
 						<span
-							className={cn(
-								"absolute top-0 h-full w-px",
-								tick.major ? "bg-hairline" : "bg-hairline/60",
-							)}
 							aria-hidden="true"
+							className={cn(
+								"absolute start-0 bottom-0 w-px bg-hairline",
+								tick.major ? "h-5" : "h-2",
+							)}
 						/>
-						<span className="absolute top-1/2 left-1 -translate-y-1/2 whitespace-nowrap text-meta text-ink-muted">
+						<span
+							data-timeline-label=""
+							className={cn(
+								"whitespace-nowrap",
+								tick.major && "font-medium text-ink",
+							)}
+						>
 							{tick.label}
 						</span>
 					</span>
 				))}
+				<span
+					data-timeline-today=""
+					className="absolute bottom-0 size-2 -translate-x-1/2 rounded-full bg-ink rtl:translate-x-1/2 forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+					style={{ insetInlineStart: dayCenter(today) }}
+					title={formatDay(today)}
+				/>
 			</span>
 		</div>
 	);
 };
 
-/** One project's row: the pinned name, then the bar, marks and today marker. */
+const formatDay = (dayMs: number) =>
+	formatDate(new Date(dayMs), { dateStyle: "medium", timeZone: "UTC" });
+
+/** One focus stop per project. The same tooltip describes the dates to a
+ * keyboard reader and a pointer, including coincident milestone diamonds. */
 const TimelineRow: FC<{
 	item: TimelineItem;
-	spanStart: number;
-	pxPerDay: number;
-	trackPx: number;
+	layout: TimelineLayout;
 	today: number;
 	onOpen: () => void;
-}> = ({ item, spanStart, pxPerDay, trackPx, today, onOpen }) => {
+}> = ({ item, layout, today, onOpen }) => {
 	const { project } = item;
+	const { namePx, pxPerDay, dayStart, dayCenter } = layout;
 	const bar = timelineBar(item);
 	const marks = timelineMarks(item);
-	const iso = (dayMs: number) => new Date(dayMs).toISOString().slice(0, 10);
+	const name = projectDisplayName(project);
+	const range =
+		bar &&
+		(bar.fromMs === bar.toMs
+			? formatDay(bar.fromMs)
+			: `${formatDay(bar.fromMs)} – ${formatDay(bar.toMs)}`);
 	return (
-		<button
-			type="button"
-			onClick={onOpen}
-			data-project-name={project.name}
-			/* The row hover role the glass rules rebind (see `project-list.tsx`). */
-			className="flex w-full items-stretch text-start transition-colors duration-fast ease-out-quart hover:bg-row-hover"
-		>
-			<span
-				className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-hairline bg-canvas px-3"
-				style={{ width: NAME_COL_PX, height: ROW_PX }}
-			>
-				<span className="truncate text-body-sm text-ink">
-					{projectDisplayName(project)}
+		<Tooltip
+			disableHoverableContent
+			align="start"
+			collisionPadding={8}
+			className="max-w-sm [overflow-wrap:anywhere]"
+			content={
+				<span className="flex flex-col gap-1">
+					<span aria-hidden="true" className="font-medium">
+						{name} · {projectStatusMeta(project.status).label}
+					</span>
+					{range && <span className="tabular-nums">{range}</span>}
+					{marks.map((mark) => (
+						<span key={`${mark.name}-${mark.dayMs}`}>
+							{mark.name} · {milestoneStatusMeta(mark.status).label} ·{" "}
+							{formatDay(mark.dayMs)}
+						</span>
+					))}
 				</span>
-			</span>
-			<span
-				className="relative block"
-				style={{ width: trackPx, height: ROW_PX }}
+			}
+		>
+			<button
+				type="button"
+				onClick={onOpen}
+				data-project-name={project.name}
+				className="group flex h-10 w-full items-stretch text-start transition-colors duration-fast ease-out-quart hover:bg-row-hover focus-visible:-outline-offset-2!"
 			>
-				{bar && (
-					/*
-					 * THE BAR'S ALPHA IS A MEASURED FLOOR, not a taste: at `accent/70`
-					 * it measured 2.97:1 (localOperatorLight) and 2.98:1 (sage) over the
-					 * surface — under the 3:1 non-text class exactly where light themes
-					 * hide it; `accent/75` measures 3.27:1 there and clears the floor in
-					 * every sweep theme (design round 1, D3). Pinned in
-					 * `scripts/projects-tab.test.mjs` so a restyle has to re-measure.
-					 */
-					<span
-						className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-accent/75"
-						style={{
-							left: dayOffset(spanStart, bar.fromMs) * pxPerDay,
-							width: (dayOffset(bar.fromMs, bar.toMs) + 1) * pxPerDay,
-						}}
-						title={`${formatProjectDay(iso(bar.fromMs))} → ${formatProjectDay(iso(bar.toMs))}`}
-					/>
-				)}
-				{marks.map((mark) => (
-					<span
-						key={`${mark.name}-${mark.dayMs}`}
-						data-milestone={mark.status}
-						className={cn(
-							"absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45",
-							mark.status === "completed" && "bg-success",
-							mark.status === "overdue" && "bg-warning",
-							mark.status === "upcoming" &&
-								"border-[1.5px] border-ink-muted bg-surface",
-						)}
-						style={{ left: dayOffset(spanStart, mark.dayMs) * pxPerDay }}
-						title={`${mark.name} · ${mark.status} · ${formatProjectDay(iso(mark.dayMs))}`}
-					/>
-				))}
 				<span
-					/*
-					 * THE TODAY MARKER shares the bar's measured floor: at `accent/30` it
-					 * measured 1.52–2.57:1 across all twelve sweep themes — the faintest
-					 * element on the timeline (design round 1, D2). Same step as the bar
-					 * (`accent/75`), same pin in the test: one value, one measurement.
-					 */
-					className="absolute inset-y-0 w-px bg-accent/75"
-					style={{ left: dayOffset(spanStart, today) * pxPerDay }}
-					aria-hidden="true"
-				/>
-			</span>
-		</button>
+					className="sticky start-0 z-10 flex shrink-0 items-center gap-2 border-e border-hairline bg-canvas ps-4 pe-3 group-hover:bg-row-hover @[30rem]:ps-9"
+					data-glass-plane="band-backdrop"
+					style={{ width: namePx }}
+				>
+					<ProjectStatusIcon status={project.status} />
+					<span className="sr-only">
+						{projectStatusMeta(project.status).label}
+					</span>
+					<span className="truncate text-body-sm font-medium text-ink">
+						{name}
+					</span>
+				</span>
+				<span aria-hidden="true" className="relative block min-w-0 flex-1">
+					<span
+						className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink rtl:translate-x-1/2 forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+						style={{ insetInlineStart: dayCenter(today) }}
+					/>
+					{bar && (
+						// Keep the whole span at or above the accent/75 floor;
+						// the matte highlight adds only the same palette ink.
+						<span
+							className="absolute top-1/2 h-2.5 min-w-px -translate-y-1/2 rounded-xs bg-accent/75 bg-gradient-to-b from-accent/50 to-transparent [[data-glass~=canvas]_&]:bg-none forced-colors:bg-none forced-colors:bg-[Highlight] forced-colors:forced-color-adjust-none"
+							style={{
+								insetInlineStart: dayStart(bar.fromMs),
+								width: spanDays(bar.fromMs, bar.toMs) * pxPerDay,
+							}}
+						/>
+					)}
+					{marks.map((mark) => (
+						<span
+							key={`${mark.name}-${mark.dayMs}`}
+							data-milestone={mark.status}
+							className={cn(
+								"absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-canvas rtl:translate-x-1/2 forced-colors:border-[CanvasText]",
+								mark.status === "completed" && "bg-success",
+								mark.status === "overdue" && "bg-warning",
+								mark.status === "upcoming" && "border-ink-muted bg-surface",
+							)}
+							style={{ insetInlineStart: dayCenter(mark.dayMs) }}
+						/>
+					))}
+				</span>
+			</button>
+		</Tooltip>
 	);
 };

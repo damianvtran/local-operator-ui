@@ -1,0 +1,61 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"locale": "es",
+	"namespace": "ui.projects",
+	"date": "2026-12-14",
+	"base_commit": "76802365352fa9798c6ec26e5ad298720f226174",
+	"scope": "Working diff only: five new Projects display and timeline messages against English and its context sidecar. No rendered-fit claim.",
+	"instance": "projects-view-polish-auditor-es-fd97abb0ea34",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "fd97abb0ea34",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"independence": "Independent of the translator; no machine translation or catalogue edits. One consolidated pass, one receipt per locale."
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "b684712838c7",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-14",
+		"receipt": "i18n/receipts/projects-view-polish-translator-es-b684712838c7.json",
+		"receipt_sha256": "1da922c9300f2edf620259913c7ddfc52ba37a1b9cb291cccc35ed3517cc6d26"
+	},
+	"source_path": "src/i18n/catalogues/en/ui.projects.json",
+	"context_path": "src/i18n/catalogues/en/ui.projects.context.json",
+	"target_path": "src/i18n/catalogues/es/ui.projects.json",
+	"sha256": {
+		"en": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+		"context": "c9ea301c664b5b64ef93cadbafcb64e19e5044089598cb4a83b91b8c9fa398ad",
+		"es": "058b527c205dc934baba4901b44c89013bc66baaedf4d5584d171f314a60da85"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"audited_values": {
+		"ui.projects.display.group_by_team": "Agrupar por equipo",
+		"ui.projects.display.options": "Vista",
+		"ui.projects.display.show_empty_columns": "Mostrar columnas vacías",
+		"ui.projects.project_timeline.fit": "Ajustar",
+		"ui.projects.project_timeline.fit_hint": "Ajustar la cronología al ancho disponible"
+	},
+	"checks": {
+		"language": "Vista denotes presentation. Agrupar and Mostrar are infinitives; equipo matches the glossary. Ajustar names the zoom action and the hint specifies the available width.",
+		"mechanical": "Five additions only. Exact key parity, NFC, plain ICU literals round-tripped in IntlMessageFormat; no arguments, plural/select branches, markup, commands or bidi controls.",
+		"fit": "One or two short words; visible label occurs in the accessible name ignoring case. No numeric width caps. Cell counts are a text proxy, not pixel measurements.",
+		"cell_widths": {
+			"ui.projects.display.group_by_team": 18,
+			"ui.projects.display.options": 5,
+			"ui.projects.display.show_empty_columns": 23,
+			"ui.projects.project_timeline.fit": 7,
+			"ui.projects.project_timeline.fit_hint": 41
+		}
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

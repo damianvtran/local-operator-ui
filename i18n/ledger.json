@@ -11131,30 +11131,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "76637c9090fcdc5588a80026c6f5d2e8b0de6345adbb231c4559bc85ae377491",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "058b527c205dc934baba4901b44c89013bc66baaedf4d5584d171f314a60da85",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-es-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-es-projects-76637c90",
+					"instance": "projects-view-polish-auditor-es-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-es-projects-76637c90.json",
-					"receipt_sha256": "bad323394816a9ac8f4343a4057b81fbc8bac00b3b251c9201d0f57221569e1b",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (es), audited on d494bee5200; receipt pr2107-r1-es-projects-76637c90."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-es-fd97abb0ea34.json",
+					"receipt_sha256": "b4d13f2defe4cce3639c3528ce73a3766a413d1e287dec6b0ffc990bf4e7b79c",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-es-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -11247,6 +11248,29 @@
 							"receipt_sha256": "17e1dedff3946840a61f91291e24d290bf83cec79148045b5044defec73b4970",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "76637c9090fcdc5588a80026c6f5d2e8b0de6345adbb231c4559bc85ae377491",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-es-projects-76637c90",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-es-projects-76637c90.json",
+							"receipt_sha256": "bad323394816a9ac8f4343a4057b81fbc8bac00b3b251c9201d0f57221569e1b",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (es), audited on d494bee5200; receipt pr2107-r1-es-projects-76637c90."
 						}
 					],
 					"status": "audited"
@@ -26795,30 +26819,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "4df1b7aad8dfbd184f35dfa7768e7b56b5efd23f8f3fc40922644dbd50541631",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "aacb089f667be691942fe167576e3ab5bffed522fb110e42950d1f9edd444c7b",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-fr-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-fr-projects-4df1b7aa",
+					"instance": "projects-view-polish-auditor-fr-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-fr-projects-4df1b7aa.json",
-					"receipt_sha256": "520b123b54651e2743b418f14a9a998bc2e4173872279cb59fabb57c5824748f",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (fr), audited on d494bee5200; receipt pr2107-r1-fr-projects-4df1b7aa."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-fr-fd97abb0ea34.json",
+					"receipt_sha256": "23bc0a0dcf4040e4f2ffec91847dbea7ccf66088bdaebbdf2f6624de8b3ad7b3",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-fr-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -26911,6 +26936,29 @@
 							"receipt_sha256": "e15cfd2306235530ecb079885382ebc522af7539b6646e98db4f85507c11b9ac",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "4df1b7aad8dfbd184f35dfa7768e7b56b5efd23f8f3fc40922644dbd50541631",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-fr-projects-4df1b7aa",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-fr-projects-4df1b7aa.json",
+							"receipt_sha256": "520b123b54651e2743b418f14a9a998bc2e4173872279cb59fabb57c5824748f",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (fr), audited on d494bee5200; receipt pr2107-r1-fr-projects-4df1b7aa."
 						}
 					],
 					"status": "audited"
@@ -42526,30 +42574,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "cf19dcd903b643225e51133b381333422e8a1a6bdc6d05aaed3cd0dc1959256a",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "6ee9f5582478410a4cdfdf8ab274d4f2d55d086f42283af34e4338cfa94efcaf",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-hi-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-hi-projects-cf19dcd9",
+					"instance": "projects-view-polish-auditor-hi-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-hi-projects-cf19dcd9.json",
-					"receipt_sha256": "3dd5adb9e38731b3cca494cd165c85a80a98b33b2278bed9d36bb78766e76499",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (hi), audited on d494bee5200; receipt pr2107-r1-hi-projects-cf19dcd9."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-hi-fd97abb0ea34.json",
+					"receipt_sha256": "c696547dfe927304f7ae7f11c07911095332866c016e5c60265ea8d9c8c9320f",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-hi-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -42667,6 +42716,29 @@
 							"receipt_sha256": "de90771a3cc17d635f1fc978e0692f19ff4505c23d10de9253b26429c3ca238a",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "cf19dcd903b643225e51133b381333422e8a1a6bdc6d05aaed3cd0dc1959256a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-hi-projects-cf19dcd9",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-hi-projects-cf19dcd9.json",
+							"receipt_sha256": "3dd5adb9e38731b3cca494cd165c85a80a98b33b2278bed9d36bb78766e76499",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (hi), audited on d494bee5200; receipt pr2107-r1-hi-projects-cf19dcd9."
 						}
 					],
 					"status": "audited"
@@ -57851,30 +57923,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "52be756f7469038f274da2dc3ba6e22712a2bf96e5c3bec12c521e0706afbdf8",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "007dc0ac4398e15d19e220f8bff2d8debfa949d2142f4fe9f68e94dd72e9d3dd",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-ru-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-ru-projects-52be756f",
+					"instance": "projects-view-polish-auditor-ru-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-ru-projects-52be756f.json",
-					"receipt_sha256": "ceaa43e72766833702acb667963da1c82212b2fa27c661ffb4c039c109f0dacd",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (ru), audited on d494bee5200; receipt pr2107-r1-ru-projects-52be756f."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-ru-fd97abb0ea34.json",
+					"receipt_sha256": "49da2988f7d8ce557987933c44ef3d9ba4c4cb2df49e2e3d9184ebb9ecd80de5",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-ru-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -57969,6 +58042,29 @@
 							"receipt_sha256": "40c5dde89d857919a69e67146e586a16c9ed98766474b68558bc7e94425a7aa0",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "52be756f7469038f274da2dc3ba6e22712a2bf96e5c3bec12c521e0706afbdf8",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-ru-projects-52be756f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-ru-projects-52be756f.json",
+							"receipt_sha256": "ceaa43e72766833702acb667963da1c82212b2fa27c661ffb4c039c109f0dacd",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (ru), audited on d494bee5200; receipt pr2107-r1-ru-projects-52be756f."
 						}
 					],
 					"status": "audited"
@@ -73351,30 +73447,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "2a2d85cedde066eab988df87546a54dc36a9f33487d5e6cc365e4301714a5c82",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "d13aab48f05777406f59aa72cdf5380b5d2c34cb7337d944aa83875471d00e8b",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-ur-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-ur-projects-2a2d85ce",
+					"instance": "projects-view-polish-auditor-ur-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-ur-projects-2a2d85ce.json",
-					"receipt_sha256": "c675b2e63304c04637e7e04c3cda7cb180d4d05dd51d45cf3b844b6136912821",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (ur), audited on d494bee5200; receipt pr2107-r1-ur-projects-2a2d85ce."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-ur-fd97abb0ea34.json",
+					"receipt_sha256": "efcde0f9de45bd10f26bebf8c131cbb1011452b68e8774d11bc0922b119ab23e",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-ur-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -73469,6 +73566,29 @@
 							"receipt_sha256": "7342e2cff144457bf3ee51f65fa9ba9a1f6e2cda5a546886cab96dc9ed92d195",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "2a2d85cedde066eab988df87546a54dc36a9f33487d5e6cc365e4301714a5c82",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-ur-projects-2a2d85ce",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-ur-projects-2a2d85ce.json",
+							"receipt_sha256": "c675b2e63304c04637e7e04c3cda7cb180d4d05dd51d45cf3b844b6136912821",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (ur), audited on d494bee5200; receipt pr2107-r1-ur-projects-2a2d85ce."
 						}
 					],
 					"status": "audited"
@@ -88966,30 +89086,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "a9626ef82078c07274601336724e78376ed16f097cfa7a42e472a03eec6230db",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "4eb2c83817405c6325825c3bde04d702cf48c06454c5b24ba4cc8286b2e939b9",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-vi-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-vi-projects-a9626ef8",
+					"instance": "projects-view-polish-auditor-vi-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-vi-projects-a9626ef8.json",
-					"receipt_sha256": "df873b0f124c5b5437c3a06cfe11e363cec96988a44a2c9d67ea46467b1393b6",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (vi), audited on d494bee5200; receipt pr2107-r1-vi-projects-a9626ef8."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-vi-fd97abb0ea34.json",
+					"receipt_sha256": "c8cbde556fa2b5f34b55c669c374bb0abba1b22d1c785fbb524e18f68c56e129",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-vi-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -89131,6 +89252,29 @@
 							"receipt_sha256": "ecf62f92cca6bdd44c9f0f91bbefbc383611f77bc751c4fcef98cd12797e0834",
 							"scope": "ui.projects: all keys, round-3 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "a9626ef82078c07274601336724e78376ed16f097cfa7a42e472a03eec6230db",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-vi-projects-a9626ef8",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-vi-projects-a9626ef8.json",
+							"receipt_sha256": "df873b0f124c5b5437c3a06cfe11e363cec96988a44a2c9d67ea46467b1393b6",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (vi), audited on d494bee5200; receipt pr2107-r1-vi-projects-a9626ef8."
 						}
 					],
 					"status": "audited"
@@ -105257,30 +105401,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.projects",
-			"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
-			"target_sha256": "bca1321efc1592df85a73fe5ec189a10bf6751bbc894a45241922add64894d2c",
+			"source_sha256": "ba5e11e464b6dfb587c17691e1dafd44fc65a91a99130d1ccbea370db7f25310",
+			"target_sha256": "9075b7b08871c15dc51aba191813a4061419843ff95cd3831367af2f445cf8b3",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-25",
-				"note": "PR #2107 round 1 translation lane (coder)."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-14",
+				"note": "Five Projects display and timeline messages. Translation session b684712838c7; i18n/receipts/projects-view-polish-translator-zh-CN-b684712838c7.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "pr2107-r1-zh-cn-projects-bca1321e",
+					"instance": "projects-view-polish-auditor-zh-CN-fd97abb0ea34",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2107-r1-zh-cn-projects-bca1321e.json",
-					"receipt_sha256": "05805ad7e6dddc6d148ea17f24d41ffef6880523c1b3e2d183151ca97642fe32",
-					"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (zh-CN), audited on d494bee5200; receipt pr2107-r1-zh-cn-projects-bca1321e."
+					"receipt": "i18n/receipts/projects-view-polish-auditor-zh-CN-fd97abb0ea34.json",
+					"receipt_sha256": "e4f85fca6c75ae4479533afaf03892a3ab6c2ca6b7ed73f760ebdf945aa85beb",
+					"scope": "Five new ui.projects display and timeline labels in the working diff against 76802365352fa9798c6ec26e5ad298720f226174.",
+					"note": "Independent copy audit only. English, context, target, style and translation receipt hashes recorded in i18n/receipts/projects-view-polish-auditor-zh-CN-fd97abb0ea34.json."
 				}
 			],
 			"status": "audited",
@@ -105398,6 +105543,29 @@
 							"receipt_sha256": "e1bd01195996d5e107c37cdaae9bd7e1ff6612a2bc19b52149fc78729835914a",
 							"scope": "ui.projects: all keys, round-2 audit of the post-remediation bytes for the project status/seed/validation copy; findings 0",
 							"note": "Translator (i18n-translator) and auditor (i18n-auditor) are the same model family (anthropic/claude-opus-5-5) in separate sessions; disclosed in the receipt. Earlier rounds audited pre-fix bytes and are kept as receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e616bb8ce3e7e4ce27e9bd0760fd9f75ec36625fce8d1d9d8acae47aaaff796f",
+					"target_sha256": "bca1321efc1592df85a73fe5ec189a10bf6751bbc894a45241922add64894d2c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2107-r1-zh-cn-projects-bca1321e",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2107-r1-zh-cn-projects-bca1321e.json",
+							"receipt_sha256": "05805ad7e6dddc6d148ea17f24d41ffef6880523c1b3e2d183151ca97642fe32",
+							"scope": "PR #2107 round 1: the keys this PR adds to ui.projects (zh-CN), audited on d494bee5200; receipt pr2107-r1-zh-cn-projects-bca1321e."
 						}
 					],
 					"status": "audited"

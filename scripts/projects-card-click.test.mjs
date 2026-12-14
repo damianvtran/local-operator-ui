@@ -248,16 +248,65 @@ for (const { status, stale } of [
 	});
 }
 
+test("a titled card leads with the human name, not the slug or raw markdown, and keeps its facts", async () => {
+	const title = "Move billing off the legacy stack";
+	const view = await open({
+		title,
+		description: "# Implementation notes",
+		owner: "7e84c3d8562a",
+	});
+	try {
+		const card = view.card();
+		assert.equal(card.querySelector("[data-project-title]").textContent, title);
+		assert.ok(card.getAttribute("aria-label").includes(title));
+		for (const redundant of [
+			"payments-migration",
+			"Implementation notes",
+			"7e84c3d8562a",
+		])
+			assert.equal(card.textContent.includes(redundant), false);
+		assert.ok(card.querySelector('[data-project-fact="target"]'));
+		assert.ok(
+			card
+				.querySelector('[data-project-fact="milestones"]')
+				.textContent.includes("2/5"),
+		);
+		const sessions = card.querySelector(SESSIONS).textContent;
+		assert.ok(sessions.includes("2 sessions") && sessions.includes("1 live"));
+	} finally {
+		await view.unmount();
+	}
+});
+
+for (const status of ["__proto__", "constructor", "toString"]) {
+	test(`the real board keeps a card and a readable heading for ${status}`, async () => {
+		const view = await open({ status });
+		try {
+			const header = document.querySelector("[data-board-column]");
+			assert.equal(header.dataset.boardColumn, status);
+			assert.ok(header.textContent.includes(status));
+			assert.equal(
+				view.card().closest("[data-board-cell]").dataset.boardCell,
+				status,
+			);
+		} finally {
+			await view.unmount();
+		}
+	});
+}
+
 test("a press anywhere on the card opens it, exactly once per press", async () => {
 	const view = await open();
 	const card = view.card();
 	assert.ok(card, "the card is mounted");
-	/* The card's background; the name/description block; a fact chip; the
-	 * progress row - the kinds of surface the operator pointed at. */
+	/* Activate nested content, not just the root. The titleless project
+	 * must still use its key as the name. */
 	await view.press(card);
-	await view.press(card.querySelector("span.block.truncate"));
-	await view.press(card.querySelector("span.bg-sunken"));
-	await view.press(card.querySelector("span.min-w-0.truncate"));
+	const title = card.querySelector("[data-project-title]");
+	assert.equal(title.textContent, "payments-migration");
+	await view.press(title);
+	await view.press(card.querySelector('[data-project-fact="target"]'));
+	await view.press(card.querySelector('[title="no progress"]'));
 	assert.equal(
 		view.calls.open,
 		4,
@@ -296,7 +345,7 @@ test("Enter and Space on the focused card open it; Space is claimed", async () =
 test("a selection inside the card suppresses the releasing press", async () => {
 	const view = await open();
 	const card = view.card();
-	const name = card.querySelector("span.block.truncate").firstChild;
+	const name = card.querySelector("[data-project-title]").firstChild;
 	const range = dom.window.document.createRange();
 	range.selectNodeContents(name);
 	const selection = dom.window.getSelection();

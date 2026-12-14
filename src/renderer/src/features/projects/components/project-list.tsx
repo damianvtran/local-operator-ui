@@ -1,13 +1,13 @@
 import { t } from "@shared/i18n";
 /**
- * The tab's List view: a header strip, team sections, one row per project.
+ * The tab's List view: a header strip, optional team sections, one row per project.
  *
  * THE VIEW IS BORDERLESS: the panel ground and its radius retired — the rows
  * are the structure, the way the detail sheet runs — and the header strip's
  * hairline went with them. Rows keep their own hairlines (the app-wide rule
  * for repeating rows), and the row ground is the page canvas, hover included.
  *
- * THE SECTIONS ARE TEAMS (slice 3): the same `groupByTeam` rule the board's
+ * WHEN GROUPED, THE SECTIONS ARE TEAMS: the same `groupByTeam` rule the board's
  * columns and the timeline run, headers pinned `top-0` inside the scroller so
  * the current team stays named while its rows scroll under it and the next
  * header pushes it out — the ordinary sticky contract, which is all the
@@ -18,9 +18,9 @@ import { t } from "@shared/i18n";
  * carries the measurement and the rejected rungs. The band carries no rule:
  * the step is the division.
  *
- * THE COLUMNS ARE THE DESIGN'S OWN LIST, in its order — name, status chip,
+ * THE COLUMNS ARE THE DESIGN'S OWN LIST, in its order — name, status,
  * target date, estimate, milestone `n/m`, live count, progress age with the
- * stale badge — and each one takes its value from `project-model.ts` rather
+ * stale label — and each one takes its value from `project-model.ts` rather
  * than formatting anything inline, so the copy a test can pin is the copy the
  * reader sees.
  *
@@ -32,17 +32,15 @@ import { t } from "@shared/i18n";
  * in, not a category a reviewer inferred from a glyph. The strip is ONE tab
  * stop with a roving tabindex: Left/Right move between the visible headers,
  * Enter/Space opens the focused one. The button never grows a display
- * utility of its own — the shed columns' `hidden`/`@[40rem]:block` live on the
+ * utility of its own — the shed columns' responsive display classes live on the
  * CELL, because a second display class on the same element would be resolved
  * by the class merge and stop the shedding.
  *
  * RESPONSIVENESS IS COLUMN SHEDDING, not wrapping: this panel sits inside a
  * collapsible rail and a resizable window, so it is a `@container` and the
- * secondary columns (`target`, `estimate`, `milestones`, `live`) are hidden
- * under the container widths where they would otherwise squeeze the name to a
- * stub. The NAME and the PROGRESS column never shed — they are the two facts a
- * row exists for — and the alignment is per-column widths on a flex row rather
- * than a grid template, so a hidden column cannot shift its neighbours into
+ * secondary columns are hidden before they squeeze the name to a stub. Target
+ * and progress move under name and status on compact rows. Alignment is
+ * per-column widths on a flex row, so a hidden column cannot shift its neighbours into
  * tracks the header no longer names (the header and the rows run the same
  * column list through the same plan function, which is what keeps them
  * aligned).
@@ -52,17 +50,17 @@ import { t } from "@shared/i18n";
  * user reads as true and a keyboard user could not reach.
  */
 
-import {
-	Badge,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "@shared/components/ui";
+import { Popover, PopoverContent, PopoverTrigger } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import {
+	ArrowDown,
+	ArrowUp,
+	CalendarClock,
+	ChevronsUpDown,
+} from "lucide-react";
 import type { FC, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopProject } from "../../../../../shared/desktop-control-contract";
 import type {
 	FilterFacetKey,
@@ -72,11 +70,12 @@ import type {
 import {
 	groupByTeam,
 	listRowMeta,
-	liveSessionsLabel,
 	milestoneCountLabel,
 	progressAge,
 	progressAgePhrase,
 	projectDisplayName,
+	projectOverdue,
+	projectStatusMeta,
 	projectTeamName,
 } from "../project-model";
 import {
@@ -89,11 +88,12 @@ import {
 	FilterPopoverScroll,
 	ProjectFiltersPanel,
 } from "./project-filters-panel";
-import { ProjectStatusBadge } from "./project-status-badge";
+import { ProjectStatusIcon } from "./project-status-icon";
 import { TeamSectionHeader } from "./team-section-header";
 
 type ProjectListProps = {
 	projects: DesktopProject[];
+	grouped?: boolean;
 	/** Read once per render by the page, the schedules page's own rule. */
 	nowMs: number;
 	onOpen: (project: DesktopProject) => void;
@@ -140,10 +140,10 @@ type Column = {
 };
 
 /*
- * The shed order is deliberate: `live` and `milestones` survive longest of the
- * optional four (they are the smallest and the most scanned), `estimate` and
- * `target` go first (they are planning detail, and the detail view repeats
- * them).
+ * Budget the name BEFORE admitting a column. Each breakpoint reserves at
+ * least 12rem for it after both gutters (4.5rem), gaps (0.75rem each) and
+ * the visible fixed widths. E.g. at 40rem only status and target take a
+ * track; progress is still on the second line. Header and body share the plan.
  */
 const COLUMNS: Column[] = [
 	{
@@ -160,7 +160,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.status");
 		},
-		className: "w-20 shrink-0",
+		className: "w-24 shrink-0 @[24rem]:w-28",
 		sort: "status",
 		facet: "status",
 	},
@@ -169,7 +169,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.target");
 		},
-		className: "hidden w-32 shrink-0 @[40rem]:block",
+		className: "hidden w-36 shrink-0 @[34rem]:block",
 		sort: "target",
 		facet: "target",
 	},
@@ -178,7 +178,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.estimate");
 		},
-		className: "hidden w-16 shrink-0 @[40rem]:block",
+		className: "hidden w-20 shrink-0 @[59rem]:block",
 		sort: "estimate",
 		facet: "estimate",
 	},
@@ -187,7 +187,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.milestones");
 		},
-		className: "hidden w-20 shrink-0 @[34rem]:block",
+		className: "hidden w-28 shrink-0 @[52rem]:block",
 		sort: "milestones",
 		facet: "milestones",
 	},
@@ -196,7 +196,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.live");
 		},
-		className: "hidden w-14 shrink-0 @[34rem]:block",
+		className: "hidden w-16 shrink-0 @[64rem]:block",
 		sort: "live",
 		facet: "live",
 	},
@@ -205,7 +205,7 @@ const COLUMNS: Column[] = [
 		get label() {
 			return t("ui.projects.project_list.progress");
 		},
-		className: "w-40 shrink-0",
+		className: "hidden w-36 shrink-0 @[44rem]:block",
 		sort: "progress",
 		facet: "progress",
 	},
@@ -216,7 +216,7 @@ const COLUMNS: Column[] = [
  * "Progress": the age token, or an honest "not reported". The full sentence
  * ("reported 2h ago by session …") belongs to the detail screen's Progress
  * section, where there is room for it — in the narrower cell the sentence was
- * truncated to "reported 6…" beside the stale badge, which is a number the
+ * truncated to "reported 6…" beside the stale label, which is a number the
  * reader cannot finish reading.
  */
 function progressCellText(project: DesktopProject, nowMs: number): string {
@@ -229,8 +229,7 @@ function progressCellText(project: DesktopProject, nowMs: number): string {
  * The sorted column's indicator: the glyph's SHAPE carries the direction, and
  * it is `aria-hidden` because `aria-sort` on the header cell already says what
  * it draws — a reader hearing "Target, sort descending, descending" has been
- * told twice. Size 10 is measured, not chosen: label 48 + gap 4 + glyph 10 is
- * the 62px that fits the tightest column (Estimate, 64px).
+ * told twice. The 10px glyph leaves room for labels in compact columns.
  *
  * THE RESTING GLYPH IS PART OF THE CONTRACT (design round 1, D1): a sortable
  * column that is NOT sorted draws the neutral double chevron, because without
@@ -251,6 +250,7 @@ const SortGlyph: FC<{ direction: SortDirection }> = ({ direction }) =>
 
 export const ProjectList: FC<ProjectListProps> = ({
 	projects,
+	grouped = false,
 	nowMs,
 	onOpen,
 	sort,
@@ -277,15 +277,23 @@ export const ProjectList: FC<ProjectListProps> = ({
 	 * reference.
 	 */
 	const ordered = sort ? sortProjects(projects, sort) : projects;
-	const groups = groupByTeam(ordered, projectTeamName);
+	const renderRow = (project: DesktopProject) => (
+		<ProjectRow
+			key={project.id}
+			project={project}
+			locale={locale}
+			todayMs={todayMs}
+			nowMs={nowMs}
+			onOpen={onOpen}
+		/>
+	);
 	/* The prefix every section heading's id is built from (U2). */
 	const listId = useId();
 	/*
 	 * Each section's heading id, and the name its own list points at (UX review
 	 * round 1, U2). `useId` rather than the team name: a name is user data (it can
 	 * be blank, repeat, or hold spaces and quotes) while an id has to be unique in
-	 * the document, and the index is stable because the sections render in one
-	 * pass from `groups`.
+	 * the document, and the index is stable within the group pass.
 	 */
 	const sectionHeadingId = (index: number) => `${listId}-team-${index}`;
 	/*
@@ -297,6 +305,18 @@ export const ProjectList: FC<ProjectListProps> = ({
 	 */
 	const [activeHeader, setActiveHeader] = useState(0);
 	const headerRefs = useRef<(HTMLButtonElement | null)[]>([]);
+	// A resize can hide the only tab stop while focus is elsewhere. Return
+	// the next entry to Project without moving focus away from another control.
+	useLayoutEffect(() => {
+		const active = headerRefs.current[activeHeader];
+		if (!activeHeader || !active || typeof ResizeObserver === "undefined")
+			return;
+		const observer = new ResizeObserver(() => {
+			if (active.offsetParent === null) setActiveHeader(0);
+		});
+		observer.observe(active);
+		return () => observer.disconnect();
+	}, [activeHeader]);
 	const moveHeader = (from: number, delta: 1 | -1) => {
 		const count = COLUMNS.length;
 		for (let step = 1; step <= count; step += 1) {
@@ -313,7 +333,8 @@ export const ProjectList: FC<ProjectListProps> = ({
 		(index: number) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
 			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 			event.preventDefault();
-			moveHeader(index, event.key === "ArrowRight" ? 1 : -1);
+			const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+			moveHeader(index, (event.key === "ArrowRight") !== rtl ? 1 : -1);
 		};
 
 	return (
@@ -371,10 +392,11 @@ export const ProjectList: FC<ProjectListProps> = ({
 												}}
 												tabIndex={index === activeHeader ? 0 : -1}
 												data-project-column={column.key}
+												title={column.label}
 												onFocus={() => setActiveHeader(index)}
 												onKeyDown={onHeaderKeyDown(index)}
 												className={cn(
-													"group flex w-full min-w-0 items-center gap-1 rounded-xs text-start",
+													"group flex min-h-6 w-full min-w-0 items-center gap-1 rounded-xs text-start",
 													"transition-colors duration-fast ease-out-quart",
 													active ? "text-ink" : "hover:text-ink",
 												)}
@@ -424,133 +446,160 @@ export const ProjectList: FC<ProjectListProps> = ({
 			</table>
 			<ul
 				data-lo-pane-edge-cues="bottom"
-				className="min-h-0 flex-1 overflow-y-auto px-6"
+				className={cn(
+					"min-h-0 flex-1 overflow-y-auto px-6 pb-3",
+					grouped ? "scroll-pt-8" : "divide-y divide-hairline",
+				)}
 			>
-				{groups.map((group, index) => (
-					<li key={group.team ?? ""}>
-						<TeamSectionHeader
-							/*
-							 * The RESOLVED name (`teamLabelFor`, wired from the page by main's
-							 * #716 exactly as the board and detail get it), never the raw
-							 * binding: with a catalogue loaded the band prints the team's
-							 * readable label, and with none it prints the slug, which is
-							 * this surface's behaviour before labels existed.
-							 */
-							team={group.team == null ? null : teamLabelFor(group.team)}
-							count={group.items.length}
-							headingId={sectionHeadingId(index)}
-							className="sticky top-0 z-10"
-							data-project-team={group.team ?? ""}
-						/>
-						<ul
-							aria-labelledby={sectionHeadingId(index)}
-							className="divide-y divide-hairline"
-						>
-							{group.items.map((project) => {
-								const meta = new Map(
-									listRowMeta(project, locale).map((entry) => [
-										entry.key,
-										entry.text,
-									]),
-								);
-								const milestones = milestoneCountLabel(
-									project.milestones_completed,
-									project.milestones_total,
-								);
-								const live = liveSessionsLabel(project.live_sessions);
-								return (
-									<li key={project.id}>
-										<button
-											type="button"
-											onClick={() => onOpen(project)}
-											data-project-name={project.name}
-											className={cn(
-												"flex w-full items-center gap-3 px-3 py-2 text-start",
-												"transition-colors duration-fast ease-out-quart",
-												/* `row-hover` is the role the glass rules rebind to an ink
-												 * overlay; `elevated` would be an opaque slab on glass. Off
-												 * glass the two are different VALUES from the same ladder
-												 * (the row-hover role, not the elevated step), which makes
-												 * the sweep a deliberate flat change rather than a no-op. */
-												"hover:bg-row-hover",
-											)}
-										>
-											<span
-												className={cn(
-													COLUMNS[0].className,
-													"truncate text-body-sm text-ink",
-												)}
-											>
-												{/*
-												 * THE TITLE IS THE IDENTITY on this surface too (see the
-												 * board's note): same `projectDisplayName` rule, key kept
-												 * as the addressable `data-project-name` hook.
-												 */}
-												{projectDisplayName(project)}
-											</span>
-											<span className={COLUMNS[1].className}>
-												<ProjectStatusBadge status={project.status} />
-											</span>
-											<span
-												className={cn(
-													COLUMNS[2].className,
-													"truncate text-meta text-ink-muted",
-												)}
-											>
-												{/*
-												 * `target` OR `completed`: `listRowMeta` emits at most one of the two
-												 * (a finished project dates itself from the day it finished), and
-												 * reading only `target` left a done row's date column empty.
-												 */}
-												{meta.get("target") ?? meta.get("completed") ?? ""}
-											</span>
-											<span
-												className={cn(
-													COLUMNS[3].className,
-													"truncate text-meta text-ink-muted",
-												)}
-											>
-												{meta.get("estimate") ?? ""}
-											</span>
-											<span
-												className={cn(
-													COLUMNS[4].className,
-													"truncate text-meta text-ink-muted",
-												)}
-											>
-												{milestones}
-											</span>
-											<span
-												className={cn(
-													COLUMNS[5].className,
-													"truncate text-meta text-ink-muted",
-												)}
-											>
-												{live}
-											</span>
-											<span
-												className={cn(
-													COLUMNS[6].className,
-													"flex items-center gap-2",
-												)}
-											>
-												<span className="truncate text-meta text-ink-muted">
-													{progressCellText(project, nowMs)}
-												</span>
-												{project.progress_stale && (
-													<Badge variant="warning">
-														{t("ui.projects.project_model.stale")}
-													</Badge>
-												)}
-											</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
-					</li>
-				))}
+				{grouped
+					? groupByTeam(ordered, projectTeamName).map((group, index) => (
+							<li key={group.team ?? ""}>
+								<TeamSectionHeader
+									team={group.team == null ? null : teamLabelFor(group.team)}
+									count={group.items.length}
+									headingId={sectionHeadingId(index)}
+									className="sticky top-0 z-10"
+									data-glass-plane="band-backdrop"
+									data-project-team={group.team ?? ""}
+								/>
+								<ul
+									aria-labelledby={sectionHeadingId(index)}
+									className="divide-y divide-hairline"
+								>
+									{group.items.map(renderRow)}
+								</ul>
+							</li>
+						))
+					: ordered.map(renderRow)}
 			</ul>
 		</div>
+	);
+};
+
+const ProjectRow: FC<
+	Pick<ProjectListProps, "nowMs" | "todayMs" | "onOpen"> & {
+		project: DesktopProject;
+		locale: string;
+	}
+> = ({ project, locale, nowMs, todayMs, onOpen }) => {
+	const meta = new Map(
+		listRowMeta(project, locale).map(({ key, text }) => [key, text]),
+	);
+	const name = projectDisplayName(project);
+	const status = projectStatusMeta(project.status).label;
+	const milestones = milestoneCountLabel(
+		project.milestones_completed,
+		project.milestones_total,
+	);
+	const overdue = projectOverdue(project, todayMs);
+	// A completed row dates itself from the day it finished, not its old promise.
+	const date = meta.get("completed") ?? meta.get("target");
+	const target = date && (
+		<span
+			className={cn(
+				"flex items-center gap-1",
+				overdue && "font-medium text-warning",
+			)}
+		>
+			{overdue && (
+				<>
+					<CalendarClock aria-hidden="true" className="size-3.5 shrink-0" />
+					<span className="sr-only">
+						{t("ui.projects.project_model.overdue")}
+					</span>
+				</>
+			)}
+			<span className="truncate" title={date}>
+				{date}
+			</span>
+		</span>
+	);
+	const progress = progressCellText(project, nowMs);
+	const age = (
+		<span
+			className={cn(
+				"flex items-center gap-1.5",
+				project.progress_stale && "text-warning",
+			)}
+		>
+			<span className="truncate" title={progress}>
+				{progress}
+			</span>
+			{project.progress_stale && (
+				<span className="max-w-full shrink-0 truncate font-medium">
+					{t("ui.projects.project_model.stale")}
+				</span>
+			)}
+		</span>
+	);
+	return (
+		<li>
+			<button
+				type="button"
+				onClick={() => onOpen(project)}
+				data-project-name={project.name}
+				className={cn(
+					"flex min-h-10 w-full items-start gap-3 px-3 py-2 text-start text-meta text-ink-muted tabular-nums @[44rem]:items-center",
+					"transition-colors duration-fast ease-out-quart hover:bg-row-hover focus-visible:-outline-offset-2!",
+				)}
+			>
+				<span className={COLUMNS[0].className}>
+					<span
+						className="block truncate text-body-sm font-medium text-ink"
+						title={name}
+					>
+						{name}
+					</span>
+					<span className="block @[34rem]:hidden">{target}</span>
+				</span>
+				<span className={COLUMNS[1].className}>
+					<span className="flex items-center gap-1.5 text-body-sm text-ink">
+						<ProjectStatusIcon status={project.status} />
+						<span className="truncate" title={status}>
+							{status}
+						</span>
+					</span>
+					<span className="block @[44rem]:hidden">{age}</span>
+				</span>
+				<span className={COLUMNS[2].className}>{target}</span>
+				<span
+					className={cn(COLUMNS[3].className, "truncate")}
+					title={meta.get("estimate")}
+				>
+					{meta.get("estimate")}
+				</span>
+				<span className={COLUMNS[4].className}>
+					{milestones && (
+						<span
+							className="flex items-center gap-2"
+							title={meta.get("milestones")}
+						>
+							<span
+								aria-hidden="true"
+								className="h-1 w-12 shrink-0 overflow-hidden rounded-xs bg-hairline forced-colors:hidden"
+							>
+								<span
+									className="block h-full bg-accent"
+									style={{
+										width: `${(project.milestones_completed / project.milestones_total) * 100}%`,
+									}}
+								/>
+							</span>
+							<span aria-hidden="true" className="truncate text-ink">
+								{milestones}
+							</span>
+							<span className="sr-only">{meta.get("milestones")}</span>
+						</span>
+					)}
+				</span>
+				<span
+					className={cn(COLUMNS[5].className, "truncate")}
+					title={meta.get("live")}
+				>
+					{meta.get("live")}
+				</span>
+				<span className={COLUMNS[6].className}>{age}</span>
+			</button>
+		</li>
 	);
 };
