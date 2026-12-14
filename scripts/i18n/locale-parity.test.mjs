@@ -109,6 +109,22 @@ const IDENTICAL_OK = new Map([
 		"zh-CN:ui.settings.notifications.volume.readout",
 		"The percent readout is the locale-formatted ICU token {value, number}%, with no lexical English to translate; independently audited in D2 r2 (b5bf3a7c1761). Scoped to this locale/key only.",
 	],
+	[
+		"hi:ui.settings.appearance.font_size.value",
+		"The percent readout is the ICU placeholder {value}%, with no lexical English to translate; independently audited in e89f0496e1c5-hi. Scoped to this locale/key only.",
+	],
+	[
+		"ur:ui.settings.appearance.font_size.value",
+		"The percent readout is the ICU placeholder {value}%, with no lexical English to translate; independently audited in e89f0496e1c5-ur. Scoped to this locale/key only.",
+	],
+	[
+		"vi:ui.settings.appearance.font_size.value",
+		"The percent readout is the ICU placeholder {value}%, with no lexical English to translate; independently audited in e89f0496e1c5-vi. Scoped to this locale/key only.",
+	],
+	[
+		"zh-CN:ui.settings.appearance.font_size.value",
+		"The percent readout is the ICU placeholder {value}%, with no lexical English to translate; independently audited in e89f0496e1c5-zh-CN. Scoped to this locale/key only.",
+	],
 	// Mark-all-read tooltip (PR #1836): the joiner between the two translated sentences.
 	[
 		"es:ui.chat.sidebar.mark_all_read.scope_joined",

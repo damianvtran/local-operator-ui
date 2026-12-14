@@ -626,7 +626,7 @@ export const ProposalReviewButton = ({
 			onClick={() => navigate(profileProposalReviewPath(proposal))}
 			className={cn(
 				"inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md border border-control px-2 py-1",
-				"text-ink text-xs transition-colors duration-fast ease-out-quart hover:bg-sunken",
+				"text-ink text-meta transition-colors duration-fast ease-out-quart hover:bg-sunken",
 				"outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
 				className,
 			)}

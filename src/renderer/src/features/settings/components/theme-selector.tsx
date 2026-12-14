@@ -464,7 +464,7 @@ const ThemeSwatch: FC<{ id: string }> = ({ id }) => (
  * a change with its own re-shoot and its own reviews rather than a constant
  * edited in this one.
  */
-const ThemeOptionTile: FC<{
+export const ThemeOptionTile: FC<{
 	id: string;
 	name: string;
 	description: string;
@@ -495,7 +495,7 @@ const ThemeOptionTile: FC<{
 				onFocus={onFocusTile}
 				onClick={onSelect}
 				className={cn(
-					"relative flex flex-col gap-1.5 rounded-md p-1 text-start transition-colors duration-fast ease-out-quart",
+					"relative flex w-full min-w-0 flex-col gap-1.5 rounded-md p-1 text-start transition-colors duration-fast ease-out-quart",
 					isSelected ? SELECTED_TILE_GROUND : "hover:bg-surface",
 				)}
 			>
@@ -550,7 +550,7 @@ const ThemeOptionTile: FC<{
 				 * here quoted `Local Operator Dark`'s 114.7px and `Catppuccin Macchiato`'s
 				 * 126.6px as if they were the same question (round 1, N-3).
 				 */}
-				<span className="flex items-center gap-1.5">
+				<span className="flex min-w-0 items-center gap-1.5">
 					<Icon
 						size={12}
 						className="shrink-0 text-ink-dim"

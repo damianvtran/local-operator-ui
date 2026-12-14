@@ -15,6 +15,8 @@
 	"ui.chat.sidebar_view.move_up": "Chuyển {section} lên",
 	"ui.chat.sidebar_view.move_down": "Chuyển {section} xuống",
 	"ui.chat.sidebar_view.hidden": "{count, plural, other {Đã ẩn {count, number, ::group-off} mục}}",
+	"ui.chat.sidebar_view.section.needs_you": "Cần bạn xử lý",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, other {Cần bạn xử lý, {count, number, ::group-off} cuộc trò chuyện}}",
 	"ui.chat.sidebar_view.section.pinned": "Đã ghim",
 	"ui.chat.sidebar_view.section.running": "Đang chạy",
 	"ui.chat.sidebar_view.section.unread": "Chưa đọc",

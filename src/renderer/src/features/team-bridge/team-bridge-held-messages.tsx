@@ -273,12 +273,12 @@ export function HeldMessagesView({
 			<h3
 				ref={titleRef}
 				tabIndex={-1}
-				className="text-base font-medium text-ink"
+				className="text-heading font-medium text-ink"
 			>
 				{t("ui.teamBridge.holds.title")}
 			</h3>
 			{!historical && (!receiptLabel || items.length > 0) && (
-				<p className="max-w-prose text-sm text-ink-muted">
+				<p className="max-w-prose text-body-sm text-ink-muted">
 					{t("ui.teamBridge.holds.intro")}
 				</p>
 			)}
@@ -291,7 +291,7 @@ export function HeldMessagesView({
 				</p>
 			)}
 			{!historical && !enabled && items.length > 0 && (
-				<p className="text-sm text-ink-muted">
+				<p className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.holds.release_off")}
 				</p>
 			)}
@@ -317,7 +317,7 @@ export function HeldMessagesView({
 				// A failed refresh must leave a way to recover a disabled batch,
 				// even when cached rows already exist and hide the list error state.
 				<div role="alert" className="flex flex-wrap items-baseline gap-2">
-					<p className="text-sm text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.teamBridge.list.error_stale")}
 					</p>
 					{onRetry && (
@@ -331,13 +331,13 @@ export function HeldMessagesView({
 				<output
 					ref={receiptRef}
 					tabIndex={-1}
-					className="text-sm text-ink-muted"
+					className="text-body-sm text-ink-muted"
 				>
 					<DecisionLine copy={receiptLabel} />
 				</output>
 			)}
 			{(hideFailed || localHide?.recoveryPending) && (
-				<p role="alert" className="text-sm text-ink-muted">
+				<p role="alert" className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.holds.hide_failed")}
 				</p>
 			)}
@@ -345,7 +345,7 @@ export function HeldMessagesView({
 				<Spinner size="sm" label={t("ui.teamBridge.holds.loading")} />
 			) : listState === "error" && items.length === 0 ? (
 				<div role="alert" className="flex flex-col items-start gap-2">
-					<p className="text-sm text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.teamBridge.holds.load_failed")}
 					</p>
 					{onRetry && (
@@ -357,7 +357,7 @@ export function HeldMessagesView({
 			) : items.length === 0 ? (
 				!receiptLabel &&
 				hiddenItems.length === 0 && (
-					<p className="text-sm text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.teamBridge.holds.empty")}
 					</p>
 				)
@@ -402,7 +402,7 @@ export function HeldMessagesView({
 					<h4
 						ref={hiddenTitleRef}
 						tabIndex={-1}
-						className="text-sm font-medium text-ink"
+						className="text-body-sm font-medium text-ink"
 					>
 						{t("ui.teamBridge.holds.hidden_local", {
 							count: hiddenItems.length,
@@ -712,7 +712,7 @@ function HeldRow({
 				/>
 			)}
 			<div className="flex min-w-0 flex-1 flex-col gap-2">
-				<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+				<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-body-sm">
 					{detail.state === "loading" ? (
 						<Spinner size="sm" label={t("ui.teamBridge.holds.loading")} />
 					) : (
@@ -745,7 +745,7 @@ function HeldRow({
 					<div dir="auto" className="min-w-0">
 						<TeamBridgeMarkdown
 							showDestinations={Boolean(proofBody)}
-							className="team-bridge-message-body text-[14px]"
+							className="team-bridge-message-body text-body"
 						>
 							{message.body}
 						</TeamBridgeMarkdown>

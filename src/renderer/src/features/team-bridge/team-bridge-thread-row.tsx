@@ -115,7 +115,7 @@ export function TeamBridgeThreadRow({
 			data-thread-row-height={THREAD_ROW_HEIGHT}
 			data-unread={unread > 0 ? String(unread) : undefined}
 			className={cn(
-				"group/thread-row @container/thread-row mt-1 flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-start text-[13px] transition-colors duration-fast ease-out-quart hover:bg-sunken",
+				"group/thread-row @container/thread-row mt-1 flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-start text-body-sm transition-colors duration-fast ease-out-quart hover:bg-sunken",
 				THREAD_ROW_HEIGHT,
 				RING_FOLLOWS_FILL,
 				className,

@@ -1181,8 +1181,8 @@ test("a truncated audit window says so where the reader is looking", async () =>
 		"the truncation statement follows all transcript content",
 	);
 	assert.ok(notice.textContent.includes(m.t("ui.ownerAudit.removed")));
-	/* Distinct treatment: the notice is not the disclosure's 12px quiet grey. */
-	assert.ok(notice.className.includes("text-sm"));
+	/* Distinct treatment: the notice is not the disclosure's quiet meta grey. */
+	assert.ok(notice.className.includes("text-body-sm"));
 	assert.ok(notice.className.includes("border-t"));
 	assert.ok(notice.className.includes("text-ink"));
 	assert.equal(notice.className.includes("text-ink-muted"), false);
@@ -3184,14 +3184,15 @@ const PARITY_GOLDEN = `${process.cwd()}/scripts/fixtures/team-bridge-message-lis
 const TIME_TEXT = /(<time[^>]*>)[^<]*(<\/time>)/g;
 const TIME_TITLE = /(<time[^>]*title=")[^"]*(")/g;
 test("channel parity golden is the pre-#2035 agent attribution, byte for byte", () => {
-	// The agent row names the agent ("Aida") and carries no session subline:
-	// the exact fixture at 5e986ce, before PR #2035 named the owner instead.
+	// The agent row names the agent ("Aida") and carries no session subline
+	// (pre-#2035 attribution), updated for centralized semantic type tokens
+	// (`text-meta`, `text-body-sm`, `text-body`) and removal of fixed `leading-5`.
 	const golden = readFileSync(PARITY_GOLDEN, "utf8");
 	assert.equal(golden.includes("data-sender-provenance"), false);
 	assert.equal(golden.includes('aria-label="Open profile for Aida"'), true);
 	assert.equal(
 		createHash("sha256").update(golden).digest("hex"),
-		"1c61434ab673a5d84dc1d8515253eca8e1d7a126682583e2210045acd1e676e7",
+		"4ea37b77a425cd91e8d7cc639757be867164ec879fbb872238df5b55a054f88b",
 	);
 });
 test("a channel renders byte-identically with the audit props omitted", async () => {

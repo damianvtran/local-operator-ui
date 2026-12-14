@@ -92,7 +92,7 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 				<DialogTitle>
 					{t("ui.teamBridge.alerts.responder.title", { channel: channelName })}
 				</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.alerts.responder.description", {
 						agent: agentName,
 					})}
@@ -100,7 +100,7 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 				<p
 					role="note"
 					data-responder-read-only=""
-					className="flex gap-2 rounded-sm bg-info-wash px-3 py-2 text-[13px] text-ink"
+					className="flex gap-2 rounded-sm bg-info-wash px-3 py-2 text-body-sm text-ink"
 				>
 					<Info
 						size={16}
@@ -125,7 +125,7 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 				>
 					<h3
 						id="responder-tier-heading"
-						className="font-medium text-[13px] text-ink"
+						className="font-medium text-body-sm text-ink"
 					>
 						{t("ui.teamBridge.alerts.responder.tier_label", {
 							agent: agentName,
@@ -148,7 +148,7 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 									<span className="flex items-center gap-2">
 										<span
 											className={cn(
-												"text-[13px] text-ink",
+												"text-body-sm text-ink",
 												selected && "font-medium",
 												locked && "text-ink-muted",
 											)}
@@ -158,12 +158,12 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 											})}
 										</span>
 										{option === RESPONDER_DEFAULT_TIER && (
-											<Badge variant="neutral" className="py-0 leading-4">
+											<Badge variant="neutral" className="py-0 leading-snug">
 												{t("ui.teamBridge.alerts.responder.default_badge")}
 											</Badge>
 										)}
 										{locked && (
-											<Badge variant="neutral" className="py-0 leading-4">
+											<Badge variant="neutral" className="py-0 leading-snug">
 												<Lock aria-hidden="true" />
 												{t("ui.teamBridge.alerts.responder.locked_badge")}
 											</Badge>
@@ -185,7 +185,7 @@ export const TeamBridgeResponderDialog: FC<TeamBridgeResponderDialogProps> = ({
 				>
 					<h3
 						id="responder-severity-heading"
-						className="font-medium text-[13px] text-ink"
+						className="font-medium text-body-sm text-ink"
 					>
 						{t("ui.teamBridge.alerts.responder.severity_label", {
 							agent: agentName,

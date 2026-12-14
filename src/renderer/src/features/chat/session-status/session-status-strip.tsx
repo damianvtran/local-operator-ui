@@ -376,7 +376,7 @@ export type SessionStatusStripProps = {
  * text until you reach for one.
  */
 const READING_BOX =
-	"inline-flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-meta";
+	"inline-flex min-h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-meta";
 
 /**
  * The readings' control box, and the interactive form of it.

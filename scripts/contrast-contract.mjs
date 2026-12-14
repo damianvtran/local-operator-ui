@@ -242,7 +242,7 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "team bridge reaction pills stay borderless",
 		file: "src/renderer/src/features/team-bridge/team-bridge-reactions.tsx",
-		must: '"inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none transition-colors duration-fast ease-out-quart disabled:text-ink-dim",',
+		must: '"inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-meta leading-none transition-colors duration-fast ease-out-quart disabled:text-ink-dim",',
 		why: "the operator asked for the `border-control` ring to go (polish round, 2026-10-30); the pill rows declare `edge: false` on that basis, so a ring added back would be a boundary no row measures (agent review round 1, R3)",
 	},
 	{
@@ -848,12 +848,13 @@ const STRUCTURAL_CALL_SITES = [
 		what: "settings rail continuous resting surface",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
 		/*
-		 * `h-7`, not `h-8`: the dialog rail's 13 rows must fit a 1024x720 window
-		 * with the plate centred (design review round 1, D3), so the row is the
-		 * reference's 28px. The pin follows the component; the surface it guards
+		 * `min-h-7 py-1`, not `min-h-8`: at 100% font scale the dialog rail's 13
+		 * rows stay 28px so they fit a 1024x720 window with the plate centred
+		 * (design review round 1, D3), while scaling up cleanly above 100% without
+		 * clipping labels. The pin follows the component; the surface it guards
 		 * (transparent resting, hover-only fill) is unchanged.
 		 */
-		must: '"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
+		must: '"relative flex min-h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 py-1 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
 		why: "Current and inactive Settings destinations intentionally reveal the same surface; persistent selected fill belongs to chat, not this local navigation exception.",
 	},
 	{

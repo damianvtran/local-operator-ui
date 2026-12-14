@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "字体大小",
+	"ui.settings.appearance.font_size.description": "缩放侧边栏、对话、输入框和代码中的文字。面板宽度和间距保持不变。",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}%（默认）",
+	"ui.settings.appearance.font_size.aria_value": "百分之{value}",
+	"ui.settings.appearance.font_size.aria_value_default": "百分之{value}，默认",
+	"ui.settings.appearance.font_size.start": "更小",
+	"ui.settings.appearance.font_size.end": "更大",
+	"ui.settings.appearance.font_size.reset": "恢复默认"
+}

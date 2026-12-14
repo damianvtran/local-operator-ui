@@ -139,7 +139,7 @@ export const SidebarTemporaryGroup: FC<{
 									onClick={() => onSelect(row.session_id)}
 									title={`${title}\n${meta}`}
 									className={cn(
-										"flex w-full min-w-0 items-start gap-1.5 rounded-md py-1 ps-[1.375rem] pe-1 text-start text-body-sm leading-5 hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
+										"flex w-full min-w-0 items-start gap-1.5 rounded-md py-1 ps-[1.375rem] pe-1 text-start text-body-sm hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
 										current && rowCurrent,
 									)}
 								>

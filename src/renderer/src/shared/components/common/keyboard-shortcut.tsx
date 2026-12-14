@@ -119,7 +119,7 @@ const ICON_SIZE = 12;
  * for a shape at control scale, `docs/branding.md` § 5).
  */
 const CAP =
-	"inline-flex h-5 min-w-5 items-center justify-center rounded-xs px-1 font-mono text-ink-dim text-mono-sm";
+	"inline-flex min-h-5 min-w-5 items-center justify-center rounded-xs px-1 py-0.5 font-mono text-ink-dim text-mono-sm";
 
 /**
  * The chord's own spacing, and why it is not the caps' default gap.

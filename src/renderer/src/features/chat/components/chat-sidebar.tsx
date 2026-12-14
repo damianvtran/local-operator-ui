@@ -216,8 +216,10 @@ import {
 	CHAT_LIST_SECTION_LABEL,
 	type ChatListSection,
 	hasQueuedAsk,
+	isNeedsYouRow,
 	isRunningRow,
 	needsSidebarAttention,
+	partitionNeedsYou,
 	relativeTime,
 	relativeTimeSentence,
 	sectionRows,
@@ -441,7 +443,7 @@ type Props = {
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
-	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm text-ink-muted leading-5 hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -460,7 +462,8 @@ const rowStyle =
  * the picture, and only reachable while this wrapper is hovered or the link
  * itself holds focus - which is why the class is here rather than on the button.
  */
-const rowBoxStyle = "group/row relative flex h-8 items-center gap-1 rounded-md";
+const rowBoxStyle =
+	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
 
 /*
  * Where the bulk read receipt's label stops fitting, in the width of the header
@@ -855,8 +858,10 @@ import {
 import {
 	ChatAsksOutstanding,
 	ChatSessionStatus,
+	ChatUrgentNoticeMark,
 	UnreadDot,
 	approvalAsksSentence,
+	hasUrgentNoticeMark,
 	sessionStatusMark,
 	statusIndicatorReplacesMeta,
 	statusLabelText,
@@ -1072,12 +1077,14 @@ type SessionRowRenderer = (
 	nested: boolean,
 	tagDraggable: boolean,
 	openAsks: number | undefined,
+	section: string | undefined,
 ) => ReactNode;
 
 type MemoizedSessionRowProps = {
 	row: CanonicalSessionRow;
 	nested: boolean;
 	tagDraggable: boolean;
+	section?: string;
 	/*
 	 * Explicit queued-ask count for this row (round 4, M1): `withQueuedAskStatus`
 	 * returns the same `row` reference for non-`approval`/non-`answer` statuses
@@ -1088,6 +1095,7 @@ type MemoizedSessionRowProps = {
 	openAsks: number | undefined;
 	calloutAuthority?: string;
 	calloutItems?: readonly string[];
+	urgentCalloutItems?: readonly string[];
 	current: boolean;
 	menuOpen: boolean;
 	dragging: boolean;
@@ -1125,10 +1133,11 @@ export const MemoizedSessionRow = memo(function MemoizedSessionRow({
 	row,
 	nested,
 	tagDraggable,
+	section,
 	openAsks,
 	renderRef,
 }: MemoizedSessionRowProps) {
-	return <>{renderRef.current(row, nested, tagDraggable, openAsks)}</>;
+	return <>{renderRef.current(row, nested, tagDraggable, openAsks, section)}</>;
 });
 
 const CHAT_SIDEBAR_FEED_PICK = [
@@ -1202,7 +1211,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const { token: authority } = useObservedRadientAuthority();
 	const visitedCallouts = useCanonicalSessionsStore((state) =>
 		state.visitedCallouts?.authority === authority
-			? state.visitedCallouts.bySession
+			? state.visitedCallouts
 			: undefined,
 	);
 	const agentNotices = useUnreadAgentNotices(
@@ -2342,15 +2351,83 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
 	// Notifications have a separate read surface, even on a row with both.
+	const positiveMs = (value: number | undefined): number =>
+		typeof value === "number" && Number.isFinite(value) && value > 0
+			? value
+			: 0;
 	const hasAgentNotice = (row: CanonicalSessionRow) =>
-		(agentNotices?.[row.session_id]?.atMs ?? row.agent_unread_at_ms ?? 0) > 0;
+		Math.max(
+			positiveMs(agentNotices?.[row.session_id]?.atMs),
+			positiveMs(agentNotices?.[row.session_id]?.urgentAtMs),
+			positiveMs(row.agent_unread_at_ms),
+			positiveMs(row.agent_urgent_at_ms),
+		) > 0;
 	// A pinned chat may be held outside the current catalogue page.
 	const noticeScope =
 		sessions.some(hasAgentNotice) ||
 		Object.entries(pinFacts).some(
-			([id, fact]) => fact.pinned && (agentNotices?.[id]?.atMs ?? 0) > 0,
+			([id, fact]) =>
+				fact.pinned &&
+				Math.max(
+					positiveMs(agentNotices?.[id]?.atMs),
+					positiveMs(agentNotices?.[id]?.urgentAtMs),
+				) > 0,
 		);
-	const unreadCopy = markAllReadCopy(sessions, noticeScope);
+	const projectedForReadScope = useMemo(
+		() =>
+			withQueuedAskStatuses(
+				sessions,
+				asksBySession,
+				askOpenedAt,
+				agentNotices,
+				visitedCallouts,
+			),
+		[sessions, asksBySession, askOpenedAt, agentNotices, visitedCallouts],
+	);
+	// Needs-you items (gates, open asks, unvisited high-priority notices, wedged
+	// runs, unread direct errors) stay out of bulk "Mark all read". Computing the
+	// excluded IDs once and passing them to both `markAllReadCopy` and
+	// `markAllRead` keeps the visible count and the batch request identical.
+	const needsYouExcludedIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const row of projectedForReadScope) {
+			if (isNeedsYouRow(row)) ids.add(row.session_id);
+		}
+		const urgentVisits = visitedCallouts?.urgentBySession;
+		for (const [id, fact] of Object.entries(pinFacts)) {
+			if (!fact.pinned) continue;
+			const notice = agentNotices?.[id];
+			const urgentAtMs = notice?.urgentAtMs;
+			const urgentSeen =
+				urgentAtMs !== undefined
+					? urgentVisits?.get(id)?.get(urgentAtMs)
+					: undefined;
+			const urgentVisited =
+				urgentAtMs !== undefined &&
+				urgentSeen !== undefined &&
+				(notice?.urgentItemKeys ?? []).every((key) => urgentSeen.has(key));
+			if (
+				(asksBySession?.get(id) ?? 0) > 0 ||
+				(urgentAtMs !== undefined && urgentAtMs > 0 && !urgentVisited)
+			) {
+				ids.add(id);
+			}
+		}
+		return ids;
+	}, [
+		projectedForReadScope,
+		pinFacts,
+		agentNotices,
+		visitedCallouts,
+		asksBySession,
+	]);
+	const hasNeedsYouScope = needsYouExcludedIds.size > 0;
+	const unreadCopy = markAllReadCopy(
+		sessions,
+		noticeScope,
+		hasNeedsYouScope,
+		needsYouExcludedIds,
+	);
 	const shedWidth = markAllReadShedWidth(unreadCopy.label);
 	const raiseBulkReadDeferral = useCanonicalSessionsStore(
 		(s) => s.raiseBulkReadDeferral,
@@ -2363,7 +2440,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const clearUnread = async () => {
 		setClearingUnread(true);
 		try {
-			const receipt = markAllReadReceipt(await markAllRead());
+			const receipt = markAllReadReceipt(
+				await markAllRead(needsYouExcludedIds),
+			);
 			if (!receipt) return;
 			const { tone, message } = receipt;
 			if (tone === "success") showSuccessToast(message);
@@ -2489,7 +2568,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			aria-disabled={clearingUnread || undefined}
 			title={unreadCopy.scope}
 			aria-description={
-				noticeScope ? t("ui.chat.sidebar.notice_read_scope") : undefined
+				hasNeedsYouScope && noticeScope
+					? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+							chats: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
+							tokenless: t("ui.chat.sidebar.notice_read_scope"),
+						})
+					: hasNeedsYouScope
+						? t("ui.chat.sidebar.mark_all_read.needs_you_scope")
+						: noticeScope
+							? t("ui.chat.sidebar.notice_read_scope")
+							: undefined
 			}
 			onClick={() => {
 				if (clearingUnread) return;
@@ -3544,8 +3632,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * fallback is never written back (`drawnGroupBy` says why).
 	 */
 	const groupBy = drawnGroupBy(view, tagsAvailable);
+	const needsYouEnabled = isSectionShown(view, "needs_you");
+	const needsYouShown = groupBy === "section" && needsYouEnabled;
 	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
-	const promote = unreadFirst ? hasQueuedAsk : undefined;
+	const promote = needsYouEnabled ? isNeedsYouRow : undefined;
 	const pinned = useMemo(
 		() => pinnedRows(matching, pinsEnabled, promote),
 		[matching, pinsEnabled, promote],
@@ -4320,8 +4410,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() =>
 			searchActive
 				? rest
-				: pageOrder(reachable.rows, view.orderBy, view.basis, unreadFirst),
-		[searchActive, rest, reachable.rows, view.orderBy, view.basis, unreadFirst],
+				: pageOrder(
+						reachable.rows,
+						view.orderBy,
+						view.basis,
+						unreadFirst,
+						needsYouEnabled,
+					),
+		[
+			searchActive,
+			rest,
+			reachable.rows,
+			view.orderBy,
+			view.basis,
+			unreadFirst,
+			needsYouEnabled,
+		],
 	);
 	// Sample the two live targets on refresh, not by rendering on every
 	// pointer move. Only keep rows the arrangement itself still admits.
@@ -4336,6 +4440,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			pageRows(arranged, {
 				heldIds,
 				unreadFirst,
+				needsYouFirst: needsYouEnabled,
 				limit: pageLimit(loads),
 				currentId: selectedConversation,
 				searching: searchActive,
@@ -4349,6 +4454,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			reachable.withheld,
 			heldIds,
 			unreadFirst,
+			needsYouEnabled,
 		],
 	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
@@ -4376,7 +4482,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * cursor.
 	 */
 	ladderHoldsRowsRef.current = page.remaining > 0 || view.hidden.length > 0;
-	const { next, add } = pageReveal(arranged, loads, heldIds, unreadFirst);
+	const { next, add } = pageReveal(
+		arranged,
+		loads,
+		heldIds,
+		unreadFirst,
+		needsYouEnabled,
+	);
 	const ladderStep = pageLimit(next) - pageLimit(next - 1);
 	const tailMore = groupPaging && catalogueHead.tailCursor !== null;
 	/*
@@ -4471,28 +4583,36 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * one the region boundary's arrows write to. The basis is the view's, so the
 	 * bins, the row labels and the popover's counts below all read one clock.
 	 */
+	const { needsYou: needsYouRows, rest: ordinaryPagedRows } = useMemo(
+		() => partitionNeedsYou(pagedRows, needsYouEnabled),
+		[pagedRows, needsYouEnabled],
+	);
 	const sectioned = useMemo(
-		() => sectionRows(pagedRows, listNow, view.basis, unreadFirst),
-		[pagedRows, listNow, view.basis, unreadFirst],
+		() => sectionRows(ordinaryPagedRows, listNow, view.basis, unreadFirst),
+		[ordinaryPagedRows, listNow, view.basis, unreadFirst],
 	);
 	const drawnSections = shownSections(view).filter(
-		(key): key is ChatListSection => key !== "pinned" && !isEntitySection(key),
+		(key): key is ChatListSection =>
+			key !== "needs_you" && key !== "pinned" && !isEntitySection(key),
 	);
 	const pinnedShown = isSectionShown(view, "pinned");
 	/*
-	 * §C1's sections over the unpinned rows (`chat-list-sections.ts` carries the
-	 * rules), and the first one that has rows - the header the bulk read receipt
-	 * sits on.
+	 * Bulk Mark all read attaches to the passive `Unread` heading when shown and
+	 * non-empty, or falls back to the first visible passive section below Pinned
+	 * when Unread is hidden/empty — never to `Needs you`.
 	 */
 	const firstSection =
-		drawnSections.find((key) => sectioned[key].length > 0) ?? null;
+		drawnSections.includes("unread") && sectioned.unread.length > 0
+			? "unread"
+			: (drawnSections.find((key) => sectioned[key].length > 0) ?? null);
 	/*
 	 * The counts the view popover prints beside each section's switch, so the
 	 * panel says what it is switching OFF. Zero draws nothing (the panel's own
-	 * rule), and the `Pinned`/`Agents`/`Teams` counts come from the same sources
-	 * their sections render from, rather than from a second read.
+	 * rule), and the `Needs you`/`Pinned`/`Agents`/`Teams` counts come from the
+	 * same sources their sections render from, rather than from a second read.
 	 */
 	const viewCounts: Partial<Record<SidebarSectionKey, number>> = {
+		needs_you: needsYouRows.length,
 		pinned: pinned.length,
 		unread: sectioned.unread.length,
 		running: sectioned.running.length,
@@ -4961,8 +5081,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 	// Pre-compute tag buckets in `useMemo` so selection switches or unrelated
 	// renders do not re-bucket every section via `groupChatsByTag`.
 	const tagModeRows = useMemo(
-		() => (groupBy === "tag" ? [...orderedPinned, ...pagedRows] : []),
-		[groupBy, orderedPinned, pagedRows],
+		() =>
+			groupBy === "tag"
+				? [...needsYouRows, ...orderedPinned, ...ordinaryPagedRows]
+				: [],
+		[groupBy, needsYouRows, orderedPinned, ordinaryPagedRows],
 	);
 	const tagModeGroups = useMemo(
 		() =>
@@ -5082,7 +5205,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							data-sidebar-page-more-tag={bucket.id}
 							onPointerDown={notePagePointer}
 							onClick={pressPageMore}
-							className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+							className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 						>
 							{footLabel}
 						</button>
@@ -5153,6 +5276,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		row: SidebarRow,
 		nested = false,
 		tagDraggable = false,
+		section?: string,
 	) => {
 		const id = row.session_id;
 		const offersMove = offersPinnedMove(id, nested);
@@ -5181,9 +5305,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 				row={row}
 				nested={nested}
 				tagDraggable={tagDraggable}
+				section={section}
 				openAsks={asksBySession?.get(id)}
-				calloutAuthority={row.agent_unread_at_ms ? authority : undefined}
+				calloutAuthority={
+					row.agent_unread_at_ms || row.agent_urgent_at_ms
+						? authority
+						: undefined
+				}
 				calloutItems={agentNotices?.[id]?.itemKeys}
+				urgentCalloutItems={agentNotices?.[id]?.urgentItemKeys}
 				current={currentRowId !== undefined && currentRowId === id}
 				menuOpen={openMenuRowId === id}
 				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
@@ -5227,6 +5357,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		nested = false,
 		tagDraggable = false,
 		openAsks?: number,
+		section?: string,
 	) => {
 		/*
 		 * THE ROW ARRIVES DERIVED: a queued ask is shown by the ask mark below, so the
@@ -5362,14 +5493,28 @@ export const ChatSidebar = memo(function ChatSidebar({
 			// Capture exactly what this row showed. The Inbox may change while
 			// the pane connects; neither that update nor a new reply was pressed.
 			const atMs = row.agent_unread_at_ms;
+			const urgentAtMs = row.agent_urgent_at_ms;
+			const hasNormal = typeof atMs === "number" && atMs > 0;
+			const hasUrgent = typeof urgentAtMs === "number" && urgentAtMs > 0;
 			onSelectConversation(
 				row.session_id,
 				sidebarReadToken(row.attention),
-				atMs && atMs > 0
+				hasNormal || hasUrgent
 					? {
-							atMs,
+							...(hasNormal
+								? {
+										atMs,
+										itemKeys: agentNotices?.[row.session_id]?.itemKeys ?? [],
+									}
+								: {}),
+							...(hasUrgent
+								? {
+										urgentAtMs,
+										urgentItemKeys:
+											agentNotices?.[row.session_id]?.urgentItemKeys ?? [],
+									}
+								: {}),
 							authority,
-							itemKeys: agentNotices?.[row.session_id]?.itemKeys ?? [],
 						}
 					: undefined,
 			);
@@ -5639,6 +5784,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 * `sr-only` name appends, so pointer and screen reader hear one thing.
 					 */}
 					{approvalAsksSentence(row)}
+					{hasUrgentNoticeMark(row, openAsks)
+						? ` · ${t("ui.chat.sidebar.row.urgent_notice_aria")}`
+						: ""}
 					{silent ? ` · ${silentRemedyClause()}` : ""}
 					{openedByNote(row)}
 					{notSent.has(row.session_id)
@@ -5888,19 +6036,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 								className="size-3 shrink-0 text-ink-dim"
 							/>
 						)}
-						{pinned && groupBy === "tag" && !nested && (
-							<Pin
-								aria-hidden="true"
-								data-session-tag-pin=""
-								className="size-[11px] shrink-0 text-ink-dim"
-							/>
-						)}
 						{remote && (
 							<ChatRemoteMark
 								unreachable={row.link_down === true || row.reachable === false}
 							/>
 						)}
 						<ChatSettingsIntentMark sessionId={row.session_id} />
+						{pinned &&
+							(groupBy === "tag" || section === "needs_you") &&
+							!nested && (
+								<Pin
+									aria-hidden="true"
+									{...(section === "needs_you"
+										? { "data-session-elevated-pin": "" }
+										: {})}
+									{...(groupBy === "tag" ? { "data-session-tag-pin": "" } : {})}
+									className="size-[11px] shrink-0 text-ink-dim"
+								/>
+							)}
 						{peerUncertain ? (
 							<>
 								<span
@@ -5937,6 +6090,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						) : statusReplacesMeta ? (
 							<>
 								<ChatAsksOutstanding row={row} open={openAsks} />
+								<ChatUrgentNoticeMark row={row} openAsks={openAsks} />
 								<ChatSessionStatus
 									row={row}
 									nowSeconds={listNow / 1000}
@@ -7322,7 +7476,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							sectionFootFocusRef.current = { key, at: cap };
 							setSectionCaps((previous) => raiseSectionCap(previous, key));
 						}}
-						className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+						className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 					>
 						{sectionMoreLabel(hidden)}
 					</button>
@@ -7766,7 +7920,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (offersPinnedMove(rowId)) {
 				event.preventDefault();
 				movePinnedRow(rowId, move, true);
-			} else if (!pinnedCatalogueIds.includes(rowId)) {
+			} else if (findSessionRowById(rowId)?.pinned !== true) {
 				announcePinMove(pinMoveUntargetedNote(rowLabel(rowId)));
 			}
 			return;
@@ -9298,7 +9452,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								});
 							}}
 							className={cn(
-								"flex h-7 items-center rounded-md px-2 text-body-sm",
+								"flex min-h-7 items-center rounded-md px-2 py-0.5 text-body-sm",
 								"text-ink-dim transition-colors duration-fast ease-out-quart",
 								"hover:bg-row-hover hover:text-ink",
 								"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
@@ -9357,14 +9511,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * design pass noticed the two disagree.
 			 */}
 			{(groupBy === "agent" || groupBy === "flat") &&
-				(groupRows([...orderedPinned, ...pagedRows], groupBy) ?? []).map(
-					(entry) => (
-						<section key={entry.key} data-chat-section={entry.key}>
-							{entry.label ? sectionLabel(entry.label) : null}
-							{entry.rows.map((row) => sessionRow(row))}
-						</section>
-					),
-				)}
+				(
+					groupRows(
+						[...needsYouRows, ...orderedPinned, ...ordinaryPagedRows],
+						groupBy,
+					) ?? []
+				).map((entry) => (
+					<section key={entry.key} data-chat-section={entry.key}>
+						{entry.label ? sectionLabel(entry.label) : null}
+						{entry.rows.map((row) => sessionRow(row))}
+					</section>
+				))}
 			{/*
 			 * THE PINNED ORDER'S LIVE REGION, mounted with the capability and OUTSIDE the
 			 * section below rather than inside it: the section is drawn only while the panel
@@ -9407,6 +9564,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 				<div data-chat-section="tag">
 					{taggedRows(tagModeRows, "tag", true, tagModeGroups)}
 				</div>
+			)}
+			{needsYouShown && needsYouRows.length > 0 && (
+				<section data-chat-section="needs_you">
+					<SidebarSectionHeading
+						label={t(SIDEBAR_SECTION_LABEL.needs_you)}
+						count={needsYouRows.length}
+						countAriaLabel={t("ui.chat.sidebar_view.section.needs_you_count", {
+							count: needsYouRows.length,
+						})}
+						emphasized
+					/>
+					{needsYouRows.map((row) =>
+						sessionRow(row, false, false, "needs_you"),
+					)}
+				</section>
 			)}
 			{pinnedShown && groupBy === "section" && pinned.length > 0 && (
 				<section
@@ -9528,7 +9700,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-sidebar-page-more
 					onPointerDown={notePagePointer}
 					onClick={pressPageMore}
-					className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+					className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 				>
 					{footLabel}
 				</button>
@@ -9914,7 +10086,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=agent");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<UserPlus aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">
@@ -9929,7 +10101,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=team");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<Users aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">

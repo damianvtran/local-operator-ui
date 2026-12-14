@@ -1308,6 +1308,8 @@ export type DesktopNotificationsList = {
 	session_counts?: Record<string, { undismissed: number; unread: number }>;
 	/** Undismissed explicit notify items, not system rows or priority-filtered badge totals. */
 	agent_unread_at_ms?: Record<string, number>;
+	/** Undismissed unread high-priority explicit notify items (elevates into Needs you). */
+	agent_urgent_at_ms?: Record<string, number>;
 };
 
 /** `GET /v1/desktop/notifications/count`, and the feed frame's payload. */

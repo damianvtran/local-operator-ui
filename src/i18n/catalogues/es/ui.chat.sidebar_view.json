@@ -15,6 +15,8 @@
 	"ui.chat.sidebar_view.move_up": "Subir {section}",
 	"ui.chat.sidebar_view.move_down": "Bajar {section}",
 	"ui.chat.sidebar_view.hidden": "{count, plural, one {{count, number, ::group-off} sección oculta} many {{count, number, ::group-off} de secciones ocultas} other {{count, number, ::group-off} secciones ocultas}}",
+	"ui.chat.sidebar_view.section.needs_you": "Acción requerida",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, one {Acción requerida, {count, number, ::group-off} chat} many {Acción requerida, {count, number, ::group-off} de chats} other {Acción requerida, {count, number, ::group-off} chats}}",
 	"ui.chat.sidebar_view.section.pinned": "Fijadas",
 	"ui.chat.sidebar_view.section.running": "En curso",
 	"ui.chat.sidebar_view.section.unread": "Sin leer",

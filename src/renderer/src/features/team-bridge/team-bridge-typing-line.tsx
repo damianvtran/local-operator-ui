@@ -129,7 +129,7 @@ export const TeamBridgeTypingLineView: FC<TeamBridgeTypingLineViewProps> = ({
 				/* `h-4` + `leading-4` pin the box to one 16 px line whether or not
 				   anyone is typing; `truncate` keeps a long name from wrapping into
 				   a second line that would move the composer. */
-				"block h-4 truncate ps-3 text-meta-sm leading-4 text-ink-dim",
+				"block min-h-4 truncate ps-3 text-meta-sm leading-snug text-ink-dim",
 				className,
 			)}
 		>

@@ -82,7 +82,7 @@ export const TeamBridgeArchiveDialog: FC<{
 				<DialogTitle>
 					{t("ui.teamBridge.archive.confirm.title", { name })}
 				</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.archive.confirm.body")}
 				</DialogDescription>
 				<DialogFooter>
@@ -149,12 +149,12 @@ export const TeamBridgeDeleteDialog: FC<{
 				<DialogTitle>
 					{t("ui.teamBridge.archive.delete.title", { name })}
 				</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.archive.delete.body")}
 				</DialogDescription>
 				<label
 					htmlFor={fieldId}
-					className="flex flex-col gap-1 text-[13px] text-ink-muted"
+					className="flex flex-col gap-1 text-body-sm text-ink-muted"
 				>
 					{/* DESIGN ROUND 1, D4: the name is the thing being typed, so it is its own
 					    selectable, heavier span that breaks anywhere (`break-all`) and cannot
@@ -182,7 +182,7 @@ export const TeamBridgeDeleteDialog: FC<{
 					/>
 				</label>
 				{error && (
-					<p role="alert" className="text-[13px] text-danger">
+					<p role="alert" className="text-body-sm text-danger">
 						{error === "gone"
 							? t("ui.teamBridge.archive.delete.not_found")
 							: t("ui.teamBridge.archive.delete.error")}
@@ -249,7 +249,7 @@ export const TeamBridgeArchivedBanner: FC<{
 	return (
 		<output className="mx-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-elevated px-3 py-2">
 			<Archive size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-			<p className="min-w-0 flex-1 text-[13px] text-ink-muted">
+			<p className="min-w-0 flex-1 text-body-sm text-ink-muted">
 				{sentence}
 				{error && (
 					<span role="alert" className="ms-2 text-danger">
@@ -327,7 +327,7 @@ export const TeamBridgeArchivedChannelsView: FC<{
 			data-lo-pane-edge-cues=""
 			className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-5"
 		>
-			<h2 className="font-medium text-lg text-ink">
+			<h2 className="font-medium text-title text-ink">
 				{t("ui.teamBridge.archive.section.archived")}
 			</h2>
 			{state === "loading" ? (
@@ -336,7 +336,7 @@ export const TeamBridgeArchivedChannelsView: FC<{
 				</div>
 			) : state === "error" ? (
 				<div className="flex flex-col items-start gap-2">
-					<p className="text-[13px] text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.teamBridge.archive.list.error")}
 					</p>
 					{onRetry && (
@@ -372,7 +372,7 @@ export const TeamBridgeArchivedChannelsView: FC<{
 									type="button"
 									onClick={() => onOpen(conversation)}
 									data-conversation-id={conversation.id}
-									className="flex min-h-[38px] w-full items-center gap-2 rounded-md px-2 py-1 text-start text-[13px] text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-[38px] w-full items-center gap-2 rounded-md px-2 py-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<Hash size={15} aria-hidden="true" className="shrink-0" />
 									<span className="flex min-w-0 flex-1 flex-col">
@@ -394,7 +394,7 @@ export const TeamBridgeArchivedChannelsView: FC<{
 			{state === "ready" && (hasMore || loadMoreFailed) && onLoadMore && (
 				<div className="flex flex-col items-start gap-1 pt-1">
 					{loadMoreFailed && (
-						<p role="alert" className="text-[12px] text-danger">
+						<p role="alert" className="text-meta text-danger">
 							{t("ui.teamBridge.archive.list.load_more_error")}
 						</p>
 					)}

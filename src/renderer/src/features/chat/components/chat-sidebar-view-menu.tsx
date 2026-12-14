@@ -535,7 +535,7 @@ export function ChatSidebarViewMenu({
 								 * count of zero draws nothing rather than a `0` badge.
 								 */}
 								{counts?.[key] ? (
-									<span className="shrink-0 font-mono text-ink-dim text-mono-sm">
+									<span className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums">
 										{counts[key]}
 									</span>
 								) : null}

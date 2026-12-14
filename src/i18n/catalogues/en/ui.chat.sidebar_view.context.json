@@ -91,6 +91,21 @@
 		"tone": "brief factual count",
 		"note": "count is a number of hidden sections. English0/2 use sections,1 uses section. Translators must supply locale plural categories as needed, including Russian few/many and Arabic zero/two; preserve count and do not hardcode English plural logic."
 	},
+	"ui.chat.sidebar_view.section.needs_you": {
+		"role": "chat sidebar section heading and view-options visibility switch label",
+		"tone": "short section label, sentence case",
+		"maxCells": 20,
+		"note": "Fixed above Pinned by default. Holds conversations requiring user action: blocking approvals or questions, open queued asks, unread high-priority notifications, stalled (wedged) runs, and unread direct errors. Stable section IDs never change with locale. maxCells is advisory, not measured fit."
+	},
+	"ui.chat.sidebar_view.section.needs_you_count": {
+		"role": "screen-reader accessible name for the Needs you section heading with its live count",
+		"tone": "short factual heading announcement, sentence case",
+		"maxCells": 32,
+		"note": "Announces the Needs you section heading together with how many conversations currently require attention. Keep the section name consistent with ui.chat.sidebar_view.section.needs_you and supply all required locale plural arms.",
+		"placeholders": {
+			"count": "Number of conversations currently in the Needs you section; at least 1, ungrouped digits."
+		}
+	},
 	"ui.chat.sidebar_view.section.pinned": {
 		"role": "section visibility switch label",
 		"tone": "short section/category noun",

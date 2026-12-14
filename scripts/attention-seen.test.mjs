@@ -348,6 +348,7 @@ const rowFor = (sessionId) =>
 	store.getState().sessions.find((row) => row.session_id === sessionId);
 
 test("bulk read addresses the retained token even while busy and leaves asks and automation alone", async () => {
+	const ASK_SESSION = "cccccccccccc";
 	const human = {
 		sequence: 4,
 		completion_token: TOKEN,
@@ -360,11 +361,25 @@ test("bulk read addresses the retained token even while busy and leaves asks and
 		revision: [5, 3],
 		human_unread: human,
 	});
+	const askLatest = unread(ASK_SESSION, {
+		completion_token: "wake",
+		revision: [5, 3],
+		human_unread: human,
+	});
 	seed([
-		completeRow(SESSION, { status: BUSY, attention: latest, asks_open: 2 }),
+		completeRow(SESSION, { status: BUSY, attention: latest }),
+		completeRow(ASK_SESSION, {
+			status: BUSY,
+			attention: askLatest,
+			asks_open: 2,
+		}),
 		completeRow(OTHER, { attention: unread(OTHER, { human_unread: null }) }),
 	]);
-	assert.equal(markAllReadCopy(store.getState().sessions).count, 1);
+	assert.equal(
+		markAllReadCopy(store.getState().sessions).count,
+		1,
+		"busy retained reply counts; open-ask Needs-you row and automation wake stay out",
+	);
 	serve({
 		read: [{ ...latest, human_unread: null, revision: [5, 4] }],
 		superseded: [],
@@ -375,7 +390,11 @@ test("bulk read addresses the retained token even while busy and leaves asks and
 	assert.deepEqual(requests[0].items, [
 		{ sessionId: SESSION, completionToken: TOKEN, human: true },
 	]);
-	assert.equal(rowFor(SESSION).asks_open, 2);
+	assert.equal(rowFor(ASK_SESSION).asks_open, 2);
+	assert.equal(
+		rowFor(ASK_SESSION).attention.human_unread?.completion_token,
+		TOKEN,
+	);
 	assert.equal(rowFor(SESSION).attention.unseen, true);
 	assert.equal(markAllReadCopy(store.getState().sessions).count, 0);
 });
@@ -713,8 +732,12 @@ test("the count is the rows DRAWING a mark, not the rows carrying `unseen`", asy
 	assert.equal(kind("complete-tokenless"), null);
 
 	const copy = markAllReadCopy(rows);
-	assert.equal(copy.count, 2, "only named human replies are counted");
-	assert.equal(copy.label, "Mark all 2 read");
+	assert.equal(
+		copy.count,
+		1,
+		"bulk read counts only non-Needs-you named human completions (unread errors stay out)",
+	);
+	assert.equal(copy.label, "Mark all 1 read");
 
 	seed(rows);
 	serve({ read: [], superseded: [], unknown: [] });
@@ -722,10 +745,40 @@ test("the count is the rows DRAWING a mark, not the rows carrying `unseen`", asy
 	assert.deepEqual(
 		requests[0].items.map((entry) => entry.sessionId),
 		rows
-			.filter((row) => ["complete-unseen", "error-unseen"].includes(row.title))
+			.filter((row) => row.title === "complete-unseen")
 			.map((row) => row.session_id),
-		"the batch carries the two replies and nothing else",
+		"the batch carries only complete-unseen and leaves error-unseen untouched",
 	);
+
+	// Single-row acknowledgement still clears an unread error deliberately.
+	const errorRow = rows.find((row) => row.title === "error-unseen");
+	serve({
+		read: [
+			{
+				...errorRow.attention,
+				unseen: false,
+				human_unread: null,
+				revision: [4, 4],
+			},
+		],
+		superseded: [],
+		unknown: [],
+	});
+	assert.equal(
+		await store.getState().markSessionRead(errorRow.session_id),
+		true,
+	);
+	assert.deepEqual(requests, [
+		{
+			op: "attention.seen",
+			items: [
+				{
+					sessionId: errorRow.session_id,
+					completionToken: TOKEN,
+				},
+			],
+		},
+	]);
 });
 
 test("tokenless watermarks do not claim an unread message in the bulk scope", () => {

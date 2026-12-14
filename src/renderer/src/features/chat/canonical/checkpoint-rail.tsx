@@ -309,7 +309,7 @@ function CheckpointPreview({
 					{answer}
 				</div>
 			)}
-			<div className="flex flex-wrap items-baseline justify-between gap-x-2 text-ink-dim text-meta leading-4 tabular-nums">
+			<div className="flex flex-wrap items-baseline justify-between gap-x-2 text-ink-dim text-meta tabular-nums">
 				<span>
 					{t("ui.chat.checkpoint.turn", {
 						turn: checkpoint.turn,

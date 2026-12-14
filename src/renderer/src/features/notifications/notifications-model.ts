@@ -15,18 +15,82 @@ import type {
 	DesktopNotificationsList,
 } from "../../../../shared/desktop-control-contract";
 
+export type SidebarAgentNotice = {
+	atMs?: number;
+	itemKeys: string[];
+	urgentAtMs?: number;
+	urgentItemKeys?: string[];
+};
+
+/**
+ * Derive unread high-priority explicit notify clocks and page-one item
+ * revisions from `facts.agent_urgent_at_ms`. Page-one absence never erases an
+ * aggregate callout, while loaded high-priority items refine revision identity
+ * at the exact maximum timestamp.
+ */
+export function sidebarUrgentNotices(
+	facts: DesktopNotificationsList,
+): Record<string, { atMs: number; itemKeys: string[] }> | undefined {
+	if (!facts.agent_urgent_at_ms) return undefined;
+	const urgentNotices: Record<string, { atMs: number; itemKeys: string[] }> =
+		{};
+	for (const [id, atMs] of Object.entries(facts.agent_urgent_at_ms)) {
+		if (typeof atMs === "number" && Number.isFinite(atMs) && atMs > 0) {
+			urgentNotices[id] = { atMs, itemKeys: [] };
+		}
+	}
+	for (const item of facts.items ?? []) {
+		if (
+			item.source !== "notify" ||
+			item.priority !== "high" ||
+			item.read ||
+			item.dismissed
+		)
+			continue;
+		const notice = urgentNotices[item.session.id];
+		if (notice && item.updated_at === notice.atMs) {
+			notice.itemKeys.push(JSON.stringify([item.id, item.revision]));
+		}
+	}
+	return urgentNotices;
+}
+
 /** The aggregate covers the whole Inbox. Page-one rows only refine the
  * identity at that exact maximum; their absence must not erase a callout. */
-export function sidebarAgentNotices(facts: DesktopNotificationsList) {
-	if (!facts.agent_unread_at_ms) return undefined;
-	const notices: Record<string, { atMs: number; itemKeys: string[] }> = {};
-	for (const [id, atMs] of Object.entries(facts.agent_unread_at_ms)) {
-		notices[id] = { atMs, itemKeys: [] };
+export function sidebarAgentNotices(
+	facts: DesktopNotificationsList,
+): Record<string, SidebarAgentNotice> | undefined {
+	const urgentNotices = sidebarUrgentNotices(facts);
+	if (!facts.agent_unread_at_ms && !urgentNotices) return undefined;
+	const notices: Record<string, SidebarAgentNotice> = {};
+	for (const [id, atMs] of Object.entries(facts.agent_unread_at_ms ?? {})) {
+		if (typeof atMs === "number" && Number.isFinite(atMs) && atMs > 0) {
+			notices[id] = { atMs, itemKeys: [] };
+		}
+	}
+	if (urgentNotices) {
+		for (const [id, urgent] of Object.entries(urgentNotices)) {
+			const existing = notices[id];
+			if (existing) {
+				existing.urgentAtMs = urgent.atMs;
+				existing.urgentItemKeys = urgent.itemKeys;
+			} else {
+				notices[id] = {
+					itemKeys: [],
+					urgentAtMs: urgent.atMs,
+					urgentItemKeys: urgent.itemKeys,
+				};
+			}
+		}
 	}
 	for (const item of facts.items ?? []) {
 		if (item.source !== "notify" || item.read || item.dismissed) continue;
 		const notice = notices[item.session.id];
-		if (notice && item.updated_at === notice.atMs) {
+		if (
+			notice &&
+			notice.atMs !== undefined &&
+			item.updated_at === notice.atMs
+		) {
 			notice.itemKeys.push(JSON.stringify([item.id, item.revision]));
 		}
 	}

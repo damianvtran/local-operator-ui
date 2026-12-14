@@ -252,7 +252,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	const centre = layout && (
 		<div
 			aria-hidden="true"
-			className="pointer-events-none absolute flex flex-col items-center justify-center text-center text-meta leading-4"
+			className="pointer-events-none absolute flex flex-col items-center justify-center text-center text-meta leading-snug"
 			style={{
 				left: (wide ? layout.cx : width / 2) - layout.inner * 0.8,
 				top: layout.cy - layout.inner,

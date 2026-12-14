@@ -270,7 +270,7 @@ function SwitcherRowButton({
 				   every other row rather than inventing a mark for "unknown". */
 				<span aria-hidden="true" className="size-4 shrink-0" />
 			) : (
-				<ChatSessionStatus row={row.row} variant="badge" />
+				<ChatSessionStatus row={row.row} variant="badge" separateAsks />
 			)}
 			{/*
 			 * THE ONE ASK MARK, in the slot the sidebar gives it: beside the status mark

@@ -6498,8 +6498,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "b4c0ffe59607d65e674513c368d4b5d862d574b3b689acc99766676d7d570e46",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "956bed8ece512a5c201f075e0a9333f904c54389a8434304a12cf6b87417516e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -6509,20 +6509,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-es",
+					"instance": "a9266b8c9ef1-needs-you-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-es.json",
-					"receipt_sha256": "7c33fbc3dc6b5a1c7633a0b597d00275bbf09a0b1f238d86cabf9d48a96bdc6c",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-es.json",
+					"receipt_sha256": "0a29b48cc8dfe6eecf7b1fa20119fbb0bb270efb78aaeef965b0234dfc843e4c",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -6913,14 +6913,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "b4c0ffe59607d65e674513c368d4b5d862d574b3b689acc99766676d7d570e46",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-es.json",
+							"receipt_sha256": "7c33fbc3dc6b5a1c7633a0b597d00275bbf09a0b1f238d86cabf9d48a96bdc6c",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "95ef7bbb232ef4e2015d28d081fe64b905adaadfd71af44969d96e7638da2cf6",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "320f033d2d2b0bf9678de84b7d661142fb6bb349dc7f6f2768ef29a36c2b7fa6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -6930,20 +6954,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-es",
+					"instance": "a9266b8c9ef1-needs-you-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-es.json",
-					"receipt_sha256": "e5c77dc89fdf7ed2142d038daf90bdb13abc9bd236409a10c1dacd67659dced8",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-es.json",
+					"receipt_sha256": "0a29b48cc8dfe6eecf7b1fa20119fbb0bb270efb78aaeef965b0234dfc843e4c",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -7085,6 +7109,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-es.json",
 							"receipt_sha256": "03f61afba594ec76ec3499dfa62ccdc1e36760c86d8b2c59384ae8a0a35bc45e",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "95ef7bbb232ef4e2015d28d081fe64b905adaadfd71af44969d96e7638da2cf6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-es.json",
+							"receipt_sha256": "e5c77dc89fdf7ed2142d038daf90bdb13abc9bd236409a10c1dacd67659dced8",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -22239,8 +22287,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "28e905f401ad45460925af7d28e597e62c4a9ccf60a9e70570eda4020b760f83",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "4bf67045c4f765ac33304b601503408abeccfb816cef4815ba50d4d2090ded23",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -22250,20 +22298,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-fr",
+					"instance": "a9266b8c9ef1-needs-you-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-fr.json",
-					"receipt_sha256": "2d9cfe1beda7201f06ae26673f322672e6d2d78de20d229e3ecd3c70c881cb38",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-fr.json",
+					"receipt_sha256": "8ce10ca2143cca15d0aa5d5a189ef4894e151346923e84bf460fa661668bc12f",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -22712,14 +22760,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "28e905f401ad45460925af7d28e597e62c4a9ccf60a9e70570eda4020b760f83",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-fr.json",
+							"receipt_sha256": "2d9cfe1beda7201f06ae26673f322672e6d2d78de20d229e3ecd3c70c881cb38",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "3495f23d5823209dbddd2d8cc6776bcfc9f3e731679020098f8f626b5c8b7eaa",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "4ecc8d5280258d8ebece71ba878ebfdceeb64746e378d744e9723d66b15044e1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -22729,20 +22801,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-fr",
+					"instance": "a9266b8c9ef1-needs-you-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-fr.json",
-					"receipt_sha256": "46e84530e55d358c57a3158dd23604d7ec006c305153678420ba897cb558ea34",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-fr.json",
+					"receipt_sha256": "8ce10ca2143cca15d0aa5d5a189ef4894e151346923e84bf460fa661668bc12f",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -22901,6 +22973,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-fr.json",
 							"receipt_sha256": "591039028f7e9bfd783d92c7ad675ee60227a5257cff09e3d1141dda487b100a",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "3495f23d5823209dbddd2d8cc6776bcfc9f3e731679020098f8f626b5c8b7eaa",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-fr.json",
+							"receipt_sha256": "46e84530e55d358c57a3158dd23604d7ec006c305153678420ba897cb558ea34",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -38211,8 +38307,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "b4acb8b9e69a4ca9ec649efc3d8dd2d5c90339dd4f6030b9273cfcbf8d437755",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "29624ea3f0121b3e63004e62233edafbfc721312bc829051117445cb781c0529",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -38222,20 +38318,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-hi",
+					"instance": "a9266b8c9ef1-needs-you-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-hi.json",
-					"receipt_sha256": "5d5b0eebbd526a6339be100727c7a92b237e88c6edcacb35183422268fb0b321",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-hi.json",
+					"receipt_sha256": "d7e11f1be4272f8349adefae7ae3314e06c797a98a0b0d7394460089510a4408",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -38625,14 +38721,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "b4acb8b9e69a4ca9ec649efc3d8dd2d5c90339dd4f6030b9273cfcbf8d437755",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-hi.json",
+							"receipt_sha256": "5d5b0eebbd526a6339be100727c7a92b237e88c6edcacb35183422268fb0b321",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "0b3b52994a4d16aa453754e479e33cc30a9e34e243e6197461c4b28a028fb016",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "4a09e9a29d2a5c31e6004b88003378ce4fc2694b55eb87f3638c35457e04da9c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -38642,20 +38762,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-hi",
+					"instance": "a9266b8c9ef1-needs-you-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-hi.json",
-					"receipt_sha256": "b638b379abf8948dba56a5fc5586626cd30f52c804a018223db12aa96c0f8335",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-hi.json",
+					"receipt_sha256": "d7e11f1be4272f8349adefae7ae3314e06c797a98a0b0d7394460089510a4408",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -38797,6 +38917,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-hi.json",
 							"receipt_sha256": "f1ce36758c523e2240fd24188a483b3cf7d92ff52135618285803ae8503d1725",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "0b3b52994a4d16aa453754e479e33cc30a9e34e243e6197461c4b28a028fb016",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-hi.json",
+							"receipt_sha256": "b638b379abf8948dba56a5fc5586626cd30f52c804a018223db12aa96c0f8335",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -53784,8 +53928,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "f931802a796130863c8954ce7926cfa9397af78c2914b841b10b38d4a172ccaa",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "2e451a21b59038ae7148ccbf9b14a9fc5b2e32bc9a03af9e20174cdd9c44569d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -53795,20 +53939,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-ru",
+					"instance": "a9266b8c9ef1-needs-you-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-ru.json",
-					"receipt_sha256": "daaf5ab6b5878a440fe3245cac51f53323da1dba6a089b5e3faa13bf45d7b5e6",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ru.json",
+					"receipt_sha256": "d470f516cbe39d5f06148742492b1f6d029a900367c29392109bafc6bcd0ce7f",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -54199,14 +54343,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "f931802a796130863c8954ce7926cfa9397af78c2914b841b10b38d4a172ccaa",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-ru.json",
+							"receipt_sha256": "daaf5ab6b5878a440fe3245cac51f53323da1dba6a089b5e3faa13bf45d7b5e6",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "364909f0e4b8e190e3a3c225d385885dedcbac0eb4be4fc906eea47137e85233",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "1c49689a384da5b5135d16c0c4d853a6f74138a9abe06236c5eae68dfc6bdc45",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -54216,20 +54384,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-ru",
+					"instance": "a9266b8c9ef1-needs-you-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-ru.json",
-					"receipt_sha256": "f712fe567d501b4736e834f4856c886437cd8fe3e7ab13a2f98d790098d4e9be",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ru.json",
+					"receipt_sha256": "d470f516cbe39d5f06148742492b1f6d029a900367c29392109bafc6bcd0ce7f",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -54371,6 +54539,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-ru.json",
 							"receipt_sha256": "892e9615042f34acf1f0cea52814f84594dff1f14d713a231b0f8aadc0cf75b0",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "364909f0e4b8e190e3a3c225d385885dedcbac0eb4be4fc906eea47137e85233",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-ru.json",
+							"receipt_sha256": "f712fe567d501b4736e834f4856c886437cd8fe3e7ab13a2f98d790098d4e9be",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -69468,8 +69660,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "0b2f4e7a93c1b54ded3a0922892d46716f67e3051d9fb6ec0e483e553fcd049d",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "ee0dca83c4dde15cacd65928a9ee946c4eae7783ac024f5f2e96a45ba9d0654d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -69479,20 +69671,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-ur",
+					"instance": "a9266b8c9ef1-needs-you-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-ur.json",
-					"receipt_sha256": "bc6f724ba8426b87ef30f8ee47a4fda612475c48ec687f66a9068a969bff7602",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ur.json",
+					"receipt_sha256": "4d5cd4e95c57f6bd529ffbeb9a8ec0b66d7db9c893e3343d0850f7cf35c1ba5a",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -69882,14 +70074,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "0b2f4e7a93c1b54ded3a0922892d46716f67e3051d9fb6ec0e483e553fcd049d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-ur.json",
+							"receipt_sha256": "bc6f724ba8426b87ef30f8ee47a4fda612475c48ec687f66a9068a969bff7602",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "c6a0b288a3f2d774451160d8721e14ae24d965de5d93b3e3065d23e3d18f8f65",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "27aa9cf200801d8c03b8f760187c1b432d67d336c0e4bb6bdd7b1f7ae9a16c7a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -69899,20 +70115,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-ur",
+					"instance": "a9266b8c9ef1-needs-you-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-ur.json",
-					"receipt_sha256": "7dc2bdb0937a927a1df25ff2e5f4e4cec7c1f2d124b6077be5e6122743e45d00",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ur.json",
+					"receipt_sha256": "4d5cd4e95c57f6bd529ffbeb9a8ec0b66d7db9c893e3343d0850f7cf35c1ba5a",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -70054,6 +70270,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-ur.json",
 							"receipt_sha256": "e489871193ec61c4067e5b435b0151c55afe6b593b0b33a074f44ecf367d883f",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "c6a0b288a3f2d774451160d8721e14ae24d965de5d93b3e3065d23e3d18f8f65",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-ur.json",
+							"receipt_sha256": "7dc2bdb0937a927a1df25ff2e5f4e4cec7c1f2d124b6077be5e6122743e45d00",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -85060,8 +85300,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "8691cecbd6272143bec202f4aabd2183be982ecdb8a7f10018a1a1116056eb90",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "61d0a0e9e1dd0584bc912b8718786269b3ae060ff6a69c717be902497a396340",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -85071,20 +85311,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-vi",
+					"instance": "a9266b8c9ef1-needs-you-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-vi.json",
-					"receipt_sha256": "08e198823868cc941abb6dc2a61ab48d5081b788eae61483878f0ed56b8db21a",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-vi.json",
+					"receipt_sha256": "6b219b088faecda646fd6afcee7a359b6e07d0e948f2df4007742c4d8d35e7ff",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -85492,14 +85732,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "8691cecbd6272143bec202f4aabd2183be982ecdb8a7f10018a1a1116056eb90",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-vi.json",
+							"receipt_sha256": "08e198823868cc941abb6dc2a61ab48d5081b788eae61483878f0ed56b8db21a",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "745f2b371992a70eb03d8948a6f7daeb624ca2689f937e08f172a8ef983ffd54",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "0156731adc925bfad43bc9d97c5403bc0939559f0b4e76c53194fc82a4a9260a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -85509,20 +85773,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-vi",
+					"instance": "a9266b8c9ef1-needs-you-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-vi.json",
-					"receipt_sha256": "482175d375eefd1120fc7abfaa1a40b961ff437da3f60ef19f4f3945cb54c444",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-vi.json",
+					"receipt_sha256": "6b219b088faecda646fd6afcee7a359b6e07d0e948f2df4007742c4d8d35e7ff",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -85681,6 +85945,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-vi.json",
 							"receipt_sha256": "93f8525e0cb9cb7cab6cf394012cc3709cdeaa7adab0aff51e32fd699544f65d",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "745f2b371992a70eb03d8948a6f7daeb624ca2689f937e08f172a8ef983ffd54",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-vi.json",
+							"receipt_sha256": "482175d375eefd1120fc7abfaa1a40b961ff437da3f60ef19f4f3945cb54c444",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -101327,8 +101615,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
-			"target_sha256": "9271bcf27460a9ddee0842a6248ea8790165c7868fe56133de9669a6d54bef13",
+			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+			"target_sha256": "f3c036a4f798676bcce35281e6f5b3552f5be13a635323a2addee2e75a076441",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -101338,20 +101626,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
-					"result": "clean",
-					"instance": "5e6fb1fccc52-d2-zh-CN",
+					"model": "google/gemini",
+					"date": "2026-12-14",
+					"result": "clean-with-findings",
+					"instance": "a9266b8c9ef1-needs-you-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-d2-zh-CN.json",
-					"receipt_sha256": "2ec7136c0c585059c955426996b1ba846fc820d6de7f1af81de5e94fecf5d3d8",
-					"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
-					"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-zh-CN.json",
+					"receipt_sha256": "a3658514cc11eeeaed587c8df61930ab695756ce4865ea66a38afc44aa0bec23",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "1 MINOR on mark_all_read.needs_you_scope: 项目 collides with glossary project=项目; prefer 条目."
 				}
 			],
 			"status": "audited",
@@ -101759,14 +102047,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "6b15b0fdb8b7568b4789ae415a8e269efc47e84a02872556585e5d3fce130c37",
+					"target_sha256": "9271bcf27460a9ddee0842a6248ea8790165c7868fe56133de9669a6d54bef13",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-d2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-d2-zh-CN.json",
+							"receipt_sha256": "2ec7136c0c585059c955426996b1ba846fc820d6de7f1af81de5e94fecf5d3d8",
+							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
+							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.sidebar_view",
-			"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
-			"target_sha256": "1c33a097e7fbfd96a9ed8cfc8ac4f5f6ccffd1e1651a947cf2c61933b3fbb336",
+			"source_sha256": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+			"target_sha256": "4acfaef44b81cb68a40fb63a2383c4be8d496acdba3c7372dac5bf961ecda581",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -101776,20 +102088,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-12",
+					"model": "google/gemini",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "5e6fb1fccc52-unread-zh-CN",
+					"instance": "a9266b8c9ef1-needs-you-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e6fb1fccc52-unread-zh-CN.json",
-					"receipt_sha256": "0a013052d7fdbd654911aad76214c0290275e4dd5c577292ef16d42450b2230f",
-					"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
-					"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
+					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-zh-CN.json",
+					"receipt_sha256": "a3658514cc11eeeaed587c8df61930ab695756ce4865ea66a38afc44aa0bec23",
+					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+					"note": "Clean independent delta audit (0 findings)."
 				}
 			],
 			"status": "audited",
@@ -101948,6 +102260,30 @@
 							"receipt": "i18n/receipts/bcdb056e3f77-sy-zh-cn.json",
 							"receipt_sha256": "7004a3f16cebfb37461152a59e9b931919576798841526006de963f348e0f36b",
 							"scope": "1-key delta (ui.chat.sidebar_view.section.yesterday) audited on the committed head"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+					"target_sha256": "1c33a097e7fbfd96a9ed8cfc8ac4f5f6ccffd1e1651a947cf2c61933b3fbb336",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "5e6fb1fccc52-unread-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e6fb1fccc52-unread-zh-CN.json",
+							"receipt_sha256": "0a013052d7fdbd654911aad76214c0290275e4dd5c577292ef16d42450b2230f",
+							"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+							"note": "One consolidated audit. Catalogue runtime and text only. Evidence map: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json. Context update: i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-context-addendum.json"
 						}
 					],
 					"status": "audited"
@@ -151842,6 +152178,216 @@
 					"receipt_sha256": "c6f9d7c4e2c33c4b1dda8db1ba8bed4fd4a5c573805771d317b5a94f0e3db3e6",
 					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
 					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "dc826349545a2c6d268269335278b904ef7c368545d69d4d94afa8253235f795",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-fr.json",
+					"receipt_sha256": "b9a4f9cfe332f55863e108c8110355a2025163880cf20a4d435fb30d52f7885f",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "e1b673b670aebc62a913af79bcf9496e91ae51b6f94c8a8e84d5bffeca3a547c",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean-with-findings",
+					"instance": "e89f0496e1c5-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-es.json",
+					"receipt_sha256": "389107ddd80fe46ce733cbc95efa8a1dc966913f8123ad01d0a7405258fc217b",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "2be2e4c6f6527b8aef12ee6b7a265b8e188f9ad3db8eb9e63ac7d38a7fa1a689",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-zh-CN.json",
+					"receipt_sha256": "2752e123cf0c0b3af25b10d62aa65e19da9d4a268461f6fcae38b79161da6120",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "e63c3f23d982bc64f967faab9ff890c98112b19e2595a0979675e46422c139d3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean-with-findings",
+					"instance": "e89f0496e1c5-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-ru.json",
+					"receipt_sha256": "86c0be402d2f7532dda5b1759c4001f82636b6a9988cf28a858ce9d1102d6235",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "22102eafcc89c572e683631d36279554e578f5891eb003595228a9541aa7a34e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-vi.json",
+					"receipt_sha256": "6a708c34e2287baf5e9b2fbcdd815d505c0a69f66024b549acca0b162c9595fc",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "3ddb9d8981b4ff5c68da0c8a84fb18465a7c16f617235c39027ddd31d120da12",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-ur.json",
+					"receipt_sha256": "8eb9126abb554a3b1b9212e687bfa5f6e1e695f77e178351f51549551c6d34e1",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "141a2559340f5ee019165949f07b98b0f81322439baf1345e0ea7bf6bd65d487",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-hi.json",
+					"receipt_sha256": "b526c87f4fae04bff0bf5beffc347d31265d141437f8a43dd4888d0448d04d4e",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
 				}
 			],
 			"status": "audited"

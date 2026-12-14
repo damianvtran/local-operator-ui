@@ -567,7 +567,7 @@ test("openSession folds rearmReadAck into one store transition and one persist w
 // `unreadFirst` changes which rows make the page cut. Keep the dependencies
 // exact: adding `selectedConversation` would re-sort on every session switch.
 const ARRANGED_MEMO =
-	/const arranged = useMemo\(\s*\(\) =>\s*searchActive\s*\?\s*rest\s*:\s*pageOrder\(reachable\.rows, view\.orderBy, view\.basis, unreadFirst\),\s*\[searchActive, rest, reachable\.rows, view\.orderBy, view\.basis, unreadFirst\],\s*\);/;
+	/const arranged = useMemo\(\s*\(\) =>\s*searchActive\s*\?\s*rest\s*:\s*pageOrder\(\s*reachable\.rows,\s*view\.orderBy,\s*view\.basis,\s*unreadFirst,\s*needsYouEnabled,?\s*\),\s*\[\s*searchActive,\s*rest,\s*reachable\.rows,\s*view\.orderBy,\s*view\.basis,\s*unreadFirst,\s*needsYouEnabled,?\s*\],\s*\);/;
 
 test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stability guards stay wired", () => {
 	const sidebar = readFileSync(

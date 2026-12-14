@@ -69,15 +69,19 @@ import {
 	type SidebarBasis,
 	attentionOrderMs,
 	hasQueuedAsk,
+	isNeedsYouRow,
 	isRunningRow,
 	isStoppedOnReader,
 	needsSidebarAttention,
+	needsYouLane,
+	needsYouOrderMs,
 	rowTimeMs,
 	runningOrderMs,
 } from "./chat-list-sections";
 
 /** Every section the sidebar can draw, in the order a fresh column draws them. */
 export type SidebarSectionKey =
+	| "needs_you"
 	| "pinned"
 	| "unread"
 	| "running"
@@ -94,11 +98,12 @@ export type SidebarSectionKey =
  * arrives in the popover without a second edit - and a key removed here cannot
  * leave a stale entry behind, because the parser below normalises against it.
  *
- * `pinned` is the one conditional member: it is drawn only when the backend
- * advertises `session_pins`, and its absence from a backend without the
- * capability is `chat-sections.ts`'s decision, not this file's.
+ * `needs_you` sits fixed at index 0 above `pinned` (toggleable in View Options,
+ * not reorderable via up/down arrows). `pinned` is conditional on the backend
+ * advertising `session_pins`.
  */
 export const SIDEBAR_SECTIONS: readonly SidebarSectionKey[] = [
+	"needs_you",
 	"pinned",
 	"unread",
 	"running",
@@ -119,6 +124,7 @@ export const SIDEBAR_SECTIONS: readonly SidebarSectionKey[] = [
  * heading is drawn.
  */
 export const SIDEBAR_SECTION_LABEL: Record<SidebarSectionKey, WithoutParams> = {
+	needs_you: "ui.chat.sidebar_view.section.needs_you",
 	pinned: "ui.chat.sidebar_view.section.pinned",
 	unread: "ui.chat.sidebar_view.section.unread",
 	running: "ui.chat.sidebar_view.section.running",
@@ -753,6 +759,7 @@ export function pageReveal(
 	loads: number,
 	heldIds?: readonly (string | undefined)[],
 	unreadFirst = false,
+	needsYouFirst = false,
 ): { next: number; add: number } {
 	let next = loads;
 	let index = pageLimit(loads);
@@ -767,6 +774,7 @@ export function pageReveal(
 					ordered[index] as CanonicalSessionRow,
 					heldIds,
 					unreadFirst,
+					needsYouFirst,
 				)
 			)
 				add += 1;
@@ -779,23 +787,30 @@ export function pageReveal(
 /**
  * The live cue a FOLDED Tag-mode group owes its header (PR #1747 round 1, U1/D2).
  *
- * WHY: Tag mode has no Running section (design §2.4), so a fold is the one place
- * a running chat - or one stopped waiting on the reader - can vanish with no
- * trace; in Time section the RUNNING label stays above any fold. The cue is the
- * row the header should show the existing status glyph of, plus the live count
- * for its accessible suffix. A row stopped on the reader wins over a merely busy
- * one, because it is the one the reader must act on (the lift's own first lane).
- * Null when the group is open (its rows already say it) or holds nothing live.
+ * WHY: Tag mode has no Needs you or Running section (design §2.4), so a fold is
+ * the one place a Needs-you or running chat can vanish with no trace; in Time
+ * section those sections stay above any fold. Needs-you rows outrank routine
+ * running rows in lane order (`0` gate > `1` ask > `2` urgent notice > `3`
+ * wedged/error > running). Null when the group is open or holds nothing live/urgent.
  */
 export function foldedLiveCue<T extends CanonicalSessionRow>(
 	rows: readonly T[],
 	collapsed: boolean,
 ): { row: T; count: number } | null {
 	if (!collapsed) return null;
-	const live = rows.filter((row) => isActiveRow(row));
+	const live = rows.filter((row) => isActiveRow(row) || isNeedsYouRow(row));
 	if (live.length === 0) return null;
+	let lead: T | undefined;
+	let leadLane = Number.POSITIVE_INFINITY;
+	for (const row of live) {
+		const lane = needsYouLane(row);
+		if (lane !== null && lane < leadLane) {
+			lead = row;
+			leadLane = lane;
+		}
+	}
 	return {
-		row: live.find((row) => isStoppedOnReader(row)) ?? (live[0] as T),
+		row: lead ?? (live[0] as T),
 		count: live.length,
 	};
 }
@@ -909,12 +924,22 @@ export function pageOrder(
 	orderBy: SidebarOrderBy,
 	basis: SidebarBasis,
 	unreadFirst = false,
+	needsYouFirst = false,
 ): CanonicalSessionRow[] {
-	// Only a visible Unread section takes precedence over the chosen order.
-	// Pin partitioning and paging read the same resolved question count.
+	// Needs you rows sort first by (lane 0..3, -needsYouOrderMs, arrival) when
+	// enabled; otherwise a visible Unread section retains its fallback lanes.
 	const lane = (row: CanonicalSessionRow) => {
-		if (unreadFirst && hasQueuedAsk(row)) return -2;
-		if (unreadFirst && !isRunningRow(row) && needsSidebarAttention(row))
+		if (needsYouFirst) {
+			const ny = needsYouLane(row);
+			if (ny !== null) return -10 + ny;
+		}
+		if (unreadFirst && !needsYouFirst && hasQueuedAsk(row)) return -2;
+		if (
+			unreadFirst &&
+			!isRunningRow(row) &&
+			needsSidebarAttention(row) &&
+			(!needsYouFirst || !isNeedsYouRow(row))
+		)
 			return -1;
 		return orderBy === "active-first" ? liftLane(row) : 0;
 	};
@@ -922,7 +947,10 @@ export function pageOrder(
 		row,
 		index,
 		lane: lane(row),
-		at: orderKeyMs(row, basis),
+		at:
+			needsYouFirst && isNeedsYouRow(row)
+				? needsYouOrderMs(row)
+				: orderKeyMs(row, basis),
 	}));
 	keyed.sort(
 		(a, b) => a.lane - b.lane || byNewest(a.at, b.at) || a.index - b.index,
@@ -1091,7 +1119,8 @@ export function withholdPastHorizon<T extends CanonicalSessionRow>(
 		if (
 			row.locality !== "remote" ||
 			isRunningRow(row) ||
-			needsSidebarAttention(row)
+			needsSidebarAttention(row) ||
+			isNeedsYouRow(row)
 		) {
 			kept.push(row);
 			continue;
@@ -1108,10 +1137,12 @@ function visiblePastCut(
 	row: CanonicalSessionRow,
 	heldIds?: readonly (string | undefined)[],
 	unreadFirst = false,
+	needsYouFirst = false,
 ) {
-	// A full first page must not bury an idle ask or duplicate a live one.
+	// A full first page must not bury a Needs-you row, an idle ask, or duplicate a live one.
 	return (
 		isActiveRow(row) ||
+		(needsYouFirst && isNeedsYouRow(row)) ||
 		(unreadFirst && hasQueuedAsk(row)) ||
 		heldIds?.includes(row.session_id)
 	);
@@ -1160,6 +1191,7 @@ export function pageRows(
 		 * keyboard cursor. Keep just those targets, in their sorted positions. */
 		heldIds?: readonly (string | undefined)[];
 		unreadFirst?: boolean;
+		needsYouFirst?: boolean;
 		searching?: boolean;
 		/**
 		 * Rows `withholdPastHorizon` kept out of the arrangement. Read ONLY to find
@@ -1213,7 +1245,14 @@ export function pageRows(
 			quota -= 1;
 			continue;
 		}
-		if (visiblePastCut(row, options.heldIds, options.unreadFirst))
+		if (
+			visiblePastCut(
+				row,
+				options.heldIds,
+				options.unreadFirst,
+				options.needsYouFirst,
+			)
+		)
 			head.push(row);
 	}
 	const remaining = Math.max(0, ordered.length - head.length);
@@ -1766,6 +1805,12 @@ export function parseSidebarView(value: unknown): SidebarView {
 			order.splice(order.indexOf("pinned") + 1, 0, "unread");
 		else if (order.includes("today"))
 			order.splice(order.indexOf("today"), 0, "unread");
+	}
+	// Pre-Needs-you stored orders must splice `needs_you` before `pinned`
+	// (or at index 0 if `pinned` was absent), never appended after `teams`.
+	if (order.length > 0 && !order.includes("needs_you")) {
+		const pinnedAt = order.indexOf("pinned");
+		order.splice(pinnedAt >= 0 ? pinnedAt : 0, 0, "needs_you");
 	}
 	for (const key of SIDEBAR_SECTIONS) if (!order.includes(key)) order.push(key);
 	const hidden: SidebarSectionKey[] = [];

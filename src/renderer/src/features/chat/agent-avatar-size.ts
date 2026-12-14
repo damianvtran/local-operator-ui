@@ -108,21 +108,21 @@ export const HEADER_AVATAR_BOX: Record<AgentAvatarSize, HeaderAvatarBox> = {
 		className: "size-5",
 		glyphClassName: "size-2.5",
 		hitClassName: HIT_HALO,
-		rowClassName: "h-5",
+		rowClassName: "min-h-5",
 	},
 	medium: {
 		px: 24,
 		className: "size-6",
 		glyphClassName: "size-3",
 		hitClassName: "",
-		rowClassName: "h-6",
+		rowClassName: "min-h-6",
 	},
 	large: {
 		px: 32,
 		className: "size-8",
 		glyphClassName: "size-4",
 		hitClassName: "",
-		rowClassName: "h-8",
+		rowClassName: "min-h-8",
 	},
 };
 

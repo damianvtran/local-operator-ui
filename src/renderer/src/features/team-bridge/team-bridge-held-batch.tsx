@@ -132,7 +132,7 @@ export function HeldMessagesBatch({
 			)}
 			{phase === "confirm" && (
 				<>
-					<p className="max-w-prose text-sm text-ink">
+					<p className="max-w-prose text-body-sm text-ink">
 						{t("ui.teamBridge.holdsBatch.confirm", {
 							count: formatNumber(total),
 						})}
@@ -170,7 +170,7 @@ export function HeldMessagesBatch({
 				</>
 			)}
 			{phase === "busy" && (
-				<output className="text-sm text-ink-muted">
+				<output className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.holdsBatch.progress", {
 						done: formatNumber(results.length),
 						total: formatNumber(total),
@@ -182,7 +182,7 @@ export function HeldMessagesBatch({
 					ref={statusRef}
 					tabIndex={-1}
 					aria-live="polite"
-					className="flex flex-col gap-2 text-sm text-ink-muted"
+					className="flex flex-col gap-2 text-body-sm text-ink-muted"
 				>
 					<p>
 						{t("ui.teamBridge.holdsBatch.result", {

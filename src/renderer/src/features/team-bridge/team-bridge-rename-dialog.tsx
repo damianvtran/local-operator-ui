@@ -269,7 +269,7 @@ export const TeamBridgeRenameDialog: FC<{
 				}}
 			>
 				<DialogTitle>{t("ui.teamBridge.rename.title", { kind })}</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.rename.description", { kind })}
 				</DialogDescription>
 				<form
@@ -281,7 +281,7 @@ export const TeamBridgeRenameDialog: FC<{
 				>
 					<label
 						htmlFor={fieldId}
-						className="flex flex-col gap-1 text-[13px] text-ink-muted"
+						className="flex flex-col gap-1 text-body-sm text-ink-muted"
 					>
 						{t("ui.teamBridge.rename.name")}
 						<Input
@@ -305,7 +305,7 @@ export const TeamBridgeRenameDialog: FC<{
 						<p
 							id={errorId}
 							role="alert"
-							className="text-[13px] text-danger"
+							className="text-body-sm text-danger"
 							data-rename-error={shown.kind}
 						>
 							{failureText(shown, kind)}
@@ -510,7 +510,7 @@ export const TeamBridgeEditDialog: FC<{
 		>
 			<DialogContent className="gap-4">
 				<DialogTitle>{t("ui.teamBridge.edit.title", { kind })}</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.edit.description")}
 				</DialogDescription>
 				<form
@@ -522,7 +522,7 @@ export const TeamBridgeEditDialog: FC<{
 				>
 					<label
 						htmlFor={nameId}
-						className="flex flex-col gap-1 text-[13px] text-ink-muted"
+						className="flex flex-col gap-1 text-body-sm text-ink-muted"
 					>
 						{t("ui.teamBridge.rename.name")}
 						<Input
@@ -538,7 +538,7 @@ export const TeamBridgeEditDialog: FC<{
 					</label>
 					<label
 						htmlFor={topicId}
-						className="flex flex-col gap-1 text-[13px] text-ink-muted"
+						className="flex flex-col gap-1 text-body-sm text-ink-muted"
 					>
 						{t("ui.teamBridge.edit.topic")}
 						<Textarea
@@ -557,7 +557,7 @@ export const TeamBridgeEditDialog: FC<{
 						<p
 							id={errorId}
 							role="alert"
-							className="text-[13px] text-danger"
+							className="text-body-sm text-danger"
 							data-edit-error={shown.kind}
 						>
 							{editFailureText(shown, kind)}

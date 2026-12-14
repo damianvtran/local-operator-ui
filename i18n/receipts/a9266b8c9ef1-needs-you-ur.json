@@ -1,0 +1,52 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"session": "a9266b8c-9ef1-4632-b202-272444d5d8b5",
+	"instance": "a9266b8c9ef1-needs-you-ur",
+	"locale": "ur",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit (conversation a9266b8c-9ef1-4632-b202-272444d5d8b5) of commit 6998d0cd22eb6722e708bd42cae36c25b908ef2f (scope 13e4ba6da84..6998d0cd22eb6722e708bd42cae36c25b908ef2f). Did not author or edit any catalogue or repo file.",
+	"date": "2026-12-14",
+	"head": "6998d0cd22eb6722e708bd42cae36c25b908ef2f",
+	"comparison_base": "13e4ba6da84",
+	"scope": "Delta audit of 4 new Needs you sidebar keys in ur across ui.chat.sidebar_view (section.needs_you, section.needs_you_count) and ui.chat.sidebar (row.urgent_notice_aria, mark_all_read.needs_you_scope).",
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+	},
+	"checks": "Polite آپ register; zero manual bidi control characters (verified against RLM/LRM/ALM/LRE-RLO/LRI-PDI); Urdu punctuation U+060C comma and U+06D4 full stop with “ ” quotes; CLDR one(چیٹ)/other(چیٹس) with ::group-off verified via IntlMessageFormat; اعلیٰ ترجیح والی اطلاع matches ui.notifications.row.priority.high byte-for-byte; 16 cells <= 20 maxCells; NFC.",
+	"namespaces": {
+		"ui.chat.sidebar_view": {
+			"status": "passed",
+			"keys_audited": [
+				"ui.chat.sidebar_view.section.needs_you",
+				"ui.chat.sidebar_view.section.needs_you_count"
+			],
+			"context_sha256": "1e2fbba021ee9c975cc0117ddd7682b3e0435b6a7b4f8fbf5c3b3a09c287f5e7",
+			"sha256": {
+				"en": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+				"ur": "27aa9cf200801d8c03b8f760187c1b432d67d336c0e4bb6bdd7b1f7ae9a16c7a"
+			},
+			"findings": []
+		},
+		"ui.chat.sidebar": {
+			"status": "passed",
+			"keys_audited": [
+				"ui.chat.sidebar.row.urgent_notice_aria",
+				"ui.chat.sidebar.mark_all_read.needs_you_scope"
+			],
+			"context_sha256": "5a6c853a0e093d5353314301b32e54abf0b43576a850efa576bd4304d2a5a248",
+			"sha256": {
+				"en": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+				"ur": "ee0dca83c4dde15cacd65928a9ee946c4eae7783ac024f5f2e96a45ba9d0654d"
+			},
+			"findings": []
+		}
+	}
+}

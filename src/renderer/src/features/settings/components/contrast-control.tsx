@@ -270,7 +270,7 @@ export const ContrastControl: FC<ContrastControlProps> = ({
 								data-contrast-chip={name}
 								onClick={() => commit(preset)}
 								className={cn(
-									"relative flex h-13 min-w-0 flex-1 flex-col gap-1 rounded-md p-1 text-start transition-colors duration-fast ease-out-quart max-[900px]:h-12",
+									"relative flex min-h-13 min-w-0 flex-1 flex-col gap-1 rounded-md p-1 text-start transition-colors duration-fast ease-out-quart max-[900px]:min-h-12",
 									// The adjusted chip keeps its whole label: it is the only visual cue
 									// that the value is off-preset, and `flex-none` takes its natural
 									// width while the four preset chips shrink to fit beside it.
@@ -290,7 +290,7 @@ export const ContrastControl: FC<ContrastControlProps> = ({
 								 */}
 								<span
 									className={cn(
-										"relative block h-6 overflow-hidden rounded-sm border",
+										"relative block h-6 shrink-0 overflow-hidden rounded-sm border",
 										isChecked ? "border-accent" : "border-hairline",
 									)}
 								>

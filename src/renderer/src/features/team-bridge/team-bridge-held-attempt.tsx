@@ -16,7 +16,7 @@ export function TeamBridgeHeldAttempt({
 	onDiscard: () => void;
 }) {
 	return (
-		<div className="flex min-w-0 flex-col gap-2 px-3.5 pt-3 text-sm text-ink-muted">
+		<div className="flex min-w-0 flex-col gap-2 px-3.5 pt-3 text-body-sm text-ink-muted">
 			<p id={reasonId}>{t("ui.teamBridge.schedule.held")}</p>
 			<div className="flex min-w-0 flex-col items-stretch gap-1">
 				{onRetry && (

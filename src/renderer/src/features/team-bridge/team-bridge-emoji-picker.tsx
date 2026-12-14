@@ -200,14 +200,14 @@ function TeamBridgeEmojiPickerBody({
 				))}
 			</fieldset>
 			<div className="flex items-center justify-between gap-2">
-				<span className="text-[12px] text-ink-muted">
+				<span className="text-meta text-ink-muted">
 					{t("ui.teamBridge.reactions.frequent")}
 				</span>
 				<select
 					aria-label={t("ui.teamBridge.reactions.tone")}
 					value={tone}
 					onChange={(event) => setTone(accountId, Number(event.target.value))}
-					className="h-7 rounded border border-control bg-surface text-[12px] text-ink"
+					className="h-7 rounded border border-control bg-surface text-meta text-ink"
 				>
 					<option value={0}>{t("ui.teamBridge.reactions.toneDefault")}</option>
 					{[1, 2, 3, 4, 5].map((n) => (
@@ -334,7 +334,7 @@ function TeamBridgeEmojiPickerBody({
 				)}
 			</div>
 			<p
-				className="flex min-h-5 shrink-0 items-center gap-2 truncate text-[12px] text-ink-muted"
+				className="flex min-h-5 shrink-0 items-center gap-2 truncate text-meta text-ink-muted"
 				aria-live="polite"
 			>
 				{disabled && <Spinner size="xs" />}

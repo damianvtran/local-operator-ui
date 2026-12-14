@@ -275,10 +275,7 @@ export function shownRangeNote(
 /** Visible outside the focus/pointer geometry; also read when the plot gains focus. */
 export function ChartRangeNote({ id, text }: { id: string; text: string }) {
 	return (
-		<div
-			id={id}
-			className="mt-1 wrap-anywhere text-ink-muted text-meta leading-4"
-		>
+		<div id={id} className="mt-1 wrap-anywhere text-ink-muted text-meta">
 			<bdi>{text}</bdi>
 		</div>
 	);
@@ -914,7 +911,7 @@ export function ChartHeader({
 				{title}
 			</figcaption>
 			{(start || end) && (
-				<div className="mt-1 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta leading-4">
+				<div className="mt-1 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta">
 					<div className="min-w-0 wrap-anywhere">{start}</div>
 					{end && (
 						<div className="flex min-w-0 flex-wrap justify-end gap-x-3 gap-y-1">

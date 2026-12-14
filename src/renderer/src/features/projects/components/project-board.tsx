@@ -1206,7 +1206,7 @@ const BoardCard: FC<BoardCardProps> = ({
 							   family; keyed by the project's key so a rig finds it by address. */
 							data-project-title={project.name}
 							tabIndex={titleClipped ? 0 : undefined}
-							className="line-clamp-2 text-body leading-5 font-semibold text-ink [overflow-wrap:anywhere]"
+							className="line-clamp-2 text-body font-semibold text-ink [overflow-wrap:anywhere]"
 						>
 							{displayName}
 						</span>

@@ -71,8 +71,13 @@ export type MarkAllReadCopy = {
 export const markAllReadCopy = (
 	rows: CanonicalSessionRow[],
 	hasNotices = false,
+	hasNeedsYou = false,
+	excludedSessionIds?: ReadonlySet<string>,
 ): MarkAllReadCopy => {
-	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
+	const { ackable, unsupported } = classifyUnreadAckableRows(
+		rows,
+		excludedSessionIds,
+	);
 	const count = ackable.length;
 	const elsewhere = ackable.filter((row) => !row.active).length;
 
@@ -98,6 +103,14 @@ export const markAllReadCopy = (
 					tokenless: staysUnread(unsupported),
 				})
 			: chats;
+	// Needs you rows (gates, asks, high-priority notices, wedged runs, unread
+	// errors) stay untouched until handled.
+	const withNeedsYou = hasNeedsYou
+		? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+				chats: receiptScope,
+				tokenless: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
+			})
+		: receiptScope;
 	return {
 		count,
 		// Keep the count with its verb: a bare catalogue total beside Unread
@@ -105,10 +118,10 @@ export const markAllReadCopy = (
 		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
 		scope: hasNotices
 			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-					chats: receiptScope,
+					chats: withNeedsYou,
 					tokenless: t("ui.chat.sidebar.notice_read_scope"),
 				})
-			: receiptScope,
+			: withNeedsYou,
 		nameSuffix:
 			elsewhere > 0
 				? t("ui.chat.sidebar.mark_all_read.name_suffix_elsewhere", {
