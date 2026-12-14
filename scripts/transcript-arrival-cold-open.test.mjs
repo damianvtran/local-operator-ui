@@ -18,7 +18,7 @@ import { after, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { createElement as h } from "react";
+import { Profiler, createElement as h } from "react";
 
 const bootstrapDOM = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
@@ -1619,33 +1619,22 @@ test("same-id promotion keeps each displaced media receipt and leaves the newer 
 	assert.equal(useFailedSideSends.getState()[sessionId], undefined);
 });
 
-test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {
-	let view;
-	function Session() {
-		view = useCanonicalSessionStream(
-			FRONTEND.session_id,
-			true,
-			true,
-			FRONTEND.session_id,
-			{ journalOrder: true },
-		);
-		return h(CanonicalTranscript, {
-			...props(view.frontend ?? view.heldFrontend, []),
-			transcript: view.transcript,
-			status: view.status,
-			waiting:
-				view.frontend?.streaming ?? view.heldFrontend?.streaming ?? false,
-		});
-	}
-	const { container, render } = await mount(t, Session);
+function reverseGeometry(
+	t,
+	{
+		height = 400,
+		width = () => 800,
+		slotHeight = () => 72,
+		minimum = () => 0,
+	} = {},
+) {
 	// jsdom has no layout; model the real reverse-flex tail with a viewport and
 	// slot heights. Spacers participate so the production DOM window stays on.
-	const height = 400;
-	const rect = (y, h) => new window.DOMRect(0, y, 800, h);
+	const rect = (y, h) => new window.DOMRect(0, y, width(), h);
 	const nodeHeight = (node) =>
 		node.hasAttribute("data-lo-transcript-spacer")
 			? Number.parseFloat(node.style.height)
-			: 72;
+			: slotHeight(node);
 	const prototype = window.HTMLElement.prototype;
 	const realRect = prototype.getBoundingClientRect;
 	const realHeight = Object.getOwnPropertyDescriptor(
@@ -1663,7 +1652,7 @@ test("an existing conversation paints a sent row before and through the owner's 
 					(sum, child) => sum + nodeHeight(child),
 					0,
 				);
-				return rect(height - h - 36, h);
+				return rect(height - Math.max(h + 36, minimum()), h);
 			}
 			if (this.hasAttribute("data-lo-entry-key")) {
 				let y = this.parentElement.getBoundingClientRect().top;
@@ -1690,6 +1679,176 @@ test("an existing conversation paints a sent row before and through the owner's 
 		geometry.mock.restore();
 		Reflect.deleteProperty(prototype, "clientHeight");
 	});
+}
+
+// Capture the actual row on EVERY commit. A spacer can displace it for one
+// layout pass, then remount the text without its latched rise or native Range.
+async function windowHandoff(t, pairs) {
+	const answerText = `Report: ${"The measured invoice total was correct. ".repeat(6).slice(0, 206)}`;
+	const rows = recordsOf(
+		Array.from({ length: pairs }, (_, i) => [
+			user(`Prompt ${i}`),
+			answer(answerText),
+		]).flat(),
+	);
+	const answers = new Set(
+		rows.filter((row) => row.kind === "assistant").map((row) => row.id),
+	);
+	const outer = window.innerHeight;
+	window.innerHeight = 720;
+	t.after(() => {
+		window.innerHeight = outer;
+	});
+	const pane = { width: 572, answerHeight: 165.4, minimum: 0 };
+	reverseGeometry(t, {
+		height: 383,
+		width: () => pane.width,
+		minimum: () => pane.minimum,
+		slotHeight: (node) =>
+			answers.has(node.dataset.loEntryKey) ? pane.answerHeight : 110.4,
+	});
+	const frames = [];
+	const { container, render } = await mount(t, (next) =>
+		h(
+			Profiler,
+			{
+				id: "window",
+				onRender() {
+					const node = container.querySelector(
+						`[data-record-id="${next.transcript.records.at(-1).id}"]`,
+					);
+					frames.push({
+						node,
+						rising: node?.classList.contains("lo-transcript-arrival-rise"),
+						selected: window.getSelection().toString(),
+					});
+				},
+			},
+			h(CanonicalTranscript, next),
+		),
+	);
+	const containerRef = { current: null };
+	const show = async (records, options = {}) => {
+		frames.length = 0;
+		await render({
+			...props(null, records),
+			conversationId: "synthetic-tail",
+			containerRef,
+			waiting: false,
+			...options,
+		});
+		assert.ok(frames.length);
+	};
+	return { rows, show, frames, answerText, containerRef, pane };
+}
+
+test("crossing 40 to 41 slots keeps the rising echo through measured prefix correction", async (t) => {
+	const { rows, show, frames, containerRef } = await windowHandoff(t, 20);
+	await show(rows);
+	assert.equal(containerRef.current.dataset.loDomWindow, "off");
+	const [sent] = recordsOf([user("Check the count.")]);
+	await show([...rows, { ...sent, local: true }], {
+		waiting: true,
+		starting: true,
+		startingAfterId: rows.at(-1).id,
+	});
+	assert.equal(containerRef.current.dataset.loDomWindow, "on");
+	const echo = frames[0].node;
+	assert.ok(echo?.textContent.includes(sent.text));
+	assert.ok(
+		frames.every((f) => f.node === echo && f.rising),
+		"one continuous rise on the original echo",
+	);
+});
+
+test("a selection made before a two-row page fills to sixty survives every commit", async (t) => {
+	const { rows, show, frames, answerText, containerRef } = await windowHandoff(
+		t,
+		30,
+	);
+	await show(rows.slice(-2));
+	const tail = frames.at(-1).node;
+	const walker = document.createTreeWalker(tail, NodeFilter.SHOW_TEXT);
+	let text = walker.nextNode();
+	while (text && text.textContent !== answerText) text = walker.nextNode();
+	assert.ok(text);
+	const range = document.createRange();
+	range.selectNodeContents(text);
+	range.getClientRects = () => [];
+	range.getBoundingClientRect = () => new window.DOMRect(50, 50, 42, 20);
+	const selection = window.getSelection();
+	t.after(() => selection.removeAllRanges());
+	await act(async () => {
+		selection.removeAllRanges();
+		selection.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+	});
+	assert.equal(selection.toString().length, 214);
+	await show(rows);
+	assert.equal(containerRef.current.dataset.loDomWindow, "on");
+	assert.ok(
+		frames.every((f) => f.node === tail && f.selected === answerText),
+		"the existing DOM Range stays on the same answer",
+	);
+	assert.equal(selection.toString(), answerText);
+});
+
+test("a wider pane keeps the prompt mounted while the send minimum still uses its old offset", async (t) => {
+	const { rows, show, frames, containerRef, pane } = await windowHandoff(t, 29);
+	await show(rows, { isSmallView: true });
+	const [sent] = recordsOf([user("Check the count.")]);
+	const live = [...rows, { ...sent, local: true }];
+	await show(live, { isSmallView: true, waiting: true });
+	const tail = frames.at(-1).node;
+	assert.ok(tail);
+	const area = containerRef.current.querySelector(
+		"[data-lo-transcript-entries]",
+	);
+	// The send minimum uses the prompt's old prefix until its observer
+	// remeasures the shell. Unmounting that shell strands the pane below it.
+	const prompt = tail.closest("[data-lo-entry-key]");
+	const measureMinimum = () =>
+		prompt.getBoundingClientRect().top -
+		area.getBoundingClientRect().top +
+		0.75 * containerRef.current.clientHeight;
+	pane.minimum = measureMinimum();
+	pane.width = 810;
+	pane.answerHeight = 98.2;
+	await show(live, { waiting: true });
+	assert.ok(
+		area.getBoundingClientRect().bottom < 0,
+		"the stale minimum is taller than the new column plus the viewport",
+	);
+	assert.ok(
+		frames.every((f) => f.node === tail),
+		"no empty commit during width recalibration",
+	);
+	assert.equal(containerRef.current.dataset.loDomWindow, "on");
+	pane.minimum = measureMinimum();
+	const slot = prompt.getBoundingClientRect();
+	assert.ok(slot.bottom > 0 && slot.top < containerRef.current.clientHeight);
+});
+
+test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {
+	let view;
+	function Session() {
+		view = useCanonicalSessionStream(
+			FRONTEND.session_id,
+			true,
+			true,
+			FRONTEND.session_id,
+			{ journalOrder: true },
+		);
+		return h(CanonicalTranscript, {
+			...props(view.frontend ?? view.heldFrontend, []),
+			transcript: view.transcript,
+			status: view.status,
+			waiting:
+				view.frontend?.streaming ?? view.heldFrontend?.streaming ?? false,
+		});
+	}
+	const { container, render } = await mount(t, Session);
+	reverseGeometry(t);
 	const id = "00000000-0000-4000-8000-000000000001";
 	const text = "Synthetic just-sent message.";
 	const generation = "synthetic-generation";

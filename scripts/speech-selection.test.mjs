@@ -343,6 +343,14 @@ const mount = async (component, props) => {
 		value: dom.window.navigator,
 	});
 	globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+	// Exercise the toolbar's scheduled selectionchange path too. jsdom catches
+	// an unbound animation frame inside its listener without failing the test.
+	globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(
+		dom.window,
+	);
+	globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(
+		dom.window,
+	);
 	globalThis.ResizeObserver = class {
 		observe() {}
 		unobserve() {}

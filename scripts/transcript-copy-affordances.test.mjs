@@ -1756,6 +1756,45 @@ test("exactly one toolbar is mounted for every (selection, hover) pair", async (
 	await rig.unmount();
 });
 
+test("streaming with no selection does not search the transcript for a competing toolbar", async () => {
+	const rig = await mountTranscript(MULTI_TURN);
+	try {
+		const content = rig.dom.window.document.querySelector(
+			"[data-lo-transcript-content]",
+		);
+		const query = content.querySelector.bind(content);
+		let scans = 0;
+		content.querySelector = (selector) => {
+			if (
+				selector.includes("data-lo-quote-toolkit") ||
+				selector.includes("data-lo-link-toolbar")
+			)
+				scans++;
+			return query(selector);
+		};
+		for (const text of ["Streaming", "Streaming the rest"]) {
+			await rig.rerender({
+				...MULTI_TURN,
+				records: MULTI_TURN.records.map((row) =>
+					row.id === "a2"
+						? {
+								...row,
+								text,
+								streaming: true,
+								complete: false,
+								stopReason: null,
+							}
+						: row,
+				),
+			});
+			assert.ok(rowOf(rig.dom, "a2").textContent.includes(text));
+		}
+		assert.equal(scans, 0);
+	} finally {
+		await rig.unmount();
+	}
+});
+
 test("a non-quotable selection also publishes the column marker", async () => {
 	const rig = await mountTranscript(MULTI_TURN);
 	const dom = rig.dom;
@@ -1791,6 +1830,16 @@ test("a non-quotable selection also publishes the column marker", async () => {
 			?.hasAttribute("data-lo-selection-live"),
 		"and the column knows a selection is live, so row clusters stand down",
 	);
+	// The active observer must also see a peer that mounts after the original
+	// selectionchange, then yield ownership back without another gesture.
+	const peer = doc.createElement("div");
+	peer.setAttribute("data-lo-link-toolbar", "");
+	await act(async () => {
+		doc.querySelector("[data-lo-transcript-content]").append(peer);
+	});
+	assert.equal(doc.querySelector("[data-lo-selection-toolbar]"), null);
+	await act(async () => peer.remove());
+	assert.ok(doc.querySelector("[data-lo-selection-toolbar]"));
 	await rig.unmount();
 });
 

@@ -48,10 +48,11 @@ const result = await build({
 import React, { useRef } from 'react';
 import { useTranscriptDomWindow } from './src/renderer/src/features/chat/canonical/use-transcript-dom-window';
 export { createScrollLayoutCoordinator } from './src/renderer/src/features/chat/canonical/transcript-scroll-layout';
-export function Harness({ entries, layout, requested, report }) {
+export function Harness({ entries, layout, requested, report, startAtTail, onCommit, sessionKey = 'synthetic' }) {
  const region = useRef(null), area = useRef(null);
- const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey:'synthetic'});
+ const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey,startAtTail});
  report(window);
+ React.useLayoutEffect(() => onCommit?.(window));
  return React.createElement('div',{ref:region,'data-region':true},React.createElement('div',{ref:area,'data-area':true},window.pieces.map(piece=>piece.kind==='entry' ? React.createElement('div',{key:entries[piece.index].key,'data-lo-entry-key':entries[piece.index].key,'data-record-id':entries[piece.index].recordIds[0]}) : React.createElement('div',{key:'spacer:'+piece.start,'data-spacer':true,style:{height:piece.height}}))));
 }`,
 		resolveDir: process.cwd(),
@@ -86,6 +87,7 @@ const entries = Array.from({ length: 60 }, (_, index) => ({
 }));
 let reads = 0;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
+	configurable: true,
 	get: () => 100,
 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
@@ -120,11 +122,13 @@ async function mounted(
 	requested,
 	chosenLayout = null,
 	chosenEntries = entries,
+	startAtTail = false,
 ) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	let current;
+	let first;
 	const layout = chosenLayout ?? {
 		begin() {},
 		commit() {
@@ -144,7 +148,9 @@ async function mounted(
 				entries: chosenEntries,
 				requested,
 				layout,
+				startAtTail,
 				report: (value) => {
+					first ??= value;
 					current = value;
 				},
 			}),
@@ -154,12 +160,242 @@ async function mounted(
 		host,
 		root,
 		get: () => current,
+		first,
 		close: async () => {
 			await act(async () => root.unmount());
 			host.remove();
 		},
 	};
 }
+
+test("the first tail projection skips distant mounts but keeps state leases and the latest row", async (t) => {
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+	};
+	const pinned = entries.map((entry, i) => ({ ...entry, unsafe: i === 0 }));
+	const height = window.innerHeight;
+	t.after(() => {
+		window.innerHeight = height;
+	});
+	window.innerHeight = 100;
+	const view = await mounted(true, layout, pinned, true);
+	try {
+		const mountedIndices = (state) =>
+			state.pieces.filter((p) => p.kind === "entry").map((p) => p.index);
+		// The very first projection matters: the settled DOM alone masks the
+		// cost of building 60 entries and immediately throwing 49 away.
+		assert.deepEqual(
+			mountedIndices(view.first),
+			[0, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
+		);
+		assert.deepEqual(mountedIndices(view.get()), mountedIndices(view.first));
+	} finally {
+		await view.close();
+	}
+	for (const [outer, tail, held] of [
+		[0, true, null],
+		[1500, true, null],
+		[100, false, null],
+		[100, true, "r30"],
+	]) {
+		window.innerHeight = outer;
+		const control = await mounted(
+			true,
+			{ ...layout, heldId: () => held },
+			entries,
+			tail,
+		);
+		try {
+			assert.equal(
+				control.first.enabled,
+				false,
+				`outer=${outer} tail=${tail} held=${held}`,
+			);
+			assert.equal(control.first.pieces.length, entries.length);
+			assert.equal(control.get().enabled, true, "measured pane wins on commit");
+		} finally {
+			await control.close();
+		}
+	}
+});
+
+test("a measured hidden pane drops the provisional tail until resize or a new session", async (t) => {
+	let hidden = true;
+	const proto = window.HTMLElement.prototype;
+	const rect = proto.getBoundingClientRect;
+	t.mock.getter(proto, "clientHeight", () => (hidden ? 0 : 100));
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		return hidden ? new window.DOMRect() : rect.call(this);
+	});
+	let notify;
+	t.mock.method(
+		globalThis,
+		"ResizeObserver",
+		class extends ResizeObserver {
+			constructor(callback) {
+				super();
+				notify = callback;
+			}
+		},
+	);
+	let frame;
+	globalThis.requestAnimationFrame = (callback) => {
+		frame = callback;
+		return 1;
+	};
+	const outer = window.innerHeight;
+	window.innerHeight = 100;
+	t.after(() => {
+		window.innerHeight = outer;
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+	});
+	const counts = [];
+	const layout = {
+		begin() {},
+		cancel() {},
+		commit() {
+			counts.push(document.querySelectorAll("[data-lo-entry-key]").length);
+			return true;
+		},
+		heldId: () => null,
+	};
+	const view = await mounted(true, layout, entries, true);
+	t.after(view.close);
+	const region = view.host.querySelector("[data-region]");
+	const resize = () =>
+		act(async () => {
+			frame = null;
+			notify([{ target: region }]);
+			frame();
+		});
+	// The first commit is bounded, but an actual 0x0 box cannot locate a slice.
+	assert.deepEqual(counts, [10, 60]);
+	await resize();
+	assert.deepEqual(counts, [10, 60], "identical hidden samples do not commit");
+	counts.length = 0;
+	await act(async () =>
+		view.root.render(
+			React.createElement(Harness, {
+				entries,
+				requested: true,
+				startAtTail: true,
+				sessionKey: "next",
+				layout,
+				report() {},
+			}),
+		),
+	);
+	assert.deepEqual(counts, [10, 60], "the next session gets its own estimate");
+	hidden = false;
+	await resize();
+	assert.equal(counts.at(-1), 10);
+	assert.ok(region.querySelector('[data-record-id="r59"]'));
+	assert.equal(region.querySelector('[data-record-id="r0"]'), null);
+	// A previously measured tail inset must not turn a hidden sample into
+	// a synthetic viewport that needs correcting on every notification.
+	counts.length = 0;
+	hidden = true;
+	await resize();
+	await resize();
+	assert.deepEqual(counts, [60]);
+});
+
+test("a pinned answer commits its exact endpoint once unless the range or lease changes", async (t) => {
+	// 100px pane + 100px overscan, with 8px below the entries. The first
+	// 8px wrap stays inside the slice; the next one crosses a slot boundary.
+	let height = 20;
+	const proto = dom.window.HTMLElement.prototype;
+	const rect = proto.getBoundingClientRect;
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		const box = rect.call(this);
+		if (this.hasAttribute("data-area")) {
+			const extent = 59 * 20 + height;
+			return { ...box, height: extent, top: 100 - extent - 8, bottom: 92 };
+		}
+		return this.dataset.loEntryKey === "e59" ? { ...box, height } : box;
+	});
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+		retainNavigation: () => () => {},
+	};
+	const tail = {
+		...entries.at(-1),
+		active: true,
+		estimateType: "assistant",
+		estimateKind: "answer",
+	};
+	const history = entries.slice(0, -1);
+	const view = await mounted(true, layout, [...history, tail], true);
+	t.after(view.close);
+	const region = view.host.querySelector("[data-region]");
+	const cues = [];
+	const first = () =>
+		region.querySelector("[data-lo-entry-key]").dataset.loEntryKey;
+	region.addEventListener("lo:transcript-layout", () => cues.push(first()));
+	const commits = [];
+	let current;
+	const render = async (rows) => {
+		commits.length = 0;
+		cues.length = 0;
+		await act(async () =>
+			view.root.render(
+				React.createElement(Harness, {
+					entries: rows,
+					requested: true,
+					startAtTail: true,
+					layout,
+					report: (state) => {
+						current = state;
+					},
+					onCommit: (state) => {
+						commits.push(state.committedPrefix.current.at(-1));
+					},
+				}),
+			),
+		);
+		assert.equal(commits.at(-1), 59 * 20 + height);
+	};
+	const initial = view.get();
+	const row = region.querySelector('[data-lo-entry-key="e59"]');
+	height = 28;
+	const wrapped = [...history, { ...tail, signature: "wrap" }];
+	await render(wrapped);
+	assert.deepEqual(commits, [1208]);
+	assert.deepEqual(cues, ["e50"]);
+	assert.equal(initial.prefix.at(-1), 1200, "published prefix stays immutable");
+	await render(wrapped);
+	assert.equal(
+		current.prefix.at(-1),
+		1208,
+		"unrelated render retains committed height",
+	);
+	assert.deepEqual(cues, []);
+	height = 36;
+	await render([...history, { ...tail, signature: "cross" }]);
+	assert.equal(first(), "e51");
+	assert.equal(current.pieces[0].height, 1020);
+	assert.deepEqual(cues, ["e51"], "only the corrected range is announced");
+	assert.equal(current.revision, initial.revision);
+	assert.equal(region.querySelector('[data-lo-entry-key="e59"]'), row);
+	// A fractional departure is a reader position, not a pinned stream.
+	region.scrollTop = -0.5;
+	height = 40;
+	await render([...history, { ...tail, signature: "away" }]);
+	assert.ok(current.revision > initial.revision);
+	const away = current.revision;
+	region.scrollTop = 0;
+	height = 24;
+	await render([...history, { ...tail, signature: "shrink" }]);
+	assert.ok(current.revision > away);
+	const shrunk = current.revision;
+	height = 28;
+	await render([...history, { ...tail, active: false, signature: "settled" }]);
+	assert.ok(current.revision > shrunk);
+});
 
 test("flag off mounts all entries without window measurement or coordinator transactions", async () => {
 	reads = 0;

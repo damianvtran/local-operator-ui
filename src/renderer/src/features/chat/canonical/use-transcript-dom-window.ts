@@ -104,6 +104,16 @@ function entryKeyForNode(node: Node | null | undefined): string | null {
 	);
 }
 
+const EMPTY_VIEWPORT = {
+	// A hidden pane also reads as all zeroes. Only an unmeasured generation
+	// may borrow the outer window for its provisional tail.
+	measured: false,
+	top: 0,
+	bottom: 0,
+	width: 0,
+	tailInset: null as number | null,
+};
+
 /** True when virtualization is explicitly forced on regardless of slot count. */
 export function transcriptDomWindowForced(): boolean {
 	try {
@@ -156,6 +166,7 @@ export function useTranscriptDomWindow({
 	requested,
 	minSlots = TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	contentPresent = true,
+	startAtTail = false,
 	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
@@ -167,6 +178,8 @@ export function useTranscriptDomWindow({
 	/** Optional lower slot threshold (e.g. short transcripts with huge char count). */
 	minSlots?: number;
 	contentPresent?: boolean;
+	/** False while a saved reader position needs the original unwindowed mount. */
+	startAtTail?: boolean;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
@@ -176,9 +189,8 @@ export function useTranscriptDomWindow({
 	const disclosurePins = useRef(new Set<string>());
 	const pendingDisclosureSync = useRef(new Set<string>());
 	const [revision, setRevision] = useState(0);
-	const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
+	const [viewport, setViewport] = useState(EMPTY_VIEWPORT);
 	const viewportRef = useRef(viewport);
-	viewportRef.current = viewport;
 	const [interaction, setInteraction] = useState<string | null>(null);
 	const [selection, setSelection] = useState(false);
 	const [selectionKeys, setSelectionKeys] = useState<
@@ -220,9 +232,8 @@ export function useTranscriptDomWindow({
 		setInteraction(null);
 		setSelection(false);
 		setSelectionKeys(null);
-		const emptyViewport = { top: 0, bottom: 0, width: 0 };
-		viewportRef.current = emptyViewport;
-		setViewport(emptyViewport);
+		viewportRef.current = EMPTY_VIEWPORT;
+		setViewport(EMPTY_VIEWPORT);
 	}
 	const refresh = useCallback(
 		(beginLayoutOnCommit = false) => {
@@ -233,12 +244,28 @@ export function useTranscriptDomWindow({
 			const top =
 				region.getBoundingClientRect().top + region.clientTop - box.top;
 			const clientHeight = region.clientHeight;
-			const next = { top, bottom: top + clientHeight, width: box.width };
+			const bottom = top + clientHeight;
+			// In reverse flow, exactly zero means the reader follows the tail. Keep
+			// the space below the entries (foot, padding, send minimum), not the
+			// provisional height of the history spacer above them.
 			const previous = viewportRef.current;
+			// A shrinking spacer can leave the send minimum temporarily based on
+			// the old prompt offset. A viewport wholly below the entries is not a
+			// usable sample: unmounting the prompt would strand that minimum, as
+			// its observer needs the shell to measure the new offset.
+			const tailInset =
+				region.scrollTop !== 0 || layout.heldId() !== null
+					? null
+					: top >= box.height
+						? previous.tailInset
+						: bottom - box.height;
+			const next = { measured: true, top, bottom, width: box.width, tailInset };
 			if (
+				previous.measured &&
 				previous.top === next.top &&
 				previous.bottom === next.bottom &&
-				previous.width === next.width
+				previous.width === next.width &&
+				previous.tailInset === tailInset
 			) {
 				return;
 			}
@@ -247,7 +274,11 @@ export function useTranscriptDomWindow({
 				previous.width !== next.width ||
 				Math.abs(prevHeight - clientHeight) > 0.5 ||
 				prevHeight === 0;
-			if (!sizeChanged && enabledRef.current) {
+			if (
+				!sizeChanged &&
+				enabledRef.current &&
+				(previous.tailInset === null) === (tailInset === null)
+			) {
 				// Avoid per-scroll-frame React re-renders while the mounted `[lo, hi)`
 				// viewport + overscan slice is completely unchanged.
 				const currentPrefix = prefixRef.current;
@@ -265,6 +296,9 @@ export function useTranscriptDomWindow({
 					overscan,
 				);
 				if (prevLo === nextLo && prevHi === nextHi) {
+					// A wrap can consume part of the send minimum without moving
+					// the slice. Keep the measured inset for the next projection.
+					viewportRef.current = next;
 					return;
 				}
 			}
@@ -275,6 +309,7 @@ export function useTranscriptDomWindow({
 			if (beginLayoutOnCommit) layout.begin();
 			viewportRef.current = next;
 			setViewport(next);
+			return true;
 		},
 		[regionRef, entriesRef, layout],
 	);
@@ -324,7 +359,7 @@ export function useTranscriptDomWindow({
 						? "missing-anchor-entry"
 						: null));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is the explicit version counter bumped whenever `cache.current` or `estimates.current` changes.
-	const prefix = useMemo(
+	const projectedPrefix = useMemo(
 		() =>
 			requested
 				? buildHeightIndex(
@@ -340,13 +375,37 @@ export function useTranscriptDomWindow({
 				: [0],
 		[requested, entries, viewport.width, revision, sessionKey],
 	);
+	// A terminal wrap can be committed without a second render. Reuse that
+	// correction only for the exact same projection (including its width,
+	// signatures and revision), never mutate an array published by React.
+	const lastProjection = useRef<readonly number[] | null>(null);
+	if (lastProjection.current !== projectedPrefix) {
+		lastProjection.current = projectedPrefix;
+		prefixRef.current = projectedPrefix;
+	}
+	const prefix = prefixRef.current;
 	// Small/medium conversations stay intrinsic; estimates must not defeat mb-auto.
 	const viewportHeight = viewport.bottom - viewport.top;
+	// A new tail, including a short page growing past the window threshold,
+	// used to mount every entry just to measure the scroller, then tear most
+	// of them down before paint. The whole window bounds the pane from above;
+	// use it for the first reversed-tail slice only. The same layout effect
+	// still measures and corrects the slice before paint. Never guess where a
+	// returning reader was, or bypass a lease/fallback.
+	const initialTail =
+		reason === null &&
+		contentPresent &&
+		startAtTail &&
+		held === null &&
+		!viewport.measured &&
+		typeof window !== "undefined";
+	const sliceHeight = initialTail ? window.innerHeight : viewportHeight;
+	const totalHeight = prefix[prefix.length - 1];
 	const enabled =
 		reason === null &&
 		entries.length > minSlots &&
-		viewportHeight > 0 &&
-		prefix[prefix.length - 1] > viewportHeight * 3;
+		sliceHeight > 0 &&
+		totalHeight > sliceHeight * 3;
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
@@ -368,22 +427,54 @@ export function useTranscriptDomWindow({
 		}
 	}
 	const overscanPx =
-		viewportHeight >= 300
-			? Math.max(TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX, viewportHeight)
-			: viewportHeight;
-	prefixRef.current = prefix;
+		sliceHeight >= 300
+			? Math.max(TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX, sliceHeight)
+			: sliceHeight;
 	overscanRef.current = overscanPx;
 	enabledRef.current = enabled;
+	const last = entries.at(-1);
+	const streamingTail =
+		enabled &&
+		held === null &&
+		!interaction &&
+		!selection &&
+		!selectionKeys &&
+		navigation.current.size === 0 &&
+		last?.active &&
+		last.estimateType === "assistant" &&
+		last.recordIds.length === 1 &&
+		!last.unsafe &&
+		!last.omitted &&
+		!last.collapsed
+			? last
+			: null;
+	// A width change or a first batch of measurements can replace the whole
+	// estimated prefix. Mixing its new extent with the old absolute viewport
+	// unmounts a live echo or DOM Range even if the next commit repairs the view.
+	const { tailInset } = viewportRef.current;
+	let bottom = viewport.bottom;
+	if (initialTail) bottom = totalHeight;
+	else if (viewportHeight > 0 && held === null && tailInset !== null) {
+		// A new text-length bucket is not evidence of a wrap. Project the
+		// leased answer from its last box until this commit measures it.
+		const prior = streamingTail && cache.current.get(streamingTail.key);
+		const endpoint =
+			prior?.kind !== undefined && prior.width === viewport.width
+				? prefix[prefix.length - 2] + prior.height
+				: totalHeight;
+		bottom = endpoint + tailInset;
+	}
+	const top = bottom - sliceHeight;
+	// Scroll comparisons need the bounds that actually produced this slice.
+	viewportRef.current = initialTail
+		? viewport
+		: { ...viewport, top, bottom, tailInset };
 	const pieces = enabled
-		? windowSegments(prefix, viewport.top, viewport.bottom, overscanPx, leases)
+		? windowSegments(prefix, top, bottom, overscanPx, leases)
 		: entries.map((_, index) => ({ kind: "entry" as const, index }));
 	const entriesKey = useMemo(
 		() => (enabled ? entries.map((entry) => entry.key).join(",") : ""),
 		[enabled, entries],
-	);
-	const prefixKey = useMemo(
-		() => (enabled ? prefix.join(",") : ""),
-		[enabled, prefix],
 	);
 	const { mountedKeys, mountedKeysKey } = useMemo(() => {
 		const set = new Set<string>();
@@ -471,6 +562,7 @@ export function useTranscriptDomWindow({
 		for (const key of pendingDisclosureSync.current)
 			if (!descriptorIndex.has(key)) pendingDisclosureSync.current.delete(key);
 		let changed = false;
+		let tailEndpoint: number | null = null;
 		// Reconcile any slot whose uncontrolled Disclosure trigger was clicked,
 		// now that React has committed the updated `data-lo-uncontrolled-disclosure`
 		// attribute (handles open, close-back-to-default, and selection guards with
@@ -535,33 +627,59 @@ export function useTranscriptDomWindow({
 				Math.abs(old.height - height) > 0.01 ||
 				Math.abs(renderedHeight - height) > 0.01;
 			if (old?.signature !== descriptor.signature || geometryChanged) {
+				const kind =
+					element.querySelector<HTMLElement>("[data-lo-transition-phase]")
+						?.dataset.loTransitionPhase === "interpolating"
+						? undefined
+						: descriptor.estimateKind;
 				cache.current.set(descriptor.key, {
 					signature: descriptor.signature,
 					width,
 					height,
-					kind:
-						element.querySelector<HTMLElement>("[data-lo-transition-phase]")
-							?.dataset.loTransitionPhase === "interpolating"
-							? undefined
-							: descriptor.estimateKind,
+					kind,
 					gap: descriptor.gapPx,
 				});
 				// Signature-only streaming deltas whose measured height did not change
 				// (and already match `prefix`) update `cache` silently to prevent a
 				// synchronous second render on every token flush.
-				if (geometryChanged) changed = true;
+				if (!geometryChanged) continue;
+				// A streaming answer owns its slot unconditionally. When ONLY its
+				// last endpoint grows, no spacer can depend on the new height.
+				// Leave all other measurements, leases and activation changes on
+				// the usual layout transaction; refresh still checks the real slice.
+				if (
+					!changed &&
+					descriptor === streamingTail &&
+					regionRef.current?.scrollTop === 0 &&
+					old &&
+					old.width === width &&
+					width === viewport.width &&
+					width > 0 &&
+					old.kind !== undefined &&
+					kind !== undefined &&
+					height >= old.height &&
+					prefix[entryIndex] + height > viewportHeight * 3
+				)
+					tailEndpoint = prefix[entryIndex] + height;
+				else changed = true;
 			}
+		}
+		if (!changed && tailEndpoint !== null) {
+			const measured = prefix.slice();
+			measured[measured.length - 1] = tailEndpoint;
+			prefixRef.current = measured;
 		}
 		if (changed && requested) {
 			layout.begin();
 			setRevision((value) => value + 1);
 		}
-		refresh(false);
+		// A shifted range will notify with its new mounted keys on commit.
+		if (refresh(false) && !changed && tailEndpoint !== null) return;
 		// Omit `viewport.top` so `lo:transcript-layout` fires only when mounted
 		// keys, slot list, container dimensions, or measured heights actually move
 		// (`useActiveCheckpoint` already observes scrolling directly).
 		const cueKey = enabled
-			? `${entriesKey}:${mountedKeysKey}:${viewport.width}:${viewportHeight}:${prefixKey}`
+			? `${entriesKey}:${mountedKeysKey}:${viewport.width}:${viewportHeight}:${prefixRef.current.join(",")}`
 			: "";
 		if (cueGeometry.current !== cueKey) {
 			cueGeometry.current = cueKey;
@@ -573,7 +691,7 @@ export function useTranscriptDomWindow({
 		contentPresent,
 		descriptorIndex,
 		entriesKey,
-		prefixKey,
+		streamingTail,
 		enabled,
 		mountedKeysKey,
 		viewportHeight,
@@ -899,6 +1017,7 @@ export function useTranscriptDomWindow({
 	return {
 		requested,
 		prefix,
+		committedPrefix: prefixRef,
 		pinned: statePins.length,
 		pieces,
 		enabled,

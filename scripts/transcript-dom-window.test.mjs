@@ -382,6 +382,50 @@ test("cold text estimates scale with wrapping and per-kind calibration freezes u
 	);
 });
 
+test("a cold collapsed paste estimates the visible body, not all 250 lines", () => {
+	const text = "pasted stack trace line\n".repeat(250);
+	const entry = {
+		key: "paste",
+		signature: "collapsed",
+		estimate: 0,
+		estimateType: "user",
+		estimateText: text,
+		gapPx: 32,
+		estimateBodyClamp: 174,
+	};
+	const frozen = new Map();
+	for (const width of [572, 810]) {
+		const [collapsed] = model.seedEntryEstimates(
+			[entry],
+			new Map(),
+			frozen,
+			width,
+		);
+		assert.equal(collapsed.estimate, 32 + 174 + 34 + 48);
+		const [expanded] = model.seedEntryEstimates(
+			[{ ...entry, signature: "expanded", estimateBodyClamp: undefined }],
+			new Map(),
+			frozen,
+			width,
+		);
+		assert.equal(
+			expanded.estimate,
+			model.estimateEntryHeight("user", text, 32, width),
+		);
+		assert.ok(expanded.estimate > collapsed.estimate);
+		assert.deepEqual(
+			model.buildHeightIndex(
+				[collapsed],
+				new Map([
+					[entry.key, { signature: entry.signature, width, height: 296 }],
+				]),
+				width,
+			),
+			[0, 296],
+		);
+	}
+});
+
 test("a cold Ask slot adds the owned mark to its width-based estimate", () => {
 	const base = {
 		estimateType: "ask_response",
