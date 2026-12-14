@@ -522,6 +522,138 @@ test("interactive descendants keep Space and cannot claim a passive scroll", () 
 	}
 });
 
+test("a streaming layout cannot write against native transcript paging", async (t) => {
+	// The End offsets and 10204 -> 10226 extent are from the 1,440-phrase
+	// ChatPage trace. Only the geometry and Chromium's native steps are supplied.
+	for (const [key, from, first, next] of [
+		["PageUp", 0, -4, -320],
+		["PageDown", -1500, -1496, -1180],
+		["End", -2839, -2814.5, 0],
+	]) {
+		await t.test(key, (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: from,
+				scrollHeight: 10204,
+			});
+			try {
+				hook.scroller.tabIndex = 0;
+				hook.scroller.focus();
+				if (from !== 0) {
+					hook.scrollEvent();
+					t.mock.timers.tick(SETTLE_MS);
+					assert.equal(hook.layout.heldId(), "held-row");
+				}
+				assert.equal(hook.keyDown(key), true, "native key not prevented");
+				t.mock.timers.tick(SETTLE_MS / 2);
+				reach(hook, first);
+				t.mock.timers.tick(SETTLE_MS / 2); // input quiet, still scrolling
+				// A token commits between two frames of Chromium's key animation.
+				// Writing even just the growth here cancels the rest of that trip.
+				hook.layout.begin();
+				hook.setScrollHeight(10226);
+				hook.setRowTop(98);
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.equal(hook.scrollTop, first, "no correction between frames");
+				reach(hook, next);
+				hook.emitInput("scrollend");
+				hook.growAboveAnchor();
+				assert.equal(
+					hook.scrollTop,
+					next === 0 ? 0 : next + 24,
+					"new growth preserves the destination, including the tail",
+				);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("a repeated native page yields to wheel input, a flight or a new view", async (t) => {
+	for (const [name, interrupt] of [
+		["wheel", (hook) => hook.readerInput(80)],
+		["flight", (hook) => startFlight(hook).cancel()],
+		["switch", (hook) => hook.setSessionKey("other-view")],
+	]) {
+		await t.test(name, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.keyDown("PageUp");
+				reach(hook, -80);
+				hook.keyDown("PageUp", { repeat: true });
+				hook.emitInput("scrollend"); // previous key, no new motion yet
+				reach(hook, -100);
+				hook.layout.begin();
+				assert.equal(hook.layout.heldId(), null, "repeat still owns motion");
+				interrupt(hook);
+				hook.layout.begin();
+				hook.setRowTop(110);
+				hook.layout.commit();
+				assert.equal(hook.scrollTop, -110, "layout can correct again");
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("clamped and motionless PageUp presses cannot strand a suspended hold", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hook = mountHook({ ...START_OPTIONS, scrollTop: -200 });
+	try {
+		hook.keyDown("PageUp");
+		hook.growAboveAnchor();
+		assert.equal(hook.scrollTop, -176, "clamped reader held immediately");
+		hook.keyDown("PageUp");
+		// No native scroll or scrollend. The input's own settle must release it.
+		t.mock.timers.tick(SETTLE_MS);
+		hook.growAboveAnchor();
+		assert.equal(hook.scrollTop, -152, "motionless key released at settle");
+	} finally {
+		hook.close();
+	}
+});
+
+test("only plain scroller paging keys relinquish a reader's hold", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		const { scroller } = hook;
+		const doc = scroller.ownerDocument;
+		const target = scroller.appendChild(doc.createElement("textarea"));
+		hook.layout.retainNavigation()(); // rebase a standing reader hold
+		for (const key of ["End", "PageUp", "PageDown"]) {
+			for (const options of [
+				{ target },
+				{ shiftKey: true },
+				{ ctrlKey: true },
+				{ metaKey: true },
+				{ altKey: true },
+				{ isComposing: true },
+			]) {
+				assert.equal(hook.keyDown(key, options), true);
+				assert.equal(hook.layout.heldId(), "held-row");
+			}
+		}
+		scroller.addEventListener("keydown", (event) => event.preventDefault(), {
+			capture: true,
+			once: true,
+		});
+		assert.equal(hook.keyDown("End"), false);
+		assert.equal(hook.layout.heldId(), "held-row");
+		const row = scroller.querySelector("[data-record-id]");
+		row.textContent = "selected";
+		doc.getSelection().selectAllChildren(row);
+		assert.equal(doc.getSelection().isCollapsed, false);
+		assert.equal(hook.keyDown("End"), true);
+		assert.equal(hook.layout.heldId(), "held-row");
+	} finally {
+		hook.close();
+	}
+});
+
 test("a stale scrollend cannot consume the next PageUp in a burst", () => {
 	const hook = mountHook(START_OPTIONS);
 	try {

@@ -595,6 +595,9 @@ export function useScrollPaging({
 	 * mid-gesture is a position the reader is still leaving.
 	 */
 	const scrollSettle = useRef<number>(0);
+	// One keydown starts many native scroll frames. A newer input (including
+	// repeat) or a view switch changes the revision and owns the offset instead.
+	const nativePageRevision = useRef<number | null>(null);
 	/**
 	 * True while a scroll-to-tail flight (`scroll-to-tail.ts`) is moving this
 	 * scroller. Every hold path stands down for its duration: the flight writes
@@ -827,6 +830,7 @@ export function useScrollPaging({
 	 * the transcript out from under them (see `anchorDrift`).
 	 */
 	const refreshReaderHold = useCallback(() => {
+		nativePageRevision.current = null;
 		const el = containerRef.current;
 		if (!el || flying.current) return;
 		/*
@@ -981,7 +985,13 @@ export function useScrollPaging({
 					}
 					navigating.current = active;
 				},
-				suspended: () => flying.current,
+				// Input invalidates the PREVIOUS transaction. Don't take a new
+				// one mid-page either: correcting even one streamed line cancels
+				// Chromium's animation. A reveal's own hold still wins at the wall.
+				suspended: () =>
+					flying.current ||
+					(nativePageRevision.current === travel.current.revision &&
+						anchor.current.sample === null),
 			}),
 		[
 			sampleAnchor,
@@ -1677,6 +1687,7 @@ export function useScrollPaging({
 		return registerScrollerWriteSink(el, {
 			acknowledge: acknowledgeOwnWrite,
 			releaseHold: () => {
+				nativePageRevision.current = null;
 				anchor.current = { sample: null, until: 0, inputRevision: 0 };
 				// The layout transaction is the same hold by another route (R1-1),
 				// and a settle still pending from the reader's last scroll would
@@ -1738,6 +1749,17 @@ export function useScrollPaging({
 			startVisit.current = null;
 		};
 		const onScrollEnd = () => {
+			// Re-anchor at the native destination, not several streaming commits
+			// later. An interrupted key's late scrollend cannot end its successor
+			// before it moves. The existing settle handles a key that never moves.
+			if (
+				nativePageRevision.current === travel.current.revision &&
+				Math.abs(el.scrollTop) !== travel.current.fromTail
+			) {
+				window.clearTimeout(scrollSettle.current);
+				scrollSettle.current = 0;
+				refreshReaderHold();
+			}
 			const pending = startVisit.current;
 			// scrollend has no input identity. An interrupted PageUp can end
 			// after the next keydown but before that key moves anything. Only
@@ -1771,6 +1793,21 @@ export function useScrollPaging({
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
+			const pageKey =
+				event.key === "PageUp" ||
+				event.key === "PageDown" ||
+				event.key === "End";
+			if (
+				pageKey &&
+				(event.target !== el ||
+					event.isComposing ||
+					event.altKey ||
+					event.ctrlKey ||
+					event.metaKey ||
+					event.shiftKey ||
+					el.ownerDocument.getSelection()?.isCollapsed === false)
+			)
+				return;
 			switch (event.key) {
 				case "Home":
 					// The one keystroke that means "start of conversation". Deliberate,
@@ -1817,6 +1854,14 @@ export function useScrollPaging({
 					break;
 				default:
 					break;
+			}
+			if (pageKey) {
+				// The native key still belongs to the browser. A clamped press can
+				// request history, but mustn't leave a stationary reader unprotected.
+				const { clamped, fromTail, revision } = travel.current;
+				if (event.key === "PageUp" ? clamped : fromTail === 0)
+					refreshReaderHold();
+				else nativePageRevision.current = revision;
 			}
 		};
 		const onPointerDown = (event: PointerEvent) => {
@@ -1954,6 +1999,7 @@ export function useScrollPaging({
 			settleTimer.current = 0;
 			if (scrollSettle.current) clearTimeout(scrollSettle.current);
 			scrollSettle.current = 0;
+			nativePageRevision.current = null;
 		};
 	}, [
 		containerRef,

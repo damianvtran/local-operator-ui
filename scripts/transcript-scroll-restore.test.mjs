@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { createElement as h } from "react";
+import { Profiler, createElement as h } from "react";
 
 /*
  * THE READER'S PLACE SURVIVES A REMOUNT.
@@ -227,31 +227,44 @@ const mount = (over = {}) => {
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const root = createRoot(container);
-	act(() => {
-		root.render(
-			h(
+	const containerRef = { current: null };
+	const render = (records, restoredScroll, stale) =>
+		act(() => {
+			const pane = h(
 				QueryClientProvider,
 				{ client: queryClient },
 				h(CanonicalTranscript, {
-					transcript: transcriptOf(over.records ?? RECORDS),
+					transcript: { ...transcriptOf(records), viewEpoch: 0 },
+					pagingSessionId: over.pagingSessionId,
 					gate: null,
 					waiting: false,
 					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: null },
+					onLoadOlder: over.onLoadOlder ?? (async () => true),
+					containerRef,
 					isSmallView: false,
 					status: "live",
 					failure: null,
 					awaitingHydration: false,
 					onReconnect: () => {},
 					conversationId: over.conversationId ?? "s1",
-					restoredScroll: over.restoredScroll ?? null,
+					restoredScroll,
+					stale,
 				}),
-			),
-		);
-	});
+			);
+			root.render(
+				over.onCommit
+					? h(
+							Profiler,
+							{ id: "reader", onRender: () => over.onCommit(container) },
+							pane,
+						)
+					: pane,
+			);
+		});
+	render(over.records ?? RECORDS, over.restoredScroll ?? null, over.stale);
 	return {
 		container,
+		confirm: (records) => render(records, null, false),
 		scroller: container.querySelector("[data-lo-canonical-transcript]"),
 		unmount: () => {
 			act(() => root.unmount());
@@ -371,14 +384,12 @@ test("a first leave keeps its place without a paint written before it", () => {
 });
 
 test("an anchor the render window has not mounted widens it, then restores", () => {
-	// The window is the newest WINDOW (60) rows, snapped up to the turn the edge
-	// lands in; an anchor further up is not in the DOM on the first pass, so the
-	// effect must widen to the row's own DISTANCE and restore on the commit that
-	// mounts it rather than fall back to the tail.
+	// The ordinary window is the newest WINDOW (60) rows, snapped up to
+	// the turn the edge lands in. Restore widens to the row's own DISTANCE.
 	//
 	// Alternating rows keep the runs two rows long, so the snap lands on the
 	// window's own edge and the window stays at 60: the widening below is the
-	// effect's branch, not the collapse model's allowance.
+	// reader's distance, not the collapse model's allowance.
 	const many = Array.from({ length: 250 }, (_, index) => [
 		userRecord(`user:${index}`),
 		answerRecord(`answer:${index}`),
@@ -401,6 +412,108 @@ test("an anchor the render window has not mounted widens it, then restores", () 
 		"the restore runs on the widened pass, not before it",
 	);
 	mounted.unmount();
+});
+
+test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
+	setup();
+	// In reverse flow a spacer below the anchor contributes to the offset.
+	// Make real slot heights differ from the cold estimates and change them
+	// again when refreshed records replace the cached page. No rAF runs here.
+	let height = 116;
+	let maxMounted = 0;
+	const slotHeight = (el) =>
+		el.hasAttribute("data-lo-transcript-spacer")
+			? Number.parseFloat(el.style.height)
+			: height;
+	const proto = window.HTMLElement.prototype;
+	const original = proto.getBoundingClientRect;
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		if (this.hasAttribute("data-lo-transcript-entries")) {
+			const nodes = Array.from(this.children);
+			const total = nodes.reduce((sum, el) => sum + slotHeight(el), 0);
+			return rect(
+				600 - total - this.closest("[data-lo-canonical-transcript]").scrollTop,
+				total,
+			);
+		}
+		if (this.hasAttribute("data-lo-entry-key")) {
+			let y = this.parentElement.getBoundingClientRect().top;
+			for (
+				let el = this.previousElementSibling;
+				el;
+				el = el.previousElementSibling
+			)
+				y += slotHeight(el);
+			return rect(y, height);
+		}
+		if (this.hasAttribute("data-record-id"))
+			return this.closest("[data-lo-entry-key]").getBoundingClientRect();
+		return original.call(this);
+	});
+	const records = Array.from({ length: 90 }, (_, i) => [
+		userRecord(`e${2 * i}`),
+		answerRecord(`e${2 * i + 1}`),
+	]).flat();
+	let loads = 0;
+	const offsets = [];
+	const view = mount({
+		records,
+		stale: true,
+		pagingSessionId: "s1",
+		restoredScroll: { pinned: false, id: "e51", offsetPx: -74 },
+		onLoadOlder: async () => {
+			loads++;
+			return false;
+		},
+		onCommit(container) {
+			maxMounted = Math.max(
+				maxMounted,
+				container.querySelectorAll("[data-lo-entry-key]").length,
+			);
+			const row = container.querySelector('[data-record-id="e51"]');
+			offsets.push(row?.getBoundingClientRect().top);
+		},
+	});
+	t.after(view.unmount);
+	const check = () => {
+		assert.equal(
+			view.container.querySelector("[data-lo-dom-window]").dataset.loDomWindow,
+			"on",
+		);
+		const anchor = view.container.querySelector('[data-record-id="e51"]');
+		assert.ok(anchor, "the virtual slot for the saved row is mounted");
+		// Compare at the same precision as the paint cache. The spacer heights
+		// are fractional and can differ by one floating-point addition.
+		assert.equal(Math.round(anchor.getBoundingClientRect().top), -74);
+		assert.ok(
+			offsets.length && offsets.every((y) => Math.round(y) === -74),
+			JSON.stringify(offsets),
+		);
+		assert.ok(view.scroller.scrollTop < 0);
+		assert.equal(loads, 0);
+	};
+	check();
+	height = 149;
+	view.confirm(
+		records.map((record) => ({ ...record, text: `${record.text} refreshed` })),
+	);
+	check();
+	assert.ok(
+		maxMounted < records.length - 51,
+		"never mount the widened history in full",
+	);
+	// The cache is a one-shot restore, not a permanent navigation lease.
+	act(() => {
+		view.scroller.dispatchEvent(
+			new window.WheelEvent("wheel", { deltaY: 100 }),
+		);
+		view.scroller.scrollTop = 0;
+		view.scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	view.confirm(records);
+	assert.equal(view.scroller.scrollTop, 0);
+	assert.equal(view.container.querySelector('[data-record-id="e51"]'), null);
+	assert.ok(view.container.querySelector('[data-record-id="e179"]'));
 });
 
 test("leaving a scrolled transcript records the row the reader was on", () => {

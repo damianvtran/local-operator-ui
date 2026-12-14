@@ -167,6 +167,7 @@ export function useTranscriptDomWindow({
 	minSlots = TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	contentPresent = true,
 	startAtTail = false,
+	restoreAnchor,
 	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
@@ -178,8 +179,10 @@ export function useTranscriptDomWindow({
 	/** Optional lower slot threshold (e.g. short transcripts with huge char count). */
 	minSlots?: number;
 	contentPresent?: boolean;
-	/** False while a saved reader position needs the original unwindowed mount. */
+	/** Only use the reversed tail as the initial position for a pinned reader. */
 	startAtTail?: boolean;
+	/** Pending only until the pane restores the exact row in its layout effect. */
+	restoreAnchor?: { id: string; offsetPx: number } | null;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
@@ -389,17 +392,16 @@ export function useTranscriptDomWindow({
 	// A new tail, including a short page growing past the window threshold,
 	// used to mount every entry just to measure the scroller, then tear most
 	// of them down before paint. The whole window bounds the pane from above;
-	// use it for the first reversed-tail slice only. The same layout effect
-	// still measures and corrects the slice before paint. Never guess where a
-	// returning reader was, or bypass a lease/fallback.
-	const initialTail =
+	// use it only for the first projection. A returning reader can name a
+	// precise slot; a missing anchor still starts at the reversed tail.
+	const initialSlice =
 		reason === null &&
 		contentPresent &&
-		startAtTail &&
+		(startAtTail || restoreAnchor != null) &&
 		held === null &&
 		!viewport.measured &&
 		typeof window !== "undefined";
-	const sliceHeight = initialTail ? window.innerHeight : viewportHeight;
+	const sliceHeight = initialSlice ? window.innerHeight : viewportHeight;
 	const totalHeight = prefix[prefix.length - 1];
 	const enabled =
 		reason === null &&
@@ -409,6 +411,17 @@ export function useTranscriptDomWindow({
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
+	// Even a very tall or grouped slot can extend past its estimate. Lease
+	// the precise owner, not a nearest neighbour or a collapsed summary.
+	const restoreIndex =
+		initialSlice && restoreAnchor
+			? recordToEntry.get(restoreAnchor.id)
+			: undefined;
+	const restoring =
+		restoreIndex !== undefined &&
+		!entries[restoreIndex].omitted &&
+		!entries[restoreIndex].collapsed;
+	if (restoring) leases.push(restoreIndex);
 	for (const id of [...navigation.current.values(), ...(held ? [held] : [])]) {
 		const index = recordToEntry.get(id);
 		if (index !== undefined) leases.push(index);
@@ -453,7 +466,11 @@ export function useTranscriptDomWindow({
 	// unmounts a live echo or DOM Range even if the next commit repairs the view.
 	const { tailInset } = viewportRef.current;
 	let bottom = viewport.bottom;
-	if (initialTail) bottom = totalHeight;
+	if (restoring && restoreAnchor) {
+		// Only choose the surrounding slots here. The scroll write uses the
+		// actual record's DOM rect, not the slot estimate (a slot may group rows).
+		bottom = prefix[restoreIndex] - restoreAnchor.offsetPx + sliceHeight;
+	} else if (initialSlice) bottom = totalHeight;
 	else if (viewportHeight > 0 && held === null && tailInset !== null) {
 		// A new text-length bucket is not evidence of a wrap. Project the
 		// leased answer from its last box until this commit measures it.
@@ -466,7 +483,7 @@ export function useTranscriptDomWindow({
 	}
 	const top = bottom - sliceHeight;
 	// Scroll comparisons need the bounds that actually produced this slice.
-	viewportRef.current = initialTail
+	viewportRef.current = initialSlice
 		? viewport
 		: { ...viewport, top, bottom, tailInset };
 	const pieces = enabled
