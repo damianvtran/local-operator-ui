@@ -2434,23 +2434,28 @@ function spanChunk({ fromId, toId, afterId }) {
 	};
 }
 
+function disclosurePages() {
+	const tail = sparsePage(453, 1122, { quiet: false });
+	const head = sparsePage(243, 452, { quiet: false });
+	const full = sparsePage(243, 1122, { indexed: true, quiet: false });
+	const opener = userRow("question", 99, "Read the files.");
+	const answer = assistantRow("answer", 101, "Done.");
+	tail.entries.push(answer);
+	head.entries.push(opener);
+	full.entries.push(
+		{ ...opener, journal_seq: 242 },
+		{ ...answer, journal_seq: 1123 },
+	);
+	head.next_before_id = full.next_before_id = "question";
+	head.has_more = full.has_more = false;
+	return { head, tail, full };
+}
+
 for (const order of ["head first", "tail first", "already committed"]) {
 	test(`disclosure survives indexed replacement: ${order}`, async () => {
 		reset({ transcript: makeTranscript([]) });
-		const tail = sparsePage(453, 1122, { quiet: false });
-		const head = sparsePage(243, 452, { quiet: false });
-		const full = sparsePage(243, 1122, { indexed: true, quiet: false });
-		const opener = userRow("question", 99, "Read the files.");
-		const answer = assistantRow("answer", 101, "Done.");
-		tail.entries.push(answer);
-		head.entries.push(opener);
-		full.entries.push(
-			{ ...opener, journal_seq: 242 },
-			{ ...answer, journal_seq: 1123 },
-		);
+		const { head, tail, full } = disclosurePages();
 		full.journal_ordinals = { "row-243": 243, "row-453": 453 };
-		head.next_before_id = full.next_before_id = "question";
-		head.has_more = full.has_more = false;
 		globalThis.__gapTail = ({ beforeId }) =>
 			beforeId === "row-453" ? head : full;
 		globalThis.__gapGet = () =>
@@ -2511,6 +2516,77 @@ for (const order of ["head first", "tail first", "already committed"]) {
 		assert.equal(readsIn(panel.handle().transcript), 0);
 	});
 }
+
+test("indexed disclosure recovers the prefix while earlier and suffix reads are pending", async () => {
+	reset({ transcript: makeTranscript([]) });
+	const { head, tail, full } = disclosurePages();
+	full.journal_ordinals = { "row-453": 453, answer: 1123 };
+	const earlier = Promise.withResolvers();
+	const suffix = Promise.withResolvers();
+	const owner = Promise.withResolvers();
+	globalThis.__gapTail = ({ beforeId }) => (beforeId ? earlier.promise : full);
+	globalThis.__gapSpan = async (request) => {
+		await (request.fromId === "row-453" ? suffix : owner).promise;
+		return spanChunk(request);
+	};
+	const panel = await mountWithJournalOrder(undefined, true);
+	await deliverSpanPage(1, tail, "answer");
+	const loading = panel.handle().loadOlder();
+	const expand = panel.handle().expandSpan;
+	const old = expand("row-453", "row-1122");
+	await pump();
+	assert.equal(olderReads().at(-1).beforeId, "row-453");
+	assert.equal(resyncCanonicalSession(SESSION_A), true);
+	await pump();
+	await deliverSpanPage(3, full, "answer");
+	assert.deepEqual(panel.ids(), ["question", "seg-span:row-243", "answer"]);
+	const pending = expand("row-243", "row-1122");
+	assert.deepEqual(
+		requests
+			.filter((r) => r.op === "sessions.historySpan")
+			.map((r) => r.fromId),
+		["row-453", "row-243"],
+	);
+	suffix.resolve();
+	earlier.resolve(head);
+	assert.equal(await old, null);
+	assert.equal(await loading, false);
+	assert.equal(expand("row-243", "row-1122"), pending);
+	owner.resolve();
+	await pending;
+	globalThis.__gapSpan = spanChunk;
+	for (const after of ["row-642", "row-1042"]) {
+		await pump();
+		assert.equal(panel.row("seg-span:row-243").continuationAfterId, after);
+		await expand("row-243", "row-1122", after);
+	}
+	await deliverSpanPage(5, full, "answer");
+	assert.deepEqual(
+		panel.ids().filter((id) => id.startsWith("tool:")),
+		Array.from({ length: 440 }, (_, i) => `tool:call-${244 + i * 2}`),
+	);
+	assert.equal(readsIn(panel.handle().transcript), 0);
+	assert.equal(panel.row("tool:call-244").output, "file 243");
+	assert.equal(panel.row("tool:call-1122").output, "file 1121");
+	assert.equal(await panel.handle().loadOlder(), false);
+});
+
+test("a pending suffix needs proof of a strictly earlier indexed start", () => {
+	const { tail, full } = disclosurePages();
+	const held = applyHistoryPage(EMPTY_TRANSCRIPT, tail, {
+		authoritative: true,
+	});
+	const options = {
+		authoritative: true,
+		expandingSpans: new Map([["row-453", { spanEndId: "row-1122" }]]),
+	};
+	for (const seq of [undefined, 242, 243, 1123]) {
+		const page = { ...full, journal_ordinals: { "row-453": seq } };
+		const merged = applyHistoryPage(held, page, options);
+		assert.ok(merged.index.has("seg-span:row-453"));
+		assert.ok(!merged.index.has("seg-span:row-243"));
+	}
+});
 
 test("a refused disclosure releases only its own bounds for the next projection", async () => {
 	reset({ transcript: makeTranscript([]) });

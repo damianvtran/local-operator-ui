@@ -6013,6 +6013,7 @@ function reconcileCollapsedSpans(
 	state: TranscriptState,
 	incoming: CollapsedSpan[],
 	tailRead: boolean,
+	installingIndex: boolean,
 	expanding: ExpandingSpans | undefined,
 ): Set<CollapsedSpan> {
 	const retired = new Set<CollapsedSpan>();
@@ -6105,18 +6106,17 @@ function reconcileCollapsedSpans(
 					retired.add(next);
 			}
 		}
+		const completesTail =
+			tailRead &&
+			tail?.complete &&
+			tail.partial &&
+			next.complete &&
+			!next.partial;
 		if (tail && tail !== head && !covered.has(tail)) {
 			// Same end + two different head cuts: preserve the incumbent and its
 			// exclusive paging cursor. Only an explicitly complete projection
 			// that found the head can replace a head-cut suffix without ordinals.
-			if (
-				tailRead &&
-				tail.complete &&
-				tail.partial &&
-				next.complete &&
-				!next.partial
-			)
-				covered.add(tail);
+			if (completesTail) covered.add(tail);
 			else retired.add(next);
 		}
 		// A delayed earlier page can share the new tail's *start* but end
@@ -6126,10 +6126,30 @@ function reconcileCollapsedSpans(
 		for (const row of covered) {
 			if (
 				row.continuationAfterId !== undefined ||
-				expanding?.get(row.spanStartId)?.spanEndId === row.spanEndId ||
 				state.hydratedSpans?.has(row.spanStartId)
-			)
+			) {
 				retired.add(next);
+				break;
+			}
+			if (expanding?.get(row.spanStartId)?.spanEndId !== row.spanEndId)
+				continue;
+			// Installing the index invalidates the earlier read at this cursor.
+			// Only a proved wider owner may take over a lone pending suffix:
+			// its different start lets expandSpan discard the old reply by bounds.
+			const first = state.journalPositions?.get(row.spanStartId)?.seq;
+			const replacesSuffix =
+				installingIndex &&
+				completesTail &&
+				!head &&
+				covered.size === 1 &&
+				row === tail &&
+				row.spanStartId === state.oldestId &&
+				first !== undefined &&
+				next.firstSeq !== undefined &&
+				next.lastSeq !== undefined &&
+				next.firstSeq < first &&
+				first <= next.lastSeq;
+			if (!replacesSuffix) retired.add(next);
 		}
 		if (!retired.has(next)) for (const row of covered) retired.add(row);
 	}
@@ -6746,6 +6766,9 @@ export function applyHistoryPage(
 					projectedSegments,
 					options.pagedBefore === undefined &&
 						(options.authoritative === true || options.keepPaging === true),
+					page.condensed_state === "indexed" &&
+						page.journal_order_state === "ready" &&
+						state.orderRevision !== previousOrder.orderRevision,
 					options.expandingSpans,
 				)
 			: undefined;
