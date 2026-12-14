@@ -8,9 +8,9 @@
  * kind of rule that drifts when it is only eyeballed in a story.
  *
  * Every branch but one is a fact the backend actually sent. `intent` rides
- * `tool_execution_start` and is already on the tool record; a streaming
- * assistant record IS what "responding" means; and `thinking` is the default
- * for a model call in flight with nothing on the ledger to show for it. The
+ * `tool_execution_start` and is already on the tool record; an active prose
+ * span means "responding"; and `thinking` is the default for a model call
+ * in flight with no more specific activity on the ledger. The
  * vocabulary is the harness's own (`harness/intent.py`), so a reader who
  * learned it in the terminal does not learn it again here.
  *
@@ -860,12 +860,10 @@ function deriveLiveWorkingLine({
 		}
 		const tail = records[records.length - 1];
 		if (tail?.kind === "assistant" && tail.streaming) {
-			// Only once prose is ACTUALLY streaming. `message_start` fires from a
-			// placeholder at the top of every provider call, before the first
-			// token, so flipping on it would claim the model is writing for the
-			// whole of every turn — which is why the record's own `text` is the
-			// trigger here, not its existence.
-			if (tail.text) {
+			// The message is open both before the first token and between prose
+			// spans. Only the row's own boundary can end a span: the folded phase
+			// can lag a fresh delta and is a clock source, not activity evidence.
+			if (tail.text && !tail.proseEnded) {
 				const since = foldedSeed("responding");
 				return {
 					activity: { kind: "responding" },
