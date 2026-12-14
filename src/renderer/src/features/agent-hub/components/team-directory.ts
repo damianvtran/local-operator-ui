@@ -1,5 +1,5 @@
-import type { HubTeamRow } from "@shared/api/radient/types";
-import { normalizeHubKey } from "../display-name";
+import type { HubTeam, HubTeamRow } from "@shared/api/radient/types";
+import { normalizeHubKey, orgTeamLabel } from "../display-name";
 
 // These are public listing identities, not display names or publisher-supplied tags.
 // Never fill a missing recommendation with a namesake or a different scope's row.
@@ -26,12 +26,17 @@ export function publicTeamGroups(teams: HubTeamRow[]) {
 	] as const;
 }
 
-export function matchingTeams(teams: HubTeamRow[], search: string) {
+export function matchingTeams<T extends HubTeam>(
+	teams: T[],
+	search: string,
+	scope: "org" | "public" = "public",
+) {
 	const query = normalizeHubKey(search.trim());
 	return query
 		? teams.filter((team) =>
 				[
 					team.name,
+					scope === "org" && orgTeamLabel(team.label),
 					team.description,
 					team.manager,
 					...team.members.map(({ role }) => role),
