@@ -110,7 +110,12 @@ const bundle = await build({
             journalLookupIds,
             journalOrderRead,
         } from "./src/renderer/src/features/chat/canonical/journal-order";
-        export { registerFallbackQuoteInserter } from "./src/renderer/src/features/chat/composer-field";
+        export {
+            composerField,
+            focusComposer,
+            registerComposerFocus,
+            registerFallbackQuoteInserter,
+        } from "./src/renderer/src/features/chat/composer-field";
         export * from "./src/renderer/src/features/chat/components/slash-local-commands";
         export * from "./src/renderer/src/features/chat/components/slash-submit";
         export * from "./src/renderer/src/shared/store/canvas-store";
@@ -1164,4 +1169,292 @@ test("draft side conversation opens without backend fork, stages quote, cleans u
 	assert.equal(sentCall.text, "Explain this quote");
 
 	store.activeSessionId = "root";
+});
+
+test("composerField/focusComposer never fall back from an explicit scope to the main composer, and mid-create draft close/switch/reject stays clean", async () => {
+	calls.length = 0;
+	const rootId = "race-root";
+	store.activeSessionId = rootId;
+	store.activeDraftKey = null;
+	const visibility = [];
+	mod.registerRightCanvasOpenHandler((open) => visibility.push(open));
+	useCanvasStore.getState().resetConversationCanvas(rootId);
+	useCanvasStore.getState().openCanvasTab(rootId, mod.FILES_CANVAS_TAB);
+
+	// Strict scope isolation in composer-field registry (F2):
+	let mainFocusCalls = 0;
+	const mainNode = {
+		id: "main-textarea",
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const unregisterMain = mod.registerComposerFocus(
+		() => {
+			mainFocusCalls += 1;
+		},
+		() => mainNode,
+	);
+	const unregisterRoot = mod.registerComposerFocus(
+		() => {
+			mainFocusCalls += 1;
+		},
+		() => mainNode,
+		rootId,
+	);
+	try {
+		assert.equal(mod.composerField(), mainNode);
+		assert.equal(mod.composerField(rootId), mainNode);
+		assert.equal(
+			mod.composerField("side:draft:unmounted"),
+			null,
+			"explicit unmounted scope must return null, never main composer",
+		);
+		mod.focusComposer("side:draft:unmounted");
+		assert.equal(
+			mainFocusCalls,
+			0,
+			"focusComposer on unmounted explicit scope must not focus main composer",
+		);
+
+		// 1. Quote-only title hint strips <reply-to> XML (F3/D2).
+		assert.equal(
+			mod.draftSideTitleHint("<reply-to>generational keys</reply-to>", ""),
+			"generational keys",
+		);
+		assert.equal(
+			mod.draftSideTitleHint(
+				"<reply-to>generational keys</reply-to>\n\nHow do they rotate?",
+				"How do they rotate?",
+			),
+			"How do they rotate?",
+		);
+
+		// 2. Closing a draft tab mid-sessions.side.create (RESOLVE path):
+		const draftClosed = mod.openDraftSideConversation(rootId, rootId, {
+			id: "q-close",
+			text: "Closed mid-create",
+		});
+		const draftListeners = new Map();
+		const draftNode = {
+			id: "draft-textarea",
+			addEventListener(type, fn) {
+				draftListeners.set(type, fn);
+			},
+			removeEventListener(type, fn) {
+				if (draftListeners.get(type) === fn) draftListeners.delete(type);
+			},
+		};
+		const prevDocument = globalThis.document;
+		globalThis.document = { activeElement: draftNode };
+		const unregisterDraft = mod.registerComposerFocus(
+			() => {},
+			() => draftNode,
+			draftClosed.id,
+		);
+
+		let resolveCreate;
+		request = ({ op, sessionId }) => {
+			if (op === "sessions.side.create") {
+				return new Promise((resolve) => {
+					resolveCreate = () =>
+						resolve({
+							data: {
+								type: "side_snapshot",
+								session_id: "forked-closed",
+								parent_id: sessionId,
+								cut_entry_id: "cut-closed",
+								first_child_seq: 5,
+							},
+						});
+				});
+			}
+			if (op === "sessions.message") return {};
+			throw new Error(`unexpected op ${op}`);
+		};
+
+		try {
+			let echoPainted = false;
+			const pendingSend = mod.submitDraftSideMessage(
+				rootId,
+				draftClosed,
+				"<reply-to>Closed mid-create</reply-to>",
+				{
+					attachments: [],
+					images: [],
+					mode: "prompt",
+					inputMode: "typed",
+					onEchoPainted: () => {
+						echoPainted = true;
+					},
+				},
+			);
+
+			// User closes draft tab and moves focus back to main composer mid-create.
+			const visibilityBeforeClose = visibility.length;
+			useCanvasStore.getState().closeCanvasTab(rootId, draftClosed.id);
+			draftListeners.get("blur")?.();
+			unregisterDraft();
+			globalThis.document = { activeElement: mainNode };
+
+			assert.equal(
+				mod.composerField(draftClosed.id),
+				null,
+				"closed draft scope returns null while main composer is mounted",
+			);
+			assert.equal(
+				useCanvasStore.getState().conversations[rootId].activeTabId,
+				"files",
+			);
+
+			resolveCreate();
+			const ok = await pendingSend;
+			assert.equal(ok, true);
+			assert.equal(
+				echoPainted,
+				false,
+				"background send after tab close does not invoke unmounted draft echo callback",
+			);
+			assert.deepEqual(
+				useCanvasStore
+					.getState()
+					.conversations[rootId].tabs.map((tab) => tab.id),
+				["files"],
+				"closing draft mid-create must not reinsert a live tab",
+			);
+			assert.equal(
+				useCanvasStore.getState().conversations[rootId].activeTabId,
+				"files",
+				"active tab remains files",
+			);
+			assert.equal(
+				visibility.length,
+				visibilityBeforeClose,
+				"canvas must not be re-opened after draft tab closed mid-create",
+			);
+			assert.equal(mod.hasPendingDraftFork(draftClosed.id), false);
+			assert.equal(inputByConversation[draftClosed.id], undefined);
+			const bgMsg = calls.find(
+				(c) => c.op === "sessions.message" && c.sessionId === "forked-closed",
+			);
+			assert.ok(bgMsg, "submitted prompt still delivered in background");
+
+			// 3. Closing a draft tab mid-sessions.side.create (REJECT path):
+			const draftReject = mod.openDraftSideConversation(rootId, rootId);
+			let rejectCreate;
+			request = ({ op }) => {
+				if (op === "sessions.side.create") {
+					return new Promise((_resolve, reject) => {
+						rejectCreate = () => reject(new Error("network failed"));
+					});
+				}
+				throw new Error(`unexpected op ${op}`);
+			};
+			const failingSend = mod.submitDraftSideMessage(
+				rootId,
+				draftReject,
+				"Will fail after close",
+			);
+			useCanvasStore.getState().closeCanvasTab(rootId, draftReject.id);
+			rejectCreate();
+			await assert.rejects(failingSend, (err) =>
+				err.message.includes("network failed"),
+			);
+			assert.equal(
+				mod.hasPendingDraftFork(draftReject.id),
+				false,
+				"draftForks must not leak a retry receipt for a closed draft tab",
+			);
+			assert.equal(inputByConversation[draftReject.id], undefined);
+			assert.equal(
+				useCanvasStore.getState().conversations[rootId].activeTabId,
+				"files",
+			);
+
+			// 4. Switching to another tab (files) mid-create upgrades in place WITHOUT
+			//    stealing activeTabId, reopening canvas, or stealing focus (F2), AND
+			//    quote-only direct submit strips <reply-to> from upgraded tab title (F3).
+			const draftSwitched = mod.openDraftSideConversation(rootId, rootId);
+			const switchListeners = new Map();
+			const switchNode = {
+				id: "switch-textarea",
+				addEventListener(type, fn) {
+					switchListeners.set(type, fn);
+				},
+				removeEventListener(type, fn) {
+					if (switchListeners.get(type) === fn) switchListeners.delete(type);
+				},
+			};
+			globalThis.document = { activeElement: switchNode };
+			const unregisterSwitch = mod.registerComposerFocus(
+				() => {},
+				() => switchNode,
+				draftSwitched.id,
+			);
+			let resolveSwitchCreate;
+			request = ({ op, sessionId }) => {
+				if (op === "sessions.side.create") {
+					return new Promise((resolve) => {
+						resolveSwitchCreate = () =>
+							resolve({
+								data: {
+									type: "side_snapshot",
+									session_id: "forked-switched",
+									parent_id: sessionId,
+									cut_entry_id: "cut-switched",
+									first_child_seq: 6,
+								},
+							});
+					});
+				}
+				if (op === "sessions.message") return {};
+				throw new Error(`unexpected op ${op}`);
+			};
+			const switchedSend = mod.submitDraftSideMessage(
+				rootId,
+				draftSwitched,
+				"<reply-to>Plain quote title</reply-to>",
+			);
+			useCanvasStore.getState().activateCanvasTab(rootId, "files");
+			switchListeners.get("blur")?.();
+			unregisterSwitch();
+			globalThis.document = { activeElement: mainNode };
+			const visBeforeSwitchResolve = visibility.length;
+			resolveSwitchCreate();
+			assert.equal(await switchedSend, true);
+
+			const convAfterSwitch = useCanvasStore.getState().conversations[rootId];
+			assert.deepEqual(
+				convAfterSwitch.tabs.map((tab) => tab.id),
+				["files", "side:forked-switched"],
+				"switched-away draft still upgrades in place",
+			);
+			assert.equal(
+				convAfterSwitch.activeTabId,
+				"files",
+				"upgrading a background draft must not steal activeTabId from files",
+			);
+			assert.equal(
+				visibility.length,
+				visBeforeSwitchResolve,
+				"upgrading a draft must not force-reopen a collapsed canvas",
+			);
+			const upgradedTab = convAfterSwitch.tabs[1];
+			assert.equal(
+				upgradedTab.title,
+				"Plain quote title",
+				"quote-only draft submit strips <reply-to> XML from tab title",
+			);
+			assert.equal(
+				mod.takeSideFocus(rootId, upgradedTab),
+				false,
+				"focus handoff is relinquished after blur/tab switch",
+			);
+		} finally {
+			globalThis.document = prevDocument;
+		}
+	} finally {
+		unregisterMain();
+		unregisterRoot();
+		store.activeSessionId = "root";
+	}
 });

@@ -1698,7 +1698,9 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			},
 
 			clearAll: (conversationId) => {
-				const { [conversationId]: _, ...rest } = get().inputByConversation;
+				const current = get().inputByConversation;
+				if (!(conversationId in current)) return;
+				const { [conversationId]: _, ...rest } = current;
 				set({
 					inputByConversation: rest,
 				});

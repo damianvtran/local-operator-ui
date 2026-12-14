@@ -77,6 +77,7 @@ import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import { PickerOutlet } from "../../pickers/picker-registry";
 import {
+	draftSideTitleHint,
 	promoteSideConversation,
 	sideRootIsCurrent,
 	startSideConversation,
@@ -152,6 +153,33 @@ function useSideParentLabel(rootId: string, parentId: string): string {
 	);
 }
 
+function SideEmptyState({ isSmallView }: { isSmallView: boolean }) {
+	return (
+		<div
+			data-side-empty-state=""
+			className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto px-6 py-4 text-center"
+		>
+			<MessageSquarePlus aria-hidden="true" className="size-5 text-ink-dim" />
+			<h3
+				className={cn(
+					"font-medium text-ink",
+					isSmallView ? "text-body-sm" : "text-body",
+				)}
+			>
+				{t("ui.canvas.side.title")}
+			</h3>
+			<p
+				className={cn(
+					"max-w-xs text-ink-muted",
+					isSmallView ? "text-meta" : "text-body-sm",
+				)}
+			>
+				{t("ui.canvas.side.hint")}
+			</p>
+		</div>
+	);
+}
+
 /**
  * Unstarted local side-conversation draft (no backend fork yet): holds staged
  * inline quotes and user context in its isolated composer key until the first
@@ -212,7 +240,7 @@ function SideDraftSession({
 				return false;
 			}
 			const trimmed = content.trim();
-			const titleHint = typed?.trim() || trimmed;
+			const titleHint = draftSideTitleHint(trimmed, typed);
 			return await submitDraftSideMessage(
 				rootId,
 				tab,
@@ -243,6 +271,19 @@ function SideDraftSession({
 		<div
 			data-side-session={tab.id}
 			data-side-draft=""
+			onKeyDown={(event) => {
+				// Escape belongs to this pane even before the first send. Never let an
+				// unclaimed press bubble to RightCanvas (which would collapse the whole
+				// canvas) or window's useInterruptOnEscape (which would stop the parent).
+				if (
+					event.key !== "Escape" ||
+					event.defaultPrevented ||
+					event.nativeEvent.isComposing ||
+					isDictationActive()
+				)
+					return;
+				event.preventDefault();
+			}}
 			className="flex min-h-0 min-w-0 flex-1 flex-col"
 		>
 			<div className="flex min-w-0 shrink-0 items-center gap-1 px-3 py-2">
@@ -256,25 +297,7 @@ function SideDraftSession({
 					{t("ui.canvas.side.parent", { name: parent })}
 				</span>
 			</div>
-			<div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto px-6 py-4 text-center">
-				<MessageSquarePlus aria-hidden="true" className="size-5 text-ink-dim" />
-				<h3
-					className={cn(
-						"font-medium text-ink",
-						isSmallView ? "text-body-sm" : "text-body",
-					)}
-				>
-					{t("ui.canvas.side.title")}
-				</h3>
-				<p
-					className={cn(
-						"max-w-xs text-ink-muted",
-						isSmallView ? "text-meta" : "text-body-sm",
-					)}
-				>
-					{t("ui.canvas.side.hint")}
-				</p>
-			</div>
+			<SideEmptyState isSmallView={isSmallView} />
 			<div className="shrink-0 min-w-0">
 				<MessageInput
 					ref={inputRef}
@@ -577,14 +600,7 @@ function SideSession({
 			!running &&
 			!pending &&
 			view.status === "live" ? (
-				<div className="flex min-h-0 flex-1 flex-col items-start justify-center gap-2 overflow-auto px-6 py-4">
-					<h3 className="text-body font-medium text-ink">
-						{t("ui.canvas.side.title")}
-					</h3>
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.canvas.side.hint")}
-					</p>
-				</div>
+				<SideEmptyState isSmallView={isSmallView} />
 			) : (
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 					<CanonicalTranscript

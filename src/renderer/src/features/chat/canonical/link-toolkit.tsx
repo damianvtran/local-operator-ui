@@ -552,17 +552,13 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 						</Button>
 					</Tooltip>
 					{/*
-					 * Speak rides immediately after Quote, wherever the model put it:
-					 * with a highlight the pair leads the strip (both act on the
-					 * selection), without one they trail together (both act on the
-					 * link).
+					 * Start side conversation (when highlighted) and Speak ride
+					 * immediately after Quote, matching QuoteToolkit's action order:
+					 * with a highlight they lead the strip (acting on the selection),
+					 * without one Speak trails with Quote on the link.
 					 */}
 					{action.id === "quote" && (
 						<>
-							<SpeakButton
-								control={speakControl}
-								side={placement?.placement === "below" ? "bottom" : "top"}
-							/>
 							{quoteAvailable && sideConversation && (
 								<Tooltip
 									content={t(
@@ -583,6 +579,10 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 									</Button>
 								</Tooltip>
 							)}
+							<SpeakButton
+								control={speakControl}
+								side={placement?.placement === "below" ? "bottom" : "top"}
+							/>
 						</>
 					)}
 				</Fragment>

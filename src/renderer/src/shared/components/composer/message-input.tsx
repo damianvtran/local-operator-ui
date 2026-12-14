@@ -7340,10 +7340,23 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * below is not re-run every time the textarea is replaced by a pane switch.
 		 */
 		const composerNode = useCallback(() => textareaRef.current, [textareaRef]);
-		useEffect(
-			() => registerComposerFocus(focusInput, composerNode, focusScope),
-			[focusInput, composerNode, focusScope],
-		);
+		useEffect(() => {
+			if (focusScope !== undefined) {
+				return registerComposerFocus(focusInput, composerNode, focusScope);
+			}
+			// The primary composer owns both the unscoped slot (palette/drawer
+			// restores) and its own `conversationId` scope so transcript/gate/ask
+			// callers can address it by id while explicit scopes (e.g. unmounted
+			// side-conversation tabs) never fall back to the main composer.
+			const unregisterPrimary = registerComposerFocus(focusInput, composerNode);
+			const unregisterConversation = conversationId
+				? registerComposerFocus(focusInput, composerNode, conversationId)
+				: undefined;
+			return () => {
+				unregisterPrimary();
+				unregisterConversation?.();
+			};
+		}, [focusInput, composerNode, focusScope, conversationId]);
 
 		/*
 		 * Live inline quote insertion registered for this conversation so Quote

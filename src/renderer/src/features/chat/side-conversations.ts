@@ -42,6 +42,7 @@ import {
 	insertQuoteIntoComposer,
 } from "./composer-field";
 import type { AdmissionSeam } from "./utils/message-budget";
+import { extractInlineQuotes } from "./utils/reply-utils";
 
 export type SideBranch = {
 	session_id: string;
@@ -594,6 +595,30 @@ const draftForks = new Map<
 	{ id: string; promise?: Promise<LiveSideCanvasTab> }
 >();
 
+export function hasPendingDraftFork(draftTabId: string): boolean {
+	return draftForks.has(draftTabId);
+}
+
+function isDraftTabOpen(rootId: string, draftTabId: string): boolean {
+	return Boolean(
+		useCanvasStore
+			.getState()
+			.conversations[rootId]?.tabs.some((tab) => tab.id === draftTabId),
+	);
+}
+
+/**
+ * Derive a clean human-readable tab title from the first draft send, never
+ * leaking raw `<reply-to>...</reply-to>` wire XML when the user submits a
+ * staged quote with no additional typed context.
+ */
+export function draftSideTitleHint(content: string, typed?: string): string {
+	const typedTrimmed = typed?.trim();
+	if (typedTrimmed) return typedTrimmed;
+	const parsed = extractInlineQuotes(content.trim());
+	return parsed.plainBody.trim() || parsed.quotes[0]?.text.trim() || "";
+}
+
 registerCanvasTabRemovedHandler((removed) => {
 	const inputStore = useConversationInputStore.getState();
 	for (const tab of removed) {
@@ -747,46 +772,93 @@ export async function submitDraftSideMessage(
 		await previous.promise;
 		return false;
 	}
+	// Capture the originating draft composer and watch for blur BEFORE awaiting
+	// `sessions.side.create` (matching `snapshot()`), so moving focus away or
+	// closing/switching tabs mid-create relinquishes focus hand-off cleanly.
+	const origin = composerField(draftTab.id);
+	let ownsFocus = Boolean(
+		origin &&
+			typeof document !== "undefined" &&
+			document.activeElement === origin,
+	);
+	const relinquish = () => {
+		ownsFocus = false;
+	};
+	origin?.addEventListener("blur", relinquish);
 	const requestId = previous?.id ?? crypto.randomUUID();
+	const resolvedTitle = title !== undefined ? title : draftSideTitleHint(text);
 	const promise = createSideSnapshot(
 		draftTab.parentId,
 		requestId,
-		title ?? text,
+		resolvedTitle,
 	).then(
 		(liveTab) => {
 			draftForks.delete(draftTab.id);
 			return liveTab;
 		},
 		(error) => {
-			draftForks.set(draftTab.id, { id: requestId });
+			// Only retain the idempotent retry receipt while the draft tab is still
+			// open; if it was closed mid-create, drop it to avoid leaking the key.
+			if (isDraftTabOpen(rootId, draftTab.id)) {
+				draftForks.set(draftTab.id, { id: requestId });
+			} else {
+				draftForks.delete(draftTab.id);
+			}
 			throw error;
 		},
 	);
 	draftForks.set(draftTab.id, { id: requestId, promise });
-	const liveTab = await promise;
-	// Check focus right before swapping tabs (while the draft composer is still
-	// mounted) so we never pull the caret back if the user moved elsewhere while
-	// `sessions.side.create` was in flight.
-	const hadFocus =
-		typeof document !== "undefined" &&
-		document.activeElement !== null &&
-		document.activeElement === composerField(draftTab.id);
-	if (hadFocus) queueSideFocus(liveTab, null);
+	let liveTab: LiveSideCanvasTab;
+	try {
+		liveTab = await promise;
+	} finally {
+		origin?.removeEventListener("blur", relinquish);
+	}
+	const conv = useCanvasStore.getState().conversations[rootId];
+	const tabOpen = Boolean(conv?.tabs.some((tab) => tab.id === draftTab.id));
+	const baseComposer: SideComposer = composer ?? {
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		inputMode: "typed",
+	};
+	if (!tabOpen) {
+		// The user closed the draft tab while `sessions.side.create` was in flight.
+		// Deliver the already-submitted prompt to the created child session in the
+		// background without reopening the canvas, stealing `activeTabId`, stealing
+		// focus, or resurrecting the retired draft composer key.
+		useConversationInputStore.getState().clearAll?.(draftTab.id);
+		const {
+			onEchoPainted: _dropEcho,
+			draftKey: _dropKey,
+			...background
+		} = baseComposer;
+		return sendSideMessage(liveTab.sessionId, text, background);
+	}
+	const active = sideRootIsCurrent(rootId);
+	const wasActiveTab = conv?.activeTabId === draftTab.id;
+	const handoff = Boolean(
+		active &&
+			wasActiveTab &&
+			origin &&
+			ownsFocus &&
+			typeof document !== "undefined" &&
+			document.activeElement === origin,
+	);
+	if (handoff) queueSideFocus(liveTab, null);
 	// Paint the optimistic echo onto the new child session and clear the draft
 	// composer BEFORE swapping the tab so `onEchoPainted` runs while the draft
 	// composer is still mounted and the live pane mounts with the echo already
 	// painted at the top.
 	const sent = sendSideMessage(liveTab.sessionId, text, {
-		...(composer ?? {
-			attachments: [],
-			images: [],
-			mode: "prompt",
-			inputMode: "typed",
-		}),
+		...baseComposer,
 		draftKey: draftTab.id,
 	});
+	// Upgrade in place without forcing a collapsed canvas back open or stealing
+	// `activeTabId` if the user switched to another tab while create was in flight.
 	useCanvasStore.getState().replaceCanvasTab(rootId, draftTab.id, liveTab, {
-		openCanvas: sideRootIsCurrent(rootId),
+		openCanvas: false,
+		preserveActive: !wasActiveTab,
 	});
 	return sent;
 }

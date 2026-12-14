@@ -127,6 +127,8 @@ const bundle = await build({
 			'export { rightCanvasTabLabel } from "./src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip";',
 			'export { ChatPage } from "./src/renderer/src/features/chat/components/chat-page";',
 			'export { sendSideMessage, useFailedSideSends } from "./src/renderer/src/features/chat/side-conversations";',
+			'export { dispatchInterruptOnEscape } from "./src/renderer/src/features/chat/hooks/use-interrupt-on-escape";',
+			'export { FILES_CANVAS_TAB, registerRightCanvasOpenHandler } from "./src/renderer/src/shared/store/canvas-store";',
 			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
 			'export { isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";',
 			'export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
@@ -198,6 +200,9 @@ const {
 	useSlashDispatch,
 	isDictationActive,
 	sendSideMessage,
+	dispatchInterruptOnEscape,
+	FILES_CANVAS_TAB,
+	registerRightCanvasOpenHandler,
 	desktopKeys,
 	MemoryRouter,
 	paintPendingSend,
@@ -2361,6 +2366,19 @@ test("selection toolbar Start side conversation opens an unstarted draft with st
 		`side:${forkedId}`,
 		"draft tab upgraded in place to live side session",
 	);
+	const upgradedLiveTab = useCanvasStore
+		.getState()
+		.conversations[rootId].tabs.find((item) => item.id === `side:${forkedId}`);
+	assert.equal(
+		upgradedLiveTab?.title,
+		"How do generations rotate?",
+		"quote + typed context uses typed context as tab title",
+	);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[draftTab.id],
+		undefined,
+		"F4: submitting a draft side conversation leaves no resurrected side:draft:* row",
+	);
 	assert.equal(container.querySelector("[data-side-draft]"), null);
 
 	// Cold building snapshot with inherited parent rows & collapsed_segment lands on the new side stream.
@@ -2505,11 +2523,17 @@ test("LinkToolkit offers Start side conversation only when quoteAvailable is tru
 		"hover-only link toolbar stays uncluttered without Start side conversation",
 	);
 	await render({ quoteAvailable: true, sideEnabled: true });
+	const linkToolbarButtons = [
+		...container.querySelectorAll("[data-lo-link-toolbar] button"),
+	].map((button) => button.getAttribute("aria-label"));
 	assert.ok(
-		container.querySelector(
-			'[data-lo-link-toolbar] button[aria-label="Start side conversation"]',
-		),
+		linkToolbarButtons.includes("Start side conversation"),
 		"selection inside link offers Start side conversation when enabled",
+	);
+	assert.equal(
+		linkToolbarButtons.indexOf("Start side conversation"),
+		linkToolbarButtons.indexOf("Quote") + 1,
+		`D4: Start side conversation rides immediately after Quote in LinkToolkit (got: ${JSON.stringify(linkToolbarButtons)})`,
 	);
 	await render({ quoteAvailable: true, sideEnabled: false });
 	assert.equal(
@@ -2665,5 +2689,469 @@ test("SideConversationPane matches parent conversation typography via isSmallVie
 	assert.ok(
 		container.querySelector(".composer-dock-compact"),
 		"side composer follows parent isSmallView=true to compact dock",
+	);
+});
+
+test("F1/D1, F2, F3/D2, D3, F4: SideDraftSession contains Escape, strips XML from quote-only title, matches live empty state, and never steals main focus on mid-create close", async (t) => {
+	const rootId = "12345678rem1";
+	const forkedQuoteOnlyId = "12345678rem2";
+	const forkedClosedId = "12345678rem3";
+	const liveEmptyId = "12345678rem4";
+	const priorSessions = useCanonicalSessionsStore.getState();
+	const priorInputs = useConversationInputStore.getState();
+	const priorCanvas = useCanvasStore.getState();
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+		sessionsById: { [rootId]: { title: "Parent root" } },
+	});
+	useConversationInputStore.getState().setComposerText(rootId, "Parent draft");
+	useCanvasStore.getState().resetConversationCanvas(rootId);
+	useCanvasStore.getState().openCanvasTab(rootId, FILES_CANVAS_TAB);
+
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, journal_order: 1, input_mode: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	let receiveEmpty;
+	let deferCreate = null;
+	let nextForkId = forkedQuoteOnlyId;
+	const visibility = [];
+	registerRightCanvasOpenHandler((open) => visibility.push(open));
+
+	window.api = {
+		desktop: {
+			stream: {
+				subscribe: (_args, fn) => {
+					receiveEmpty = fn;
+					return { dispose() {} };
+				},
+			},
+			request: async (req) => {
+				if (req.op === "capabilities") return ok(capabilities);
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (req.op === "sessions.history")
+					return ok({ entries: [], has_more: false, cursor_missing: false });
+				if (req.op === "sessions.get")
+					return ok({
+						type: "snapshot",
+						payload: {
+							frontend: {
+								epoch: "owner",
+								sequence: 1,
+								snapshot: {
+									...FRONTEND,
+									session_id: req.sessionId,
+									epoch: "owner",
+									sequence: 1,
+									live_events: [],
+									streaming: false,
+								},
+							},
+							history: { entries: [], has_more: false, cursor_missing: false },
+						},
+					});
+				if (req.op === "sessions.side.create") {
+					const payload = ok({
+						data: {
+							type: "side_snapshot",
+							session_id: nextForkId,
+							parent_id: req.sessionId,
+							cut_entry_id: "cut-rem",
+							first_child_seq: 1,
+						},
+					});
+					if (deferCreate) {
+						const wait = deferCreate;
+						deferCreate = null;
+						return wait.then(() => payload);
+					}
+					return payload;
+				}
+				if (req.op === "sessions.message") return ok({});
+				return ok({});
+			},
+		},
+	};
+	t.after(() => {
+		registerRightCanvasOpenHandler(() => {});
+		window.getSelection()?.removeAllRanges();
+		Reflect.deleteProperty(window, "api");
+		useCanonicalSessionsStore.setState(priorSessions, true);
+		useConversationInputStore.setState(priorInputs, true);
+		useCanvasStore.setState(priorCanvas, true);
+	});
+
+	const mainRecords = recordsOf([
+		user("Check deployment pipeline"),
+		answer("Canary rollouts verify p99 latency before promotion."),
+	]);
+	const selectSubstring = (node, substr) => {
+		const idx = node.textContent.indexOf(substr);
+		assert.ok(idx >= 0);
+		const range = document.createRange();
+		range.setStart(node, idx);
+		range.setEnd(node, idx + substr.length);
+		range.getClientRects = () => [
+			{ top: 100, left: 40, right: 200, bottom: 120, width: 160, height: 20 },
+		];
+		range.getBoundingClientRect = () => ({
+			top: 100,
+			left: 40,
+			right: 200,
+			bottom: 120,
+			width: 160,
+			height: 20,
+		});
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		document.dispatchEvent(new window.Event("selectionchange"));
+	};
+
+	function Workspace({ isSmallView = false, forceLiveEmpty = false }) {
+		const conv = useCanvasStore((s) => s.conversations[rootId]);
+		const activeTab = conv?.tabs.find((item) => item.id === conv.activeTabId);
+		const liveEmptyTab = {
+			kind: "side",
+			id: `side:${liveEmptyId}`,
+			sessionId: liveEmptyId,
+			parentId: rootId,
+			cutEntryId: null,
+			firstChildSeq: 0,
+		};
+		return h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			h(
+				"div",
+				{ id: "main-pane" },
+				h(CanonicalTranscript, {
+					...props({ ...FRONTEND, session_id: rootId }, mainRecords),
+					conversationId: rootId,
+					waiting: false,
+					sideConversation: { rootId, parentId: rootId },
+				}),
+				h(MessageInput, {
+					conversationId: rootId,
+					paneHasSession: true,
+					messages: [],
+					isLoading: false,
+					onSendMessage: () => assert.fail("main composer must not submit"),
+				}),
+			),
+			forceLiveEmpty
+				? h(SideConversationPane, {
+						key: liveEmptyTab.id,
+						rootId,
+						tab: liveEmptyTab,
+						isSmallView,
+					})
+				: activeTab?.kind === "side" &&
+						h(SideConversationPane, {
+							key: activeTab.id,
+							rootId,
+							tab: activeTab,
+							isSmallView,
+						}),
+		);
+	}
+
+	const { container, client, render } = await mount(t, Workspace);
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+	await render({ isSmallView: false });
+
+	// Open a draft side conversation via selection toolbar.
+	const assistantTextNode = [
+		...container.querySelectorAll("#main-pane p"),
+	].find((p) => p.textContent.includes("Canary rollouts"))?.firstChild;
+	assert.ok(assistantTextNode);
+	await act(async () => {
+		selectSubstring(assistantTextNode, "Canary rollouts");
+	});
+	await flush();
+	await act(async () => {
+		container
+			.querySelector(
+				'[data-lo-quote-toolkit] button[aria-label="Start side conversation"]',
+			)
+			.click();
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const draftTab1 = useCanvasStore
+		.getState()
+		.conversations[rootId].tabs.find((item) => item.kind === "side");
+	assert.ok(draftTab1 && draftTab1.sessionId === null);
+	const draftField = container.querySelector(
+		'[data-side-draft] textarea[role="combobox"]',
+	);
+	assert.ok(draftField);
+	assert.equal(document.activeElement, draftField);
+
+	// 1. F1/D1: Escape inside SideDraftSession prevents default, does NOT collapse
+	//    RightCanvas (document listener), and does NOT interrupt parent turn (window listener).
+	let canvasCollapsed = false;
+	let parentInterrupted = false;
+	const onDocKeyDown = (event) => {
+		if (event.key === "Escape" && !event.defaultPrevented) {
+			canvasCollapsed = true;
+		}
+	};
+	const onWinKeyDown = (event) => {
+		void dispatchInterruptOnEscape(event, {
+			streaming: true,
+			hasSession: true,
+			interruptEnabled: true,
+			dictationActive: () => false,
+			onInterrupt: () => {
+				parentInterrupted = true;
+			},
+		});
+	};
+	document.addEventListener("keydown", onDocKeyDown);
+	window.addEventListener("keydown", onWinKeyDown);
+	try {
+		const escEvent = new window.KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		});
+		await act(async () => {
+			draftField.dispatchEvent(escEvent);
+			await Promise.resolve();
+		});
+		assert.equal(
+			escEvent.defaultPrevented,
+			true,
+			"F1/D1: SideDraftSession must claim Escape via preventDefault",
+		);
+		assert.equal(
+			canvasCollapsed,
+			false,
+			"F1/D1: Escape in SideDraftSession must not collapse RightCanvas",
+		);
+		assert.equal(
+			parentInterrupted,
+			false,
+			"F1/D1: Escape in SideDraftSession must not interrupt parent conversation",
+		);
+	} finally {
+		document.removeEventListener("keydown", onDocKeyDown);
+		window.removeEventListener("keydown", onWinKeyDown);
+	}
+
+	// Capture Draft empty-state structure (D3) before submitting.
+	const draftEmpty = container.querySelector("[data-side-empty-state]");
+	assert.ok(draftEmpty, "D3: draft renders shared SideEmptyState");
+	const draftEmptyClasses = draftEmpty.className;
+	const draftHasSvg = Boolean(draftEmpty.querySelector("svg"));
+	const draftHeadingClass = draftEmpty.querySelector("h3")?.className;
+	const draftBodyClass = draftEmpty.querySelector("p")?.className;
+	assert.ok(
+		draftHasSvg,
+		"D3: draft empty state includes MessageSquarePlus icon",
+	);
+	assert.ok(draftEmptyClasses.includes("items-center"));
+	assert.ok(draftEmptyClasses.includes("text-center"));
+	assert.ok(draftBodyClass?.includes("max-w-xs"));
+
+	// 2. F3/D2 + F4: Quote-only submit (Enter with NO additional typed context)
+	//    produces plain quoted text as tab title (no <reply-to> XML!) and leaves
+	//    no resurrected side:draft:* row in useConversationInputStore.
+	await act(async () => {
+		draftField.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const upgradedQuoteOnly = useCanvasStore
+		.getState()
+		.conversations[rootId].tabs.find(
+			(item) => item.id === `side:${forkedQuoteOnlyId}`,
+		);
+	assert.ok(upgradedQuoteOnly, "quote-only draft upgraded to live tab");
+	assert.equal(
+		upgradedQuoteOnly.title,
+		"Canary rollouts",
+		"F3/D2: quote-only tab title uses plain quoted text, not <reply-to> XML",
+	);
+	assert.equal(rightCanvasTabLabel(upgradedQuoteOnly), "Canary rollouts");
+	assert.ok(
+		!upgradedQuoteOnly.title.includes("<reply-to>"),
+		"F3/D2: tab title never contains raw reply-to XML",
+	);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[draftTab1.id],
+		undefined,
+		"F4: quote-only draft submit leaves no resurrected side:draft:* input row",
+	);
+
+	// 3. F2 real-DOM: closing a draft tab mid-sessions.side.create while user focuses
+	//    main composer leaves activeTabId on files, does not re-open canvas, does not
+	//    steal focus from main composer, and leaves composerField(closedDraft) === null.
+	nextForkId = forkedClosedId;
+	let releaseDeferredCreate;
+	deferCreate = new Promise((resolve) => {
+		releaseDeferredCreate = resolve;
+	});
+	await act(async () => {
+		selectSubstring(assistantTextNode, "p99 latency");
+	});
+	await flush();
+	await act(async () => {
+		container
+			.querySelector(
+				'[data-lo-quote-toolkit] button[aria-label="Start side conversation"]',
+			)
+			.click();
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const draftTab2 = useCanvasStore
+		.getState()
+		.conversations[rootId].tabs.find(
+			(item) => item.kind === "side" && item.sessionId === null,
+		);
+	assert.ok(draftTab2);
+	const draftField2 = container.querySelector(
+		'[data-side-draft] textarea[role="combobox"]',
+	);
+	const mainField = container.querySelector(
+		'#main-pane textarea[role="combobox"]',
+	);
+	assert.ok(draftField2 && mainField);
+	assert.equal(document.activeElement, draftField2);
+
+	// Submit draftTab2 (pauses on deferred sessions.side.create).
+	await act(async () => {
+		draftField2.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+
+	// Close draftTab2 and return focus to main composer while create is in flight.
+	await act(async () => {
+		useCanvasStore.getState().closeCanvasTab(rootId, draftTab2.id);
+		useCanvasStore.getState().activateCanvasTab(rootId, "files");
+		mainField.focus();
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	assert.equal(
+		composerField(draftTab2.id),
+		null,
+		"F2: unmounted draft scope returns null rather than main composer",
+	);
+	assert.equal(document.activeElement, mainField);
+	const visBeforeResolve = visibility.length;
+
+	await act(async () => {
+		releaseDeferredCreate();
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	assert.equal(
+		document.activeElement,
+		mainField,
+		"F2: resolving create after draft close must not steal focus from main composer",
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[rootId].activeTabId,
+		"files",
+		"F2: activeTabId remains files after closed draft create resolves",
+	);
+	assert.equal(
+		visibility.length,
+		visBeforeResolve,
+		"F2: canvas is not re-opened when closed draft create resolves",
+	);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[draftTab2.id],
+		undefined,
+		"F4: closed draft leaves no resurrected input row after create resolves",
+	);
+
+	// 4. D3: Live empty SideSession renders the exact same shared SideEmptyState
+	//    as SideDraftSession (centered, icon, max-w-xs, responsive sizing).
+	await render({ isSmallView: false, forceLiveEmpty: true });
+	await act(async () => {
+		const frame = (seq, type, payload) =>
+			receiveEmpty({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: liveEmptyId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			});
+		frame(1, "open", { subscription_id: "f".repeat(32), gap: false });
+		frame(2, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: 2,
+				snapshot: {
+					...FRONTEND,
+					session_id: liveEmptyId,
+					epoch: "owner",
+					sequence: 2,
+					live_events: [],
+					streaming: false,
+				},
+			},
+			history: {
+				entries: [],
+				journal_generation: "empty",
+				journal_order_state: "ready",
+				has_more: false,
+				cursor_missing: false,
+			},
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const liveEmpty = container.querySelector("[data-side-empty-state]");
+	assert.ok(
+		liveEmpty,
+		"D3: live empty SideSession renders shared SideEmptyState",
+	);
+	assert.equal(liveEmpty.className, draftEmptyClasses);
+	assert.equal(Boolean(liveEmpty.querySelector("svg")), true);
+	assert.equal(liveEmpty.querySelector("h3")?.className, draftHeadingClass);
+	assert.equal(liveEmpty.querySelector("p")?.className, draftBodyClass);
+
+	await render({ isSmallView: true, forceLiveEmpty: true });
+	assert.ok(
+		container
+			.querySelector("[data-side-empty-state] h3")
+			?.className.includes("text-body-sm"),
+		"D3: live empty state scales heading responsively on isSmallView=true",
+	);
+	assert.ok(
+		container
+			.querySelector("[data-side-empty-state] p")
+			?.className.includes("text-meta"),
+		"D3: live empty state scales hint responsively on isSmallView=true",
 	);
 });
