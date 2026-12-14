@@ -1,4 +1,4 @@
-import { installClipboardShim } from "./actions/clipboard-shim";
+import { clearHostClipboardArm } from "./actions/clipboard-shim";
 import { stopNetworkCapture } from "./actions/network";
 import { abortRecording } from "./actions/recording";
 import { BrowserHostError } from "./errors";
@@ -85,6 +85,7 @@ export interface CdpContents {
 	id: number;
 	debugger: DebuggerLike;
 	isDestroyed(): boolean;
+	isFocused?(): boolean;
 	getURL(): string;
 	loadURL(url: string): Promise<void>;
 }
@@ -146,6 +147,9 @@ export interface CdpSendOptions {
 export interface CdpPoolOptions {
 	/** Called for anything worth putting in the app log. */
 	log?: (message: string) => void;
+	/** Native focus check for a view, so `withFocusEmulation` can skip toggling
+	 * emulation on a tab the user is already focused in. */
+	isFocused?: (webContentsId: number) => boolean;
 }
 
 /**
@@ -285,6 +289,16 @@ export class CdpPool {
 	 * callers (see `attachFrame`). */
 	private readonly frameAttaches = new Map<string, Promise<string>>();
 
+	/** Page-level attaches in flight, by webContents id, so concurrent callers
+	 * share one debugger attach instead of racing `ALREADY_ATTACHED`. */
+	private readonly attaching = new Map<number, Promise<void>>();
+
+	/** Ref-counted transient focus emulation, keyed by `<webContentsId>:<sessionId>`. */
+	private readonly focusEmulation = new Map<
+		string,
+		{ count: number; enabling: Promise<void> }
+	>();
+
 	private authRequests: CdpAuthRequestGate | null = null;
 
 	constructor(private readonly options: CdpPoolOptions = {}) {}
@@ -357,15 +371,45 @@ export class CdpPool {
 		return !!attachment && attachment.detachedReason === null;
 	}
 
+	/** Whether this view has an attachment record (live or DevTools-detached).
+	 * Used by `host.ts` to auto-attach unattached tabs (e.g. after handover or
+	 * `takeOver` -> `resumeAgent`) without masking a DevTools `debugger_conflict`. */
+	hasAttachment(webContentsId: number): boolean {
+		return this.attachments.has(webContentsId);
+	}
+
 	/**
 	 * Attach to a view, or adopt the attachment we already hold.
 	 *
-	 * Enables `Runtime` and `Log` on the way in. That is part of attach rather
-	 * than of `logs` because `logs` is defined as "everything since the surface
-	 * opened" — enabling lazily would silently lose exactly the early console
-	 * error that a debugging session is looking for.
+	 * Enables ONLY `Log` on the way in:
+	 * - `Runtime.enable` is intentionally omitted because it causes V8/Blink to
+	 *   eagerly format objects/errors passed to `console.*` (triggering
+	 *   `Error.prepareStackTrace` / custom `.stack` traps that challenge scripts
+	 *   use to detect DevTools). Console messages and uncaught exceptions are
+	 *   captured via Electron's native `console-message` event instead.
+	 * - `Emulation.setFocusEmulationEnabled` is intentionally NOT left enabled
+	 *   permanently; actions that require focus on an unfocused view (`type`,
+	 *   `click`, sized recording frame settle) acquire it transiently via
+	 *   `withFocusEmulation`.
 	 */
 	async attach(contents: CdpContents): Promise<void> {
+		if (contents.isDestroyed()) {
+			throw new BrowserHostError("tab_closed", "that browser tab is gone");
+		}
+		const existing = this.attachments.get(contents.id);
+		if (existing && existing.detachedReason === null) return;
+		const inFlight = this.attaching.get(contents.id);
+		if (inFlight) return inFlight;
+		const work = this.performAttach(contents).finally(() => {
+			if (this.attaching.get(contents.id) === work) {
+				this.attaching.delete(contents.id);
+			}
+		});
+		this.attaching.set(contents.id, work);
+		return work;
+	}
+
+	private async performAttach(contents: CdpContents): Promise<void> {
 		if (contents.isDestroyed()) {
 			throw new BrowserHostError("tab_closed", "that browser tab is gone");
 		}
@@ -375,17 +419,17 @@ export class CdpPool {
 		// this same `Debugger`, so they go first (see `AttachmentListeners`).
 		if (existing) this.releaseListeners(existing);
 		this.frames.delete(contents.id);
+		this.clearFocusEmulation(contents.id);
 
 		// Give the view a document BEFORE attaching.
 		//
 		// Measured, not assumed: Chromium does not create a renderer process for a
 		// fresh `WebContents` until it navigates, and CDP commands to a target with no
-		// renderer never get a reply — `Runtime.enable` on a brand-new view timed out
-		// at 8 s and answered in 9 s only because the load finally happened. So a view
-		// that has never navigated is not drivable, and `about:blank` is the
-		// pre-navigation document the design already specifies for `open`
-		// (`commands/nav.ts:179` does the same in the extension). `getURL()` is empty
-		// exactly until the first navigation.
+		// renderer never get a reply — `Log.enable` on a brand-new view times out
+		// until the load happens. So a view that has never navigated is not drivable,
+		// and `about:blank` is the pre-navigation document the design already specifies
+		// for `open` (`commands/nav.ts:179` does the same in the extension). `getURL()`
+		// is empty exactly until the first navigation.
 		if (!contents.getURL()) {
 			await deadline(
 				contents.loadURL("about:blank"),
@@ -447,6 +491,7 @@ export class CdpPool {
 			attachment.detachedReason = reason || "detached";
 			// Child sessions die with the page's (measured: "No target available").
 			this.frames.delete(contents.id);
+			this.clearFocusEmulation(contents.id);
 			// The detach EVENT is the one boundary where the tab survives: DevTools has
 			// taken it, so a later `record_stop` can still be answered with why its
 			// clip is gone (D7's tombstone).
@@ -466,56 +511,102 @@ export class CdpPool {
 
 		if (!hasLogCapture(contents.id)) startLogCapture(contents.id);
 		try {
-			await this.sendTo(contents, "Runtime.enable", {}, CDP_DEADLINE_MS);
 			await this.sendTo(contents, "Log.enable", {}, CDP_DEADLINE_MS);
-			// MEASURED, and the reason this line is load-bearing rather than hygiene:
-			// on a view whose page has no focus — which every agent tab is, because the
-			// app never raises a window — `Input.insertText` delivers the text but NEVER
-			// REPLIES to the CDP command. The probe: insertText on an unfocused view
-			// timed out at 8 s while the field's value still changed to "alpha"; after
-			// `Emulation.setFocusEmulationEnabled(true)` the same command answered in
-			// 9 ms. So without this, every `type` that reached the primary path burned
-			// its whole ceiling and reported a stall for work that had actually
-			// happened. Focus emulation makes the page believe it is focused, which is
-			// what an interactive browser does — the alternative (driving the value
-			// setter directly) stays as the fallback for fields that ignore insertText.
-			await this.sendTo(
-				contents,
-				"Emulation.setFocusEmulationEnabled",
-				{
-					enabled: true,
-				},
-				CDP_DEADLINE_MS,
-			);
-			/*
-			 * The page's OWN clipboard write, served by a host-authored program in the
-			 * page's main world (see `actions/clipboard-shim.ts` for the measurement
-			 * that made a permission grant impossible: this runtime gates
-			 * `navigator.clipboard.writeText` on `clipboard-read`, which would also let
-			 * every page READ the user's clipboard). Installed on EVERY attach, not
-			 * once per tab: a re-attach is a fresh debugger session whose
-			 * `Page.addScriptToEvaluateOnNewDocument` registrations are gone, and the
-			 * shim's own `runImmediately` covers the document already loaded.
-			 *
-			 * A view that cannot take it is NOT an attach failure: a page whose write
-			 * keeps the native refusal is the state this host shipped before, and
-			 * failing the attach would take `read`, `click` and every other action down
-			 * with it. The reason is logged WITHOUT the payload.
-			 */
-			try {
-				await installClipboardShim(this, contents, contents.id, {
-					log: this.options.log,
-				});
-			} catch (error) {
-				this.options.log?.(
-					`[browser] could not install the page clipboard write on view ${contents.id}: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
 		} catch (error) {
 			// A view that closed between attach and enable is not an attach failure
 			// worth keeping the attachment for.
 			this.forget(contents.id);
 			throw error;
+		}
+	}
+
+	/**
+	 * Run `fn` with `Emulation.setFocusEmulationEnabled({ enabled: true })`
+	 * ref-counted per `(webContentsId, sessionId)` and restored to `false` in
+	 * `finally`.
+	 *
+	 * WHY TRANSIENT AND REF-COUNTED: `Input.insertText`, unfocused clipboard
+	 * writes during `click`, and `requestAnimationFrame` frame settling on hidden
+	 * views require the page to believe it has focus, whereas leaving focus
+	 * emulation on permanently makes unfocused tabs lie to `document.hasFocus()`
+	 * at rest. Swallows cleanup errors (`tab_closed`, `debugger_conflict`, stale
+	 * frame) so teardown never masks the primary result or error.
+	 */
+	async withFocusEmulation<T>(
+		contents: CdpContents,
+		fn: () => Promise<T>,
+		options: { sessionId?: string; skipIfFocused?: boolean } = {},
+	): Promise<T> {
+		if (options.skipIfFocused && !options.sessionId) {
+			const focused =
+				this.options.isFocused?.(contents.id) ??
+				contents.isFocused?.() ??
+				false;
+			if (focused) return fn();
+		}
+		const key = `${contents.id}:${options.sessionId ?? ""}`;
+		const sendOptions = options.sessionId
+			? { sessionId: options.sessionId }
+			: {};
+		let entry = this.focusEmulation.get(key);
+		if (entry) {
+			entry.count += 1;
+			try {
+				await entry.enabling;
+			} catch (error) {
+				entry.count -= 1;
+				if (entry.count <= 0 && this.focusEmulation.get(key) === entry) {
+					this.focusEmulation.delete(key);
+				}
+				throw error;
+			}
+		} else {
+			const enabling = this.send(
+				contents,
+				"Emulation.setFocusEmulationEnabled",
+				{ enabled: true },
+				sendOptions,
+			).then(() => undefined);
+			entry = { count: 1, enabling };
+			this.focusEmulation.set(key, entry);
+			try {
+				await enabling;
+			} catch (error) {
+				entry.count -= 1;
+				if (entry.count <= 0 && this.focusEmulation.get(key) === entry) {
+					this.focusEmulation.delete(key);
+				}
+				throw error;
+			}
+		}
+		try {
+			return await fn();
+		} finally {
+			if (this.focusEmulation.get(key) === entry) {
+				entry.count -= 1;
+				if (entry.count <= 0) {
+					this.focusEmulation.delete(key);
+					if (!contents.isDestroyed() && this.isAttached(contents.id)) {
+						await this.send(
+							contents,
+							"Emulation.setFocusEmulationEnabled",
+							{ enabled: false },
+							sendOptions,
+						).catch(() => undefined);
+					}
+				}
+			}
+		}
+	}
+
+	private clearFocusEmulation(webContentsId: number, sessionId?: string): void {
+		if (sessionId !== undefined) {
+			this.focusEmulation.delete(`${webContentsId}:${sessionId}`);
+			return;
+		}
+		const prefix = `${webContentsId}:`;
+		for (const key of [...this.focusEmulation.keys()]) {
+			if (key.startsWith(prefix)) this.focusEmulation.delete(key);
 		}
 	}
 
@@ -595,9 +686,9 @@ export class CdpPool {
 	 * The flattened session for one child frame, attached on first use.
 	 *
 	 * Attached from the PAGE session even for a grandchild (measured: the top
-	 * session reaches any frame target by id). Focus emulation goes to the child
-	 * for the reason `attach` gives it to the page: `Input.insertText` on an
-	 * unfocused target delivers but never replies. `Fetch` is NEVER enabled on a
+	 * session reaches any frame target by id). Focus emulation is NOT enabled on
+	 * attach: actions that need it on a child session acquire it transiently via
+	 * `withFocusEmulation(..., { sessionId })`. `Fetch` is NEVER enabled on a
 	 * child: a pause nobody continues would hang the frame.
 	 */
 	async attachFrame(contents: CdpContents, frameId: string): Promise<string> {
@@ -646,29 +737,6 @@ export class CdpPool {
 				{ reason: FRAME_DETACHED },
 			);
 		}
-		try {
-			await this.send(
-				contents,
-				"Emulation.setFocusEmulationEnabled",
-				{ enabled: true },
-				{ sessionId },
-			);
-		} catch (error) {
-			// The session exists but is not usable for input: release it rather than
-			// leave an uncached session open on a frame that may still be alive. A
-			// stale session needs no release (Chromium already dropped it).
-			if (
-				!(
-					error instanceof BrowserHostError &&
-					error.data?.reason === FRAME_DETACHED
-				)
-			) {
-				await this.send(contents, "Target.detachFromTarget", {
-					sessionId,
-				}).catch(() => undefined);
-			}
-			throw error;
-		}
 		let sessions = this.frames.get(contents.id);
 		if (!sessions) {
 			sessions = new Map();
@@ -681,6 +749,7 @@ export class CdpPool {
 	private dropFrameSession(webContentsId: number, sessionId: string): void {
 		const sessions = this.frames.get(webContentsId);
 		if (!sessions || !sessionId) return;
+		this.clearFocusEmulation(webContentsId, sessionId);
 		for (const [frameId, cached] of sessions) {
 			if (cached === sessionId) sessions.delete(frameId);
 		}
@@ -807,11 +876,13 @@ export class CdpPool {
 	 */
 	private dropCaptures(webContentsId: number, detachedReason?: string): void {
 		if (detachedReason === undefined) stopLogCapture(webContentsId);
+		clearHostClipboardArm(webContentsId);
 		stopNetworkCapture(webContentsId);
 		abortRecording(webContentsId, detachedReason ?? "detached", {
 			tombstone: detachedReason !== undefined,
 			// `forget`/`detach` end the handle, so an uncollected result dies with it;
-			// the detach EVENT hands a live tab over and must leave it alone.
+			// the detach EVENT (or takeover detach) hands a live tab over and must
+			// leave it alone.
 			clearSettled: detachedReason === undefined,
 		});
 	}
@@ -824,6 +895,7 @@ export class CdpPool {
 		this.attachments.delete(webContentsId);
 		this.subscribers.delete(webContentsId);
 		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
 		this.dropCaptures(webContentsId);
 	}
 
@@ -834,7 +906,39 @@ export class CdpPool {
 		this.attachments.delete(webContentsId);
 		this.subscribers.delete(webContentsId);
 		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
 		this.dropCaptures(webContentsId);
+		await this.releaseDebugger(webContentsId, attachment);
+	}
+
+	/**
+	 * Detach the debugger session cleanly while PRESERVING the `log-capture`
+	 * ring buffer (and its unreported error counts).
+	 *
+	 * Used on `takeOver`: while a human has claimed an agent tab to interact
+	 * with a site or security check, no CDP debugger session stays attached,
+	 * yet `logs` and `console_errors` continue to reflect the tab's history and
+	 * native `console-message` events keep feeding the ring. Any active
+	 * recording is aborted with a tombstone so `record_stop` reports cleanly.
+	 */
+	async detachPreservingLogs(
+		webContentsId: number,
+		reason = "user_takeover",
+	): Promise<void> {
+		const attachment = this.attachments.get(webContentsId);
+		if (attachment) this.releaseListeners(attachment);
+		this.attachments.delete(webContentsId);
+		this.subscribers.delete(webContentsId);
+		this.frames.delete(webContentsId);
+		this.clearFocusEmulation(webContentsId);
+		this.dropCaptures(webContentsId, reason);
+		await this.releaseDebugger(webContentsId, attachment);
+	}
+
+	private async releaseDebugger(
+		webContentsId: number,
+		attachment: Attachment | undefined,
+	): Promise<void> {
 		if (!attachment) return;
 		try {
 			if (attachment.contents.debugger.isAttached()) {

@@ -139,13 +139,7 @@ test("the shim never settles or derives from the page's promise", async () => {
 	reshimmed.CredentialsContainer.prototype.create = function create() {
 		return original;
 	};
-	vm.runInContext(
-		passkeyShimSource("n-2").replace(
-			/Symbol\.for\("[^"]+"\)/,
-			'Symbol("fresh")',
-		),
-		reshimmed.context,
-	);
+	vm.runInContext(passkeyShimSource("n-2"), reshimmed.context);
 	const returned = reshimmed.container.create({ publicKey: {} });
 	assert.equal(returned, original, "the rejected promise is returned as is");
 	await assert.rejects(returned, failure);
@@ -172,21 +166,14 @@ test("settled calls distinguish success from optional NotAllowed recovery", asyn
 	p.CredentialsContainer.prototype.get = function get() {
 		return settled;
 	};
-	// Re-shim over the replaced method with a fresh marker (see the test below).
-	vm.runInContext(
-		passkeyShimSource("abc").replace(/Symbol\.for\("[^"]+"\)/, 'Symbol("m1")'),
-		p.context,
-	);
+	vm.runInContext(passkeyShimSource("abc"), p.context);
 	p.container.get({ publicKey: {} });
 	await p.fire();
 	assert.deepEqual(p.lines, [], "a resolved call is not a hang");
 	p.CredentialsContainer.prototype.create = function create() {
 		return rejected;
 	};
-	vm.runInContext(
-		passkeyShimSource("abc").replace(/Symbol\.for\("[^"]+"\)/, 'Symbol("m2")'),
-		p.context,
-	);
+	vm.runInContext(passkeyShimSource("abc"), p.context);
 	p.container.create({ publicKey: {} });
 	await p.fire();
 	assert.deepEqual(
@@ -331,11 +318,78 @@ test("the shim ignores what is not a passkey request, including conditional medi
 	assert.equal(p.calls.length, 4, "every call still reached the original");
 });
 
-test("running the shim twice does not wrap the wrapper", () => {
-	const p = page("dup");
-	vm.runInContext(passkeyShimSource("dup"), p.context);
-	p.container.create({ publicKey: {} });
-	assert.equal(p.timers.length, 1, "one wrapper, one timer");
+test("the shim leaves zero custom symbols on CredentialsContainer.prototype", () => {
+	const p = page("clean");
+	assert.deepEqual(
+		Object.getOwnPropertySymbols(p.CredentialsContainer.prototype),
+		[],
+		"no custom Symbol.for marker stamped on CredentialsContainer.prototype",
+	);
+	assert.equal(
+		passkeyShimSource("clean").includes("Symbol.for"),
+		false,
+		"source does not reference Symbol.for",
+	);
+});
+
+test("cross-origin iframes without WebAuthn feature policy leave CredentialsContainer untouched", () => {
+	class CredentialsContainer {}
+	const originalCreate = function create() {
+		return Promise.resolve();
+	};
+	const originalGet = function get() {
+		return Promise.resolve();
+	};
+	CredentialsContainer.prototype.create = originalCreate;
+	CredentialsContainer.prototype.get = originalGet;
+
+	const topWindow = {};
+	const iframeWindow = { top: topWindow };
+	const blockedContext = vm.createContext({
+		window: iframeWindow,
+		document: {
+			featurePolicy: {
+				allowsFeature: () => false,
+			},
+		},
+		CredentialsContainer,
+		console: { debug() {} },
+		setTimeout() {},
+	});
+	vm.runInContext(passkeyShimSource("iframe-blocked"), blockedContext);
+	assert.equal(
+		CredentialsContainer.prototype.create,
+		originalCreate,
+		"create is completely untouched in non-WebAuthn cross-origin iframe",
+	);
+	assert.equal(
+		CredentialsContainer.prototype.get,
+		originalGet,
+		"get is completely untouched in non-WebAuthn cross-origin iframe",
+	);
+	assert.deepEqual(
+		Object.getOwnPropertySymbols(CredentialsContainer.prototype),
+		[],
+	);
+
+	// When the iframe explicitly allows publickey-credentials-get, the shim wraps.
+	const allowedContext = vm.createContext({
+		window: iframeWindow,
+		document: {
+			featurePolicy: {
+				allowsFeature: (feature) => feature === "publickey-credentials-get",
+			},
+		},
+		CredentialsContainer,
+		console: { debug() {} },
+		setTimeout() {},
+	});
+	vm.runInContext(passkeyShimSource("iframe-allowed"), allowedContext);
+	assert.notEqual(
+		CredentialsContainer.prototype.get,
+		originalGet,
+		"WebAuthn-enabled iframe is still observed",
+	);
 });
 
 test("the shim survives a page that has no CredentialsContainer", () => {

@@ -1,3 +1,4 @@
+import { PASSKEY_SIGNAL_SENTINEL } from "./passkey-notice";
 import type { LogEntry } from "./protocol";
 
 /**
@@ -241,6 +242,80 @@ function levelForLogEntry(level: unknown): string {
 		default:
 			return "log";
 	}
+}
+
+/** Normalize Electron `console-message` levels (string in Electron 45+, numeric 0..3 legacy). */
+function levelForElectronConsole(level: unknown): string {
+	switch (level) {
+		case "error":
+		case 3:
+			return "error";
+		case "warning":
+		case 2:
+			return "warning";
+		case "info":
+		case 1:
+			return "info";
+		case "debug":
+		case 0:
+			return "log";
+		default:
+			return "log";
+	}
+}
+
+/**
+ * Record one native Electron `webContents` `console-message` into the tab's log
+ * ring buffer without enabling CDP `Runtime.enable`.
+ *
+ * WHY THIS REPLACES `Runtime.enable`: enabling the CDP Runtime domain causes
+ * Chromium to format objects/errors lazily on `console.*` calls, triggering
+ * `Error.prepareStackTrace` / custom `.stack` getter traps that bot detectors
+ * use to identify DevTools automation. Electron's native `console-message`
+ * delivers console output AND uncaught exceptions/rejections (`"Uncaught ..."`)
+ * with zero CDP Runtime overhead. Internal passkey-notice sentinel lines are
+ * filtered here so they do not pollute agent log reads.
+ */
+export function recordConsoleMessage(
+	webContentsId: number,
+	entry: {
+		level: number | string;
+		message: string;
+		lineNumber?: number;
+		sourceId?: string;
+		timestamp?: number;
+	},
+): void {
+	if (!buffers.has(webContentsId)) return;
+	const rawMessage =
+		typeof entry.message === "string"
+			? entry.message
+			: String(entry.message ?? "");
+	if (rawMessage.startsWith(PASSKEY_SIGNAL_SENTINEL)) return;
+	const level = levelForElectronConsole(entry.level);
+	// Chromium delivers uncaught throws and unhandled promise rejections on
+	// `console-message` at level `"error"` prefixed with `"Uncaught "`. Map them
+	// to our literal `"exception"` source so `console_errors.exceptions` keeps
+	// distinguishing uncaught exceptions from `console.error` calls without
+	// copying any page-controlled value into the counters.
+	const source =
+		level === "error" && rawMessage.startsWith("Uncaught ")
+			? "exception"
+			: "console";
+	push(webContentsId, {
+		level,
+		text: clip(rawMessage.trim()),
+		source,
+		url: typeof entry.sourceId === "string" ? entry.sourceId : "",
+		line:
+			typeof entry.lineNumber === "number" && Number.isFinite(entry.lineNumber)
+				? entry.lineNumber
+				: 0,
+		timestamp:
+			typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp)
+				? entry.timestamp
+				: Date.now(),
+	});
 }
 
 /** Render a `Runtime.RemoteObject` argument to a short string WITHOUT evaluating

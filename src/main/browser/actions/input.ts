@@ -663,47 +663,82 @@ export async function click(
 	 * (`actions/clipboard-shim.ts` states it at the mechanism). A view with no shim
 	 * is simply not armed, and the click behaves exactly as it did before.
 	 */
-	// The node lives in the PAGE's own session (the top document, or a same-site frame
-	// whose document is in-process). A node in a child SESSION is an OOPIF, whose
-	// clipboard write the shim does not reach — so it is not armed, and the click
-	// behaves as it always did.
-	const armableTarget = node.sessionId === undefined;
-	// The frame the click actually resolved in: an in-process child frame has its own
-	// id here, the top document has none (`undefined` ⇒ the view's main frame). The
-	// arm admits ONE write for THAT frame only, because an arm for "any frame" would
-	// be the borrowed activation the per-frame rule exists to forbid.
-	if (armableTarget) armHostClipboardWrite(contents.id, node.frame?.frameId);
+	// Main frame only: `profile.ts` admits `clipboard-sanitized-write` only for
+	// `isMainFrame`, and a child frame (in-process or OOPIF) must never borrow
+	// an agent click's clipboard arm.
+	const armableTarget =
+		node.sessionId === undefined && node.frame === undefined;
+	if (armableTarget) armHostClipboardWrite(contents.id);
+	const runWithFocus = <T>(fn: () => Promise<T>): Promise<T> =>
+		ctx.cdp.withFocusEmulation
+			? ctx.cdp.withFocusEmulation(contents, fn, {
+					sessionId: node.sessionId,
+					skipIfFocused: true,
+				})
+			: fn();
+	let interceptingFileChooser = false;
 	try {
-		// In a frame the click runs in the frame's own session: the function reads
-		// `getBoundingClientRect` and dispatches in-page, so its coordinates are
-		// already frame-local and need no translation (ARCH-1).
-		ctx.presence?.burst(record);
-		ctx.presence?.markActuation(record, params);
-		await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
-			objectId: node.objectId,
-			functionDeclaration: CLICK_FUNCTION,
-			returnByValue: true,
+		outcome = await runWithFocus(async () => {
+			// Passing `userGesture: true` below lets Chromium grant transient user
+			// activation so Copy buttons trigger `clipboard-sanitized-write` natively.
+			// Intercept file choosers for the click + settle window so clicking an
+			// `<input type="file">` with `userGesture: true` never pops an OS dialog.
+			await sendIn(
+				ctx,
+				contents,
+				node.sessionId,
+				"Page.setInterceptFileChooserDialog",
+				{ enabled: true },
+			)
+				.then(() => {
+					interceptingFileChooser = true;
+				})
+				.catch(() => undefined);
+			try {
+				// In a frame the click runs in the frame's own session: the function reads
+				// `getBoundingClientRect` and dispatches in-page, so its coordinates are
+				// already frame-local and need no translation (ARCH-1).
+				ctx.presence?.burst(record);
+				ctx.presence?.markActuation(record, params);
+				await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
+					objectId: node.objectId,
+					functionDeclaration: CLICK_FUNCTION,
+					userGesture: true,
+					returnByValue: true,
+				});
+				dispatched = true;
+				// THE PROTECTION WINDOW OPENS HERE, at the dispatch, and is a fact about
+				// the tab from now on (`armed-window.ts`): the per-hop gate around this
+				// command stays armed until 1200 ms from this instant whatever is sent
+				// next and whether or not this click goes on to succeed, and the
+				// clipboard arm expires at the same instant by the host's own clock.
+				// 1200 ms is how long both were held when the click slept that long.
+				ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+				if (armableTarget) {
+					limitHostClipboardArm(contents.id, SETTLE_CAP_MS);
+					// Dropped early by what ends the window early (Take over, the tab
+					// closing); at the deadline it has already expired.
+					ctx.windows?.onEnd(record.tabId, "clipboard-arm", () =>
+						clearHostClipboardArm(contents.id),
+					);
+				}
+				// The answer, unlike the window, waits only until the page has reacted
+				// and gone still, or started to leave. The pointer's click burst is not
+				// tied to it either — it is timed in the page (`presence.ts`).
+				return await settling.wait();
+			} finally {
+				if (interceptingFileChooser) {
+					interceptingFileChooser = false;
+					await sendIn(
+						ctx,
+						contents,
+						node.sessionId,
+						"Page.setInterceptFileChooserDialog",
+						{ enabled: false },
+					).catch(() => undefined);
+				}
+			}
 		});
-		dispatched = true;
-		// THE PROTECTION WINDOW OPENS HERE, at the dispatch, and is a fact about
-		// the tab from now on (`armed-window.ts`): the per-hop gate around this
-		// command stays armed until 1200 ms from this instant whatever is sent
-		// next and whether or not this click goes on to succeed, and the
-		// clipboard arm expires at the same instant by the host's own clock.
-		// 1200 ms is how long both were held when the click slept that long.
-		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
-		if (armableTarget) {
-			limitHostClipboardArm(contents.id, SETTLE_CAP_MS);
-			// Dropped early by what ends the window early (Take over, the tab
-			// closing); at the deadline it has already expired.
-			ctx.windows?.onEnd(record.tabId, "clipboard-arm", () =>
-				clearHostClipboardArm(contents.id),
-			);
-		}
-		// The answer, unlike the window, waits only until the page has reacted
-		// and gone still, or started to leave. The pointer's click burst is not
-		// tied to it either — it is timed in the page (`presence.ts`).
-		outcome = await settling.wait();
 		// Let a started navigation finish loading so the reported url/title
 		// describe the page that actually arrived rather than the one being left.
 		if (outcome.reason === "navigation") load = await settling.loaded(10_000);
@@ -1186,25 +1221,41 @@ async function typeInto(
 	text: string,
 	target: string,
 ): Promise<Record<string, unknown> | null> {
-	const focus = await sendIn<{ result?: { value?: unknown } }>(
-		ctx,
-		contents,
-		node.sessionId,
-		"Runtime.callFunctionOn",
-		{
-			objectId: node.objectId,
-			functionDeclaration: FOCUS_AND_SELECT_FUNCTION,
-			returnByValue: true,
-		},
-	);
-	if (focus?.result?.value === "not_editable") return null;
-	if (focus?.result?.value !== "ready") {
+	// `Input.insertText` (and contenteditable `execCommand('selectAll')`) stalls
+	// on an unfocused view unless focus emulation is active. Acquire it
+	// transiently for this frame session only so the tab does not lie to
+	// `document.hasFocus()` at rest.
+	const runWithFocus = <T>(fn: () => Promise<T>): Promise<T> =>
+		ctx.cdp.withFocusEmulation
+			? ctx.cdp.withFocusEmulation(contents, fn, {
+					sessionId: node.sessionId,
+					skipIfFocused: true,
+				})
+			: fn();
+	const focusOutcome = await runWithFocus(async () => {
+		const focus = await sendIn<{ result?: { value?: unknown } }>(
+			ctx,
+			contents,
+			node.sessionId,
+			"Runtime.callFunctionOn",
+			{
+				objectId: node.objectId,
+				functionDeclaration: FOCUS_AND_SELECT_FUNCTION,
+				returnByValue: true,
+			},
+		);
+		if (focus?.result?.value === "not_editable") return "not_editable";
+		if (focus?.result?.value !== "ready") return "not_focused";
+		await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
+		return "inserted";
+	});
+	if (focusOutcome === "not_editable") return null;
+	if (focusOutcome !== "inserted") {
 		throw new BrowserHostError(
 			"element_not_found",
 			"the editable target could not retain focus, so nothing was typed",
 		);
 	}
-	await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
 	const readBack = await conversationReadBack(ctx, node, contents);
 
 	if (holdsTypedText(readBack, text)) {

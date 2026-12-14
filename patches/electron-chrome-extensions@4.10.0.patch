@@ -185,6 +185,15 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..538c9cfa834d2b735fea2932e47ff0f3
      } catch (error) {
        console.error(`injectExtensionAPIs error (${location.href})`);
        console.error(error);
+@@ -591,7 +658,7 @@
+   };
+ 
+   // src/preload.ts
+-  if (process.type === "service-worker" || location.href.startsWith("chrome-extension://")) {
++  if (String(location?.href || "").startsWith("chrome-extension://")) {
+     injectExtensionAPIs();
+   }
+ })();
 diff --git a/dist/cjs/index.js b/dist/cjs/index.js
 index a91ca8fd07194abb081e9bb35fad0060fefddf91..4777f76c8c5c77a7dfbe7ccc5082f53bd5aeb4cf 100644
 --- a/dist/cjs/index.js

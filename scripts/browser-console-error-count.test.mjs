@@ -13,7 +13,10 @@ import { build } from "esbuild";
  */
 const bundle = await build({
 	stdin: {
-		contents: 'export * from "./src/main/browser/log-capture";',
+		contents: [
+			'export * from "./src/main/browser/log-capture";',
+			'export { PASSKEY_SIGNAL_SENTINEL } from "./src/main/browser/passkey-notice";',
+		].join("\n"),
 		resolveDir: process.cwd(),
 		loader: "ts",
 	},
@@ -25,8 +28,10 @@ const bundle = await build({
 });
 const {
 	CONSOLE_ERROR_COUNT_CAP,
+	PASSKEY_SIGNAL_SENTINEL,
 	drainLogs,
 	logsLevelAdmitsErrors,
+	recordConsoleMessage,
 	routeDebuggerEvent,
 	startLogCapture,
 	stopLogCapture,
@@ -265,4 +270,75 @@ test("which `logs` reads show errors: no filter, `all` and `error` do; any other
 			`level ${JSON.stringify(level)}`,
 		);
 	}
+});
+
+test("recordConsoleMessage captures native Electron console-message levels, skips passkey sentinel, and counts exceptions", () => {
+	const id = capturedTab();
+	// Electron 45 string levels
+	recordConsoleMessage(id, {
+		level: "debug",
+		message: "d",
+		lineNumber: 1,
+		sourceId: "http://127.0.0.1/",
+	});
+	recordConsoleMessage(id, {
+		level: "info",
+		message: "i",
+		lineNumber: 2,
+		sourceId: "http://127.0.0.1/",
+	});
+	recordConsoleMessage(id, {
+		level: "warning",
+		message: "w",
+		lineNumber: 3,
+		sourceId: "http://127.0.0.1/",
+	});
+	recordConsoleMessage(id, {
+		level: "error",
+		message: "console failure",
+		lineNumber: 4,
+		sourceId: "http://127.0.0.1/",
+	});
+	recordConsoleMessage(id, {
+		level: "error",
+		message: "Uncaught TypeError: boom",
+		lineNumber: 5,
+		sourceId: "http://127.0.0.1/",
+	});
+	// Legacy numeric levels (0..3)
+	recordConsoleMessage(id, {
+		level: 3,
+		message: "legacy error",
+		lineNumber: 6,
+		sourceId: "http://127.0.0.1/",
+	});
+	// Internal passkey notice sentinel is filtered out completely.
+	recordConsoleMessage(id, {
+		level: "debug",
+		message: `${PASSKEY_SIGNAL_SENTINEL}00000000-0000-4000-8000-000000000001:get`,
+	});
+	recordConsoleMessage(id, {
+		level: "error",
+		message: `${PASSKEY_SIGNAL_SENTINEL}00000000-0000-4000-8000-000000000001:get`,
+	});
+
+	const entries = drainLogs(id);
+	assert.equal(entries.length, 6);
+	assert.deepEqual(
+		entries.map((e) => [e.level, e.source, e.text]),
+		[
+			["log", "console", "d"],
+			["info", "console", "i"],
+			["warning", "console", "w"],
+			["error", "console", "console failure"],
+			["error", "exception", "Uncaught TypeError: boom"],
+			["error", "console", "legacy error"],
+		],
+	);
+	assert.deepEqual(takeConsoleErrorCounts(id), { errors: 2, exceptions: 1 });
+
+	// Uncaptured tab ignores messages cleanly.
+	stopLogCapture(id);
+	recordConsoleMessage(id, { level: "error", message: "after stop" });
+	assert.equal(takeConsoleErrorCounts(id), null);
 });

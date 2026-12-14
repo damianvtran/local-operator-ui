@@ -43,6 +43,10 @@ import {
 	presentPopupWindow,
 } from "../window-raise";
 import { providerFrameFocused } from "./actions/auth-prompt-input";
+import {
+	clearHostClipboardArm,
+	consumeHostClipboardArm,
+} from "./actions/clipboard-shim";
 import { ISOLATED_WORLD_ID } from "./actions/page";
 import { discardRecordingForAuthPrompt } from "./actions/recording";
 import {
@@ -109,7 +113,12 @@ import {
 	StartupRollback,
 	startWithRetries,
 } from "./lifecycle";
-import { startLogCapture, stopLogCapture } from "./log-capture";
+import {
+	hasLogCapture,
+	recordConsoleMessage,
+	startLogCapture,
+	stopLogCapture,
+} from "./log-capture";
 import {
 	MediaPermissions,
 	SYSTEM_SETTINGS_URL,
@@ -411,6 +420,13 @@ app.on("before-quit", () => {
  * the caller retains its original app-window action, never a global tab binding. */
 /** A frame URL the passkey shim may be injected into. */
 const HTTP_URL = /^https?:/i;
+
+/** Transient human activation window (ms) for native `clipboard-sanitized-write`
+ * on agent-owned tabs, matching Chromium's 5 s user activation lifetime. */
+const HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS = 5_000;
+
+/** Cap per-tab passkey frame tracking so pages creating iframes stay bounded. */
+const MAX_PASSKEY_FRAME_STATE = 128;
 
 /** The pre-existing app zoom listener is registered before the browser hook.
  * Route its browser-owned zoom keys here FIRST, including rejected repeats/IME,
@@ -720,6 +736,9 @@ async function initializeBrowserHost(
 			throw new Error("The browser window closed during startup.");
 	};
 	try {
+		// Safeguard: ensure Worker/ServiceWorker contexts inherit the reduced UA
+		// even if the browser host is initialized independently of main startup.
+		app.userAgentFallback = browserUserAgent();
 		// The session is resolved ONCE, before any view exists. `session
 		// .fromPartition` returns the same object for the same `persist:` name, so
 		// "one jar shared by every tab" is Chromium's mechanism rather than this
@@ -754,6 +773,10 @@ async function initializeBrowserHost(
 		 * handlers exist for (the user agent must be set before any view exists).
 		 */
 		let registryForDownloads: TabRegistry | null = null;
+		let hostForFocus: BrowserHost | null = null;
+		/** Monotonic `performance.now()` of the last real (non-synthetic) human
+		 * pointer/key activation per `webContentsId`, cleared on navigation/close. */
+		const lastHumanActivationAt = new Map<number, number>();
 		/**
 		 * The webContents id of the tab that opened each popup WINDOW this host created.
 		 *
@@ -838,22 +861,30 @@ async function initializeBrowserHost(
 		const detachSessionHandlers = installBrowserSessionHandlers(
 			browserSession,
 			{
+				allowClipboardWrite: (webContentsId) => {
+					const record = registryForDownloads?.byWebContents(webContentsId);
+					if (!record) return false;
+					// User tabs rely on Chromium's native focus + transient activation
+					// gate (`clipboard-read` remains denied, so gesture-less writes fail).
+					if (record.owner === "user") return true;
+					// Agent tabs require either a live single-use click arm OR a recent
+					// non-synthetic human pointer/key activation in this focused window.
+					if (consumeHostClipboardArm(webContentsId)) return true;
+					const activatedAt = lastHumanActivationAt.get(webContentsId);
+					return (
+						activatedAt !== undefined &&
+						performance.now() - activatedAt <=
+							HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS
+					);
+				},
 				media: {
 					request: (input, callback) =>
 						mediaPermissions.request(input, callback),
 					check: (input) => mediaPermissions.check(input),
 				},
 				onPermissionRequested: (details) => {
-					// The session DENIES every permission except a user-allowed camera/
-					// microphone (see `installBrowserSessionHandlers`);
-					// this log is what makes a page that needs one produce a visible trace
-					// anyway. The line names the permission, WHICH of Electron's two handlers
-					// asked, and the answer: "denied" without those three facts is the
-					// unhelpful version, and `clipboard-read` arriving for a page's Copy
-					// button is exactly the reading that explained why a permission grant
-					// could not fix it (the write is served by `actions/clipboard-shim.ts`).
-					// `media` names its devices (review R3): a camera check denied after
-					// a microphone grant is correct, and the line now reads so.
+					// Report every permission ask (handler, permission, origin, answer)
+					// so site permission behaviour is always diagnosable in the app log.
 					const devices = details.mediaTypes
 						? ` [${details.mediaTypes.join(",") || "unnamed"}]`
 						: "";
@@ -1183,7 +1214,20 @@ async function initializeBrowserHost(
 				return { origin: frame.origin, embedded: frame.parent !== null };
 			},
 		});
-		const cdp = new CdpPool({ log });
+		const cdp = new CdpPool({
+			log,
+			isFocused: (webContentsId) => {
+				if (options.window.isDestroyed() || !options.window.isFocused()) {
+					return false;
+				}
+				const focusedTabId = hostForFocus?.focusedPageTabId;
+				if (focusedTabId === null || focusedTabId === undefined) return false;
+				return (
+					registryForDownloads?.get(focusedTabId)?.view.webContents.id ===
+					webContentsId
+				);
+			},
+		});
 		rollback.add(() => cdp.close());
 		/**
 		 * Popup windows an agent's page opened, held hidden until the user clicks
@@ -1676,7 +1720,6 @@ async function initializeBrowserHost(
 					const record = registry.create({ owner: "user", activate });
 					try {
 						await record.view.webContents.loadURL(url.href);
-						await cdp.attach(record.view.webContents);
 					} catch (error) {
 						registry.destroy(record.tabId);
 						throw error;
@@ -1742,7 +1785,6 @@ async function initializeBrowserHost(
 					const record = registry.create({ owner: "user", activate: true });
 					try {
 						await record.view.webContents.loadURL(`${WEBSTORE_ORIGIN}/`);
-						await cdp.attach(record.view.webContents);
 					} catch {
 						// R1-5: no empty tab left behind (mirrors createTab above).
 						registry.destroy(record.tabId);
@@ -2030,6 +2072,7 @@ async function initializeBrowserHost(
 					}
 				: undefined,
 		});
+		hostForFocus = host;
 		presenceLayoutChanged = () => host.presenceController.renderingChanged();
 		forgetPresence = (tabId) => host.presenceController.forget(tabId);
 		forgetOpenedTabs = (tabId) => host.forgetOpenedTabs(tabId);
@@ -2682,19 +2725,53 @@ async function initializeBrowserHost(
 			 * from Electron's event, not from the message, so the origin the user is shown
 			 * is the requesting frame's real one. `frame.parent !== null` marks an embedded
 			 * frame. Main only READS the line; nothing is sent back into the page.
+			 *
+			 * Idempotency per navigation commit is tracked HERE in main rather than via a
+			 * Symbol on `CredentialsContainer.prototype`: `did-frame-finish-load` only
+			 * retries when `did-frame-navigate` did not succeed for the same commit.
 			 */
-			const injectPasskeyShim = (frame: WebFrameMain | undefined | null) => {
-				if (!frame || frame.isDestroyed()) return;
+			const passkeyFrameState = new Map<
+				string,
+				{
+					generation: number;
+					state: "pending" | "done" | "failed";
+					retryOnFailure: boolean;
+				}
+			>();
+			const rememberPasskeyFrame = (
+				frameKey: string,
+				entry: {
+					generation: number;
+					state: "pending" | "done" | "failed";
+					retryOnFailure: boolean;
+				},
+			) => {
+				passkeyFrameState.delete(frameKey);
+				passkeyFrameState.set(frameKey, entry);
+				while (passkeyFrameState.size > MAX_PASSKEY_FRAME_STATE) {
+					const oldest = passkeyFrameState.keys().next().value;
+					if (oldest === undefined) break;
+					passkeyFrameState.delete(oldest);
+				}
+			};
+			const injectPasskeyShim = (
+				frame: WebFrameMain | undefined | null,
+				frameKey: string,
+				generation: number,
+			) => {
 				// http(s) documents only: `about:blank`, `file:` and extension pages have
 				// no origin the notice could name, and nothing there needs a notice.
-				if (!HTTP_URL.test(frame.url)) return;
+				if (!frame || frame.isDestroyed() || !HTTP_URL.test(frame.url)) {
+					const current = passkeyFrameState.get(frameKey);
+					if (current && current.generation === generation) {
+						current.state = "failed";
+					}
+					return;
+				}
 				frame
 					.executeJavaScript(
 						passkeyShimSource(
-							passkeyNotices.nonceFor(
-								tabId,
-								`${frame.processId}:${frame.routingId}`,
-							),
+							passkeyNotices.nonceFor(tabId, frameKey),
 							// Pending is observed in BOTH gate states: a configured
 							// Touch ID authenticator does not serve every request
 							// (usb/hybrid-only allowCredentials never reach it).
@@ -2703,10 +2780,35 @@ async function initializeBrowserHost(
 								: PASSKEY_PENDING_MS,
 						),
 					)
-					.catch(() => {
-						// A frame that navigated or died mid-injection: the next commit or
-						// finish-load injects again, and the shim is only a courtesy.
-					});
+					.then(
+						() => {
+							const current = passkeyFrameState.get(frameKey);
+							if (current && current.generation === generation) {
+								current.state = "done";
+								current.retryOnFailure = false;
+							}
+						},
+						() => {
+							// A frame that navigated or died mid-injection: if finish-load
+							// already arrived while this commit's injection was pending,
+							// retry once; otherwise finish-load will see `state === "failed"`.
+							const current = passkeyFrameState.get(frameKey);
+							if (!current || current.generation !== generation) return;
+							current.state = "failed";
+							if (current.retryOnFailure) {
+								current.retryOnFailure = false;
+								const nextGeneration = current.generation + 1;
+								current.generation = nextGeneration;
+								current.state = "pending";
+								const [pid, rid] = frameKey.split(":").map(Number);
+								injectPasskeyShim(
+									webFrameMain.fromId(pid, rid),
+									frameKey,
+									nextGeneration,
+								);
+							}
+						},
+					);
 			};
 			contents.on(
 				"did-frame-navigate",
@@ -2719,24 +2821,54 @@ async function initializeBrowserHost(
 					frameProcessId,
 					frameRoutingId,
 				) => {
+					const frameKey = `${frameProcessId}:${frameRoutingId}`;
+					const generation =
+						(passkeyFrameState.get(frameKey)?.generation ?? 0) + 1;
+					rememberPasskeyFrame(frameKey, {
+						generation,
+						state: "pending",
+						retryOnFailure: false,
+					});
 					injectPasskeyShim(
 						webFrameMain.fromId(frameProcessId, frameRoutingId),
+						frameKey,
+						generation,
 					);
-					// A frame navigating away may be the prompt closing.
 				},
 			);
 			contents.on(
 				"did-frame-finish-load",
 				(_event, _isMainFrame, frameProcessId, frameRoutingId) => {
+					const frameKey = `${frameProcessId}:${frameRoutingId}`;
+					const current = passkeyFrameState.get(frameKey);
+					if (current?.state === "done") return;
+					if (current?.state === "pending") {
+						current.retryOnFailure = true;
+						return;
+					}
+					const generation = (current?.generation ?? 0) + 1;
+					rememberPasskeyFrame(frameKey, {
+						generation,
+						state: "pending",
+						retryOnFailure: false,
+					});
 					injectPasskeyShim(
 						webFrameMain.fromId(frameProcessId, frameRoutingId),
+						frameKey,
+						generation,
 					);
 				},
 			);
 			contents.on("console-message", (event) => {
-				// ONLY the message is used: the event's `frame` is the top frame even for a
-				// child's line (measured), so the frame is resolved from the nonce instead.
-				const { message } = event as unknown as { message: string };
+				// ONLY the message is used for passkey attribution: the event's `frame`
+				// is the top frame even for a child's line (measured), so the frame is
+				// resolved from the nonce instead.
+				const { message, level, lineNumber, sourceId } = event as unknown as {
+					message: string;
+					level: string | number;
+					lineNumber?: number;
+					sourceId?: string;
+				};
 				if (passkeyNotices.observe(tabId, message)) {
 					// LATE CORROBORATION (review B5): 1Password's generic host document
 					// is admitted before the page's pending `credentials.get()` is
@@ -2746,6 +2878,17 @@ async function initializeBrowserHost(
 					if (passkeyNotices.pendingFor(tabId))
 						authRequests.corroborate(contents.id);
 					notifyChanged();
+				}
+				// Native Electron console capture replaces CDP `Runtime.enable` so
+				// agent tabs capture console output and uncaught exceptions without
+				// triggering V8 Error.prepareStackTrace traps.
+				if (hasLogCapture(contents.id)) {
+					recordConsoleMessage(contents.id, {
+						level,
+						message,
+						lineNumber,
+						sourceId,
+					});
 				}
 			});
 			/*
@@ -2803,6 +2946,11 @@ async function initializeBrowserHost(
 						!options.window.isDestroyed() && options.window.isFocused(),
 					active: registry.activeTab?.tabId === tabId,
 				};
+				// Track real human pointer activation for native clipboard-sanitized-write
+				// on agent-owned tabs (e.g. a person clicking a Copy button directly).
+				if (!gesture.synthetic && gesture.windowFocused) {
+					lastHumanActivationAt.set(contents.id, performance.now());
+				}
 				if (mouse.type === "mouseDown") engagement.pagePressed(tabId, gesture);
 				else engagement.pageReleased(tabId, gesture);
 			});
@@ -3131,6 +3279,13 @@ async function initializeBrowserHost(
 						tabId,
 						cdp.isDispatchingKey(contents.id),
 					);
+					if (
+						!cdp.isDispatchingInput(contents.id) &&
+						!options.window.isDestroyed() &&
+						options.window.isFocused()
+					) {
+						lastHumanActivationAt.set(contents.id, performance.now());
+					}
 				}
 				const record = registry.get(tabId);
 				const owns =
@@ -3237,10 +3392,17 @@ async function initializeBrowserHost(
 				// admitted without a handle; nothing else ends such a request (review
 				// R10/Q5: no production caller reached `committed` before).
 				authRequests.committed(contents.id);
+				// Clear any human clipboard activation or agent click arm on navigation
+				// so the new document never inherits the prior document's gesture.
+				lastHumanActivationAt.delete(contents.id);
+				clearHostClipboardArm(contents.id);
 				// Returning to an approved site must not expose logs buffered while
 				// an autonomous unapproved document occupied this same WebContents.
+				// Only agent-owned tabs retain a log capture ring across navigations.
 				stopLogCapture(contents.id);
-				startLogCapture(contents.id);
+				if (registry.get(tabId)?.owner === "agent") {
+					startLogCapture(contents.id);
+				}
 				log(`[browser] tab ${tabId} navigation committed`);
 				// The suggestion history records every committed top-level navigation;
 				// the store drops anything that is not HTTP(S), so `about:blank` and a
@@ -3275,6 +3437,9 @@ async function initializeBrowserHost(
 					if (token) approvals.forgetDocument(token);
 					registry.forget(tabId);
 				}
+				passkeyFrameState.clear();
+				lastHumanActivationAt.delete(contents.id);
+				clearHostClipboardArm(contents.id);
 				passkeyNotices.forget(tabId);
 				mediaPermissions.forget(tabId);
 				// A focus fact must not outlive the view whose focus it recorded.
@@ -3526,7 +3691,9 @@ async function initializeBrowserHost(
 						registry.destroy(created.tabId);
 						return;
 					}
-					await cdp.attach(contents).catch(() => {});
+					if (registry.get(created.tabId)?.owner === "agent") {
+						await cdp.attach(contents).catch(() => {});
+					}
 				})
 				.finally(() => notifyChanged());
 		}

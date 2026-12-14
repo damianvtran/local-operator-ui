@@ -125,6 +125,7 @@ import {
 	CONSENT_ATTENTION_CHANNEL,
 	type ConsentAttentionPayload,
 } from "./browser/consent-click";
+import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
 import { consoleCaptureUrlFor } from "./console/capture-url";
 import {
@@ -3014,6 +3015,12 @@ app
 	.then(async () => {
 		// Set app user model id for windows
 		electronApp.setAppUserModelId("com.local-operator");
+
+		// Set the process-wide fallback UA BEFORE any session, window, or view
+		// exists so SharedWorker and ServiceWorker contexts inherit the reduced
+		// Chrome-shaped UA instead of Electron's default (which carries Electron/
+		// and the app name).
+		app.userAgentFallback = browserUserAgent();
 
 		/*
 		 * SESSION-LEVEL GUARDS, installed once before any window exists (UI

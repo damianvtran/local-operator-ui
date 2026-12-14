@@ -219,6 +219,354 @@ export function parseAcceptCh(values: string[] | undefined): Set<string> {
 	return names;
 }
 
+/**
+ * `Permissions-Policy` directive names for high-entropy User-Agent Client Hints,
+ * mapped to their lowercase HTTP header names.
+ */
+const PERMISSIONS_POLICY_CLIENT_HINTS: Readonly<Record<string, string>> = {
+	"ch-ua-arch": "sec-ch-ua-arch",
+	"ch-ua-bitness": "sec-ch-ua-bitness",
+	"ch-ua-full-version": "sec-ch-ua-full-version",
+	"ch-ua-full-version-list": "sec-ch-ua-full-version-list",
+	"ch-ua-model": "sec-ch-ua-model",
+	"ch-ua-platform-version": "sec-ch-ua-platform-version",
+	"ch-ua-wow64": "sec-ch-ua-wow64",
+	"ch-ua-form-factors": "sec-ch-ua-form-factors",
+};
+
+/** Parsed `Permissions-Policy` rules for client hints: lowercase `sec-ch-ua-*`
+ * header name -> `"*"` (wildcard) or an allowlist of `"self"` / normalized
+ * trustworthy origins. */
+export type PermissionsPolicyClientHints = Map<string, "*" | Set<string>>;
+
+const DICT_KEY_START = /^[A-Za-z*]$/;
+const DICT_KEY_CHAR = /^[A-Za-z0-9_.*-]$/;
+const TOKEN_CHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z:/]$/;
+
+/** Normalize a quoted Permissions-Policy origin string to a trustworthy http(s)
+ * origin, or null if malformed / non-trustworthy. */
+function trustworthyPolicyOrigin(raw: string): string | null {
+	if (!isPotentiallyTrustworthy(raw)) return null;
+	try {
+		const url = new URL(raw);
+		if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+		return url.origin;
+	} catch {
+		return null;
+	}
+}
+
+/** Skip RFC 8941 OWS (SP / HTAB). */
+function skipOws(input: string, start: number): number {
+	let i = start;
+	while (i < input.length && (input[i] === " " || input[i] === "\t")) i += 1;
+	return i;
+}
+
+/** Advance past the rest of a dictionary member (respecting quotes and parens)
+ * to the next top-level `,` or end of string. */
+function skipToNextMember(input: string, start: number): number {
+	let i = start;
+	let inQuotes = false;
+	let parenDepth = 0;
+	while (i < input.length) {
+		const ch = input[i];
+		if (inQuotes) {
+			if (ch === "\\" && i + 1 < input.length) {
+				i += 2;
+				continue;
+			}
+			if (ch === '"') inQuotes = false;
+			i += 1;
+			continue;
+		}
+		if (ch === '"') {
+			inQuotes = true;
+		} else if (ch === "(") {
+			parenDepth += 1;
+		} else if (ch === ")" && parenDepth > 0) {
+			parenDepth -= 1;
+		} else if (ch === "," && parenDepth === 0) {
+			return i + 1;
+		}
+		i += 1;
+	}
+	return i;
+}
+
+/** Parse one RFC 8941 quoted string starting at `"`, returning its unescaped
+ * value and next index, or null on unterminated / invalid control chars. */
+function readQuotedString(
+	input: string,
+	start: number,
+): { value: string; next: number } | null {
+	if (input[start] !== '"') return null;
+	let i = start + 1;
+	let out = "";
+	while (i < input.length) {
+		const ch = input[i];
+		const code = ch.charCodeAt(0);
+		if (ch === "\\") {
+			if (i + 1 >= input.length) return null;
+			const escaped = input[i + 1];
+			if (escaped !== '"' && escaped !== "\\") return null;
+			out += escaped;
+			i += 2;
+			continue;
+		}
+		if (ch === '"') return { value: out, next: i + 1 };
+		if (code < 0x20 || code > 0x7e) return null;
+		out += ch;
+		i += 1;
+	}
+	return null;
+}
+
+/** Skip optional RFC 8941 `;key[=value]` parameters until one of the stop chars. */
+function skipParameters(
+	input: string,
+	start: number,
+	insideInnerList: boolean,
+): { next: number; ok: boolean } {
+	let i = start;
+	while (i < input.length && input[i] === ";") {
+		i = skipOws(input, i + 1);
+		if (i >= input.length || !DICT_KEY_START.test(input[i])) {
+			return { next: i, ok: false };
+		}
+		while (i < input.length && DICT_KEY_CHAR.test(input[i])) i += 1;
+		if (i < input.length && input[i] === "=") {
+			i += 1;
+			if (i >= input.length) return { next: i, ok: false };
+			if (input[i] === '"') {
+				const parsed = readQuotedString(input, i);
+				if (!parsed) return { next: i, ok: false };
+				i = parsed.next;
+			} else {
+				const valueStart = i;
+				while (
+					i < input.length &&
+					input[i] !== ";" &&
+					input[i] !== "," &&
+					input[i] !== " " &&
+					input[i] !== "\t" &&
+					(!insideInnerList || input[i] !== ")")
+				) {
+					i += 1;
+				}
+				if (i === valueStart) return { next: i, ok: false };
+			}
+		}
+	}
+	return { next: i, ok: true };
+}
+
+/**
+ * Parse `Permissions-Policy` response headers (RFC 8941 Structured Headers
+ * Dictionary) for the `ch-ua-*` high-entropy client hint directives.
+ *
+ * Supports `*` -> `"*"`, `()` -> empty `Set`, `(self "https://origin" ...)` ->
+ * `Set` containing `"self"` and normalized trustworthy origins, plus bare
+ * `self` / quoted origin items. Fails closed on malformed items or untrustworthy
+ * origins so a broken policy never widens cross-origin delegation.
+ */
+export function parsePermissionsPolicyClientHints(
+	headers: string[] | undefined,
+): PermissionsPolicyClientHints {
+	const result: PermissionsPolicyClientHints = new Map();
+	for (const header of headers ?? []) {
+		let i = 0;
+		while (i < header.length) {
+			i = skipOws(header, i);
+			if (i >= header.length) break;
+			if (header[i] === ",") {
+				i += 1;
+				continue;
+			}
+			const keyStart = i;
+			if (!DICT_KEY_START.test(header[i])) {
+				i = skipToNextMember(header, i);
+				continue;
+			}
+			while (i < header.length && DICT_KEY_CHAR.test(header[i])) i += 1;
+			const key = header.slice(keyStart, i).toLowerCase();
+			const mappedHeader = PERMISSIONS_POLICY_CLIENT_HINTS[key];
+			if (i >= header.length || header[i] !== "=") {
+				// Bare boolean member without `=`: fail closed for any recognized hint.
+				if (mappedHeader) result.delete(mappedHeader);
+				i = skipToNextMember(header, i);
+				continue;
+			}
+			i += 1; // consume `=`
+			if (!mappedHeader) {
+				i = skipToNextMember(header, i);
+				continue;
+			}
+			let rule: "*" | Set<string> | null = null;
+			if (i < header.length && header[i] === "*") {
+				i += 1;
+				const afterParams = skipParameters(header, i, false);
+				if (afterParams.ok) {
+					i = skipOws(header, afterParams.next);
+					if (i >= header.length || header[i] === ",") {
+						rule = "*";
+						if (header[i] === ",") i += 1;
+					}
+				}
+			} else if (i < header.length && header[i] === "(") {
+				i += 1;
+				const origins = new Set<string>();
+				let listOk = true;
+				for (;;) {
+					i = skipOws(header, i);
+					if (i >= header.length) {
+						listOk = false;
+						break;
+					}
+					if (header[i] === ")") {
+						i += 1;
+						break;
+					}
+					if (header[i] === '"') {
+						const parsed = readQuotedString(header, i);
+						if (!parsed) {
+							listOk = false;
+							break;
+						}
+						i = parsed.next;
+						const afterItem = skipParameters(header, i, true);
+						if (!afterItem.ok) {
+							listOk = false;
+							break;
+						}
+						i = afterItem.next;
+						const normalized = trustworthyPolicyOrigin(parsed.value);
+						if (normalized) origins.add(normalized);
+					} else {
+						const tokenStart = i;
+						while (i < header.length && TOKEN_CHAR.test(header[i])) i += 1;
+						if (i === tokenStart) {
+							listOk = false;
+							break;
+						}
+						const token = header.slice(tokenStart, i);
+						const afterItem = skipParameters(header, i, true);
+						if (!afterItem.ok) {
+							listOk = false;
+							break;
+						}
+						i = afterItem.next;
+						if (token === "self") origins.add("self");
+					}
+					if (
+						i < header.length &&
+						header[i] !== " " &&
+						header[i] !== "\t" &&
+						header[i] !== ")"
+					) {
+						listOk = false;
+						break;
+					}
+				}
+				if (listOk) {
+					const afterList = skipParameters(header, i, false);
+					if (afterList.ok) {
+						i = skipOws(header, afterList.next);
+						if (i >= header.length || header[i] === ",") {
+							rule = origins;
+							if (header[i] === ",") i += 1;
+						}
+					}
+				}
+			} else if (i < header.length && header[i] === '"') {
+				const parsed = readQuotedString(header, i);
+				if (parsed) {
+					const afterParams = skipParameters(header, parsed.next, false);
+					if (afterParams.ok) {
+						i = skipOws(header, afterParams.next);
+						if (i >= header.length || header[i] === ",") {
+							const origins = new Set<string>();
+							const normalized = trustworthyPolicyOrigin(parsed.value);
+							if (normalized) origins.add(normalized);
+							rule = origins;
+							if (header[i] === ",") i += 1;
+						}
+					}
+				}
+			} else {
+				const tokenStart = i;
+				while (i < header.length && TOKEN_CHAR.test(header[i])) i += 1;
+				const token = header.slice(tokenStart, i);
+				if (token === "self") {
+					const afterParams = skipParameters(header, i, false);
+					if (afterParams.ok) {
+						i = skipOws(header, afterParams.next);
+						if (i >= header.length || header[i] === ",") {
+							rule = new Set(["self"]);
+							if (header[i] === ",") i += 1;
+						}
+					}
+				}
+			}
+			if (rule !== null) {
+				result.set(mappedHeader, rule);
+			} else {
+				// Malformed directive: clear any earlier entry for this hint so we
+				// always fail closed on cross-origin delegation.
+				result.delete(mappedHeader);
+				i = skipToNextMember(header, i);
+			}
+		}
+	}
+	return result;
+}
+
+/**
+ * Compute the high-entropy client hints to attach for a request to `origin`
+ * under top-level document `topOrigin`, combining the top-level origin's
+ * `Accept-CH` opt-in with the document's `Permissions-Policy`.
+ *
+ * Matches Chrome semantics:
+ * - Same-origin (`origin === topOrigin`): all hints in `optedIn` EXCEPT any
+ *   hint whose `docPolicy` explicitly restricts it without `"self"`, `"*"`, or
+ *   `origin`.
+ * - Cross-origin (`origin !== topOrigin`): only hints in `optedIn` whose
+ *   `docPolicy` explicitly permits `origin` (`"*"` or `Set.has(origin)`).
+ */
+export function delegatedHintsFor(
+	origin: string | null,
+	topOrigin: string | null,
+	optedIn: Set<string> | undefined,
+	docPolicy: PermissionsPolicyClientHints | undefined,
+): Set<string> | undefined {
+	if (!origin || !topOrigin || !optedIn || optedIn.size === 0) return undefined;
+	if (origin === topOrigin) {
+		if (!docPolicy || docPolicy.size === 0) return optedIn;
+		const allowed = new Set<string>();
+		for (const hint of optedIn) {
+			const rule = docPolicy.get(hint);
+			if (
+				rule === undefined ||
+				rule === "*" ||
+				rule.has("self") ||
+				rule.has(origin)
+			) {
+				allowed.add(hint);
+			}
+		}
+		return allowed.size > 0 ? allowed : undefined;
+	}
+	if (!docPolicy || docPolicy.size === 0) return undefined;
+	const allowed = new Set<string>();
+	for (const hint of optedIn) {
+		const rule = docPolicy.get(hint);
+		if (rule === "*" || rule?.has(origin)) {
+			allowed.add(hint);
+		}
+	}
+	return allowed.size > 0 ? allowed : undefined;
+}
+
 /** 127.0.0.0/8, which Chromium treats as loopback (potentially trustworthy). */
 const LOOPBACK_V4 = /^127\.\d+\.\d+\.\d+$/;
 
@@ -367,11 +715,14 @@ export function topLevelOrigin(details: {
  * in and then read the hints back on every site it is embedded in — passive
  * cross-site fingerprinting, and an unpartitioned per-origin storage channel (the
  * set of hints it asked for is state it writes and reads back), neither of which
- * Chrome allows. So: only `mainFrame` responses opt in, and high-entropy hints go
- * only to a request whose origin IS the top-level document's origin and that
- * origin opted in. Subframes and third parties get the low-entropy trio only;
- * Permissions-Policy delegation is not implemented (deferred, round 1 N1), which
- * sends fewer hints than Chrome would — safe, and never a different identity.
+ * Chrome allows. So: only `mainFrame` responses opt in (and an empty `Accept-CH`
+ * clears the origin's opt-in); high-entropy hints go to same-origin requests
+ * unless restricted by the document's `Permissions-Policy`, and to cross-origin
+ * subframes/subresources ONLY when the top-level document BOTH opted in via
+ * `Accept-CH` AND explicitly delegated that `ch-ua-*` hint to the target origin
+ * via its own `Permissions-Policy` header (cleared/replaced on every mainFrame
+ * navigation and on `forget()`). Subframe `Accept-CH` and `Permissions-Policy`
+ * headers are ignored (invariant S1-1).
  *
  * ONE LISTENER PER EVENT PER SESSION is Electron's rule for `webRequest`, so this
  * must stay the only `onBeforeSendHeaders`/`onHeadersReceived` caller on the
@@ -392,23 +743,59 @@ export function installClientHints(
 	}
 	/** top-level origin -> hint names it asked for by `Accept-CH`, this process lifetime. */
 	const acceptCh = new Map<string, Set<string>>();
+	/** webContentsId -> top-level document's `Permissions-Policy` for `ch-ua-*` delegation. */
+	const docPolicies = new Map<
+		number,
+		{ topOrigin: string; policy: PermissionsPolicyClientHints }
+	>();
 	let driftReported = false;
 
 	browserSession.webRequest.onHeadersReceived((details, callback) => {
 		if (details.resourceType === "mainFrame") {
 			const origin = originOf(details.url);
+			const trustworthy = Boolean(
+				origin && isPotentiallyTrustworthy(details.url),
+			);
 			const accept = details.responseHeaders
 				? Object.entries(details.responseHeaders).find(
 						([key]) => key.toLowerCase() === "accept-ch",
 					)?.[1]
 				: undefined;
-			if (origin && accept && isPotentiallyTrustworthy(details.url)) {
-				// Re-inserting moves the origin to the newest end for the cap.
+			if (origin && trustworthy && accept !== undefined) {
+				const parsed = parseAcceptCh(accept);
 				acceptCh.delete(origin);
-				acceptCh.set(origin, parseAcceptCh(accept));
-				if (acceptCh.size > MAX_OPTED_IN_ORIGINS) {
-					const oldest = acceptCh.keys().next().value;
-					if (oldest !== undefined) acceptCh.delete(oldest);
+				// An empty `Accept-CH` header clears the origin's remembered opt-in.
+				if (parsed.size > 0) {
+					acceptCh.set(origin, parsed);
+					if (acceptCh.size > MAX_OPTED_IN_ORIGINS) {
+						const oldest = acceptCh.keys().next().value;
+						if (oldest !== undefined) acceptCh.delete(oldest);
+					}
+				}
+			}
+			// Replace or clear this tab's document Permissions-Policy on every mainFrame
+			// response so cross-origin delegation never leaks across navigations.
+			if (typeof details.webContentsId === "number") {
+				docPolicies.delete(details.webContentsId);
+				if (origin && trustworthy) {
+					const permPolicy = details.responseHeaders
+						? Object.entries(details.responseHeaders).find(
+								([key]) => key.toLowerCase() === "permissions-policy",
+							)?.[1]
+						: undefined;
+					if (permPolicy !== undefined) {
+						const policy = parsePermissionsPolicyClientHints(permPolicy);
+						if (policy.size > 0) {
+							docPolicies.set(details.webContentsId, {
+								topOrigin: origin,
+								policy,
+							});
+							if (docPolicies.size > MAX_OPTED_IN_ORIGINS) {
+								const oldest = docPolicies.keys().next().value;
+								if (oldest !== undefined) docPolicies.delete(oldest);
+							}
+						}
+					}
 				}
 			}
 		}
@@ -430,12 +817,22 @@ export function installClientHints(
 		}
 		const origin = originOf(details.url);
 		const top = topLevelOrigin(details);
+		const optedIn = top ? acceptCh.get(top) : undefined;
+		// A new mainFrame navigation starts a fresh document and is never
+		// constrained by the departing document's Permissions-Policy.
+		const docEntry =
+			details.resourceType !== "mainFrame" &&
+			typeof details.webContentsId === "number"
+				? docPolicies.get(details.webContentsId)
+				: undefined;
+		const docPolicy =
+			docEntry && docEntry.topOrigin === top ? docEntry.policy : undefined;
 		callback({
 			requestHeaders: withClientHints(
 				details.url,
 				details.requestHeaders,
 				hints,
-				origin && origin === top ? acceptCh.get(origin) : undefined,
+				delegatedHintsFor(origin, top, optedIn, docPolicy),
 			),
 		});
 	});
@@ -448,10 +845,17 @@ export function installClientHints(
 				installed.delete(browserSession);
 		},
 		forget: (origin) => {
-			if (origin === undefined) acceptCh.clear();
-			else {
+			if (origin === undefined) {
+				acceptCh.clear();
+				docPolicies.clear();
+			} else {
 				const key = originOf(origin);
-				if (key) acceptCh.delete(key);
+				if (key) {
+					acceptCh.delete(key);
+					for (const [wcId, entry] of docPolicies) {
+						if (entry.topOrigin === key) docPolicies.delete(wcId);
+					}
+				}
 			}
 		},
 	};

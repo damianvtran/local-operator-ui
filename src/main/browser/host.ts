@@ -49,7 +49,11 @@ import {
 	internalDocumentUrl,
 	internalPageOf,
 } from "./internal-pages";
-import { logsLevelAdmitsErrors, takeConsoleErrorCounts } from "./log-capture";
+import {
+	logsLevelAdmitsErrors,
+	startLogCapture,
+	takeConsoleErrorCounts,
+} from "./log-capture";
 import { type OpenedChildKind, OpenedTabsLedger } from "./opened-tabs";
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
@@ -308,6 +312,29 @@ const NOTED_METHODS: ReadonlySet<string> = new Set([
 const RECORDING_BOUNDARY: ReadonlySet<string> = new Set([
 	"record_start",
 	"record_stop",
+]);
+
+/**
+ * Document-scoped actions that require a live CDP attachment.
+ *
+ * Explicitly EXCLUDES `read`, `logs`, `styles`, `hit_test`, `ancestors`, `query`,
+ * and `copy`, which use isolated-world execution or main-process buffers and
+ * must NEVER attach a debugger to a tab (for example while the user has taken
+ * over an agent tab to complete a challenge).
+ */
+const CDP_ACTIONS: ReadonlySet<string> = new Set([
+	"snapshot",
+	"scroll",
+	"screenshot",
+	"click",
+	"type",
+	"press",
+	"hover",
+	"select",
+	"setvalue",
+	"download",
+	"upload",
+	"record_start",
 ]);
 
 /** The methods that address one tab and therefore take that tab's command lane. */
@@ -1230,6 +1257,16 @@ export class BrowserHost implements BrowserActionContext {
 			return url;
 		};
 		assertDocument();
+		// Re-attach lazily for CDP-requiring actions on a tab that was never
+		// attached (a freshly handed-over user tab) or detached cleanly by
+		// `takeOver` and now resumed. Only when `hasAttachment` is false so a
+		// DevTools-detached record still surfaces `debugger_conflict` as before.
+		if (
+			CDP_ACTIONS.has(method) &&
+			this.cdp.hasAttachment?.(record.view.webContents.id) === false
+		) {
+			await this.cdp.attach(record.view.webContents);
+		}
 		// Entry authorization alone leaks data if a document changes during an
 		// await: the result is checked again before it is returned, so an autonomous
 		// later navigation has to pass a new check. An action that can start a
@@ -2047,7 +2084,8 @@ export class BrowserHost implements BrowserActionContext {
 		});
 		onCreated?.(record);
 		await record.view.webContents.loadURL(initialUrl);
-		await this.cdp.attach(record.view.webContents);
+		// User-owned tabs stay free of CDP debugger attachments until handed over
+		// and driven by an agent.
 		this.onChanged();
 		return record;
 	}
@@ -2514,7 +2552,8 @@ export class BrowserHost implements BrowserActionContext {
 		}
 	}
 
-	/** One tab's half of the pass: the history stack, then the debugger session. */
+	/** One tab's half of the pass: restore its history stack. Restored tabs are
+	 * user-owned and stay unattached to CDP until handed over and driven. */
 	private async hydrateOne(
 		tabId: number,
 		recorded: PersistedTab,
@@ -2524,16 +2563,7 @@ export class BrowserHost implements BrowserActionContext {
 		// would drive a released `webContents`.
 		const record = this.registry.get(tabId);
 		if (!record) return;
-		const contents = record.view.webContents;
 		await this.restoreUnderTimeout(tabId, recorded);
-		if (!this.registry.get(tabId)) return;
-		try {
-			await withTimeout(this.cdp.attach(contents), RESTORE_TAB_TIMEOUT_MS);
-		} catch (error) {
-			this.log(
-				`[browser] could not attach to restored tab ${tabId}: ${String(error)}`,
-			);
-		}
 	}
 
 	activateTab(tabId: number): Record<string, unknown> {
@@ -2864,6 +2894,7 @@ export class BrowserHost implements BrowserActionContext {
 		// rather than by every token a tab has ever had.
 		this.dropReceipt(tabId);
 		this.registry.handOver(tabId, sessionId);
+		if (record) startLogCapture(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -2888,6 +2919,10 @@ export class BrowserHost implements BrowserActionContext {
 		// at ~500 ms). Taking over ends the window now. An agent command already
 		// in flight keeps its own gate until it returns, as it always did.
 		void this.registry.windows.end(tabId);
+		// Detach the CDP debugger while preserving the log ring so no debugger
+		// session stays attached while the person interacts with a page or
+		// security verification; `resumeAgent` + subsequent CDP actions re-attach.
+		void this.cdp.detachPreservingLogs?.(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -2903,8 +2938,12 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	revokeHandOver(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
 		this.dropReceipt(tabId);
 		this.registry.revokeHandOver(tabId);
+		// Returning ownership to the user also releases the CDP attachment and
+		// log capture so the user tab is indistinguishable from a normal tab.
+		if (record) void this.cdp.detach(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}

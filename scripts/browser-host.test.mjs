@@ -94,6 +94,7 @@ const bundle = await build({
 			// popup it describes (a real child window over real CDP) is the proof's job.
 			'export * from "./src/main/browser/popups";',
 			'export * from "./src/main/browser/log-capture";',
+			'export * from "./src/main/browser/cdp";',
 			// The `opened_tabs` ledger and the consumer's validator, so every value the
 			// host rows see on a result is held to the shape the session accepts.
 			'export * from "./src/main/browser/opened-tabs";',
@@ -988,8 +989,16 @@ test("the driver gives a brand-new view a document before it arms the debugger",
 		order.some((entry) => entry === "load:about:blank"),
 		`order: ${order.join(", ")}`,
 	);
-	assert.ok(
-		order.includes("cdp:Runtime.enable") && order.includes("cdp:Log.enable"),
+	assert.ok(order.includes("cdp:Log.enable"), "Log.enable is armed on attach");
+	assert.equal(
+		order.includes("cdp:Runtime.enable"),
+		false,
+		"Runtime.enable must NOT be sent on attach (triggers V8 stack-getter traps)",
+	);
+	assert.equal(
+		order.includes("cdp:Emulation.setFocusEmulationEnabled"),
+		false,
+		"focus emulation must NOT be left permanently enabled on attach",
 	);
 });
 
@@ -10714,11 +10723,13 @@ test("frames 1: a top selector match sends the exact pre-change commands, all tw
 			["DOM.querySelector", 2],
 			["DOM.scrollIntoViewIfNeeded", 2],
 			["DOM.resolveNode", 2],
+			["Emulation.setFocusEmulationEnabled", 2],
 			["Runtime.callFunctionOn", 2],
 			["Input.insertText", 2],
+			["Emulation.setFocusEmulationEnabled", 2],
 			["Runtime.callFunctionOn", 2],
 		],
-		"the top path is command-for-command what it was before frames existed",
+		"the top path stays strictly two-argument with transient focus emulation around insertText",
 	);
 });
 
@@ -11858,8 +11869,8 @@ test("frames M1: a frame from an origin the user DENIED is refused on every path
 		);
 		assert.deepEqual(
 			page.calls.filter((c) => c.sessionId).map((c) => c.method),
-			["Emulation.setFocusEmulationEnabled", "DOM.getDocument"],
-			"only the attach's own setup and the document read that names the origin",
+			["DOM.getDocument"],
+			"only the document read that names the origin (no eager focus emulation on frame attach)",
 		);
 	}
 	{
@@ -12143,7 +12154,7 @@ test("frames m2: a single hit under the frame cap is not acted on, and a conflic
 	);
 });
 
-test("frames m3: concurrent attaches share one session, and a failed emulation releases it", async () => {
+test("frames m3: concurrent attaches share one session without eager focus emulation, and transient emulation ref-counts cleanly", async () => {
 	const { page } = cardPage();
 	const { pool, contents } = await framePool(page);
 	const [a, b] = await Promise.all([
@@ -12152,27 +12163,34 @@ test("frames m3: concurrent attaches share one session, and a failed emulation r
 	]);
 	assert.equal(a, b);
 	assert.equal(page.attachCount, 1, "one attach for two concurrent callers");
+	assert.equal(
+		page.calls.some((c) => c.method === "Emulation.setFocusEmulationEnabled"),
+		false,
+		"attachFrame must not leave focus emulation permanently enabled",
+	);
 
-	const { page: failing } = cardPage();
-	const second = await framePool(failing);
-	const original = failing.answer.bind(failing);
-	failing.answer = (method, params, sessionId) => {
-		if (method === "Emulation.setFocusEmulationEnabled" && sessionId)
-			throw new Error("Internal error");
+	// Nested withFocusEmulation on a child session enables once and disables once.
+	const toggles = [];
+	const original = page.answer.bind(page);
+	page.answer = (method, params, sessionId) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			toggles.push({ sessionId, enabled: params.enabled });
+		}
 		return original(method, params, sessionId);
 	};
-	await assert.rejects(() => second.pool.attachFrame(second.contents, "F1"));
-	const detached = failing.calls.filter(
-		(c) => c.method === "Target.detachFromTarget",
+	await pool.withFocusEmulation(
+		contents,
+		async () => {
+			await pool.withFocusEmulation(contents, async () => "inner", {
+				sessionId: a,
+			});
+		},
+		{ sessionId: a },
 	);
-	assert.deepEqual(
-		detached.map((c) => c.params.sessionId),
-		["S1"],
-		"the session that could not be set up was released",
-	);
-	failing.answer = original;
-	await second.pool.attachFrame(second.contents, "F1");
-	assert.equal(failing.attachCount, 2, "nothing half-made was cached");
+	assert.deepEqual(toggles, [
+		{ sessionId: a, enabled: true },
+		{ sessionId: a, enabled: false },
+	]);
 });
 
 test("frames m4: DevTools taking the tab makes a frame-targeted type a debugger_conflict", async () => {
@@ -16241,8 +16259,8 @@ test("the count rides the real event routing: attach starts it, a DevTools hand-
 	// page it landed on.
 	assert.match(
 		readFileSync("src/main/browser/index.ts", "utf8"),
-		/contents\.on\("did-navigate", \(_event, url\) => \{[\s\S]*?stopLogCapture\(contents\.id\);\s*startLogCapture\(contents\.id\);[\s\S]*?\}\);\s*contents\.on\("did-navigate-in-page"/,
-		"the ring (and its counts) restart on the top-level commit only",
+		/contents\.on\("did-navigate", \(_event, url\) => \{[\s\S]*?stopLogCapture\(contents\.id\);\s*if \(registry\.get\(tabId\)\?\.owner === "agent"\) \{\s*startLogCapture\(contents\.id\);\s*\}[\s\S]*?\}\);\s*contents\.on\("did-navigate-in-page"/,
+		"the ring (and its counts) restart on top-level commit for agent tabs only",
 	);
 });
 
@@ -17127,4 +17145,145 @@ test("TabRegistry and browser-set-content-rect IPC validate borderRadius, apply 
 		unregisterBrowserIpc();
 		ipcMain.reset();
 	}
+});
+
+test("Fix 3 & 4: user tabs never attach CDP; takeOver detaches preserving logs; revokeHandOver detaches; resume re-attaches lazily", async () => {
+	const { CdpPool, drainLogs, recordConsoleMessage, takeConsoleErrorCounts } =
+		mod;
+
+	let focusedId = null;
+	const pool = new CdpPool({ isFocused: (id) => focusedId === id });
+	const { host, registry, approvals } = makeHost({ cdp: pool });
+
+	// 1. User tab created via newTab stays completely unattached to CDP.
+	await host.newTab("sess-user");
+	const userRecord = registry.activeTab;
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), false);
+	assert.equal(userRecord.view.webContents.debugger.isAttached(), false);
+
+	// 2. Restored user tab stays unattached to CDP.
+	host.restoreTabs([
+		{
+			url: "https://restored.example/",
+			title: "Restored",
+			active: false,
+			entries: [{ url: "https://restored.example/", title: "Restored" }],
+			index: 0,
+		},
+	]);
+	await host.whenRestored();
+	const restoredRecord = registry
+		.list()
+		.find((r) => r.tabId !== userRecord.tabId);
+	assert.ok(restoredRecord);
+	assert.equal(pool.isAttached(restoredRecord.view.webContents.id), false);
+	assert.equal(restoredRecord.view.webContents.debugger.isAttached(), false);
+
+	// 3. Hand over user tab, approve origin, drive without explicit open -> lazy attach!
+	await userRecord.view.webContents.loadURL("https://handoff.example/");
+	const req = approvals.requestAccess(
+		"https://handoff.example/",
+		"session:a",
+		"async",
+		"req-ho",
+	);
+	approvals.respond(req.entry_id, "site");
+	host.handOver(userRecord.tabId, "a");
+	const token = surfaceToken(userRecord);
+	assert.equal(
+		pool.isAttached(userRecord.view.webContents.id),
+		false,
+		"handOver itself does not attach before a CDP action runs",
+	);
+	// Record a console error before any CDP attach.
+	recordConsoleMessage(userRecord.view.webContents.id, {
+		level: "error",
+		message: "Uncaught Error: pre-attach",
+	});
+	// `read` and `logs` do NOT attach CDP!
+	await host.dispatch("read", { tab: token, requester: "session:a" }, "r1");
+	const logsBefore = await host.dispatch(
+		"logs",
+		{ tab: token, requester: "session:a" },
+		"l1",
+	);
+	assert.equal(logsBefore.entries.length, 1);
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), false);
+
+	// A CDP-requiring action (`press`) smoothly attaches without `not_attached`.
+	await host.dispatch(
+		"press",
+		{ tab: token, requester: "session:a", key: "Tab" },
+		"p1",
+	);
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), true);
+	assert.equal(userRecord.view.webContents.debugger.isAttached(), true);
+
+	// 4. takeOver detaches the debugger while preserving the log ring & counts.
+	recordConsoleMessage(userRecord.view.webContents.id, {
+		level: "error",
+		message: "kept across takeover",
+	});
+	host.takeOver(userRecord.tabId);
+	await new Promise((r) => setImmediate(r));
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), false);
+	assert.equal(userRecord.view.webContents.debugger.isAttached(), false);
+	assert.equal(drainLogs(userRecord.view.webContents.id).length, 2);
+	// `read` under takeover still does NOT re-attach CDP and reports console_errors.
+	const readPaused = await host.dispatch(
+		"read",
+		{ tab: token, requester: "session:a" },
+		"r2",
+	);
+	assert.equal(readPaused.control, "user");
+	assert.deepEqual(readPaused.console_errors, { errors: 1, exceptions: 0 });
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), false);
+
+	// 5. resumeAgent + CDP action re-attaches cleanly.
+	host.resumeAgent(userRecord.tabId);
+	await host.dispatch(
+		"press",
+		{ tab: token, requester: "session:a", key: "Tab" },
+		"p2",
+	);
+	assert.equal(pool.isAttached(userRecord.view.webContents.id), true);
+
+	// 6. withFocusEmulation skips when focused, restores when unfocused even on throw.
+	const wc = userRecord.view.webContents;
+	const focusCalls = [];
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			focusCalls.push(params.enabled);
+		}
+		return origSend(method, params);
+	};
+	focusedId = wc.id;
+	await pool.withFocusEmulation(wc, async () => "ok", { skipIfFocused: true });
+	assert.deepEqual(focusCalls, [], "skipIfFocused skips when natively focused");
+	focusedId = null;
+	await assert.rejects(
+		pool.withFocusEmulation(
+			wc,
+			async () => {
+				throw new Error("boom");
+			},
+			{ skipIfFocused: true },
+		),
+		/boom/,
+	);
+	assert.deepEqual(
+		focusCalls,
+		[true, false],
+		"unfocused withFocusEmulation enables then restores false even on throw",
+	);
+
+	// 7. revokeHandOver detaches CDP and clears logs.
+	recordConsoleMessage(wc.id, { level: "error", message: "dropped on revoke" });
+	host.revokeHandOver(userRecord.tabId);
+	await new Promise((r) => setImmediate(r));
+	assert.equal(pool.isAttached(wc.id), false);
+	assert.equal(wc.debugger.isAttached(), false);
+	assert.equal(takeConsoleErrorCounts(wc.id), null);
+	assert.deepEqual(drainLogs(wc.id), []);
 });
