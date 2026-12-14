@@ -386,7 +386,7 @@ const RE_R1_11 = /^Temporary chat/;
 const RE_R1_12 =
 	/temporaryDraftPlaceholderKey\(\s*draftTemporary === true && !draftPeer,?\s*\)/;
 const RE_R1_13 =
-	/placeholderOverride=\{\s*temporaryPlaceholderKey\s*\?\s*t\(temporaryPlaceholderKey\)\s*:\s*undefined\s*\}/;
+	/placeholderOverride=\{\s*temporaryPlaceholderKey\s*\?\s*t\(temporaryPlaceholderKey\)\s*:\s*aidaWakeActive && aidaWake\s*\?\s*t\("ui\.chat\.composer\.placeholder\.aida_waking",\s*\{\s*name:\s*aidaWake\.name,?\s*\},?\s*\)\s*:\s*undefined\s*\}/;
 const RE_R1_14 = /data-temporary-toggle([\s\S]*?)<\/Button>/;
 const RE_R1_15 = /aria-pressed=\{temporaryDraft\.on\}/;
 const RE_R1_16 =

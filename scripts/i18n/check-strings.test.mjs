@@ -1100,6 +1100,11 @@ const BINDING = [
 		"steps/default-model-step.tsx",
 	],
 	[
+		"ui.onboarding.default_model.error.load_failed",
+		"Couldn't load your provider or configuration settings.",
+		"steps/default-model-plan.ts",
+	],
+	[
 		"ui.onboarding.default_model.error.models_failed",
 		"Couldn't load the model list. Retry loading models, or type a model ID directly below.",
 		"steps/default-model-step.tsx",

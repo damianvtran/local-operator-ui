@@ -440,9 +440,20 @@ test("a sessionless send in flight holds the pane, and the band reads the same f
 	const probes = [
 		// A sessionless send in flight: the widened fact, in the state the old
 		// band read as empty because no record had landed yet.
-		{ starting: true, view: { transcript: { records: [] } } },
+		{
+			canonical: { starting: true, view: { transcript: { records: [] } } },
+			aidaWakeActive: false,
+		},
 		// The same draft before the press: still empty, the band may greet.
-		{ starting: false, view: { transcript: { records: [] } } },
+		{
+			canonical: { starting: false, view: { transcript: { records: [] } } },
+			aidaWakeActive: false,
+		},
+		// An empty Aida wake conversation: the splash yields while Aida wakes.
+		{
+			canonical: { starting: false, view: { transcript: { records: [] } } },
+			aidaWakeActive: true,
+		},
 	];
 	const scope = {
 		canonicalSpeaking: () => false,
@@ -454,7 +465,7 @@ test("a sessionless send in flight holds the pane, and the band reads the same f
 	let actual;
 	try {
 		actual = probes.map((probe) =>
-			runInNewContext(`(${expression})`, { canonical: probe, ...scope }),
+			runInNewContext(`(${expression})`, { ...scope, ...probe }),
 		);
 	} catch (error) {
 		assert.fail(
@@ -463,8 +474,8 @@ test("a sessionless send in flight holds the pane, and the band reads the same f
 	}
 	assert.deepEqual(
 		actual,
-		["content", "empty"],
-		"the band counts an admitted send as content: with `starting` the splash must yield, and without it the empty band still greets",
+		["content", "empty", "content"],
+		"the band counts an admitted send or active Aida wake as content: the splash yields for both, and an otherwise empty draft still greets",
 	);
 });
 
