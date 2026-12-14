@@ -213,11 +213,17 @@ test("unused and tied teams sort alphabetically by display label, case-insensiti
 		usage: () => undefined,
 	});
 
+	// Exact-locale case tie-breaking follows the host runtime's `localeCompare`
+	// (lowercase-first in `en_US`, uppercase-first in `da_DK`), while identical
+	// display labels (`Shared Label`) always break strictly by wire slug.
+	const expectedAlphaPair = ["alpha", "Alpha"]
+		.sort((a, b) => a.localeCompare(b))
+		.map((label) => (label === "alpha" ? "lower-alpha" : "upper-alpha"));
+
 	assert.deepEqual(
 		ordered.map((entry) => entry.name),
 		[
-			"lower-alpha",
-			"upper-alpha",
+			...expectedAlphaPair,
 			"blank-label",
 			"gamma",
 			"fashiondash",

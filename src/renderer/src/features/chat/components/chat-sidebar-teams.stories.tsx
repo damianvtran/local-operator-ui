@@ -20,7 +20,8 @@ import {
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, userEvent, waitFor } from "@storybook/test";
-import { useLayoutEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useState } from "react";
 import type { DesktopResponse } from "../../../../../shared/desktop-contract";
 import { DEFAULT_SIDEBAR_VIEW } from "../chat-sidebar-view";
 import { ChatSidebar } from "./chat-sidebar";
@@ -29,6 +30,15 @@ import { ChatSidebar } from "./chat-sidebar";
 
 type BridgeRequest = {
 	op: string;
+	scope_kind?: "team" | "agent";
+	scope_name?: string;
+	with_counts?: boolean;
+};
+
+type BridgeConfig = {
+	teams: WireTeam[];
+	sessions: WireRow[];
+	counts: CatalogueScopeCounts;
 };
 
 type WireTeam = {
@@ -72,18 +82,19 @@ const sessionRow = (
 	status_epoch: EPOCH,
 });
 
-const resetState = () => {
+/**
+ * Reset per-story disclosure storage and canonical session state once on story
+ * mount (before `<ChatSidebar>` renders). UI preferences live in
+ * `PreferencesReset`'s `useLayoutEffect` so mounting never mutates an ancestor
+ * subscriber (`AppearanceThemeProvider`) during render, and Storybook arg
+ * updates (such as switching `theme`) never wipe the populated session store.
+ */
+const resetSessionState = () => {
 	try {
 		window.localStorage.removeItem("chat-sidebar-disclosures");
 	} catch {
 		// Ignore restricted storage contexts.
 	}
-	useUiPreferencesStore.setState({
-		chatSidebarView: DEFAULT_SIDEBAR_VIEW,
-		chatSidebarRegions: "both",
-		chatSidebarListHeight: null,
-		chatSidebarOrder: "entities-first",
-	});
 	useCanonicalSessionsStore.setState({
 		sessions: [],
 		counts: null,
@@ -109,15 +120,7 @@ const resetState = () => {
 	});
 };
 
-const installBridge = ({
-	teams,
-	sessions,
-	counts,
-}: {
-	teams: WireTeam[];
-	sessions: WireRow[];
-	counts: CatalogueScopeCounts;
-}) => {
+const installBridge = ({ teams, sessions, counts }: BridgeConfig) => {
 	const ok = <T,>(result: T): DesktopResponse => ({
 		status: 200,
 		body: { result },
@@ -137,13 +140,26 @@ const installBridge = ({
 						team_catalogue: 1,
 					},
 				});
-			case "sessions.list":
+			case "sessions.list": {
+				if (request.scope_kind) {
+					const scoped = sessions.filter((row) =>
+						request.scope_kind === "team"
+							? row.binding.team === request.scope_name
+							: !row.binding.team && row.binding.agent === request.scope_name,
+					);
+					return ok({
+						sessions: scoped,
+						truncated: false,
+						next_cursor: null,
+					});
+				}
 				return ok({
 					sessions,
 					truncated: false,
 					next_cursor: null,
 					counts,
 				});
+			}
 			case "profiles.list":
 				return ok({
 					profiles: [
@@ -271,33 +287,56 @@ const UNUSED_TEAMS: WireTeam[] = [
 ];
 
 const PreferencesReset = () => {
-	const setChatSidebarView = useUiPreferencesStore(
-		(state) => state.setChatSidebarView,
-	);
 	const dismissBuiltinOffer = useUiPreferencesStore(
 		(state) => state.dismissBuiltinOffer,
 	);
 	useLayoutEffect(() => {
-		setChatSidebarView(DEFAULT_SIDEBAR_VIEW);
+		useUiPreferencesStore.setState({
+			chatSidebarView: DEFAULT_SIDEBAR_VIEW,
+			chatSidebarRegions: "both",
+			chatSidebarListHeight: null,
+			chatSidebarOrder: "entities-first",
+		});
 		dismissBuiltinOffer("");
-	}, [setChatSidebarView, dismissBuiltinOffer]);
+	}, [dismissBuiltinOffer]);
 	return null;
 };
 
-const Page = () => (
-	<>
-		<PreferencesReset />
-		<div className={cn("flex h-screen overflow-hidden bg-canvas text-ink")}>
-			<div className="w-[360px] shrink-0 border-r border-hairline">
-				<ChatSidebar
-					selectedConversation={undefined}
-					onSelectConversation={() => undefined}
-					onStageDraft={() => undefined}
-				/>
+const Page = ({ bridgeConfig }: { bridgeConfig: () => BridgeConfig }) => {
+	const queryClient = useQueryClient();
+	// Mount-once initializer so Storybook arg updates (e.g. theme toggles) do
+	// not wipe the populated session store or mutate Zustand while mounted.
+	useState(() => {
+		resetSessionState();
+		queryClient.clear();
+		installBridge(bridgeConfig());
+	});
+	return (
+		<>
+			<PreferencesReset />
+			<div className={cn("flex h-screen overflow-hidden bg-canvas text-ink")}>
+				<div className="w-[360px] shrink-0 border-r border-hairline">
+					<ChatSidebar
+						selectedConversation={undefined}
+						onSelectConversation={() => undefined}
+						onStageDraft={() => undefined}
+					/>
+				</div>
 			</div>
-		</div>
-	</>
-);
+		</>
+	);
+};
+
+const mixedBridgeConfig = (): BridgeConfig => {
+	const { sessions, counts } = mixedSessionsAndCounts();
+	return { teams: MIXED_TEAMS, sessions, counts };
+};
+
+const unusedBridgeConfig = (): BridgeConfig => ({
+	teams: UNUSED_TEAMS,
+	sessions: [],
+	counts: { total: 0, active: 0, unbound: 0, scopes: [] },
+});
 
 const drawnTeamRows = () =>
 	[...document.querySelectorAll<HTMLElement>('[data-entity-row^="team:"]')].map(
@@ -330,12 +369,9 @@ type Story = StoryObj;
  * unused teams sort alphabetically by display label behind `Show 4 more`.
  */
 export const FrecencyAndAlphabetical: Story = {
-	render: () => {
-		resetState();
-		const { sessions, counts } = mixedSessionsAndCounts();
-		installBridge({ teams: MIXED_TEAMS, sessions, counts });
-		return <Page />;
-	},
+	render: () => (
+		<Page key="frecency-and-alphabetical" bridgeConfig={mixedBridgeConfig} />
+	),
 	play: async () => {
 		const expectedTopEight = [
 			"team:lopdev",
@@ -395,15 +431,9 @@ export const FrecencyAndAlphabetical: Story = {
  * label, including slug-vs-label differences and natural numeric ordering.
  */
 export const AllUnusedAlphabetical: Story = {
-	render: () => {
-		resetState();
-		installBridge({
-			teams: UNUSED_TEAMS,
-			sessions: [],
-			counts: { total: 0, active: 0, unbound: 0, scopes: [] },
-		});
-		return <Page />;
-	},
+	render: () => (
+		<Page key="all-unused-alphabetical" bridgeConfig={unusedBridgeConfig} />
+	),
 	play: async () => {
 		await waitFor(() => {
 			expect(drawnTeamRows()).toEqual([
