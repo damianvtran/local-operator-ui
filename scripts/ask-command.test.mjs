@@ -1618,6 +1618,7 @@ test("fresh automatic Ask and browser proof may arrive in either order; later ch
 		document.hasFocus = restoreFocus;
 		if (restoreVisibility)
 			Object.defineProperty(document, "visibilityState", restoreVisibility);
-		else delete document.visibilityState;
+		else
+			assert.equal(Reflect.deleteProperty(document, "visibilityState"), true);
 	}
 });

@@ -1028,7 +1028,7 @@ export function useBrowserChrome(): BrowserChrome {
 				query = "",
 				forward = true,
 				next = false,
-				presentation,
+				presentation?: BrowserPresentationIdentity,
 			) =>
 				runVoid(() =>
 					api?.pageControl(tabId, action, query, forward, next, presentation),

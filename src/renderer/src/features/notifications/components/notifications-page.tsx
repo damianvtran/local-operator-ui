@@ -1,3 +1,5 @@
+import { openAskBrowserHandoff } from "@features/chat/ask-browser-handoff";
+import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "@features/chat/fleet-asks";
 import { openConversation } from "@features/chat/open-conversation";
 import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
 /**
@@ -86,14 +88,12 @@ import {
 	useParams,
 	useSearchParams,
 } from "react-router-dom";
-import { openAskBrowserHandoff } from "@features/chat/ask-browser-handoff";
-import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "@features/chat/fleet-asks";
-import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import type {
 	DesktopNotificationItem,
 	DesktopNotificationsList,
 	DesktopNotificationsWriteResult,
 } from "../../../../../shared/desktop-control-contract";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import {
 	type FrozenNotificationSelection,
 	type NotificationSnapshot,
@@ -113,8 +113,8 @@ import {
 	applyConfirmedWrite,
 	notificationKeys,
 	prefetchNotificationDetail,
-	readNotificationBrowserAsk,
 	previewNotificationSelection,
+	readNotificationBrowserAsk,
 	readSessionDismissCounts,
 	sessionDismissCountsFromFacts,
 	tokensOf,

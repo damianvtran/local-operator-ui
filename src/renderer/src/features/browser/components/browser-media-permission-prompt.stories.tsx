@@ -14,7 +14,7 @@ const meta = {
 	title: "Browser/Camera and microphone prompt",
 	component: BrowserMediaPermissionPrompt,
 	parameters: { layout: "fullscreen" },
-	args: { onDecide: () => {} },
+	args: { onDecide: () => undefined },
 	render: function InteractivePrompt(args) {
 		const [answered, setAnswered] = useState(false);
 		return (
@@ -25,6 +25,7 @@ const meta = {
 					onDecide={(view, decision, trusted) => {
 						setAnswered(true);
 						args.onDecide(view, decision, trusted);
+						return undefined;
 					}}
 				/>
 			</div>

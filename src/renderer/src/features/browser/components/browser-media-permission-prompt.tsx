@@ -41,11 +41,12 @@ import { siteOf } from "./browser-passkey-notice";
  */
 export interface BrowserMediaPermissionPromptProps {
 	view: MediaPermissionView | null | undefined;
+	/** A synchronous handler may omit the receipt; a resolved false is a refusal. */
 	onDecide: (
 		view: MediaPermissionView,
 		decision: MediaPermissionDecision,
 		trusted: boolean,
-	) => void | Promise<boolean>;
+	) => Promise<boolean> | undefined;
 	/** The system-blocked notice's "Open System Settings". */
 	onOpenSystemSettings?: (view: MediaPermissionView) => void;
 	/** Return the keyboard to the page view after a keyboard answer. */

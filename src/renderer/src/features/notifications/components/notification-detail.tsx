@@ -4,6 +4,10 @@ import {
 	dismissQueuedAsk,
 	reviseQueuedAsk,
 } from "@features/chat/ask-answer";
+import {
+	type AskBrowserHandoffAction,
+	openAskBrowserHandoff,
+} from "@features/chat/ask-browser-handoff";
 import type {
 	AskDismissReason,
 	AskDraft,
@@ -41,10 +45,6 @@ import {
 	useAskActionsHeight,
 } from "@features/chat/components/asks/ask-bounds";
 import { AskPanel } from "@features/chat/components/asks/ask-panel";
-import {
-	type AskBrowserHandoffAction,
-	openAskBrowserHandoff,
-} from "@features/chat/ask-browser-handoff";
 import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "@features/chat/fleet-asks";
 import { useAskOutcomes } from "@features/chat/use-ask-outcomes";
 import { ProjectMarkdown } from "@features/projects/project-markdown";
@@ -903,7 +903,7 @@ const DetailAsks: FC<{
 		current.current = { view, outcomes };
 	}, [view, outcomes]);
 	useLayoutEffect(() => {
-		source.current = Symbol();
+		source.current = Symbol(`notification Ask visit ${itemId} (${sessionId})`);
 		return () => {
 			source.current = null;
 		};

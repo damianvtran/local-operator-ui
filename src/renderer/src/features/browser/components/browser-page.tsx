@@ -1,7 +1,7 @@
+import { readBrowserRouteHandoff } from "@features/chat/ask-browser-handoff";
 import { type FC, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { readBrowserRouteHandoff } from "@features/chat/ask-browser-handoff";
-import { type BrowserSurfaceHandoff, BrowserSurface } from "./browser-surface";
+import { BrowserSurface, type BrowserSurfaceHandoff } from "./browser-surface";
 
 /**
  * The browser route: the whole application surface, deep-linkable and reachable

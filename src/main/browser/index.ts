@@ -68,8 +68,8 @@ import {
 } from "./approvals-overlay";
 import {
 	browserChromeOwnsChord,
-	browserWindowForeground,
 	browserPageOwnsChord,
+	browserWindowForeground,
 	createBrowserChordRouter,
 } from "./browser-chord";
 import { observeBrowserLocale } from "./browser-locale";

@@ -48,6 +48,7 @@ import {
 } from "@shared/components/composer/message-input";
 import { desktopHistoryKeepsFocus } from "@shared/components/navigation/desktop-navigation-focus";
 import {
+	type CanonicalSessionView,
 	hasPendingSend,
 	pendingSendForView,
 	retainsPendingSend,
@@ -70,6 +71,7 @@ const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
 	signal?.snapshot && !signal.snapshot.pairing.available
 		? (signal.snapshot.pairing.cause ?? "unpaired")
 		: null;
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
@@ -129,10 +131,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { pairingHasRemedy } from "../../../../../shared/backend-status";
 import { consoleOwnerForView } from "../../../../../shared/console-owner";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
 import {
@@ -158,7 +160,6 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
-import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import {
 	askBrowserHandoffOf,
 	askWindowForeground,
@@ -172,9 +173,9 @@ import {
 	type AskOutcome,
 	askClaimsEscape,
 	askQueueView,
-	askWithLocalSettle,
 	askRefusalIsOwner,
 	askRefusalSentence,
+	askWithLocalSettle,
 	effectiveGate,
 } from "../ask-queue";
 import { activityFingerprint } from "../canonical/new-activity";
@@ -451,7 +452,12 @@ function SessionPanel({
 	const askView = useRef<symbol | null>(null);
 	const autoAttempts = useRef(new Set<string>());
 	const handoffChecks = useRef(new Set<() => void>());
-	const handoffOutcomes = useRef<Record<string, AskOutcome>>({});
+	const handoffSource = useRef<
+		| (Pick<CanonicalSessionView, "frontend" | "status"> & {
+				outcomes: Record<string, AskOutcome>;
+		  })
+		| null
+	>(null);
 	const recheckHandoff = useCallback(() => {
 		for (const check of handoffChecks.current) check();
 	}, []);
@@ -463,9 +469,10 @@ function SessionPanel({
 				location.pathname !== `/chat/${sessionId}`)
 		)
 			return;
-		askView.current = Symbol();
+		const visitLabel = `chat Ask visit ${location.key} (${sessionId})`;
+		askView.current = Symbol(visitLabel);
 		const invalidate = () => {
-			askView.current = Symbol();
+			askView.current = Symbol(visitLabel);
 			recheckHandoff();
 		};
 		const hidden = () => {
@@ -531,7 +538,7 @@ function SessionPanel({
 				ask,
 				readAsk: () => {
 					const current = read().find((row) => row.ask_id === ask.ask_id);
-					const outcome = handoffOutcomes.current[ask.ask_id];
+					const outcome = handoffSource.current?.outcomes[ask.ask_id];
 					return current && !outcome?.sending
 						? askWithLocalSettle(current, outcome, sessionId)
 						: undefined;
@@ -871,8 +878,22 @@ function SessionPanel({
 		{},
 	);
 	useLayoutEffect(() => {
-		handoffOutcomes.current = askOutcomes;
-		recheckHandoff();
+		const previous = handoffSource.current;
+		const next = {
+			frontend: canonical.frontend,
+			status: canonical.status,
+			outcomes: askOutcomes,
+		};
+		handoffSource.current = next;
+		// Recheck on a wire update, connection transition, or local settle. The
+		// accepted stream reader above still supplies the authoritative live Ask.
+		if (
+			!previous ||
+			previous.frontend !== next.frontend ||
+			previous.status !== next.status ||
+			previous.outcomes !== next.outcomes
+		)
+			recheckHandoff();
 	}, [askOutcomes, canonical.frontend, canonical.status, recheckHandoff]);
 	/*
 	 * THE ASKS DRAWER'S ONE FLAG. It does NOT change what the composer does.

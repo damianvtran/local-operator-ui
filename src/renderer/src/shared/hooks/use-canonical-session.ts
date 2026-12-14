@@ -187,10 +187,10 @@ const EMPTY_STRING_LIST: string[] = [];
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopRequestTimeoutMs } from "../../../../shared/desktop-contract";
 import {
+	type PendingAsk,
 	acceptFrontendReplace,
 	isNewerDesktopFrame,
 	mergeCompletionAttention,
-	type PendingAsk,
 } from "../../../../shared/desktop-session-contract";
 import type {
 	CanonicalFrontendState,

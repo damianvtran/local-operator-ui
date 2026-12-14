@@ -98,8 +98,10 @@ async function mounted(fn) {
 				root.render(
 					React.createElement(mod.exports.BrowserMediaPermissionPrompt, {
 						view,
-						onDecide: (v, decision, trusted) =>
-							calls.decide.push([v.kind, decision, trusted]),
+						onDecide: (v, decision, trusted) => {
+							calls.decide.push([v.kind, decision, trusted]);
+							return undefined;
+						},
 						onOpenSystemSettings: (v) => calls.settings.push(v.id),
 						onReturnFocus: () => calls.focus++,
 					}),
