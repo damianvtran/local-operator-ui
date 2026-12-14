@@ -242,7 +242,7 @@ export function useTranscriptDomWindow({
 		setViewport(EMPTY_VIEWPORT);
 	}
 	const refresh = useCallback(
-		(beginLayoutOnCommit = false) => {
+		(beginLayoutOnCommit = false, nativeKeyActive = false) => {
 			const region = regionRef.current;
 			const area = entriesRef.current;
 			if (!region || !area) return;
@@ -280,11 +280,7 @@ export function useTranscriptDomWindow({
 				previous.width !== next.width ||
 				Math.abs(prevHeight - clientHeight) > 0.5 ||
 				prevHeight === 0;
-			if (
-				!sizeChanged &&
-				enabledRef.current &&
-				(previous.tailInset === null) === (tailInset === null)
-			) {
+			if (!sizeChanged && enabledRef.current) {
 				// Avoid per-scroll-frame React re-renders while the mounted `[lo, hi)`
 				// viewport + overscan slice is completely unchanged.
 				const currentPrefix = prefixRef.current;
@@ -295,13 +291,29 @@ export function useTranscriptDomWindow({
 					previous.bottom,
 					overscan,
 				);
+				// Replacing a spacer with rows can stop Chromium's native key
+				// animation even at identical extent. Spend the existing contiguous
+				// overscan first, including on departure from the reversed tail.
+				// Don't advance `previous`: repeated keys must not outrun real rows.
+				if (
+					nativeKeyActive &&
+					prevLo < prevHi &&
+					(prevLo === 0 || next.top >= currentPrefix[prevLo]) &&
+					(prevHi === currentPrefix.length - 1 ||
+						next.bottom <= currentPrefix[prevHi])
+				)
+					return;
 				const [nextLo, nextHi] = viewportSliceRange(
 					currentPrefix,
 					next.top,
 					next.bottom,
 					overscan,
 				);
-				if (prevLo === nextLo && prevHi === nextHi) {
+				if (
+					(previous.tailInset === null) === (tailInset === null) &&
+					prevLo === nextLo &&
+					prevHi === nextHi
+				) {
 					// A wrap can consume part of the send minimum without moving
 					// the slice. Keep the measured inset for the next projection.
 					viewportRef.current = next;
@@ -746,13 +758,21 @@ export function useTranscriptDomWindow({
 				setRevision((value) => value + 1);
 			});
 		};
+		let keyInFlight = false;
 		const scheduleViewportRefresh = () => {
 			if (scrollRaf !== 0) return;
 			scrollRaf = requestAnimationFrame(() => {
 				scrollRaf = 0;
 				if (generation.current !== capturedGeneration) return;
-				refresh(true);
+				keyInFlight = layout.nativeKeyActive?.() ?? false;
+				refresh(true, keyInFlight);
 			});
+		};
+		// Read the pager's decision in the frame, after both listeners ran.
+		// A stale scrollend during a repeat must not force a recut. If no end
+		// arrives, the next scroll still checks coverage and current ownership.
+		const scrollEnd = () => {
+			if (keyInFlight) scheduleViewportRefresh();
 		};
 		// Single persistent ResizeObserver across window shifts; delta slot
 		// observe/unobserve runs in `syncObserved` so scrolling never disconnects
@@ -840,7 +860,7 @@ export function useTranscriptDomWindow({
 		}
 		// Coalesce scroll viewport updates onto requestAnimationFrame rather than
 		// blocking passive scroll handlers with synchronous layout flushes.
-		// `layout.begin()` runs inside `refresh(true)` only when `setViewport` will
+		// `layout.begin()` runs inside `refresh` only when `setViewport` will
 		// actually fire, preventing unbalanced open transactions on no-op scrolls.
 		const scroll = scheduleViewportRefresh;
 		const focus = () =>
@@ -922,6 +942,7 @@ export function useTranscriptDomWindow({
 			setRevision((value) => value + 1);
 		};
 		region.addEventListener("scroll", scroll, { passive: true });
+		region.addEventListener("scrollend", scrollEnd);
 		region.addEventListener("focusin", focus);
 		region.addEventListener("focusout", focus);
 		document.addEventListener("selectionchange", select);
@@ -935,6 +956,7 @@ export function useTranscriptDomWindow({
 				observerRef.current = null;
 			observedNodesRef.current.clear();
 			region.removeEventListener("scroll", scroll);
+			region.removeEventListener("scrollend", scrollEnd);
 			region.removeEventListener("focusin", focus);
 			region.removeEventListener("focusout", focus);
 			document.removeEventListener("selectionchange", select);

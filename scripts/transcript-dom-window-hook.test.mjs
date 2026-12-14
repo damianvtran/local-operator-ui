@@ -302,6 +302,129 @@ test("a measured hidden pane drops the provisional tail until resize or a new se
 	assert.deepEqual(counts, [60]);
 });
 
+async function mountedKeyWindow(t, rows = entries) {
+	const frames = new Map();
+	let id = 0;
+	globalThis.requestAnimationFrame = (callback) => {
+		frames.set(++id, callback);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (key) => frames.delete(key);
+	let active = true;
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+		nativeKeyActive: () => active,
+	};
+	const view = await mounted(true, layout, rows);
+	t.after(async () => {
+		await view.close();
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+		Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+	});
+	const region = view.host.querySelector("[data-region]");
+	const flush = () =>
+		act(async () => {
+			for (const [key, callback] of [...frames]) {
+				frames.delete(key);
+				callback();
+			}
+		});
+	return {
+		region,
+		view,
+		frames,
+		flush,
+		land: () => {
+			active = false;
+		},
+		scroll: (top) => {
+			region.scrollTop = top;
+			region.dispatchEvent(new Event("scroll"));
+			return flush();
+		},
+	};
+}
+
+test("a covered native key keeps the mounted slice until the pager confirms landing", async (t) => {
+	const { view, region, scroll, flush, land } = await mountedKeyWindow(t);
+	const rows = () => [...region.querySelectorAll("[data-lo-entry-key]")];
+	const initial = view.get();
+	const before = rows();
+	assert.equal(before.length, 10);
+	// At the reversed tail even the first 5px would mount an eleventh row.
+	// The 100px of existing overscan already covers this whole page.
+	await scroll(-5);
+	assert.equal(rows().length, 10, "no recut on departure from the tail");
+	region.dispatchEvent(new Event("scrollend")); // stale end from a prior key
+	await flush();
+	await scroll(-95);
+	assert.equal(view.get(), initial, "no per-frame render while covered");
+	assert.deepEqual(rows(), before);
+	region.dispatchEvent(new Event("scrollend"));
+	land(); // pager's listener can run after the window's listener
+	await flush();
+	assert.equal(rows()[0].dataset.loEntryKey, "e45", "refill at rest");
+	assert.equal(region.scrollTop, -95);
+});
+
+test("repeated keys recut as soon as either edge leaves contiguous coverage, ignoring leased islands", async (t) => {
+	const pins = entries.map((row, i) => ({
+		...row,
+		unsafe: i === 0 || i === 59,
+	}));
+	const { view, region, scroll } = await mountedKeyWindow(t, pins);
+	const row = (i) => region.querySelector(`[data-lo-entry-key="e${i}"]`);
+	const initial = view.get();
+	await scroll(-60);
+	await scroll(-100);
+	assert.equal(view.get(), initial);
+	assert.equal(row(49), null);
+	await scroll(-100.5);
+	assert.ok(row(49), "a fractional step past the edge needs real rows");
+	await scroll(-600); // a jump into the spacer, between the two pins
+	const middle = view.get();
+	assert.equal(middle.enabled, true);
+	assert.ok(row(0) && row(25) && row(59));
+	assert.equal(row(35), null);
+	await scroll(-500);
+	assert.equal(view.get(), middle, "covered in the other direction too");
+	await scroll(-499.5);
+	assert.ok(row(35));
+});
+
+test("without scrollend the next non-key movement refreshes from the actual mounted slice", async (t) => {
+	const { region, scroll, land } = await mountedKeyWindow(t);
+	const first = () =>
+		region.querySelector("[data-lo-entry-key]").dataset.loEntryKey;
+	await scroll(-85);
+	assert.equal(first(), "e50");
+	land();
+	await scroll(-86);
+	assert.equal(first(), "e45");
+	await scroll(-65);
+	assert.equal(first(), "e46", "ordinary scrolling keeps its normal overscan");
+});
+
+test("a resize bypasses key deferral and teardown cancels a pending landing frame", async (t) => {
+	const { region, scroll, frames, view } = await mountedKeyWindow(t);
+	const initial = view.get();
+	await scroll(-40);
+	assert.equal(view.get(), initial);
+	Object.defineProperty(region, "clientHeight", { value: 120 });
+	await scroll(-41);
+	assert.notEqual(view.get(), initial);
+	assert.ok(region.querySelector('[data-lo-entry-key="e47"]'));
+	await scroll(-42);
+	region.dispatchEvent(new Event("scrollend"));
+	assert.equal(frames.size, 1);
+	await act(async () => view.root.render(null));
+	assert.equal(frames.size, 0);
+	region.dispatchEvent(new Event("scrollend"));
+	assert.equal(frames.size, 0, "detached scroller no longer has a listener");
+});
+
 test("a pinned answer commits its exact endpoint once unless the range or lease changes", async (t) => {
 	// 100px pane + 100px overscan, with 8px below the entries. The first
 	// 8px wrap stays inside the slice; the next one crosses a slot boundary.

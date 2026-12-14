@@ -7,6 +7,8 @@ export type ScrollLayoutCoordinator = {
 	/** Residual correction after browser anchoring, including net-zero extent changes. */
 	commit: (retain?: boolean) => boolean;
 	heldId: () => string | null;
+	/** Keep a covered virtual slice stable while the focused scroller animates a key. */
+	nativeKeyActive?: () => boolean;
 	retarget: (from: string, to: string) => void;
 	/** Confirm a committed model deletion against the fully mounted DOM. */
 	retireMissing: (id: string) => boolean;
@@ -45,6 +47,7 @@ export function createScrollLayoutCoordinator(options: {
 	 * would pull them backward against their own request (PR #2068, R1-2).
 	 */
 	suspended?: () => boolean;
+	nativeKeyActive?: () => boolean;
 }): ScrollLayoutCoordinator {
 	let motions = 0;
 	let navigating = 0;
@@ -54,6 +57,7 @@ export function createScrollLayoutCoordinator(options: {
 		tail: boolean;
 	} | null = null;
 	return {
+		nativeKeyActive: options.nativeKeyActive,
 		begin() {
 			if (options.suspended?.()) return;
 			if (transaction && transaction.input === options.inputRevision()) return;
