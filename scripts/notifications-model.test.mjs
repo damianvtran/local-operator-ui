@@ -1442,3 +1442,88 @@ test("a receipt is held when it reports an exception, and keeps the Undo window 
 		"a receipt reporting a skip, a refusal or an unresolved count is held",
 	);
 });
+
+test("sidebarUrgentNotices and sidebarAgentNotices derive urgent notices strictly from agent_urgent_at_ms", () => {
+	const high = item({
+		id: "n-high",
+		priority: "high",
+		source: "notify",
+		updated_at: 2000,
+		revision: 3,
+		session: { id: "s1", title: "Alpha" },
+	});
+	const normal = item({
+		id: "n-norm",
+		priority: "normal",
+		source: "notify",
+		updated_at: 2000,
+		revision: 1,
+		session: { id: "s1", title: "Alpha" },
+	});
+	const highOnly = item({
+		id: "n-urgent-only",
+		priority: "high",
+		source: "notify",
+		updated_at: 4000,
+		revision: 2,
+		session: { id: "s2", title: "Beta" },
+	});
+	const facts = {
+		items: [high, normal, highOnly],
+		agent_unread_at_ms: { s1: 2000 },
+		agent_urgent_at_ms: { s1: 2000, s2: 4000, zero: 0 },
+	};
+	const urgent = model.sidebarUrgentNotices(facts);
+	assert.deepEqual(urgent, {
+		s1: { atMs: 2000, itemKeys: ['["n-high",3]'] },
+		s2: { atMs: 4000, itemKeys: ['["n-urgent-only",2]'] },
+	});
+	const combined = model.sidebarAgentNotices(facts);
+	assert.deepEqual(combined, {
+		s1: {
+			atMs: 2000,
+			itemKeys: ['["n-high",3]', '["n-norm",1]'],
+			urgentAtMs: 2000,
+			urgentItemKeys: ['["n-high",3]'],
+		},
+		s2: {
+			itemKeys: [],
+			urgentAtMs: 4000,
+			urgentItemKeys: ['["n-urgent-only",2]'],
+		},
+	});
+	// Legacy backends without agent_urgent_at_ms stay compatible.
+	assert.equal(
+		model.sidebarUrgentNotices({
+			items: [normal],
+			agent_unread_at_ms: { s1: 2000 },
+		}),
+		undefined,
+	);
+	assert.deepEqual(
+		model.sidebarAgentNotices({
+			items: [normal],
+			agent_unread_at_ms: { s1: 2000 },
+		}),
+		{ s1: { atMs: 2000, itemKeys: ['["n-norm",1]'] } },
+	);
+	// Zero / non-positive atMs entries in agent_unread_at_ms are filtered out so
+	// they can never mask a positive urgentAtMs on the same session.
+	const zeroAndUrgent = model.sidebarAgentNotices({
+		items: [highOnly],
+		agent_unread_at_ms: {
+			s2: 0,
+			ignoredZero: 0,
+			negative: -5,
+			bad: Number.NaN,
+		},
+		agent_urgent_at_ms: { s2: 4000 },
+	});
+	assert.deepEqual(zeroAndUrgent, {
+		s2: {
+			itemKeys: [],
+			urgentAtMs: 4000,
+			urgentItemKeys: ['["n-urgent-only",2]'],
+		},
+	});
+});

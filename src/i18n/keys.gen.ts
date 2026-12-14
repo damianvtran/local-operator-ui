@@ -8812,6 +8812,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.list.truncated_legacy": undefined;
 	"ui.chat.sidebar.mark_all_read.label": { count: number };
 	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": { elsewhere: number };
+	"ui.chat.sidebar.mark_all_read.needs_you_scope": undefined;
 	"ui.chat.sidebar.mark_all_read.results_label": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": {
@@ -8841,6 +8842,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.row.silent_remedy": undefined;
 	"ui.chat.sidebar.row.unarchive_label": { title: string };
 	"ui.chat.sidebar.row.unread_suffix": undefined;
+	"ui.chat.sidebar.row.urgent_notice_aria": undefined;
 	"ui.chat.sidebar.row_menu.actions_for": { title: string };
 	"ui.chat.sidebar.row_menu.archive": undefined;
 	"ui.chat.sidebar.row_menu.copy_id": undefined;
@@ -8912,6 +8914,8 @@ export type MessageParams = {
 	"ui.chat.sidebar_view.relative_created": { unit: string; count: number };
 	"ui.chat.sidebar_view.relative_short": { unit: string; count: number };
 	"ui.chat.sidebar_view.section.agents": undefined;
+	"ui.chat.sidebar_view.section.needs_you": undefined;
+	"ui.chat.sidebar_view.section.needs_you_count": { count: number };
 	"ui.chat.sidebar_view.section.older": undefined;
 	"ui.chat.sidebar_view.section.pinned": undefined;
 	"ui.chat.sidebar_view.section.running": undefined;

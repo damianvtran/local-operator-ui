@@ -15,6 +15,8 @@
 	"ui.chat.sidebar_view.move_up": "{section} اوپر کریں",
 	"ui.chat.sidebar_view.move_down": "{section} نیچے کریں",
 	"ui.chat.sidebar_view.hidden": "{count, plural, one {{count, number, ::group-off} حصہ پوشیدہ ہے} other {{count, number, ::group-off} حصے پوشیدہ ہیں}}",
+	"ui.chat.sidebar_view.section.needs_you": "آپ کی توجہ درکار",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, one {آپ کی توجہ درکار، {count, number, ::group-off} چیٹ} other {آپ کی توجہ درکار، {count, number, ::group-off} چیٹس}}",
 	"ui.chat.sidebar_view.section.pinned": "پن شدہ",
 	"ui.chat.sidebar_view.section.running": "جاری",
 	"ui.chat.sidebar_view.section.unread": "نہ پڑھی گئی",

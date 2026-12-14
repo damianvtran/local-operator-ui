@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const result = await build({
 	stdin: {
 		contents:
-			'export { ChatSessionStatus, ChatAsksOutstanding, statusIndicatorReplacesMeta, withQueuedAskStatus, withQueuedAskStatuses, approvalAsksSentence, openAskCount } from "./src/renderer/src/features/chat/components/chat-session-status"; export { sectionOf, isRunningRow, isStoppedOnReader, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections"; export { renderToStaticMarkup } from "react-dom/server"; export { createElement } from "react"; export { peerLinkDownLabel, peerLinkDownVisibleLabel } from "./src/renderer/src/features/mesh/peer-presence";',
+			'export { ChatSessionStatus, ChatSessionStatusBadge, ChatAsksOutstanding, ChatUrgentNoticeMark, hasUrgentNoticeMark, statusIndicatorReplacesMeta, withQueuedAskStatus, withQueuedAskStatuses, approvalAsksSentence, openAskCount } from "./src/renderer/src/features/chat/components/chat-session-status"; export { sectionOf, isRunningRow, isStoppedOnReader, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections"; export { renderToStaticMarkup } from "react-dom/server"; export { createElement } from "react"; export { peerLinkDownLabel, peerLinkDownVisibleLabel } from "./src/renderer/src/features/mesh/peer-presence";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -25,7 +25,10 @@ new Function("module", "exports", "require", result.outputFiles[0].text)(
 );
 const {
 	ChatSessionStatus,
+	ChatSessionStatusBadge,
 	ChatAsksOutstanding,
+	ChatUrgentNoticeMark,
+	hasUrgentNoticeMark,
 	statusIndicatorReplacesMeta,
 	withQueuedAskStatus,
 	withQueuedAskStatuses,
@@ -464,16 +467,20 @@ const asksRow = (asks_open) => ({
 	asks_open,
 });
 
-test("the asks mark draws the caller's count with a neutral glyph and readable count ink", () => {
+test("the asks mark draws the caller's count with a warning glyph and readable count ink", () => {
 	const markup = asksMark({ row: asksRow(undefined), open: 2 });
 	assert.match(markup, /lucide-message-circle-question/);
-	assert.match(markup, /text-ink-muted/);
-	assert.doesNotMatch(markup, /text-accent|text-warning/);
-	assert.match(markup, /lucide-message-circle-question[^>]+text-ink-muted/);
+	assert.match(markup, /text-warning/);
+	assert.match(markup, /forced-colors:text-\[CanvasText\]/);
+	assert.doesNotMatch(markup, /text-accent/);
+	assert.match(
+		markup,
+		/lucide-message-circle-question[^>]+text-warning[^>]+forced-colors:text-\[CanvasText\]/,
+	);
 	const numeral = markup.match(/<span class="([^"]*)">2<\/span>/);
 	assert.ok(numeral, "the count digits render in their own span");
 	assert.match(numeral[1], /text-ink-muted/);
-	assert.doesNotMatch(numeral[1], /text-accent/);
+	assert.doesNotMatch(numeral[1], /text-accent|text-warning/);
 	assert.match(
 		markup,
 		/aria-label="2 asks outstanding\. The agent is not blocked on you\."/,
@@ -994,7 +1001,7 @@ test("one accent dot for a reply, independent of a live ask, work and approval",
 		assert.ok(html.includes(glyph), `${code} still owns its glyph`);
 		assert.equal(html.match(/data-unread-dot/g)?.length, 1);
 		assert.equal(html.match(/, unread/g)?.length, 1);
-		assert.equal(questionGlyphs(html), code === "approval" ? 0 : 1);
+		assert.equal(questionGlyphs(html), code === "busy" ? 1 : 0);
 	}
 	const read = askRow({
 		status: { code: "complete", label: "Done" },
@@ -1053,7 +1060,7 @@ test("a new aggregate drops stale projection clocks and respects independent not
 });
 
 test("other codes pass through untouched", () => {
-	for (const code of ["busy", "complete", "recent", "wedged", "error"]) {
+	for (const code of ["busy", "complete", "recent"]) {
 		const row = askRow({ status: { code, label: code } });
 		assert.equal(withQueuedAskStatus(row, 2), row);
 	}
@@ -1144,7 +1151,7 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 	);
 	assert.match(
 		source,
-		/renderRef\.current\(row, nested, tagDraggable, openAsks\)/,
+		/renderRef\.current\(row, nested, tagDraggable, openAsks, section\)/,
 	);
 	assert.match(source, /<ChatAsksOutstanding row=\{row\} open=\{openAsks\}/);
 	// The pointer channel states the approval's count with the same sentence the
@@ -1203,7 +1210,11 @@ const switcherCluster = (row, open) => {
 		createElement(
 			"div",
 			null,
-			createElement(ChatSessionStatus, { row: derived, variant: "badge" }),
+			createElement(ChatSessionStatus, {
+				row: derived,
+				variant: "badge",
+				separateAsks: true,
+			}),
 			createElement(ChatAsksOutstanding, { row: derived, open }),
 		),
 	);
@@ -1254,4 +1265,287 @@ test("[M-switcher-asks] one ask glyph per switcher row, in every state", () => {
 	const none = switcherCluster(wireRow("recent", "idle"), undefined);
 	assert.equal(askGlyphs(none), 0);
 	assert.doesNotMatch(none, /role="img"/);
+});
+
+test("high-priority urgent notice draws PriorityBars with strict visual precedence and replaces meta", () => {
+	const urgentIdle = {
+		session_id: "u1",
+		status: { code: "idle", label: "Idle" },
+		agent_urgent_at_ms: 5000,
+	};
+	assert.equal(hasUrgentNoticeMark(urgentIdle), true);
+	assert.equal(statusIndicatorReplacesMeta(urgentIdle), true);
+	const mark = renderToStaticMarkup(
+		createElement(ChatUrgentNoticeMark, { row: urgentIdle }),
+	);
+	assert.match(mark, /data-urgent-notice=""/);
+	assert.match(mark, /aria-label="High-priority notification"/);
+	assert.match(mark, /text-warning/);
+	assert.match(mark, /forced-colors:text-\[CanvasText\]/);
+	// Busy + urgent keeps both PriorityBars and LoaderCircle.
+	const urgentBusy = {
+		...urgentIdle,
+		status: { code: "busy", label: "Working" },
+	};
+	assert.equal(hasUrgentNoticeMark(urgentBusy), true);
+	const busyCluster =
+		renderToStaticMarkup(
+			createElement(ChatUrgentNoticeMark, { row: urgentBusy }),
+		) +
+		renderToStaticMarkup(
+			createElement(ChatSessionStatus, { row: urgentBusy, variant: "row" }),
+		);
+	assert.ok(
+		busyCluster.indexOf("data-urgent-notice") <
+			busyCluster.indexOf("lucide-loader-circle"),
+		"PriorityBars sits before the spinning LoaderCircle when busy",
+	);
+	// Precedence: approval/answer > error/wedged > asks_open > notify(priority="high").
+	for (const code of ["approval", "answer", "error", "wedged"]) {
+		assert.equal(
+			hasUrgentNoticeMark({ ...urgentIdle, status: { code, label: code } }),
+			false,
+			`${code} outranks high-priority notify`,
+		);
+	}
+	assert.equal(
+		hasUrgentNoticeMark(urgentIdle, 1),
+		false,
+		"open queued ask outranks high-priority notify",
+	);
+	// Avatar corner badge renders scaled 8px PriorityBars for urgent notice.
+	const corner = renderToStaticMarkup(
+		createElement(ChatSessionStatusBadge, { row: urgentIdle }),
+	);
+	assert.match(corner, /<svg[^>]*data-priority-bars="high"/);
+	assert.match(corner, /<svg[^>]*text-warning[^>]*size-2/);
+	assert.match(corner, /forced-colors:text-\[CanvasText\]/);
+	// Legacy unread error also replaces meta with danger glyph.
+	const legacyErr = {
+		session_id: "e1",
+		status: { code: "idle", label: "Idle" },
+		attention: { unseen: true, kind: "error" },
+	};
+	assert.equal(statusIndicatorReplacesMeta(legacyErr), true);
+	const errHtml = renderToStaticMarkup(
+		createElement(ChatSessionStatus, { row: legacyErr, variant: "row" }),
+	);
+	assert.match(errHtml, /lucide-circle-alert/);
+	assert.match(errHtml, /text-danger forced-colors:text-\[CanvasText\]/);
+});
+
+test("withQueuedAskStatuses tracks urgent callout visits independently from normal notices", () => {
+	const base = {
+		session_id: "s-urgent",
+		status: { code: "idle", label: "Idle" },
+	};
+	const notices = {
+		"s-urgent": {
+			atMs: 1000,
+			itemKeys: ["n-norm:1"],
+			urgentAtMs: 1000,
+			urgentItemKeys: ["n-high:1"],
+		},
+	};
+	// Visiting only the normal notice does not clear the urgent callout at the same ms.
+	const [onlyNormalVisited] = withQueuedAskStatuses(
+		[base],
+		new Map(),
+		undefined,
+		notices,
+		{
+			bySession: new Map([
+				["s-urgent", new Map([[1000, new Set(["n-norm:1"])]])],
+			]),
+			urgentBySession: new Map(),
+		},
+	);
+	assert.equal(onlyNormalVisited.agent_unread_at_ms, undefined);
+	assert.equal(onlyNormalVisited.agent_urgent_at_ms, 1000);
+	// Visiting the urgent revision clears `agent_urgent_at_ms`.
+	const [urgentVisited] = withQueuedAskStatuses(
+		[base],
+		new Map(),
+		undefined,
+		notices,
+		{
+			bySession: new Map(),
+			urgentBySession: new Map([
+				["s-urgent", new Map([[1000, new Set(["n-high:1"])]])],
+			]),
+		},
+	);
+	assert.equal(urgentVisited.agent_urgent_at_ms, undefined);
+	assert.equal(urgentVisited.agent_unread_at_ms, 1000);
+	// A newer urgent revision at the same ms re-elevates even after the earlier one was visited.
+	const [newerRevision] = withQueuedAskStatuses(
+		[base],
+		new Map(),
+		undefined,
+		{
+			"s-urgent": {
+				urgentAtMs: 1000,
+				urgentItemKeys: ["n-high:2"],
+			},
+		},
+		{
+			bySession: new Map(),
+			urgentBySession: new Map([
+				["s-urgent", new Map([[1000, new Set(["n-high:1"])]])],
+			]),
+		},
+	);
+	assert.equal(newerRevision.agent_urgent_at_ms, 1000);
+});
+
+test("badge variant and avatar corner badge render warning question glyph for idle/busy queued asks without overriding higher-precedence states", () => {
+	const idleAsk = {
+		session_id: "ask-idle",
+		status: { code: "recent", label: "" },
+		asks_open: 2,
+	};
+	const foldedBadge = renderToStaticMarkup(
+		createElement(ChatSessionStatus, { row: idleAsk, variant: "badge" }),
+	);
+	assert.match(foldedBadge, /lucide-message-circle-question/);
+	assert.match(foldedBadge, /text-warning forced-colors:text-\[CanvasText\]/);
+	assert.doesNotMatch(foldedBadge, /lucide-circle /);
+	assert.match(foldedBadge, /sr-only">Recent\. 2 asks</);
+
+	const cornerBadge = renderToStaticMarkup(
+		createElement(ChatSessionStatusBadge, { row: idleAsk }),
+	);
+	assert.match(cornerBadge, /lucide-message-circle-question/);
+	assert.match(cornerBadge, /text-warning forced-colors:text-\[CanvasText\]/);
+	assert.doesNotMatch(cornerBadge, /lucide-circle /);
+
+	// `separateAsks` lets the session switcher keep its own status glyph beside ChatAsksOutstanding.
+	const switcherBadge = renderToStaticMarkup(
+		createElement(ChatSessionStatus, {
+			row: idleAsk,
+			variant: "badge",
+			separateAsks: true,
+		}),
+	);
+	assert.match(switcherBadge, /lucide-circle /);
+	assert.doesNotMatch(switcherBadge, /lucide-message-circle-question/);
+
+	// Higher-precedence states keep their own icon even when asks_open > 0.
+	for (const [label, extra, expectedIcon] of [
+		[
+			"approval",
+			{ status: { code: "approval", label: "Approval needed" } },
+			/lucide-shield-alert/,
+		],
+		[
+			"error",
+			{ status: { code: "error", label: "Stopped with error" } },
+			/lucide-circle-alert/,
+		],
+		[
+			"retained unread error",
+			{
+				status: { code: "complete", label: "Complete" },
+				attention: { unseen: true, human_unread: directReply("error") },
+			},
+			/lucide-circle-alert/,
+		],
+		[
+			"wedged",
+			{ status: { code: "wedged", label: "Not answering" } },
+			/lucide-equal-approximately/,
+		],
+		[
+			"linkDown",
+			{ locality: "remote", link_down: true, last_seen_at: null },
+			/lucide-wifi-off/,
+		],
+		[
+			"uncertain",
+			{ peer_reach: "unknown" },
+			/lucide-circle-help|lucide-circle-question-mark|lucide-help-circle/,
+		],
+	]) {
+		const row = { ...idleAsk, ...extra };
+		const badgeHtml = renderToStaticMarkup(
+			createElement(ChatSessionStatus, { row, variant: "badge" }),
+		);
+		const cornerHtml = renderToStaticMarkup(
+			createElement(ChatSessionStatusBadge, { row }),
+		);
+		assert.match(badgeHtml, expectedIcon, `${label} keeps its own badge icon`);
+		assert.doesNotMatch(
+			badgeHtml,
+			/lucide-message-circle-question/,
+			`${label} badge does not downgrade to ask glyph`,
+		);
+		assert.match(
+			cornerHtml,
+			expectedIcon,
+			`${label} keeps its own corner icon`,
+		);
+	}
+});
+
+test("error, retained unread error, and wedged yield the ask question icon to bare digits and speak the count", () => {
+	const cases = [
+		[
+			"error",
+			askRow({ status: { code: "error", label: "Stopped with error" } }),
+			/lucide-circle-alert/,
+			/sr-only">Stopped with error\. 2 asks</,
+		],
+		[
+			"retained unread error",
+			askRow({
+				status: { code: "complete", label: "Complete" },
+				attention: { unseen: true, human_unread: directReply("error") },
+			}),
+			/lucide-circle-alert/,
+			/sr-only">Stopped with an error, unread\. 2 asks</,
+		],
+		[
+			"wedged",
+			askRow({
+				status: { code: "wedged", label: "Not answering · process alive" },
+			}),
+			/lucide-equal-approximately/,
+			/sr-only">Not answering · process alive\. 2 asks</,
+		],
+	];
+	for (const [name, row, statusIcon, expectedSpoken] of cases) {
+		const html = cluster(row, 2);
+		assert.equal(questionGlyphs(html), 0, `${name} yields question glyph`);
+		assert.equal(
+			(html.match(/<svg\b/g) ?? []).length,
+			1,
+			`${name} renders exactly one SVG`,
+		);
+		assert.match(html, statusIcon, `${name} keeps its status icon`);
+		assert.match(
+			html,
+			/<span aria-hidden="true" class="tabular-nums text-ink-muted text-meta">2<\/span>/,
+			`${name} renders bare tabular-nums count`,
+		);
+		assert.doesNotMatch(
+			html,
+			/not blocked on you/,
+			`${name} never claims the agent is not blocked`,
+		);
+		assert.match(html, expectedSpoken, `${name} speaks the ask count`);
+		assert.equal(approvalAsksSentence(withQueuedAskStatus(row, 2)), ". 2 asks");
+	}
+});
+
+test("badge variant includes High-priority notification in spoken text when PriorityBars is drawn", () => {
+	const urgentIdle = {
+		session_id: "u-badge",
+		status: { code: "idle", label: "Idle" },
+		agent_urgent_at_ms: 5000,
+	};
+	const badge = renderToStaticMarkup(
+		createElement(ChatSessionStatus, { row: urgentIdle, variant: "badge" }),
+	);
+	assert.match(badge, /data-priority-bars="high"/);
+	assert.match(badge, /sr-only">Idle · High-priority notification</);
 });

@@ -330,6 +330,7 @@ export type CanonicalSessionRow = {
 	attention?: CompletionAttention;
 	/** Sidebar projection only: the existing inbox and open-question clocks. */
 	agent_unread_at_ms?: number;
+	agent_urgent_at_ms?: number;
 	ask_opened_at_ms?: number;
 	live_state?: string;
 	link_down?: boolean;
@@ -4431,16 +4432,25 @@ export async function admitChatDraft(
 }
 
 export type SidebarCallout = {
-	atMs: number;
+	atMs?: number;
 	authority: string;
-	itemKeys: readonly string[];
+	itemKeys?: readonly string[];
+	/** High-priority notice clock & item revisions tracked independently from normal notices. */
+	urgentAtMs?: number;
+	urgentItemKeys?: readonly string[];
 };
 /** Per session, keep each exact aggregate stamp and its observed item revisions.
  * A visit is not a high-water mark: older unseen notices can surface later. */
-export type SidebarCalloutVisits = ReadonlyMap<
+export type SidebarCalloutVisitMap = ReadonlyMap<
 	string,
 	ReadonlyMap<number, ReadonlySet<string>>
 >;
+export type SidebarCalloutVisits =
+	| SidebarCalloutVisitMap
+	| {
+			bySession?: SidebarCalloutVisitMap;
+			urgentBySession?: SidebarCalloutVisitMap;
+	  };
 
 /**
  * One press of a conversation, as the read receipt's re-arm reads it.
@@ -5742,7 +5752,8 @@ type CanonicalSessionsState = {
 	/** Window-local only. The Inbox remains the authority on notification reads. */
 	visitedCallouts: {
 		authority: string;
-		bySession: SidebarCalloutVisits;
+		bySession: SidebarCalloutVisitMap;
+		urgentBySession?: SidebarCalloutVisitMap;
 	} | null;
 	/**
 	 * Stamp one press of a conversation for the read receipt's re-arm.
@@ -5852,7 +5863,7 @@ type CanonicalSessionsState = {
 	 * knows lives on another device (`remoteOwnedIds`), so the copy can say those
 	 * clear when that device updates (operator report, 2026-10-05).
 	 */
-	markAllRead: () => Promise<{
+	markAllRead: (excludedSessionIds?: ReadonlySet<string>) => Promise<{
 		attempted: number;
 		cleared: number;
 		superseded: number;
@@ -6241,11 +6252,48 @@ export const unreadMarkKind = sidebarUnreadKind;
  * it: sending that would only inflate the batch, and counting it would put a
  * number in the label that no click can honour.
  */
-export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
+const NEEDS_YOU_BULK_EXCLUDED_CODES = new Set(["approval", "answer", "wedged"]);
+
+/**
+ * Whether a row belongs to `Needs you` (blocking gate, open queued ask,
+ * high-priority agent notice, wedged run, or unread error) and must therefore
+ * never be swept away by bulk "Mark all read". Individual row-level "Mark as
+ * read" (`markSessionRead`) intentionally remains allowed on errors.
+ */
+const isBulkExcludedNeedsYouRow = (
+	row: CanonicalSessionRow,
+	excludedSessionIds?: ReadonlySet<string>,
+): boolean => {
+	// When the caller passes the projected Needs-you set (derived over
+	// `withQueuedAskStatuses`), trust that set instead of re-reading raw wire
+	// `status.code === "answer"` / `asks_open` fields that can transiently lag
+	// behind fleet-asks clearance before the next catalogue refresh.
+	if (excludedSessionIds !== undefined) {
+		return excludedSessionIds.has(row.session_id);
+	}
+	if (NEEDS_YOU_BULK_EXCLUDED_CODES.has(row.status?.code ?? "")) return true;
+	if (Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) return true;
+	if ((row.agent_urgent_at_ms ?? 0) > 0) return true;
+	if (row.attention?.human_unread?.kind === "error") return true;
+	if (
+		row.attention?.human_unread === undefined &&
+		row.attention?.kind === "error"
+	) {
+		return true;
+	}
+	return false;
+};
+
+export const classifyUnreadAckableRows = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+) => {
 	const ackable: CanonicalSessionRow[] = [];
 	let unsupported = 0;
 	for (const row of rows) {
-		if (!unreadMarkKind(row) || !sidebarReadToken(row.attention)) continue;
+		const mark = unreadMarkKind(row);
+		if (!mark || mark === "error" || !sidebarReadToken(row.attention)) continue;
+		if (isBulkExcludedNeedsYouRow(row, excludedSessionIds)) continue;
 		// Discovery can draw these marks, but naming one would refuse the entire
 		// batch. Report them separately from both eligibility and backend outcomes.
 		if (bulkReceiptSessionIdPattern.test(row.session_id)) ackable.push(row);
@@ -6254,12 +6302,16 @@ export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
 	return { ackable, unsupported };
 };
 
-export const unreadAckableRows = (rows: CanonicalSessionRow[]) =>
-	classifyUnreadAckableRows(rows).ackable;
+export const unreadAckableRows = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+) => classifyUnreadAckableRows(rows, excludedSessionIds).ackable;
 
 /** How many rows a click would name; zero hides the control entirely. */
-export const unreadAckableCount = (rows: CanonicalSessionRow[]): number =>
-	unreadAckableRows(rows).length;
+export const unreadAckableCount = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+): number => unreadAckableRows(rows, excludedSessionIds).length;
 
 /**
  * Merge one attention state into the row it names, in one commit.
@@ -9175,7 +9227,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return sessions === state.sessions ? state : { ...state, sessions };
 				});
 			},
-			markAllRead: async () => {
+			markAllRead: async (excludedSessionIds) => {
 				/*
 				 * Enumerated from the STORE rather than from the rendered list, which is
 				 * what makes the control's own count and this batch the same fact: a
@@ -9185,6 +9237,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				const { ackable, unsupported } = classifyUnreadAckableRows(
 					get().sessions,
+					excludedSessionIds,
 				);
 				const items = ackable.map((row) => ({
 					sessionId: row.session_id,
