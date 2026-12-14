@@ -1622,6 +1622,15 @@ test("fleet questions elevate to Needs you above Pinned; hiding Needs you or res
 			new Set(ids("tag")),
 			new Set([SESSION, OTHER, reply, secondPin]),
 		);
+		assert.equal(
+			harness.container.querySelector("[data-session-elevated-pin]"),
+			null,
+			"Tag-mode pinned rows do not wear data-session-elevated-pin",
+		);
+		assert.ok(
+			harness.container.querySelector("[data-session-tag-pin]"),
+			"Tag-mode pinned rows keep data-session-tag-pin",
+		);
 		assert.deepEqual(ids("needs_you"), []);
 		assert.deepEqual(ids("unread"), []);
 		// Hiding Needs you disables elevation gracefully without losing any row.
@@ -3732,5 +3741,192 @@ test("View Options popover renders Needs you first above Pinned with live count,
 		await harness.unmount();
 		globalThis.__sidebarFeatures = undefined;
 		setChatSidebarView(view);
+	}
+});
+
+test("pin-reorder chord stays silent on a pinned row elevated in Needs you while still answering on unpinned rows", async () => {
+	globalThis.__sidebarFeatures = { session_pins: 1 };
+	const elevatedPinned = {
+		...PILE[0],
+		title: "Elevated pin",
+		pinned: true,
+		status: APPROVAL,
+		attention: undefined,
+	};
+	const unpinned = {
+		...PILE[1],
+		title: "Plain chat",
+		pinned: false,
+		status: { code: "idle", label: "Idle" },
+		attention: undefined,
+	};
+	const harness = await mount([elevatedPinned, unpinned]);
+	try {
+		const elevatedBtn = harness.container.querySelector(
+			`[data-chat-section="needs_you"] [data-session-row-button="${SESSION}"]`,
+		);
+		const unpinnedBtn = harness.container.querySelector(
+			`[data-session-row-button="${OTHER}"]`,
+		);
+		const live = () =>
+			harness.container.querySelector("[data-sidebar-pin-order-announcement]")
+				?.textContent ?? "";
+		assert.ok(elevatedBtn, "pinned approval row sits in Needs you");
+		assert.ok(unpinnedBtn, "unpinned row is mounted");
+
+		await act(async () => {
+			elevatedBtn.focus();
+			elevatedBtn.dispatchEvent(
+				new DOM.window.KeyboardEvent("keydown", {
+					key: "ArrowUp",
+					metaKey: true,
+					shiftKey: true,
+					bubbles: true,
+				}),
+			);
+		});
+		await settleFrames();
+		assert.equal(
+			live(),
+			"",
+			"elevated pinned row must not announce 'is not pinned' on Cmd+Shift+Up",
+		);
+
+		await act(async () => {
+			unpinnedBtn.focus();
+			unpinnedBtn.dispatchEvent(
+				new DOM.window.KeyboardEvent("keydown", {
+					key: "ArrowUp",
+					metaKey: true,
+					shiftKey: true,
+					bubbles: true,
+				}),
+			);
+		});
+		await settleFrames();
+		assert.match(
+			live(),
+			/Plain chat.*is not pinned\./,
+			"unpinned row still announces untargeted pin-reorder note",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+	}
+});
+
+test("bulk mark-all-read counts and submits a stale wire answer/asks_open row once fleet asks clear it", async () => {
+	const staleAsked = {
+		...PILE[0],
+		title: "Cleared ask reply",
+		status: { code: "answer", label: "Answer needed" },
+		asks_open: 1,
+		live_state: "idle",
+		attention: unread(SESSION),
+	};
+	const harness = await mount([staleAsked]);
+	try {
+		await act(async () => {
+			harness.queryClient.setQueryData(FLEET_ASKS_QUERY_KEY, []);
+			await new Promise((resolve) => notifyManager.schedule(resolve));
+		});
+		await settleFrames();
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="needs_you"]'),
+			null,
+			"cleared ask row left Needs you before catalogue refresh",
+		);
+		assert.ok(
+			harness.container.querySelector(
+				`[data-chat-section="unread"] [data-session-row-button="${SESSION}"]`,
+			),
+			"row moved into Unread with its unread completion",
+		);
+		const control = harness.control();
+		assert.ok(control, "Mark all 1 read is offered without undercounting");
+		assert.match(control.textContent ?? "", /Mark all 1 read/);
+		serve({
+			read: [
+				{
+					...staleAsked.attention,
+					unseen: false,
+					human_unread: null,
+					revision: [4, 4],
+				},
+			],
+			superseded: [],
+			unknown: [],
+		});
+		await harness.click(control);
+		assert.deepEqual(
+			requests[0]?.items.map((item) => item.sessionId),
+			[SESSION],
+			"bulk mark-all-read submits the cleared-ask row",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__ack = defaultAck;
+	}
+});
+
+test("idle high-priority notification row includes High-priority notification in flyout tooltip and keeps notice scope when atMs is zero", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 0 };
+	globalThis.__urgentNotices = { [SESSION]: 510 };
+	globalThis.__noticeItems = [
+		{
+			id: "n-urgent-tip",
+			source: "notify",
+			priority: "high",
+			updated_at: 510,
+			revision: 1,
+			read: false,
+			dismissed: false,
+			session: { id: SESSION },
+		},
+	];
+	const urgentRow = {
+		...PILE[0],
+		title: "Urgent idle row",
+		status: { code: "idle", label: "Idle" },
+		attention: unread(SESSION, { human_unread: null }),
+	};
+	const replyRow = {
+		...PILE[1],
+		title: "Ordinary unread reply",
+		status: COMPLETE,
+		attention: unread(OTHER),
+	};
+	const harness = await mount([urgentRow, replyRow]);
+	try {
+		const button = harness.container.querySelector(
+			`[data-chat-section="needs_you"] [data-session-row-button="${SESSION}"]`,
+		);
+		assert.ok(button, "idle urgent row sits in Needs you");
+		const lines = await flyoutLines(button, "Urgent idle row");
+		assert.ok(lines, "flyout tooltip rendered");
+		assert.match(
+			lines[1] ?? "",
+			/High-priority notification/,
+			"flyout tooltip names High-priority notification on idle urgent row",
+		);
+		assert.match(
+			lines[1] ?? "",
+			/Notifications/,
+			"zero atMs does not mask urgentAtMs in noticeHint",
+		);
+		const control = harness.control();
+		assert.ok(control, "Mark all 1 read is mounted for the ordinary reply");
+		assert.match(
+			control.getAttribute("title") ?? "",
+			/Notifications/,
+			"noticeScope still notices urgentAtMs when atMs is 0",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__urgentNotices = undefined;
+		globalThis.__noticeItems = undefined;
 	}
 });

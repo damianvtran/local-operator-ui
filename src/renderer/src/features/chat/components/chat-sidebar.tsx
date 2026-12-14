@@ -860,6 +860,7 @@ import {
 	ChatUrgentNoticeMark,
 	UnreadDot,
 	approvalAsksSentence,
+	hasUrgentNoticeMark,
 	sessionStatusMark,
 	statusIndicatorReplacesMeta,
 	statusLabelText,
@@ -2349,19 +2350,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
 	// Notifications have a separate read surface, even on a row with both.
+	const positiveMs = (value: number | undefined): number =>
+		typeof value === "number" && Number.isFinite(value) && value > 0
+			? value
+			: 0;
 	const hasAgentNotice = (row: CanonicalSessionRow) =>
-		(agentNotices?.[row.session_id]?.atMs ??
-			agentNotices?.[row.session_id]?.urgentAtMs ??
-			row.agent_unread_at_ms ??
-			row.agent_urgent_at_ms ??
-			0) > 0;
+		Math.max(
+			positiveMs(agentNotices?.[row.session_id]?.atMs),
+			positiveMs(agentNotices?.[row.session_id]?.urgentAtMs),
+			positiveMs(row.agent_unread_at_ms),
+			positiveMs(row.agent_urgent_at_ms),
+		) > 0;
 	// A pinned chat may be held outside the current catalogue page.
 	const noticeScope =
 		sessions.some(hasAgentNotice) ||
 		Object.entries(pinFacts).some(
 			([id, fact]) =>
 				fact.pinned &&
-				(agentNotices?.[id]?.atMs ?? agentNotices?.[id]?.urgentAtMs ?? 0) > 0,
+				Math.max(
+					positiveMs(agentNotices?.[id]?.atMs),
+					positiveMs(agentNotices?.[id]?.urgentAtMs),
+				) > 0,
 		);
 	const projectedForReadScope = useMemo(
 		() =>
@@ -5774,6 +5783,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 * `sr-only` name appends, so pointer and screen reader hear one thing.
 					 */}
 					{approvalAsksSentence(row)}
+					{hasUrgentNoticeMark(row, openAsks)
+						? ` · ${t("ui.chat.sidebar.row.urgent_notice_aria")}`
+						: ""}
 					{silent ? ` · ${silentRemedyClause()}` : ""}
 					{openedByNote(row)}
 					{notSent.has(row.session_id)
@@ -6034,7 +6046,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 							!nested && (
 								<Pin
 									aria-hidden="true"
-									data-session-elevated-pin=""
+									{...(section === "needs_you"
+										? { "data-session-elevated-pin": "" }
+										: {})}
 									{...(groupBy === "tag" ? { "data-session-tag-pin": "" } : {})}
 									className="size-[11px] shrink-0 text-ink-dim"
 								/>
@@ -7905,7 +7919,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (offersPinnedMove(rowId)) {
 				event.preventDefault();
 				movePinnedRow(rowId, move, true);
-			} else if (!pinnedCatalogueIds.includes(rowId)) {
+			} else if (findSessionRowById(rowId)?.pinned !== true) {
 				announcePinMove(pinMoveUntargetedNote(rowLabel(rowId)));
 			}
 			return;

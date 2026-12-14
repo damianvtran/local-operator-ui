@@ -64,7 +64,9 @@ export function sidebarAgentNotices(
 	if (!facts.agent_unread_at_ms && !urgentNotices) return undefined;
 	const notices: Record<string, SidebarAgentNotice> = {};
 	for (const [id, atMs] of Object.entries(facts.agent_unread_at_ms ?? {})) {
-		notices[id] = { atMs, itemKeys: [] };
+		if (typeof atMs === "number" && Number.isFinite(atMs) && atMs > 0) {
+			notices[id] = { atMs, itemKeys: [] };
+		}
 	}
 	if (urgentNotices) {
 		for (const [id, urgent] of Object.entries(urgentNotices)) {

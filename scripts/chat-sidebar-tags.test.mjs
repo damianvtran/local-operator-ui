@@ -986,6 +986,6 @@ test("tag mode: the Agent/flat hint offers Tag, and Tag mode speaks a pin", () =
 	);
 	assert.match(
 		source,
-		/pinned\s*&&\s*\(groupBy === "tag" \|\| section === "needs_you"\)\s*&&\s*!nested\s*&&\s*\(\s*<Pin[\s\S]*?data-session-elevated-pin=""[\s\S]*?data-session-tag-pin/,
+		/pinned\s*&&\s*\(groupBy === "tag" \|\| section === "needs_you"\)\s*&&\s*!nested\s*&&\s*\(\s*<Pin[\s\S]*?aria-hidden="true"[\s\S]*?section === "needs_you"\s*\?\s*\{\s*"data-session-elevated-pin": ""\s*\}[\s\S]*?groupBy === "tag"\s*\?\s*\{\s*"data-session-tag-pin": ""\s*\}/,
 	);
 });

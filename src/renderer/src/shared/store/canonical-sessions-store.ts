@@ -6264,7 +6264,13 @@ const isBulkExcludedNeedsYouRow = (
 	row: CanonicalSessionRow,
 	excludedSessionIds?: ReadonlySet<string>,
 ): boolean => {
-	if (excludedSessionIds?.has(row.session_id)) return true;
+	// When the caller passes the projected Needs-you set (derived over
+	// `withQueuedAskStatuses`), trust that set instead of re-reading raw wire
+	// `status.code === "answer"` / `asks_open` fields that can transiently lag
+	// behind fleet-asks clearance before the next catalogue refresh.
+	if (excludedSessionIds !== undefined) {
+		return excludedSessionIds.has(row.session_id);
+	}
 	if (NEEDS_YOU_BULK_EXCLUDED_CODES.has(row.status?.code ?? "")) return true;
 	if (Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) return true;
 	if ((row.agent_urgent_at_ms ?? 0) > 0) return true;

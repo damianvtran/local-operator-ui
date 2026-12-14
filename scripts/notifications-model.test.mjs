@@ -1507,4 +1507,23 @@ test("sidebarUrgentNotices and sidebarAgentNotices derive urgent notices strictl
 		}),
 		{ s1: { atMs: 2000, itemKeys: ['["n-norm",1]'] } },
 	);
+	// Zero / non-positive atMs entries in agent_unread_at_ms are filtered out so
+	// they can never mask a positive urgentAtMs on the same session.
+	const zeroAndUrgent = model.sidebarAgentNotices({
+		items: [highOnly],
+		agent_unread_at_ms: {
+			s2: 0,
+			ignoredZero: 0,
+			negative: -5,
+			bad: Number.NaN,
+		},
+		agent_urgent_at_ms: { s2: 4000 },
+	});
+	assert.deepEqual(zeroAndUrgent, {
+		s2: {
+			itemKeys: [],
+			urgentAtMs: 4000,
+			urgentItemKeys: ['["n-urgent-only",2]'],
+		},
+	});
 });
