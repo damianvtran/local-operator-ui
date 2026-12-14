@@ -72,9 +72,8 @@ export const codeRequestsKeys = {
 // never carry a watermark or a refusal across cache eviction or client changes.
 type LedgerFrame = {
 	revision: number;
-	resetPending?: boolean;
 	resetFrom?: number;
-};
+} & ({ resetPending: true; resetCeiling: number } | { resetPending?: false });
 const feedRevisions = new WeakMap<object, LedgerFrame>();
 const refusedReads = new WeakSet<object>();
 const LEDGER_STALE_MS = 10_000;
@@ -286,7 +285,7 @@ export function useCodeRequestsQuery(
 							feedRevisions.set(
 								entry,
 								data.revision === 0 && data.rows?.length === 0
-									? { revision: 0, resetFrom: frame.revision }
+									? { revision: 0, resetFrom: frame.resetCeiling }
 									: { revision: frame.revision },
 							);
 						}
@@ -393,13 +392,32 @@ function useCodeRequestsFeedInvalidation(sessionId: string | null) {
 			.getQueryCache()
 			.get(hashKey(codeRequestsKeys.session(sessionId)));
 		if (full) {
-			feedRevisions.set(full, {
-				revision: Math.max(
-					feedRevisions.get(full)?.revision ?? 0,
-					next.revision,
-				),
-				resetPending: next.revision === 0,
-			});
+			const revision = Math.max(
+				feedRevisions.get(full)?.revision ?? 0,
+				next.revision,
+			);
+			if (next.revision === 0) {
+				// Zero can be the first frame after both GETs. Snapshot their
+				// revisions before invalidation: a failed compact read keeps its
+				// old sample, but a later reply must not raise the reset ceiling.
+				const cachedRevision = (key: readonly string[]) => {
+					const data = queryClient.getQueryData<DesktopCodeRequestsList>(key);
+					if (data?.session_id != null && data.session_id !== sessionId)
+						return 0;
+					return data?.revision ?? 0;
+				};
+				feedRevisions.set(full, {
+					revision,
+					resetPending: true,
+					resetCeiling: Math.max(
+						revision,
+						cachedRevision(codeRequestsKeys.session(sessionId)),
+						cachedRevision(codeRequestsKeys.sessionSummary(sessionId)),
+					),
+				});
+			} else {
+				feedRevisions.set(full, { revision });
+			}
 		}
 		void queryClient.invalidateQueries({
 			queryKey: codeRequestsKeys.session(sessionId),

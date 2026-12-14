@@ -1359,6 +1359,62 @@ for (const result of ["ready", "missing", "session_not_found"]) {
 	});
 }
 
+for (const scan of ["ready", "missing"]) {
+	test(`a first-frame reset clears a focused summary despite a failed compact refresh (${scan})`, async (t) => {
+		const answers = {
+			compact: { revision: 9, rows: [], summary_only: true },
+			full: { revision: 9, rows: [makeRow()] },
+		};
+		const { tick, session, row, pill, open, revise, calls, client } =
+			mountedListings(t, answers);
+		const card = await open(true);
+		const detail = Promise.withResolvers();
+		const sample = Promise.withResolvers();
+		answers.full = detail.promise;
+		answers.compact = sample.promise;
+		act(() => revise(session, 0)); // Both queries know r9, the feed never did.
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "open");
+		assert.ok(card.textContent.includes(row.summary.body_excerpt));
+
+		const cleared = () => {
+			assert.equal(document.activeElement, pill);
+			assert.ok(card.isConnected);
+			assert.equal(pill.dataset.codeRequestState, "link-only");
+			assert.ok(!pill.getAttribute("aria-label").includes(row.summary.title));
+			assert.ok(!card.textContent.includes(row.summary.body_excerpt));
+		};
+		answers.full = { revision: 0, rows: [], scan_state: scan };
+		detail.resolve(answers.full);
+		await tick();
+		cleared(); // The compact read is still in flight.
+		assert.equal(calls.length, 4, "no catch-up to the removed index");
+		answers.compact = 503;
+		sample.resolve(answers.compact);
+		await tick();
+		await tick(1_000); // retryDesktopQuery
+		await tick(60_000);
+		const queryKey = codeRequestsKeys.sessionSummary(session);
+		assert.equal(client.getQueryState(queryKey).error.status, 503);
+		assert.equal(client.getQueryData(queryKey).revision, 9);
+		assert.equal(client.isFetching(), 0);
+		assert.equal(calls.length, scan === "ready" ? 6 : 5); // One ready-miss follow-up.
+		cleared();
+
+		// A newer sample can arrive independently, before another feed frame.
+		const summary = { ...row.summary, state: "closed", title: "Closed later" };
+		answers.compact = {
+			revision: 10,
+			summary_only: true,
+			rows: [{ ...row, summary }],
+		};
+		await act(() => client.refetchQueries({ queryKey }));
+		await tick();
+		assert.equal(pill.dataset.codeRequestState, "closed");
+		assert.ok(card.textContent.includes(summary.title));
+	});
+}
+
 test("a reset joined to the first full read waits for one post-reset answer", async (t) => {
 	const first = Promise.withResolvers();
 	const answers = {
