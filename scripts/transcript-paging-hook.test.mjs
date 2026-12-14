@@ -739,6 +739,84 @@ test("a passive translation after idle keeps the hold and still corrects an unco
 	assert.deepEqual(hook.writes, [-2310.5, -2287]);
 });
 
+test("a witnessed translation leaves the next layout change correctable before scroll", async (t) => {
+	for (const [name, shift, earlier, step] of [
+		["shrink", -43, 0, 0],
+		["grow", 43, 0, 0],
+		["prepend", 43, 160, 0],
+		["back to original extent", -96, 0, 0],
+		["coast", 0, 24, 24],
+	]) {
+		await t.test(name, (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: -810,
+				scrollHeight: 6260,
+			});
+			t.after(hook.close);
+			let below = 0;
+			const y = () => 120 - 810 - hook.scrollTop - below;
+			hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+				() => ({ top: y(), bottom: y() + 500 });
+			hook.readerInput(-32);
+			reach(hook, -842);
+			hook.emitInput("scrollend");
+			now += 1400;
+			const release = hook.layout.retainMotion();
+			hook.layout.begin();
+			below += 96;
+			hook.setScrollHeight(6356);
+			hook.setScrollTop(-938);
+			hook.triggerResize();
+			assert.equal(y(), 152);
+			// The browser has translated the origin, but not yet sent scroll.
+			// A real 24px step with 24px of earlier rows still has to win.
+			hook.setScrollTop(-938 - step);
+			below += shift;
+			hook.setScrollHeight(6356 + shift + earlier);
+			hook.bumpRowCount();
+			assert.equal(y(), 152 + step, "before coordinator commit");
+			hook.layout.commit();
+			hook.triggerResize();
+			assert.equal(y(), 152 + step);
+			hook.scrollEvent();
+			hook.triggerResize();
+			hook.emitInput("scrollend");
+			release();
+			assert.deepEqual(hook.writes, shift ? [-938 - shift] : []);
+		});
+	}
+});
+
+test("one observation of mixed translation and opposite travel cannot prove a stationary reader", (t) => {
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollTop: -810,
+		scrollHeight: 6260,
+	});
+	t.after(hook.close);
+	hook.readerInput(-32);
+	hook.setRowTop(152);
+	reach(hook, -842);
+	hook.emitInput("scrollend");
+	now += 1400;
+	// Same endpoint as the witnessed grow case, but no intermediate resize:
+	// 139px browser translation and a genuine 43px step toward the tail.
+	hook.setScrollHeight(6399);
+	hook.setScrollTop(-842 - 139 + 43);
+	hook.setRowTop(109);
+	hook.triggerResize();
+	hook.scrollEvent();
+	hook.emitInput("scrollend");
+	assert.deepEqual(hook.writes, []);
+	hook.growAboveAnchor();
+	assert.deepEqual(hook.writes, [-914], "only correct subsequent layout");
+});
+
 test("a delayed first touch step cannot spend expired input or claim the start", async (t) => {
 	for (const [name, history] of [
 		["local", { hiddenRows: 20 }],
@@ -1026,6 +1104,90 @@ test("a reveal re-clamp at both walls is corrected before paint, but further tra
 			hook.bumpRowCount(0); // a subsequent render must not undo the real step
 			assert.equal(hook.scrollTop, step === 24 ? -5598 : -5610);
 			assert.equal(hook.widenCalls, 1);
+		});
+	}
+});
+
+function pendingWallPage(t) {
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const page = Promise.withResolvers();
+	const hook = mountHook({
+		...START_OPTIONS,
+		clientHeight: 620,
+		scrollHeight: 6260,
+		scrollTop: -5600,
+		hasMore: true,
+		measuresPaint: true,
+		onLoadOlderOutcome: () => page.promise,
+	});
+	t.after(hook.close);
+	hook.emitInput("touchmove");
+	reach(hook, -5640);
+	hook.emitInput("scrollend");
+	hook.flushFrames();
+	assert.equal(hook.asked, 1);
+	now += ANCHOR_HOLD_MS + 250;
+	hook.bumpRowCount(0); // An unrelated commit during the request.
+	return { hook, page };
+}
+
+test("a slow remote arrival restores the old wall but keeps partial coast", async (t) => {
+	for (const step of [240, 24]) {
+		await t.test(`${step}px`, async (t) => {
+			const { hook, page } = pendingWallPage(t);
+			hook.setScrollTop(-5640 - step);
+			hook.setRowTop(120 + step);
+			hook.setPaintedRows(4);
+			hook.presentHistory({
+				...exhaustedPage,
+				rowCount: 5,
+				scrollHeight: 6500,
+			});
+			assert.deepEqual(hook.writes, step === 240 ? [-5640] : []);
+			if (step === 240) hook.setRowTop(120);
+			hook.triggerResize();
+			await act(async () =>
+				page.resolve({ kind: "applied", newRecords: 4, exhausted: true }),
+			);
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.flushFrames(10);
+			assert.equal(hook.scrollTop, step === 240 ? -5640 : -5664);
+			assert.equal(hook.showConversationStart, false);
+			assert.equal(hook.asked, 1);
+		});
+	}
+});
+
+test("a finished request cannot own a later equal-sized step and range change", async (t) => {
+	for (const outcome of [
+		{ kind: "applied", newRecords: 4, exhausted: true },
+		{ kind: "failed", reason: "request" },
+		{ kind: "stale" },
+	]) {
+		await t.test(outcome.kind, async (t) => {
+			const { hook, page } = pendingWallPage(t);
+			if (outcome.kind === "applied") {
+				hook.setPaintedRows(4);
+				hook.presentHistory({
+					...exhaustedPage,
+					rowCount: 5,
+					scrollHeight: 6260,
+				});
+			}
+			await act(async () => page.resolve(outcome));
+			hook.flushFrames(10);
+			hook.setScrollHeight(6284);
+			hook.setScrollTop(-5664);
+			hook.setRowTop(144);
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.bumpRowCount(0);
+			assert.deepEqual(hook.writes, []);
+			assert.equal(hook.asked, 1);
+			assert.equal(hook.showConversationStart, false);
 		});
 	}
 });
