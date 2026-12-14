@@ -258,7 +258,13 @@ test("every non-media permission is still denied by both handlers", (t) => {
 		"clipboard-read",
 		"display-capture",
 		"midi",
+		"hid",
+		"usb",
+		"serial",
+		"persistent-storage",
+		"top-level-storage-access",
 		"fullscreen",
+		"unknown",
 	]) {
 		const answers = [];
 		r.session.handlers.request(user, permission, (v) => answers.push(v), {
@@ -268,10 +274,28 @@ test("every non-media permission is still denied by both handlers", (t) => {
 		assert.deepEqual(answers, [false], permission);
 		assert.equal(
 			r.session.handlers.check(user, permission, MEET, {
+				isMainFrame: true,
 				requestingUrl: MEET_URL,
 			}),
 			false,
 			permission,
+		);
+	}
+	// Cross-origin iframes stay denied for clipboard-sanitized-write & storage-access.
+	for (const permission of ["clipboard-sanitized-write", "storage-access"]) {
+		const answers = [];
+		r.session.handlers.request(user, permission, (v) => answers.push(v), {
+			isMainFrame: false,
+			requestingUrl: "https://embed.example/",
+		});
+		assert.deepEqual(answers, [false], `subframe request ${permission}`);
+		assert.equal(
+			r.session.handlers.check(user, permission, "https://embed.example", {
+				isMainFrame: false,
+				requestingUrl: "https://embed.example/",
+			}),
+			false,
+			`subframe check ${permission}`,
 		);
 	}
 	assert.equal(r.media.viewFor(1), null, "no prompt for a non-media ask");

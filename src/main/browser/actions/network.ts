@@ -452,6 +452,9 @@ export async function networkStart(
 	);
 	captures.set(id, capture);
 	try {
+		if (ctx.cdp.hasAttachment?.(id) === false) {
+			await ctx.cdp.attach(tab.view.webContents);
+		}
 		await ctx.cdp.send(
 			tab.view.webContents,
 			"Network.enable",

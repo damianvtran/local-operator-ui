@@ -49,7 +49,11 @@ import {
 	internalDocumentUrl,
 	internalPageOf,
 } from "./internal-pages";
-import { logsLevelAdmitsErrors, takeConsoleErrorCounts } from "./log-capture";
+import {
+	logsLevelAdmitsErrors,
+	startLogCapture,
+	takeConsoleErrorCounts,
+} from "./log-capture";
 import { type OpenedChildKind, OpenedTabsLedger } from "./opened-tabs";
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
@@ -308,6 +312,29 @@ const NOTED_METHODS: ReadonlySet<string> = new Set([
 const RECORDING_BOUNDARY: ReadonlySet<string> = new Set([
 	"record_start",
 	"record_stop",
+]);
+
+/**
+ * Document-scoped actions that require a live CDP attachment.
+ *
+ * Explicitly EXCLUDES `read`, `logs`, `styles`, `hit_test`, `ancestors`, `query`,
+ * and `copy`, which use isolated-world execution or main-process buffers and
+ * must NEVER attach a debugger to a tab (for example while the user has taken
+ * over an agent tab to complete a challenge).
+ */
+const CDP_ACTIONS: ReadonlySet<string> = new Set([
+	"snapshot",
+	"scroll",
+	"screenshot",
+	"click",
+	"type",
+	"press",
+	"hover",
+	"select",
+	"setvalue",
+	"download",
+	"upload",
+	"record_start",
 ]);
 
 /** The methods that address one tab and therefore take that tab's command lane. */
@@ -697,6 +724,14 @@ export class BrowserHost implements BrowserActionContext {
 	 * able to inherit it.
 	 */
 	private readonly loadFailures = new Map<number, LoadFailure>();
+
+	/**
+	 * Active transient CDP read depth per `webContentsId` while a tab is under
+	 * human `takeOver`. Read-only CDP actions (`snapshot`, `screenshot`) attach
+	 * transiently when needed and detach via `detachPreservingLogs` once depth
+	 * drops back to 0 so human-controlled tabs never stay attached to CDP.
+	 */
+	private readonly transientCdpDepth = new Map<number, number>();
 
 	/**
 	 * The background hydration pass, so a caller can wait for it without the host
@@ -1230,66 +1265,104 @@ export class BrowserHost implements BrowserActionContext {
 			return url;
 		};
 		assertDocument();
-		// Entry authorization alone leaks data if a document changes during an
-		// await: the result is checked again before it is returned, so an autonomous
-		// later navigation has to pass a new check. An action that can start a
-		// navigation of its own also gets the per-hop Document gate; see
-		// `NAVIGATION_ACTIONS` for why the others are deliberately not wrapped in it.
-		const operation = async (): Promise<Record<string, unknown>> => {
-			assertDocument();
-			let result: Record<string, unknown>;
-			try {
-				result = await this.perform(method, params, requestId);
-			} catch (error) {
-				// Input can land successfully and THEN fail reading the changed page:
-				// hover's mouseenter navigates, for example, and hitAt finds no element
-				// (or its execution context was destroyed). A return-only check leaves
-				// that unapproved landing open and reports the incidental read error.
-				// Judge/restore the landing even when perform throws; authorization
-				// takes precedence, but an approved document keeps the original error.
-				// Restrict this to actions that can move the page: a non-navigating
-				// read keeps its existing error semantics. No additional Fetch gate.
-				if (NAVIGATING_ACTIONS.has(method)) assertDocument();
-				throw error;
+		// Re-attach lazily for CDP-requiring actions on a tab that was never
+		// attached (a freshly handed-over user tab) or detached cleanly by
+		// `takeOver`. Only when `hasAttachment` is false so a DevTools-detached
+		// record still surfaces `debugger_conflict` as before.
+		//
+		// When the tab is currently under human `takeOver` (only read-only CDP
+		// verbs like `snapshot` and `screenshot` reach here because actuating
+		// verbs and capture starters are refused above), treat the attachment as
+		// transient: ref-count concurrent reads and detach (preserving logs) in
+		// `finally` so a read poll never leaves CDP stuck attached during human
+		// control.
+		const wcId = record.view.webContents.id;
+		const needsCdp = CDP_ACTIONS.has(method);
+		const wasUnattached = needsCdp && this.cdp.hasAttachment?.(wcId) === false;
+		const transientCdp =
+			needsCdp &&
+			(wasUnattached || (this.transientCdpDepth.get(wcId) ?? 0) > 0) &&
+			this.presenceController.takenOver(record);
+		if (transientCdp) {
+			this.transientCdpDepth.set(
+				wcId,
+				(this.transientCdpDepth.get(wcId) ?? 0) + 1,
+			);
+		}
+		try {
+			if (wasUnattached) {
+				await this.cdp.attach(record.view.webContents);
 			}
-			try {
+			// Entry authorization alone leaks data if a document changes during an
+			// await: the result is checked again before it is returned, so an autonomous
+			// later navigation has to pass a new check. An action that can start a
+			// navigation of its own also gets the per-hop Document gate; see
+			// `NAVIGATION_ACTIONS` for why the others are deliberately not wrapped in it.
+			const operation = async (): Promise<Record<string, unknown>> => {
 				assertDocument();
-			} catch (error) {
-				// A `record_start` that this result-side check refuses has ALREADY
-				// registered a capture. Recording into the approved path while the
-				// answer is discarded is footage the host may not hold, so the capture
-				// is discarded AND Chromium's recorder is stopped before the refusal
-				// returns (review N5, F1: dropping the bookkeeping alone left the
-				// screencast alive, and the next start on this tab was refused with
-				// "Screencast is already active"). `abortAndEnd` bounds the stop at the
-				// abort deadline, so a wedged session cannot hold the answer.
-				if (method === "record_start") {
-					await recordingActions.abortAndEnd(
-						record.view.webContents.id,
-						"document_refused_after_start",
-					);
+				let result: Record<string, unknown>;
+				try {
+					result = await this.perform(method, params, requestId);
+				} catch (error) {
+					// Input can land successfully and THEN fail reading the changed page:
+					// hover's mouseenter navigates, for example, and hitAt finds no element
+					// (or its execution context was destroyed). A return-only check leaves
+					// that unapproved landing open and reports the incidental read error.
+					// Judge/restore the landing even when perform throws; authorization
+					// takes precedence, but an approved document keeps the original error.
+					// Restrict this to actions that can move the page: a non-navigating
+					// read keeps its existing error semantics. No additional Fetch gate.
+					if (NAVIGATING_ACTIONS.has(method)) assertDocument();
+					throw error;
 				}
-				throw error;
+				try {
+					assertDocument();
+				} catch (error) {
+					// A `record_start` that this result-side check refuses has ALREADY
+					// registered a capture. Recording into the approved path while the
+					// answer is discarded is footage the host may not hold, so the capture
+					// is discarded AND Chromium's recorder is stopped before the refusal
+					// returns (review N5, F1: dropping the bookkeeping alone left the
+					// screencast alive, and the next start on this tab was refused with
+					// "Screencast is already active"). `abortAndEnd` bounds the stop at the
+					// abort deadline, so a wedged session cannot hold the answer.
+					if (method === "record_start") {
+						await recordingActions.abortAndEnd(
+							record.view.webContents.id,
+							"document_refused_after_start",
+						);
+					}
+					throw error;
+				}
+				return result;
+			};
+			if (!NAVIGATION_ACTIONS.has(method)) return await operation();
+			return await withOriginGate(
+				this,
+				record.view,
+				requester,
+				(url) =>
+					this.approvals.documentAllowed(
+						token,
+						url,
+						requester,
+						record.documentEpoch,
+					),
+				operation,
+				// Its gate outlives its answer for the rest of the tab's window, and a
+				// hop refused then is put back the way one refused in-command is.
+				{ restore: (url) => this.restoreApprovedDocument(record, url) },
+			);
+		} finally {
+			if (transientCdp) {
+				const remaining = (this.transientCdpDepth.get(wcId) ?? 1) - 1;
+				if (remaining <= 0) this.transientCdpDepth.delete(wcId);
+				else this.transientCdpDepth.set(wcId, remaining);
+				if (remaining <= 0 && this.presenceController.takenOver(record)) {
+					await this.cdp.detachPreservingLogs?.(wcId);
+				}
 			}
-			return result;
-		};
-		if (!NAVIGATION_ACTIONS.has(method)) return operation();
-		return withOriginGate(
-			this,
-			record.view,
-			requester,
-			(url) =>
-				this.approvals.documentAllowed(
-					token,
-					url,
-					requester,
-					record.documentEpoch,
-				),
-			operation,
-			// Its gate outlives its answer for the rest of the tab's window, and a
-			// hop refused then is put back the way one refused in-command is.
-			{ restore: (url) => this.restoreApprovedDocument(record, url) },
-		);
+		}
 	}
 
 	/** Put a tab back on the document a call entered on, after that call's work
@@ -2047,7 +2120,8 @@ export class BrowserHost implements BrowserActionContext {
 		});
 		onCreated?.(record);
 		await record.view.webContents.loadURL(initialUrl);
-		await this.cdp.attach(record.view.webContents);
+		// User-owned tabs stay free of CDP debugger attachments until handed over
+		// and driven by an agent.
 		this.onChanged();
 		return record;
 	}
@@ -2240,10 +2314,9 @@ export class BrowserHost implements BrowserActionContext {
 	 * 2. **`navigationHistory.restore()` runs before anything navigates** (7.1):
 	 *    Electron documents it as "recommended to call this API before any
 	 *    navigation entries are created, so ideally before you call `loadURL()`".
-	 *    That ordering is load-bearing here because `cdp.attach` gives a document
-	 *    to any view that has never navigated — so attach runs AFTER the restore
-	 *    has put a document in, or the `<about:blank>` it would load would replace
-	 *    the restored stack with one blank entry.
+	 *    Restored tabs are user-owned and stay unattached to CDP until explicitly
+	 *    handed over and driven by an agent (`cdp.attach()` runs lazily on the
+	 *    first CDP action, after the restored document is already committed).
 	 * 3. **Restoring does not steal the active tab** (11.4): the recorded active
 	 *    tab is activated once, at the end, so a background tab's restore cannot
 	 *    take the user's place.
@@ -2259,10 +2332,11 @@ export class BrowserHost implements BrowserActionContext {
 	 *    validated and bounded (`MAX_RESTORED_TABS`). So the strip is correct on the
 	 *    first paint and the host can serve — an agent's `open`, the chrome's `state`
 	 *    read — while the pages are still loading.
-	 * 2. **Hydrate, in the background.** `history.restore()` and `cdp.attach()` per
-	 *    tab, four at a time, each with its own timeout, all under one overall budget.
-	 *    A page that never answers delays nothing outside its own tab, and the pass
-	 *    never withholds a host that is already usable.
+	 * 2. **Hydrate, in the background.** `history.restore()` per tab, four at a
+	 *    time, each with its own timeout, all under one overall budget (no eager
+	 *    `cdp.attach()`, since restored tabs are user-owned). A page that never
+	 *    answers delays nothing outside its own tab, and the pass never withholds
+	 *    a host that is already usable.
 	 *
 	 * WHY NOT `Promise.all` AND `await`, which is what this was: it created one view
 	 * per entry with no concurrency bound and awaited every one of them before RPC
@@ -2347,7 +2421,7 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
-	 * Apply each restored tab's history and debugger session, bounded.
+	 * Apply each restored tab's navigation history, bounded.
 	 *
 	 * `Promise.allSettled` rather than `Promise.all`: the two steps below already turn
 	 * a failure into a log line, and a rejection here would be an unhandled rejection
@@ -2514,7 +2588,8 @@ export class BrowserHost implements BrowserActionContext {
 		}
 	}
 
-	/** One tab's half of the pass: the history stack, then the debugger session. */
+	/** One tab's half of the pass: restore its history stack. Restored tabs are
+	 * user-owned and stay unattached to CDP until handed over and driven. */
 	private async hydrateOne(
 		tabId: number,
 		recorded: PersistedTab,
@@ -2524,16 +2599,7 @@ export class BrowserHost implements BrowserActionContext {
 		// would drive a released `webContents`.
 		const record = this.registry.get(tabId);
 		if (!record) return;
-		const contents = record.view.webContents;
 		await this.restoreUnderTimeout(tabId, recorded);
-		if (!this.registry.get(tabId)) return;
-		try {
-			await withTimeout(this.cdp.attach(contents), RESTORE_TAB_TIMEOUT_MS);
-		} catch (error) {
-			this.log(
-				`[browser] could not attach to restored tab ${tabId}: ${String(error)}`,
-			);
-		}
 	}
 
 	activateTab(tabId: number): Record<string, unknown> {
@@ -2864,6 +2930,7 @@ export class BrowserHost implements BrowserActionContext {
 		// rather than by every token a tab has ever had.
 		this.dropReceipt(tabId);
 		this.registry.handOver(tabId, sessionId);
+		if (record) startLogCapture(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -2888,6 +2955,10 @@ export class BrowserHost implements BrowserActionContext {
 		// at ~500 ms). Taking over ends the window now. An agent command already
 		// in flight keeps its own gate until it returns, as it always did.
 		void this.registry.windows.end(tabId);
+		// Detach the CDP debugger while preserving the log ring so no debugger
+		// session stays attached while the person interacts with a page or
+		// security verification; `resumeAgent` + subsequent CDP actions re-attach.
+		void this.cdp.detachPreservingLogs?.(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -2903,8 +2974,12 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	revokeHandOver(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
 		this.dropReceipt(tabId);
 		this.registry.revokeHandOver(tabId);
+		// Returning ownership to the user also releases the CDP attachment and
+		// log capture so the user tab is indistinguishable from a normal tab.
+		if (record) void this.cdp.detach(record.view.webContents.id);
 		this.onChanged();
 		return this.chromeState();
 	}

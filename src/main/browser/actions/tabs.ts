@@ -135,7 +135,10 @@ export async function open(
 				);
 			}
 		}
-		await ctx.cdp.attach(record.view.webContents);
+		// Only attach CDP when navigating (`url` is set); a url-less resume is a
+		// read (and may run while the user has taken over the tab), and any later
+		// CDP-requiring action attaches lazily.
+		if (url) await ctx.cdp.attach(record.view.webContents);
 		const page = url
 			? await navigateView(
 					ctx,

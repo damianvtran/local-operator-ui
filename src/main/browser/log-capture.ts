@@ -1,3 +1,4 @@
+import { PASSKEY_SIGNAL_SENTINEL } from "./passkey-notice";
 import type { LogEntry } from "./protocol";
 
 /**
@@ -11,13 +12,13 @@ import type { LogEntry } from "./protocol";
  *
  * WHY a ring buffer in the host rather than reading the page: the point of
  * `logs` is to surface real console output AND uncaught exceptions that ALREADY
- * happened, and a page's console history is not readable after the fact. So the
- * `Runtime` and `Log` CDP domains are enabled from the moment a view is driven
- * and three event streams are buffered into one ordered list per tab:
- *   - `Runtime.consoleAPICalled` — every console.log/warn/error/info/debug
- *   - `Runtime.exceptionThrown`  — uncaught exceptions (the debugging payoff)
- *   - `Log.entryAdded`           — browser-level messages (network, security,
- *                                  deprecations) the page never sees
+ * happened, and a page's console history is not readable after the fact. Driven
+ * tabs capture console output and uncaught exceptions natively via Electron's
+ * `console-message` event (`recordConsoleMessage`) without enabling CDP
+ * `Runtime.enable`, while CDP `Log.enable` feeds browser-level messages
+ * (`Log.entryAdded`, such as network/security/deprecation entries) into the
+ * same ordered ring per tab. `routeDebuggerEvent` also retains handling for
+ * `Runtime.consoleAPICalled` and `Runtime.exceptionThrown` if emitted.
  *
  * CONSTRAINTS:
  *   - The buffer lives in the main process and dies with the tab (and with the
@@ -67,10 +68,11 @@ export const CONSOLE_ERROR_COUNT_CAP = 99;
  * assigned to, added to, or used as a key of this object. The text stays behind
  * `logs`, which the agent calls deliberately and which is already page content.
  *
- * `exceptions` = uncaught exceptions (`Runtime.exceptionThrown`); `errors` =
- * every other error-level entry: `console.error`, a failed `console.assert`
- * (the ring files it at `error`, as DevTools does), and browser-level
- * `Log.entryAdded` errors such as a 404 subresource.
+ * `exceptions` = uncaught exceptions (native `console-message` `"Uncaught ..."`
+ * entries or `Runtime.exceptionThrown`); `errors` = every other error-level
+ * entry: `console.error`, a failed `console.assert` (the ring files it at
+ * `error`, as DevTools does), and browser-level `Log.entryAdded` errors such
+ * as a 404 subresource.
  */
 export interface ConsoleErrorCounts {
 	errors: number;
@@ -241,6 +243,80 @@ function levelForLogEntry(level: unknown): string {
 		default:
 			return "log";
 	}
+}
+
+/** Normalize Electron `console-message` levels (string in Electron 45+, numeric 0..3 legacy). */
+function levelForElectronConsole(level: unknown): string {
+	switch (level) {
+		case "error":
+		case 3:
+			return "error";
+		case "warning":
+		case 2:
+			return "warning";
+		case "info":
+		case 1:
+			return "info";
+		case "debug":
+		case 0:
+			return "log";
+		default:
+			return "log";
+	}
+}
+
+/**
+ * Record one native Electron `webContents` `console-message` into the tab's log
+ * ring buffer without enabling CDP `Runtime.enable`.
+ *
+ * WHY THIS REPLACES `Runtime.enable`: enabling the CDP Runtime domain causes
+ * Chromium to format objects/errors lazily on `console.*` calls, triggering
+ * `Error.prepareStackTrace` / custom `.stack` getter traps that bot detectors
+ * use to identify DevTools automation. Electron's native `console-message`
+ * delivers console output AND uncaught exceptions/rejections (`"Uncaught ..."`)
+ * with zero CDP Runtime overhead. Internal passkey-notice sentinel lines are
+ * filtered here so they do not pollute agent log reads.
+ */
+export function recordConsoleMessage(
+	webContentsId: number,
+	entry: {
+		level: number | string;
+		message: string;
+		lineNumber?: number;
+		sourceId?: string;
+		timestamp?: number;
+	},
+): void {
+	if (!buffers.has(webContentsId)) return;
+	const rawMessage =
+		typeof entry.message === "string"
+			? entry.message
+			: String(entry.message ?? "");
+	if (rawMessage.startsWith(PASSKEY_SIGNAL_SENTINEL)) return;
+	const level = levelForElectronConsole(entry.level);
+	// Chromium delivers uncaught throws and unhandled promise rejections on
+	// `console-message` at level `"error"` prefixed with `"Uncaught "`. Map them
+	// to our literal `"exception"` source so `console_errors.exceptions` keeps
+	// distinguishing uncaught exceptions from `console.error` calls without
+	// copying any page-controlled value into the counters.
+	const source =
+		level === "error" && rawMessage.startsWith("Uncaught ")
+			? "exception"
+			: "console";
+	push(webContentsId, {
+		level,
+		text: clip(rawMessage.trim()),
+		source,
+		url: typeof entry.sourceId === "string" ? entry.sourceId : "",
+		line:
+			typeof entry.lineNumber === "number" && Number.isFinite(entry.lineNumber)
+				? entry.lineNumber
+				: 0,
+		timestamp:
+			typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp)
+				? entry.timestamp
+				: Date.now(),
+	});
 }
 
 /** Render a `Runtime.RemoteObject` argument to a short string WITHOUT evaluating

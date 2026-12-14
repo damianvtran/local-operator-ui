@@ -688,47 +688,55 @@ async function waitForCompositedFrame(
 	contents: CdpContents,
 	size: RecordSize,
 ): Promise<void> {
-	const deadline = Date.now() + RECORD_FRAME_SETTLE_MS;
-	for (;;) {
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) break;
-		let measured: RecordSize | null = null;
-		try {
-			const answer = await cdp.send<{ result?: { value?: unknown } }>(
-				contents,
-				"Runtime.evaluate",
-				{
-					expression: FRAME_SETTLE_EXPRESSION,
-					awaitPromise: true,
-					returnByValue: true,
-				},
-				{ deadlineMs: remaining },
+	// Hidden views do not fire `requestAnimationFrame` without focus emulation
+	// (measured: 2.5 s timeout without it). Acquire it transiently for this wait
+	// now that `cdp.attach()` no longer leaves focus emulation enabled at rest.
+	const run = async (): Promise<void> => {
+		const deadline = Date.now() + RECORD_FRAME_SETTLE_MS;
+		for (;;) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) break;
+			let measured: RecordSize | null = null;
+			try {
+				const answer = await cdp.send<{ result?: { value?: unknown } }>(
+					contents,
+					"Runtime.evaluate",
+					{
+						expression: FRAME_SETTLE_EXPRESSION,
+						awaitPromise: true,
+						returnByValue: true,
+					},
+					{ deadlineMs: remaining },
+				);
+				measured = sizeFromValue(answer?.result?.value);
+			} catch (error) {
+				// A promise that never settles, and a document that is being replaced,
+				// both land here; the loop's deadline is what decides. A tab that is gone
+				// or in DevTools' hands cannot draw again, so its own error is the answer
+				// rather than a `not_applied` two seconds later.
+				if (!isWaitableEvaluateFailure(error)) throw error;
+				measured = null;
+			}
+			if (
+				measured &&
+				measured.width === size.width &&
+				measured.height === size.height
+			) {
+				return;
+			}
+			await new Promise((resolveWait) =>
+				setTimeout(resolveWait, RECORD_LAYOUT_POLL_MS),
 			);
-			measured = sizeFromValue(answer?.result?.value);
-		} catch (error) {
-			// A promise that never settles, and a document that is being replaced,
-			// both land here; the loop's deadline is what decides. A tab that is gone
-			// or in DevTools' hands cannot draw again, so its own error is the answer
-			// rather than a `not_applied` two seconds later.
-			if (!isWaitableEvaluateFailure(error)) throw error;
-			measured = null;
 		}
-		if (
-			measured &&
-			measured.width === size.width &&
-			measured.height === size.height
-		) {
-			return;
-		}
-		await new Promise((resolveWait) =>
-			setTimeout(resolveWait, RECORD_LAYOUT_POLL_MS),
+		throw sizeRefusal(
+			"not_applied",
+			"size",
+			`record_start applied ${size.width}x${size.height} to the tab's viewport, but the tab did not draw a frame at that size within ${RECORD_FRAME_SETTLE_MS / 1000} s.`,
 		);
-	}
-	throw sizeRefusal(
-		"not_applied",
-		"size",
-		`record_start applied ${size.width}x${size.height} to the tab's viewport, but the tab did not draw a frame at that size within ${RECORD_FRAME_SETTLE_MS / 1000} s.`,
-	);
+	};
+	return cdp.withFocusEmulation
+		? cdp.withFocusEmulation(contents, run, { skipIfFocused: true })
+		: run();
 }
 
 /** Apply one recording's override and claim the tab's viewport for it.

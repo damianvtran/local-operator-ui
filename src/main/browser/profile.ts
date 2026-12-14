@@ -4,6 +4,7 @@ import {
 	type Event,
 	type Session,
 	type WebContents,
+	app,
 	session,
 } from "electron";
 import { forgetClientHintOptIns, installClientHints } from "./client-hints";
@@ -111,37 +112,105 @@ export function browserUserAgent(): string {
 	return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
+/** Valid BCP-47 language tag after stripping any `;q=...` parameter suffix. */
+const BCP47_LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+
+/** Cap Accept-Language entries so bloated OS language lists stay Chrome-shaped. */
+const MAX_ACCEPT_LANGUAGES = 6;
+
+/** Fallback Accept-Language list when the OS/runtime reports no valid tags. */
+const DEFAULT_ACCEPT_LANGUAGES = "en-US,en";
+
 /**
- * WHY THIS SESSION GRANTS NOTHING, and where the browser's copy goes instead.
+ * Build the session's `Accept-Language` list for `Session.setUserAgent(ua, acceptLanguages)`.
  *
- * MEASURED 2026-11-06 on Electron 45.1.0 (built dev app, headless, a real driven
- * tab on a loopback page):
+ * WHY WE NEVER EMIT `;q=` WEIGHTS: measured live on Electron 45.1.0, Electron /
+ * Chromium computes q-values itself from the comma-separated tag list and
+ * DOUBLES any `;q=` suffix supplied here (producing malformed headers like
+ * `en-US;q=0.9;q=0.9`). Passing bare BCP-47 tags produces standard Chrome
+ * headers (`en-US,en;q=0.9`).
  *
- * - A page's own Copy button calls `navigator.clipboard.writeText`, and Chromium
- *   gates that write on ONE content setting (`CLIPBOARD_READ_WRITE`) which
- *   Electron surfaces to `setPermissionRequestHandler` as **`clipboard-read`**. No
- *   `clipboard-sanitized-write` ask is ever made, so granting that name fixes
- *   nothing: measured still refused, with it granted.
- * - Granting `clipboard-read` DOES make the write work — and it also lets the page
- *   read the user's clipboard: measured, the same page read back the text it had
- *   written after its own click. That is the capability the operator ruled out, so
- *   the write cannot be bought with this permission system at any scope.
- * - Focus is not a factor: with the permission granted, the write succeeded from a
- *   tab that was NOT the active one, so a driven view needs no additional focus
- *   emulation for this (`cdp.ts` already enables `Emulation.setFocusEmulationEnabled`
- *   at attach for `type`, and that is not what this depends on).
+ * Ordering: preserves `[locale, ...preferred]` order, deduplicates
+ * case-insensitively, inserts each regional tag's base language (`xx`) after
+ * the last tag sharing that base language when not already explicitly present
+ * (e.g. `["en-US", "en-CA"]` -> `"en-US,en-CA,en"`), and caps at 6 tags.
+ */
+export function browserAcceptLanguages(
+	locale?: string,
+	preferred?: readonly string[],
+): string {
+	const raw = [locale, ...(preferred ?? [])];
+	const explicit: string[] = [];
+	const seen = new Set<string>();
+	for (const candidate of raw) {
+		if (typeof candidate !== "string") continue;
+		const semi = candidate.indexOf(";");
+		const tag = (semi >= 0 ? candidate.slice(0, semi) : candidate).trim();
+		if (!tag || !BCP47_LANGUAGE_TAG.test(tag)) continue;
+		const lower = tag.toLowerCase();
+		if (seen.has(lower)) continue;
+		seen.add(lower);
+		explicit.push(tag);
+	}
+	if (explicit.length === 0) return DEFAULT_ACCEPT_LANGUAGES;
+
+	// Find the last index of each base language so regional variants stay
+	// grouped before their fallback base tag (e.g. `en-US,en-CA,en`).
+	const lastIndexByBase = new Map<string, number>();
+	for (let i = 0; i < explicit.length; i += 1) {
+		const dash = explicit[i].indexOf("-");
+		if (dash > 0) {
+			const baseLower = explicit[i].slice(0, dash).toLowerCase();
+			if (!seen.has(baseLower)) {
+				lastIndexByBase.set(baseLower, i);
+			}
+		}
+	}
+
+	const ordered: string[] = [];
+	for (let i = 0; i < explicit.length; i += 1) {
+		const tag = explicit[i];
+		ordered.push(tag);
+		const dash = tag.indexOf("-");
+		if (dash > 0) {
+			const baseLower = tag.slice(0, dash).toLowerCase();
+			if (lastIndexByBase.get(baseLower) === i && !seen.has(baseLower)) {
+				seen.add(baseLower);
+				ordered.push(baseLower);
+			}
+		}
+		if (ordered.length >= MAX_ACCEPT_LANGUAGES) break;
+	}
+	return ordered.slice(0, MAX_ACCEPT_LANGUAGES).join(",");
+}
+
+/**
+ * SESSION PERMISSION POLICY: default-deny, matching safe Chromium defaults only.
  *
- * SO BOTH HANDLERS STAY DEFAULT-DENY, for every permission and every view —
- * with ONE exception, `media` (camera/microphone), which is routed to the
- * user-mediated prompt in `media-permissions.ts` when the `media` hook is
- * installed (and stays denied when it is not):
- * `clipboard-read` and `clipboard-sanitized-write` are both refused, so
- * `navigator.permissions.query` answers "denied" and `readText()` rejects — a
- * PERMISSION-level fact rather than a shim — and the page's own WRITE is served by
- * the host-authored program in `actions/clipboard-shim.ts`, which adds exactly the
- * write capability and none of the read half.
+ * Everything sensitive (`clipboard-read`, `notifications`, `geolocation`, `midi`,
+ * `hid`, `usb`, `serial`, `display-capture`, `persistent-storage`,
+ * `top-level-storage-access`, cross-origin `clipboard-sanitized-write`,
+ * cross-origin `storage-access`, `unknown`, etc.) stays DENIED on both handlers.
  *
- * The handlers still REPORT every ask (with which handler asked and what was
+ * The narrow exceptions match real Chrome without widening capability:
+ * - `media` (camera/microphone): routed to the user-mediated prompt in
+ *   `media-permissions.ts` when the `media` hook is installed (denied when absent).
+ * - `background-sync`: allowed on both handlers across frames (matches Chrome
+ *   default; carries no cross-origin credential or clipboard capability).
+ * - `storage-access` (check handler, main frame only): answers `"granted"` for
+ *   top-level `navigator.permissions.query({ name: "storage-access" })` as Chrome
+ *   does, while cross-origin iframes stay denied on BOTH check and request so
+ *   third-party cookies cannot silently unpartition.
+ * - `clipboard-sanitized-write`: check handler answers `true` for main frame
+ *   only (so `navigator.permissions.query({ name: "clipboard-write" })` natively
+ *   answers `"granted"` in the top document and `"denied"` in iframes, without a
+ *   main-world JS shim). Request handler requires BOTH `isMainFrame` AND
+ *   `hooks.allowClipboardWrite(webContents.id)` (fail-closed when absent).
+ *   Measured on Electron 45.1.0: Chromium asks `clipboard-sanitized-write` only
+ *   when the document is focused and carries transient user activation; a
+ *   gesture-less write or `readText()` asks `clipboard-read`, which stays denied.
+ *
+ * Both handlers still REPORT every ask (with which handler asked and what was
  * answered), because a permission that silently stops being requested is the one
  * thing this log exists to make visible.
  */
@@ -176,6 +245,18 @@ export interface BrowserSessionHooks {
 		 */
 		mediaTypes?: readonly string[];
 	}) => void;
+	/**
+	 * Optional override for the session's `Accept-Language` list (comma-separated
+	 * BCP-47 tags with NO `;q=` weights). Defaults to the OS locale + preferred
+	 * system languages normalized by `browserAcceptLanguages()`.
+	 */
+	acceptLanguages?: string;
+	/**
+	 * Decide whether a main-frame `clipboard-sanitized-write` request on
+	 * `webContentsId` may proceed. Absent = fail closed (every write request is
+	 * refused, so a test or minimal install never grants clipboard writes).
+	 */
+	allowClipboardWrite?: (webContentsId: number) => boolean;
 	/**
 	 * Camera/microphone: the ONE permission that is not a constant refusal.
 	 *
@@ -264,8 +345,14 @@ export function installBrowserSessionHandlers(
 ): () => void {
 	// Set BEFORE any view exists: Electron documents that `setUserAgent` "doesn't
 	// affect existing WebContents", so a later call would silently leave the
-	// first tab presenting the default Electron UA.
-	browserSession.setUserAgent(browserUserAgent());
+	// first tab presenting the default Electron UA or bare Accept-Language.
+	const acceptLanguages =
+		hooks.acceptLanguages ??
+		browserAcceptLanguages(
+			app?.getLocale?.(),
+			app?.getPreferredSystemLanguages?.(),
+		);
+	browserSession.setUserAgent(browserUserAgent(), acceptLanguages);
 	// The string alone is not the identity: without this the tab's document
 	// requests carry NO `Sec-CH-UA*` at all (measured; Electron has no browser-side
 	// client-hints delegate), which is the inconsistency Google's sign-in check
@@ -357,15 +444,43 @@ export function installBrowserSessionHandlers(
 				);
 				return;
 			}
+			const requestingUrl =
+				typeof details?.requestingUrl === "string" ? details.requestingUrl : "";
+			if (permission === "background-sync") {
+				callback(
+					report(
+						"request",
+						webContents?.id ?? null,
+						permission,
+						requestingUrl,
+						true,
+					),
+				);
+				return;
+			}
+			if (permission === "clipboard-sanitized-write") {
+				const isMainFrame =
+					(details as { isMainFrame?: boolean } | undefined)?.isMainFrame ===
+					true;
+				// Fail closed when `webContents` is absent, frame is not explicitly
+				// main, or `hooks.allowClipboardWrite` is absent.
+				const granted =
+					Boolean(webContents) &&
+					isMainFrame &&
+					hooks.allowClipboardWrite?.(webContents.id) === true;
+				callback(
+					report(
+						"request",
+						webContents?.id ?? null,
+						permission,
+						requestingUrl,
+						granted,
+					),
+				);
+				return;
+			}
 			callback(
-				report(
-					"request",
-					webContents?.id ?? null,
-					permission,
-					typeof details?.requestingUrl === "string"
-						? details.requestingUrl
-						: "",
-				),
+				report("request", webContents?.id ?? null, permission, requestingUrl),
 			);
 		},
 	);
@@ -390,6 +505,19 @@ export function installBrowserSessionHandlers(
 					mediaType ? [mediaType] : [],
 				);
 			}
+			const isMainFrame =
+				(details as { isMainFrame?: boolean } | undefined)?.isMainFrame ===
+				true;
+			// Safe Chromium defaults only: background-sync (all frames), main-frame
+			// clipboard-sanitized-write (native clipboard-write query), and main-frame
+			// storage-access (third-party iframes, missing webContents, and unknown
+			// frame contexts fail closed on both handlers).
+			const granted =
+				permission === "background-sync" ||
+				((permission === "clipboard-sanitized-write" ||
+					permission === "storage-access") &&
+					Boolean(webContents) &&
+					isMainFrame);
 			return report(
 				"check",
 				webContents?.id ?? null,
@@ -400,6 +528,7 @@ export function installBrowserSessionHandlers(
 				// "(unknown origin)" line for a probe the PAGE caused is exactly the line
 				// somebody needs when a site's permission stops working.
 				requestingOrigin || details?.requestingUrl || "",
+				granted,
 			);
 		},
 	);
