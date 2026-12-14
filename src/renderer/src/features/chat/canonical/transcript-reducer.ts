@@ -395,6 +395,8 @@ type TranscriptPayloadRecord =
 			inlineUi?: InlineUiOverlay;
 			/** Still receiving deltas; the view shows the text without a cursor. */
 			streaming: boolean;
+			/** The current prose span ended, not the message. Fresh text resumes it. */
+			proseEnded?: boolean;
 			/**
 			 * Whether this assistant row carries its OWN `tool_calls` on the wire.
 			 *
@@ -8368,6 +8370,8 @@ export function applyEvent(
 					? inlineUiForRow(event.inline_ui, messageId)
 					: undefined;
 			const delta = String(event.delta ?? "");
+			const endsProse =
+				message.role === "assistant" && event.prose_ended === true;
 			// The event's OWN text is the whole text this case may use. The
 			// producer assembles `message.content` once, at the END of the call, for
 			// a measured memory reason (`harness/loop.py`), so mid-stream the body is
@@ -8409,6 +8413,7 @@ export function applyEvent(
 						text,
 						...(inlineUi ? { inlineUi } : {}),
 						streaming: true,
+						...(endsProse ? { proseEnded: true } : {}),
 						truncated:
 							!body && !(options.seed && attested) ? "prefix" : undefined,
 						...(incoming ? { frame: incoming } : {}),
@@ -8469,21 +8474,11 @@ export function applyEvent(
 			 * `applyEvent` directly) there is nothing to compare and the rules
 			 * below decide alone, exactly as before.
 			 *
-			 * SEED FOLDS ARE EXEMPT (`options.seed`). Every event in one seed shares
-			 * the snapshot's single cursor, so gating them against each other would
-			 * refuse the seed's own sequence — its `message_start` would stamp the
-			 * cursor and its own `message_update` would then be dropped as stale. The
-			 * seed's window is already decided by the withhold rules immediately
-			 * below, which is the older and more specific rule for exactly that
-			 * question.
+			 * A SEED MAY TIE: its `message_start` and `message_update` share the
+			 * snapshot's single cursor. A strictly older snapshot cannot extend
+			 * the text or change its activity, even with a longer body.
 			 */
-			if (
-				options.seed !== true &&
-				incoming &&
-				current.frame &&
-				incoming.epoch === current.frame.epoch &&
-				incoming.seq <= current.frame.seq
-			) {
+			if (beforeTurnFrame(incoming, current.frame, options.seed !== true)) {
 				streamDiagnostics.staleUpdateFrameDropped += 1;
 				return state;
 			}
@@ -8491,20 +8486,49 @@ export function applyEvent(
 			// a regression (see `advancedFrame`). Computed once because both
 			// branches below stamp it.
 			const nextFrame = advancedFrame(current.frame, incoming);
+			// A boundary with no new text (an empty delta or a matching full
+			// snapshot) has nothing to append or withhold. Preserve text and
+			// widgets, but consume its cursor so older text cannot reopen it.
+			if (endsProse && (body ? body + delta === current.text : !delta)) {
+				const inlineUi = readInlineUi(overlay, current.text, current.inlineUi);
+				return upsert(
+					state,
+					{
+						...current,
+						proseEnded: true,
+						...(inlineUi ? { inlineUi } : {}),
+						...(nextFrame ? { frame: nextFrame } : {}),
+					},
+					journalCallsChanged,
+				);
+			}
+			// A coalesced boundary wins over its own text. Reconnect can report
+			// new prose as a growing body with no delta, or as a delta we must
+			// withhold below. Merely restating the same body resumes nothing.
+			const newProse = body
+				? body.length + delta.length > current.text.length
+				: delta.length > 0;
+			const proseUpdate =
+				endsProse || (current.proseEnded && newProse)
+					? { proseEnded: endsProse }
+					: undefined;
 			if (options.seed === true && !body) {
 				// For a marked message the reconnect update carries all projected
 				// prose as delta. A validated sidecar whose basis equals that delta
 				// is proof of a full snapshot, not a chunk. Never replace a prefix
 				// we already saw with a divergent or shorter snapshot.
-				const seedIsCurrent = !incoming || nextFrame === incoming;
-				const seededInlineUi = seedIsCurrent
-					? readInlineUi(overlay, delta, current.inlineUi, true)
-					: undefined;
+				const seededInlineUi = readInlineUi(
+					overlay,
+					delta,
+					current.inlineUi,
+					true,
+				);
 				if (seededInlineUi && delta.startsWith(current.text)) {
 					return upsert(
 						state,
 						{
 							...current,
+							...proseUpdate,
 							text: delta,
 							// Empty is wire provenance, not a figure or a way to erase an
 							// already painted valid figure on an overlapping seed.
@@ -8550,9 +8574,7 @@ export function applyEvent(
 				 * exactly right for it and is left to handle it — seeded or live alike.
 				 */
 				const text = current.text || delta;
-				const inlineUi = seedIsCurrent
-					? readInlineUi(overlay, text, current.inlineUi)
-					: current.inlineUi;
+				const inlineUi = readInlineUi(overlay, text, current.inlineUi);
 				if (!text && !inlineUi) return state;
 				const { inlineUi: _previousOverlay, ...base } = current;
 				streamDiagnostics.seededDeltaWithheld += current.text ? 1 : 0;
@@ -8560,6 +8582,7 @@ export function applyEvent(
 					state,
 					{
 						...base,
+						...proseUpdate,
 						text,
 						...(inlineUi ? { inlineUi } : {}),
 						// The seed states the row as of the snapshot, so the snapshot's
@@ -8619,6 +8642,7 @@ export function applyEvent(
 				state,
 				{
 					...base,
+					...proseUpdate,
 					text: next,
 					...(inlineUi ? { inlineUi } : {}),
 					// The frame that carried this text IS the row's new position: a later
