@@ -330,7 +330,7 @@ export function usePluginDirectory({
 						</span>
 					) : null}
 				</div>
-				{description && !configuredMcp && (
+				{description && (
 					<p
 						className={cn(
 							USER_TEXT_ALIGN,

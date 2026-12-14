@@ -3065,3 +3065,116 @@ test("Snowflake and Databricks tenant subdomains group under their brands while 
 		assert.equal(provider(bad), undefined, bad);
 	}
 });
+
+test("configured MCP plugins keep their descriptions while hiding unconfigured setup notes and buttons", async (t) => {
+	const servers = [
+		remote("minerva", "https://mcp.gominerva.com/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count: 14,
+			tool_count_basis: "live",
+		}),
+		remote("slack", "https://mcp.slack.com/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count: 18,
+			tool_count_basis: "live",
+		}),
+		remote("linear", "https://mcp.linear.app/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count: 12,
+			tool_count_basis: "live",
+		}),
+		remote("notion", "https://mcp.notion.com/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count: 9,
+			tool_count_basis: "live",
+		}),
+	];
+	await mount(t, { servers, features: guidedFeatures });
+	await settle(
+		() =>
+			configured("minerva") &&
+			configured("slack") &&
+			configured("linear") &&
+			configured("notion"),
+	);
+
+	// Connected MCP rows render their concise descriptions and suppress unconfigured actions/caveats.
+	assert.equal(
+		row("minerva").querySelector("p")?.textContent,
+		"Compliance operating system for AML and fraud risk detection and prevention.",
+	);
+	assert.equal(row("minerva").querySelector("button"), null);
+
+	const slackParagraphs = [...row("slack").querySelectorAll("p")].map(
+		(el) => el.textContent,
+	);
+	assert.deepEqual(slackParagraphs, [
+		"Search channels, read threads, and post updates in Slack.",
+	]);
+	assert.equal(row("slack").querySelector("button"), null);
+	assert.ok(
+		!row("slack").textContent.includes(
+			bundledCatalogues.en["ui.plugins.provider_setup_note"],
+		),
+		"connected Slack row must not render unconfigured provider_setup_note",
+	);
+
+	assert.equal(
+		row("linear").querySelector("p")?.textContent,
+		bundledCatalogues.en["ui.plugins.descriptions.linear"],
+	);
+	assert.equal(
+		row("notion").querySelector("p")?.textContent,
+		bundledCatalogues.en["ui.plugins.descriptions.notion"],
+	);
+
+	// Unconfigured HubSpot still keeps both its concise product description and provider_setup_note.
+	const hubspotParagraphs = [...row("hubspot").querySelectorAll("p")].map(
+		(el) => el.textContent,
+	);
+	assert.deepEqual(hubspotParagraphs, [
+		"Search and update HubSpot CRM contacts, companies, and deals.",
+		bundledCatalogues.en["ui.plugins.provider_setup_note"],
+	]);
+
+	// Searching by AML or fraud alias matches Minerva.
+	await enterQuery("aml");
+	assert.deepEqual(ids(), ["minerva"]);
+	await enterQuery("fraud");
+	assert.deepEqual(ids(), ["minerva"]);
+	await enterQuery("");
+});
+
+test("every curated desktop plugin description is concise, single-sentence, and non-placeholder", () => {
+	const entries = Object.entries(bundledCatalogues.en).filter(([key]) =>
+		key.startsWith("ui.plugins.descriptions."),
+	);
+	assert.equal(entries.length, 45);
+	for (const [key, value] of entries) {
+		assert.equal(typeof value, "string", key);
+		const trimmed = value.trim();
+		assert.ok(trimmed.length > 0, `${key}: empty description`);
+		assert.ok(
+			trimmed.length <= 90,
+			`${key}: too long (${trimmed.length} chars): ${trimmed}`,
+		);
+		assert.ok(trimmed.endsWith("."), `${key}: must end with a period`);
+		assert.ok(!trimmed.includes("\n"), `${key}: must be a single line`);
+		assert.ok(
+			!trimmed.slice(0, -1).includes(". "),
+			`${key}: must be a single sentence`,
+		);
+		assert.ok(
+			!trimmed.startsWith("Setup instructions for "),
+			`${key}: placeholder setup-instructions prefix`,
+		);
+		assert.ok(
+			!trimmed.startsWith("Documentation for "),
+			`${key}: placeholder documentation prefix`,
+		);
+	}
+});

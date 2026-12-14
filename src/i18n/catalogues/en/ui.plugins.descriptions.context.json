@@ -60,9 +60,9 @@
 		"note": "Stable ID: dropbox. Dropbox is a brand name."
 	},
 	"ui.plugins.descriptions.figma": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: figma. Describe the topic of the linked provider documentation, not tools the app can already use. Components are reusable design elements."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: figma. Figma is a brand name; frames and components are Figma design concepts."
 	},
 	"ui.plugins.descriptions.fireflies": {
 		"role": "plugin directory row summary",
@@ -80,9 +80,9 @@
 		"note": "Stable ID: gitlab. Use GitLab terminology for projects, tracked issues, and merge requests (proposed changes for review)."
 	},
 	"ui.plugins.descriptions.google_developer_knowledge": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: google-developer-knowledge. The documentation is published by Google for people developing with its products; do not imply an available search tool or an account connection."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: google-developer-knowledge. Keep Google unchanged as the brand name; refers to official Google documentation and developer guides."
 	},
 	"ui.plugins.descriptions.grafana_cloud": {
 		"role": "plugin directory row summary",
@@ -95,9 +95,9 @@
 		"note": "Stable ID: granola. Granola is a brand name for a meeting notes app."
 	},
 	"ui.plugins.descriptions.hubspot": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: hubspot. This row links to setup instructions for the provider's customer relationship management product (CRM); the app does not install or connect it here."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: hubspot. Keep HubSpot unchanged as the brand name; CRM stands for customer relationship management; contacts, companies, and deals are CRM objects."
 	},
 	"ui.plugins.descriptions.intercom": {
 		"role": "plugin directory row summary",
@@ -112,7 +112,7 @@
 	"ui.plugins.descriptions.minerva": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",
-		"note": "Stable ID: minerva. Minerva is the vendor; risk and compliance are business and regulatory functions. Do not imply expanded permissions."
+		"note": "Stable ID: minerva. Keep Minerva unchanged as the brand name; AML stands for anti-money laundering. Describes the compliance operating system for AML and fraud risk detection and prevention."
 	},
 	"ui.plugins.descriptions.miro": {
 		"role": "plugin directory row summary",
@@ -170,9 +170,9 @@
 		"note": "Stable ID: shopify. Shopify is an e-commerce platform brand name."
 	},
 	"ui.plugins.descriptions.slack": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: slack. This row links to provider setup instructions, not a way to install or connect Slack from this app."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: slack. Keep Slack unchanged as the brand name; channels and threads are Slack messaging concepts."
 	},
 	"ui.plugins.descriptions.snowflake": {
 		"role": "plugin directory row summary",
@@ -190,9 +190,9 @@
 		"note": "Stable ID: stripe. Payments, customers, and invoices are Stripe dashboard objects. Do not imply that simply installing it moves money."
 	},
 	"ui.plugins.descriptions.supabase": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: supabase. Describe the topics of the linked documentation; this is not an action to query or change a database."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: supabase. Keep Supabase unchanged as the brand name; auth, storage, and edge functions are Supabase backend services."
 	},
 	"ui.plugins.descriptions.trello": {
 		"role": "plugin directory row summary",
@@ -200,9 +200,9 @@
 		"note": "Stable ID: trello. Trello is a brand name; boards, lists, and cards are Trello workspace items."
 	},
 	"ui.plugins.descriptions.vercel": {
-		"role": "documentation-only plugin row summary",
-		"tone": "one short, plain sentence",
-		"note": "Stable ID: vercel. A deployment is a published build; describe documentation about it, not an available action to deploy."
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: vercel. Keep Vercel unchanged as the brand name; deployments are published builds and logs are runtime or build output."
 	},
 	"ui.plugins.descriptions.webflow": {
 		"role": "plugin directory row summary",
