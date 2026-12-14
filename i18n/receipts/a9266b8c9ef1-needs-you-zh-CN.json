@@ -1,0 +1,61 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"session": "a9266b8c-9ef1-4632-b202-272444d5d8b5",
+	"instance": "a9266b8c9ef1-needs-you-zh-CN",
+	"locale": "zh-CN",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit (conversation a9266b8c-9ef1-4632-b202-272444d5d8b5) of commit 6998d0cd22eb6722e708bd42cae36c25b908ef2f (scope 13e4ba6da84..6998d0cd22eb6722e708bd42cae36c25b908ef2f). Did not author or edit any catalogue or repo file.",
+	"date": "2026-12-14",
+	"head": "6998d0cd22eb6722e708bd42cae36c25b908ef2f",
+	"comparison_base": "13e4ba6da84",
+	"scope": "Delta audit of 4 new Needs you sidebar keys in zh-CN across ui.chat.sidebar_view (section.needs_you, section.needs_you_count) and ui.chat.sidebar (row.urgent_notice_aria, mark_all_read.needs_you_scope).",
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"checks": "你 register; full-width punctuation (，。 “ ”) and zero CJK/digit spaces; CLDR other-only plural with ::group-off verified via IntlMessageFormat; 待你处理 matches ui.notifications.group.waiting and 高优先级通知 matches ui.notifications.row.priority.high; 8 cells <= 20 maxCells; NFC. 1 MINOR finding on ui.chat.sidebar.mark_all_read.needs_you_scope (项目 collides with glossary project=项目; prefer 条目).",
+	"namespaces": {
+		"ui.chat.sidebar_view": {
+			"status": "passed",
+			"keys_audited": [
+				"ui.chat.sidebar_view.section.needs_you",
+				"ui.chat.sidebar_view.section.needs_you_count"
+			],
+			"context_sha256": "1e2fbba021ee9c975cc0117ddd7682b3e0435b6a7b4f8fbf5c3b3a09c287f5e7",
+			"sha256": {
+				"en": "b3e272033e81dcd0f61e49e45b12fc976ba0110f55a5de103e3122ef6f3840e6",
+				"zh-CN": "4acfaef44b81cb68a40fb63a2383c4be8d496acdba3c7372dac5bf961ecda581"
+			},
+			"findings": []
+		},
+		"ui.chat.sidebar": {
+			"status": "passed",
+			"keys_audited": [
+				"ui.chat.sidebar.row.urgent_notice_aria",
+				"ui.chat.sidebar.mark_all_read.needs_you_scope"
+			],
+			"context_sha256": "5a6c853a0e093d5353314301b32e54abf0b43576a850efa576bd4304d2a5a248",
+			"sha256": {
+				"en": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+				"zh-CN": "f3c036a4f798676bcce35281e6f5b3552f5be13a635323a2addee2e75a076441"
+			},
+			"findings": [
+				{
+					"severity": "MINOR",
+					"locale": "zh-CN",
+					"key": "ui.chat.sidebar.mark_all_read.needs_you_scope",
+					"current": "“待你处理”中的项目会保留，直到处理完成。",
+					"issue": "In Local Operator zh-CN, 项目 is the glossary term for 'project' (i18n/glossary.md §2) and the name of the top-level Projects feature (e.g. 相关项目). Using 项目 for generic sidebar 'Items' right after 将…个未读对话标为已读 creates a mild lexical collision with Projects; 条目 (used in ui.chat.pickers.info_panel.item and 18 other item keys) or 内容 (matching ui.notifications.empty.caught_up.body's 待你处理的内容) is unambiguous.",
+					"suggestion": "“待你处理”中的条目会保留，直到处理完成。"
+				}
+			]
+		}
+	}
+}
