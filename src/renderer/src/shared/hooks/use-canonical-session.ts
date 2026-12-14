@@ -1905,6 +1905,8 @@ export function resyncCanonicalSession(sessionId: string): boolean {
  */
 
 export type PendingSend = {
+	/** The press can fall between two live rows, when neither looks active. */
+	busy?: boolean;
 	/** The identity this entry is addressed by right now. */
 	identity: string;
 	/**
@@ -2020,6 +2022,7 @@ function applyPendingSend(
 			// follow it, so the client stamp stays where callers already put it.
 			undefined,
 			entry.documents,
+			entry.busy,
 		),
 	);
 	if (!entry.painted) {
@@ -2097,6 +2100,7 @@ export function paintPendingSend(
 		onPainted?: () => void;
 		/** Only `resynthesisePendingSend`'s resolved arm passes this; see `settled`. */
 		settled?: boolean;
+		busy?: boolean;
 		/** The press's clock anchor; see `PendingSend.submittedAt`. */
 		submittedAt?: number;
 	},
@@ -2125,6 +2129,7 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
+		busy: send.busy,
 		submittedAt: send.submittedAt,
 	};
 	entries.set(entry.id, entry);
@@ -2397,6 +2402,7 @@ export function seedPendingSends(
 			// a stamp - the sibling `applyPendingSend` says the same at its own call.
 			undefined,
 			entry.documents,
+			entry.busy,
 		);
 	}
 	return seeded;

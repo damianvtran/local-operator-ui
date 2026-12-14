@@ -2118,6 +2118,176 @@ test("C2: busy/steered provisional echo does not trap old-turn continuations, wh
 	}
 });
 
+for (const peerSource of [false, true]) {
+	const lane = peerSource ? "peer" : "local";
+	const open = () =>
+		R.applyHistoryPage(R.EMPTY_TRANSCRIPT, page([row("before", 0)]), {
+			authoritative: true,
+			peerSource,
+		});
+	const startMessage = (id, role = "assistant") => ({
+		type: "message_start",
+		message: msg(id, role),
+	});
+	const confirm = (state, id, seq) =>
+		R.applyEvent(state, {
+			type: "journal_order_ready",
+			journal_generation: "scope-A",
+			rows: [{ id, role: "user", journal_seq: seq }],
+		});
+	const send = (state, id) =>
+		R.appendPendingUser(state, id, id, [], 101_000, [], true);
+	test(`${lane}: live work stays together across a busy press and an owner restatement starts the reply chain`, () => {
+		let state = R.applyEvent(open(), startMessage("running"));
+		state = R.appendPendingUser(state, "first", "first", [], 101_000);
+		const first = state.records.at(-1);
+		const indexBeforeEnd = state.index;
+		state = R.applyEvent(state, {
+			type: "message_end",
+			message: msg("running", "assistant"),
+		});
+		assert.equal(
+			state.index,
+			indexBeforeEnd,
+			"settling text does not rebuild an unchanged index",
+		);
+		state = send(state, "second");
+		state = R.applyEvent(state, {
+			type: "tool_execution_start",
+			tool_call_id: "continuation",
+			tool_name: "read",
+			args: { path: "a.ts" },
+		});
+		const toolIndex = state.index;
+		state = R.applyEvent(state, {
+			type: "tool_execution_end",
+			tool_call_id: "continuation",
+			tool_name: "read",
+			is_error: false,
+			result: { content: [] },
+		});
+		assert.equal(
+			state.index,
+			toolIndex,
+			"a pure tool settle must not re-sort the transcript",
+		);
+		state = R.applyEvent(state, startMessage("more"));
+		const previous = ["before", "running", "tool:continuation", "more"];
+		assert.deepEqual(ids(state), [...previous, "first", "second"]);
+		assert.equal(state.records[state.index.get("first")], first);
+		state = R.applyEvent(state, startMessage("first", "user"));
+		state = R.applyEvent(state, startMessage("reply"));
+		assert.deepEqual(ids(state), [...previous, "first", "reply", "second"]);
+		assert.equal(
+			state.records[state.index.get("reply")].sourceAdmissionAnchor,
+			"first",
+		);
+		state = R.applyEvent(state, startMessage("second", "user"));
+		state = confirm(state, "second", 6);
+		state = R.applyEvent(state, startMessage("next"));
+		assert.deepEqual(ids(state), [
+			...previous,
+			"first",
+			"reply",
+			"second",
+			"next",
+		]);
+		assert.equal(state.records.at(-1).sourceAdmissionAnchor, "second");
+		assert.equal(state.index.size, state.records.length);
+	});
+	test(`${lane}: a busy press over a building index cannot jump above its unplaced history`, () => {
+		let state = R.applyHistoryPage(
+			R.EMPTY_TRANSCRIPT,
+			page([row("earlier", undefined, 50)], "scope-A", {
+				journal_order_state: "building",
+			}),
+			{ authoritative: true, peerSource },
+		);
+		state = R.applyEvent(state, startMessage("working"));
+		state = send(send(state, "one"), "two");
+		state = confirm(state, "two", 3);
+		const expected = ["earlier", "working", "one", "two"];
+		assert.deepEqual(ids(state), expected);
+		const partial = page([row("two", 3)]);
+		if (peerSource) {
+			const admitted = R.applyPeerSourcePayload(state, partial);
+			assert.deepEqual(
+				ids(admitted),
+				expected,
+				"a subset can release the body without moving it above the gap",
+			);
+			assert.equal(admitted.records.at(-1).local, undefined);
+		}
+		state = R.applyHistoryPage(state, partial, {
+			peerSource,
+			authoritative: true,
+		});
+		assert.deepEqual(
+			ids(state),
+			expected,
+			"a page must keep the arrival witness too",
+		);
+		state = confirm(state, "one", 2);
+		state = R.applyEvent(state, {
+			type: "journal_order_ready",
+			journal_generation: "scope-A",
+			rows: [
+				{ id: "earlier", journal_seq: 0, role: "user" },
+				{ id: "working", journal_seq: 1, role: "assistant" },
+			],
+		});
+		assert.deepEqual(ids(state), ["earlier", "working", "one", "two"]);
+	});
+	for (const via of ["page", "position"]) {
+		test(`${lane}: second ${via} before first preserves press order until the owner's own order is known`, () => {
+			const first = send(open(), "one");
+			let state = send(first, "two");
+			state =
+				via === "page"
+					? R.applyHistoryPage(state, page([row("two", 2)]), { peerSource })
+					: confirm(state, "two", 2);
+			assert.deepEqual(ids(state), ["before", "one", "two"]);
+			const held = state.records[state.index.get("one")];
+			assert.equal(held, first.records.at(-1));
+			assert.equal(
+				held.journalSeq,
+				undefined,
+				"a neighbour is not proof of position",
+			);
+			assert.equal(held.local, true);
+			if (peerSource && via === "position")
+				assert.equal(
+					state.records.at(-1).local,
+					true,
+					"peer metadata cannot attest a body",
+				);
+			state = send(state, "three");
+			state = confirm(state, "three", 4);
+			assert.deepEqual(ids(state), ["before", "one", "two", "three"]);
+			const normal = confirm(state, "one", 1);
+			assert.deepEqual(ids(normal), ["before", "one", "two", "three"]);
+			const reversed = confirm(state, "one", 3);
+			assert.deepEqual(ids(reversed), ["before", "two", "one", "three"]);
+			const settled = R.applyHistoryPage(
+				reversed,
+				page([row("two", 2), row("one", 3), row("three", 4)]),
+				{ peerSource, authoritative: true },
+			);
+			assert.deepEqual(ids(settled), ["before", "two", "one", "three"]);
+			for (const [index, record] of settled.records.entries()) {
+				assert.equal(settled.index.get(record.id), index);
+				assert.equal(record.busyEcho, undefined);
+				assert.equal(record.local, undefined);
+			}
+			assert.equal(
+				send(settled, "one"),
+				settled,
+				"a retry must not paint a duplicate",
+			);
+		});
+	}
+}
+
 test("C3: legacy non-journalMode live starts use monotonic timestamps without skewing tool startedAt", () => {
 	// History entry has server timestamp ahead of client clock.
 	let state = R.applyHistoryPage(
