@@ -648,9 +648,18 @@ test("expanded: New chat and More follow the destination rows, including the gap
 		{ chat: shape(chat), more: shape(more), gap: gap(stack) },
 		{ chat: shape(destination), more: shape(destination), gap: gap(list) },
 	);
-	assert.ok(
-		chat.querySelector(".ms-auto kbd + kbd"),
-		"joined shortcut at inline end",
+	const caps = chat.querySelector('.ms-auto[aria-hidden="true"]');
+	assert.ok(caps?.querySelector("kbd + kbd"), "joined shortcut at inline end");
+	assert.equal(caps.closest(".group"), chat);
+	assert.equal(
+		chat.parentElement.closest(".group"),
+		null,
+		"no wider hover target",
+	);
+	assert.deepEqual(
+		new Set(classesOf(caps).filter((c) => c.endsWith("visible"))),
+		new Set(["invisible", "group-hover:visible"]),
+		"the shortcut keeps its space and appears only on row hover",
 	);
 });
 
