@@ -29,6 +29,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { holdDiffAnchor, revealDiffReceipt } from "./diff-anchor";
 import {
 	DESKTOP_DIFF_PAGE_MAX_ROWS,
 	type DiffCursor,
@@ -310,15 +311,16 @@ const CANCELLED = Symbol("diff-history-cancelled");
  * the region to sit directly under it. A short well (loading) can hold the
  * bar against its own end, so the second move repeats until it is still.
  */
-/** How long a landed move keeps re-asserting its anchor (Q7-1). */
-export const ANCHOR_SETTLE_MS = 500;
-/** Bound on the hold while a page is still loading; arrival re-arms it. */
-const ANCHOR_LOADING_MS = 10_000;
-
-function anchorFirstRow(nav: HTMLElement | null): void {
-	const scroller = nav?.closest<HTMLElement>("[data-lo-canonical-transcript]");
+function anchorFirstRow(
+	scroller: HTMLElement,
+	nav: HTMLElement | null,
+	opening: boolean,
+): void {
 	const start = nav?.nextElementSibling;
-	if (!scroller || !nav || !(start instanceof HTMLElement)) return;
+	if (!nav || !(start instanceof HTMLElement)) return;
+	// Only entry from the activity needs its header. Once the reader moves
+	// through pages, reserve the viewport for the sticky bar and page itself.
+	if (opening && revealDiffReceipt(scroller, start)) return;
 	scroller.scrollTop +=
 		start.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
 	const view = nav.ownerDocument.defaultView;
@@ -358,14 +360,24 @@ export const DiffHistoryPager: FC<{
 	 * it always loads first, before any range is shown.
 	 */
 	headerRows?: number;
-	onBack: () => void;
+	/** Only a direct activity open needs to keep its clicked header in view. */
+	direct?: boolean;
+	/** An archive-only activity has no preview to return to. */
+	onBack?: () => void;
 	/**
 	 * The pager answered a notice (evicted, unavailable, not found...): the
 	 * archive the descriptor promised cannot be read, so the caller falls back
 	 * to its inline record (agent review round 10, U7).
 	 */
 	onNotice?: (notice: DiffFullNotice) => void;
-}> = ({ scope, callId, headerRows: knownHeaderRows, onBack, onNotice }) => {
+}> = ({
+	scope,
+	callId,
+	headerRows: knownHeaderRows,
+	direct = false,
+	onBack,
+	onNotice,
+}) => {
 	const pager = useDiffHistory(scope, callId);
 	const { state } = pager;
 	const noticeSeen = state.kind === "notice" ? state.notice : null;
@@ -386,6 +398,7 @@ export const DiffHistoryPager: FC<{
 	const navRef = useRef<HTMLElement>(null);
 	/** Set on open and on every page move until the new page has painted. */
 	const anchorPending = useRef(false);
+	const opening = useRef(direct);
 	/*
 	 * The last page painted, kept while the next one loads or fails so the bar
 	 * keeps its controls (and the focused one stays in the DOM) and the range
@@ -399,6 +412,7 @@ export const DiffHistoryPager: FC<{
 
 	const act = (enabled: boolean, action: () => void) => () => {
 		if (!enabled) return;
+		opening.current = false;
 		holdFocus.current = Boolean(
 			rootRef.current?.contains(document.activeElement),
 		);
@@ -416,94 +430,27 @@ export const DiffHistoryPager: FC<{
 	 * scrolled every ancestor, the Storybook page included. Focus moves to the
 	 * bar (U1): the "View full diff" control the reader pressed is gone.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: mount-only by design
 	useLayoutEffect(() => {
 		anchorPending.current = true;
-		anchorFirstRow(navRef.current);
 		navRef.current?.focus({ preventScroll: true });
-	}, []);
-	/*
-	 * HOLD THE ANCHOR UNTIL IT SETTLES (QA round 7, Q7-1 / design round 4,
-	 * U6). One before-paint write was not enough, and the cause is measured,
-	 * not inferred: the transcript's own standing reader-hold
-	 * (`use-scroll-paging.ts` `correctAnchor`) runs AFTER this component's
-	 * layout effects in the same commit (a parent's layout effect follows its
-	 * child's) and again on its content ResizeObserver. It sees the extent
-	 * change this page caused and pulls the record it sampled before the press
-	 * (the tool row holding this well) back to its old offset, undoing the
-	 * anchor. Probed in Chromium with the shipped hook: the anchor placed the
-	 * first row 8px under the bar, then `correctAnchor` wrote +336px and left it
-	 * 328px ABOVE the bar — QA's −144 against a 185 bar bottom, the same 329px.
-	 *
-	 * So the anchor is re-applied on every frame and every resize of the
-	 * transcript content while a move settles (the page has arrived, plus
-	 * `ANCHOR_SETTLE_MS`), and released the moment the reader takes the scroll
-	 * (wheel, pointer, key, touch): their own scroll always wins. By then the
-	 * hold has re-read the extent, so it has nothing left to pull.
-	 */
-	const settleUntil = useRef(0);
-	const startSettle = useRef<() => void>(() => {});
-	useEffect(() => {
-		const scroller = navRef.current?.closest<HTMLElement>(
-			"[data-lo-canonical-transcript]",
-		);
-		if (!scroller) return;
-		let frame = 0;
-		const active = () => performance.now() < settleUntil.current;
-		const tick = () => {
-			frame = 0;
-			if (!active()) return;
-			anchorFirstRow(navRef.current);
-			frame = requestAnimationFrame(tick);
-		};
-		const start = () => {
-			if (frame === 0 && active()) frame = requestAnimationFrame(tick);
-		};
-		const release = () => {
-			// Reader input owns this request's eventual response too (R11 F1),
-			// not just the current animation. Only a new deliberate pager action
-			// may re-arm the pending anchor and focus handoff.
-			anchorPending.current = false;
-			holdFocus.current = false;
-			settleUntil.current = 0;
-			if (frame) cancelAnimationFrame(frame);
-			frame = 0;
-		};
-		startSettle.current = start;
-		const observer =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(() => {
-						if (active()) anchorFirstRow(navRef.current);
-					});
-		observer?.observe(
-			scroller.querySelector("[data-lo-transcript-content]") ?? scroller,
-		);
-		if (rootRef.current) observer?.observe(rootRef.current);
-		const input = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
-		for (const type of input)
-			scroller.addEventListener(type, release, {
-				capture: true,
-				passive: true,
-			});
-		start();
-		return () => {
-			startSettle.current = () => {};
-			if (frame) cancelAnimationFrame(frame);
-			observer?.disconnect();
-			for (const type of input)
-				scroller.removeEventListener(type, release, { capture: true });
-		};
 	}, []);
 	useLayoutEffect(() => {
 		// Before paint, on every state of a move (its loading sentence, then the
 		// page or the error): the reader never sees the tail flash first.
+		let stop: (() => void) | undefined;
 		if (anchorPending.current) {
-			anchorFirstRow(navRef.current);
-			settleUntil.current =
-				performance.now() +
-				(state.kind === "loading" ? ANCHOR_LOADING_MS : ANCHOR_SETTLE_MS);
-			startSettle.current();
+			stop = holdDiffAnchor(
+				rootRef.current,
+				(scroller) => anchorFirstRow(scroller, navRef.current, opening.current),
+				{
+					loading: state.kind === "loading",
+					onRelease: () => {
+						// Reader input owns this request's eventual response too (R11 F1).
+						anchorPending.current = false;
+						holdFocus.current = false;
+					},
+				},
+			);
 			if (state.kind !== "loading") anchorPending.current = false;
 		}
 		/*
@@ -519,6 +466,7 @@ export const DiffHistoryPager: FC<{
 			navRef.current?.focus({ preventScroll: true });
 		}
 		if (state.kind !== "loading") holdFocus.current = false;
+		return stop;
 	}, [state]);
 
 	const page = state.kind === "page" ? state.page : null;
@@ -630,13 +578,15 @@ export const DiffHistoryPager: FC<{
 						</button>
 					</>
 				)}
-				<button
-					type="button"
-					className={cn(NAV_BUTTON, "ms-auto")}
-					onClick={onBack}
-				>
-					{diffFullBackLabel()}
-				</button>
+				{onBack && (
+					<button
+						type="button"
+						className={cn(NAV_BUTTON, "ms-auto")}
+						onClick={onBack}
+					>
+						{diffFullBackLabel()}
+					</button>
+				)}
 			</nav>
 			{/*
 			 * ONE persistent status region (U3): it exists from mount, so a

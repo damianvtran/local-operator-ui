@@ -295,7 +295,7 @@ const mount = async (t, records, over = {}) => {
 							frontend: null,
 							conversationId: over.conversationId,
 							inlineAskFeed: over.inlineAskFeed,
-							attachmentScope: undefined,
+							attachmentScope: over.attachmentScope,
 							transcript: {
 								...transcriptOf(records),
 								viewEpoch: over.epoch ?? 0,
@@ -428,6 +428,77 @@ test("the operator's wall folds through the reducer into one receipt-aware group
 		"the answer is not inside the bar",
 	);
 	assert.match(answer.textContent ?? "", /counts internal receipts honestly/);
+});
+
+test("folded work leaves citation photos with their answer, even if a copy is missing", async (t) => {
+	__resetTurnCollapseOpen();
+	const sessionId = "a1a1a1a1a1a1";
+	const photos = ["Blue", "Brown"].map((name, index) => ({
+		kind: "image",
+		attachment: String(index).repeat(32),
+		content_type: "image/jpeg",
+		name,
+	}));
+	const requests = [];
+	const prior = window.api;
+	t.after(() => {
+		window.api = prior;
+	});
+	window.api = {
+		desktop: {
+			media: async (request) => {
+				requests.push(request);
+				return request.digest === photos[0].attachment
+					? { kind: "bytes", mimeType: "image/jpeg", data: new Uint8Array([1]) }
+					: { kind: "error", status: 404 };
+			},
+		},
+	};
+	const answer = answerEntry();
+	const href = "https://example.org/blue";
+	answer.payload.content = [
+		{ text: `[Blue](${href}) and [Brown](https://example.org/brown)` },
+		...photos,
+	];
+	const { records } = replay([
+		userEntry(),
+		callEntry("lookup"),
+		resultEntry("lookup"),
+		answer,
+	]);
+	const { container } = await mount(t, records, {
+		attachmentScope: { sessionId, childId: null },
+	});
+	const row = container.querySelector(`[data-record-id="${answer.id}"]`);
+	assert.equal(row.querySelector("a").href, href);
+	assert.deepEqual(
+		[...row.querySelectorAll("figcaption")].map((node) => node.textContent),
+		["Blue", "Brown"],
+	);
+	const img = row.querySelector("figure button img");
+	assert.equal(img.alt, "Blue");
+	assert.equal(new URL(img.src).protocol, "blob:");
+	assert.equal(row.querySelectorAll("figure img").length, 1);
+	assert.ok(
+		row
+			.querySelector("figure:last-child")
+			.textContent.includes("not available"),
+	);
+	await click(
+		container.querySelector(
+			"[data-turn-summary] button[aria-expanded='false']",
+		),
+	);
+	assert.equal(container.querySelectorAll("figure").length, 2);
+	assert.equal(container.querySelector("figure img"), img);
+	assert.deepEqual(
+		requests,
+		photos.map(({ attachment: digest }) => ({
+			op: "sessions.attachment",
+			sessionId,
+			digest,
+		})),
+	);
 });
 
 test("a run ending in two adjacent job results condenses with one call into one unified bar", async (t) => {

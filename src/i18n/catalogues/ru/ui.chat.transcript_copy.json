@@ -6,6 +6,7 @@
 	"ui.chat.transcript_copy.menu.copy_selection": "Копировать выделенное",
 	"ui.chat.transcript_copy.role.assistant": "Ассистент",
 	"ui.chat.transcript_copy.selection.quote": "Цитировать",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "Создать ветку разговора",
 	"ui.chat.transcript_copy.technical_details": "Технические сведения",
 	"ui.chat.transcript_copy.toast.copied_markdown": "Скопировано как Markdown",
 	"ui.chat.transcript_copy.toast.copied_selection": "Выделенное скопировано",

@@ -930,6 +930,7 @@ test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal com
 	const unregister = registerComposerFocus(
 		() => composer.focus(),
 		() => composer,
+		"sess-kb",
 	);
 
 	let expandedState = true;

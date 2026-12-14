@@ -5,28 +5,41 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
+	desktopKeys,
 	streamCapabilityFlags,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import {
 	MessageInput,
+	type MessageInputHandle,
 	type MessageInputProps,
 } from "@shared/components/composer";
 import { Button, Tooltip } from "@shared/components/ui";
 import { useCanonicalSessionStream } from "@shared/hooks/use-canonical-session";
+import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
 import { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { type SideCanvasTab, useCanvasStore } from "@shared/store/canvas-store";
+import {
+	remoteOwnedId,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
+import {
+	type DraftSideCanvasTab,
+	type LiveSideCanvasTab,
+	type SideCanvasTab,
+	isDraftSideCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
 	type AskBarFocusIntent,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import { GitBranch, Maximize2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { GitBranch, Maximize2, MessageSquarePlus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -59,17 +72,30 @@ import {
 	CHAT_COLUMN_INSET,
 	CHAT_MEASURE,
 } from "../../chat-measure";
+import { composerField } from "../../composer-field";
 import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import { PickerOutlet } from "../../pickers/picker-registry";
 import {
+	draftSideTitleHint,
 	promoteSideConversation,
 	sideRootIsCurrent,
 	startSideConversation,
+	submitDraftSideMessage,
 	takeSideFocus,
 	useSideSendRecovery,
 } from "../../side-conversations";
 import { parseTranscriptDisplayMode } from "../../transcript-display-mode";
+import { encodeAttachments } from "../../utils/attachment-encode";
+import {
+	fileOverflowRefusal,
+	imageOverflowRefusal,
+	unreadableAttachmentRefusal,
+} from "../../utils/attachment-read";
+import {
+	budgetCheckedSeam,
+	messageBudgetRefusal,
+} from "../../utils/message-budget";
 import { AskBar } from "../asks/ask-bar";
 import { ScrollToBottomButton } from "../scroll-to-bottom-button";
 import { QuestionDock } from "../trace/question-dock";
@@ -80,7 +106,8 @@ const EMPTY_MESSAGES: never[] = [];
 export function SideConversationPane({
 	rootId,
 	tab,
-}: { rootId: string; tab: SideCanvasTab }) {
+	isSmallView = false,
+}: { rootId: string; tab: SideCanvasTab; isSmallView?: boolean }) {
 	useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 	if (!desktopFeatureEnabled(capabilities.data, "side_conversations")) {
@@ -92,10 +119,223 @@ export function SideConversationPane({
 			</p>
 		) : null;
 	}
-	return <SideSession key={tab.sessionId} rootId={rootId} tab={tab} />;
+	if (isDraftSideCanvasTab(tab)) {
+		return (
+			<SideDraftSession
+				key={tab.id}
+				rootId={rootId}
+				tab={tab}
+				isSmallView={isSmallView}
+			/>
+		);
+	}
+	return (
+		<SideSession
+			key={tab.sessionId}
+			rootId={rootId}
+			tab={tab}
+			isSmallView={isSmallView}
+		/>
+	);
 }
 
-function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
+function useSideParentLabel(rootId: string, parentId: string): string {
+	const parentTitle = useCanonicalSessionsStore(
+		(s) => s.sessionsById[parentId]?.title,
+	);
+	const parentTab = useCanvasStore((s) =>
+		s.conversations[rootId]?.tabs.find(
+			(item) => item.kind === "side" && item.sessionId === parentId,
+		),
+	);
+	return (
+		parentTitle || (parentTab?.kind === "side" && parentTab.title) || parentId
+	);
+}
+
+function SideEmptyState({ isSmallView }: { isSmallView: boolean }) {
+	return (
+		<div
+			data-side-empty-state=""
+			className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto px-6 py-4 text-center"
+		>
+			<MessageSquarePlus aria-hidden="true" className="size-5 text-ink-dim" />
+			<h3
+				className={cn(
+					"font-medium text-ink",
+					isSmallView ? "text-body-sm" : "text-body",
+				)}
+			>
+				{t("ui.canvas.side.title")}
+			</h3>
+			<p
+				className={cn(
+					"max-w-xs text-ink-muted",
+					isSmallView ? "text-meta" : "text-body-sm",
+				)}
+			>
+				{t("ui.canvas.side.hint")}
+			</p>
+		</div>
+	);
+}
+
+/**
+ * Unstarted local side-conversation draft (no backend fork yet): holds staged
+ * inline quotes and user context in its isolated composer key until the first
+ * send forks the parent and upgrades this tab in place.
+ */
+function SideDraftSession({
+	rootId,
+	tab,
+	isSmallView,
+}: { rootId: string; tab: DraftSideCanvasTab; isSmallView: boolean }) {
+	const capabilities = useDesktopCapabilities();
+	const client = useQueryClient();
+	const recordingProbe = useRadientCredentialProbe();
+	const inputRef = useRef<MessageInputHandle>(null);
+	const [starting, setStarting] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [outbound] = useState(createSendLock);
+	const parent = useSideParentLabel(rootId, tab.parentId);
+
+	useEffect(() => {
+		if (!takeSideFocus(rootId, tab)) return;
+		inputRef.current?.focusInput({ preventScroll: true });
+		// Move the caret after any pre-staged inline quote token so the user can
+		// immediately type additional context and press Enter.
+		const field = composerField(tab.id);
+		if (field) {
+			const end = field.value.length;
+			field.setSelectionRange(end, end);
+		}
+	}, [rootId, tab]);
+
+	const submit: MessageInputProps["onSendMessage"] = async (
+		content,
+		attachments,
+		onEchoPainted,
+		typed,
+		beforeAdmission,
+		inputMode,
+	) => {
+		if (starting || (!content.trim() && !attachments.length)) return false;
+		if (!outbound.tryAcquire()) return false;
+		setStarting(true);
+		setError(null);
+		try {
+			const { sessions, placementFacts } = useCanonicalSessionsStore.getState();
+			const { images, files, failures, overflow, fileOverflow } =
+				await encodeAttachments(attachments, content, {
+					remoteOwned: remoteOwnedId(sessions, placementFacts, tab.parentId),
+					imageRefs: desktopFeatureEnabled(capabilities.data, "image_refs"),
+				});
+			const refusal =
+				unreadableAttachmentRefusal(failures) ??
+				imageOverflowRefusal(overflow) ??
+				fileOverflowRefusal(fileOverflow) ??
+				messageBudgetRefusal(content, images);
+			if (refusal) {
+				setError(refusal);
+				return false;
+			}
+			const trimmed = content.trim();
+			const titleHint = draftSideTitleHint(trimmed, typed);
+			return await submitDraftSideMessage(
+				rootId,
+				tab,
+				trimmed,
+				{
+					attachments,
+					images,
+					files,
+					mode: "prompt",
+					inputMode: desktopFeatureEnabled(capabilities.data, "input_mode")
+						? inputMode
+						: undefined,
+					onEchoPainted,
+					beforeAdmission: budgetCheckedSeam(beforeAdmission, images),
+				},
+				titleHint,
+			);
+		} catch (caught) {
+			setError(userFacingMessage(caught, t("ui.canvas.side.open_failed")));
+			return false;
+		} finally {
+			outbound.release();
+			setStarting(false);
+		}
+	};
+
+	return (
+		<div
+			data-side-session={tab.id}
+			data-side-draft=""
+			onKeyDown={(event) => {
+				// Escape belongs to this pane even before the first send. Never let an
+				// unclaimed press bubble to RightCanvas (which would collapse the whole
+				// canvas) or window's useInterruptOnEscape (which would stop the parent).
+				if (
+					event.key !== "Escape" ||
+					event.defaultPrevented ||
+					event.nativeEvent.isComposing ||
+					isDictationActive()
+				)
+					return;
+				event.preventDefault();
+			}}
+			className="flex min-h-0 min-w-0 flex-1 flex-col"
+		>
+			<div className="flex min-w-0 shrink-0 items-center gap-1 px-3 py-2">
+				<span
+					className={cn(
+						"min-w-0 flex-1 truncate text-ink-muted text-meta",
+						USER_CONTENT_CLASS,
+					)}
+					title={parent}
+				>
+					{t("ui.canvas.side.parent", { name: parent })}
+				</span>
+			</div>
+			<SideEmptyState isSmallView={isSmallView} />
+			<div className="shrink-0 min-w-0">
+				<MessageInput
+					ref={inputRef}
+					conversationId={tab.id}
+					speechRegistrationId={tab.id}
+					focusScope={tab.id}
+					autoFocus={false}
+					recordingProbe={recordingProbe}
+					onCredentialsStored={() =>
+						client.invalidateQueries({
+							queryKey: desktopKeys.credentials(tab.parentId),
+						})
+					}
+					admissionSeamHonoured
+					messages={EMPTY_MESSAGES}
+					onComposerInput={() => setError(null)}
+					sendError={error ? { message: error, retry: false } : undefined}
+					transcriptless
+					paneHasSession={false}
+					isSmallView={isSmallView}
+					placeholderOverride={t("ui.canvas.side.placeholder")}
+					isHydrating={false}
+					isLoading={starting}
+					awaitingReply={false}
+					awaitingAnswer={false}
+					secretAnswer={false}
+					onSendMessage={submit}
+				/>
+			</div>
+		</div>
+	);
+}
+
+function SideSession({
+	rootId,
+	tab,
+	isSmallView,
+}: { rootId: string; tab: LiveSideCanvasTab; isSmallView: boolean }) {
 	const { sessionId } = tab;
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
@@ -153,21 +393,14 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 			? pending.error
 			: null;
 	});
-	const parentTitle = useCanonicalSessionsStore(
-		(s) => s.sessionsById[tab.parentId]?.title,
-	);
 	const rootTitle = useCanonicalSessionsStore(
 		(s) => s.sessionsById[rootId]?.title,
 	);
-	const parentTab = useCanvasStore((s) =>
-		s.conversations[rootId]?.tabs.find(
-			(item) => item.kind === "side" && item.sessionId === tab.parentId,
-		),
+	const parent = useSideParentLabel(rootId, tab.parentId);
+	const sideConversationTarget = useMemo(
+		() => (!view.missing ? { rootId, parentId: sessionId } : undefined),
+		[rootId, sessionId, view.missing],
 	);
-	const parent =
-		parentTitle ||
-		(parentTab?.kind === "side" && parentTab.title) ||
-		tab.parentId;
 	// A gate has its own owner receipt and can precede the user echo.
 	const inputBusy = gate ? Boolean(action) : busy;
 	const running = (view.frontend ?? view.heldFrontend)?.streaming === true;
@@ -367,14 +600,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 			!running &&
 			!pending &&
 			view.status === "live" ? (
-				<div className="flex min-h-0 flex-1 flex-col items-start justify-center gap-2 overflow-auto px-6 py-4">
-					<h3 className="text-body font-medium text-ink">
-						{t("ui.canvas.side.title")}
-					</h3>
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.canvas.side.hint")}
-					</p>
-				</div>
+				<SideEmptyState isSmallView={isSmallView} />
 			) : (
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 					<CanonicalTranscript
@@ -395,12 +621,13 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 						onExpandSpan={view.expandSpan}
 						onLoadAround={view.loadAround}
 						containerRef={container}
-						isSmallView
+						isSmallView={isSmallView}
 						status={view.status}
 						failure={view.failure}
 						awaitingHydration={view.awaitingHydration}
 						onReconnect={view.retry}
 						attachmentScope={{ sessionId, childId: null }}
+						sideConversation={sideConversationTarget}
 					/>
 				</div>
 			)}
@@ -509,6 +736,7 @@ function SideSession({ rootId, tab }: { rootId: string; tab: SideCanvasTab }) {
 					}
 					transcriptless
 					paneHasSession
+					isSmallView={isSmallView}
 					placeholderOverride={t("ui.canvas.side.placeholder")}
 					isHydrating={view.awaitingHydration}
 					isLoading={inputBusy}

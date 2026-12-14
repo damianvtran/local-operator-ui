@@ -2112,6 +2112,20 @@ export function isDiffBodyTool(toolName: string): boolean {
 	return DIFF_BODY_TOOLS.has(toolName.trim().toLowerCase());
 }
 
+/** Match wire names, not display names: an MCP server can also have a `read`. */
+export function isFileTool(toolName: string): boolean {
+	return toolName.trim().toLowerCase() === "read" || isDiffBodyTool(toolName);
+}
+
+/** Only a structured target can name a file. A generic argument summary may
+ * instead be the write's contents, a search hunk, or a range. */
+export function fileTarget(
+	source?: Record<string, unknown> | null,
+): string | null {
+	const path = source?.path;
+	return typeof path === "string" && path.trim() ? path : null;
+}
+
 /**
  * Whether a settled row expands to its DIFF rather than to its arguments.
  *

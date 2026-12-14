@@ -3050,6 +3050,44 @@ test("diff_truncated_rows rides both the live end and the durable page", () => {
 	assert.equal(row().diffTruncatedRows, 0);
 });
 
+test("file identity survives end-only and durable history without inventing arguments or retaining payloads", () => {
+	for (const tool of ["read", "edit", "write"]) {
+		const path = "/project/fixture.ts";
+		const details = { path, content: "not retained", added: 0, removed: 0 };
+		const call = { tool_call_id: "end-only", tool_name: tool };
+		const end = { type: "tool_execution_end", ...call, result: { details } };
+		const page = {
+			entries: [
+				{
+					id: "t",
+					ts: 1,
+					type: "message",
+					payload: {
+						role: "tool",
+						...call,
+						provider_payload: { details },
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		};
+		for (const state of [
+			applyEvent(EMPTY_TRANSCRIPT, end, 1),
+			applyHistoryPage(EMPTY_TRANSCRIPT, page),
+		]) {
+			const row = state.records.find((r) => r.kind === "tool");
+			assert.deepEqual(row.details, { path });
+			assert.equal(row.args, null);
+			const replay = applyEvent(state, { ...end, result: {} }, 2);
+			assert.equal(
+				replay.records.find((r) => r.kind === "tool").details,
+				row.details,
+			);
+		}
+	}
+});
+
 test("diff_full rides the live end and the durable replay, never the digest", () => {
 	/*
 	 * The archive descriptor follows the counters' absent-vs-stated rule on both

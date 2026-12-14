@@ -15,8 +15,13 @@ import {
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
+	type DraftSideCanvasTab,
+	type LiveSideCanvasTab,
 	type SideCanvasTab,
+	createDraftSideCanvasTab,
 	createSideCanvasTab,
+	isDraftSideCanvasTab,
+	registerCanvasTabRemovedHandler,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
 import { pendingMessageMedia } from "@shared/store/chat-draft-media";
@@ -29,7 +34,15 @@ import {
 	type TranscriptState,
 	appendPendingUser,
 } from "./canonical/transcript-reducer";
+import {
+	type InlineQuotePayload,
+	composerField,
+	focusComposer,
+	hasComposerQuoteInserter,
+	insertQuoteIntoComposer,
+} from "./composer-field";
 import type { AdmissionSeam } from "./utils/message-budget";
+import { extractInlineQuotes } from "./utils/reply-utils";
 
 export type SideBranch = {
 	session_id: string;
@@ -50,7 +63,7 @@ export const sideTab = (branch: SideBranch) =>
 
 export async function listSideConversations(
 	rootId: string,
-): Promise<SideCanvasTab[]> {
+): Promise<LiveSideCanvasTab[]> {
 	const result = await desktopResult<{ data: { branches: SideBranch[] } }>({
 		op: "sessions.side.list",
 		sessionId: rootId,
@@ -117,9 +130,25 @@ export function forgetFailedSideSend(sessionId: string, requestId: string) {
 	});
 }
 
+// Track every request ID submitted in a side session during this renderer
+// lifetime so sending a 2nd turn before `journal_order` settles never makes
+// turn 1 lose its child provenance and disappear behind the cutoff filter.
+const childSubmittedRequestIds = new Map<string, Set<string>>();
+
+function rememberChildRequestId(sessionId: string, requestId: string) {
+	let ids = childSubmittedRequestIds.get(sessionId);
+	if (!ids) {
+		ids = new Set();
+		childSubmittedRequestIds.set(sessionId, ids);
+	}
+	ids.add(requestId);
+}
+
 type SideComposer = SideInput & {
 	onEchoPainted?: () => void;
 	beforeAdmission?: AdmissionSeam;
+	/** Source composer key when upgrading an unstarted draft side tab into a live session. */
+	draftKey?: string;
 };
 
 export function retrySideMessage(sessionId: string, requestId: string) {
@@ -154,12 +183,13 @@ async function admitSideMessage(
 ): Promise<boolean> {
 	const previous = useSideAdmissions.getState()[sessionId];
 	if (previous && !previous.error && !previous.accepted) return false;
-	const { onEchoPainted, beforeAdmission, ...pressed } = composer ?? {
+	const { onEchoPainted, beforeAdmission, draftKey, ...pressed } = composer ?? {
 		attachments: [],
 		images: [],
 		mode: "prompt",
 		inputMode: "typed",
 	};
+	const sourceKey = draftKey ?? sessionId;
 	// The owner hashes the whole request. Retrying the same draft after a lost
 	// acknowledgement must not recompute mode, file digests or expanded skills.
 	const replay =
@@ -175,6 +205,7 @@ async function admitSideMessage(
 			: undefined);
 	const requestId = replay?.requestId ?? crypto.randomUUID();
 	const input = replay?.input ?? pressed;
+	rememberChildRequestId(sessionId, requestId);
 	const admission: Admission = {
 		text,
 		input,
@@ -185,12 +216,12 @@ async function admitSideMessage(
 	};
 	useSideAdmissions.setState({ [sessionId]: admission });
 	if (retry) forgetFailedSideSend(sessionId, requestId);
-	const row = () =>
-		useConversationInputStore.getState().inputByConversation[sessionId];
+	const sourceRow = () =>
+		useConversationInputStore.getState().inputByConversation[sourceKey];
 	// Only the snapshot's initial question can arrive without a mounted
 	// composer. MessageInput owns all other clears, including staged chips.
-	if (!composer && row()?.currentInput === text)
-		useConversationInputStore.getState().setComposerText(sessionId, "");
+	if (!composer && sourceRow()?.currentInput === text)
+		useConversationInputStore.getState().setComposerText(sourceKey, "");
 	const media = pendingMessageMedia(requestId, input.images, input.files);
 	paintPendingSend(sessionId, {
 		id: requestId,
@@ -201,7 +232,7 @@ async function admitSideMessage(
 	// sideTranscript also projects this receipt when a cold snapshot replaces
 	// the stream seed. Don't retain a callback that could clear a later mount.
 	onEchoPainted?.();
-	const cleared = row();
+	const cleared = sourceRow();
 	const flight = onEchoPainted && cleared?.inFlight;
 	let rendered: string | undefined;
 	try {
@@ -232,14 +263,14 @@ async function admitSideMessage(
 		if (retractLocalEcho(sessionId, requestId) !== "owner") {
 			const restored =
 				!retry &&
-				row() === cleared &&
+				sourceRow() === cleared &&
 				!cleared?.currentInput &&
 				(!onEchoPainted || Boolean(flight));
 			if (restored) {
 				if (flight)
 					useConversationInputStore
 						.getState()
-						.returnInFlight(sessionId, sessionId);
+						.returnInFlight(sourceKey, sessionId);
 				else if (!composer)
 					useConversationInputStore.getState().setComposerText(sessionId, text);
 			}
@@ -263,8 +294,14 @@ async function admitSideMessage(
 			return false;
 		}
 	} finally {
-		if (flight && row()?.inFlight === flight)
-			useConversationInputStore.getState().settleInFlight([sessionId]);
+		if (flight && sourceRow()?.inFlight === flight)
+			useConversationInputStore
+				.getState()
+				.settleInFlight(
+					sourceKey === sessionId ? [sessionId] : [sourceKey, sessionId],
+				);
+		if (sourceKey !== sessionId && !sourceRow()?.inFlight)
+			useConversationInputStore.getState().clearAll?.(sourceKey);
 	}
 	// HTTP acceptance and the SSE/history echo are independent. A cold
 	// snapshot can still replace the optimistic row after the POST resolves.
@@ -285,42 +322,102 @@ export function forgetSideAdmission(sessionId: string, requestId: string) {
 
 // The journal ordinal survives display filtering (session_state, condensed
 // spans) and tool:<callId> identities. Never infer “all new” from a missing
-// painted cut. Live rows can trail a known child row before they get ordinals.
+// painted cut, and never leak cold unindexed history-page rows (entries or
+// collapsed_segments lacking ordinals) below a child turn while `journal_order`
+// is still building or partially settled.
 function childHistory(
 	source: TranscriptState,
-	tab: SideCanvasTab,
+	tab: LiveSideCanvasTab,
 	pending: Admission | undefined,
 	failures: readonly FailedSend[],
 	seqOf: (row: TranscriptState["records"][number]) => number | undefined,
+	childRequestIds?: ReadonlySet<string>,
 ) {
 	const boundary = tab.firstChildSeq;
+	// Allow a visible `cutEntryId` fallback either for legacy tabs without
+	// `firstChildSeq` OR while the transcript is still unindexed (`building`,
+	// no generation and no resolved ordinals) so reopening a previously-used
+	// side conversation reveals post-cut child turns without leaking parent rows.
+	const hasAnyResolvedSeq =
+		boundary !== undefined &&
+		(source.journalGeneration !== undefined ||
+			source.records.some((row) => seqOf(row) !== undefined));
 	const cut =
-		boundary === undefined && tab.cutEntryId
+		(boundary === undefined || !hasAnyResolvedSeq) && tab.cutEntryId
 			? source.records.findIndex(
 					(row) =>
-						row.id === tab.cutEntryId || row.sourceEntryId === tab.cutEntryId,
+						row.id === tab.cutEntryId ||
+						row.sourceEntryId === tab.cutEntryId ||
+						(row.kind === "collapsed_segment" &&
+							row.spanEndId === tab.cutEntryId),
 				)
 			: -1;
-	const first =
-		boundary === 0
-			? 0
-			: cut >= 0
-				? cut + 1
-				: source.records.findIndex(
-						(row) =>
-							row.id === pending?.requestId ||
-							failures.some((send) => send.requestId === row.id) ||
-							(row.kind === "notice" && row.id.startsWith("local:")) ||
-							(boundary !== undefined && (seqOf(row) ?? -1) >= boundary),
-					);
-	const records =
-		first < 0
-			? []
-			: source.records.slice(first).filter((row) => {
-					const seq = seqOf(row);
-					return boundary === undefined || seq === undefined || seq >= boundary;
-				});
-	const atCut = first !== 0 || !source.hasMore;
+	const isKnownChild = (row: TranscriptState["records"][number]): boolean =>
+		row.id === pending?.requestId ||
+		Boolean(childRequestIds?.has(row.id)) ||
+		failures.some((send) => send.requestId === row.id) ||
+		(row.kind === "user" && (row.local === true || row.provisional === true)) ||
+		(row.kind === "notice" && row.id.startsWith("local:")) ||
+		(row.kind === "assistant" && row.streaming === true) ||
+		(row.kind === "tool" &&
+			(row.phase === "composing" ||
+				row.phase === "queued" ||
+				row.phase === "running")) ||
+		source.liveRecordIds?.has(row.id) === true;
+
+	let records: TranscriptState["records"];
+	let filteredAnyBeforeFirst = false;
+	if (boundary === 0) {
+		records = source.records;
+	} else if (boundary !== undefined) {
+		const kept: TranscriptState["records"] = [];
+		const keptIds = new Set<string>();
+		for (let i = 0; i < source.records.length; i += 1) {
+			const row = source.records[i];
+			const seq = seqOf(row);
+			const keep =
+				seq !== undefined
+					? seq >= boundary
+					: isKnownChild(row) ||
+						(cut >= 0 && i > cut) ||
+						(row.kind === "supplement" &&
+							typeof row.anchor === "string" &&
+							keptIds.has(row.anchor));
+			if (keep) {
+				kept.push(row);
+				keptIds.add(row.id);
+			} else if (kept.length === 0) {
+				filteredAnyBeforeFirst = true;
+			}
+		}
+		records = kept;
+	} else if (cut >= 0) {
+		records = source.records.slice(cut + 1);
+		filteredAnyBeforeFirst = true;
+	} else {
+		const first = source.records.findIndex(isKnownChild);
+		if (first < 0) {
+			records = [];
+			filteredAnyBeforeFirst = source.records.length > 0;
+		} else {
+			records = source.records.slice(first);
+			filteredAnyBeforeFirst = first > 0;
+		}
+	}
+
+	const firstKept = records[0];
+	const firstKeptSeq = firstKept ? seqOf(firstKept) : undefined;
+	// Do not offer "Load earlier" when already at the cut boundary (no older
+	// child rows exist before `firstChildSeq`), or when only live/local/known
+	// unindexed child rows exist with no older durable child page behind them.
+	const atCut =
+		!source.hasMore ||
+		filteredAnyBeforeFirst ||
+		records.length === 0 ||
+		(boundary !== undefined &&
+			boundary > 0 &&
+			(firstKeptSeq === boundary ||
+				(firstKeptSeq === undefined && isKnownChild(firstKept))));
 	return {
 		atCut,
 		transcript: {
@@ -339,13 +436,41 @@ export function sideTranscript(
 	failures: readonly FailedSend[] = [],
 ) {
 	const pending = admission?.error ? undefined : admission;
-	const seqOf = (row: TranscriptState["records"][number]) =>
-		row.journalSeq ??
-		source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq;
-	// Promotion changes the reader, not the session. Only a canvas tab cuts
+	const seqOf = (
+		row: TranscriptState["records"][number],
+	): number | undefined => {
+		if (typeof row.journalSeq === "number") return row.journalSeq;
+		if (row.kind === "collapsed_segment") {
+			if (typeof row.firstSeq === "number") return row.firstSeq;
+			return (
+				source.journalPositions?.get(row.spanStartId)?.seq ??
+				source.journalPositions?.get(row.id)?.seq
+			);
+		}
+		if (row.kind === "supplement") {
+			return (
+				source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq ??
+				source.journalPositions?.get(row.id)?.seq ??
+				source.journalPositions?.get(row.anchor)?.seq
+			);
+		}
+		return (
+			source.journalPositions?.get(row.sourceEntryId ?? row.id)?.seq ??
+			source.journalPositions?.get(row.id)?.seq
+		);
+	};
+	// Promotion changes the reader, not the session. Only a live canvas tab cuts
 	// inherited history; a full chat keeps the original page and its cursors.
-	const history = tab
-		? childHistory(source, tab, pending, failures, seqOf)
+	const liveTab = tab && !isDraftSideCanvasTab(tab) ? tab : undefined;
+	const history = liveTab
+		? childHistory(
+				source,
+				liveTab,
+				pending,
+				failures,
+				seqOf,
+				childSubmittedRequestIds.get(liveTab.sessionId),
+			)
 		: { transcript: source, atCut: false };
 	let { transcript } = history;
 	const echo =
@@ -459,17 +584,71 @@ export function sideRootIsCurrent(rootId: string) {
 // a lost response retries the same receipt rather than creating a sibling.
 const snapshots = new Map<
 	string,
-	{ id: string; promise?: Promise<SideCanvasTab> }
+	{ id: string; promise?: Promise<LiveSideCanvasTab> }
 >();
+
+// Idempotent per-draft fork receipts: retrying a failed first send from an
+// unstarted draft side tab reuses the same `requestId` so no duplicate fork is
+// created. Cleared on success or when the draft tab closes.
+const draftForks = new Map<
+	string,
+	{ id: string; promise?: Promise<LiveSideCanvasTab> }
+>();
+
+export function hasPendingDraftFork(draftTabId: string): boolean {
+	return draftForks.has(draftTabId);
+}
+
+function isDraftTabOpen(rootId: string, draftTabId: string): boolean {
+	return Boolean(
+		useCanvasStore
+			.getState()
+			.conversations[rootId]?.tabs.some((tab) => tab.id === draftTabId),
+	);
+}
+
+/**
+ * Derive a clean human-readable tab title from the first draft send, never
+ * leaking raw `<reply-to>...</reply-to>` wire XML when the user submits a
+ * staged quote with no additional typed context.
+ */
+export function draftSideTitleHint(content: string, typed?: string): string {
+	const typedTrimmed = typed?.trim();
+	if (typedTrimmed) return typedTrimmed;
+	const parsed = extractInlineQuotes(content.trim());
+	return parsed.plainBody.trim() || parsed.quotes[0]?.text.trim() || "";
+}
+
+registerCanvasTabRemovedHandler((removed) => {
+	const inputStore = useConversationInputStore.getState();
+	for (const tab of removed) {
+		if (!isDraftSideCanvasTab(tab)) continue;
+		draftForks.delete(tab.id);
+		inputStore.clearAll?.(tab.id);
+	}
+});
 
 // Only the tab opened by this gesture may inherit its caret. The transient
 // intent is neither persisted with canvas state nor reused by tab reopens.
+// `origin === null` represents an explicit non-editor trigger (e.g. clicking
+// "Start side conversation" in the selection toolbar or upgrading a focused
+// draft tab in place).
 const focusOrigins = new WeakMap<
 	SideCanvasTab,
-	{ origin: HTMLTextAreaElement; release: () => void }
+	{ origin: HTMLTextAreaElement | null; release: () => void }
 >();
 
-function queueSideFocus(tab: SideCanvasTab, origin: HTMLTextAreaElement) {
+function queueSideFocus(
+	tab: SideCanvasTab,
+	origin: HTMLTextAreaElement | null,
+) {
+	if (!origin) {
+		focusOrigins.set(tab, {
+			origin: null,
+			release: () => focusOrigins.delete(tab),
+		});
+		return;
+	}
 	// A lazy canvas can mount after the command's own clear. That clear is
 	// programmatic, whereas any subsequent input event is a new gesture.
 	const release = () => {
@@ -490,6 +669,7 @@ export function takeSideFocus(rootId: string, tab: SideCanvasTab) {
 	const { origin, release } = intent;
 	release();
 	if (!sideRootIsCurrent(rootId)) return false;
+	if (!origin) return true;
 	// Opening a nested branch unmounts its submitting pane in this commit.
 	return (
 		document.activeElement === origin ||
@@ -499,12 +679,196 @@ export function takeSideFocus(rootId: string, tab: SideCanvasTab) {
 	);
 }
 
+function isEmptyDraftInput(conversationId: string): boolean {
+	const row =
+		useConversationInputStore.getState().inputByConversation[conversationId];
+	if (!row) return true;
+	return (
+		!(row.currentInput ?? "").trim() &&
+		(row.replies?.length ?? 0) === 0 &&
+		(row.attachments?.length ?? 0) === 0 &&
+		!row.inFlight
+	);
+}
+
+/**
+ * Open an unstarted local draft side-conversation tab in the Right Canvas
+ * without creating a backend session yet. When `quote` is supplied, stage it
+ * inline in the draft tab's composer and hand focus cleanly into that draft
+ * composer (never stealing focus back to the main chat composer).
+ *
+ * Reuses an existing completely empty draft tab for the same `parentId` when
+ * one is already open; otherwise opens a new draft tab.
+ */
+export function openDraftSideConversation(
+	rootId: string,
+	parentId: string,
+	quote?: InlineQuotePayload,
+): DraftSideCanvasTab {
+	const existing = useCanvasStore
+		.getState()
+		.conversations[rootId]?.tabs.find(
+			(item): item is DraftSideCanvasTab =>
+				isDraftSideCanvasTab(item) &&
+				item.parentId === parentId &&
+				isEmptyDraftInput(item.id),
+		);
+	const tab = existing ?? createDraftSideCanvasTab(parentId);
+	const mounted = hasComposerQuoteInserter(tab.id);
+	if (!mounted) {
+		queueSideFocus(tab, null);
+	}
+	if (quote) {
+		insertQuoteIntoComposer(tab.id, quote, { focus: false });
+	}
+	useCanvasStore.getState().openCanvasTab(rootId, tab, {
+		openCanvas: sideRootIsCurrent(rootId),
+	});
+	if (mounted && !quote) {
+		focusComposer(tab.id);
+	}
+	return tab;
+}
+
+async function createSideSnapshot(
+	parentId: string,
+	requestId: string,
+	title?: string,
+): Promise<LiveSideCanvasTab> {
+	const { data } = await desktopResult<{
+		data: SideBranch & { type: "side_snapshot" };
+	}>({
+		op: "sessions.side.create",
+		sessionId: parentId,
+		requestId,
+	});
+	if (
+		data.type !== "side_snapshot" ||
+		!data.session_id ||
+		data.session_id === parentId ||
+		data.parent_id !== parentId
+	)
+		throw new Error(t("ui.canvas.side.open_failed"));
+	return sideTab({ ...data, title: title?.trim() || undefined });
+}
+
+/**
+ * Fork the parent session on the first send from an unstarted draft side tab,
+ * upgrade the draft tab in place to the live `SideCanvasTab`, and admit the
+ * message (including staged quotes and attachments) onto the new child session.
+ *
+ * If `sessions.side.create` fails, the draft tab and its composer contents stay
+ * untouched and retrying reuses the same idempotent `requestId`.
+ */
+export async function submitDraftSideMessage(
+	rootId: string,
+	draftTab: DraftSideCanvasTab,
+	text: string,
+	composer?: SideComposer,
+	title?: string,
+): Promise<boolean> {
+	const previous = draftForks.get(draftTab.id);
+	if (previous?.promise) {
+		await previous.promise;
+		return false;
+	}
+	// Capture the originating draft composer and watch for blur BEFORE awaiting
+	// `sessions.side.create` (matching `snapshot()`), so moving focus away or
+	// closing/switching tabs mid-create relinquishes focus hand-off cleanly.
+	const origin = composerField(draftTab.id);
+	let ownsFocus = Boolean(
+		origin &&
+			typeof document !== "undefined" &&
+			document.activeElement === origin,
+	);
+	const relinquish = () => {
+		ownsFocus = false;
+	};
+	origin?.addEventListener("blur", relinquish);
+	const requestId = previous?.id ?? crypto.randomUUID();
+	const resolvedTitle = title !== undefined ? title : draftSideTitleHint(text);
+	const promise = createSideSnapshot(
+		draftTab.parentId,
+		requestId,
+		resolvedTitle,
+	).then(
+		(liveTab) => {
+			draftForks.delete(draftTab.id);
+			return liveTab;
+		},
+		(error) => {
+			// Only retain the idempotent retry receipt while the draft tab is still
+			// open; if it was closed mid-create, drop it to avoid leaking the key.
+			if (isDraftTabOpen(rootId, draftTab.id)) {
+				draftForks.set(draftTab.id, { id: requestId });
+			} else {
+				draftForks.delete(draftTab.id);
+			}
+			throw error;
+		},
+	);
+	draftForks.set(draftTab.id, { id: requestId, promise });
+	let liveTab: LiveSideCanvasTab;
+	try {
+		liveTab = await promise;
+	} finally {
+		origin?.removeEventListener("blur", relinquish);
+	}
+	const conv = useCanvasStore.getState().conversations[rootId];
+	const tabOpen = Boolean(conv?.tabs.some((tab) => tab.id === draftTab.id));
+	const baseComposer: SideComposer = composer ?? {
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		inputMode: "typed",
+	};
+	if (!tabOpen) {
+		// The user closed the draft tab while `sessions.side.create` was in flight.
+		// Deliver the already-submitted prompt to the created child session in the
+		// background without reopening the canvas, stealing `activeTabId`, stealing
+		// focus, or resurrecting the retired draft composer key.
+		useConversationInputStore.getState().clearAll?.(draftTab.id);
+		const {
+			onEchoPainted: _dropEcho,
+			draftKey: _dropKey,
+			...background
+		} = baseComposer;
+		return sendSideMessage(liveTab.sessionId, text, background);
+	}
+	const active = sideRootIsCurrent(rootId);
+	const wasActiveTab = conv?.activeTabId === draftTab.id;
+	const handoff = Boolean(
+		active &&
+			wasActiveTab &&
+			origin &&
+			ownsFocus &&
+			typeof document !== "undefined" &&
+			document.activeElement === origin,
+	);
+	if (handoff) queueSideFocus(liveTab, null);
+	// Paint the optimistic echo onto the new child session and clear the draft
+	// composer BEFORE swapping the tab so `onEchoPainted` runs while the draft
+	// composer is still mounted and the live pane mounts with the echo already
+	// painted at the top.
+	const sent = sendSideMessage(liveTab.sessionId, text, {
+		...baseComposer,
+		draftKey: draftTab.id,
+	});
+	// Upgrade in place without forcing a collapsed canvas back open or stealing
+	// `activeTabId` if the user switched to another tab while create was in flight.
+	useCanvasStore.getState().replaceCanvasTab(rootId, draftTab.id, liveTab, {
+		openCanvas: false,
+		preserveActive: !wasActiveTab,
+	});
+	return sent;
+}
+
 export function startSideConversation(
 	rootId: string,
 	parentId: string,
 	question = "",
 	origin?: HTMLTextAreaElement | null,
-): Promise<SideCanvasTab> {
+): Promise<LiveSideCanvasTab> {
 	const key = JSON.stringify([rootId, parentId, question]);
 	const previous = snapshots.get(key);
 	if (previous?.promise) return previous.promise;
@@ -585,7 +949,7 @@ async function snapshot(
 
 export async function promoteSideConversation(
 	rootId: string,
-	tab: SideCanvasTab,
+	tab: LiveSideCanvasTab,
 ) {
 	const { data } = await desktopResult<{
 		data: { type: string; session_id: string };
@@ -603,7 +967,8 @@ export async function promoteSideConversation(
 	const canvas = useCanvasStore.getState();
 	const options = { closeCanvas: sideRootIsCurrent(rootId) };
 	for (const item of canvas.conversations[rootId]?.tabs ?? []) {
-		if (item.kind !== "side" || !moved.has(item.sessionId)) continue;
+		if (item.kind !== "side" || !item.sessionId || !moved.has(item.sessionId))
+			continue;
 		canvas.openCanvasTab(tab.sessionId, item, { openCanvas: false });
 		canvas.closeCanvasTab(rootId, item.id, options);
 	}

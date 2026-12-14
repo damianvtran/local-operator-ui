@@ -773,6 +773,11 @@ export function documentAfterSelfWrite(
  */
 export async function probeLocalFile(path: string): Promise<ProbedFile | null> {
 	if (typeof window.api?.probeFiles !== "function") return null;
-	const [probe] = await window.api.probeFiles([path]);
+	// The Files panel's 30s positive cache would hide a rewrite from both
+	// the active tab's 2s poll and the dirty-buffer check before a save.
+	// Bypass lookup only: main still pools stats and remembers this answer.
+	const [probe] = await window.api.probeFiles([path], undefined, {
+		fresh: true,
+	});
 	return probe ?? null;
 }

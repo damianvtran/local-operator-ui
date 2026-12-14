@@ -103,6 +103,7 @@ import {
 	ExternalLink,
 	File as FileIcon,
 	FolderOpen,
+	MessageSquarePlus,
 	PanelRightOpen,
 	Quote,
 } from "lucide-react";
@@ -114,6 +115,8 @@ import {
 	useLayoutEffect,
 	useState,
 } from "react";
+import { v4 as uuidv4 } from "uuid";
+import { openDraftSideConversation } from "../side-conversations";
 import { useCanvasPane } from "../utils/canvas-pane";
 import {
 	LINK_TARGET_PATH_ATTR,
@@ -133,6 +136,7 @@ import {
 } from "../utils/link-open";
 import { opensInCanvas } from "../utils/open-in-canvas";
 import { QUOTE_TOOLKIT_ATTR, quoteSelectionIn } from "./quote-model";
+import type { SideConversationSelectionTarget } from "./quote-toolkit";
 import { useFloatingControl } from "./use-floating-control";
 import { useHighlightText } from "./use-highlight-text";
 import { LINK_TOOLBAR_ATTR } from "./use-link-subject";
@@ -151,6 +155,8 @@ type LinkToolkitProps = {
 	quoteAvailable: boolean;
 	/** Clear the row's subject, for Escape. */
 	onDismiss: () => void;
+	/** Side-conversation launch target when enabled for this session (shown only when `quoteAvailable` is true). */
+	sideConversation?: SideConversationSelectionTarget;
 };
 
 export const LinkToolkit: FC<LinkToolkitProps> = ({
@@ -159,6 +165,7 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 	subject,
 	quoteAvailable,
 	onDismiss,
+	sideConversation,
 }) => {
 	useI18nLocale();
 	const target = subject.getAttribute(LINK_TARGET_PATH_ATTR) ?? "";
@@ -183,6 +190,27 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 		[subject],
 	);
 	const handleQuote = useQuotePress(conversationId, turnRef, linkText);
+	const handleStartSideConversation = useCallback(() => {
+		if (!sideConversation || !quoteAvailable) return;
+		const selection = quoteSelectionIn(turnRef.current);
+		const text = selection?.text ?? null;
+		if (!text) return;
+		const sourceRecordId =
+			turnRef.current
+				?.closest("[data-record-id]")
+				?.getAttribute("data-record-id") ?? undefined;
+		openDraftSideConversation(
+			sideConversation.rootId,
+			sideConversation.parentId,
+			{
+				id: uuidv4(),
+				text,
+				sourceRecordId,
+			},
+		);
+		window.getSelection()?.removeAllRanges();
+		onDismiss();
+	}, [sideConversation, quoteAvailable, turnRef, onDismiss]);
 	/*
 	 * The selection's Speak control, offered beside Quote in both states. The key
 	 * is the text the press would act on - the highlight when one is inside this
@@ -524,16 +552,38 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 						</Button>
 					</Tooltip>
 					{/*
-					 * Speak rides immediately after Quote, wherever the model put it:
-					 * with a highlight the pair leads the strip (both act on the
-					 * selection), without one they trail together (both act on the
-					 * link).
+					 * Start side conversation (when highlighted) and Speak ride
+					 * immediately after Quote, matching QuoteToolkit's action order:
+					 * with a highlight they lead the strip (acting on the selection),
+					 * without one Speak trails with Quote on the link.
 					 */}
 					{action.id === "quote" && (
-						<SpeakButton
-							control={speakControl}
-							side={placement?.placement === "below" ? "bottom" : "top"}
-						/>
+						<>
+							{quoteAvailable && sideConversation && (
+								<Tooltip
+									content={t(
+										"ui.chat.transcript_copy.selection.start_side_conversation",
+									)}
+									side={placement?.placement === "below" ? "bottom" : "top"}
+								>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t(
+											"ui.chat.transcript_copy.selection.start_side_conversation",
+										)}
+										className="text-ink-dim hover:bg-accent-wash hover:text-accent"
+										onClick={handleStartSideConversation}
+									>
+										<MessageSquarePlus aria-hidden="true" />
+									</Button>
+								</Tooltip>
+							)}
+							<SpeakButton
+								control={speakControl}
+								side={placement?.placement === "below" ? "bottom" : "top"}
+							/>
+						</>
 					)}
 				</Fragment>
 			))}

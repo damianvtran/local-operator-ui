@@ -254,6 +254,104 @@ test("a peer order fact cannot move a later message ahead of a compose arrival",
 	assert.deepEqual(ids(state), arrivalOrder);
 });
 
+test("answer photos settle once in citation order, through a live seed and the journal", () => {
+	const text =
+		"[Sky](https://example.org/sky) or [Sand](https://example.org/sand)";
+	const photo = {
+		kind: "image",
+		attachment: "a".repeat(32),
+		content_type: "image/jpeg",
+		name: "Sky",
+		width: 1500,
+		height: 2000,
+		size_bytes: 125000,
+	};
+	const second = { ...photo, attachment: "b".repeat(32), name: "Sand" };
+	const message = msg("answer", "assistant", text);
+	const entries = [row("question", 0)];
+	const live = {
+		type: "message_end",
+		message: {
+			...message,
+			content: [...message.content, { ...photo, type: "artifact" }, second],
+		},
+	};
+	const pending = R.applyEvent(start(entries), {
+		type: "message_start",
+		message: msg("answer", "assistant", ""),
+	});
+	assert.equal(pending.records.at(-1).images, undefined);
+	const settled = R.applyEvent(pending, live);
+	const { images } = settled.records.at(-1);
+	assert.deepEqual(
+		images.map((image) => image.name),
+		["Sky", "Sand"],
+	);
+	assert.deepEqual(
+		images.map((image) => image.attachment),
+		[photo.attachment, second.attachment],
+	);
+	assert.equal(images[0].mimeType, photo.content_type);
+	assert.equal(images[0].width, photo.width);
+	assert.equal(images[0].height, photo.height);
+	assert.equal(images[0].sizeBytes, photo.size_bytes);
+	assert.equal(images[0].sourceUrl, null);
+	assert.equal(images[0].data, null);
+	const seeded = R.applyLiveSeed(start(entries), {
+		streaming: true,
+		generation: 1,
+		live_events: [live],
+	});
+	assert.deepEqual(seeded.records.at(-1).images, images);
+	const durable = row("answer", 1, 101, {
+		...message,
+		content: [{ text }, photo, second],
+	});
+	for (const state of [settled, seeded, start([...entries, durable])]) {
+		const reloaded = R.applyHistoryPage(state, page([durable]));
+		assert.deepEqual(ids(reloaded), ["question", "answer"]);
+		const answer = reloaded.records.at(-1);
+		assert.equal(answer.text, text);
+		assert.deepEqual(answer.images, images);
+		assert.equal(answer.images, state.records.at(-1).images);
+	}
+});
+
+test("older prose, inline pictures, URLs and tool narration don't create answer photos", () => {
+	const answer = msg("answer", "assistant", "Plain answer");
+	const image = { kind: "image", attachment: "f".repeat(32) };
+	const source_url = "https://example.org/image.png";
+	for (const message of [
+		answer,
+		{
+			...answer,
+			content: [
+				...answer.content,
+				{ type: "image", data: "QQ==" },
+				{ attachment: image.attachment, mime_type: "image/png" },
+				{ kind: "image", source_url },
+				{ ...image, source_url },
+				{ ...image, attachment: source_url },
+				{ ...image, kind: "video" },
+			],
+		},
+		{
+			...answer,
+			content: [...answer.content, image],
+			tool_calls: [{ id: "call", name: "read" }],
+		},
+	]) {
+		const state = R.applyEvent(R.EMPTY_TRANSCRIPT, {
+			type: "message_end",
+			message,
+		});
+		for (const source of [state, start([row("answer", 0, 99, message)])]) {
+			assert.equal(source.records[0].text, "Plain answer");
+			assert.equal("images" in source.records[0], false);
+		}
+	}
+});
+
 test("same-id live payload update cannot erase proven position or move sender/body to another row", () => {
 	let state = start([
 		row("a", 0, 3, msg("a", "assistant", "old")),

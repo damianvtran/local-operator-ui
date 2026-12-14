@@ -7426,8 +7426,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "7fbe5ef9ac19b02941e4efa23708e8fcb1f406b6e33cc61480d45c01e126bf00",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "9d24fa407e2640a43af614ae62a7d17738d02e6c567ac6a76400b1af2b053e39",
 			"translator": {
 				"agent": "translator",
 				"model": "deepseek/deepseek-flash",
@@ -7436,20 +7436,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "acd53e2cf056-r4-es",
+					"instance": "4473cf4cbbc1-start-side-conv-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/acd53e2cf056-r4-es.json",
-					"receipt_sha256": "2e8466fb2fa602f6cd2ee49dc89149bff0a55e0e7b2e30014fee7dd6813846b2",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-es.json",
+					"receipt_sha256": "9b170cdde85c81fa98804bf6da7033c2cae60129bc8e282f7d5b6f86fc8432df",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -7474,6 +7474,30 @@
 							"receipt_sha256": "5a6397a6365d6b20da7919f3fb4fbb16b7a95bd7975ca5ba318614e78bbdb13f",
 							"scope": "es ui.chat.transcript_copy vs en source at 75428c035e - wave-1 full namespace pass",
 							"note": "0 BLOCKER/MAJOR; clean pass on the audited bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "7fbe5ef9ac19b02941e4efa23708e8fcb1f406b6e33cc61480d45c01e126bf00",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "acd53e2cf056-r4-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/acd53e2cf056-r4-es.json",
+							"receipt_sha256": "2e8466fb2fa602f6cd2ee49dc89149bff0a55e0e7b2e30014fee7dd6813846b2",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -23033,8 +23057,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "69f5d7ce8aeb641d8cff05676d7ab51725eeadb76a25496aebd8454af27af7e9",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "8e73fcb8ca6756ce184a891513e352199a122d61211a467148030a3f8e5a4ed8",
 			"translator": {
 				"agent": "translator",
 				"model": "deepseek/deepseek-flash",
@@ -23043,20 +23067,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "e67567d1d626-r4-fr",
+					"instance": "4473cf4cbbc1-start-side-conv-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e67567d1d626-r4-fr.json",
-					"receipt_sha256": "6649136f08be868848f662a94ab8607c3756dbcac7239ac9e6bf8df7cbcd5e16",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-fr.json",
+					"receipt_sha256": "15ee336431d6fa472ef9d910cf032785da02b65a3aefa223ee405eea5084bb46",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -23081,6 +23105,30 @@
 							"receipt_sha256": "ca2f062f91ef5d6fa75b1f6febe2946709642538cc589e26703a1c805f1e7f00",
 							"scope": "fr ui.chat.transcript_copy vs en source at 75428c035e - wave-1 full namespace pass",
 							"note": "0 BLOCKER/MAJOR; clean pass on the audited bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "69f5d7ce8aeb641d8cff05676d7ab51725eeadb76a25496aebd8454af27af7e9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "e67567d1d626-r4-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e67567d1d626-r4-fr.json",
+							"receipt_sha256": "6649136f08be868848f662a94ab8607c3756dbcac7239ac9e6bf8df7cbcd5e16",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -38721,8 +38769,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "9247f815b617555561c2923cb367fd173746f8f719a2199e348a74a16022d1b8",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "d6e2be77af54dcb266e53d0b5eea4a2f51a13f1977e65e7b96c9aec3765c9e80",
 			"translator": {
 				"agent": "translator",
 				"model": "openrouter/moonshotai/kimi-k3.1-pro",
@@ -38731,20 +38779,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "740a6d12c8a5-r4-hi",
+					"instance": "4473cf4cbbc1-start-side-conv-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/740a6d12c8a5-r4-hi.json",
-					"receipt_sha256": "0d49d1b581464c3c5eac0ef67a93984a788b6d051ceddbe30cc23f6a1a039ed5",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-hi.json",
+					"receipt_sha256": "a360e779dbd874b6abae4c8aa537fdd60d43049592cd78fa4bc9caadb9b0be43",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -38786,6 +38834,30 @@
 							"receipt_sha256": "47bdffd73159e910a06f91d781d954f8a91c1768ffff5d4115177883fef0c30a",
 							"scope": "independent round-1 audit of namespaces unchanged by remediation",
 							"note": "Two independent audits at current bytes; changed namespaces re-audited after remediation. Rendered-fit watches remain explicit."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "9247f815b617555561c2923cb367fd173746f8f719a2199e348a74a16022d1b8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "740a6d12c8a5-r4-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/740a6d12c8a5-r4-hi.json",
+							"receipt_sha256": "0d49d1b581464c3c5eac0ef67a93984a788b6d051ceddbe30cc23f6a1a039ed5",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -54108,8 +54180,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "9c2be929caf15b448a658dd87e0ba1a58ec8f511a986ecfa94ff80f1126ea479",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "869885f4c7af3546e19684d402f47f070d640b86012811c62b677df515e94541",
 			"translator": {
 				"agent": "translator",
 				"model": "openrouter/moonshotai/kimi-k3.1-pro",
@@ -54118,20 +54190,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "f684e610b106-r4-ru",
+					"instance": "4473cf4cbbc1-start-side-conv-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f684e610b106-r4-ru.json",
-					"receipt_sha256": "9111b90ae562405349dce2bad2522025bc525182c4d0fd57979129ce27b7fb25",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-ru.json",
+					"receipt_sha256": "f0fa932a22e584be5da0ddf5c098b7ad3e5ca1697d4b16c7b6150dbf3068cb7b",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -54173,6 +54245,30 @@
 							"receipt_sha256": "bf0d0c9d8f9113e45b0678474516126665d09e2ad56c8f9416956a36bf822256",
 							"scope": "independent round-1 audit of namespaces unchanged by remediation",
 							"note": "Two independent audits at current bytes; remediation round used for changed namespaces. Findings/deferrals retained in receipts."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "9c2be929caf15b448a658dd87e0ba1a58ec8f511a986ecfa94ff80f1126ea479",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "f684e610b106-r4-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f684e610b106-r4-ru.json",
+							"receipt_sha256": "9111b90ae562405349dce2bad2522025bc525182c4d0fd57979129ce27b7fb25",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -69560,8 +69656,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "b7e90b978ce318aae6b5b580b45039168d92f5e55cefb2785ca8df3c16226d00",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "4b6192ddeebefa5efb682da88f50e908939908a48c155eb430bd051508036e44",
 			"translator": {
 				"agent": "translator",
 				"model": "openrouter/moonshotai/kimi-k3.1-pro",
@@ -69570,20 +69666,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "d2cc21c7d250-r4-ur",
+					"instance": "4473cf4cbbc1-start-side-conv-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2cc21c7d250-r4-ur.json",
-					"receipt_sha256": "de15eb15600b56e8737e0787a17e9d8e6d86a531d6bd729c8cfdb4250ccbc33b",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-ur.json",
+					"receipt_sha256": "b522d7cadc8ad9b099a15fe226e1045762774b2ab8d0e743587b863a436ddf0c",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -69625,6 +69721,30 @@
 							"receipt_sha256": "feea54fdf8a3f6046e1e90a195224aa509b498c00d6568f2989754c03b82efa8",
 							"scope": "independent round-1 audit of namespaces unchanged by remediation",
 							"note": "Two independent audits at current bytes; changed namespaces re-audited after remediation. Fit watches retained for rendered RTL QA."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "b7e90b978ce318aae6b5b580b45039168d92f5e55cefb2785ca8df3c16226d00",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "d2cc21c7d250-r4-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2cc21c7d250-r4-ur.json",
+							"receipt_sha256": "de15eb15600b56e8737e0787a17e9d8e6d86a531d6bd729c8cfdb4250ccbc33b",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -84995,8 +85115,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "8f4dd6e2c13e3117e00ac036f93d523b44566e64aebf258cb6240f10b6dd66ea",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "f709c72fee05f35d01d7783d66f6f3dc65bf83d6a61397f4c58cb468ba855324",
 			"translator": {
 				"agent": "translator",
 				"model": "openrouter/moonshotai/kimi-k3.1-pro",
@@ -85005,37 +85125,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "1cb068fe5f90-r5-vi",
+					"instance": "4473cf4cbbc1-start-side-conv-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1cb068fe5f90-r5-vi.json",
-					"receipt_sha256": "722e606373163eb9828acbd56cfe3ce7da7d046860c77cddd39350f3e9574177",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
-					"result": "clean",
-					"instance": "1cb068fe5f90-r6-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/1cb068fe5f90-r6-vi.json",
-					"receipt_sha256": "07d6bd8e99e0977b8cebe934f13b8ab8c170073110b367228285e89ef6f18978",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-vi.json",
+					"receipt_sha256": "7f6468917783436b539a8f9c65591416345f5d0581a7d8ce67cfc0cf82c98d36",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -85077,6 +85180,47 @@
 							"receipt_sha256": "da1da2419f5293c1100694a5ca9a17c0cd82dc5d1769e017780a5b76f69cf95e",
 							"scope": "independent round-1 audit of namespaces unchanged by remediation",
 							"note": "Two independent audits at current bytes; changed namespaces re-audited after remediation. Presence fit watch retained for rendered QA."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "8f4dd6e2c13e3117e00ac036f93d523b44566e64aebf258cb6240f10b6dd66ea",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "1cb068fe5f90-r5-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1cb068fe5f90-r5-vi.json",
+							"receipt_sha256": "722e606373163eb9828acbd56cfe3ce7da7d046860c77cddd39350f3e9574177",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "1cb068fe5f90-r6-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1cb068fe5f90-r6-vi.json",
+							"receipt_sha256": "07d6bd8e99e0977b8cebe934f13b8ab8c170073110b367228285e89ef6f18978",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -101053,8 +101197,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.transcript_copy",
-			"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
-			"target_sha256": "e21c2160cc6c4e97d083f1afc2c8c7b29dc6934784dbf4f38da302ef69310f8d",
+			"source_sha256": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+			"target_sha256": "f3167fda46567f9c7d5bc24cd3436162453225e4530144813249c82f527b33ab",
 			"translator": {
 				"agent": "translator",
 				"model": "deepseek/deepseek-flash",
@@ -101063,37 +101207,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "f1a4a43284cd-r4-zh-cn",
+					"instance": "4473cf4cbbc1-start-side-conv-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f1a4a43284cd-r4-zh-cn.json",
-					"receipt_sha256": "af91c8e57a905458dcc243241cba5c532da90a938aa9873c595b9bed5bb10734",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-29",
-					"result": "clean",
-					"instance": "f1a4a43284cd-r7-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/f1a4a43284cd-r7-zh-cn.json",
-					"receipt_sha256": "71554f9616f33c2f9aaf8423737f7db7a36e35cd6796281da6aeee5615dde51c",
-					"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
-					"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+					"receipt": "i18n/receipts/4473cf4cbbc1-start-side-conv-zh-CN.json",
+					"receipt_sha256": "cd12382f418b02ed410c4eb5b4542791043e91c5065cb393a8771c25a5dff5f4",
+					"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+					"note": "Independent 7-locale audit of ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b6); 0 findings; matches ui.canvas.side.description and style guide; 14 prior keys unchanged."
 				}
 			],
 			"status": "audited",
@@ -101118,6 +101245,47 @@
 							"receipt_sha256": "49bcf7665f9a32c19a825151ffa92bb1cd4e3244b20cdcd941a85e9a291416f9",
 							"scope": "zh-CN ui.chat.transcript_copy vs en source at 75428c035e - wave-1 full namespace pass",
 							"note": "0 BLOCKER/MAJOR; clean pass on the audited bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d6f5264ef4cd19ea1a66b10d7dadfd6478ec239973a7a8fca49903b8ae3818dc",
+					"target_sha256": "e21c2160cc6c4e97d083f1afc2c8c7b29dc6934784dbf4f38da302ef69310f8d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "f1a4a43284cd-r4-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f1a4a43284cd-r4-zh-cn.json",
+							"receipt_sha256": "af91c8e57a905458dcc243241cba5c532da90a938aa9873c595b9bed5bb10734",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-29",
+							"result": "clean",
+							"instance": "f1a4a43284cd-r7-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f1a4a43284cd-r7-zh-cn.json",
+							"receipt_sha256": "71554f9616f33c2f9aaf8423737f7db7a36e35cd6796281da6aeee5615dde51c",
+							"scope": "ui.chat.transcript_copy: the 89 keys added in 930c8ec2d1, delta audit at the final head",
+							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
 						}
 					],
 					"status": "audited"
@@ -149171,31 +149339,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "6b3b2d9c6d6ca0e6eed8ea24f2c84c359c8688d7b8e8f89bddda6dad0bd4ea54",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "c10716bc5e49961fa964292abde6c43357ae5d2c8a28c037c7c9268973f35015",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-es",
+					"instance": "63e1bef38f6a-plugins-desc-v2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-es.json",
-					"receipt_sha256": "27ddf7651647b0fc2e3619021a0bd1c902050d651109a98b12f3837ba1f52f8f",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-es.json",
+					"receipt_sha256": "cd930b66dae014fcc1b7af15f606a3dfc135bc70defb15e12cdc0a7a86fff632",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149240,37 +149408,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "6b3b2d9c6d6ca0e6eed8ea24f2c84c359c8688d7b8e8f89bddda6dad0bd4ea54",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-es.json",
+							"receipt_sha256": "27ddf7651647b0fc2e3619021a0bd1c902050d651109a98b12f3837ba1f52f8f",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "9bbda10d1cdee77fa1ff29da1db2414188c45c3acd29899e5f6b37a362da72e9",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "f3eb3166af5e8cd4ff435000f3cdc4452a3ff8ee29769c0504717d5e6c6aea84",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-fr",
+					"instance": "63e1bef38f6a-plugins-desc-v2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-fr.json",
-					"receipt_sha256": "be490887a2219ecac63ee096bb7eee5258d0119da78e44dc8e38cfe7a20be28f",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-fr.json",
+					"receipt_sha256": "61cff0e25a36209e8eca44a1f0234d079a458ee2fd600566d74e5c1b0a6e18d8",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149315,37 +149507,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "9bbda10d1cdee77fa1ff29da1db2414188c45c3acd29899e5f6b37a362da72e9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-fr.json",
+							"receipt_sha256": "be490887a2219ecac63ee096bb7eee5258d0119da78e44dc8e38cfe7a20be28f",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "5f0dcf4260e5120e80829881caeb3170e0a083e155c591b34c0f4f9e9844200c",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "9dbf9dc494ef00f4cfbcbc4a4785cae04b37781cb27ecdb1968ce7bffb4d6fc4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-hi",
+					"instance": "63e1bef38f6a-plugins-desc-v2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-hi.json",
-					"receipt_sha256": "e23b2df0c7cb417829ceca5c46202c67e8342bd2a365d4f2fb5fe17218d114af",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-hi.json",
+					"receipt_sha256": "f3c155f26e415ae82ae56507a6430281b7300324609551221ad707ca692e4b99",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149390,37 +149606,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "5f0dcf4260e5120e80829881caeb3170e0a083e155c591b34c0f4f9e9844200c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-hi.json",
+							"receipt_sha256": "e23b2df0c7cb417829ceca5c46202c67e8342bd2a365d4f2fb5fe17218d114af",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "4b0c8ad083c77d1178648473c0ac25facce220815eef615ddf4d13708c2e9f19",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "d30d0d7104186f0d82b80997d0a4e4b873e338773bbce5e2e9348cd73cde8204",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-ru",
+					"instance": "63e1bef38f6a-plugins-desc-v2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ru.json",
-					"receipt_sha256": "8bd12f3c233ade33cb6a560ba7d01162b946660e94f34974143bb3ce7e7dce1c",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ru.json",
+					"receipt_sha256": "e912cefd80d432b8a9b18cb229bbbb702575f81d31751145c6da98c9af6cdc28",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149465,37 +149705,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "4b0c8ad083c77d1178648473c0ac25facce220815eef615ddf4d13708c2e9f19",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ru.json",
+							"receipt_sha256": "8bd12f3c233ade33cb6a560ba7d01162b946660e94f34974143bb3ce7e7dce1c",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "bf8e57ab9e86a994d717d3609469e93cc44298f3004198794446292e1e47c383",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "23dcae0a4f5911445a53f5c966813b3803bfdbb6d2812fb48d8c6f76b20c4926",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-ur",
+					"instance": "63e1bef38f6a-plugins-desc-v2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ur.json",
-					"receipt_sha256": "93f7824f7ebf7ecc0f1ff60d2b8b51b8e0062d59839e2e53760c86555404cf66",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ur.json",
+					"receipt_sha256": "30f213fa6c9427318241bcdfd58584f1b553f5c751a62ccdd214d1f8cb023409",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149540,37 +149804,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "bf8e57ab9e86a994d717d3609469e93cc44298f3004198794446292e1e47c383",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ur.json",
+							"receipt_sha256": "93f7824f7ebf7ecc0f1ff60d2b8b51b8e0062d59839e2e53760c86555404cf66",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "a76a94e4ec3e281c417d7dd57a2669f6eade3672bcf687c1318d73966f779ff1",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "810077347dce4dedbcadc6b95ca458d0c1587f1cb2e583ab5e31519fb69370c1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-vi",
+					"instance": "63e1bef38f6a-plugins-desc-v2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-vi.json",
-					"receipt_sha256": "aa2d0b09e8c425da9a467dd13b48c5cbf23719dde767df474694dfbfee36632b",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-vi.json",
+					"receipt_sha256": "e632a8f391a656ce3e3038d2088573a39045c2a44340aa05d52cb38e30071f26",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149615,37 +149903,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "a76a94e4ec3e281c417d7dd57a2669f6eade3672bcf687c1318d73966f779ff1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-vi.json",
+							"receipt_sha256": "aa2d0b09e8c425da9a467dd13b48c5cbf23719dde767df474694dfbfee36632b",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
-			"target_sha256": "dad49f9e8de7db6c75304a264b49afbefaa419294d3847e607752fe284207c5b",
+			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+			"target_sha256": "2cc22df493b48e57ef0de46e7365febe2a449536c6ab112355cff4d861dfb480",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+				"date": "2026-12-14",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"date": "2026-12-14",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-zh-CN",
+					"instance": "63e1bef38f6a-plugins-desc-v2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-zh-CN.json",
-					"receipt_sha256": "c3a083613dec72e21a21c648f04826157e87ad6cd1d3c57a2d0baa760759fbaa",
-					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-zh-CN.json",
+					"receipt_sha256": "08f67516b75d1caf170ff5de4198f79c5d5521d516947a8c307629119aba4a9a",
+					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -149687,6 +149999,30 @@
 							"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
 							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
 							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+					"target_sha256": "dad49f9e8de7db6c75304a264b49afbefaa419294d3847e607752fe284207c5b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-zh-CN.json",
+							"receipt_sha256": "c3a083613dec72e21a21c648f04826157e87ad6cd1d3c57a2d0baa760759fbaa",
+							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"

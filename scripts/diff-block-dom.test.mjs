@@ -18,6 +18,8 @@ for (const [key, value] of Object.entries({
 	window: dom.window,
 	document: dom.window.document,
 	HTMLElement: dom.window.HTMLElement,
+	requestAnimationFrame: (cb) => setTimeout(cb, 0),
+	cancelAnimationFrame: (id) => clearTimeout(id),
 	IS_REACT_ACT_ENVIRONMENT: true,
 })) {
 	originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -81,18 +83,60 @@ async function mount(props = {}) {
 	scroller.dataset.loCanonicalTranscript = "true";
 	scroller.setAttribute("role", "log");
 	document.body.append(scroller);
-	const root = createRoot(scroller);
+	const host = props.direct ? document.createElement("div") : scroller;
+	if (props.direct) {
+		host.dataset.calmReceipt = "";
+		scroller.append(host);
+	}
+	const root = createRoot(host);
 	await act(() => root.render(h(DiffBlock, { diff, ...props })));
 	return {
 		scroller,
 		button: scroller.querySelector("button"),
-		well: scroller.firstElementChild,
+		well: host.firstElementChild,
 		async close() {
 			await act(() => root.unmount());
 			scroller.remove();
 		},
 	};
 }
+
+test("direct entry corrects a reverse scroll jump and exposes all stored lines without a toggle", async () => {
+	const prototype = dom.window.HTMLElement.prototype;
+	const oldRect = prototype.getBoundingClientRect;
+	prototype.getBoundingClientRect = function () {
+		if (this.hasAttribute("data-lo-canonical-transcript"))
+			return { top: 20, height: 500 };
+		const header =
+			-160 - this.closest("[data-lo-canonical-transcript]").scrollTop;
+		return {
+			top: this.hasAttribute("data-calm-receipt") ? header : header + 92,
+			height: 17,
+		};
+	};
+	let view;
+	try {
+		view = await mount({ direct: true, truncatedRows: 5 });
+		assert.equal(view.scroller.scrollTop, -180);
+		// The transcript's standing reader hold can correct AFTER mount.
+		view.scroller.scrollTop += 120;
+		await new Promise(requestAnimationFrame);
+		assert.equal(view.scroller.scrollTop, -180);
+		view.scroller.dispatchEvent(new dom.window.WheelEvent("wheel"));
+		view.scroller.scrollTop += 80;
+		await new Promise(requestAnimationFrame);
+		assert.equal(view.scroller.scrollTop, -100, "reader input wins");
+		assert.equal(view.well.querySelectorAll("[data-diff-line]").length, 100);
+		assert.ok(view.well.classList.contains("overflow-x-clip"));
+		assert.ok(!view.well.className.includes("max-h-"));
+		assert.ok(!view.well.classList.contains("overflow-y-auto"));
+		assert.ok(view.well.textContent.includes("5 more lines not recorded"));
+		assert.equal(view.button, null);
+	} finally {
+		prototype.getBoundingClientRect = oldRect;
+		await view?.close();
+	}
+});
 
 test("R1-1: one focused toggle survives expand and collapse", async () => {
 	const view = await mount();

@@ -24,7 +24,7 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { userEvent, within } from "@storybook/test";
+import { userEvent, waitFor, within } from "@storybook/test";
 import { useEffect, useRef } from "react";
 import bridgeIncomingFixture from "../../../../../../scripts/fixtures/bridge-incoming.json";
 import type { CanonicalFrontendState } from "../../../../../shared/desktop-session-contract";
@@ -2864,18 +2864,8 @@ export const DiffBodyNarrow: Story = {
 };
 
 /**
- * The cap at a WRAPPING width, which is the shape that actually reaches it.
- *
- * The ceiling above is derived for unwrapped rows and is exactly right there;
- * a 560px column turns 40 long lines into ~80 rows — 1415px of content in a
- * 738px client box, measured — so the marker's own row begins 648.6px BELOW the
- * clip, and the body would say "40 lines" while 40 rows stayed hidden. (677px is
- * the distance the pin lifts that row, not the below-the-fold gap; the
- * WRAPPED_CAPPED_DIFF fixture above carries both quantities and why they
- * differ.) That is the defect class the 720px ceiling was fixed for. Here the
- * frame is at rest, scrolled to the top, and the marker is pinned to the well's
- * foot: if it ever stops being visible, this frame shows the well claiming
- * completeness with lines missing, which is the whole point of it.
+ * Long wrapped lines in a bounded, vertically scrolling well. The tool
+ * disclosure opens every recorded line, not a second 40-line preview.
  */
 export const DiffBodyNarrowWrappedCap: Story = {
 	render: () => (
@@ -3120,12 +3110,22 @@ const FullFrame = ({
 	);
 };
 
+// The Frame opens the outer group (or a standalone row). Only click the
+// actual activity if still closed; a second preview press would mask a regression.
+const openFileRow = async (canvasElement: HTMLElement) => {
+	const trigger = await waitFor(() => {
+		const row = canvasElement.querySelector<HTMLButtonElement>(
+			"[data-calm-receipt] button[aria-expanded]:has([data-trace-verb])",
+		);
+		if (!row) throw new Error("File activity not mounted");
+		return row;
+	});
+	if (trigger.getAttribute("aria-expanded") === "false")
+		await userEvent.click(trigger);
+};
 const openFull = async (canvasElement: HTMLElement) => {
-	await userEvent.click(
-		await within(canvasElement).findByRole("button", {
-			name: /View full diff/,
-		}),
-	);
+	await openFileRow(canvasElement);
+	await within(canvasElement).findByRole("button", { name: "Back to preview" });
 };
 const press = async (canvasElement: HTMLElement, name: string) => {
 	const button = await within(canvasElement).findByRole("button", { name });
@@ -3136,6 +3136,8 @@ const press = async (canvasElement: HTMLElement, name: string) => {
 export const DiffFullOffer: Story = {
 	render: () => <FullFrame />,
 	play: async ({ canvasElement }) => {
+		await openFull(canvasElement);
+		await press(canvasElement, "Back to preview");
 		(
 			await within(canvasElement).findByRole("button", {
 				name: /View full diff/,
@@ -3231,6 +3233,8 @@ export const DiffFullEvicted: Story = {
 export const DiffFullArchiveOnly: Story = {
 	render: () => <FullFrame archiveOnly />,
 	play: async ({ canvasElement }) => {
+		await openFull(canvasElement);
+		await press(canvasElement, "Back to preview");
 		(
 			await within(canvasElement).findByRole("button", {
 				name: /View full diff/,
@@ -3247,6 +3251,7 @@ export const DiffFullArchiveOnlyOpen: Story = {
 export const DiffFullArchiveOnlyOversized: Story = {
 	render: () => <FullFrame archiveOnly descriptor={{ state: "oversized" }} />,
 	play: async ({ canvasElement }) => {
+		await openFileRow(canvasElement);
 		(
 			await within(canvasElement).findByText(/too large to store/)
 		).scrollIntoView({ block: "end" });
@@ -3255,6 +3260,7 @@ export const DiffFullArchiveOnlyOversized: Story = {
 export const DiffFullWithheldDescriptor: Story = {
 	render: () => <FullFrame descriptor={{ state: "withheld" }} />,
 	play: async ({ canvasElement }) => {
+		await openFileRow(canvasElement);
 		(
 			await within(canvasElement).findByText(/couldn't be redacted safely/)
 		).scrollIntoView({ block: "end" });
@@ -3263,50 +3269,35 @@ export const DiffFullWithheldDescriptor: Story = {
 
 /** The actual role=log / flex-col-reverse scroller, bounded like the app.
  * Keep the large write last: expanding at scrollTop=0 is the negative control
- * for bottom anchoring jumping straight to the tail instead of line 41.
+ * for bottom anchoring jumping straight to the tail instead of line one.
  */
 export const DiffBodyBottomPinned: Story = {
 	render: () => (
 		<Frame height={640} bounded openRows records={[TRUNCATED_WRITE_ROW]} />
 	),
+	play: async ({ canvasElement }) => openFileRow(canvasElement),
 };
 
-/** Collapsed: 40 lines, then `… 161 more diff lines` as a focusable button. */
+/** Before pressing the activity itself. */
 export const DiffBodyLargeCollapsed: Story = {
 	render: () => <Frame height={900} openRows records={[LARGE_WRITE_ROW]} />,
 };
 
-/**
- * Expanded through the real button: every recorded row in its ink and no inner
- * scroll region. In the app `Show less` pins to the transcript viewport's foot;
- * in this Frame the transcript scroller is unbounded (it grows to its content
- * inside the Frame's own scroll box — measured, 3672px of content in a 3672px
- * box), so the pin has nothing to pin against and rests at the well's end.
- */
+/** Every recorded line in the bounded well on the first row press. */
 export const DiffBodyLargeExpanded: Story = {
 	render: () => <Frame height={900} openRows records={[LARGE_WRITE_ROW]} />,
-	play: async ({ canvasElement }) => {
-		await userEvent.click(
-			await within(canvasElement).findByRole("button", {
-				name: /more diff lines/,
-			}),
-		);
-	},
+	play: async ({ canvasElement }) => openFileRow(canvasElement),
 };
 
 /**
  * Expanded, scrolled to the END of the record: the last rows still in their
- * inks, the producer's truncation footer under them, and `Show less` as the
- * well's foot.
+ * inks, the producer's truncation footer under them.
  */
 export const DiffBodyTruncatedFooter: Story = {
 	render: () => <Frame height={900} openRows records={[TRUNCATED_WRITE_ROW]} />,
 	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			await canvas.findByRole("button", { name: /more diff lines/ }),
-		);
-		(await canvas.findByRole("button", { name: "Show less" })).scrollIntoView({
+		await openFileRow(canvasElement);
+		(await within(canvasElement).findByText(/Diff truncated/)).scrollIntoView({
 			block: "end",
 		});
 	},

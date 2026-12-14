@@ -280,6 +280,11 @@ import {
 	togglePinnedAgent,
 } from "../chat-sidebar-agents";
 import {
+	orderTeamRows,
+	scopeOnlySessionIds,
+	teamUsageMap,
+} from "../chat-sidebar-teams";
+import {
 	DEFAULT_SIDEBAR_VIEW,
 	SECTION_GROWN_HINT,
 	SIDEBAR_SECTION_LABEL,
@@ -4487,6 +4492,43 @@ export const ChatSidebar = memo(function ChatSidebar({
 		[ownAgents, view.pinnedAgents, sessions],
 	);
 	/*
+	 * THE TEAMS ROSTER'S ORDER, from `chat-sidebar-teams.ts`: frecency-first
+	 * (session count + recency) with alphabetical tie-breaking by visible
+	 * display name. Two stability constraints govern its inputs:
+	 *
+	 *   - `teamUsageSessions` reads non-archived canonical rows directly from
+	 *     `answeredForMembership`, deliberately independent of `query` and
+	 *     `widened` so searching or toggling "Include archived" never re-sorts
+	 *     Teams under the reader;
+	 *   - `scopeOnlySessionIds` excludes rows loaded only by expanding an older
+	 *     team group, so clicking to expand a team cannot inject an out-of-head
+	 *     recency timestamp that moves that row out from under the cursor.
+	 */
+	const teamUsageSessions = useMemo(
+		() => visibleRows(answeredForMembership, archiveEnabled),
+		[answeredForMembership, archiveEnabled],
+	);
+	const teamRows = useMemo(() => {
+		if (!teams.data) return [];
+		const excludeSessionIds = scopeOnlySessionIds(
+			catalogueScopes,
+			catalogueHead,
+		);
+		const usageByTeam = teamUsageMap(teamUsageSessions, catalogueCounts, {
+			excludeSessionIds,
+		});
+		return orderTeamRows(teams.data, {
+			usage: (team) => usageByTeam.get(team.name),
+			now: Date.now(),
+		});
+	}, [
+		teams.data,
+		teamUsageSessions,
+		catalogueCounts,
+		catalogueScopes,
+		catalogueHead,
+	]);
+	/*
 	 * WHETHER THE ROSTER'S FIELD IS DRAWN - and with it whether the filter it
 	 * carries may NARROW anything, because the two move together.
 	 *
@@ -8528,7 +8570,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								{teams.data &&
 									cappedRows(
 										"teams",
-										teams.data.map((team) => entity("team", team.name)),
+										teamRows.map((team) => entity("team", team.name)),
 									)}
 								{(teams.data?.length ?? 0) === 0 && (
 									<button

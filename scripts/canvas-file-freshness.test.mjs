@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -40,7 +43,9 @@ import { build } from "esbuild";
 const bundle = await build({
 	stdin: {
 		contents: `
+			export { probeFiles, fsProbeDeps } from "./src/main/directory-listing";
 			export {
+				probeLocalFile,
 				freshnessDecision,
 				createFreshnessRunner,
 				documentAfterSelfWrite,
@@ -76,6 +81,7 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "neutral",
+	external: ["node:*"],
 	mainFields: ["module", "main"],
 	conditions: ["import"],
 	// The renderer's aliases are tsconfig paths, not node resolutions.
@@ -86,6 +92,9 @@ const bundle = await build({
 	write: false,
 });
 const {
+	probeFiles,
+	fsProbeDeps,
+	probeLocalFile,
 	freshnessDecision,
 	createFreshnessRunner,
 	documentAfterSelfWrite,
@@ -210,6 +219,62 @@ function slowBridge() {
 }
 
 // ------------------------------------------------- the mtime decision itself
+
+test("an open document sees rewrites through the real main probe before its positive cache expires", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "canvas-watch-"));
+	const path = join(dir, "open.md");
+	const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+	t.after(async () => {
+		if (previous) Object.defineProperty(globalThis, "window", previous);
+		else Reflect.deleteProperty(globalThis, "window");
+		await rm(dir, { recursive: true, force: true });
+	});
+	// Freeze only cache age. Real disk mtimes are set explicitly to avoid
+	// sleeping through either filesystem granularity or the 30-second TTL.
+	const deps = { ...fsProbeDeps, now: () => 0 };
+	const cache = new Map();
+	const probeBridge = (paths, cwd, options) =>
+		probeFiles(paths, cwd, dir, deps, cache, options?.fresh === true);
+	globalThis.window = { api: { probeFiles: probeBridge } };
+	const rewrite = async (text, mtime) => {
+		await writeFile(path, text);
+		await utimes(path, mtime, mtime);
+	};
+	await rewrite("one\n", 100);
+	const [opened] = await probeBridge([path], undefined, { fresh: true });
+	await rewrite("two\n", 200);
+	assert.equal(
+		(await probeBridge([path]))[0].mtimeMs,
+		opened.mtimeMs,
+		"a normal lookup is still cached",
+	);
+	let dirty = false;
+	let reads = 0;
+	const runner = createFreshnessRunner(
+		{
+			probe: probeLocalFile,
+			read: async (file, encoding) => {
+				reads += 1;
+				return { ok: true, content: await readFile(file, encoding) };
+			},
+		},
+		() => dirty,
+	);
+	const result = await runner.check(doc(path, { readMtimeMs: opened.mtimeMs }));
+	assert.equal(result.status, "applied");
+	assert.equal(result.document.content, "two\n");
+	assert.equal(
+		(await probeBridge([path]))[0].mtimeMs,
+		result.document.readMtimeMs,
+		"fresh results still warm the shared cache",
+	);
+	dirty = true;
+	await rewrite("three\n", 300);
+	const held = await runner.check(result.document);
+	assert.equal(held.status, "skipped-dirty");
+	assert.equal(held.diskChanged, true);
+	assert.equal(reads, 1, "the dirty recheck did not read over the buffer");
+});
 
 test("the same mtime is not a change", () => {
 	const document = doc("/tmp/a.md", { readMtimeMs: 500 });

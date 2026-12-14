@@ -1843,6 +1843,27 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					)?.locality === "remote"
 				: false,
 		);
+		const sideConversationsEnabled = desktopFeatureEnabled(
+			capabilities.data,
+			"side_conversations",
+		);
+		const sideConversationTarget = useMemo(
+			() =>
+				sessionId &&
+				!remoteFiles &&
+				!gone &&
+				!isTemporarySession &&
+				sideConversationsEnabled
+					? { rootId: sessionId, parentId: sessionId }
+					: undefined,
+			[
+				sessionId,
+				remoteFiles,
+				gone,
+				isTemporarySession,
+				sideConversationsEnabled,
+			],
+		);
 		const allowLegacyFiles =
 			capabilities.data !== undefined &&
 			!desktopFeatureEnabled(capabilities.data, "session_files") &&
@@ -3153,6 +3174,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 													temporaryEnabled &&
 													canonical.view.temporaryDeleted === true
 												}
+												sideConversation={sideConversationTarget}
 												/*
 												 * The cached paint's own THREE facts, beside the rows it seeded: where
 												 * the reader was, whether a turn was running when this window
@@ -3778,6 +3800,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								paneWidth={
 									canvasDocked ? canvasWidth : rightCanvasOverlay.width
 								}
+								isSmallView={isSmallView}
 								documents={canvasDocuments}
 								fileCount={canvasFileCount}
 								filesSourceReady={

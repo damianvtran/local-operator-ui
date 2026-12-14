@@ -103,7 +103,7 @@ test("the range label parses, grouped or not", () => {
 	assert.equal(parseRange(""), null);
 });
 
-test("a fixture with no View full diff control FAILS, records its frame, through existing verbs only", async () => {
+test("a fixture with no archive pager FAILS, records its frame, through existing verbs only", async () => {
 	const verbs = [];
 	const checks = [];
 	const frames = [];
@@ -161,7 +161,7 @@ test("a fixture with no View full diff control FAILS, records its frame, through
 		);
 });
 
-test("a collapsed outer turn summary, then its inner work fold and Edited row, are opened by press before View full diff is awaited", async () => {
+test("a collapsed outer turn summary, then its inner work fold and Edited row, are opened by press without another press before the pager appears", async () => {
 	// A tiny model of the native transcript: the collapsed "3 actions" bar is the
 	// OUTER TurnSummary; opening it reveals an inner TraceFold that is still
 	// closed, so the global collapsed-fold count does NOT drop after the outer
@@ -184,8 +184,8 @@ test("a collapsed outer turn summary, then its inner work fold and Edited row, a
 		'[data-lo-canonical-transcript] [data-record-id="r\\:2"] button[aria-expanded="false"]:has([data-trace-verb])';
 	const wrote =
 		'[data-lo-canonical-transcript] [data-record-id="r1"] button[aria-expanded="false"]:has([data-trace-verb])';
-	// The View full wait is scoped to the opened Edited row (row-targeted walk).
-	const viewFullWait = `Boolean(document.querySelector(${JSON.stringify(`${rowRootOf(edited)} [data-diff-view-full]`)}))`;
+	// The pager wait is scoped to the opened Edited row (row-targeted walk).
+	const pagerWait = `Boolean(document.querySelector(${JSON.stringify(`${rowRootOf(edited)} [data-diff-history]`)}))`;
 	const ui = { turnOpen: false, foldOpen: false, editedOpen: false };
 	const events = [];
 	const frames = [];
@@ -237,7 +237,7 @@ test("a collapsed outer turn summary, then its inner work fold and Edited row, a
 		check: (label, passed) => checks.push([label, passed]),
 		note: () => {},
 		// Settles answer from the model; the pager never opens, so the run ends
-		// early on "full diff opens" FAIL, after the preview frame.
+		// early on "full diff opens" FAIL, after the initial loading frame.
 		waitForCondition: async (_cdp, expr) => {
 			events.push(["wait", expr]);
 			if (
@@ -249,7 +249,7 @@ test("a collapsed outer turn summary, then its inner work fold and Edited row, a
 			if (expr === headerOpened(fold)) return { ok: ui.foldOpen };
 			if (expr.includes('aria-expanded=\\"true\\"'))
 				return { ok: ui.editedOpen };
-			if (expr === viewFullWait) return { ok: ui.editedOpen };
+			if (expr === pagerWait) return { ok: ui.editedOpen };
 			return { ok: false, last: null };
 		},
 		factsOf: async () => ({}),
@@ -261,7 +261,7 @@ test("a collapsed outer turn summary, then its inner work fold and Edited row, a
 		.map(([, , s]) => s);
 	// Outer bar first, then the fold it revealed, then the Edited row (red and
 	// green) rather than Wrote; each exactly once, since the control appeared.
-	assert.deepEqual(presses.slice(0, 3), [turn.selector, fold.selector, edited]);
+	assert.deepEqual(presses, [turn.selector, fold.selector, edited]);
 	assert.ok(!presses.includes(wrote));
 	assert.ok(!presses.includes(COLLAPSED_FOLD));
 	// The outer press worked although the global count did not move...
@@ -280,25 +280,23 @@ test("a collapsed outer turn summary, then its inner work fold and Edited row, a
 	);
 	// Every press selector opens a CLOSED control inside the transcript.
 	for (const s of presses) {
-		if (s.endsWith("[data-diff-view-full]")) continue;
 		assert.match(
 			s,
 			/^\[data-lo-canonical-transcript\] .*aria-expanded="false"/,
 		);
 	}
-	const firstViewFullWait = events.findIndex(
-		([k, e]) => k === "wait" && e === viewFullWait,
+	const firstPagerWait = events.findIndex(
+		([k, e]) => k === "wait" && e === pagerWait,
 	);
 	const lastDisclosure = events.findIndex(
 		([k, n, s]) => k === "verb" && n === "press" && s === edited,
 	);
-	assert.ok(lastDisclosure >= 0 && lastDisclosure < firstViewFullWait);
+	assert.ok(lastDisclosure >= 0 && lastDisclosure < firstPagerWait);
 	assert.equal(frames[0], "diff-history-open-initial");
-	assert.ok(frames.includes("diff-history-preview"));
+	assert.ok(frames.includes("diff-history-open"));
 	assert.ok(
 		checks.some(
-			([l, p]) =>
-				l === "the seeded session offers a View full diff control" && p,
+			([l, p]) => l === "the seeded session opens the full diff directly" && p,
 		),
 	);
 });
@@ -650,7 +648,8 @@ test("--child opens the Run panel, then the subagent's row, then reads only the 
 	assert.ok(
 		checks.some(
 			([l, p]) =>
-				l === "child: the reader's Edited row offers View full diff" && !p,
+				l === "child: the reader's Edited row opens the full diff directly" &&
+				!p,
 		),
 	);
 	assert.ok(
@@ -1059,7 +1058,7 @@ async function rememberedChildRun({
 					};
 				if (
 					expr.startsWith("Boolean(document.querySelector(") &&
-					expr.includes("data-diff-view-full")
+					expr.includes("data-diff-history")
 				)
 					return hasRow();
 				if (expr.startsWith("(() => { const el = document.querySelector("))

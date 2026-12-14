@@ -53,15 +53,20 @@ const bundle = await build({
 				FILES_CANVAS_TAB,
 				GOALS_CANVAS_TAB,
 				VARIABLES_CANVAS_TAB,
+				canvasSelectionRevision,
 				createBrowserCanvasTab,
 				createDocumentCanvasTab,
+				createDraftSideCanvasTab,
 				createProjectCanvasTab,
+				createSideCanvasTab,
 				createSubagentCanvasTab,
 				insertOrActivateCanvasTab,
 				reconcileBrowserTabs,
+				registerCanvasTabRemovedHandler,
 				removeCanvasTab,
 				resolveActiveRightCanvasTab,
 				rightCanvasTabFloor,
+				subscribeCanvasSelection,
 				useCanvasStore,
 			} from "./src/renderer/src/shared/store/canvas-store";
 			export {
@@ -103,12 +108,17 @@ const {
 	FILES_CANVAS_TAB,
 	GOALS_CANVAS_TAB,
 	VARIABLES_CANVAS_TAB,
+	canvasSelectionRevision,
 	createBrowserCanvasTab,
 	createDocumentCanvasTab,
+	createDraftSideCanvasTab,
 	createProjectCanvasTab,
+	createSideCanvasTab,
 	createSubagentCanvasTab,
+	registerCanvasTabRemovedHandler,
 	rightCanvasTabFloor,
 	resolveActiveRightCanvasTab,
+	subscribeCanvasSelection,
 	useCanvasStore,
 	resolveRightCanvasWidth,
 	useUiPreferencesStore,
@@ -382,6 +392,106 @@ test("a pending Ask browser receipt never falls back to another tab or persists 
 		"browser:8",
 		"normal Canvas close behavior resumes after a completed reveal",
 	);
+});
+
+test("guarded Browser and side drafts coexist without implicit selection or duplicate cleanup", async (t) => {
+	const cleanupCalls = [];
+	const ids = (tabs) => tabs.map((tab) => tab.id);
+	registerCanvasTabRemovedHandler((tabs) => cleanupCalls.push(ids(tabs)));
+	t.after(() => registerCanvasTabRemovedHandler(() => {}));
+
+	for (const close of ["closeOtherCanvasTabs", "closeCanvasTabsToRight"]) {
+		resetStores();
+		cleanupCalls.length = 0;
+		const conv = "conv-1";
+		const store = useCanvasStore.getState();
+		const state = () => useCanvasStore.getState().conversations[conv];
+		const savedState = (blob = persisted.get("canvas-store")) =>
+			JSON.parse(blob).state.conversations[conv];
+		const neighbor = createBrowserCanvasTab(8);
+		const promote = createDraftSideCanvasTab(conv, "promote");
+		const keep = createDraftSideCanvasTab(conv, "keep");
+		const prune = createDraftSideCanvasTab(conv, "prune");
+		const controller = new AbortController();
+		const handoff = { controller };
+		const guarded = { ...createBrowserCanvasTab(7), browserHandoff: handoff };
+		const background = { openCanvas: false, preserveActive: true };
+		for (const tab of [neighbor, promote, keep, guarded])
+			store.openCanvasTab(conv, tab);
+		store.openCanvasTab(conv, prune, background);
+		const pendingDiskState = persisted.get("canvas-store");
+		const saved = savedState(pendingDiskState);
+		assert.deepEqual(ids(saved.tabs), [neighbor.id]);
+		assert.equal(saved.activeTabId, null);
+
+		const revision = canvasSelectionRevision();
+		const live = createSideCanvasTab("live", conv, null);
+		store.replaceCanvasTab(conv, promote.id, live, background);
+		assert.deepEqual(ids(state().tabs), [
+			neighbor.id,
+			live.id,
+			keep.id,
+			guarded.id,
+			prune.id,
+		]);
+		assert.equal(state().activeTabId, guarded.id);
+		assert.equal(canvasSelectionRevision(), revision);
+		assert.equal(controller.signal.aborted, false);
+
+		// The mounted Ask settles synchronously on abort. In this same
+		// conversation, only a selection abort leaves the open Canvas alone.
+		let selectedAtAbort;
+		const settleOnAbort = () => {
+			selectedAtAbort = state().activeTabId;
+			store.settleBrowserHandoff(
+				conv,
+				guarded.id,
+				handoff,
+				false,
+				useUiPreferencesStore.getState().isRightCanvasOpen &&
+					controller.signal.reason !== "selection",
+			);
+		};
+		const unsubscribe = subscribeCanvasSelection((id) => {
+			if (id === conv) controller.abort("selection");
+		});
+		controller.signal.addEventListener("abort", settleOnAbort, { once: true });
+		try {
+			store[close](conv, keep.id);
+		} finally {
+			unsubscribe();
+			controller.signal.removeEventListener("abort", settleOnAbort);
+		}
+		assert.equal(selectedAtAbort, guarded.id);
+		assert.equal(canvasSelectionRevision(), revision + 1);
+		assert.equal(savedState().activeTabId, null);
+		const closeOthers = close === "closeOtherCanvasTabs";
+		assert.deepEqual(cleanupCalls, [
+			closeOthers ? [neighbor.id, live.id, prune.id] : [prune.id],
+		]);
+
+		const keptLive = createSideCanvasTab("kept", conv, null);
+		store.replaceCanvasTab(conv, keep.id, keptLive, background);
+		store.replaceCanvasTab(
+			conv,
+			prune.id,
+			createSideCanvasTab("late", conv, null),
+			background,
+		);
+		assert.deepEqual(
+			ids(state().tabs),
+			closeOthers ? [keptLive.id] : [neighbor.id, live.id, keptLive.id],
+		);
+		assert.equal(state().activeTabId, null);
+		assert.equal(resolveActiveRightCanvasTab(state()), null);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+
+		persisted.set("canvas-store", pendingDiskState);
+		await useCanvasStore.persist.rehydrate();
+		store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
+		assert.equal(state().activeTabId, null);
+		assert.equal(resolveActiveRightCanvasTab(state()), null);
+	}
 });
 
 test("resolveRightCanvasWidth implements 50% default split and tab-kind floors", () => {

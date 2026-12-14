@@ -241,6 +241,8 @@ export type RunChildReaderProps = {
 	 * being re-derived here.
 	 */
 	attachmentScope: AttachmentScope | null;
+	/** Documents open beside this reader; never use this key to send or quote. */
+	toolCanvasOwner?: string;
 	/**
 	 * Called when the child's page cannot be opened at all.
 	 *
@@ -490,6 +492,7 @@ export const RunChildReader = ({
 	olderTransportDown,
 	previewPage = null,
 	attachmentScope,
+	toolCanvasOwner,
 	measuredAtMs,
 	measuredAtRealMs,
 	onUnopenable,
@@ -1217,6 +1220,7 @@ export const RunChildReader = ({
 							 */
 							onReconnect={() => {}}
 							attachmentScope={attachmentScope}
+							toolCanvasOwner={toolCanvasOwner}
 						/>
 					</div>
 				) : (

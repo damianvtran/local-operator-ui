@@ -201,12 +201,14 @@ import {
 	type SendDeliveryState,
 	deliveryNote,
 	deliveryRowOutcome,
+	fileTarget,
 	formatBytes,
 	formatDuration,
 	isArchiveOnlyDiffRow,
 	isBareToolName,
 	isDiffBodyRow,
 	isFailedResult,
+	isFileTool,
 	outputFallbackLine,
 	summaryFromArgs,
 	toolOp,
@@ -305,7 +307,10 @@ import {
 	ProviderRecoveryContext,
 } from "./provider-recovery";
 import { isQuotable } from "./quote-model";
-import { QuoteToolkit } from "./quote-toolkit";
+import {
+	QuoteToolkit,
+	type SideConversationSelectionTarget,
+} from "./quote-toolkit";
 import { RadientCreditsGuidance } from "./radient-credits-guidance";
 import {
 	createResponseStampSelector,
@@ -318,6 +323,7 @@ import { displayTextOf, editTextOf } from "./skill-row";
 import { SupplementRow } from "./supplement-row";
 import { THREAD_SEARCH_JUMP_MISS_COPY } from "./thread-search-model";
 import { ThreadSearchOverlay } from "./thread-search-overlay";
+import { ToolFileCanvas, useToolFileCanvas } from "./tool-file-canvas";
 import {
 	type TurnFoot,
 	foldImages,
@@ -1103,6 +1109,12 @@ export type CanonicalTranscriptProps = {
 	 * chat" and "Back to chats" (`missingSessionNotice`). Ignored unless `missing`.
 	 */
 	missingTemporary?: boolean;
+	/**
+	 * Side-conversation launch target for selection toolbars when side
+	 * conversations are available for this session (local, non-temporary, real
+	 * session with `side_conversations` capability enabled).
+	 */
+	sideConversation?: SideConversationSelectionTarget;
 
 	/**
 	 * Which conversation's rows this is, for attachment resolution — defaulting
@@ -1117,6 +1129,8 @@ export type CanonicalTranscriptProps = {
 	 * to switch the rest of the live-session machinery off.
 	 */
 	attachmentScope?: AttachmentScope | null;
+	/** A child reader can open documents in its parent without inheriting its composer. */
+	toolCanvasOwner?: string;
 	/**
 	 * The conversation a quote from a row is staged under.
 	 *
@@ -1377,19 +1391,19 @@ const userImageLabel = (
 ): string => attachedImageLabel(image.name, index, count);
 
 /**
- * The tool row's rule, which differs from the user row's in the NOUN only: an
- * artifact the row produced is an "Image", the same noun the condensed strip's
+ * Answer and tool rows differ from the user row in the NOUN only: a
+ * picture the row carries is an "Image", the same noun the condensed strip's
  * tiles use (`fold-media.tsx`), while the wire's own name wins where one
  * travelled (a read row's screenshot keeps its filename).
  */
-const toolImageLabel = (
+const pictureLabel = (
 	image: TranscriptImage,
 	index: number,
 	count: number,
 ): string => image.name ?? imageLabel(index + 1, count);
 
 /**
- * The audio sibling of `toolImageLabel`: the same rule (the wire's own name
+ * The audio sibling of `pictureLabel`: the same rule (the wire's own name
  * wins where one travelled), the material's noun otherwise.
  *
  * "Sound" rather than "Generated voiceover": THIS seat knows the ref, not the
@@ -1445,6 +1459,7 @@ const UserRow = memo(function UserRow({
 	undelivered = null,
 	remote = false,
 	placementKnown = false,
+	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "user" }>;
 	isSmallView: boolean;
@@ -1457,6 +1472,7 @@ const UserRow = memo(function UserRow({
 	/** Hoisted from `CanonicalTranscriptPane` so rows do not scan `sessions` per store write. */
 	remote?: boolean;
 	placementKnown?: boolean;
+	sideConversation?: SideConversationSelectionTarget;
 }) {
 	/*
 	 * The element a highlight has to BEGIN inside to count as a quote of THIS
@@ -2078,6 +2094,7 @@ const UserRow = memo(function UserRow({
 								conversationId={conversationId}
 								turnRef={turnRef}
 								allowQuote={false}
+								sideConversation={sideConversation}
 							/>
 						)}
 					{conversationId && link.subject && (
@@ -2087,6 +2104,7 @@ const UserRow = memo(function UserRow({
 							subject={link.subject}
 							quoteAvailable={link.quoteAvailable}
 							onDismiss={link.dismiss}
+							sideConversation={sideConversation}
 						/>
 					)}
 				</div>
@@ -2215,6 +2233,7 @@ const UserRow = memo(function UserRow({
 
 const AssistantRow = memo(function AssistantRow({
 	record,
+	scope,
 	localImages,
 	isSmallView,
 	revealOnMount,
@@ -2225,8 +2244,10 @@ const AssistantRow = memo(function AssistantRow({
 	foot = null,
 	closingLineSuppressed = false,
 	conversationId,
+	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
+	scope: AttachmentScope | null;
 	localImages: boolean;
 	isSmallView: boolean;
 	revealOnMount: boolean;
@@ -2249,6 +2270,7 @@ const AssistantRow = memo(function AssistantRow({
 	 */
 	closingLineSuppressed?: boolean;
 	conversationId?: string;
+	sideConversation?: SideConversationSelectionTarget;
 }) {
 	/*
 	 * A memo row does not re-render for a locale change by itself: its props have
@@ -2496,6 +2518,33 @@ const AssistantRow = memo(function AssistantRow({
 						documentId={record.id}
 					/>
 				)}
+				{final && record.images && (
+					<div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] items-start gap-3">
+						{record.images.map((image, index, images) => {
+							const label = pictureLabel(image, index, images.length);
+							return (
+								<figure
+									key={image.id}
+									className="flex min-w-0 max-w-full flex-col justify-self-start gap-1 only:col-span-full"
+								>
+									<CanonicalImage
+										image={image}
+										scope={scope}
+										label={label}
+										group={{ images, index, labelFor: pictureLabel }}
+									/>
+									{/* A long caption wraps to its photo, never the reverse. */}
+									<figcaption
+										title={label}
+										className="line-clamp-2 w-0 min-w-full text-body-sm text-ink-muted [overflow-wrap:anywhere]"
+									>
+										<bdi>{label}</bdi>
+									</figcaption>
+								</figure>
+							);
+						})}
+					</div>
+				)}
 				{spoken && !spoken.held ? (
 					<SpokenSummaryBlock
 						sessionId={conversationId}
@@ -2524,7 +2573,11 @@ const AssistantRow = memo(function AssistantRow({
 				 * Quote and this control stays off screen.
 				 */}
 				{conversationId && quotable && !link.quoteAvailable && (
-					<QuoteToolkit conversationId={conversationId} turnRef={turnRef} />
+					<QuoteToolkit
+						conversationId={conversationId}
+						turnRef={turnRef}
+						sideConversation={sideConversation}
+					/>
 				)}
 				{conversationId && link.subject && (
 					<LinkToolkit
@@ -2533,6 +2586,7 @@ const AssistantRow = memo(function AssistantRow({
 						subject={link.subject}
 						quoteAvailable={link.quoteAvailable}
 						onDismiss={link.dismiss}
+						sideConversation={sideConversation}
 					/>
 				)}
 			</div>
@@ -2803,6 +2857,7 @@ const ToolRow = memo(function ToolRow({
 	 * tool) means the ordinary row below, exactly as before.
 	 */
 	const flagged = useFlaggedItem(record.toolCallId);
+	const fileAction = useContext(ToolFileCanvas);
 	/*
 	 * The Team Bridge cache's conversation names, for a `bridge` row whose call
 	 * addressed a conversation by id. Called for every row (hooks cannot be
@@ -2918,7 +2973,16 @@ const ToolRow = memo(function ToolRow({
 	 */
 	const partial = deliveryRowOutcome(record.delivery) === "partial";
 	const bridge = bridgeRowView(record, resolveConversation);
-	const summary = bridge?.summary ?? toolRecordSummary(record);
+	const summaryIsCopy = !bridge && toolRecordStatusKind(record) !== null;
+	// Do not use the generic scalar scan for a file call without a target:
+	// its first scalar may be the entire file or a replacement hunk.
+	const fileCall = !summaryIsCopy && isFileTool(record.toolName);
+	const filePath = fileCall
+		? (fileTarget(record.args) ?? fileTarget(record.details))
+		: null;
+	const summary = fileCall
+		? (filePath ?? "")
+		: (bridge?.summary ?? toolRecordSummary(record));
 	// Keep the fallback for payload-less rows only. A disclosed result stays
 	// in its own pane; desktop never uses stdout as the title for a command.
 	const derived =
@@ -2942,6 +3006,8 @@ const ToolRow = memo(function ToolRow({
 	 * too, because there the arguments are the only account of what was attempted
 	 * and the error only makes sense beside them.
 	 */
+	const directDiff =
+		!notRun && (isDiffBodyRow(record) || isArchiveOnlyDiffRow(record));
 	const body = notRun ? (
 		/*
 		 * The harness's own words, and the whole content of the fact: this call was
@@ -3002,11 +3068,11 @@ const ToolRow = memo(function ToolRow({
 				</pre>
 			</div>
 		</div>
-	) : isDiffBodyRow(record) || isArchiveOnlyDiffRow(record) ? (
+	) : directDiff ? (
 		<DiffBlock
-			// `?? []`: an archive-only row (see `isArchiveOnlyDiffRow`) has no
-			// inline rows at all; the well then carries only the archive's offer
-			// or its descriptor notice.
+			// The row is the disclosure. Mount the archive directly even when its
+			// first line exceeded the inline budget and no preview survived.
+			direct
 			diff={record.diff ?? []}
 			truncatedRows={record.diffTruncatedRows}
 			// The row's own scope (parent, or the child reader's) decides which
@@ -3105,13 +3171,13 @@ const ToolRow = memo(function ToolRow({
 							key={ref.id}
 							image={ref}
 							scope={scope}
-							label={toolImageLabel(ref, index, pictures.length)}
+							label={pictureLabel(ref, index, pictures.length)}
 							/*
 							 * THIS ROW is the group: a tool call's own screenshots are one set (the
 							 * reader pressed inside it, so the walk stays inside it), the same
 							 * boundary the condensed strip draws when the row's group is collapsed.
 							 */
-							group={{ images: pictures, index, labelFor: toolImageLabel }}
+							group={{ images: pictures, index, labelFor: pictureLabel }}
 						/>
 					),
 				)}
@@ -3131,13 +3197,20 @@ const ToolRow = memo(function ToolRow({
 				 */
 				op={toolOp(record.args)}
 				intent={record.intent}
+				directDiff={directDiff}
+				filePath={filePath}
+				onOpenFile={
+					filePath
+						? fileAction?.(filePath, fileTarget(record.details))
+						: undefined
+				}
 				summary={summary}
 				/*
 				 * Keyed status copy (`composing`, `queued`, `never sent`) follows the
 				 * locale's direction; arguments (paths, commands) stay machine voice.
 				 * A bridge row's summary is its own text, never this copy.
 				 */
-				summaryIsCopy={!bridge && toolRecordStatusKind(record) !== null}
+				summaryIsCopy={summaryIsCopy}
 				summaryFallback={derived}
 				summaryHold={
 					/*
@@ -4080,7 +4153,8 @@ const statefulMarkupCache = new WeakMap<TranscriptRecord, boolean>();
 function recordHasStatefulMarkup(
 	record: Extract<TranscriptRecord, { kind: "user" | "assistant" }>,
 ): boolean {
-	if (record.kind === "assistant" && record.inlineUi !== undefined) return true;
+	if (record.kind === "assistant" && (record.inlineUi || record.images?.length))
+		return true;
 	const cached = statefulMarkupCache.get(record);
 	if (cached !== undefined) return cached;
 	const result = STATEFUL_TRANSCRIPT_MARKUP.test(paintedTextOf(record));
@@ -4156,6 +4230,7 @@ function isPureAssistantProseDelta(prev: Row, next: Row): boolean {
 		a.error === b.error &&
 		a.callsTools === b.callsTools &&
 		a.complete === b.complete &&
+		a.images === b.images &&
 		a.inlineUi === b.inlineUi
 	);
 }
@@ -4301,6 +4376,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	remote = false,
 	placementKnown = false,
 	bridgeRemote = false,
+	sideConversation,
 }: {
 	row: Row;
 	animateStream?: boolean;
@@ -4320,6 +4396,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	/** See `CanonicalTranscriptProps.refusedAttachments`. */
 	refusedAttachments?: AttachmentRefusals;
 	conversationId?: string;
+	sideConversation?: SideConversationSelectionTarget;
 	/**
 	 * The transcript's one read of the rail setting. A BOOLEAN rather than the
 	 * query, for the reason `labelPending` documents below: the rows are
@@ -4478,6 +4555,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					undelivered={undelivered?.recordId === record.id ? undelivered : null}
 					remote={remote}
 					placementKnown={placementKnown}
+					sideConversation={sideConversation}
 				/>
 			);
 			break;
@@ -4485,6 +4563,7 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<AssistantRow
 					record={record}
+					scope={scope}
 					// An absent placement is not proof this machine owns the path.
 					localImages={placementKnown && !remote}
 					isSmallView={isSmallView}
@@ -4496,6 +4575,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					foot={foot}
 					closingLineSuppressed={closingLineSuppressed}
 					conversationId={conversationId}
+					sideConversation={sideConversation}
 				/>
 			);
 			break;
@@ -5105,6 +5185,7 @@ type UnifiedTranscriptSlotProps =
 			remote: boolean;
 			placementKnown: boolean;
 			bridgeRemote: boolean;
+			sideConversation?: SideConversationSelectionTarget;
 	  })
 	| (UnifiedTranscriptSlotBaseProps & {
 			slotKind: "bar";
@@ -5203,6 +5284,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							remote={props.remote}
 							placementKnown={props.placementKnown}
 							bridgeRemote={props.bridgeRemote}
+							sideConversation={props.sideConversation}
 						/>,
 					];
 	} else if (props.slotKind === "bar") {
@@ -5390,7 +5472,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	remote = false,
 	missing = false,
 	missingTemporary = false,
+	sideConversation,
 	attachmentScope,
+	toolCanvasOwner,
 	conversationId,
 	labelPending,
 	undelivered = null,
@@ -5578,6 +5662,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const mediaScope = useMemo<AttachmentScope | null>(
 		() => attachmentScope ?? (sessionId ? { sessionId, childId: null } : null),
 		[attachmentScope, sessionId],
+	);
+	const toolCanvas = useToolFileCanvas(
+		mediaScope?.childId ? toolCanvasOwner : conversationId,
+		mediaScope?.sessionId ?? conversationId,
+		mediaScope?.childId,
+		frontend?.session_id === conversationId ? frontend?.cwd : undefined,
 	);
 	// Hoist session-placement scans once per pane instead of per mounted UserRow
 	// and BridgeIncomingRow (each previously scanned `state.sessions` on every
@@ -9791,6 +9881,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				remote={conversationRemote}
 				placementKnown={conversationPlacementKnown}
 				bridgeRemote={bridgeRemote}
+				sideConversation={sideConversation}
 			/>
 		);
 	const renderGroupRef = useRef<RenderGroupFn>(renderGroup);
@@ -10847,6 +10938,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															remote={conversationRemote}
 															placementKnown={conversationPlacementKnown}
 															bridgeRemote={bridgeRemote}
+															sideConversation={sideConversation}
 														/>
 													);
 												}
@@ -11194,7 +11286,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		<BusyWaitLabels.Provider value={busyWaitByRecord}>
 			<FlagLinesProvider sessionId={sessionId}>
 				<ChecklistContext.Provider value={checklist}>
-					{transcriptColumn}
+					<ToolFileCanvas.Provider value={toolCanvas}>
+						{transcriptColumn}
+					</ToolFileCanvas.Provider>
 				</ChecklistContext.Provider>
 			</FlagLinesProvider>
 		</BusyWaitLabels.Provider>
