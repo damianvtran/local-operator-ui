@@ -10,7 +10,7 @@ overrides:
 
 patchedDependencies:
   electron-chrome-extensions@4.10.0:
-    hash: e5c4b20a5331993325429bb3af5bd7711c2004c9b93c6896648da9b6c3f9b44f
+    hash: 35f4b92ff2c9941c7a1baf3e90cdf61d09cc19ec506259b9cc34b070367b5492
     path: patches/electron-chrome-extensions@4.10.0.patch
 
 importers:
@@ -28,7 +28,7 @@ importers:
         version: 16.5.0
       electron-chrome-extensions:
         specifier: 4.10.0
-        version: 4.10.0(patch_hash=e5c4b20a5331993325429bb3af5bd7711c2004c9b93c6896648da9b6c3f9b44f)
+        version: 4.10.0(patch_hash=35f4b92ff2c9941c7a1baf3e90cdf61d09cc19ec506259b9cc34b070367b5492)
       electron-log:
         specifier: ^4.4.8
         version: 4.4.8
@@ -10587,7 +10587,7 @@ snapshots:
       - electron-builder-squirrel-windows
       - supports-color
 
-  electron-chrome-extensions@4.10.0(patch_hash=e5c4b20a5331993325429bb3af5bd7711c2004c9b93c6896648da9b6c3f9b44f):
+  electron-chrome-extensions@4.10.0(patch_hash=35f4b92ff2c9941c7a1baf3e90cdf61d09cc19ec506259b9cc34b070367b5492):
     dependencies:
       debug: 4.4.0
     transitivePeerDependencies:

@@ -176,6 +176,74 @@ test("Electron 45 service-worker preload (location absent in isolated world, pre
 	assert.deepEqual(JSON.parse(JSON.stringify(web.seen)), [{ type: "window" }]);
 });
 
+test("S1-6: chrome-extension-api preload strips query and hash from warn/error console logs", () => {
+	const preload = readFileSync(
+		join(root, "dist/chrome-extension-api.preload.js"),
+		"utf8",
+	);
+	assert.doesNotMatch(
+		preload,
+		/console\.(?:warn|error)\([^)]*location\.href/,
+		"console warn/error must never log raw location.href with query/hash tokens",
+	);
+	const secretQuery = "?code=oauth_secret_123&token=vault_xyz";
+	const secretHash = "#state=frag_secret_456";
+	const origin = `chrome-extension://${"a".repeat(32)}`;
+	const pathname = "/popup/index.html";
+	const fullHref = `${origin}${pathname}${secretQuery}${secretHash}`;
+
+	const captured = [];
+	const makeElectron = (throwOnExpose) => ({
+		ipcRenderer: {
+			invoke: async () => undefined,
+			addListener() {},
+			removeListener() {},
+			on() {},
+			once() {},
+			off() {},
+			send() {},
+		},
+		contextBridge: {
+			exposeInMainWorld() {
+				if (throwOnExpose) throw new Error("bridge failed");
+			},
+			executeInMainWorld() {},
+		},
+		webFrame: { executeJavaScript() {} },
+	});
+
+	// Non-isolated warn path: logs origin + pathname only.
+	vm.runInNewContext(preload, {
+		require: () => makeElectron(false),
+		process: { type: "renderer", contextIsolated: false },
+		location: { href: fullHref, origin, pathname },
+		console: {
+			log() {},
+			debug() {},
+			warn: (...args) => captured.push(args.join(" ")),
+			error: (...args) => captured.push(args.join(" ")),
+		},
+		globalThis: { chrome: { runtime: { id: "a".repeat(32) } } },
+	});
+	// Context-isolated error path: logs origin + pathname only.
+	vm.runInNewContext(preload, {
+		require: () => makeElectron(true),
+		process: { type: "renderer", contextIsolated: true },
+		location: { href: fullHref, origin, pathname },
+		console: {
+			log() {},
+			debug() {},
+			warn: (...args) => captured.push(args.join(" ")),
+			error: (...args) => captured.push(args.join(" ")),
+		},
+	});
+
+	const joined = captured.join("\n");
+	assert.match(joined, new RegExp(`${origin}${pathname}`));
+	assert.ok(!joined.includes("oauth_secret_123"), "query secret omitted");
+	assert.ok(!joined.includes("frag_secret_456"), "hash secret omitted");
+});
+
 function getLastFocusedFrom(file) {
 	const source = readFileSync(join(root, file), "utf8");
 	const match = /\n {2}getLastFocused\(event\) \{\n([\s\S]*?)\n {2}\}\n/.exec(

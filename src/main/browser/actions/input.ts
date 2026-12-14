@@ -19,6 +19,7 @@ import {
 	watchAction,
 } from "./action-settle";
 import {
+	assertFocusedFrameNotAuthPrompt,
 	assertKeyNotIntoAuthPrompt,
 	assertPointOutsideAuthPrompt,
 } from "./auth-prompt-input";
@@ -896,9 +897,11 @@ export async function press(
 			await approach(ctx, record, params, focused);
 		}
 		// Recheck immediately before Input.dispatchKeyEvent with zero awaits in
-		// between to close any TOCTOU window if an inline menu or focused prompt
-		// appeared during resolve/focus/approach.
-		assertKeyNotIntoAuthPrompt(ctx, record, { targeted: Boolean(target) });
+		// between, WITHOUT `targeted: true`, so `webContents.focusedFrame` is
+		// ALWAYS verified non-extension and readable right before dispatch — closing
+		// both the inline-menu TOCTOU race and any modal/notification focus-trap or
+		// mid-command human click race.
+		assertKeyNotIntoAuthPrompt(ctx, record);
 		let keyDownFailed = true;
 		try {
 			ctx.presence?.markActuation(record, params);
@@ -1125,7 +1128,7 @@ export async function type(
 
 	// The focus/selection in typeInto can itself run page event handlers.
 	ctx.presence?.markActuation(record, params);
-	const typed = await typeInto(ctx, contents, node, text, target);
+	const typed = await typeInto(ctx, record, contents, node, text, target);
 	if (typed) {
 		ctx.registry.touch(record);
 		return {
@@ -1150,7 +1153,14 @@ export async function type(
 			sessionId: frame.sessionId,
 			frame,
 		};
-		const typedInFrame = await typeInto(ctx, contents, inner, text, target);
+		const typedInFrame = await typeInto(
+			ctx,
+			record,
+			contents,
+			inner,
+			text,
+			target,
+		);
 		if (typedInFrame) {
 			ctx.registry.touch(record);
 			return {
@@ -1246,6 +1256,7 @@ function quoteReadBack(value: string): string {
  */
 async function typeInto(
 	ctx: BrowserActionContext,
+	record: TabRecord,
 	contents: DriveableView["webContents"],
 	node: ResolvedNode,
 	text: string,
@@ -1276,6 +1287,10 @@ async function typeInto(
 		);
 		if (focus?.result?.value === "not_editable") return "not_editable";
 		if (focus?.result?.value !== "ready") return "not_focused";
+		// Verify synchronously right before `Input.insertText` that no extension
+		// prompt frame holds focus (or has unreadable focus), so targeted `type`
+		// can never land inside vault UI while still working on page inputs.
+		assertFocusedFrameNotAuthPrompt(ctx, record);
 		await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
 		return "inserted";
 	});

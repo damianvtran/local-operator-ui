@@ -249,6 +249,7 @@ app
 			extensionsAdapter,
 			goto,
 			hover,
+			inlineAutofillProvider,
 			isExtensionDocumentUrl,
 			isInlineMenuDocument,
 			press,
@@ -325,6 +326,16 @@ app
 					(child) => child !== main && isInlineMenuDocument(child.url),
 				);
 			},
+			hasInlineAutofillFrame: (webContentsId) => {
+				const rec = refs.registry?.byWebContentsId(webContentsId);
+				const wc = rec?.view.webContents;
+				if (!wc || wc.isDestroyed()) return false;
+				const main = wc.mainFrame;
+				return main.framesInSubtree.some(
+					(child) =>
+						child !== main && inlineAutofillProvider(child.url) !== null,
+				);
+			},
 		});
 
 		const views = new Map();
@@ -379,9 +390,14 @@ app
 							webContentsId: view.webContents.id,
 							tabId,
 							url: event.url,
-							engaged: engagement.has(tabId) || takenOverActive,
+							engaged:
+								(windowFocused && activePresented && engagement.has(tabId)) ||
+								takenOverActive,
 							pageEngaged:
-								engagement.hasPageInteraction(tabId) || takenOverActive,
+								(windowFocused &&
+									activePresented &&
+									engagement.hasPageInteraction(tabId)) ||
+								takenOverActive,
 							agentActuating,
 							isInstalled: (id) => id === extId,
 							frame: event.frame,
@@ -411,7 +427,10 @@ app
 			},
 			() => {},
 			(snapshotLayout) => {
-				engagement.activated(snapshotLayout.activeTabId);
+				engagement.activated(
+					snapshotLayout.activeTabId,
+					snapshotLayout.presented,
+				);
 				const rec =
 					snapshotLayout.activeTabId === null
 						? null

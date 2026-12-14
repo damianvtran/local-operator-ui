@@ -322,6 +322,13 @@ export interface AuthRequestOptions {
 	 * backstop alongside admitted frames; a throw fails closed to present.
 	 */
 	hasInlineMenuFrame?: (webContentsId: number) => boolean;
+	/**
+	 * Whether this view's COMMITTED frame tree still holds an inline autofill
+	 * frame (`menu.html` / `modal.html`). Used for committed-tree lifecycle of
+	 * frame-less `inline_autofill` placeholders so passive `notification.html`
+	 * never keeps an inline placeholder alive.
+	 */
+	hasInlineAutofillFrame?: (webContentsId: number) => boolean;
 	log?: (message: string) => void;
 	now?: () => number;
 }
@@ -419,7 +426,8 @@ export class AuthRequests {
 		}
 		if (!installed) return false;
 		const frame: AdmittedFrame =
-			request.frame ?? this.placeholder(request.webContentsId, info.inlineMenu);
+			request.frame ??
+			this.placeholder(request.webContentsId, info.docClass, info.inlineMenu);
 		const entry: PresentFrame = {
 			frame,
 			providerId: info.providerId,
@@ -435,13 +443,26 @@ export class AuthRequests {
 			(this.epochs.get(request.webContentsId) ?? 0) + 1,
 		);
 		const present = this.presence.get(request.webContentsId);
-		if (present) present.frames.push(entry);
-		else
+		if (present) {
+			// Replace an existing entry for the same WebFrameMain handle so
+			// in-place navigation (e.g. `menu.html` -> `notification.html`) never
+			// leaves a stale `inlineMenu: true` classification behind.
+			if (request.frame) {
+				const existingIndex = present.frames.findIndex(
+					(item) => item.frame === request.frame,
+				);
+				if (existingIndex !== -1) present.frames[existingIndex] = entry;
+				else present.frames.push(entry);
+			} else {
+				present.frames.push(entry);
+			}
+		} else {
 			this.presence.set(request.webContentsId, {
 				tabId: request.tabId,
 				providerId: info.providerId,
 				frames: [entry],
 			});
+		}
 		// Inline autofill is strictly presence-only: never open a ceremony
 		// request, never emit `onBegin`, and never refuse `close`/`navigate`,
 		// even if a passkey notice happened to be pending on the tab.
@@ -452,7 +473,7 @@ export class AuthRequests {
 		if (!ceremony) return true; // passive card: nothing to record, no notice
 		const existing = this.requests.get(request.webContentsId);
 		if (existing) {
-			existing.frames.push(frame);
+			if (!existing.frames.includes(frame)) existing.frames.push(frame);
 			return true;
 		}
 		this.open(request.webContentsId, request.tabId, info.providerId, [frame]);
@@ -508,7 +529,9 @@ export class AuthRequests {
 				record !== undefined &&
 				!record.native &&
 				record.providerId === providerId &&
-				this.sweep(webContentsId)
+				this.sweep(webContentsId) &&
+				(record.frames.some(isVerifiedAlive) ||
+					this.options.hasProviderFrame?.(webContentsId) === true)
 			);
 		} catch {
 			// Unreadable: no latch. Fail closed means REFUSING the frame here, the
@@ -548,6 +571,7 @@ export class AuthRequests {
 	 */
 	private placeholder(
 		webContentsId: number,
+		docClass: ProviderDocumentClass = "passkey",
 		inlineMenu = false,
 	): AdmittedFrame {
 		let seenCommitted = false;
@@ -556,7 +580,10 @@ export class AuthRequests {
 			isDestroyed: () => {
 				const read = inlineMenu
 					? (this.options.hasInlineMenuFrame ?? this.options.hasProviderFrame)
-					: this.options.hasProviderFrame;
+					: docClass === "inline_autofill"
+						? (this.options.hasInlineAutofillFrame ??
+							this.options.hasProviderFrame)
+						: this.options.hasProviderFrame;
 				if (!read) return false;
 				let inTree: boolean;
 				try {
@@ -881,9 +908,11 @@ function isAlive(frame: AdmittedFrame): boolean {
 	}
 }
 
-/** Strict liveness for admission-continuation latches: an unreadable frame
- * fails closed to FALSE (refuse admission), opposite of quarantine presence. */
+/** Strict liveness for admission-continuation latches: synthetic placeholders
+ * (`frame: null`) and unreadable frames fail closed to FALSE (refuse
+ * admission), opposite of quarantine presence. */
 function isVerifiedAlive(frame: AdmittedFrame): boolean {
+	if (isPlaceholder(frame)) return false;
 	try {
 		return !frame.isDestroyed();
 	} catch {

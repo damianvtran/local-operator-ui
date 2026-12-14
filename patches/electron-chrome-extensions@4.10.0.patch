@@ -1,5 +1,5 @@
 diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.preload.js
-index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..0c8226c85280243b302d2e331c864919d533b2ea 100644
+index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..c1a736ebde79af624dc18fcaebcb97f5297c8a74 100644
 --- a/dist/chrome-extension-api.preload.js
 +++ b/dist/chrome-extension-api.preload.js
 @@ -21,9 +21,6 @@
@@ -158,7 +158,7 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..0c8226c85280243b302d2e331c864919
      }
      if (!process.contextIsolated) {
 -      console.warn(`injectExtensionAPIs: context isolation disabled in ${location.href}`);
-+      console.warn(`injectExtensionAPIs: context isolation disabled in ${typeof location !== "undefined" ? location.href : "service-worker"}`);
++      console.warn(`injectExtensionAPIs: context isolation disabled in ${typeof location !== "undefined" ? `${location.origin}${location.pathname}` : "service-worker"}`);
        mainWorldScript();
        return;
      }
@@ -188,7 +188,7 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..0c8226c85280243b302d2e331c864919
 +      }
      } catch (error) {
 -      console.error(`injectExtensionAPIs error (${location.href})`);
-+      console.error(`injectExtensionAPIs error (${typeof location !== "undefined" ? location.href : "service-worker"})`);
++      console.error(`injectExtensionAPIs error (${typeof location !== "undefined" ? `${location.origin}${location.pathname}` : "service-worker"})`);
        console.error(error);
      }
    };

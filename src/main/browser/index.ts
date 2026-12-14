@@ -85,6 +85,7 @@ import { BrowserHostError } from "./errors";
 import { extensionIdOfUrl, extensionsAdapter } from "./extensions/adapter";
 import {
 	AuthRequests,
+	inlineAutofillProvider,
 	isInlineMenuDocument,
 	providerDocumentInfo,
 } from "./extensions/auth-request";
@@ -1068,6 +1069,21 @@ async function initializeBrowserHost(
 					(child) => child !== frame && isInlineMenuDocument(child.url),
 				);
 			},
+			// Committed-tree check for inline autofill frames (`menu.html` /
+			// `modal.html`) so frame-less placeholders never conflate passive
+			// `notification.html` with inline autofill UI.
+			hasInlineAutofillFrame: (webContentsId) => {
+				const record = registry.byWebContentsId(webContentsId);
+				const contents = record?.view.webContents as unknown as
+					| Electron.WebContents
+					| undefined;
+				if (!contents || contents.isDestroyed()) return false;
+				const frame = contents.mainFrame;
+				return frame.framesInSubtree.some(
+					(child) =>
+						child !== frame && inlineAutofillProvider(child.url) !== null,
+				);
+			},
 		});
 		const webauthn = new WebauthnChooser({
 			notify: (request, frame) => {
@@ -1570,12 +1586,18 @@ async function initializeBrowserHost(
 							webContentsId: view.webContents.id,
 							tabId,
 							url: event.url,
-							// The person's own engagement of THIS tab: the lock on the
-							// ambiguous document, checked inside `admit` so nothing loads
-							// without it.
-							engaged: engagement.has(tabId) || takenOverActive,
+							// The person's own engagement of THIS focused, active, presented
+							// tab: the lock on the ambiguous document, checked inside `admit`
+							// so nothing loads while hidden or unfocused (already-open frames
+							// continue across Touch ID / unlock blur via `*Continues`).
+							engaged:
+								(windowFocused && activePresented && engagement.has(tabId)) ||
+								takenOverActive,
 							pageEngaged:
-								engagement.hasPageInteraction(tabId) || takenOverActive,
+								(windowFocused &&
+									activePresented &&
+									engagement.hasPageInteraction(tabId)) ||
+								takenOverActive,
 							agentActuating,
 							isInstalled: (id) => extensions.isActive(id),
 							// Tracked so a request cannot end while this frame is still on
@@ -1626,7 +1648,7 @@ async function initializeBrowserHost(
 					lastLayoutActiveTabId = snapshot.activeTabId;
 					humanClipboardActivations.clearAll();
 				}
-				engagement.activated(snapshot.activeTabId);
+				engagement.activated(snapshot.activeTabId, snapshot.presented);
 				addressOverlay?.onLayout(snapshot);
 				approvalsOverlay?.onLayout(snapshot);
 				// A tab that just became the presented one gets its agent pointer, in
@@ -1775,6 +1797,8 @@ async function initializeBrowserHost(
 						active.presented &&
 						!active.view.webContents.isDestroyed() &&
 						!cdp.isDispatchingInput(active.view.webContents.id) &&
+						hostForFocus?.presenceController.isActuating(active.tabId) !==
+							true &&
 						(engagement.hasPageInteraction(active.tabId) ||
 							hostForFocus?.presenceController.takenOver(active) === true ||
 							authRequests.promptPresent(active.view.webContents.id))
@@ -3412,6 +3436,11 @@ async function initializeBrowserHost(
 				const record = registry.get(tabId);
 				const owns =
 					record === registry.activeTab && record?.presented === true;
+				// Fence BOTH page chords and direct human key engagement against ALL
+				// in-flight CDP input so agent `Input.dispatchKeyEvent` (e.g.
+				// Control+Tab, Meta+2, or plain keys) can never fire chrome chords or
+				// forge `trusted: true` tab/page engagement.
+				const dispatchingInput = cdp.isDispatchingInput(contents.id);
 				const handled =
 					dismissNativePasskeyNoticeOnEscape({
 						event,
@@ -3425,11 +3454,12 @@ async function initializeBrowserHost(
 						providerFocused: providerFrameFocused(contents),
 						dismiss: () =>
 							approvalsOverlay?.dismissVisibleNotice(tabId) ?? false,
-					}) || chords.input(event, input, "page", owns);
+					}) ||
+					(!dispatchingInput && chords.input(event, input, "page", owns));
 				contents.setIgnoreMenuShortcuts(handled);
 				if (
 					input.type === "keyDown" &&
-					!cdp.isDispatchingKey(contents.id) &&
+					!dispatchingInput &&
 					!handled &&
 					!event.defaultPrevented
 				) {
@@ -3445,7 +3475,7 @@ async function initializeBrowserHost(
 					owns &&
 					!handled &&
 					!event.defaultPrevented &&
-					!cdp.isDispatchingInput(contents.id) &&
+					!dispatchingInput &&
 					!options.window.isDestroyed() &&
 					options.window.isFocused() &&
 					isHumanClipboardActivationKey(input)

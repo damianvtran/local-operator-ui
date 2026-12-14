@@ -58,10 +58,16 @@ export interface PageKey {
 	presented?: boolean;
 }
 
+/** Maximum window between an unfocused primary mouseDown and the resulting OS
+ * window focus / mouseUp before a pending focus-acquiring press expires. */
+export const FOCUS_CLICK_TTL_MS = 1_000;
+
 export class TabEngagement {
 	private tabId: number | null = null;
 	private pageTabId: number | null = null;
-	private awaitingFocusedRelease: number | null = null;
+	private awaitingFocusedRelease: { tabId: number; at: number } | null = null;
+
+	constructor(private readonly now: () => number = Date.now) {}
 
 	selected(tabId: number, trusted: boolean, windowFocused: boolean): void {
 		if (!trusted || !windowFocused) return;
@@ -79,30 +85,39 @@ export class TabEngagement {
 			this.tabId = tabId;
 			this.pageTabId = tabId;
 		} else if (press.primary) {
-			this.awaitingFocusedRelease = tabId;
+			this.awaitingFocusedRelease = { tabId, at: this.now() };
 		}
 	}
 
 	/** Promote a pending focus-acquiring primary press once the window is focused
-	 * and the same tab is active and presented (before mouseUp arrives). */
+	 * and the same tab is active and presented (before mouseUp arrives).
+	 * Unconditionally consumes any pending focus-click so a mismatched or stale
+	 * press can never survive a window-focus transition. */
 	windowFocused(activePresentedTabId: number | null): void {
+		const pending = this.awaitingFocusedRelease;
+		this.awaitingFocusedRelease = null;
+		if (pending === null || activePresentedTabId === null) return;
+		const elapsed = this.now() - pending.at;
 		if (
-			this.awaitingFocusedRelease !== null &&
-			activePresentedTabId !== null &&
-			this.awaitingFocusedRelease === activePresentedTabId
+			pending.tabId === activePresentedTabId &&
+			elapsed >= 0 &&
+			elapsed <= FOCUS_CLICK_TTL_MS
 		) {
 			this.tabId = activePresentedTabId;
 			this.pageTabId = activePresentedTabId;
-			this.awaitingFocusedRelease = null;
 		}
 	}
 
 	pageReleased(tabId: number, release: PagePress): void {
-		if (this.awaitingFocusedRelease !== tabId) return;
-		// Consume even an invalid release: a trailing input edge cannot re-use
-		// this press, nor can a release alone grant engagement.
+		const pending = this.awaitingFocusedRelease;
+		if (pending?.tabId !== tabId) return;
+		// Consume even an invalid or expired release: a trailing input edge cannot
+		// re-use this press, nor can a release alone grant engagement.
 		this.awaitingFocusedRelease = null;
+		const elapsed = this.now() - pending.at;
 		if (
+			elapsed >= 0 &&
+			elapsed <= FOCUS_CLICK_TTL_MS &&
 			release.primary &&
 			!release.synthetic &&
 			release.windowFocused &&
@@ -138,14 +153,18 @@ export class TabEngagement {
 
 	/** Release outside the page may never reach its native input observer. */
 	pagePointerLeft(tabId: number): void {
-		if (this.awaitingFocusedRelease === tabId)
+		if (this.awaitingFocusedRelease?.tabId === tabId)
 			this.awaitingFocusedRelease = null;
 	}
 
-	activated(tabId: number | null): void {
+	activated(tabId: number | null, presented = true): void {
+		if (!presented) {
+			this.clearAll();
+			return;
+		}
 		if (this.tabId !== tabId) this.tabId = null;
 		if (this.pageTabId !== tabId) this.pageTabId = null;
-		if (this.awaitingFocusedRelease !== tabId)
+		if (this.awaitingFocusedRelease?.tabId !== tabId)
 			this.awaitingFocusedRelease = null;
 	}
 

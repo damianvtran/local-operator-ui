@@ -157,14 +157,35 @@ export async function assertPointOutsideAuthPrompt(
 }
 
 /**
+ * Refuse keyboard/text dispatch whenever a provider prompt is present in the
+ * tab AND the view's main-process `focusedFrame` is an extension document or
+ * cannot be read (fail closed). Called synchronously right before
+ * `Input.dispatchKeyEvent` (both targeted and targetless `press`, closing any
+ * focus-trap or mid-command human click race) and `Input.insertText` (`type`).
+ */
+export function assertFocusedFrameNotAuthPrompt(
+	ctx: BrowserActionContext,
+	record: TabRecord,
+): void {
+	const contents = record.view.webContents;
+	if (!ctx.registry.authPromptPresent?.(contents.id)) return;
+	const focusedUrl = focusedFrameUrl(contents);
+	if (focusedUrl === null) return;
+	if (focusedUrl === undefined || EXTENSION_SRC.test(focusedUrl))
+		throw authPromptRefusal("key", null);
+}
+
+/**
  * Refuse keyboard dispatch while an inline autofill menu (`menu.html`) is open
  * — for BOTH targeted and targetless `press`, because 1Password listens on the
  * host `<input>` and treats `ArrowDown`/`Enter` as vault autofill selection —
- * or refuse a TARGETLESS key while another provider prompt (`notification.html`,
+ * or refuse a key while another provider prompt (`notification.html`,
  * `universal-sign-on.html`, `modal.html`) holds focus or focus cannot be read
  * (review B4). Read from the main process (`webContents.focusedFrame`), which
- * the page cannot spoof. A targeted key aimed at a page element still works
- * when only a non-menu provider prompt is open.
+ * the page cannot spoof. Passing `{ targeted: true }` skips the `focusedFrame`
+ * check ONLY on the pre-focus guard so a targeted `press` may move focus to its
+ * page target; callers MUST recheck with `targeted: false` synchronously before
+ * `Input.dispatchKeyEvent`.
  */
 export function assertKeyNotIntoAuthPrompt(
 	ctx: BrowserActionContext,
@@ -175,11 +196,7 @@ export function assertKeyNotIntoAuthPrompt(
 	if (ctx.registry.inlineMenuPresent?.(contents.id))
 		throw authPromptRefusal("key", null, false, true);
 	if (options.targeted === true) return;
-	if (!ctx.registry.authPromptPresent(contents.id)) return;
-	const focusedUrl = focusedFrameUrl(contents);
-	if (focusedUrl === null) return;
-	if (focusedUrl === undefined || EXTENSION_SRC.test(focusedUrl))
-		throw authPromptRefusal("key", null);
+	assertFocusedFrameNotAuthPrompt(ctx, record);
 }
 
 /**
