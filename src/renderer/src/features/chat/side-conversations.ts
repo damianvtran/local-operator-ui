@@ -11,7 +11,6 @@ import {
 import { t } from "@shared/i18n";
 import {
 	type admitChatDraft,
-	noteBusySend,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
@@ -86,13 +85,7 @@ export async function listSideConversations(
 // store so closing, reopening and promoting all keep the same unsent text.
 type SideInput = Pick<
 	Parameters<typeof admitChatDraft>[1],
-	| "attachments"
-	| "images"
-	| "files"
-	| "mode"
-	| "inputMode"
-	| "delivery"
-	| "busyMode"
+	"attachments" | "images" | "files" | "mode" | "inputMode" | "delivery"
 >;
 
 type Admission = {
@@ -227,6 +220,7 @@ async function admitSideMessage(
 		id: requestId,
 		text,
 		...media,
+		busy: input.mode === "steer",
 		submittedAt: admission.submittedAt,
 	});
 	// sideTranscript also projects this receipt when a cold snapshot replaces
@@ -244,7 +238,6 @@ async function admitSideMessage(
 			replacePendingSendText(sessionId, requestId, rendered);
 			useSideAdmissions.setState({ [sessionId]: { ...admission, rendered } });
 		}
-		if (input.busyMode) noteBusySend(requestId, input.busyMode);
 		await desktopResult({
 			op: "sessions.message",
 			sessionId,
@@ -499,6 +492,7 @@ export function sideTranscript(
 			media.images,
 			send.submittedAt,
 			media.documents,
+			send.input.mode === "steer",
 		);
 	}
 	return {

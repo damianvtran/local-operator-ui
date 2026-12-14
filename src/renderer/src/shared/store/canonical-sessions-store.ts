@@ -3498,45 +3498,6 @@ function draftModelsEqual(
 	);
 }
 
-/**
- * The delivery mode each busy send was pressed with, by request id.
- *
- * THE ONE CLIENT-SIDE SOURCE THE WAITING LABEL NEEDS. The backend publishes
- * WHICH messages wait (`frontend.queued_steering[]`, whose `id` is this same
- * request id) but not HOW each one will reach the turn, so the mode is
- * remembered here at the press and joined to the queue by id in
- * `busy-wait.ts`. It is client-local by design (spec §C): a reload loses the
- * entries and the row loses its label rather than mislabelling it.
- *
- * BOUNDED AT 100, oldest out first: an entry is dead the moment its id leaves
- * the queue, but nothing tells this module when that happens (the queue is read
- * by the transcript, not written by this store), so the bound is what keeps a
- * long session's map from growing without one. 100 is larger than the queue any
- * turn holds in practice and small enough to stay a rounding error.
- */
-const BUSY_SEND_MODES_LIMIT = 100;
-const busySendModeById = new Map<string, "steer" | "queue" | "both">();
-
-/** Record the mode a busy send was pressed with, for the transcript's label. */
-export function noteBusySend(
-	requestId: string,
-	mode: "steer" | "queue" | "both" | undefined,
-): void {
-	if (mode === undefined) return;
-	busySendModeById.set(requestId, mode);
-	// A `Map` iterates in insertion order, so the first key is the oldest.
-	while (busySendModeById.size > BUSY_SEND_MODES_LIMIT) {
-		const oldest = busySendModeById.keys().next().value;
-		if (oldest === undefined) break;
-		busySendModeById.delete(oldest);
-	}
-}
-
-/** The modes recorded so far, for `busyWaitLabels`. Read-only to callers. */
-export function busySendModes(): ReadonlyMap<string, string> {
-	return busySendModeById;
-}
-
 /** Create and admission are intentionally separate receipts. A response lost
  * between them retains its exact IDs and payload; retry never reallocates or
  * deletes work that may already have been admitted by the owner. */
@@ -3560,13 +3521,6 @@ export async function admitChatDraft(
 		 * caller; the store only pins it so a replay resends the same body.
 		 */
 		delivery?: "steer" | "queue" | "both";
-		/**
-		 * The same press's mode even when `delivery` does not ride the body (a
-		 * plain-Enter steer send is the legacy body). Recorded with
-		 * `noteBusySend` for the transcript's waiting label only: it never
-		 * reaches the wire.
-		 */
-		busyMode?: "steer" | "queue" | "both";
 		/**
 		 * How the message was produced (arch §4.2): `typed`, `dictated`, or
 		 * `mixed` since the box last emptied. Carriage only.
@@ -3841,6 +3795,7 @@ export async function admitChatDraft(
 		paintPendingSend(paintIdentity, {
 			id: admissionRequestId,
 			submittedAt,
+			busy: mode === "steer",
 			text,
 			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
@@ -4069,32 +4024,6 @@ export async function admitChatDraft(
 		 * for the create hop, and this only settles its final text.
 		 */
 		if (id) replacePendingSendText(id, admissionRequestId, rendered);
-		/*
-		 * THE LABEL'S MODE IS THE BODY'S MODE, NOT THIS PRESS'S (agent review
-		 * round 1, R-1). On a replay `delivery` above is the FIRST attempt's pinned
-		 * value - the receipt hash demands it - while `input.busyMode` is whatever
-		 * THIS retry pressed. A lost-response retry of a queued message sent with
-		 * plain Enter (the default steer) would otherwise record `steer` for a body
-		 * the owner holds as `queue`, and the row would claim a steer that never
-		 * happened; a queue chord over a pinned steer body would claim the reverse.
-		 * So the entry is read off the body actually sent: the effective `delivery`,
-		 * whose absence already means steer.
-		 *
-		 * ONLY A BUSY SEND EARNS AN ENTRY. A first attempt's busy-ness is the
-		 * press's own (`busyMode` is present exactly when the page decided the turn
-		 * was running); a replay's is pinned with its body, where `mode` is `steer`
-		 * for a busy send and `prompt` for an idle one. Deriving on a replay also
-		 * repairs an entry the 100-entry bound evicted between attempts, or one a
-		 * first attempt never wrote. A press the gate refused has no entry and no replay:
-		 * nothing was admitted.
-		 *
-		 * Recorded just before the request, as before: an entry no queue will ever
-		 * name draws nothing, so a failed attempt costs a slot and nothing else.
-		 */
-		const bodyMode = delivery ?? "steer";
-		const busySend =
-			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
-		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
 		// Explicit retry reuses `admissionRequestId` for backend receipt dedup;
 		// drop any stale verdict left by the previous attempt so Retry #1 sends HTTP.

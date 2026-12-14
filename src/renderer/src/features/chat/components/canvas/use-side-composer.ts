@@ -197,7 +197,6 @@ export function useSideComposer({
 					? inputMode
 					: undefined,
 				delivery: resolved.delivery,
-				busyMode: resolved.waitMode ?? undefined,
 				onEchoPainted,
 				beforeAdmission: budgetCheckedSeam(beforeAdmission, images),
 			});
