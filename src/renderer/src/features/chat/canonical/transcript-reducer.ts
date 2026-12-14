@@ -1101,6 +1101,8 @@ type TranscriptPayloadRecord =
 			firstId: string;
 			spanStartId: string;
 			spanEndId: string;
+			/** Actual exclusive before_id, not the layout's fallback sourcePrecedes. */
+			spanBeforeId?: string;
 			firstSeq?: number;
 			lastSeq?: number;
 			rowCount: number;
@@ -5843,12 +5845,18 @@ function parseCollapsedLabelKind(
 	}
 }
 
+type CollapsedSpan = Extract<TranscriptRecord, { kind: "collapsed_segment" }>;
+
+/** View-local reads, keyed by raw start id. Never part of a cached transcript. */
+export type ExpandingSpans = ReadonlyMap<string, { spanEndId: string }>;
+
 function projectCollapsedSegment(
 	seg: DesktopCollapsedSegment,
 	journalMode: boolean | undefined,
 	journalGeneration: string | undefined,
 	sourcePrecedes: string | undefined,
-): TranscriptRecord {
+	spanBeforeId?: string,
+): CollapsedSpan {
 	const ts = Math.round((seg.first_ts ?? 0) * 1000);
 	const lastTs =
 		typeof seg.last_ts === "number" &&
@@ -5948,6 +5956,7 @@ function projectCollapsedSegment(
 		firstId: seg.first_id,
 		spanStartId: seg.span_start_id,
 		spanEndId: seg.span_end_id,
+		...(spanBeforeId ? { spanBeforeId } : {}),
 		...(firstSeq !== undefined ? { firstSeq } : {}),
 		...(lastSeq !== undefined ? { lastSeq } : {}),
 		rowCount: seg.row_count,
@@ -5992,6 +6001,159 @@ function projectCollapsedSegment(
 		...(journalMode && sourcePrecedes !== undefined ? { sourcePrecedes } : {}),
 	};
 	return freezeRecordDeep(record);
+}
+
+/**
+ * A streaming page may cut one journal span into several independently keyed
+ * placeholders. A later projection of the same work owns its entire inclusive
+ * raw interval, not just the placeholder with the same start. Compare only
+ * admitted summaries: a bar suppressed by resident raw rows cannot evict one.
+ */
+function reconcileCollapsedSpans(
+	state: TranscriptState,
+	incoming: CollapsedSpan[],
+	tailRead: boolean,
+	installingIndex: boolean,
+	expanding: ExpandingSpans | undefined,
+): Set<CollapsedSpan> {
+	const retired = new Set<CollapsedSpan>();
+	const starts = new Map<string, CollapsedSpan>();
+	const ends = new Map<string, CollapsedSpan>();
+	const indexed: {
+		first: number;
+		upper: number;
+		exact: boolean;
+		row: CollapsedSpan;
+	}[] = [];
+	for (const row of state.records) {
+		if (
+			row.kind !== "collapsed_segment" ||
+			(row.journalGeneration &&
+				row.journalGeneration !== state.journalGeneration)
+		)
+			continue;
+		starts.set(row.spanStartId, row);
+		ends.set(row.spanEndId, row);
+		if (!state.journalGeneration) continue;
+		const stamped = row.journalGeneration === state.journalGeneration;
+		const first =
+			state.journalPositions?.get(row.spanStartId)?.seq ??
+			(stamped ? row.firstSeq : undefined);
+		const last =
+			state.journalPositions?.get(row.spanEndId)?.seq ??
+			(stamped ? row.lastSeq : undefined);
+		if (first === undefined) continue;
+		if (last !== undefined) {
+			if (first <= last) indexed.push({ first, upper: last, exact: true, row });
+		} else if (row.spanBeforeId) {
+			// This read ended strictly BEFORE the named raw entry. Its current
+			// coordinate can prove containment, never an exact end or the reverse.
+			const before = state.journalPositions?.get(row.spanBeforeId)?.seq;
+			if (before !== undefined && first < before)
+				indexed.push({ first, upper: before, exact: false, row });
+		}
+	}
+	// The viewport can include unplaced rows. Only real ordinals in the current
+	// domain can participate in the ordered sweep; never sort by times or ids.
+	indexed.sort((a, b) => a.first - b.first);
+	let cursor = 0;
+	for (const next of incoming) {
+		const head = starts.get(next.spanStartId);
+		const tail = ends.get(next.spanEndId);
+		// A shorter request and a wider replacement share a synthetic id. The
+		// reply may only consume the interval it actually asked to hydrate.
+		if (
+			head &&
+			expanding?.get(head.spanStartId)?.spanEndId === head.spanEndId
+		) {
+			retired.add(next);
+			continue;
+		}
+		// row_count is NOT an ordinal distance: silent bookkeeping can be
+		// filtered differently by cold and indexed projections of the same span.
+		const covered = new Set<CollapsedSpan>();
+		if (head && tail && head !== tail) {
+			// Exclusive continuation reads prove head < ... < tail. Walk only
+			// the named boundaries; a missing link says nothing about another
+			// held row between the two, even if all three share a timestamp.
+			let at: CollapsedSpan | undefined = head;
+			const chain = new Set<CollapsedSpan>();
+			while (at && at !== tail && at.spanBeforeId && !chain.has(at)) {
+				chain.add(at);
+				at = starts.get(at.spanBeforeId);
+			}
+			if (at === tail) {
+				for (const row of chain) covered.add(row);
+				covered.add(tail);
+			}
+		}
+		if (
+			next.journalGeneration &&
+			next.firstSeq !== undefined &&
+			next.lastSeq !== undefined
+		) {
+			// The wire orders its non-overlapping segments by journal position.
+			while (cursor < indexed.length && indexed[cursor].upper < next.firstSeq)
+				cursor++;
+			for (
+				let i = cursor;
+				i < indexed.length && indexed[i].first <= next.lastSeq;
+				i++
+			) {
+				const { first, upper, exact, row } = indexed[i];
+				if (first >= next.firstSeq && upper <= next.lastSeq) covered.add(row);
+				else if (exact && first <= next.firstSeq && upper >= next.lastSeq)
+					retired.add(next);
+			}
+		}
+		const completesTail =
+			tailRead &&
+			tail?.complete &&
+			tail.partial &&
+			next.complete &&
+			!next.partial;
+		if (tail && tail !== head && !covered.has(tail)) {
+			// Same end + two different head cuts: preserve the incumbent and its
+			// exclusive paging cursor. Only an explicitly complete projection
+			// that found the head can replace a head-cut suffix without ordinals.
+			if (completesTail) covered.add(tail);
+			else retired.add(next);
+		}
+		// A delayed earlier page can share the new tail's *start* but end
+		// before it. An earlier read cannot shorten a resident tail by id.
+		if (head && head !== tail && !tailRead && !covered.has(head))
+			retired.add(next);
+		for (const row of covered) {
+			if (
+				row.continuationAfterId !== undefined ||
+				state.hydratedSpans?.has(row.spanStartId)
+			) {
+				retired.add(next);
+				break;
+			}
+			if (expanding?.get(row.spanStartId)?.spanEndId !== row.spanEndId)
+				continue;
+			// Installing the index invalidates the earlier read at this cursor.
+			// Only a proved wider owner may take over a lone pending suffix:
+			// its different start lets expandSpan discard the old reply by bounds.
+			const first = state.journalPositions?.get(row.spanStartId)?.seq;
+			const replacesSuffix =
+				installingIndex &&
+				completesTail &&
+				!head &&
+				covered.size === 1 &&
+				row === tail &&
+				row.spanStartId === state.oldestId &&
+				first !== undefined &&
+				next.firstSeq !== undefined &&
+				next.lastSeq !== undefined &&
+				next.firstSeq < first &&
+				first <= next.lastSeq;
+			if (!replacesSuffix) retired.add(next);
+		}
+		if (!retired.has(next)) for (const row of covered) retired.add(row);
+	}
+	return retired;
 }
 
 /**
@@ -6089,6 +6251,8 @@ export function applyHistoryPage(
 		 * mid-turn narration split cleanly around the newly returned prose rows.
 		 */
 		replaceCollapsed?: boolean;
+		/** The hook's live disclosure bounds at merge time, not dispatch time. */
+		expandingSpans?: ExpandingSpans;
 		keepPaging?: boolean;
 		/**
 		 * The receipt high-water mark the pane had when THIS read was dispatched.
@@ -6532,8 +6696,7 @@ export function applyHistoryPage(
 			if (typeof seq === "number") residentRawSeqs.push(seq);
 		}
 	}
-	const incomingSegments: TranscriptRecord[] = [];
-	const incomingSegmentIds = new Set<string>();
+	const projectedSegments: CollapsedSpan[] = [];
 	const runKeyBySegId = new Map<string, string>();
 	if (!clearedView && collapsedSegments.length > 0) {
 		for (const seg of collapsedSegments) {
@@ -6576,12 +6739,43 @@ export function applyHistoryPage(
 				state.journalMode,
 				state.journalGeneration,
 				precedes,
+				options.pagedBefore ??
+					(previous?.kind === "collapsed_segment" &&
+					previous.spanEndId === seg.span_end_id
+						? previous.spanBeforeId
+						: undefined),
 			);
-			incomingSegments.push(projected);
-			incomingSegmentIds.add(projected.id);
+			projectedSegments.push(projected);
 			if (seg.run_key) runKeyBySegId.set(projected.id, seg.run_key);
 		}
 	}
+	const retired =
+		projectedSegments.length &&
+		!options.replace &&
+		!options.replaceCollapsed &&
+		!generationRotated &&
+		!options.peerSource &&
+		!state.journalPeerSource &&
+		options.statedByOwner !== false &&
+		page.condensed === true &&
+		!page.cursor_missing &&
+		!page.reconcile &&
+		page.condensed_state !== "unsupported"
+			? reconcileCollapsedSpans(
+					state,
+					projectedSegments,
+					options.pagedBefore === undefined &&
+						(options.authoritative === true || options.keepPaging === true),
+					page.condensed_state === "indexed" &&
+						page.journal_order_state === "ready" &&
+						state.orderRevision !== previousOrder.orderRevision,
+					options.expandingSpans,
+				)
+			: undefined;
+	const incomingSegments = retired?.size
+		? projectedSegments.filter((row) => !retired.has(row))
+		: projectedSegments;
+	const incomingSegmentIds = new Set(incomingSegments.map((row) => row.id));
 	const incomingAll = mergeIncomingWithSegments(
 		incoming,
 		incomingSegments,
@@ -6627,6 +6821,7 @@ export function applyHistoryPage(
 			: EMPTY_TRANSCRIPT
 		: { ...state, records: backfilled };
 	const byId = new Map(base.records.map((record) => [record.id, record]));
+	let replacedSpanCursor = false;
 	let changed =
 		state !== previousOrder ||
 		options.replace ||
@@ -6672,6 +6867,13 @@ export function applyHistoryPage(
 			if (!generationRotated && current.continuationAfterId !== undefined)
 				continue;
 			if (incomingSegmentIds.has(key)) continue;
+			if (retired?.has(current)) {
+				// The old cursor would now page back through the new bar's interior.
+				if (current.spanStartId === state.oldestId) replacedSpanCursor = true;
+				byId.delete(key);
+				changed = true;
+				continue;
+			}
 			if (
 				options.replaceCollapsed === true &&
 				hasReloadContent &&
@@ -7210,12 +7412,19 @@ export function applyHistoryPage(
 	 */
 	const firstEntry = page.entries[0];
 	const firstSegment = collapsedSegments[0];
-	const oldestPageId =
-		(typeof page.next_before_id === "string" && page.next_before_id.length > 0
-			? page.next_before_id
-			: undefined) ??
-		firstEntry?.id ??
-		firstSegment?.span_start_id;
+	const heldCut =
+		retired?.size &&
+		!firstEntry &&
+		!incomingSegments.length &&
+		options.pagedBefore === undefined;
+	const oldestPageId = heldCut
+		? undefined
+		: ((typeof page.next_before_id === "string" &&
+			page.next_before_id.length > 0
+				? page.next_before_id
+				: undefined) ??
+			firstEntry?.id ??
+			firstSegment?.span_start_id);
 	const firstEntryTs = firstEntry ? Math.round((firstEntry.ts ?? 0) * 1000) : 0;
 	const firstSegmentTs = firstSegment
 		? Math.round((firstSegment.first_ts ?? 0) * 1000)
@@ -7245,6 +7454,7 @@ export function applyHistoryPage(
 	} else if (
 		options.replace ||
 		state.oldestId === null ||
+		replacedSpanCursor ||
 		(prunedOldGenIds.size > 0 &&
 			(!page.has_more || prunedOldGenIds.has(state.oldestId)))
 	) {

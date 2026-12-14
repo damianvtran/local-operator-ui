@@ -1640,6 +1640,21 @@ export function journalLookupIds(state: TranscriptState): string[] {
 	 * nothing to admit and is not a lookup question.
 	 */
 	requested.push(...journalBodyOwedIds(state));
+	// On a warm return the indexed tail may retire a suffix before the order
+	// lookup runs. Keep the preceding cut's real exclusive boundary in that
+	// same lookup, even if the row that used to start there is now gone.
+	if (state.journalGeneration && !state.journalPeerSource) {
+		for (const record of unresolved) {
+			if (
+				record.kind === "collapsed_segment" &&
+				!record.journalGeneration &&
+				record.lastSeq === undefined &&
+				record.spanBeforeId &&
+				!state.journalPositions?.has(record.spanBeforeId)
+			)
+				requested.push(record.spanBeforeId);
+		}
+	}
 	if (!state.journalPositions?.has(state.oldestId ?? ""))
 		requested.push(state.oldestId);
 	/*
