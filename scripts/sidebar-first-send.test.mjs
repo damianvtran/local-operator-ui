@@ -403,13 +403,119 @@ test("a fast completion can precede naming; an unnamed terminal error can fall b
 	assert.deepEqual(state().firstSends, {});
 });
 
-test("a resting owner can confirm an unnamed conversation after completion", async () => {
+function expectFirstChat(section, name) {
+	assert.deepEqual(rail(), [[section, name]]);
+	const row = state().sessionsById[A];
+	assert.equal(
+		resolveChatTitle({
+			firstSendTitle: firstSendTitle(sessionStart(state().firstSends, A), row),
+			catalogueTitle: row.title,
+		}),
+		name,
+	);
+}
+
+for (const timing of ["before", "after"]) {
+	test(`a live title arriving ${timing} the reply refresh is the only rename`, async () => {
+		await admitted();
+		await publish(owner(A, "busy", text));
+		const frame = (code, revision) =>
+			state().applySessionStatus(A, { code, label: code }, revision, "fixture");
+		frame("busy", 1);
+		expectFirstChat("running", "New chat");
+		const attention = {
+			conversation_id: `session/${A}`,
+			completion_token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			anchor_id: "row-1",
+			kind: "complete",
+			unseen: true,
+			revision: [1, 1],
+		};
+		state().applyAttention(A, attention);
+		assert.equal(
+			state().sessionsById[A].attention?.completion_token,
+			attention.completion_token,
+		);
+		expectFirstChat("running", "New chat");
+		frame("complete", 2);
+		expectFirstChat("today", "New chat");
+		assert.deepEqual(state().firstSends, {});
+		const reply = {
+			...owner(A, "complete", text),
+			attention,
+			preview: "Your seed list is ready.",
+			status_epoch: "fixture",
+			status_revision: 2,
+		};
+		const refresh = holdHead();
+		const name = () => state().upsertSession({ session_id: A, title });
+		if (timing === "before") name();
+		const expected = timing === "before" ? title : "New chat";
+		expectFirstChat("today", expected);
+		await refresh([reply]);
+		expectFirstChat("today", expected);
+		await publish(reply);
+		expectFirstChat("today", expected);
+		frame("idle", 3);
+		assert.equal(state().sessionsById[A].status.code, "idle");
+		expectFirstChat("today", expected);
+		await publish({
+			...reply,
+			...owner(A, "attached", text),
+			status_revision: 4,
+		});
+		assert.equal(state().sessionsById[A].status.code, "attached");
+		expectFirstChat("today", expected);
+		if (timing === "after") name();
+		expectFirstChat("today", title);
+		await publish({ ...reply, name: title });
+		expectFirstChat("today", title);
+		state().setActiveSession(B);
+		await publish(reply);
+		expectFirstChat("today", title);
+	});
+}
+
+test("a completed unnamed chat falls back on leaving, not on a reply refresh", async () => {
 	await admitted();
 	await publish(owner(A, "complete", text));
-	assert.deepEqual(rail(), [["today", "New chat"]]);
+	assert.equal(state().activeSessionId, A);
+	expectFirstChat("today", "New chat");
 	await publish({ ...owner(A, "complete", text), preview: "Order confirmed" });
-	assert.deepEqual(rail(), [["today", text]]);
+	expectFirstChat("today", "New chat");
 	assert.deepEqual(state().firstSends, {});
+	const trace = [];
+	const unsubscribe = store.subscribe(() => trace.push(rail()));
+	state().setActiveSession(B);
+	unsubscribe();
+	assert.deepEqual(trace, [[["today", text]]]);
+	state().setActiveSession(A);
+	expectFirstChat("today", text);
+});
+
+test("an unnamed interruption after placement retires the guard immediately", async () => {
+	await admitted();
+	await publish(owner(A, "busy", text));
+	await publish({ ...owner(A, "idle", text), preview: "Partial reply" });
+	expectFirstChat("today", "New chat");
+	state().applySessionStatus(
+		A,
+		{ code: "interrupted", label: "Interrupted" },
+		1,
+		"fixture",
+	);
+	expectFirstChat("today", text);
+	await publish(owner(A, "idle", text));
+	expectFirstChat("today", text);
+});
+
+test("staging another draft only releases an unnamed chat once it rests", async () => {
+	await admitted();
+	await publish(owner(A, "busy", text));
+	state().stageDraft(undefined, true);
+	expectFirstChat("running", "New chat");
+	await publish(owner(A, "complete", text));
+	expectFirstChat("today", text);
 });
 
 test("a cold marker waits for its create reply without adopting another session", async () => {

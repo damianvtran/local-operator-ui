@@ -71,18 +71,7 @@ export function firstSendTitle(
 ): string | undefined {
 	const name = start ?? row?.[FIRST_SEND_NAME];
 	if (!name) return undefined;
-	// A status-only frame after a steer bypasses the catalogue merge.
-	if (!start && !name.title && row && terminalFallback(row)) return undefined;
 	return name.title || t("ui.chat.header.new_chat");
-}
-
-function terminalFallback(row: CanonicalSessionRow) {
-	const code = row.status?.code;
-	return (
-		code === "error" ||
-		code === "interrupted" ||
-		(!isRunningRow(row) && code !== "complete" && !!row.preview?.trim())
-	);
 }
 
 export function sessionStart(
@@ -98,19 +87,47 @@ export function sessionStart(
 
 /** A catalogue name can be the opener; a live title is journalled, even
  * if somebody explicitly chose those same words. Never replace a real
- * name with an empty read or a fallback. A resting legacy reply, failure
- * or interruption can genuinely have no generated name. */
+ * name with an empty read or a fallback. Neither a completion receipt nor
+ * the assistant's preview says anything about the separate naming worker. */
 export function firstSendName(
 	prior: FirstSendName,
 	row: CanonicalSessionRow,
-	source?: "live" | "confirmed-reply",
-): FirstSendName | undefined {
+	liveTitle = false,
+): FirstSendName {
 	const name = row.title?.trim();
 	const title =
-		name && (source === "live" || name !== prior.opener) ? name : prior.title;
-	if (!title && (source === "confirmed-reply" || terminalFallback(row)))
-		return undefined;
+		name && (liveTitle || name !== prior.opener) ? name : prior.title;
 	return { opener: prior.opener, title };
+}
+
+/** Placement can settle before naming. Keep the unnamed guard through
+ * successful refreshes (including complete → idle) until the reader leaves
+ * the resting conversation. A title already seen still beats a stale list.
+ * Status-only frames and navigation bypass mergeRow, so fold these decisions
+ * into the same store publication as the row or selection change. */
+export function settleFirstSendNames(
+	rows: CanonicalSessionRow[],
+	released: ReadonlyMap<string, FirstSendName> | undefined,
+	viewId: string | undefined,
+) {
+	let next: CanonicalSessionRow[] | undefined;
+	for (let index = 0; index < rows.length; index++) {
+		const row = rows[index];
+		const current = row[FIRST_SEND_NAME];
+		let name = released?.get(row.session_id) ?? current;
+		if (!name) continue;
+		if (
+			!name.title &&
+			(row.status?.code === "error" ||
+				row.status?.code === "interrupted" ||
+				(row.session_id !== viewId && !isRunningRow(row)))
+		)
+			name = undefined;
+		if (name === current) continue;
+		next ??= rows.slice();
+		next[index] = { ...row, [FIRST_SEND_NAME]: name };
+	}
+	return next;
 }
 
 /** The same currency protects membership on omission and placement on
@@ -189,7 +206,16 @@ export function reconcileFirstSends(
 		if (failed || (id && (unavailable || settled || followUp))) {
 			if (!failed && id && row && !unavailable) {
 				const name = firstSendName(start, row);
-				if (name) {
+				// A legacy list can be the ONLY signal for a missed turn. Never
+				// apply that exception to a later refresh of a known completion.
+				const legacy =
+					answered &&
+					!running &&
+					start.busyAt === undefined &&
+					code !== "complete" &&
+					!row.attention?.completion_token &&
+					row.status_revision === undefined;
+				if (name.title || !legacy) {
 					released ??= new Map();
 					released.set(id, name);
 				}

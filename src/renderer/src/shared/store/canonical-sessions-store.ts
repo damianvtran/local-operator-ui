@@ -102,6 +102,7 @@ import {
 	openerLabel,
 	reconcileFirstSends,
 	sessionStart,
+	settleFirstSendNames,
 } from "../../features/chat/first-send-sidebar";
 import {
 	type FailureCause,
@@ -6278,20 +6279,7 @@ function mergeRow(
 		),
 	};
 	const name = current?.[FIRST_SEND_NAME];
-	if (name) {
-		// A completion frame can beat the naming worker. Only a catalogue
-		// confirmation with the actual reply, not a status-only update,
-		// can settle an otherwise unnamed completion to its fallback.
-		const confirmed =
-			current.status?.code === "complete" &&
-			incoming.status?.code === "complete" &&
-			incoming.preview?.trim();
-		row[FIRST_SEND_NAME] = firstSendName(
-			name,
-			row,
-			liveTitle ? "live" : confirmed ? "confirmed-reply" : undefined,
-		);
-	}
+	if (name) row[FIRST_SEND_NAME] = firstSendName(name, row, liveTitle);
 	return row;
 }
 
@@ -7211,6 +7199,24 @@ function buildSessionsById(
 	return map;
 }
 
+/** A staged draft can be showing the same conversation, or already be
+ * showing a new one while activeSessionId still points at the old one. */
+function chatViewId(
+	state: CanonicalSessionsState,
+	patch: Partial<CanonicalSessionsState> = state,
+) {
+	const {
+		activeDraftKey: key = state.activeDraftKey,
+		activeSessionId = state.activeSessionId,
+		drafts = state.drafts,
+	} = patch;
+	return panelSessionIdOfView(
+		key,
+		key ? drafts[key]?.sessionId : undefined,
+		activeSessionId,
+	);
+}
+
 function withSessionInvariants(
 	state: CanonicalSessionsState,
 	patch: unknown,
@@ -7250,9 +7256,10 @@ function withSessionInvariants(
 	// The admission, catalogue and fleet all write here. Reconcile the local
 	// overlay against the winning row (after revision/epoch arbitration) in
 	// the same publication, never a corrective render or timer later.
+	let released: ReadonlyMap<string, FirstSendName> | undefined;
 	if (record.sessions || record.drafts) {
 		const starts = record.firstSends ?? state.firstSends;
-		const { starts: next, released } = reconcileFirstSends(
+		const next = reconcileFirstSends(
 			starts,
 			record.drafts ?? state.drafts,
 			record.sessionsById ?? state.sessionsById,
@@ -7260,14 +7267,21 @@ function withSessionInvariants(
 			state.answerSeq,
 			record.head !== state.head ? record.head : undefined,
 		);
-		if (next !== starts) record = { ...record, firstSends: next };
-		if (released) {
-			// A steer or completion hands ordering back to the owner. Keep
-			// only the name guard on the row, in this same publication.
-			const sessions = (record.sessions ?? state.sessions).map((row) => {
-				const name = released.get(row.session_id);
-				return name ? { ...row, [FIRST_SEND_NAME]: name } : row;
-			});
+		if (next.starts !== starts) record = { ...record, firstSends: next.starts };
+		released = next.released;
+	}
+	const viewId = chatViewId(state, record);
+	if (
+		released ||
+		(record.sessions && record.sessions !== state.sessions) ||
+		viewId !== chatViewId(state)
+	) {
+		const sessions = settleFirstSendNames(
+			record.sessions ?? state.sessions,
+			released,
+			viewId,
+		);
+		if (sessions) {
 			record = {
 				...record,
 				sessions,
