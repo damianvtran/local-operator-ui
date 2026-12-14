@@ -147,6 +147,7 @@ function mountHook(options = {}) {
 
 	const root = createRoot(window.document.querySelector("#root"));
 	let rowCount = options.rowCount ?? 1;
+	let loadingOlder = false;
 	let hasMore = options.hasMore ?? true;
 	let hydrationProven = options.hydrationProven ?? true;
 	let widenCalls = 0;
@@ -232,7 +233,7 @@ function mountHook(options = {}) {
 			...(countedOutcome ? { onLoadOlderOutcome: countedOutcome } : {}),
 			...(countedPainted ? { paintedRows: countedPainted } : {}),
 			olderFailed,
-			loadingOlder: false,
+			loadingOlder,
 			rowCount,
 			contentKey: "fixture",
 		});
@@ -369,6 +370,10 @@ function mountHook(options = {}) {
 				for (const callback of resizeCallbacks) callback([], {});
 			});
 		},
+		startLoading: () => {
+			loadingOlder = true;
+			render();
+		},
 		setHasMore: (value) => {
 			hasMore = value;
 			render();
@@ -417,6 +422,7 @@ function mountHook(options = {}) {
 			render();
 		},
 		presentHistory: (page) => {
+			loadingOlder = false;
 			({ rowCount, hiddenRows, hasMore, hydrationProven, scrollHeight } = page);
 			if (page.openingPresentation)
 				openingPresentation = page.openingPresentation;
@@ -1157,6 +1163,109 @@ test("a slow remote arrival restores the old wall but keeps partial coast", asyn
 			assert.equal(hook.showConversationStart, false);
 			assert.equal(hook.asked, 1);
 		});
+	}
+});
+
+test("a live row during a slow request is not the history landing", async (t) => {
+	for (const [source, step, exhausted] of [
+		["wheel", 240, true],
+		["touch", 240, false],
+		["wheel", 24, false],
+		["touch", 24, true],
+	]) {
+		await t.test(`${source} ${step}px`, async (t) => {
+			let now = 8000;
+			t.mock.method(performance, "now", () => now);
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const page = Promise.withResolvers();
+			const hook = mountHook({
+				...START_OPTIONS,
+				rowCount: 70,
+				hasMore: true,
+				measuresPaint: true,
+				clientHeight: 620,
+				scrollHeight: 6260,
+				scrollTop: -5600,
+				onLoadOlderOutcome: () => page.promise,
+			});
+			t.after(hook.close);
+			let tailGrowth = 0;
+			const y = () => 120 - 5600 - hook.scrollTop - tailGrowth;
+			hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+				() => ({ top: y(), bottom: y() + 500 });
+			if (source === "wheel") hook.readerInput(-40);
+			else hook.emitInput("touchmove");
+			reach(hook, -5640);
+			hook.emitInput("scrollend");
+			hook.flushFrames();
+			assert.equal(hook.asked, 1);
+			hook.startLoading();
+			now += 680;
+			act(() => t.mock.timers.tick(680));
+			tailGrowth = 40;
+			hook.setScrollHeight(6300);
+			hook.setScrollTop(-5680);
+			hook.bumpRowCount(); // 70 → 71 from streaming, not from history.
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			now += 850;
+			act(() => t.mock.timers.tick(850));
+			hook.flushFrames(3);
+			assert.equal(y(), 160);
+			// A short final page exhausts history. Use a visible full page for
+			// the other arm so an invisible-page continuation isn't owed.
+			const newRecords = exhausted ? 4 : 12;
+			await act(async () =>
+				page.resolve({ kind: "applied", newRecords, exhausted }),
+			);
+			hook.flushFrames(); // The result is ready but React hasn't committed it.
+			assert.equal(hook.layout.heldId(), "held-row");
+			hook.setPaintedRows(newRecords);
+			hook.setScrollTop(-5680 - step);
+			hook.presentHistory({
+				...exhaustedPage,
+				rowCount: 71 + newRecords,
+				hasMore: !exhausted,
+				scrollHeight: 6540,
+			});
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.flushFrames(10);
+			assert.equal(y(), step === 240 ? 160 : 184);
+			assert.deepEqual(hook.writes, step === 240 ? [-5680] : []);
+			assert.equal(hook.asked, 1);
+			assert.equal(hook.widenCalls, 0);
+			assert.equal(hook.showConversationStart, false);
+		});
+	}
+});
+
+test("a page committed before resolution settles promptly, but loading alone is not a landing", async (t) => {
+	for (const changed of [true, false]) {
+		await t.test(
+			changed ? "rows committed" : "only loading toggled",
+			async (t) => {
+				const { hook, page } = pendingWallPage(t);
+				hook.startLoading();
+				hook.setPaintedRows(12);
+				hook.presentHistory({
+					...exhaustedPage,
+					rowCount: changed ? 13 : 1,
+					hasMore: true,
+					scrollHeight: 6260,
+				});
+				await act(async () =>
+					page.resolve({ kind: "applied", newRecords: 12, exhausted: false }),
+				);
+				hook.flushFrames(2);
+				assert.equal(hook.slotState, changed ? "idle" : "loading");
+				hook.flushFrames(10);
+				assert.equal(hook.slotState, "idle");
+				assert.equal(hook.asked, 1);
+			},
+		);
 	}
 });
 
@@ -3484,7 +3593,7 @@ test("awaitLanding settles on the first frame after a rowCount commit even when 
 		hook.setRowTop(120 + 400);
 		hook.bumpRowCount(20);
 
-		// awaitLanding settles on rAF #1 via commitSeq > commitBefore and queues
+		// awaitLanding settles on rAF #1 via the committed count change and queues
 		// schedule() on rAF #2 (2 rAFs total instead of burning all 8 COMMIT_WAIT_FRAMES).
 		hook.flushFrames(2);
 		assert.equal(calls, 1, "visible landing answers the act without chaining");

@@ -467,11 +467,9 @@ export function useScrollPaging({
 	 */
 	const [failureSuperseded, setFailureSuperseded] = useState(false);
 
-	// Monotonic commit counter bumped in `useLayoutEffect` whenever row count,
-	// hidden count, or `hasMore` commits. Lets `awaitLanding` settle on the first
-	// real post-load commit even when `snapWindowToRunBoundary` absorbs the entire
-	// landed page (`hiddenRows === 0`), avoiding an 8-rAF (~167 ms/page) stall.
-	const commitSeq = useRef(0);
+	// Keep landing evidence together in the committed view. `live` below can
+	// already describe a render that React hasn't put on screen yet.
+	const pageCommit = useRef({ seq: 0, hiddenRows, hasMore, loadingOlder });
 
 	// Latest values for the rAF pump, which must not be re-created per render.
 	const live = useRef({
@@ -483,7 +481,6 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
-		commitSeq: 0,
 	});
 	live.current = {
 		hiddenRows,
@@ -494,7 +491,6 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
-		commitSeq: commitSeq.current,
 	};
 
 	const anchor = useRef<{
@@ -1621,7 +1617,7 @@ export function useScrollPaging({
 			// key with a policy state that was reset twice in between.
 			const askedFor = sessionEpoch.current;
 			const dispatchedBackfill = next.backfilling;
-			const commitBefore = commitSeq.current;
+			const commitBefore = pageCommit.current.seq;
 			const recordBackfillStop = () => {
 				if (!dispatchedBackfill) return;
 				const currentEl = containerRef.current;
@@ -1670,7 +1666,7 @@ export function useScrollPaging({
 				 * the pre-landing `hiddenRows` — and that zero is precisely the state
 				 * rule 6 is about. Measured on the real surface: a durable page landed
 				 * with `rows 200 -> 200` and `hiddenRows 0 -> 60`, i.e. the reader's
-				 * arrival was answered and nothing on screen changed. Polling `commitSeq`
+				 * arrival was answered and nothing on screen changed. Checking the commit
 				 * alongside `hiddenRows` settles on the very first committed frame even
 				 * when `snapWindowToRunBoundary` absorbs the entire page (`hiddenRows`
 				 * stays 0), eliminating the 8-rAF (~167 ms/page) dead stall; the frame
@@ -1680,10 +1676,15 @@ export function useScrollPaging({
 				let waited = 0;
 				const awaitLanding = () => {
 					if (sessionEpoch.current !== landedFor) return;
-					const after = live.current.hiddenRows;
+					const commit = pageCommit.current;
+					const after = commit.hiddenRows;
+					// A live row can advance the sequence during the fetch. The loader
+					// publishes history before clearing loadingOlder; an exhausted page
+					// must also have cleared hasMore. Keep the same bounded fallback.
 					if (
-						live.current.commitSeq > commitBefore ||
-						after > 0 ||
+						(!commit.loadingOlder &&
+							(!outcome.exhausted || !commit.hasMore) &&
+							(commit.seq > commitBefore || after > 0)) ||
 						waited >= COMMIT_WAIT_FRAMES
 					) {
 						/*
@@ -2539,15 +2540,17 @@ export function useScrollPaging({
 	 * shifting"). The drift computation is what keeps the every-commit run free:
 	 * a commit that moved nothing computes zero and writes nothing.
 	 */
-	// Advance `commitSeq` whenever landed rows/paging metadata actually commit
-	// to the DOM, without firing on `revealInFlight`-only re-renders.
+	// A page committed before the promise resolved can settle on frame one.
+	// The loading flag qualifies that evidence; toggling it alone isn't a page.
 	useLayoutEffect(() => {
 		void rowCount;
-		void hiddenRows;
-		void hasMore;
-		commitSeq.current += 1;
-		live.current.commitSeq = commitSeq.current;
+		pageCommit.current.seq += 1;
+		pageCommit.current.hiddenRows = hiddenRows;
+		pageCommit.current.hasMore = hasMore;
 	}, [rowCount, hiddenRows, hasMore]);
+	useLayoutEffect(() => {
+		pageCommit.current.loadingOlder = loadingOlder;
+	}, [loadingOlder]);
 
 	useLayoutEffect(() => {
 		// `rowCount` stays read for the reason it exists in this signature: it is
