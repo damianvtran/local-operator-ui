@@ -1,7 +1,7 @@
 # Onboarding Components
 
-The first-time setup a new user meets after the installer, and the walkthrough
-tour that stays one click away in Settings.
+The first-time setup a new user meets after the installer, ending inside Aida's
+conversation where she serves as the primary interactive guide to Local Operator.
 
 ## The flow
 
@@ -51,9 +51,9 @@ Name and email are NOT asked here. Aida asks in her first conversation and
 records them in the backend's operator profile, where every session reads them;
 with a Radient sign-in she already has both from the account.
 
-The Shepherd walkthrough (`hooks/use-onboarding-tour.ts`) does not start after
-setup - completing setup marks the tour done - and stays available in
-Settings > Application tour.
+Aida is the primary source of guidance and learning for operating Local Operator,
+building teams, connecting plugins, and optimizing workflows. The legacy Shepherd
+walkthrough tour has been removed; Settings > General links directly to her.
 
 ## Where the state lives
 

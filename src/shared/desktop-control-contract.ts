@@ -645,6 +645,16 @@ export type DesktopProjectSearchResults = {
  * carrying `enabled` there too (its `AidaState` serves both verbs; agent review
  * round 1, NIT-1) is extra rather than a second publication this UI reads.
  */
+export type DesktopAidaGreeting = {
+	state?: string | null;
+	surface?: string | null;
+	requested_at?: string | null;
+	armed_at?: string | null;
+	delivered_at?: string | null;
+	last_error?: string | null;
+	failed_at?: string | null;
+};
+
 export type DesktopAidaState = {
 	enabled: boolean;
 	/**
@@ -683,6 +693,12 @@ export type DesktopAidaState = {
 	 * again. Absent on a backend that predates the ledger.
 	 */
 	greeting_state?: string | null;
+	/**
+	 * Additive greeting ledger metadata when supported by the backend, including
+	 * optional `last_error` and `failed_at` when a prior wake turn failed and
+	 * reverted `armed -> requested`. Absent on older backends.
+	 */
+	greeting?: DesktopAidaGreeting | null;
 	/**
 	 * Whether this install is still owed the first-run walkthrough (no human
 	 * conversations besides hers, a provider resolves, and the greeting ledger

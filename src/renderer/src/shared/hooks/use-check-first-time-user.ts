@@ -11,6 +11,7 @@
  * two data sources and the onboarding store to it.
  */
 
+import { useDefaultModel } from "@features/providers/use-provider-status";
 import { CredentialsApi } from "@shared/api/local-operator";
 import {
 	desktopFeatureEnabled,
@@ -18,7 +19,10 @@ import {
 	useDesktopProviders,
 } from "@shared/api/local-operator/desktop-hooks";
 import { apiConfig } from "@shared/config";
-import { useOnboardingStore } from "@shared/store/onboarding-store";
+import {
+	OnboardingStep,
+	useOnboardingStore,
+} from "@shared/store/onboarding-store";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
@@ -59,7 +63,12 @@ export const useCheckFirstTimeUser = () => {
 	const isOnboardingComplete = useOnboardingStore(
 		(state) => state.isModalComplete,
 	);
+	const hasStartedOnboarding = useOnboardingStore(
+		(state) => state.hasStartedOnboarding,
+	);
+	const currentStep = useOnboardingStore((state) => state.currentStep);
 	const isOnboardingActive = useOnboardingStore((state) => state.isModalActive);
+	const defaultModel = useDefaultModel();
 	const activateOnboarding = useOnboardingStore(
 		(state) => state.activateModalOnboarding,
 	);
@@ -100,6 +109,11 @@ export const useCheckFirstTimeUser = () => {
 		onboardingComplete: isOnboardingComplete,
 		census,
 		legacy,
+		configuredHosting: defaultModel.hosting,
+		configuredModel: defaultModel.model,
+		configLoading: defaultModel.isLoading,
+		midOnboarding:
+			hasStartedOnboarding || currentStep !== OnboardingStep.CONNECT_PROVIDER,
 	});
 	const isFirstTimeUser = decision === "first_time";
 

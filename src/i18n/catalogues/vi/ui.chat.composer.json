@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "Cuộc trò chuyện mới",
 	"ui.chat.composer.dictated_away.untitled_chat": "Cuộc trò chuyện chưa đặt tên",
 	"ui.chat.composer.dictated_away.origin_gone": "Chưa gửi tới “{title}”: cuộc trò chuyện đó không còn nữa, nên nội dung đã đọc chính tả cũng mất.",
-	"ui.chat.composer.dictated_away.origin_gone_body": "Chưa gửi: cuộc trò chuyện đó không còn nữa, nên nội dung đã đọc chính tả cũng mất."
+	"ui.chat.composer.dictated_away.origin_gone_body": "Chưa gửi: cuộc trò chuyện đó không còn nữa, nên nội dung đã đọc chính tả cũng mất.",
+	"ui.chat.composer.placeholder.aida_waking": "Trả lời {name} bất cứ lúc nào…"
 }

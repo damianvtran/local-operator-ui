@@ -36,15 +36,6 @@
 			"reason": "JSX child expressions render copy inside braces, where `JsxText` cannot reach. Each id is one sentence to extract through the catalogue at its call site; the count may only fall."
 		},
 		{
-			"file": "src/renderer/src/features/providers/sign-in-flow.ts",
-			"ids": [
-				"object-literal:message | This sign-in is no longer available. Start again."
-			],
-			"owner": "the i18n renderer-keying lane",
-			"payoff": "2027-01-31",
-			"reason": "data-object copy properties hold sentences that reach the screen without ever passing an attribute, so no earlier slice could see them. Each id is one sentence to extract through the catalogue at its call site; the count may only fall."
-		},
-		{
 			"file": "src/renderer/src/features/settings/components/integrations/integration-key-dialog.tsx",
 			"ids": ["jsx-child-expression | Key"],
 			"owner": "the i18n renderer-keying lane",

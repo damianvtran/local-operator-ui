@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "Nouvelle conversation",
 	"ui.chat.composer.dictated_away.untitled_chat": "Conversation sans titre",
 	"ui.chat.composer.dictated_away.origin_gone": "Non envoyé à « {title} » : cette conversation n’existe plus, le texte dicté est donc perdu.",
-	"ui.chat.composer.dictated_away.origin_gone_body": "Non envoyé : cette conversation n’existe plus, le texte dicté est donc perdu."
+	"ui.chat.composer.dictated_away.origin_gone_body": "Non envoyé : cette conversation n’existe plus, le texte dicté est donc perdu.",
+	"ui.chat.composer.placeholder.aida_waking": "Répondez à {name} à tout moment…"
 }

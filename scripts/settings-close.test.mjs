@@ -388,23 +388,16 @@ test("the gear only opens Settings, and says it controls a dialog", () => {
 	assert.doesNotMatch(gear, /closeSettings|useCloseSettings|aria-current=/);
 });
 
-test("the tour opens Settings through the store and switches panels before anchoring", () => {
-	const steps = read("src/renderer/src/features/onboarding/tour/tour-steps.ts");
-	assert.match(steps, /openSettings\(\{ panel: "general" \}\)/);
-	for (const panel of ["general", "appearance", "account", "about"]) {
-		assert.match(
-			steps,
-			new RegExp(
-				`beforeShowPromise: \\(\\) => showTourSettingsPanel\\("${panel}"\\)`,
-			),
-		);
-	}
-	assert.doesNotMatch(steps, /tourGearNeedsClick/);
-	// The General anchor is the panel (a `section`), so the selector names no tag.
-	assert.match(
-		steps,
-		/element: '\[data-tour-tag="settings-general-section"\]'/,
+test("inline action cards open Settings panels through the store without leaving chat", () => {
+	const card = read(
+		"src/renderer/src/features/chat/canonical/inline-ui-actions-card.tsx",
 	);
+	assert.match(card, /openSettings\(\{ panel: resolved\.panel \}\)/);
+	const settingsPage = read(
+		"src/renderer/src/features/settings/components/settings-page.tsx",
+	);
+	assert.doesNotMatch(settingsPage, /ui\.settings\.tour\./);
+	assert.match(settingsPage, /ui\.settings\.aida_guide\.title/);
 });
 
 test("no keymap action can reach the gear", () => {

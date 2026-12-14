@@ -38,7 +38,7 @@
  * manager is the one stack, PTT (`push-to-talk`) included.
  */
 
-import { AIDA_DISABLED_SENTENCE } from "@features/aida/aida-control";
+import { aidaDisabledSentence } from "@features/aida/aida-control";
 import { gateIsSecret } from "@features/chat/ask-answer";
 import { effectiveGate } from "@features/chat/ask-queue";
 import { formatContextTokens } from "@features/chat/pickers/panels/formatters";
@@ -394,7 +394,7 @@ export function MiniComposer() {
 			if (!read.enabled) {
 				seatRef.current = null;
 				update((current) =>
-					miniFrameTransitions.noted(current, AIDA_DISABLED_SENTENCE),
+					miniFrameTransitions.noted(current, aidaDisabledSentence()),
 				);
 				return null;
 			}
@@ -430,7 +430,7 @@ export function MiniComposer() {
 					: "";
 			const sentence =
 				code === AIDA_DISABLED_CODE
-					? AIDA_DISABLED_SENTENCE
+					? aidaDisabledSentence()
 					: MINI_COPY.seatUnreachable(seatNameRef.current);
 			update((current) => miniFrameTransitions.noted(current, sentence));
 			return null;

@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "Новый чат",
 	"ui.chat.composer.dictated_away.untitled_chat": "Чат без названия",
 	"ui.chat.composer.dictated_away.origin_gone": "Не отправлено в «{title}»: этого чата больше нет, поэтому надиктованный текст тоже потерян.",
-	"ui.chat.composer.dictated_away.origin_gone_body": "Не отправлено: этого чата больше нет, поэтому надиктованный текст тоже потерян."
+	"ui.chat.composer.dictated_away.origin_gone_body": "Не отправлено: этого чата больше нет, поэтому надиктованный текст тоже потерян.",
+	"ui.chat.composer.placeholder.aida_waking": "Ответьте {name} в любой момент…"
 }

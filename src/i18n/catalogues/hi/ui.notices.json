@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Aida रुकी हुई है।",
 	"ui.notices.aida.active": "Aida सक्रिय है।",
 	"ui.notices.aida.account_required": "एआई खाता कनेक्ट होने पर {name} बातचीत शुरू करेगी। शुरू करने के लिए चैट से खाता कनेक्ट करें।",
-	"ui.notices.aida.open_fallback": "{name} की बातचीत नहीं खोली जा सकी, इसलिए उसकी जगह नई चैट खुली है। {detail}"
+	"ui.notices.aida.open_fallback": "{name} की बातचीत नहीं खोली जा सकी, इसलिए उसकी जगह नई चैट खुली है। {detail}",
+	"ui.notices.aida.disabled_sentence": "इस इंस्टॉल पर चीफ़ ऑफ़ स्टाफ़ बंद है।",
+	"ui.notices.aida.held_other_window": "{name} पहले से दूसरी विंडो में खुली है, इसलिए वह वहीं नमस्ते कहेगी।",
+	"ui.notices.aida.paused_hello": "{name} रुकी हुई है, इसलिए जब आप उसे फिर शुरू करेंगे तब वह नमस्ते कहेगी: /aida resume टाइप करें।",
+	"ui.notices.aida.open_missing_session": "{name} की बातचीत नहीं खोली जा सकी।"
 }

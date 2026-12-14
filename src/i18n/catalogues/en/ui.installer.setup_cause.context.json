@@ -1,9 +1,9 @@
 {
 	"ui.installer.setup_cause.disk_full": {
 		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
-		"tone": "Calm and factual, no blame; say what happened and the one step the reader can take. Product name Local Operator stays verbatim.",
+		"tone": "Calm and factual, no blame; platform-neutral wording (this computer, not This Mac). Product name Local Operator stays verbatim.",
 		"length": "One or two sentences; keep the shape of the source.",
-		"note": "English source: This Mac ran out of disk space while setting up the backend. Free some space and retry."
+		"note": "English source: This computer ran out of disk space while setting up the backend. Free some space and retry."
 	},
 	"ui.installer.setup_cause.clock_or_expired": {
 		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
@@ -37,14 +37,14 @@
 	},
 	"ui.installer.setup_cause.not_started": {
 		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
-		"tone": "Calm and factual, no blame; say what happened and the one step the reader can take. Product name Local Operator stays verbatim.",
-		"length": "One or two sentences; keep the shape of the source.",
-		"note": "English source: The backend was installed but did not start correctly."
+		"tone": "Calm and factual, with concrete remediation steps.",
+		"length": "Two sentences.",
+		"note": "English source: The backend was installed but did not start correctly. Retry setup, check whether antivirus or security software blocked it, or open the setup logs for details."
 	},
 	"ui.installer.setup_cause.file_missing": {
 		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
-		"tone": "Calm and factual, no blame; say what happened and the one step the reader can take. Product name Local Operator stays verbatim.",
-		"length": "One or two sentences; keep the shape of the source.",
-		"note": "English source: A file the setup needed was missing, which usually means the download or the copy did not finish."
+		"tone": "Calm and factual, with concrete remediation steps.",
+		"length": "Two sentences.",
+		"note": "English source: A file the setup needed was missing, which usually means the download or copy did not finish. Retry setup, check disk permissions or security software, or open the setup logs for details."
 	}
 }

@@ -196,9 +196,25 @@ export const LocalProviderStatusView: FC<{
 							: t("ui.recovery.local.use_for_chats", { brand })}
 					</Button>
 					{useError ? (
-						<output className="text-body-sm text-danger">
-							{t("ui.recovery.send.use_local_failed", { brand })}
-						</output>
+						<div className="flex flex-wrap items-center gap-2">
+							<output className="text-body-sm text-danger">
+								{t("ui.recovery.send.use_local_failed_detail", {
+									brand,
+									detail: useError,
+								})}
+							</output>
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								disabled={using}
+								onClick={() => {
+									if (!using) onUseForChats();
+								}}
+							>
+								{t("ui.recovery.local.retry_use")}
+							</Button>
+						</div>
 					) : null}
 				</div>
 			) : null;

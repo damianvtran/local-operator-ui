@@ -302,6 +302,12 @@ type ProviderGridProps = {
 	onDone?: () => void;
 	/** Opens the model picker from a receipt's "Change". */
 	onChangeModel?: () => void;
+	/**
+	 * Caller-supplied hosted-provider action when `"radient"` is excluded from
+	 * this grid (for example Step 1's "Other ways to connect", where Radient
+	 * sits at the top of the stage above the disclosure).
+	 */
+	onUseHosted?: () => void;
 };
 
 export const ProviderGrid: FC<ProviderGridProps> = ({
@@ -314,6 +320,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	exclude,
 	onDone,
 	onChangeModel,
+	onUseHosted,
 }) => {
 	useI18nLocale();
 	const providers = useDesktopProviders(true);
@@ -614,8 +621,16 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 					 * when that row is in this census and is not the panel itself.
 					 */
 					onUseHosted={
-						provider.local && rows.some((row) => row.id === "radient")
-							? () => setSelectedId("radient")
+						provider.local
+							? onUseHosted
+								? () => {
+										collapse();
+										onUseHosted();
+									}
+								: rows.some((row) => row.id === "radient") &&
+										!exclude?.includes("radient")
+									? () => setSelectedId("radient")
+									: undefined
 							: undefined
 					}
 				/>

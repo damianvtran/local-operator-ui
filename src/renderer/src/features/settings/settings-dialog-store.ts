@@ -109,11 +109,11 @@ export const useSettingsDialogStore = create<SettingsDialogState>()(
 	}),
 );
 
-/** Open Settings from anywhere, including non-React modules (voice, tour). */
+/** Open Settings from anywhere, including non-React modules (voice, inline UI cards). */
 export const openSettings = (target?: SettingsTarget): void =>
 	useSettingsDialogStore.getState().openSettings(target);
 
-/** Switch the open dialog's panel (the tour's `beforeShowPromise`). */
+/** Switch the open dialog's panel. */
 export const showSettingsPanel = (id: SettingsPanelId): void =>
 	useSettingsDialogStore.getState().showPanel(id);
 

@@ -371,6 +371,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/renderer/src/features/chat/canonical/clipped-row-model.ts",
 	"src/renderer/src/features/chat/canonical/harness-chrome.ts",
 	"src/renderer/src/features/chat/canonical/image-gen-card-model.ts",
+	"src/renderer/src/features/chat/canonical/inline-ui-parts.ts",
 	"src/renderer/src/features/chat/canonical/journal-order.ts",
 	// The fold model's music-job predicates; dependency-free by design (R16-1).
 	"src/renderer/src/features/chat/canonical/music-gen-tool.ts",

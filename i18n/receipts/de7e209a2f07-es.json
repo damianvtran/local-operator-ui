@@ -1,0 +1,111 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-es",
+  "locale": "es",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+  },
+  "checks": "tú register consistent; neutral Spanish (equipo, archivo, teléfono); infinitive action labels; inverted ¿…? present; Local Operator/API/ID//aida resume verbatim; IntlMessageFormat 80/80 pass; NFC; ui.settings.tour.* removed.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "es": "9f0a2bf8988ff6369a13f83112a4afea7bddc216223c31aba3659c83583f98e7"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "es": "fbdc0eaf141f2599b18a977d52a9b1821194374654511741ed68c00206122645"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "es": "5428e9d3ee5c8ce64e82a4c1d0d8687b307ecfde6c3d2de546ab7047226fa122"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.installer.dialog.setup_failed_message",
+          "current": "Tu entorno y tus datos anteriores se han conservado. Vuelve a intentar la configuración para iniciar esta versión de Local Operator.",
+          "issue": "“anteriores” shifts “existing” to “previous”, and “se han conservado” uses Peninsular present perfect while sibling installer/setup_cause strings use neutral preterite (“se detuvo”, “no se tocó”, “se quedó”).",
+          "suggestion": "Tu entorno y tus datos existentes se conservaron. Vuelve a intentar la configuración para iniciar esta versión de Local Operator."
+        }
+      ]
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "es": "c64b4ec783ecdc40796095348082c927a45c63a921c2b91c88892741be921dd7"
+      },
+      "findings": []
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "es": "f1f6777efba43accb71ce8148f52fbc68d5e40d6f0276ee57081d78e440e9951"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "es": "68d2745a1d06b6d04386cc2e2a9628760b5a1d94fab665eefabcf628a8c2b362"
+      },
+      "findings": [
+        {
+          "severity": "MINOR",
+          "key": "ui.onboarding.default_model.error.load_failed",
+          "current": "No se pudieron cargar tus proveedores ni los ajustes de configuración.",
+          "issue": "English “your provider or configuration settings” refers to provider settings or configuration settings rather than “your providers” separately from settings.",
+          "suggestion": "No se pudieron cargar los ajustes de proveedores ni de configuración."
+        },
+        {
+          "severity": "NIT",
+          "key": "ui.onboarding.default_model.error.models_failed",
+          "current": "No se pudo cargar la lista de modelos. Reintenta cargar los modelos o escribe un ID de modelo directamente abajo.",
+          "issue": "“Reintenta cargar los modelos” is slightly stiff and diverges mildly from the button label “Volver a cargar modelos”.",
+          "suggestion": "No se pudo cargar la lista de modelos. Vuelve a intentar cargar los modelos o escribe un ID de modelo directamente abajo."
+        }
+      ]
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "es": "d1bfaf3dbfbc712401f6b3d810f423b6936164a1f671d5c61364cd1371c655e1"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "es": "70c2538d4c97d167dbd62f98300194ff3caccf9ca618cd396e055add0523897d"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "es": "1e7503e0ec2fb6053e7f72bae1d671bc55f2a861b5ea5bd950992c4aa0fcda50"
+      },
+      "findings": []
+    }
+  }
+}

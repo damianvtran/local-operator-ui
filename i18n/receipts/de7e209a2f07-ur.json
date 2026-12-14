@@ -1,0 +1,96 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "de7e209a2f07-ur",
+  "locale": "ur",
+  "date": "2026-12-14",
+  "head": "dced3898b824d101dc298c9ac0be5067880b86e0",
+  "scope": "80 added/changed keys across 9 namespaces (plus removal verification of ui.settings.tour.*)",
+  "references": {
+    "glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+  },
+  "checks": "آپ polite register consistent; Urdu punctuation (۔ ، ؟ ؛) verified; zero manual bidi control characters, zero Devanagari, zero Arabic-only kaf/yeh/heh slips; ur-activation/bidi-isolation/rtl-code-tokens pass; ui.settings.tour.* removed. INFO (runtime code, not a catalogue defect): src/i18n/bidi.ts isolateSigils stops at whitespace so multi-word slash command /aida resume in ui.notices.aida.paused_hello paints visually as `resume /aida` under fribidi --rtl (same pre-existing runtime limitation as /aida pause in ui.chat.run_details.wake.managed_note); catalogue itself is compliant because manual bidi marks are forbidden in ur catalogues.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+        "ur": "326e046b844e33ba26abe50829042ecf98cec32e314685895d57de550f596aa8"
+      },
+      "findings": [
+        {
+          "severity": "NIT",
+          "key": "ui.chat.canonical.inline_ui.preferences.empty_hint",
+          "current": "جاری رکھنے کے لیے کم از کم ایک خانے کا جواب دیں۔",
+          "issue": "“خانے کا جواب دیں” (“answer a field”) is slightly literal; “خانے میں جواب دیں” or “خانہ پُر کریں” reads more idiomatically.",
+          "suggestion": "جاری رکھنے کے لیے کم از کم ایک خانے میں جواب دیں۔"
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "e7a0bee5dd8d2a7cff1ea5ef35887793d454ec705d2c0ff9960d892481e2a9c5",
+        "ur": "97be8c3f23e7db634cb978c061879ecd9ac535dcd4f7244c031cebc4e8e9c6e3"
+      },
+      "findings": []
+    },
+    "ui.installer": {
+      "status": "passed",
+      "sha256": {
+        "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+        "ur": "5549dc7d3d98854aaa3df84ec66326edfdd626a3087c1d53574ec096964aab34"
+      },
+      "findings": []
+    },
+    "ui.installer.setup_cause": {
+      "status": "passed",
+      "sha256": {
+        "en": "b260a40ea28cf9f86fb0ab5f691d8b384187e1b9aae6e94ba7d9be33f953620f",
+        "ur": "8969e6b6fa1b640ae201ac22bbda77c9ae98fe06c75964f91d50ac195d9f4b0b"
+      },
+      "findings": []
+    },
+    "ui.notices": {
+      "status": "passed",
+      "sha256": {
+        "en": "7241c401721e3a27daabb1f041f11fb7a918d491bb2183f4209cf6a693ccb81c",
+        "ur": "82dc768a8ff1e2a451f023d94597b4e6812fb1f62445e173daab3a21ba203e4b"
+      },
+      "findings": []
+    },
+    "ui.onboarding": {
+      "status": "passed",
+      "sha256": {
+        "en": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+        "ur": "7b3eb63e8a6f07f97384c9a7c544ff296c77f23ca4ad32ae621b253498246250"
+      },
+      "findings": []
+    },
+    "ui.providers": {
+      "status": "passed",
+      "sha256": {
+        "en": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+        "ur": "9387bad1e1f76fb624b641cb1aade966921d4e16a4d891cb329546c28941d491"
+      },
+      "findings": []
+    },
+    "ui.recovery": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5ad188f0abf920ff95914d43c959546d43f6be468d6fd0a18b6035b2f17d87a",
+        "ur": "f6eafa6835c234129fde20799d0317e644305bde6c0d7802ca76c12e1e6f36dc"
+      },
+      "findings": []
+    },
+    "ui.settings": {
+      "status": "passed",
+      "sha256": {
+        "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+        "ur": "68bab7ca6b4db7c0a7cd6caa703edfa243e83c4eca9b41f48238a80caa27482e"
+      },
+      "findings": []
+    }
+  }
+}

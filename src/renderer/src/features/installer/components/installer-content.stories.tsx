@@ -215,6 +215,7 @@ export const Failure: Story = {
 			},
 			onCancel: noop,
 			onRetry: noop,
+			onOpenLogs: noop,
 		}),
 };
 
@@ -247,6 +248,7 @@ export const FailureFallback: Story = {
 			},
 			onCancel: noop,
 			onRetry: noop,
+			onOpenLogs: noop,
 		}),
 };
 
@@ -285,6 +287,7 @@ export const FailureBeforePhase: Story = {
 			},
 			onCancel: noop,
 			onRetry: noop,
+			onOpenLogs: noop,
 		}),
 };
 

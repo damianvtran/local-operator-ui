@@ -45,6 +45,10 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 
 import {
+	AidaWakeStatus,
+	type AidaWakeStatusProps,
+} from "@features/aida/aida-wake-status";
+import {
 	FlagLine,
 	FlagLinesProvider,
 	useFlaggedItem,
@@ -260,6 +264,7 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import { InlineUiProvider } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -729,6 +734,18 @@ function planRowIds(runs: readonly RunCollapsePlan[]): Set<string> {
 export type CanonicalTranscriptProps = {
 	/** Supplied only by a writable local session. Child and library panes reset it. */
 	providerRecovery?: ProviderRecovery | null;
+	/**
+	 * Inline status/recovery surface when Aida's empty conversation is actively
+	 * waking, thinking, paused, held in another window, failed, or stalled.
+	 */
+	aidaWake?: Omit<AidaWakeStatusProps, "footWorking"> | null;
+	/**
+	 * Send handler for interactive inline generative UI cards (`actions` prompt
+	 * tiles and `preferences` cards). Omitted on read-only or unavailable panes.
+	 */
+	onSendPrompt?: (
+		text: string,
+	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -5351,6 +5368,8 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 );
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
+	aidaWake = null,
+	onSendPrompt,
 	frontend,
 	transcript,
 	inlineAskFeed,
@@ -6902,6 +6921,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * the length of the hold. See `transcript-pane.ts`.
 		 */
 		filterHeld: holdFiltering,
+		aidaWake: Boolean(aidaWake) && transcript.records.length === 0,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
 	useLayoutEffect(() => {
@@ -10438,6 +10458,24 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								isSmallView={isSmallView}
 							/>
 						)}
+						{aidaWake &&
+							transcript.records.length === 0 &&
+							!missing &&
+							!holdFiltering && (
+								<AidaWakeStatus
+									{...aidaWake}
+									footWorking={
+										footWorking
+											? {
+													activity: footWorking.activity,
+													phase: footWorking.phase,
+													startedAt: footWorking.startedAt,
+													clock: footWorking.clock,
+												}
+											: null
+									}
+								/>
+							)}
 						{/* Durable pages, then the local window, then the proven start.
 						    Omit the empty box in a fresh short view; once the reserve has
 						    been used, keep it independent of the marker's visibility. */}
@@ -11225,11 +11263,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	return (
 		<FlagLinesProvider sessionId={sessionId}>
-			<ChecklistContext.Provider value={checklist}>
-				<ToolFileCanvas.Provider value={toolCanvas}>
-					{transcriptColumn}
-				</ToolFileCanvas.Provider>
-			</ChecklistContext.Provider>
+			<InlineUiProvider onSendPrompt={onSendPrompt}>
+				<ChecklistContext.Provider value={checklist}>
+					<ToolFileCanvas.Provider value={toolCanvas}>
+						{transcriptColumn}
+					</ToolFileCanvas.Provider>
+				</ChecklistContext.Provider>
+			</InlineUiProvider>
 		</FlagLinesProvider>
 	);
 };

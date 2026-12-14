@@ -17,6 +17,9 @@ export function AgentMessagesOnboarding({
 }: { blocked: boolean; sessionId: string | null }) {
 	const { accountId, snapshot, model } = useAgentMessages();
 	const seen = useAgentMessagesOnboardingStore((state) => state.seen);
+	const setDialogOpen = useAgentMessagesOnboardingStore(
+		(state) => state.setDialogOpen,
+	);
 	const context = agentMessagesOnboardingContext(snapshot.status, accountId);
 	const open = Boolean(
 		context &&
@@ -32,6 +35,10 @@ export function AgentMessagesOnboarding({
 	useLayoutEffect(() => {
 		model.setBlocked(blocked);
 	});
+	useLayoutEffect(() => {
+		setDialogOpen(open);
+		return () => setDialogOpen(false);
+	}, [open, setDialogOpen]);
 	useSuppressBrowserView(open, "onboarding", "agent-messages");
 	// Unknown/A/G/signed-out have NO nodes, strings, upsell or loading skeleton.
 	// Existing onboarding and credit prompts own priority, without recording an

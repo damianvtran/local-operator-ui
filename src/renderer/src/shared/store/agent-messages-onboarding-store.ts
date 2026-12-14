@@ -18,6 +18,9 @@ type AgentMessagesOnboardingState = {
 	 * back. Only written after the runtime accepted the dismissal.
 	 */
 	defaultOnDismissed: Record<string, true>;
+	/** Non-persisted live flag indicating the onboarding dialog is currently open. */
+	isDialogOpen: boolean;
+	setDialogOpen: (open: boolean) => void;
 	markSeen: (accountId: string, tenantId: string) => void;
 	markDefaultOnDismissed: (accountId: string, tenantId: string) => void;
 };
@@ -33,6 +36,11 @@ export const useAgentMessagesOnboardingStore =
 			(set) => ({
 				seen: {},
 				defaultOnDismissed: {},
+				isDialogOpen: false,
+				setDialogOpen: (open) =>
+					set((state) =>
+						state.isDialogOpen === open ? state : { isDialogOpen: open },
+					),
 				markDefaultOnDismissed: (accountId, tenantId) =>
 					set((state) => ({
 						defaultOnDismissed: {

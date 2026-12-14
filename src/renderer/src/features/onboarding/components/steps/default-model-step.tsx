@@ -26,7 +26,7 @@ import { useDesktopProviders } from "@shared/api/local-operator/desktop-hooks";
 import { Spinner } from "@shared/components/common/spinner";
 import { HostingSelect } from "@shared/components/hosting/hosting-select";
 import { ModelSelect } from "@shared/components/hosting/model-select";
-import { Alert, Button } from "@shared/components/ui";
+import { Alert, AlertDescription, Button } from "@shared/components/ui";
 import { useModels } from "@shared/hooks/use-models";
 import { useUpdateConfig } from "@shared/hooks/use-update-config";
 import { t } from "@shared/i18n";
@@ -114,9 +114,16 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 	const config = useDefaultModel();
 	const updateConfig = useUpdateConfig();
 	const [editing, setEditing] = useState(false);
+	/**
+	 * Local hosting selection when the user switches to a provider whose cached
+	 * model catalogue is empty so `HostingSelect` doesn't silently snap back
+	 * before they type or refresh a model ID.
+	 */
+	const [pendingHosting, setPendingHosting] = useState<string | null>(null);
 
+	const loadFailed = (providers.isError && !providers.data) || config.isError;
 	const choice =
-		providers.isLoading || config.isLoading
+		loadFailed || providers.isLoading || config.isLoading
 			? null
 			: chooseDefaultModel(providers.data ?? [], config);
 	/*
@@ -145,6 +152,8 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 		void refreshModels();
 	}, []);
 	const modelsReady = useModelsStore((state) => state.isInitialized);
+	const modelsLoading = useModelsStore((state) => state.isLoading);
+	const modelsError = useModelsStore((state) => state.error);
 	const storeModels = useModelsStore((state) => state.models);
 	const catalogueProviders = useMemo(() => {
 		const ids = new Set<string>();
@@ -167,11 +176,29 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 				choice,
 				hosting: config.hosting,
 				model: config.model,
-				catalogue: { ready: modelsReady, providers: catalogueProviders },
+				pendingHosting,
+				loadFailed,
+				catalogue: {
+					ready: modelsReady,
+					failed: Boolean(modelsError),
+					providers: catalogueProviders,
+				},
 			}),
-		[choice, config.hosting, config.model, modelsReady, catalogueProviders],
+		[
+			choice,
+			config.hosting,
+			config.model,
+			pendingHosting,
+			loadFailed,
+			modelsReady,
+			modelsError,
+			catalogueProviders,
+		],
 	);
 	const { shownProvider, write, block, noCatalogue, modelToWrite } = plan;
+	const activeHosting = pendingHosting ?? shownProvider;
+	const activeModel = modelToWrite;
+	const modelsFetchFailed = !modelsReady && Boolean(modelsError);
 	/*
 	 * The model this Local Operator can name for a provider, in the same preference
 	 * order the plan uses: what the catalogue marks recommended first, then its own
@@ -187,7 +214,7 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 		[],
 	);
 	const shownRow =
-		(providers.data ?? []).find((row) => row.id === shownProvider) ?? null;
+		(providers.data ?? []).find((row) => row.id === activeHosting) ?? null;
 
 	// Registered from an effect, never during render: the parent holds it in a
 	// ref and runs it when Continue is pressed, so what the step SHOWS is what
@@ -209,6 +236,31 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 		return () => onBlockReason(null);
 	}, [onBlockReason, block]);
 
+	if (loadFailed) {
+		return (
+			<div className="onboarding-glass flex flex-col gap-3 p-5">
+				<Alert variant="danger">
+					<AlertDescription>
+						{t("ui.onboarding.default_model.error.load_failed")}
+					</AlertDescription>
+					<div className="pt-2">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								void providers.refetch();
+								void config.refetch();
+							}}
+						>
+							{t("ui.onboarding.default_model.error.retry")}
+						</Button>
+					</div>
+				</Alert>
+			</div>
+		);
+	}
+
 	if (choice === null) {
 		return (
 			<div className="onboarding-glass flex items-center justify-center gap-3 py-8">
@@ -223,16 +275,21 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 	const editor = (
 		<div className="flex flex-col gap-4">
 			<HostingSelect
-				value={shownProvider}
+				value={activeHosting}
 				/*
-				 * The field's own write carries a MODEL, or it does not happen. It used to
-				 * save `{ hosting }` alone, which is the second way the first run could
-				 * leave a model-less config behind (U14's reproducer counted the daemon's
-				 * own `PATCH /v1/config` after this control ran).
+				 * Save `{ hosting, model_name }` atomically whenever a preferred model
+				 * is cached; when the chosen provider has no cached catalogue yet
+				 * (Ollama / OpenRouter / newly connected), hold the selection locally
+				 * and let the user pick/type a model below instead of silently reverting.
 				 */
 				onSave={async (value) => {
 					const preferred = preferredModelForHosting(value);
-					if (!preferred) return;
+					if (!preferred) {
+						setPendingHosting(value);
+						setEditing(true);
+						return;
+					}
+					setPendingHosting(null);
 					await updateConfig.mutateAsync({
 						hosting: value,
 						model_name: preferred,
@@ -244,16 +301,24 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 				emptyHelperText={t("ui.onboarding.default_model.empty_helper")}
 			/>
 			<ModelSelect
-				value={modelToWrite}
+				value={activeModel}
 				/*
 				 * The provider being SHOWN, not the one that happens to be saved:
 				 * on a released backend nothing is saved yet, and an empty id is
 				 * what made the picker say "Select a hosting provider first"
 				 * directly under a filled provider field (code round 1 M2).
 				 */
-				hostingId={shownProvider}
+				hostingId={activeHosting}
 				onSave={async (value) => {
-					await updateConfig.mutateAsync({ model_name: value });
+					// Write both hosting and model_name together so config never ends up
+					// with a mismatched hosting/model pair.
+					const targetHosting = activeHosting || shownProvider;
+					await updateConfig.mutateAsync(
+						targetHosting
+							? { hosting: targetHosting, model_name: value }
+							: { model_name: value },
+					);
+					setPendingHosting(null);
 				}}
 				allowCustom={true}
 				allowDefault={false}
@@ -268,6 +333,24 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 	 */
 	return (
 		<div className="onboarding-glass flex flex-col gap-5 p-5">
+			{modelsFetchFailed ? (
+				<Alert variant="warning">
+					<AlertDescription>
+						{t("ui.onboarding.default_model.error.models_failed")}
+					</AlertDescription>
+					<div className="pt-2">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={modelsLoading}
+							onClick={() => void refreshModels()}
+						>
+							{t("ui.onboarding.default_model.error.retry_models")}
+						</Button>
+					</div>
+				</Alert>
+			) : null}
 			{noCatalogue ? (
 				/*
 				 * THE SENTENCE SAYS WHAT CONTINUE WILL DO, because what it does is the
@@ -277,15 +360,36 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 				 * U14: `hosting: openrouter, model_name: ''` and a first message that
 				 * never reached a completion endpoint).
 				 */
-				<p className="text-ink-dim text-meta">
-					{t("ui.onboarding.default_model.nothing_saved", {
-						brand: shownRow
-							? brandOf(shownRow)
-							: t("ui.onboarding.default_model.provider_fallback"),
-					})}
-				</p>
+				<div className="flex flex-col gap-2">
+					<p className="text-ink-dim text-meta">
+						{t("ui.onboarding.default_model.nothing_saved", {
+							brand: shownRow
+								? brandOf(shownRow)
+								: t("ui.onboarding.default_model.provider_fallback"),
+						})}
+					</p>
+					<div className="flex flex-wrap items-center gap-3">
+						<p className="text-ink-muted text-meta">
+							{t("ui.onboarding.default_model.custom_hint")}
+						</p>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={modelsLoading}
+							onClick={() => void refreshModels()}
+						>
+							{t("ui.onboarding.default_model.refresh_models")}
+						</Button>
+					</div>
+				</div>
 			) : null}
-			{editing || choice.kind === "choose" ? (
+			{editing ||
+			choice.kind === "choose" ||
+			(choice.kind === "applied" && !choice.model) ||
+			noCatalogue ||
+			modelsFetchFailed ||
+			pendingHosting !== null ? (
 				editor
 			) : (
 				<DefaultModelSummary

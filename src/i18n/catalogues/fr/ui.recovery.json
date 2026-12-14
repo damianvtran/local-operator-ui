@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "Même résultat · vérifié à {time}",
 	"ui.recovery.local.copy": "Copier",
 	"ui.recovery.local.alternative_body": "Vous préférez ne pas exécuter de modèles sur cet ordinateur ? Un compte Radient ne demande aucune configuration.",
-	"ui.recovery.local.use_radient": "Utiliser plutôt un compte Radient"
+	"ui.recovery.local.use_radient": "Utiliser plutôt un compte Radient",
+	"ui.recovery.send.use_local_failed_detail": "Impossible de configurer {brand} pour les conversations : {detail}",
+	"ui.recovery.local.retry_use": "Réessayer"
 }

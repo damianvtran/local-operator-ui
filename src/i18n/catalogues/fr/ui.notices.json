@@ -106,5 +106,9 @@
 	"ui.notices.aida.paused": "Aida est en pause.",
 	"ui.notices.aida.active": "Aida est active.",
 	"ui.notices.aida.account_required": "{name} vous saluera dès qu’un compte IA sera connecté. Connectez-en un depuis la conversation pour commencer.",
-	"ui.notices.aida.open_fallback": "La conversation de {name} n’a pas pu être ouverte. Une nouvelle conversation a donc été ouverte à la place. {detail}"
+	"ui.notices.aida.open_fallback": "La conversation de {name} n’a pas pu être ouverte. Une nouvelle conversation a donc été ouverte à la place. {detail}",
+	"ui.notices.aida.disabled_sentence": "La cheffe de cabinet est désactivée sur cette installation.",
+	"ui.notices.aida.held_other_window": "{name} est déjà ouverte dans une autre fenêtre ; elle vous dira donc bonjour là-bas.",
+	"ui.notices.aida.paused_hello": "{name} est en pause ; elle vous dira bonjour quand vous la reprendrez : saisissez /aida resume.",
+	"ui.notices.aida.open_missing_session": "La conversation de {name} n’a pas pu être ouverte."
 }

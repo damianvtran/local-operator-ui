@@ -22,6 +22,7 @@
 
 /** The one fact about a provider the decision reads. */
 export type CensusProvider = {
+	id?: string;
 	local: boolean;
 	credential_optional: boolean;
 	configured: boolean;
@@ -62,19 +63,68 @@ export function hasConnectedProvider(providers: CensusProvider[]): boolean {
 	);
 }
 
+/**
+ * Whether a local / credential-optional provider (Ollama, LM Studio, vLLM,
+ * llama.cpp) is actively configured as the default hosting. Local rows always
+ * report `configured: true` unconditionally, so only an explicit `hosting`
+ * match proves the user actually chose that local runtime.
+ */
+export function hasConfiguredLocalHosting(
+	providers: readonly CensusProvider[],
+	hosting: string | null | undefined,
+): boolean {
+	const trimmed = hosting?.trim();
+	if (!trimmed) return false;
+	return providers.some(
+		(provider) =>
+			provider.id === trimmed &&
+			(provider.local || provider.credential_optional),
+	);
+}
+
 export function decideFirstTimeUser(input: {
 	onboardingComplete: boolean;
 	census: CensusInput;
 	legacy: LegacyCredentialsInput;
+	/** Configured default hosting from `/v1/config`, if read. */
+	configuredHosting?: string | null;
+	/** Configured default model from `/v1/config`, if read. */
+	configuredModel?: string | null;
+	/**
+	 * True while `/v1/config` is still loading. Keeps a returning local-only
+	 * user (e.g. Ollama) from briefly resolving to `"first_time"` if the provider
+	 * census arrives before `/v1/config`.
+	 */
+	configLoading?: boolean;
+	/**
+	 * True when onboarding was actively started in this profile and has not yet
+	 * been completed (e.g. reload right after connecting a provider on Step 1).
+	 * Resumes the wizard cleanly instead of abandoning Steps 2-4.
+	 */
+	midOnboarding?: boolean;
 }): FirstTimeDecision {
 	if (input.onboardingComplete) return "returning";
+	if (input.midOnboarding === true) return "first_time";
 
 	if (input.census.status === "loading") return "pending";
 	if (input.census.status === "failed") return "pending";
 	if (input.census.status === "ready") {
-		return hasConnectedProvider(input.census.providers)
-			? "returning"
-			: "first_time";
+		if (hasConnectedProvider(input.census.providers)) {
+			return "returning";
+		}
+		if (
+			hasConfiguredLocalHosting(
+				input.census.providers,
+				input.configuredHosting,
+			) &&
+			Boolean(input.configuredModel?.trim())
+		) {
+			return "returning";
+		}
+		if (input.configLoading === true) {
+			return "pending";
+		}
+		return "first_time";
 	}
 
 	// Census not offered (old or unmanaged backend): the open credentials

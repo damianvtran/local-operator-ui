@@ -846,5 +846,31 @@
 			"name": "User-configurable assistant name",
 			"detail": "Already user-facing error explanation; do not translate again"
 		}
+	},
+	"ui.notices.aida.disabled_sentence": {
+		"role": "Status notice when Aida is disabled on this install (deliberately name-free for mini view)",
+		"tone": "Factual, neutral"
+	},
+	"ui.notices.aida.held_other_window": {
+		"role": "Info notice when another Local Operator window owns Aida's live session",
+		"tone": "Calm, informative",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.notices.aida.paused_hello": {
+		"role": "Info notice when Aida is paused and her first-run greeting is waiting",
+		"tone": "Helpful, factual",
+		"note": "Keep the slash command /aida resume verbatim.",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
+	},
+	"ui.notices.aida.open_missing_session": {
+		"role": "Error message when opening Aida returned no session identifier",
+		"tone": "Factual",
+		"placeholders": {
+			"name": "The chief of staff display name, usually Aida"
+		}
 	}
 }

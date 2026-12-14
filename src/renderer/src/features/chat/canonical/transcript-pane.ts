@@ -269,6 +269,13 @@ export type TranscriptPaneView = {
 	 */
 	missing?: boolean;
 	stale?: boolean;
+	/**
+	 * Aida's empty conversation is actively presenting her first-run wake /
+	 * thinking / recovery surface. Outranks the generic hydration placeholder
+	 * and keeps the pane uncollapsed so the user clearly sees Aida's status
+	 * rather than generic starter chips behind a collapsed scroller.
+	 */
+	aidaWake?: boolean;
 };
 
 /**
@@ -295,7 +302,8 @@ export type TranscriptPaneView = {
 export function transcriptPaneHoldsPlaceholder(
 	view: TranscriptPaneView,
 ): boolean {
-	if (view.admittedSend || paneStatement(view)) return false;
+	if (view.admittedSend || view.aidaWake === true || paneStatement(view))
+		return false;
 	/*
 	 * `recordCount > 0` IS PART OF THE TERM (agent review round 2, R7): the held
 	 * claim exists because rows are being WITHHELD, and a pane with nothing to
@@ -326,6 +334,7 @@ export function transcriptPaneCollapses(view: TranscriptPaneView): boolean {
 	return (
 		view.recordCount === 0 &&
 		!view.admittedSend &&
+		view.aidaWake !== true &&
 		!transcriptPaneHoldsPlaceholder(view) &&
 		!canonicalTranscriptSpeaks(view)
 	);

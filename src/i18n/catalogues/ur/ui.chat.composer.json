@@ -95,5 +95,6 @@
 	"ui.chat.composer.dictated_away.draft_label": "نئی چیٹ",
 	"ui.chat.composer.dictated_away.untitled_chat": "بلا عنوان چیٹ",
 	"ui.chat.composer.dictated_away.origin_gone": "“{title}” کو نہیں بھیجا گیا: وہ چیٹ اب موجود نہیں، اس لیے لکھوایا ہوا متن بھی ضائع ہو گیا۔",
-	"ui.chat.composer.dictated_away.origin_gone_body": "نہیں بھیجا گیا: وہ چیٹ اب موجود نہیں، اس لیے لکھوایا ہوا متن بھی ضائع ہو گیا۔"
+	"ui.chat.composer.dictated_away.origin_gone_body": "نہیں بھیجا گیا: وہ چیٹ اب موجود نہیں، اس لیے لکھوایا ہوا متن بھی ضائع ہو گیا۔",
+	"ui.chat.composer.placeholder.aida_waking": "{name} کو کسی بھی وقت جواب دیں…"
 }

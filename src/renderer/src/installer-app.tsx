@@ -9,7 +9,7 @@ import { InstallerContent } from "./features/installer/components/installer-cont
  */
 export const InstallerApp: React.FC = () => {
 	return (
-		<div className="flex h-screen w-screen overflow-hidden bg-canvas">
+		<div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas">
 			<InstallerContent />
 		</div>
 	);

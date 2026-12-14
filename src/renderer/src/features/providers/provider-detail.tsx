@@ -33,6 +33,7 @@ import {
 	DesktopControlError,
 	desktopResult,
 	openAuthorization,
+	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
 import type {
 	AuthOperation,
@@ -168,6 +169,7 @@ const LocalProviderReachability: FC<{
 	 */
 	const defaults = useDefaultModel();
 	const makeDefault = useMakeLocalDefault();
+	const queryClient = useQueryClient();
 	const inUse =
 		defaults.hosting === provider.id ? (defaults.model ?? "") : null;
 	const [testing, setTesting] = useState(false);
@@ -201,7 +203,13 @@ const LocalProviderReachability: FC<{
 		setCheckedAt(Date.now());
 		setFailedChecks((count) => (next.kind === "ready" ? 0 : count + 1));
 		setTesting(false);
-	}, [providerId, baseUrl]);
+		if (next.kind === "ready") {
+			// Refresh cached model lists when a local runtime comes online or after
+			// `ollama pull` so newly pulled models immediately populate pickers.
+			void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
+			void useModelsStore.getState().fetchModels(apiConfig.baseUrl, true);
+		}
+	}, [providerId, baseUrl, queryClient]);
 
 	// A different provider row reuses this component, so the verdict is reset
 	// and re-asked per provider rather than left beside the new name.
@@ -1400,9 +1408,12 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 			// acts on next either way.
 			rememberKey({
 				error:
-					error instanceof DesktopControlError || error instanceof Error
+					error instanceof DesktopControlError
 						? error.message
-						: t("ui.providers.provider_detail.the_key_could_not_be_saved"),
+						: userFacingMessage(
+								error,
+								t("ui.providers.provider_detail.the_key_could_not_be_saved"),
+							),
 			});
 		} finally {
 			setKeySaving(false);
@@ -1425,9 +1436,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 			setRemoveStep("idle");
 		} catch (error) {
 			setRemoveError(
-				error instanceof Error && error.message
-					? error.message
-					: t("ui.providers.stored_key.remove_failed"),
+				userFacingMessage(error, t("ui.providers.stored_key.remove_failed")),
 			);
 			setRemoveStep("idle");
 		}
@@ -1603,7 +1612,14 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		return (
 			<div className="flex flex-col gap-4">
 				{methodTabs}
-				<div className="flex flex-col gap-2" data-sign-in-state="api-key">
+				<form
+					className="flex flex-col gap-2"
+					data-sign-in-state="api-key"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (keyValue.trim() && !keySaving) void saveKey();
+					}}
+				>
 					<Label htmlFor={`key-${provider.id}`}>
 						{t("ui.providers.provider_catalog.api_key")}
 					</Label>
@@ -1640,10 +1656,10 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 					</p>
 					<div>
 						<Button
+							type="submit"
 							variant="primary"
 							size="sm"
 							disabled={!keyValue.trim() || keySaving}
-							onClick={() => void saveKey()}
 						>
 							{keySaving ? <Spinner size="sm" /> : null}
 							{keySaving
@@ -1654,6 +1670,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 						</Button>
 						{provider.has_credential && removeStep === "idle" ? (
 							<Button
+								type="button"
 								variant="ghost"
 								size="sm"
 								className="ml-2"
@@ -1667,6 +1684,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 						<div className="flex flex-wrap items-center gap-2 text-body-sm">
 							<span>{t("ui.providers.stored_key.remove_confirm")}</span>
 							<Button
+								type="button"
 								variant="danger"
 								size="sm"
 								disabled={removeStep === "busy"}
@@ -1676,6 +1694,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 								{t("ui.providers.stored_key.remove_yes")}
 							</Button>
 							<Button
+								type="button"
 								variant="ghost"
 								size="sm"
 								disabled={removeStep === "busy"}
@@ -1690,7 +1709,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 							{removeError}
 						</p>
 					) : null}
-				</div>
+				</form>
 			</div>
 		);
 	}
