@@ -26,6 +26,7 @@ import {
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
 import { asksOutstandingLabel } from "../ask-queue";
+import { FIRST_SEND, type SidebarRow } from "../chat-list-sections";
 import {
 	RESTING_CODES,
 	backgroundWorkClause,
@@ -205,7 +206,7 @@ export function BackgroundWorkLane({ className }: { className?: string }) {
 
 /**
  * The status label both the sidebar's tooltip/accessible name and the Stop
- * picker read, with the one translated exception.
+ * picker read, with translated resting and local startup labels.
  *
  * `status.label` is a WIRE label, not copy: the backend's resting code
  * `recent` carries the English word "Recent" (core `session/catalog.py`).
@@ -216,10 +217,13 @@ export function BackgroundWorkLane({ className }: { className?: string }) {
  * here would make a second source of truth.
  */
 export function statusLabelText(
-	row: Pick<CanonicalSessionRow, "status" | "attention">,
+	row: Pick<SidebarRow, "status" | "attention" | typeof FIRST_SEND>,
 ): string | undefined {
 	if (retainedFailure(row))
 		return t("ui.chat.canonical.notice.stopped_with_error");
+	// Describe the local press, not an idle create. Real work/gates win.
+	if (row[FIRST_SEND] && KNOWN_RESTING.has(row.status?.code ?? "recent"))
+		return t("ui.chat.header.starting_session");
 	if (row.status?.code === "recent") return t("ui.chat.sidebar.row.recent");
 	return row.status?.label;
 }

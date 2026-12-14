@@ -5220,9 +5220,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		/** The row's own name, used by the archive control's accessible name and tooltip
 		 * and by the marker's `sr-only` sentence: one string, so the two channels cannot
 		 * name the same row differently. */
-		const label = start
-			? firstSendTitle(start)
-			: conversationTitleForDisplay(row.title);
+		const label =
+			firstSendTitle(start, row) ?? conversationTitleForDisplay(row.title);
 		if (start && !start.sessionId) {
 			// Same footprint as the session button. Before create, no server
 			// action (including hover prewarm) has a session to address.

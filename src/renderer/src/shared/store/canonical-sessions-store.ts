@@ -94,7 +94,11 @@ import {
 	targetDraftEntryKey,
 } from "../../features/chat/draft-target-entry";
 import {
+	FIRST_SEND_NAME,
+	type FirstSendName,
 	type FirstSends,
+	firstSendName,
+	headCanSettleFirstSend,
 	openerLabel,
 	reconcileFirstSends,
 	sessionStart,
@@ -285,6 +289,8 @@ import {
 
 export type CanonicalSessionRow = {
 	session_id: string;
+	/** Local display guard only; never a title to journal or serialize. */
+	[FIRST_SEND_NAME]?: FirstSendName;
 	title?: string | null;
 	cwd?: string | null;
 	updated_at?: number | null;
@@ -6255,8 +6261,9 @@ type CanonicalSessionsState = {
 function mergeRow(
 	current: CanonicalSessionRow | undefined,
 	incoming: CanonicalSessionRow,
+	liveTitle = false,
 ): CanonicalSessionRow {
-	return {
+	const row = {
 		...current,
 		...incoming,
 		// Settled as a WHOLE, and before the guard: a spread cannot tell a stamp
@@ -6270,6 +6277,22 @@ function mergeRow(
 			incoming.session_id,
 		),
 	};
+	const name = current?.[FIRST_SEND_NAME];
+	if (name) {
+		// A completion frame can beat the naming worker. Only a catalogue
+		// confirmation with the actual reply, not a status-only update,
+		// can settle an otherwise unnamed completion to its fallback.
+		const confirmed =
+			current.status?.code === "complete" &&
+			incoming.status?.code === "complete" &&
+			incoming.preview?.trim();
+		row[FIRST_SEND_NAME] = firstSendName(
+			name,
+			row,
+			liveTitle ? "live" : confirmed ? "confirmed-reply" : undefined,
+		);
+	}
+	return row;
 }
 
 /** The sidebar's completion receipt set. Live work and decisions can
@@ -7229,13 +7252,28 @@ function withSessionInvariants(
 	// the same publication, never a corrective render or timer later.
 	if (record.sessions || record.drafts) {
 		const starts = record.firstSends ?? state.firstSends;
-		const next = reconcileFirstSends(
+		const { starts: next, released } = reconcileFirstSends(
 			starts,
 			record.drafts ?? state.drafts,
 			record.sessionsById ?? state.sessionsById,
+			state.sessionsById,
+			state.answerSeq,
 			record.head !== state.head ? record.head : undefined,
 		);
 		if (next !== starts) record = { ...record, firstSends: next };
+		if (released) {
+			// A steer or completion hands ordering back to the owner. Keep
+			// only the name guard on the row, in this same publication.
+			const sessions = (record.sessions ?? state.sessions).map((row) => {
+				const name = released.get(row.session_id);
+				return name ? { ...row, [FIRST_SEND_NAME]: name } : row;
+			});
+			record = {
+				...record,
+				sessions,
+				sessionsById: buildSessionsById(sessions),
+			};
+		}
 	}
 	return record;
 }
@@ -7940,12 +7978,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(state.activeSessionId === null
 									? []
 									: [state.activeSessionId]),
-								// A read issued before admission cannot disprove this create,
-								// including after the reader moved to a second new chat.
+								// Neither a partial page nor a read issued before admission
+								// can disprove this create, even after navigating away.
 								...Object.values(state.firstSends).flatMap((start) =>
 									start.sessionId &&
-									(start.admittedAt === undefined ||
-										start.admittedAt >= answerAt)
+									(!answerComplete || !headCanSettleFirstSend(start, answerAt))
 										? [start.sessionId]
 										: [],
 								),
@@ -9756,6 +9793,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								createId: draft.createRequestId,
 								warmId: draft.warmId,
 								sessionId: draft.sessionId,
+								coldCreate:
+									!draft.sessionId && !draft.warmId && !draft.peer
+										? {
+												listed: new Set(Object.keys(state.sessionsById)),
+												target: draft.target,
+											}
+										: undefined,
 								submittedAt: patch.submittedAt,
 								// Compare the visible echo, not the admission seam's
 								// expanded skills, file references, or credential payload.
@@ -10793,6 +10837,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 									[start.requestId]: {
 										...start,
 										sessionId: row.session_id,
+										coldCreate: undefined,
 										title: row.title ?? start.title,
 									},
 								}
@@ -10805,7 +10850,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						sessions: present
 							? state.sessions.map((item) =>
 									item.session_id === row.session_id
-										? mergeRow(item, row)
+										? mergeRow(item, row, !!row.title?.trim())
 										: item,
 								)
 							: [...state.sessions, row],

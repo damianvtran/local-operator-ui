@@ -101,10 +101,14 @@ export function resolveChatTitle(input: {
 }): string {
 	const { draftKey, draftSessionId, draftTarget, liveTitle, catalogueTitle } =
 		input;
-	if (draftKey && !draftSessionId)
+	if (draftKey && !draftSessionId) {
+		// A pressed draft already has a sidebar identity, even while create
+		// is pending. Only an unsent draft still names its target here.
+		if (input.firstSendTitle) return input.firstSendTitle;
 		return draftTarget
 			? t("ui.chat.header.new_chat_with", { target: draftTarget })
 			: t("ui.chat.header.new_chat");
+	}
 	if (!isBlankTitle(liveTitle)) return liveTitle as string;
 	if (input.firstSendTitle) return input.firstSendTitle;
 	if (!isBlankTitle(catalogueTitle)) return catalogueTitle as string;

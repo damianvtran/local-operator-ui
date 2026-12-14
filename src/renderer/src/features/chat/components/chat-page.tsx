@@ -4246,7 +4246,7 @@ function SessionPanel({
 	// would be told this conversation already has a name it chose for itself.
 	// See chat-title.ts for the TUI precedent both rules follow.
 	const firstSend = useCanonicalSessionsStore((state) =>
-		sessionId ? sessionStart(state.firstSends, sessionId) : undefined,
+		sessionStart(state.firstSends, sessionId, draft),
 	);
 	const title = resolveChatTitle({
 		draftKey,
@@ -4272,7 +4272,7 @@ function SessionPanel({
 			boundRow?.title ??
 			forgottenTitle ??
 			canonical.cachedFrontend?.conversation_title,
-		firstSendTitle: firstSend ? firstSendTitle(firstSend) : undefined,
+		firstSendTitle: firstSendTitle(firstSend, boundRow),
 	});
 	const view = useMemo(
 		() =>

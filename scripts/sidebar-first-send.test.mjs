@@ -20,6 +20,8 @@ const bundle = await build({
 		export * from "./src/renderer/src/features/chat/chat-list-sections";
 		export {pageOrder} from "./src/renderer/src/features/chat/chat-sidebar-view";
 		export {resolveChatTitle} from "./src/renderer/src/features/chat/chat-title";
+		export {statusLabelText, statusSpokenText, sessionStatusMark} from "./src/renderer/src/features/chat/components/chat-session-status";
+		export {t} from "@shared/i18n";
 		export {untargetedDraftRows} from "./src/renderer/src/features/chat/draft-rows";
 		export {__resetPendingSends} from "@shared/hooks/use-canonical-session";
 	`,
@@ -46,7 +48,12 @@ const {
 	sectionRows,
 	pageOrder,
 	firstSendTitle,
+	sessionStart,
 	resolveChatTitle,
+	statusLabelText,
+	statusSpokenText,
+	sessionStatusMark,
+	t,
 	openerLabel,
 	runningOrderMs,
 	untargetedDraftRows,
@@ -142,9 +149,8 @@ function rail() {
 		...Object.entries(sections).flatMap(([name, rows]) =>
 			rows.map((row) => [
 				name,
-				row[FIRST_SEND]
-					? firstSendTitle(row[FIRST_SEND])
-					: conversationTitleForDisplay(row.title),
+				firstSendTitle(row[FIRST_SEND], row) ??
+					conversationTitleForDisplay(row.title),
 			]),
 		),
 		...draftsOnly.map((row) => ["drafts", row.title]),
@@ -213,6 +219,272 @@ test("one slot from press through every create/admit publication; a prior list c
 	assert.deepEqual(rail(), [["today", text]]);
 	assert.deepEqual(state().firstSends, {});
 });
+
+async function admitted() {
+	const first = press();
+	await create(A);
+	messages[0].resolve(ok());
+	assert.equal(await first.sent, A);
+	return first;
+}
+
+function holdHead() {
+	const gate = Promise.withResolvers();
+	list = gate.promise;
+	const read = state().fetchSessions();
+	return (sessions, extra = {}) => {
+		gate.resolve(ok({ sessions, ...extra }));
+		return read;
+	};
+}
+
+test("a post-admission list started before busy cannot prove a return to rest", async () => {
+	await admitted();
+	const answer = holdHead();
+	state().applySessionStatus(
+		A,
+		{ code: "busy", label: "Working" },
+		1,
+		"fixture",
+	);
+	await answer([owner(A, "recent")]);
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	// A draft publication after this answer isn't a fresh status either.
+	state().stageDraft(undefined, true);
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	await publish(owner(A, "busy", text));
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	await publish(owner(A, "idle", title));
+	assert.deepEqual(rail(), [["today", title]]);
+});
+
+test("an unstamped row refresh is not a new status frame", async () => {
+	await admitted();
+	state().applySessionStatus(
+		A,
+		{ code: "busy", label: "Working" },
+		1,
+		"fixture",
+	);
+	state().upsertSession({
+		session_id: A,
+		status: { code: "idle", label: "Idle" },
+	});
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	state().applySessionStatus(A, { code: "idle", label: "Idle" }, 2, "fixture");
+	assert.deepEqual(rail(), [["today", "New chat"]]);
+	assert.deepEqual(state().firstSends, {});
+});
+
+test("a starting row describes the press, not a pre-busy Idle label", async () => {
+	await admitted();
+	await publish(owner(A, "idle"));
+	const row = project().sections.running[0];
+	assert.equal(statusLabelText(row), t("ui.chat.header.starting_session"));
+	assert.equal(
+		statusSpokenText(row, 0, sessionStatusMark(row)),
+		statusLabelText(row),
+	);
+	assert.equal(
+		statusLabelText(state().sessionsById[A]),
+		"idle",
+		"owner status is untouched",
+	);
+	await publish(owner(A, "approval"));
+	assert.equal(statusLabelText(project().sections.running[0]), "approval");
+});
+
+test("a truncated head cannot evict a bound start after navigation and HTTP", async () => {
+	await admitted();
+	state().setActiveSession(B);
+	const answer = holdHead();
+	await answer(
+		Array.from({ length: 50 }, (_, i) =>
+			owner(String(i).padStart(12, "0"), "idle", `Chat ${i}`),
+		),
+		{ truncated: true },
+	);
+	assert.equal(state().head.complete, false);
+	assert.equal(project().sections.running[0]?.session_id, A);
+	await publish(owner(A, "busy", text));
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	await publish();
+	assert.deepEqual(state().firstSends, {});
+	assert.deepEqual(rail(), []);
+});
+
+test("completion cannot undo a journalled title after a late provisional list", async () => {
+	await admitted();
+	await publish(owner(A, "busy", text));
+	const answer = holdHead();
+	state().upsertSession({ session_id: A, title });
+	await answer([owner(A, "busy", text)]);
+	assert.deepEqual(rail(), [["running", title]]);
+	state().applySessionStatus(
+		A,
+		{ code: "complete", label: "Complete" },
+		1,
+		"fixture",
+	);
+	assert.deepEqual(rail(), [["today", title]]);
+	assert.deepEqual(state().firstSends, {});
+	const row = state().sessionsById[A];
+	assert.equal(row.title, text, "raw catalogue name is not overwritten");
+	assert.equal(
+		resolveChatTitle({
+			firstSendTitle: firstSendTitle(undefined, row),
+			catalogueTitle: row.title,
+		}),
+		title,
+	);
+	assert.equal(
+		JSON.stringify(row).includes(title),
+		false,
+		"the display guard never serializes",
+	);
+	await publish(owner(A, "complete"));
+	assert.deepEqual(rail(), [["today", title]]);
+	await publish(owner(A, "complete", title));
+	assert.deepEqual(rail(), [["today", title]]);
+	state().upsertSession({ session_id: A, title: text });
+	assert.deepEqual(
+		rail(),
+		[["today", text]],
+		"explicitly choosing the opener is a rename",
+	);
+});
+
+test("a steer can move the row without giving the opener title authority", async () => {
+	await admitted();
+	await publish({ ...owner(A, "busy", text), last_user_at: 100 });
+	const steer = admitChatDraft(
+		`send:${A}`,
+		{
+			text: "Add a trellis",
+			cwd: "/fixture",
+			attachments: [],
+			images: [],
+			mode: "steer",
+		},
+		A,
+	);
+	messages[1].resolve(ok());
+	await steer;
+	await publish({ ...owner(A, "busy", text), last_user_at: 110 });
+	assert.equal(runningOrderMs(project().sections.running[0]), 110000);
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	await publish(owner(A, "complete", text));
+	assert.deepEqual(rail(), [["today", "New chat"]]);
+	await publish(owner(A, "complete", title));
+	assert.deepEqual(rail(), [["today", title]]);
+});
+
+test("a fast completion can precede naming; an unnamed terminal error can fall back", async () => {
+	await admitted();
+	await publish(owner(A, "busy", text));
+	state().applySessionStatus(
+		A,
+		{ code: "complete", label: "Complete" },
+		1,
+		"fixture",
+	);
+	assert.deepEqual(rail(), [["today", "New chat"]]);
+	assert.deepEqual(state().firstSends, {});
+	state().upsertSession({ session_id: A, title });
+	assert.deepEqual(rail(), [["today", title]]);
+	await publish(owner(A, "complete", text));
+	assert.deepEqual(rail(), [["today", title]]);
+	const next = press();
+	await create(B, 1);
+	messages[1].resolve(ok());
+	await next.sent;
+	await publish(owner(B, "error", text));
+	assert.deepEqual(rail(), [["today", text]]);
+	assert.deepEqual(state().firstSends, {});
+});
+
+test("a resting owner can confirm an unnamed conversation after completion", async () => {
+	await admitted();
+	await publish(owner(A, "complete", text));
+	assert.deepEqual(rail(), [["today", "New chat"]]);
+	await publish({ ...owner(A, "complete", text), preview: "Order confirmed" });
+	assert.deepEqual(rail(), [["today", text]]);
+	assert.deepEqual(state().firstSends, {});
+});
+
+test("a cold marker waits for its create reply without adopting another session", async () => {
+	const previous = owner(B, "recent");
+	const others = [
+		previous,
+		owner("cccccccccccc", "recent", text),
+		{ ...owner("dddddddddddd", "recent"), created_at: 100 },
+		{ ...owner("eeeeeeeeeeee", "recent"), preview: "Existing answer" },
+		{ ...owner("ffffffffffff", "recent"), locality: "remote" },
+		{
+			...owner("111111111111", "recent"),
+			binding: { team: "other", agent: null },
+		},
+	];
+	const today = () =>
+		project()
+			.sections.today.map((row) => row.session_id)
+			.sort();
+	const expected = others.map((row) => row.id).sort();
+	await publish(previous);
+	const send = press();
+	await publish(owner(A, "recent"), ...others);
+	assert.ok(state().sessionsById[A], "the owner row remains in the catalogue");
+	assert.equal(state().firstSends[send.requestId].sessionId, undefined);
+	assert.equal(project().sections.running[0].session_id, send.key);
+	assert.deepEqual(today(), expected);
+	await create(A);
+	assert.equal(project().sections.running[0].session_id, A);
+	assert.deepEqual(today(), expected);
+	messages[0].resolve(ok());
+	await send.sent;
+});
+
+test("two cold creates bind only on their own replies; refusal releases unclaimed markers", async () => {
+	const first = press();
+	const second = press();
+	await publish(owner(A, "recent"), owner(B, "recent"));
+	assert.equal(project().sections.today.length, 0);
+	await create(B, 1);
+	assert.equal(project().sections.running.length, 2);
+	assert.equal(state().firstSends[second.requestId].sessionId, B);
+	assert.equal(state().firstSends[first.requestId].sessionId, undefined);
+	creates[0].resolve(refused);
+	await assert.rejects(first.sent);
+	assert.deepEqual(
+		project().sections.today.map((row) => row.session_id),
+		[A],
+	);
+	messages[0].resolve(ok());
+	await second.sent;
+});
+
+for (const kind of ["team", "agent"]) {
+	test(`the selected ${kind} header agrees with its row on press, not just after create`, async () => {
+		const key = state().stageDraft({ kind, name: "garden" });
+		const header = () => {
+			const draft = state().drafts[key];
+			const start = sessionStart(state().firstSends, draft.sessionId, draft);
+			return resolveChatTitle({
+				draftKey: key,
+				draftTarget: "Garden",
+				draftSessionId: draft.sessionId,
+				firstSendTitle: start && firstSendTitle(start),
+			});
+		};
+		assert.equal(header(), "New chat with Garden");
+		const send = press(key);
+		assert.equal(header(), rail()[0][1]);
+		await create(A);
+		assert.equal(header(), rail()[0][1]);
+		messages[0].resolve(ok());
+		await send.sent;
+	});
+}
 
 test("a fresh head after HTTP can still trail busy, opener and name", async () => {
 	const { sent } = press();

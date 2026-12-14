@@ -22,8 +22,10 @@ export type FirstSend = {
 	warmId?: string;
 	sessionId?: string;
 	admittedAt?: number;
-	running?: boolean;
+	busyAt?: number;
 	firstUserAt?: number;
+	/** Only while a local cold create has no id; never match by label. */
+	coldCreate?: { listed: ReadonlySet<string>; target: ChatDraft["target"] };
 	opener: string;
 	title?: string;
 };
@@ -57,16 +59,67 @@ export function openerLabel(text: string): string {
 	return `${(word >= NAME_MAX_CHARS - 12 ? cut.slice(0, word) : cut).join("").replace(TRAILING, "")}…`;
 }
 
-export function firstSendTitle(start: FirstSend): string {
-	return start.title || t("ui.chat.header.new_chat");
+/** A turn can finish or be steered before its name arrives. Only the two
+ * comparison strings follow the row then, never a request, slot or clock.
+ * The symbol is renderer-local and disappears with catalogue membership. */
+export const FIRST_SEND_NAME = Symbol("first-send-name");
+export type FirstSendName = Pick<FirstSend, "opener" | "title">;
+
+export function firstSendTitle(
+	start: FirstSend | undefined,
+	row?: CanonicalSessionRow,
+): string | undefined {
+	const name = start ?? row?.[FIRST_SEND_NAME];
+	if (!name) return undefined;
+	// A status-only frame after a steer bypasses the catalogue merge.
+	if (!start && !name.title && row && terminalFallback(row)) return undefined;
+	return name.title || t("ui.chat.header.new_chat");
+}
+
+function terminalFallback(row: CanonicalSessionRow) {
+	const code = row.status?.code;
+	return (
+		code === "error" ||
+		code === "interrupted" ||
+		(!isRunningRow(row) && code !== "complete" && !!row.preview?.trim())
+	);
 }
 
 export function sessionStart(
 	starts: FirstSends,
-	id: string,
+	id?: string,
+	draft?: ChatDraft,
 ): FirstSend | undefined {
+	if (!id) return draft && starts[draft.admissionRequestId];
 	return Object.values(starts).find(
 		(start) => (start.sessionId ?? start.warmId) === id,
+	);
+}
+
+/** A catalogue name can be the opener; a live title is journalled, even
+ * if somebody explicitly chose those same words. Never replace a real
+ * name with an empty read or a fallback. A resting legacy reply, failure
+ * or interruption can genuinely have no generated name. */
+export function firstSendName(
+	prior: FirstSendName,
+	row: CanonicalSessionRow,
+	source?: "live" | "confirmed-reply",
+): FirstSendName | undefined {
+	const name = row.title?.trim();
+	const title =
+		name && (source === "live" || name !== prior.opener) ? name : prior.title;
+	if (!title && (source === "confirmed-reply" || terminalFallback(row)))
+		return undefined;
+	return { opener: prior.opener, title };
+}
+
+/** The same currency protects membership on omission and placement on
+ * return to rest: an unstamped answer can predate either observed edge. */
+export function headCanSettleFirstSend(start: FirstSend, at: number): boolean {
+	return (
+		start.admittedAt !== undefined &&
+		at > start.admittedAt &&
+		at > (start.busyAt ?? -1)
 	);
 }
 
@@ -77,9 +130,12 @@ export function reconcileFirstSends(
 	starts: FirstSends,
 	drafts: Record<string, ChatDraft>,
 	rows: Readonly<Record<string, CanonicalSessionRow>>,
+	previous: Readonly<Record<string, CanonicalSessionRow>>,
+	answerSeq: number,
 	head?: { at: number; pageIds: string[]; complete: boolean },
-): FirstSends {
+) {
 	let next: Record<string, FirstSend> | undefined;
+	let released: Map<string, FirstSendName> | undefined;
 	for (const [requestId, start] of Object.entries(starts)) {
 		const id = start.sessionId;
 		const row = id ? rows[id] : undefined;
@@ -95,13 +151,25 @@ export function reconcileFirstSends(
 			start.firstUserAt ?? (lastUser && lastUser > 0 ? lastUser : undefined);
 		const followUp =
 			firstUserAt !== undefined && lastUser != null && lastUser > firstUserAt;
-		const fresh =
-			head && start.admittedAt !== undefined && head.at > start.admittedAt;
+		// The first busy frame can overtake an unstamped list even AFTER
+		// admission. Compare the request's start to both edges, not its
+		// arrival. An unrelated draft/metadata write is not another edge.
+		const busyAt = start.busyAt ?? (running ? answerSeq : undefined);
+		const fresh = head && headCanSettleFirstSend(start, head.at);
 		const listed = !!id && head?.pageIds.includes(id);
 		// Completion receipts settle even if the busy edge never reached us.
 		// Older catalogues can show a resting row and the assistant's first
 		// reply instead. `name` is NOT such evidence: it may be the opener.
-		const returnedToRest = start.running && (!head || (fresh && listed));
+		// Scoped reads and metadata upserts can also carry an unstamped
+		// status. Only a new feed stamp speaks for a non-head transition.
+		const before = id ? previous[id] : undefined;
+		const newFrame =
+			row?.status_revision !== undefined &&
+			row.status_epoch !== undefined &&
+			(row.status_epoch !== before?.status_epoch ||
+				row.status_revision > (before.status_revision ?? -1));
+		const returnedToRest =
+			start.busyAt !== undefined && (head ? fresh && listed : newFrame);
 		const answered = fresh && listed && row?.preview?.trim();
 		const settled =
 			!!row?.attention?.completion_token ||
@@ -119,6 +187,13 @@ export function reconcileFirstSends(
 			row.link_down ||
 			row.reachable === false;
 		if (failed || (id && (unavailable || settled || followUp))) {
+			if (!failed && id && row && !unavailable) {
+				const name = firstSendName(start, row);
+				if (name) {
+					released ??= new Map();
+					released.set(id, name);
+				}
+			}
 			next ??= { ...starts };
 			delete next[requestId];
 			continue;
@@ -126,15 +201,56 @@ export function reconcileFirstSends(
 		const name = row?.title?.trim();
 		const title = name && name !== start.opener ? name : start.title;
 		if (
-			running !== !!start.running ||
+			busyAt !== start.busyAt ||
 			title !== start.title ||
 			firstUserAt !== start.firstUserAt
 		) {
 			next ??= { ...starts };
-			next[requestId] = { ...start, running, title, firstUserAt };
+			next[requestId] = { ...start, busyAt, title, firstUserAt };
 		}
 	}
-	return next ?? starts;
+	return { starts: next ?? starts, released };
+}
+
+/** The owner publishes its desktop marker before returning the create id.
+ * Don't publish a new, still empty local marker on the timeline until the
+ * reply disambiguates it. This is a publication barrier, not adoption: no
+ * catalogue row is removed, no existing row is hidden, and any evidence
+ * of conversation activity makes the row independently displayable. */
+function unpublishedMarker(
+	row: CanonicalSessionRow,
+	cold: FirstSend[],
+): boolean {
+	const born = row.created_at || row.updated_at;
+	return (
+		row.status?.code === "recent" &&
+		row.locality !== "remote" &&
+		!row.title?.trim() &&
+		!row.preview?.trim() &&
+		!row.last_user_at &&
+		!row.pinned &&
+		!row.archived &&
+		!row.temporary &&
+		!row.opened_by &&
+		!row.pending &&
+		!row.attention &&
+		!row.asks_open &&
+		!row.tags?.length &&
+		row.status_revision === undefined &&
+		!isRunningRow(row) &&
+		cold.some(({ coldCreate, submittedAt }) => {
+			if (!coldCreate || coldCreate.listed.has(row.session_id)) return false;
+			if (born && born < submittedAt / 1000) return false;
+			// A different owner binding rules it out. Absence is no claim:
+			// older catalogues may omit the binding entirely.
+			const { target } = coldCreate;
+			const binding = row.binding;
+			if (!binding) return true;
+			return target
+				? binding[target.kind] === target.name
+				: !binding.agent && !binding.team;
+		})
+	);
 }
 
 /** Project only onto the already filtered list. No synthetic session enters
@@ -149,6 +265,7 @@ export function sidebarFirstSends(
 	const admissions = new Set<string>();
 	const slots: SidebarRow[] = [];
 	const byId = new Map<string, FirstSend>();
+	const cold: FirstSend[] = [];
 	for (const start of Object.values(starts)) {
 		const id = start.sessionId ?? start.warmId;
 		if (id) byId.set(id, start);
@@ -156,12 +273,21 @@ export function sidebarFirstSends(
 			id && !start.sessionId && listedRows.some((row) => row.session_id === id);
 		if (start.sessionId || reserve || listed) admissions.add(start.requestId);
 		if (reserve && !start.sessionId && !listed) {
+			if (start.coldCreate) cold.push(start);
 			slots.push({ session_id: start.key, [FIRST_SEND]: start });
 		}
 	}
+	const published = cold.length
+		? rows.filter(
+				(row) => byId.has(row.session_id) || !unpublishedMarker(row, cold),
+			)
+		: rows;
 	if (!byId.size)
-		return { rows: slots.length ? [...slots, ...rows] : rows, admissions };
-	const projected = rows.map((row) => {
+		return {
+			rows: slots.length ? [...slots, ...published] : published,
+			admissions,
+		};
+	const projected = published.map((row) => {
 		const start = byId.get(row.session_id);
 		return start ? { ...row, [FIRST_SEND]: start } : row;
 	});
