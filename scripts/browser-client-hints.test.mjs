@@ -170,20 +170,32 @@ function installed() {
 		url,
 		resourceType,
 		accept,
-		{ webContentsId, permissionsPolicy } = {},
+		{
+			webContentsId,
+			permissionsPolicy,
+			statusCode,
+			contentDisposition,
+			extraHeaders,
+		} = {},
 	) => {
-		const responseHeaders = {};
+		const responseHeaders = { ...(extraHeaders ?? {}) };
 		if (accept !== undefined) responseHeaders["Accept-CH"] = [accept];
 		if (permissionsPolicy !== undefined) {
 			responseHeaders["Permissions-Policy"] = Array.isArray(permissionsPolicy)
 				? permissionsPolicy
 				: [permissionsPolicy];
 		}
+		if (contentDisposition !== undefined) {
+			responseHeaders["Content-Disposition"] = Array.isArray(contentDisposition)
+				? contentDisposition
+				: [contentDisposition];
+		}
 		recv(
 			{
 				url,
 				resourceType,
 				webContentsId,
+				statusCode,
 				responseHeaders,
 			},
 			() => {},
@@ -532,4 +544,166 @@ test("installClientHints delegates ch-ua-* via mainFrame Permissions-Policy and 
 		{ webContentsId: 42 },
 	);
 	assert.equal(afterForget["sec-ch-ua-arch"], undefined);
+});
+
+test("R1-3 & S1-4: malformed inner-list recovery, unbalanced delimiters, mixed-case duplicate headers, and non-committing mainFrame responses fail closed", () => {
+	// R1-3: error recovery inside an inner list must NOT misparse inner tokens as
+	// top-level directives (`ch-ua-model=*` inside malformed `ch-ua-arch=(...)`).
+	const innerBad = hints.parsePermissionsPolicyClientHints([
+		"ch-ua-arch=(@bad, ch-ua-model=*, x)",
+	]);
+	assert.equal(innerBad.size, 0);
+
+	// S1-4(a): unbalanced `(` or `"` in an unrelated member must fail closed and
+	// never drop a trailing restricting `ch-ua-arch=()` while keeping an earlier `*`.
+	assert.equal(
+		hints.parsePermissionsPolicyClientHints([
+			'ch-ua-arch=*, unrelated=("unterminated, ch-ua-arch=()',
+		]).size,
+		0,
+	);
+	assert.equal(
+		hints.parsePermissionsPolicyClientHints([
+			"ch-ua-arch=*, unrelated=(unclosed, ch-ua-arch=()",
+		]).size,
+		0,
+	);
+	assert.equal(
+		hints.parsePermissionsPolicyClientHints([
+			"ch-ua-arch=*",
+			'unrelated=("unterminated, ch-ua-arch=()',
+		]).size,
+		0,
+	);
+
+	// S1-4(b): mixed-case duplicate `Permissions-Policy` and `Accept-CH` header
+	// keys merge all values, and duplicate directives intersect so `()` wins in
+	// either order.
+	const s = installed();
+	const TOP = "https://site.example/doc";
+	const PARTNER = "https://partner.example/frame";
+	s.receive(TOP, "mainFrame", undefined, {
+		webContentsId: 9,
+		statusCode: 200,
+		extraHeaders: {
+			"Accept-CH": ["Sec-CH-UA-Arch"],
+			"accept-ch": ["Sec-CH-UA-Bitness"],
+			"Permissions-Policy": ["ch-ua-arch=*, ch-ua-bitness=*"],
+			"permissions-policy": ["ch-ua-arch=()"],
+		},
+	});
+	const partner1 = s.send(PARTNER, "subFrame", TOP, {}, { webContentsId: 9 });
+	assert.equal(
+		partner1["sec-ch-ua-arch"],
+		undefined,
+		"restricted ch-ua-arch=() beats ch-ua-arch=*",
+	);
+	assert.equal(
+		partner1["sec-ch-ua-bitness"],
+		'"64"',
+		"both Accept-CH case variants merged and unrestricted bitness delegated",
+	);
+	const same1 = s.send(
+		"https://site.example/app.js",
+		"script",
+		TOP,
+		{},
+		{ webContentsId: 9 },
+	);
+	assert.equal(
+		same1["sec-ch-ua-arch"],
+		undefined,
+		"same-origin also honours intersected ch-ua-arch=()",
+	);
+
+	// Reverse order: `()` first, `*` second still stays restricted!
+	s.receive(TOP, "mainFrame", undefined, {
+		webContentsId: 9,
+		statusCode: 200,
+		extraHeaders: {
+			"permissions-policy": ["ch-ua-arch=()"],
+			"Permissions-Policy": ["ch-ua-arch=*"],
+		},
+	});
+	const partnerRev = s.send(PARTNER, "subFrame", TOP, {}, { webContentsId: 9 });
+	assert.equal(partnerRev["sec-ch-ua-arch"], undefined);
+
+	// S1-4(c): 302 redirect, 204, 205, and Content-Disposition: attachment on
+	// mainFrame must NOT poison docPolicies or acceptCh for the committed doc.
+	s.receive(TOP, "mainFrame", "Sec-CH-UA-Arch", {
+		webContentsId: 10,
+		statusCode: 200,
+		permissionsPolicy: 'ch-ua-arch=(self "https://partner.example")',
+	});
+	for (const nonCommit of [
+		{
+			statusCode: 302,
+			permissionsPolicy: "ch-ua-arch=*, ch-ua-model=*",
+			accept: "Sec-CH-UA-Model",
+		},
+		{
+			statusCode: 204,
+			permissionsPolicy: "ch-ua-arch=*",
+			accept: "Sec-CH-UA-Model",
+		},
+		{
+			statusCode: 205,
+			permissionsPolicy: "ch-ua-arch=*",
+			accept: "Sec-CH-UA-Model",
+		},
+		{
+			statusCode: 200,
+			contentDisposition: 'attachment; filename="report.csv"',
+			permissionsPolicy: "ch-ua-arch=*",
+			accept: "Sec-CH-UA-Model",
+		},
+		{
+			statusCode: 200,
+			extraHeaders: { "content-disposition": ["ATTACHMENT"] },
+			permissionsPolicy: "ch-ua-arch=*",
+			accept: "Sec-CH-UA-Model",
+		},
+	]) {
+		s.receive(TOP, "mainFrame", nonCommit.accept, {
+			webContentsId: 10,
+			statusCode: nonCommit.statusCode,
+			contentDisposition: nonCommit.contentDisposition,
+			extraHeaders: nonCommit.extraHeaders,
+			permissionsPolicy: nonCommit.permissionsPolicy,
+		});
+	}
+	// Still committed to original policy: PARTNER gets arch only, UNLISTED gets nothing, Model never opted in.
+	const partnerStill = s.send(
+		PARTNER,
+		"subFrame",
+		TOP,
+		{},
+		{ webContentsId: 10 },
+	);
+	assert.equal(partnerStill["sec-ch-ua-arch"], '"arm"');
+	assert.equal(partnerStill["sec-ch-ua-model"], undefined);
+	const unlistedStill = s.send(
+		"https://unlisted.example/frame",
+		"subFrame",
+		TOP,
+		{},
+		{ webContentsId: 10 },
+	);
+	assert.equal(unlistedStill["sec-ch-ua-arch"], undefined);
+
+	// Control: 200 with Content-Disposition: inline still commits normally.
+	s.receive(TOP, "mainFrame", "Sec-CH-UA-Arch", {
+		webContentsId: 10,
+		statusCode: 200,
+		contentDisposition: 'inline; filename="doc.html"',
+		permissionsPolicy: "ch-ua-arch=()",
+	});
+	const partnerAfterInline = s.send(
+		PARTNER,
+		"subFrame",
+		TOP,
+		{},
+		{ webContentsId: 10 },
+	);
+	assert.equal(partnerAfterInline["sec-ch-ua-arch"], undefined);
 });

@@ -52,6 +52,11 @@ const {
 	clearHostClipboardArm,
 	consumeHostClipboardArm,
 	limitHostClipboardArm,
+	onHostClipboardArm,
+	HumanClipboardActivations,
+	allowAgentClipboardWrite,
+	isHumanClipboardActivationKey,
+	HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS,
 	CLIPBOARD_ARM_WINDOW_MS,
 	CLIPBOARD_SHIM_MAX_BYTES,
 	copy,
@@ -335,6 +340,221 @@ test("clipboard-sanitized-write request honours allowClipboardWrite for main fra
 		{ isMainFrame: true, requestingUrl: PAGE_URL },
 	);
 	assert.deepEqual(otherDenied, [false]);
+});
+
+test("R1-4 & S1-5: clipboard-sanitized-write and storage-access fail closed when isMainFrame !== true or webContents is absent", () => {
+	const { session } = install({
+		allowClipboardWrite: () => true,
+	});
+	for (const badDetails of [{}, { isMainFrame: undefined }, undefined]) {
+		assert.equal(
+			session.handlers.check(
+				view,
+				"clipboard-sanitized-write",
+				PAGE_URL,
+				badDetails,
+			),
+			false,
+			`check clipboard-sanitized-write must deny ${JSON.stringify(badDetails)}`,
+		);
+		assert.equal(
+			session.handlers.check(view, "storage-access", PAGE_URL, badDetails),
+			false,
+			`check storage-access must deny ${JSON.stringify(badDetails)}`,
+		);
+		const reqAnswers = [];
+		session.handlers.request(
+			view,
+			"clipboard-sanitized-write",
+			(v) => reqAnswers.push(v),
+			badDetails,
+		);
+		assert.deepEqual(
+			reqAnswers,
+			[false],
+			`request clipboard-sanitized-write must deny ${JSON.stringify(badDetails)}`,
+		);
+	}
+	// Missing WebContents must fail closed even if isMainFrame: true.
+	assert.equal(
+		session.handlers.check(null, "clipboard-sanitized-write", PAGE_URL, {
+			isMainFrame: true,
+		}),
+		false,
+	);
+	assert.equal(
+		session.handlers.check(null, "storage-access", PAGE_URL, {
+			isMainFrame: true,
+		}),
+		false,
+	);
+	const nullWcReq = [];
+	session.handlers.request(
+		null,
+		"clipboard-sanitized-write",
+		(v) => nullWcReq.push(v),
+		{ isMainFrame: true, requestingUrl: PAGE_URL },
+	);
+	assert.deepEqual(nullWcReq, [false]);
+});
+
+test("S1-1: HumanClipboardActivations and allowAgentClipboardWrite enforce single-use, live focus/presentation, no focus emulation, and key filtering", () => {
+	const activations = new HumanClipboardActivations(
+		HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS,
+	);
+	const detach = onHostClipboardArm((wcId) => activations.clear(wcId));
+	try {
+		const id = 88;
+		clearHostClipboardArm(id);
+
+		// Single-use consumption within 5 s when focused, active, presented, and not emulating focus.
+		activations.record(id, 1_000);
+		assert.equal(
+			allowAgentClipboardWrite({
+				webContentsId: id,
+				windowFocused: true,
+				isActiveTab: true,
+				presented: true,
+				emulatingFocus: false,
+				humanActivations: activations,
+				now: 5_999,
+			}),
+			true,
+		);
+		assert.equal(
+			allowAgentClipboardWrite({
+				webContentsId: id,
+				windowFocused: true,
+				isActiveTab: true,
+				presented: true,
+				emulatingFocus: false,
+				humanActivations: activations,
+				now: 6_000,
+			}),
+			false,
+			"single-use activation cannot be reused",
+		);
+
+		// Expired activation (> 5 s) is refused.
+		activations.record(id, 10_000);
+		assert.equal(
+			allowAgentClipboardWrite({
+				webContentsId: id,
+				windowFocused: true,
+				isActiveTab: true,
+				presented: true,
+				emulatingFocus: false,
+				humanActivations: activations,
+				now: 15_001,
+			}),
+			false,
+		);
+
+		// Live checks: unfocused window, inactive tab, unpresented tab, or active
+		// focus emulation MUST refuse even with a fresh activation.
+		for (const [label, override] of [
+			["unfocused window", { windowFocused: false }],
+			["inactive tab", { isActiveTab: false }],
+			["unpresented tab", { presented: false }],
+			["active focus emulation", { emulatingFocus: true }],
+		]) {
+			activations.record(id, 20_000);
+			assert.equal(
+				allowAgentClipboardWrite({
+					webContentsId: id,
+					windowFocused: true,
+					isActiveTab: true,
+					presented: true,
+					emulatingFocus: false,
+					humanActivations: activations,
+					now: 20_050,
+					...override,
+				}),
+				false,
+				label,
+			);
+			activations.clear(id);
+		}
+
+		// Blur / nav / owner-change (`clear`) and window-blur / tab-switch (`clearAll`) drop activations.
+		activations.record(id, 30_000);
+		activations.clear(id);
+		assert.equal(activations.consume(id, 30_010), false);
+		activations.record(id, 30_000);
+		activations.record(id + 1, 30_000);
+		activations.clearAll();
+		assert.equal(activations.consume(id, 30_010), false);
+		assert.equal(activations.consume(id + 1, 30_010), false);
+
+		// Arming an agent click clears any prior human activation so a second
+		// write cannot fall back to the stale human activation.
+		activations.record(id, 40_000);
+		armHostClipboardWrite(id);
+		assert.equal(
+			allowAgentClipboardWrite({
+				webContentsId: id,
+				windowFocused: true,
+				isActiveTab: true,
+				presented: true,
+				emulatingFocus: false,
+				humanActivations: activations,
+				now: 40_050,
+			}),
+			true,
+			"first write consumes agent arm",
+		);
+		assert.equal(
+			allowAgentClipboardWrite({
+				webContentsId: id,
+				windowFocused: true,
+				isActiveTab: true,
+				presented: true,
+				emulatingFocus: false,
+				humanActivations: activations,
+				now: 40_060,
+			}),
+			false,
+			"second write cannot fall back to cleared human activation",
+		);
+
+		// Keyboard filter rejects non-keyDown, auto-repeat, Escape, and bare modifiers.
+		for (const rejected of [
+			{ type: "keyUp", key: "c" },
+			{ type: "keyDown", key: "c", isAutoRepeat: true },
+			{ type: "keyDown", key: "" },
+			{ type: "keyDown", key: "Escape" },
+			{ type: "keyDown", key: "Shift" },
+			{ type: "keyDown", key: "Control" },
+			{ type: "keyDown", key: "Alt" },
+			{ type: "keyDown", key: "Meta" },
+			{ type: "keyDown", key: "CapsLock" },
+			{ type: "keyDown", key: "NumLock" },
+			{ type: "keyDown", key: "ScrollLock" },
+			{ type: "keyDown", key: "AltGraph" },
+			{ type: "keyDown", key: "Fn" },
+			{ type: "keyDown", key: "Super" },
+			{ type: "keyDown", key: "Hyper" },
+		]) {
+			assert.equal(
+				isHumanClipboardActivationKey(rejected),
+				false,
+				`reject ${JSON.stringify(rejected)}`,
+			);
+		}
+		for (const accepted of [
+			{ type: "keyDown", key: "c", isAutoRepeat: false },
+			{ type: "keyDown", key: "Enter" },
+			{ type: "keyDown", key: " " },
+		]) {
+			assert.equal(
+				isHumanClipboardActivationKey(accepted),
+				true,
+				`accept ${JSON.stringify(accepted)}`,
+			);
+		}
+	} finally {
+		detach();
+	}
 });
 
 test("an unknown WebContents and a startup probe are reported, not judged", () => {

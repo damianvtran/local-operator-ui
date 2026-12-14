@@ -12,13 +12,13 @@ import type { LogEntry } from "./protocol";
  *
  * WHY a ring buffer in the host rather than reading the page: the point of
  * `logs` is to surface real console output AND uncaught exceptions that ALREADY
- * happened, and a page's console history is not readable after the fact. So the
- * `Runtime` and `Log` CDP domains are enabled from the moment a view is driven
- * and three event streams are buffered into one ordered list per tab:
- *   - `Runtime.consoleAPICalled` — every console.log/warn/error/info/debug
- *   - `Runtime.exceptionThrown`  — uncaught exceptions (the debugging payoff)
- *   - `Log.entryAdded`           — browser-level messages (network, security,
- *                                  deprecations) the page never sees
+ * happened, and a page's console history is not readable after the fact. Driven
+ * tabs capture console output and uncaught exceptions natively via Electron's
+ * `console-message` event (`recordConsoleMessage`) without enabling CDP
+ * `Runtime.enable`, while CDP `Log.enable` feeds browser-level messages
+ * (`Log.entryAdded`, such as network/security/deprecation entries) into the
+ * same ordered ring per tab. `routeDebuggerEvent` also retains handling for
+ * `Runtime.consoleAPICalled` and `Runtime.exceptionThrown` if emitted.
  *
  * CONSTRAINTS:
  *   - The buffer lives in the main process and dies with the tab (and with the
@@ -68,10 +68,11 @@ export const CONSOLE_ERROR_COUNT_CAP = 99;
  * assigned to, added to, or used as a key of this object. The text stays behind
  * `logs`, which the agent calls deliberately and which is already page content.
  *
- * `exceptions` = uncaught exceptions (`Runtime.exceptionThrown`); `errors` =
- * every other error-level entry: `console.error`, a failed `console.assert`
- * (the ring files it at `error`, as DevTools does), and browser-level
- * `Log.entryAdded` errors such as a 404 subresource.
+ * `exceptions` = uncaught exceptions (native `console-message` `"Uncaught ..."`
+ * entries or `Runtime.exceptionThrown`); `errors` = every other error-level
+ * entry: `console.error`, a failed `console.assert` (the ring files it at
+ * `error`, as DevTools does), and browser-level `Log.entryAdded` errors such
+ * as a 404 subresource.
  */
 export interface ConsoleErrorCounts {
 	errors: number;

@@ -1,3 +1,7 @@
+import {
+	FILE_CHOOSER_INTERCEPT_HOLD_MS,
+	type FileChooserInterceptLease,
+} from "../cdp";
 import type { DriveableView } from "../electron-types";
 import { BrowserHostError } from "../errors";
 import { sleep } from "../policy/adapter";
@@ -66,7 +70,8 @@ import { describeRefusedKey, parsePressChord } from "./press-chord";
  * They are detached from the window (`view-presentation.ts`) yet sized and
  * composited, and report `visibilityState: "visible"`; a real
  * `Input.dispatchMouseEvent` mouseMoved and `Input.dispatchKeyEvent` reach the
- * page, with focus emulation on (`cdp.ts` enables it at attach) and off alike.
+ * page, with focus emulation on (`cdp.ts` now acquires it transiently via
+ * `withFocusEmulation` instead of leaving it enabled at attach) and off alike.
  * So `hover` and `press` use the real input, which `:hover` and Chromium's native
  * key defaults require, and neither activates the window or the tab. Delivery on a
  * different Electron/Chromium build is a claim to re-measure with that ladder, and
@@ -652,20 +657,17 @@ export async function click(
 	/*
 	 * ARM THE PAGE'S CLIPBOARD WRITE FOR THIS CLICK, before the dispatch.
 	 *
-	 * The dispatch below happens IN THE PAGE, which carries no user activation, so a
-	 * page's Copy button clicked by an agent took the native refusal path and showed
-	 * "Unable to copy to clipboard" — the operator's own symptom, on the agent's
-	 * route. The arm lives in MAIN memory (`{frameId, expiresAt}`, host clock), so
-	 * there is nothing in the page to read, freeze or forge; it is single-use and
-	 * expires 1200 ms after the dispatch by the host's clock (below), or at once
-	 * if the click never reaches the page. What it grants is one clipboard WRITE
-	 * inside the window a real click gives a page, never a read
-	 * (`actions/clipboard-shim.ts` states it at the mechanism). A view with no shim
-	 * is simply not armed, and the click behaves exactly as it did before.
+	 * Passing `userGesture: true` on the main-frame CDP dispatch supplies native
+	 * transient user activation so Copy buttons trigger Chromium's
+	 * `clipboard-sanitized-write` request without any main-world JS shim. The
+	 * host-side single-use arm lives in main memory (`actions/clipboard-shim.ts`,
+	 * monotonic `performance.now()` clock), so there is nothing in the page to
+	 * read, freeze or forge; it is single-use and capped at the click's settle
+	 * window (1200 ms) right after dispatch, or cleared at once if dispatch fails.
 	 */
 	// Main frame only: `profile.ts` admits `clipboard-sanitized-write` only for
 	// `isMainFrame`, and a child frame (in-process or OOPIF) must never borrow
-	// an agent click's clipboard arm.
+	// an agent click's clipboard arm or `userGesture: true` activation.
 	const armableTarget =
 		node.sessionId === undefined && node.frame === undefined;
 	if (armableTarget) armHostClipboardWrite(contents.id);
@@ -676,24 +678,19 @@ export async function click(
 					skipIfFocused: true,
 				})
 			: fn();
-	let interceptingFileChooser = false;
 	try {
 		outcome = await runWithFocus(async () => {
-			// Passing `userGesture: true` below lets Chromium grant transient user
-			// activation so Copy buttons trigger `clipboard-sanitized-write` natively.
-			// Intercept file choosers for the click + settle window so clicking an
-			// `<input type="file">` with `userGesture: true` never pops an OS dialog.
-			await sendIn(
-				ctx,
-				contents,
-				node.sessionId,
-				"Page.setInterceptFileChooserDialog",
-				{ enabled: true },
-			)
-				.then(() => {
-					interceptingFileChooser = true;
-				})
-				.catch(() => undefined);
+			// Passing `userGesture: true` on main-frame clicks lets Chromium grant
+			// transient user activation so Copy buttons trigger
+			// `clipboard-sanitized-write` natively. Acquire file-chooser interception
+			// BEFORE dispatch and fail closed (`userGesture: false`) if interception
+			// cannot be enabled; child frames never receive `userGesture: true`.
+			const fileChooserIntercept: FileChooserInterceptLease = armableTarget
+				? ctx.cdp.acquireFileChooserIntercept
+					? await ctx.cdp.acquireFileChooserIntercept(contents)
+					: await fallbackAcquireFileChooserIntercept(ctx, contents)
+				: { ok: false, release: () => undefined };
+			const grantUserGesture = armableTarget && fileChooserIntercept.ok;
 			try {
 				// In a frame the click runs in the frame's own session: the function reads
 				// `getBoundingClientRect` and dispatches in-page, so its coordinates are
@@ -703,7 +700,7 @@ export async function click(
 				await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
 					objectId: node.objectId,
 					functionDeclaration: CLICK_FUNCTION,
-					userGesture: true,
+					userGesture: grantUserGesture,
 					returnByValue: true,
 				});
 				dispatched = true;
@@ -727,16 +724,13 @@ export async function click(
 				// tied to it either — it is timed in the page (`presence.ts`).
 				return await settling.wait();
 			} finally {
-				if (interceptingFileChooser) {
-					interceptingFileChooser = false;
-					await sendIn(
-						ctx,
-						contents,
-						node.sessionId,
-						"Page.setInterceptFileChooserDialog",
-						{ enabled: false },
-					).catch(() => undefined);
-				}
+				// Keep file-chooser interception armed across Chromium's 5 s transient
+				// user activation lifetime after a `userGesture: true` dispatch so a
+				// deferred `setTimeout(() => fileInput.click(), ...)` cannot pop an OS
+				// dialog. Disarm immediately when dispatch never ran.
+				fileChooserIntercept.release(
+					dispatched && grantUserGesture ? FILE_CHOOSER_INTERCEPT_HOLD_MS : 0,
+				);
 			}
 		});
 		// Let a started navigation finish loading so the reported url/title
@@ -762,6 +756,38 @@ export async function click(
 	};
 }
 
+/** Fallback for bare mock `CdpPool` test doubles that do not implement
+ * `acquireFileChooserIntercept`. Still fails closed and disarms on error. */
+async function fallbackAcquireFileChooserIntercept(
+	ctx: BrowserActionContext,
+	contents: DriveableView["webContents"],
+): Promise<FileChooserInterceptLease> {
+	try {
+		await ctx.cdp.send(contents, "Page.setInterceptFileChooserDialog", {
+			enabled: true,
+			cancel: true,
+		});
+	} catch {
+		void ctx.cdp
+			.send(contents, "Page.setInterceptFileChooserDialog", { enabled: false })
+			.catch(() => undefined);
+		return { ok: false, release: () => undefined };
+	}
+	let released = false;
+	return {
+		ok: true,
+		release: () => {
+			if (released) return;
+			released = true;
+			void ctx.cdp
+				.send(contents, "Page.setInterceptFileChooserDialog", {
+					enabled: false,
+				})
+				.catch(() => undefined);
+		},
+	};
+}
+
 /** The page function `press` runs on its optional `selector` target: focus it
  * and report whether it kept focus. UNLIKE `type`'s FOCUS_AND_SELECT_FUNCTION it
  * does not require an editable: the point of `press` + `selector` is a keyboard
@@ -783,8 +809,8 @@ const FOCUS_FUNCTION = `function () {
  * a raw `Input.dispatchKeyEvent` DOES reach the page's `keydown` listener on an
  * agent view that is not the presented tab, for a plain character on a focused
  * non-editable element and for Control+K, with `Emulation.setFocusEmulationEnabled`
- * on (which `cdp.ts` turns on at attach) and with it switched off again in a
- * foreign session. The file header's "Chromium drops synthetic key input on a
+ * on (which `cdp.ts` previously turned on at attach and now applies transiently
+ * via `withFocusEmulation`) and with it switched off again in a foreign session. The file header's "Chromium drops synthetic key input on a
  * non-visible view" is therefore not what this app's agent views do: they are
  * detached from the window (`view-presentation.ts`) but still sized and
  * composited, and the page reports `visibilityState: "visible"`.

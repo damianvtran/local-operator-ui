@@ -44,8 +44,11 @@ import {
 } from "../window-raise";
 import { providerFrameFocused } from "./actions/auth-prompt-input";
 import {
+	HumanClipboardActivations,
+	allowAgentClipboardWrite,
 	clearHostClipboardArm,
-	consumeHostClipboardArm,
+	isHumanClipboardActivationKey,
+	onHostClipboardArm,
 } from "./actions/clipboard-shim";
 import { ISOLATED_WORLD_ID } from "./actions/page";
 import { discardRecordingForAuthPrompt } from "./actions/recording";
@@ -421,10 +424,6 @@ app.on("before-quit", () => {
 /** A frame URL the passkey shim may be injected into. */
 const HTTP_URL = /^https?:/i;
 
-/** Transient human activation window (ms) for native `clipboard-sanitized-write`
- * on agent-owned tabs, matching Chromium's 5 s user activation lifetime. */
-const HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS = 5_000;
-
 /** Cap per-tab passkey frame tracking so pages creating iframes stay bounded. */
 const MAX_PASSKEY_FRAME_STATE = 128;
 
@@ -774,9 +773,18 @@ async function initializeBrowserHost(
 		 */
 		let registryForDownloads: TabRegistry | null = null;
 		let hostForFocus: BrowserHost | null = null;
-		/** Monotonic `performance.now()` of the last real (non-synthetic) human
-		 * pointer/key activation per `webContentsId`, cleared on navigation/close. */
-		const lastHumanActivationAt = new Map<number, number>();
+		let cdpForClipboard: CdpPool | null = null;
+		/** Single-use tracker for real human pointer/key activations that justify
+		 * native `clipboard-sanitized-write` on agent-owned tabs. Cleared on
+		 * arm, blur, tab switch, owner change, navigation, close, and stop. */
+		const humanClipboardActivations = new HumanClipboardActivations();
+		const detachClipboardArmObserver = onHostClipboardArm((webContentsId) => {
+			humanClipboardActivations.clear(webContentsId);
+		});
+		rollback.add(() => {
+			detachClipboardArmObserver();
+			humanClipboardActivations.clearAll();
+		});
 		/**
 		 * The webContents id of the tab that opened each popup WINDOW this host created.
 		 *
@@ -867,15 +875,20 @@ async function initializeBrowserHost(
 					// User tabs rely on Chromium's native focus + transient activation
 					// gate (`clipboard-read` remains denied, so gesture-less writes fail).
 					if (record.owner === "user") return true;
-					// Agent tabs require either a live single-use click arm OR a recent
-					// non-synthetic human pointer/key activation in this focused window.
-					if (consumeHostClipboardArm(webContentsId)) return true;
-					const activatedAt = lastHumanActivationAt.get(webContentsId);
-					return (
-						activatedAt !== undefined &&
-						performance.now() - activatedAt <=
-							HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS
-					);
+					// Agent tabs require either a live single-use click arm OR a live
+					// focused/active/presented tab with NO focus emulation and a single-use
+					// verified human activation within 5 s.
+					return allowAgentClipboardWrite({
+						webContentsId,
+						windowFocused:
+							!options.window.isDestroyed() && options.window.isFocused(),
+						isActiveTab:
+							registryForDownloads?.activeTab?.tabId === record.tabId,
+						presented: record.presented === true,
+						emulatingFocus:
+							cdpForClipboard?.isEmulatingFocus(webContentsId) ?? true,
+						humanActivations: humanClipboardActivations,
+					});
 				},
 				media: {
 					request: (input, callback) =>
@@ -1228,6 +1241,7 @@ async function initializeBrowserHost(
 				);
 			},
 		});
+		cdpForClipboard = cdp;
 		rollback.add(() => cdp.close());
 		/**
 		 * Popup windows an agent's page opened, held hidden until the user clicks
@@ -1471,6 +1485,7 @@ async function initializeBrowserHost(
 		let forgetPresence: (tabId: number) => void = () => {};
 		// Same late binding, for what a tab's page opened (`opened_tabs`).
 		let forgetOpenedTabs: (tabId: number) => void = () => {};
+		let lastLayoutActiveTabId: number | null = null;
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1561,7 +1576,12 @@ async function initializeBrowserHost(
 			notifyChanged,
 			(snapshot) => {
 				// Engagement belongs to the tab a person selected; activating any other
-				// tab ends it (`tab-engagement.ts`).
+				// tab ends it (`tab-engagement.ts`). Clear pending human clipboard
+				// activations on any active tab switch as well.
+				if (snapshot.activeTabId !== lastLayoutActiveTabId) {
+					lastLayoutActiveTabId = snapshot.activeTabId;
+					humanClipboardActivations.clearAll();
+				}
 				engagement.activated(snapshot.activeTabId);
 				addressOverlay?.onLayout(snapshot);
 				approvalsOverlay?.onLayout(snapshot);
@@ -1807,6 +1827,8 @@ async function initializeBrowserHost(
 			// holds it now did not cause it. Unconditional: there is no later
 			// transition that would make the old counts true of the new owner.
 			forgetOpenedTabs(record.tabId);
+			humanClipboardActivations.clear(record.view.webContents.id);
+			clearHostClipboardArm(record.view.webContents.id);
 			const isCurrent = () =>
 				registry.get(record.tabId) === record &&
 				record.documentEpoch === departedDocumentEpoch + 1;
@@ -1880,6 +1902,8 @@ async function initializeBrowserHost(
 		// host exists there are no links to forget, so the no-op is exact.
 		let forgetPasskeyContinue: (tabId: number) => void = () => {};
 		function releaseTab(tabId: number, webContentsId: number): void {
+			humanClipboardActivations.clear(webContentsId);
+			clearHostClipboardArm(webContentsId);
 			webauthn.cancelForTab(tabId);
 			if (nativePasskeyNotice.clearTab(tabId)) syncPasskeyNotice();
 			// A closed tab has no request: the projection and the sweeper go with it,
@@ -2164,6 +2188,7 @@ async function initializeBrowserHost(
 			host.clearPageFocus();
 			// The person is in the app's chrome or chat, not in an agent tab.
 			engagement.clearAll();
+			humanClipboardActivations.clearAll();
 		};
 		const resetMenuShortcutSuppression = () => {
 			// `webContents` itself throws on a destroyed window (see `notifyChanged`).
@@ -2188,6 +2213,7 @@ async function initializeBrowserHost(
 		// a selection made before they left (`tab-engagement.ts`).
 		const endEngagementOnBlur = (): void => {
 			engagement.windowBlurred();
+			humanClipboardActivations.clearAll();
 			// A button held when the window lost focus will not report its release
 			// to this page; do not leave the agent waiting on it.
 			host.presenceController.arbiter.pointerLostEverywhere();
@@ -2616,6 +2642,8 @@ async function initializeBrowserHost(
 				await consoleStartup.stop();
 				unregisterBrowserIpc();
 				detachSessionHandlers();
+				detachClipboardArmObserver();
+				humanClipboardActivations.clearAll();
 				// Answers every held camera/microphone callback and drops the notices on
 				// the normal stop too, not only on a failed start (review R2).
 				mediaPermissions.dispose();
@@ -2719,7 +2747,10 @@ async function initializeBrowserHost(
 				// the fact itself. This lowers the product popout for that tab only.
 				addressOverlay?.dismissForTab(tabId, "page_focus");
 			});
-			contents.on("blur", () => host.setPageFocused(tabId, false));
+			contents.on("blur", () => {
+				host.setPageFocused(tabId, false);
+				humanClipboardActivations.clear(contents.id);
+			});
 			/*
 			 * THE PASSKEY SHIM'S ONE-WAY SIGNAL (see `passkey-notice.ts`). The frame comes
 			 * from Electron's event, not from the message, so the origin the user is shown
@@ -2946,10 +2977,29 @@ async function initializeBrowserHost(
 						!options.window.isDestroyed() && options.window.isFocused(),
 					active: registry.activeTab?.tabId === tabId,
 				};
-				// Track real human pointer activation for native clipboard-sanitized-write
-				// on agent-owned tabs (e.g. a person clicking a Copy button directly).
-				if (!gesture.synthetic && gesture.windowFocused) {
-					lastHumanActivationAt.set(contents.id, performance.now());
+				const presented = registry.get(tabId)?.presented === true;
+				// A real human primary click on the presented tab must immediately
+				// disarm any expiring post-agent-click file-chooser intercept timer so
+				// clicking `<input type="file">` is never blocked.
+				if (
+					mouse.type === "mouseDown" &&
+					!gesture.synthetic &&
+					gesture.primary &&
+					gesture.active &&
+					presented
+				) {
+					cdp.releaseFileChooserInterceptNow(contents.id);
+				}
+				// Track real human primary pointer activation for native
+				// `clipboard-sanitized-write` on focused, active, presented agent tabs.
+				if (
+					!gesture.synthetic &&
+					gesture.primary &&
+					gesture.windowFocused &&
+					gesture.active &&
+					presented
+				) {
+					humanClipboardActivations.record(contents.id);
 				}
 				if (mouse.type === "mouseDown") engagement.pagePressed(tabId, gesture);
 				else engagement.pageReleased(tabId, gesture);
@@ -3279,13 +3329,6 @@ async function initializeBrowserHost(
 						tabId,
 						cdp.isDispatchingKey(contents.id),
 					);
-					if (
-						!cdp.isDispatchingInput(contents.id) &&
-						!options.window.isDestroyed() &&
-						options.window.isFocused()
-					) {
-						lastHumanActivationAt.set(contents.id, performance.now());
-					}
 				}
 				const record = registry.get(tabId);
 				const owns =
@@ -3305,6 +3348,17 @@ async function initializeBrowserHost(
 							approvalsOverlay?.dismissVisibleNotice(tabId) ?? false,
 					}) || chords.input(event, input, "page", owns);
 				contents.setIgnoreMenuShortcuts(handled);
+				if (
+					owns &&
+					!handled &&
+					!event.defaultPrevented &&
+					!cdp.isDispatchingInput(contents.id) &&
+					!options.window.isDestroyed() &&
+					options.window.isFocused() &&
+					isHumanClipboardActivationKey(input)
+				) {
+					humanClipboardActivations.record(contents.id);
+				}
 			});
 
 			// THE CHROME'S OWN FEEDBACK, and the reason it is wired per view rather than
@@ -3392,10 +3446,12 @@ async function initializeBrowserHost(
 				// admitted without a handle; nothing else ends such a request (review
 				// R10/Q5: no production caller reached `committed` before).
 				authRequests.committed(contents.id);
-				// Clear any human clipboard activation or agent click arm on navigation
-				// so the new document never inherits the prior document's gesture.
-				lastHumanActivationAt.delete(contents.id);
+				// Clear any human clipboard activation, agent click arm, or lingering
+				// post-click file-chooser intercept on navigation so the new document
+				// never inherits the prior document's gesture.
+				humanClipboardActivations.clear(contents.id);
 				clearHostClipboardArm(contents.id);
+				cdp.clearFileChooserIntercept(contents.id);
 				// Returning to an approved site must not expose logs buffered while
 				// an autonomous unapproved document occupied this same WebContents.
 				// Only agent-owned tabs retain a log capture ring across navigations.
@@ -3438,7 +3494,7 @@ async function initializeBrowserHost(
 					registry.forget(tabId);
 				}
 				passkeyFrameState.clear();
-				lastHumanActivationAt.delete(contents.id);
+				humanClipboardActivations.clear(contents.id);
 				clearHostClipboardArm(contents.id);
 				passkeyNotices.forget(tabId);
 				mediaPermissions.forget(tabId);

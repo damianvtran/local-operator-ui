@@ -17,8 +17,10 @@
  *   1. this single-use arm is live (minted right before an agent main-frame
  *      `click`, capped at the click's settle window, consumed on the first write,
  *      and cleared on failure, navigation, takeover, or detach); OR
- *   2. a real human (non-synthetic) pointer/key activation happened on that tab
- *      within the last 5 s.
+ *   2. a real human (non-synthetic) primary pointer or non-modifier/non-Escape
+ *      key activation happened on that active, presented tab in the focused
+ *      window within the last 5 s, focus emulation is NOT active, and the
+ *      activation has not yet been consumed or cleared.
  *
  * Timed by `performance.now()` (monotonic main-process clock) so system clock
  * jumps cannot extend an arm.
@@ -36,14 +38,35 @@ export const CLIPBOARD_SHIM_MAX_BYTES = 1_048_576;
  */
 export const CLIPBOARD_ARM_WINDOW_MS = 2_000;
 
+/**
+ * Lifetime of a single-use human activation for native `clipboard-sanitized-write`
+ * on an agent-owned tab, matching Chromium's 5 s transient user activation window.
+ */
+export const HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS = 5_000;
+
 interface ClipboardArm {
 	expiresAt: number;
 }
 
 const arms = new Map<number, ClipboardArm>();
+const armListeners = new Set<(webContentsId: number) => void>();
 
 /** Monotonic host clock so wall-clock adjustments cannot widen an arm window. */
 const hostNow = (): number => performance.now();
+
+/**
+ * Observe whenever `armHostClipboardWrite` arms a view. Used by the host
+ * wiring to clear any prior human clipboard activation on that view so an
+ * agent click can never fall back to a stale human activation for a second write.
+ */
+export function onHostClipboardArm(
+	listener: (webContentsId: number) => void,
+): () => void {
+	armListeners.add(listener);
+	return () => {
+		armListeners.delete(listener);
+	};
+}
 
 /**
  * Arm ONE main-frame `clipboard-sanitized-write` for an agent `click` that is
@@ -55,6 +78,7 @@ export function armHostClipboardWrite(
 ): boolean {
 	if (!Number.isFinite(windowMs) || windowMs <= 0) return false;
 	arms.set(webContentsId, { expiresAt: hostNow() + windowMs });
+	for (const listener of [...armListeners]) listener(webContentsId);
 	return true;
 }
 
@@ -87,4 +111,117 @@ export function consumeHostClipboardArm(webContentsId: number): boolean {
 /** Clear any pending arm for `webContentsId` (failed click, navigation, detach). */
 export function clearHostClipboardArm(webContentsId: number): void {
 	arms.delete(webContentsId);
+}
+
+/** Keys excluded from HTML user activation (bare modifiers + Escape). */
+const NON_ACTIVATING_KEYS: ReadonlySet<string> = new Set([
+	"Shift",
+	"Control",
+	"Alt",
+	"Meta",
+	"CapsLock",
+	"NumLock",
+	"ScrollLock",
+	"AltGraph",
+	"Fn",
+	"Super",
+	"Hyper",
+	"Escape",
+]);
+
+/**
+ * Whether a keyboard event qualifies as a human activation for native
+ * `clipboard-sanitized-write` on an agent-owned tab.
+ *
+ * Excludes keyUp, auto-repeats, bare modifiers, and Escape so passive
+ * navigation/dismissal keys cannot open a clipboard-write window.
+ */
+export function isHumanClipboardActivationKey(input: {
+	type?: string;
+	key?: string;
+	isAutoRepeat?: boolean;
+}): boolean {
+	if (input.type !== "keyDown" || input.isAutoRepeat === true) return false;
+	if (typeof input.key !== "string" || input.key.length === 0) return false;
+	return !NON_ACTIVATING_KEYS.has(input.key);
+}
+
+/**
+ * Single-use per-view tracker for real human activations that justify a native
+ * `clipboard-sanitized-write` on an agent-owned tab.
+ *
+ * Pure and clock-injectable so every expiry, single-use, blur, tab-switch,
+ * navigation, and ownership boundary is unit-testable without Electron.
+ */
+export class HumanClipboardActivations {
+	private readonly timestamps = new Map<number, number>();
+
+	constructor(
+		private readonly windowMs: number = HUMAN_CLIPBOARD_ACTIVATION_WINDOW_MS,
+	) {}
+
+	/** Record a verified human activation on `webContentsId`. */
+	record(webContentsId: number, now: number = hostNow()): void {
+		this.timestamps.set(webContentsId, now);
+	}
+
+	/**
+	 * Consume one live human activation for `webContentsId` (single-use).
+	 * Returns `true` iff an unexpired activation existed, and always deletes it
+	 * so a second write cannot ride the same gesture.
+	 */
+	consume(webContentsId: number, now: number = hostNow()): boolean {
+		const recordedAt = this.timestamps.get(webContentsId);
+		if (recordedAt === undefined) return false;
+		this.timestamps.delete(webContentsId);
+		return now >= recordedAt && now - recordedAt <= this.windowMs;
+	}
+
+	/** Drop any pending activation for `webContentsId` (blur, nav, owner change, close). */
+	clear(webContentsId: number): void {
+		this.timestamps.delete(webContentsId);
+	}
+
+	/** Drop all pending activations (window blur, chrome focus, tab switch, stop). */
+	clearAll(): void {
+		this.timestamps.clear();
+	}
+}
+
+export interface AgentClipboardWriteContext {
+	webContentsId: number;
+	windowFocused: boolean;
+	isActiveTab: boolean;
+	presented: boolean;
+	emulatingFocus: boolean;
+	humanActivations: HumanClipboardActivations;
+	now?: number;
+}
+
+/**
+ * Decide whether a main-frame `clipboard-sanitized-write` request on an
+ * agent-owned tab may proceed.
+ *
+ * 1. A live single-use agent click arm wins (and clears any prior human
+ *    activation on that view so a second write cannot fall back to it).
+ * 2. Otherwise requires live window focus, active + presented tab state,
+ *    NO active CDP focus emulation, AND a single-use human activation within
+ *    the 5 s window.
+ */
+export function allowAgentClipboardWrite(
+	ctx: AgentClipboardWriteContext,
+): boolean {
+	if (consumeHostClipboardArm(ctx.webContentsId)) {
+		ctx.humanActivations.clear(ctx.webContentsId);
+		return true;
+	}
+	if (
+		!ctx.windowFocused ||
+		!ctx.isActiveTab ||
+		!ctx.presented ||
+		ctx.emulatingFocus
+	) {
+		return false;
+	}
+	return ctx.humanActivations.consume(ctx.webContentsId, ctx.now);
 }

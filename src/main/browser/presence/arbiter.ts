@@ -45,13 +45,17 @@ export const ACTUATING_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a takeover refuses: everything that acts, and `close`. Closing is not
- * held by the quiet gate (it is not input aimed at the page), but an agent must
- * not close a tab a person has claimed.
+ * What a takeover refuses: everything that acts, `close`, and long-lived CDP
+ * capture starters (`network_start`, `record_start`). None of these three is
+ * held by the quiet gate (they are not input aimed at the page), but an agent
+ * must not close a tab a person has claimed or re-attach CDP and start
+ * `Network.enable` / screencast recording while a person holds the tab.
  */
 export const TAKEOVER_REFUSED_METHODS: ReadonlySet<string> = new Set([
 	...ACTUATING_METHODS,
 	"close",
+	"network_start",
+	"record_start",
 ]);
 
 function named(value: unknown): boolean {
@@ -78,12 +82,14 @@ export function actuates(
 	return ACTUATING_METHODS.has(method);
 }
 
-/** Whether a takeover refuses this command: what `actuates`, and `close`. */
+/** Whether a takeover refuses this command: what `actuates`, `close`, and
+ * CDP-attaching capture starters (`network_start`, `record_start`). */
 export function refusedUnderTakeover(
 	method: string,
 	params: Record<string, unknown>,
 ): boolean {
-	return method === "close" || actuates(method, params);
+	if (method === "open") return actuates(method, params);
+	return TAKEOVER_REFUSED_METHODS.has(method);
 }
 
 /**

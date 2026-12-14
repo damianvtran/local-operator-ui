@@ -2244,6 +2244,8 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 	t.after(() => chooser.dispose());
 	const forgotten = [];
 	const openedForgotten = [];
+	const clearedActivations = [];
+	const clearedArms = [];
 	registry.ownerChanged = replay(changed[1], {
 		engagement: { clear: () => {} },
 		// What the tab's page opened was the departing driver's news
@@ -2252,6 +2254,10 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 			openedForgotten.push(tabId);
 			host.forgetOpenedTabs(tabId);
 		},
+		humanClipboardActivations: {
+			clear: (webContentsId) => clearedActivations.push(webContentsId),
+		},
+		clearHostClipboardArm: (webContentsId) => clearedArms.push(webContentsId),
 		webauthn: chooser,
 		nativePasskeyNotice: notices,
 		// A pending passkey request belonged to the authority that was answering
@@ -2282,6 +2288,16 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 		openedForgotten,
 		[tab.tabId],
 		"a hand-over drops what the tab's page had opened, for that tab only",
+	);
+	assert.deepEqual(
+		clearedActivations,
+		[tab.view.webContents.id],
+		"a hand-over clears pending human clipboard activations for that tab",
+	);
+	assert.deepEqual(
+		clearedArms,
+		[tab.view.webContents.id],
+		"a hand-over clears any pending host clipboard arm for that tab",
 	);
 	const oldEpoch = tab.documentEpoch;
 	const oldToken = surfaceToken(tab);
@@ -17286,4 +17302,559 @@ test("Fix 3 & 4: user tabs never attach CDP; takeOver detaches preserving logs; 
 	assert.equal(wc.debugger.isAttached(), false);
 	assert.equal(takeConsoleErrorCounts(wc.id), null);
 	assert.deepEqual(drainLogs(wc.id), []);
+});
+
+test("R1-1 & S1-3: CdpPool detach/detachPreservingLogs racing performAttach (loadURL, probeOwnAttachment, Log.enable) never leaves CDP attached, wipes preserved logs, or clobbers a newer attach", async () => {
+	const {
+		CdpPool,
+		startLogCapture,
+		recordConsoleMessage,
+		drainLogs,
+		takeConsoleErrorCounts,
+	} = mod;
+
+	// Race 1: detachPreservingLogs while awaiting loadURL("about:blank")
+	{
+		const pool = new CdpPool();
+		const wc = new FakeWebContents(9101);
+		wc.url = "";
+		startLogCapture(wc.id);
+		recordConsoleMessage(wc.id, {
+			level: "error",
+			message: "keep during load",
+		});
+		let resolveLoad;
+		wc.loadURL = () =>
+			new Promise((resolve) => {
+				resolveLoad = () => {
+					wc.url = "about:blank";
+					resolve();
+				};
+			});
+		let attachCalls = 0;
+		const origAttach = wc.debugger.attach.bind(wc.debugger);
+		wc.debugger.attach = () => {
+			attachCalls += 1;
+			origAttach();
+		};
+		const pending = pool.attach(wc);
+		await new Promise((r) => setImmediate(r));
+		await pool.detachPreservingLogs(wc.id);
+		resolveLoad();
+		await assert.rejects(
+			pending,
+			(err) =>
+				err.code === "tab_closed" &&
+				err.data?.reason === "detached_during_attach",
+		);
+		assert.equal(attachCalls, 0, "debugger.attach must never run after detach");
+		assert.equal(pool.isAttached(wc.id), false);
+		assert.equal(wc.debugger.isAttached(), false);
+		assert.equal(drainLogs(wc.id).length, 1, "preserved log ring survives");
+		assert.deepEqual(takeConsoleErrorCounts(wc.id), {
+			errors: 1,
+			exceptions: 0,
+		});
+	}
+
+	// Race 2: detachPreservingLogs while awaiting probeOwnAttachment
+	{
+		const pool = new CdpPool();
+		const wc = new FakeWebContents(9102);
+		wc.url = "https://probe.example/";
+		wc.debugger.attached = true;
+		startLogCapture(wc.id);
+		recordConsoleMessage(wc.id, {
+			level: "error",
+			message: "keep during probe",
+		});
+		wc.debugger.attach = () => {
+			throw new Error("Another debugger is already attached");
+		};
+		let resolveProbe;
+		wc.debugger.sendCommand = (method) => {
+			if (method === "Runtime.evaluate") {
+				return new Promise((resolve) => {
+					resolveProbe = () => resolve({ result: { value: 1 } });
+				});
+			}
+			return Promise.resolve({});
+		};
+		const pending = pool.attach(wc);
+		await new Promise((r) => setImmediate(r));
+		await pool.detachPreservingLogs(wc.id);
+		resolveProbe();
+		await assert.rejects(
+			pending,
+			(err) =>
+				err.code === "tab_closed" &&
+				err.data?.reason === "detached_during_attach",
+		);
+		assert.equal(pool.isAttached(wc.id), false);
+		assert.equal(
+			wc.debugger.isAttached(),
+			false,
+			"adopted surviving debugger is detached when superseded during probe",
+		);
+		assert.equal(drainLogs(wc.id).length, 1);
+	}
+
+	// Race 3: detachPreservingLogs while awaiting Log.enable (when Log.enable rejects)
+	{
+		const pool = new CdpPool();
+		const wc = new FakeWebContents(9103);
+		wc.url = "https://log-race.example/";
+		startLogCapture(wc.id);
+		recordConsoleMessage(wc.id, {
+			level: "error",
+			message: "keep during Log.enable reject",
+		});
+		let rejectLogEnable;
+		wc.debugger.sendCommand = (method) => {
+			if (method === "Log.enable") {
+				return new Promise((_resolve, reject) => {
+					rejectLogEnable = () => reject(new Error("Debugger detached"));
+				});
+			}
+			return Promise.resolve({});
+		};
+		const pending = pool.attach(wc);
+		await new Promise((r) => setImmediate(r));
+		await pool.detachPreservingLogs(wc.id);
+		rejectLogEnable();
+		await assert.rejects(
+			pending,
+			(err) =>
+				err.code === "tab_closed" &&
+				err.data?.reason === "detached_during_attach",
+		);
+		assert.equal(pool.isAttached(wc.id), false);
+		assert.equal(wc.debugger.isAttached(), false);
+		assert.equal(
+			drainLogs(wc.id).length,
+			1,
+			"catch block must NOT call forget() and wipe preserved logs",
+		);
+		assert.deepEqual(takeConsoleErrorCounts(wc.id), {
+			errors: 1,
+			exceptions: 0,
+		});
+	}
+
+	// Race 4: detachPreservingLogs during Log.enable followed immediately by a
+	// fresh attach() before the old Log.enable rejects -> newer attach survives.
+	{
+		const pool = new CdpPool();
+		const wc = new FakeWebContents(9104);
+		wc.url = "https://reattach-race.example/";
+		let firstLogReject;
+		let logCalls = 0;
+		wc.debugger.sendCommand = (method) => {
+			if (method === "Log.enable") {
+				logCalls += 1;
+				if (logCalls === 1) {
+					return new Promise((_resolve, reject) => {
+						firstLogReject = () => reject(new Error("old attach failed"));
+					});
+				}
+			}
+			return Promise.resolve({});
+		};
+		const first = pool.attach(wc);
+		await new Promise((r) => setImmediate(r));
+		await pool.detachPreservingLogs(wc.id);
+		await pool.attach(wc);
+		assert.equal(pool.isAttached(wc.id), true);
+		firstLogReject();
+		await assert.rejects(
+			first,
+			(err) =>
+				err.code === "tab_closed" &&
+				err.data?.reason === "detached_during_attach",
+		);
+		assert.equal(
+			pool.isAttached(wc.id),
+			true,
+			"stale attach rejection must NOT clobber newer live attachment",
+		);
+		assert.equal(wc.debugger.isAttached(), true);
+	}
+});
+
+test("R1-2 & S1-3: under takeOver, network_start/record_start are refused without attaching CDP; snapshot/screenshot transiently detach afterwards; resumeAgent restores persistent attach", async () => {
+	const { CdpPool, recordConsoleMessage, drainLogs } = mod;
+
+	const pool = new CdpPool();
+	const { host, registry, approvals } = makeHost({ cdp: pool });
+	await host.newTab("sess-takeover");
+	const record = registry.activeTab;
+	const wc = record.view.webContents;
+	await wc.loadURL("https://takeover-cdp.example/");
+	record.view.setBounds({ x: 0, y: 0, width: 800, height: 600 });
+
+	const req = approvals.requestAccess(
+		"https://takeover-cdp.example/",
+		"session:t",
+		"async",
+		"req-to",
+	);
+	approvals.respond(req.entry_id, "site");
+	host.handOver(record.tabId, "t");
+	const token = surfaceToken(record);
+
+	// Wire fake debugger to answer snapshot & screenshot CDP commands.
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params) => {
+		if (method === "Accessibility.getFullAXTree") {
+			return {
+				nodes: [
+					{
+						nodeId: "1",
+						role: { value: "button" },
+						name: { value: "Continue" },
+						backendDOMNodeId: 101,
+					},
+				],
+			};
+		}
+		if (method === "Page.captureScreenshot") return { data: "iVBORw0KGgo=" };
+		return origSend(method, params);
+	};
+
+	// Attach once via an ordinary action, then take over.
+	await host.dispatch(
+		"press",
+		{ tab: token, requester: "session:t", key: "Tab" },
+		"p-init",
+	);
+	assert.equal(pool.isAttached(wc.id), true);
+
+	recordConsoleMessage(wc.id, { level: "error", message: "before takeover" });
+	host.takeOver(record.tabId);
+	await new Promise((r) => setImmediate(r));
+	assert.equal(pool.isAttached(wc.id), false);
+	assert.equal(wc.debugger.isAttached(), false);
+
+	// (a) network_start and record_start fail with user_takeover and NEVER attach CDP.
+	for (const method of ["network_start", "record_start"]) {
+		await assert.rejects(
+			host.dispatch(
+				method,
+				{ tab: token, requester: "session:t" },
+				`m-${method}`,
+			),
+			(err) => err.code === "busy" && err.data?.reason === "user_takeover",
+			`${method} must be refused with user_takeover`,
+		);
+		assert.equal(
+			pool.isAttached(wc.id),
+			false,
+			`${method} must not attach CDP under takeover`,
+		);
+		assert.equal(wc.debugger.isAttached(), false);
+	}
+
+	// (b) snapshot and screenshot succeed under takeover and detach cleanly afterwards.
+	const snap = await host.dispatch(
+		"snapshot",
+		{ tab: token, requester: "session:t" },
+		"snap-to",
+	);
+	assert.equal(snap.control, "user");
+	assert.equal(
+		pool.isAttached(wc.id),
+		false,
+		"snapshot under takeover must detach CDP afterwards",
+	);
+	assert.equal(wc.debugger.isAttached(), false);
+	assert.equal(
+		drainLogs(wc.id).length,
+		1,
+		"transient detach after snapshot preserves log ring",
+	);
+
+	const shot = await host.dispatch(
+		"screenshot",
+		{ tab: token, requester: "session:t" },
+		"shot-to",
+	);
+	assert.equal(shot.control, "user");
+	assert.equal(
+		pool.isAttached(wc.id),
+		false,
+		"screenshot under takeover must detach CDP afterwards",
+	);
+	assert.equal(wc.debugger.isAttached(), false);
+	assert.equal(
+		drainLogs(wc.id).length,
+		1,
+		"transient detach after screenshot preserves log ring",
+	);
+
+	// (c) resumeAgent restores normal persistent CDP attach.
+	host.resumeAgent(record.tabId);
+	const snapAfterResume = await host.dispatch(
+		"snapshot",
+		{ tab: token, requester: "session:t" },
+		"snap-resumed",
+	);
+	assert.equal(snapAfterResume.control, undefined);
+	assert.equal(
+		pool.isAttached(wc.id),
+		true,
+		"after resumeAgent, CDP stays attached as normal",
+	);
+	assert.equal(wc.debugger.isAttached(), true);
+});
+
+test("S1-2: click file-chooser intercept fails closed, omits userGesture in child frames, defers Page.disable across hold window, and disarms on expiry/nav/human-click/detach", async () => {
+	const { CdpPool } = mod;
+
+	// 1. Unit-test CdpPool.acquireFileChooserIntercept + isEmulatingFocus lifecycle.
+	{
+		const pool = new CdpPool();
+		const wc = new FakeWebContents(9201);
+		wc.url = "https://fc.example/";
+		const sent = [];
+		let failIntercept = false;
+		wc.debugger.sendCommand = async (method, params) => {
+			sent.push({ method, params });
+			if (
+				method === "Page.setInterceptFileChooserDialog" &&
+				params?.enabled &&
+				failIntercept
+			) {
+				throw new Error(
+					"timed out waiting for Page.setInterceptFileChooserDialog",
+				);
+			}
+			return {};
+		};
+		await pool.attach(wc);
+
+		// isEmulatingFocus tracks active focus emulation accurately.
+		assert.equal(pool.isEmulatingFocus(wc.id), false);
+		await pool.withFocusEmulation(wc, async () => {
+			assert.equal(pool.isEmulatingFocus(wc.id), true);
+		});
+		assert.equal(pool.isEmulatingFocus(wc.id), false);
+
+		// Failed/timed-out enable returns ok:false AND still sends best-effort { enabled: false }.
+		sent.length = 0;
+		failIntercept = true;
+		const failedLease = await pool.acquireFileChooserIntercept(wc);
+		assert.equal(failedLease.ok, false);
+		await new Promise((r) => setImmediate(r));
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
+		assert.ok(
+			sent.some(
+				(c) =>
+					c.method === "Page.setInterceptFileChooserDialog" &&
+					c.params?.enabled === false,
+			),
+			"failed/timed-out enable must still attempt disarm",
+		);
+		assert.ok(
+			sent.some((c) => c.method === "Page.disable"),
+			"Page domain enabled by failed acquire is disabled again",
+		);
+
+		// Timed release holds interception AND defers Page.disable until expiry.
+		sent.length = 0;
+		failIntercept = false;
+		await pool.send(wc, "Page.enable", {});
+		const lease = await pool.acquireFileChooserIntercept(wc);
+		assert.equal(lease.ok, true);
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), true);
+		// Gate's Page.enable was reused (only 1 Page.enable sent).
+		assert.equal(sent.filter((c) => c.method === "Page.enable").length, 1);
+		lease.release(40);
+		// Simulate withOriginGate sending Page.disable while hold timer is active:
+		await pool.send(wc, "Page.disable", {});
+		assert.equal(
+			sent.filter((c) => c.method === "Page.disable").length,
+			0,
+			"Page.disable is deferred while file-chooser intercept hold is active",
+		);
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), true);
+		await new Promise((r) => setTimeout(r, 70));
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
+		assert.equal(
+			sent.filter(
+				(c) =>
+					c.method === "Page.setInterceptFileChooserDialog" &&
+					c.params?.enabled === false,
+			).length,
+			1,
+			"disarmed on hold expiry",
+		);
+		assert.equal(
+			sent.filter((c) => c.method === "Page.disable").length,
+			1,
+			"deferred Page.disable flushed on hold expiry",
+		);
+
+		// Immediate disarm on navigation (`clearFileChooserIntercept`) and human click (`releaseFileChooserInterceptNow`).
+		for (const [label, disarm] of [
+			["navigation", () => pool.clearFileChooserIntercept(wc.id)],
+			["human click", () => pool.releaseFileChooserInterceptNow(wc.id)],
+		]) {
+			sent.length = 0;
+			const l = await pool.acquireFileChooserIntercept(wc);
+			assert.equal(l.ok, true, label);
+			l.release(60_000);
+			assert.equal(pool.isFileChooserInterceptActive(wc.id), true, label);
+			disarm();
+			await new Promise((r) => setImmediate(r));
+			assert.equal(pool.isFileChooserInterceptActive(wc.id), false, label);
+			assert.ok(
+				sent.some(
+					(c) =>
+						c.method === "Page.setInterceptFileChooserDialog" &&
+						c.params?.enabled === false,
+				),
+				`${label} sends immediate disarm`,
+			);
+		}
+
+		// Detach drops pending timer cleanly.
+		const lDetach = await pool.acquireFileChooserIntercept(wc);
+		assert.equal(lDetach.ok, true);
+		lDetach.release(60_000);
+		await pool.detachPreservingLogs(wc.id);
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
+	}
+
+	// 2. Host-level click: child-frame gets userGesture:false (no file-chooser
+	//    intercept); main-frame click with failed intercept gets userGesture:false;
+	//    main-frame click with working intercept gets userGesture:true and keeps
+	//    intercept active past click return.
+	{
+		const pool = new CdpPool();
+		const { host, registry, approvals } = makeHost({ cdp: pool });
+		await host.newTab("sess-click-fc");
+		const record = registry.activeTab;
+		const wc = record.view.webContents;
+		await wc.loadURL("https://click-fc.example/");
+		const req = approvals.requestAccess(
+			"https://click-fc.example/",
+			"session:c",
+			"async",
+			"req-cfc",
+		);
+		approvals.respond(req.entry_id, "site");
+		host.handOver(record.tabId, "c");
+		const token = surfaceToken(record);
+
+		const recorded = [];
+		let failEnable = false;
+		const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+		wc.debugger.sendCommand = async (method, params, sessionId) => {
+			recorded.push({ method, params, sessionId });
+			if (
+				method === "Page.setInterceptFileChooserDialog" &&
+				params?.enabled &&
+				failEnable
+			) {
+				throw new Error("intercept failed");
+			}
+			if (method === "Page.getFrameTree") {
+				return { frameTree: { frame: { id: "main-frame" } } };
+			}
+			if (method === "Target.attachToTarget") {
+				return { sessionId: "child-session-1" };
+			}
+			if (method === "DOM.getDocument") {
+				return {
+					root: {
+						nodeId: 1,
+						documentURL: sessionId
+							? "https://click-fc.example/sub"
+							: "https://click-fc.example/",
+					},
+				};
+			}
+			if (method === "DOM.pushNodesByBackendIdsToFrontend") {
+				return { nodeIds: [5] };
+			}
+			if (method === "DOM.querySelector") return { nodeId: 5 };
+			if (method === "DOM.resolveNode")
+				return { object: { objectId: "obj-5" } };
+			return origSend(method, params, sessionId);
+		};
+
+		// (a) Child-frame ref click -> NO file-chooser intercept, userGesture: false.
+		record.refs = {
+			e1: {
+				epoch: record.epoch,
+				backendNodeId: 50,
+				frameId: "child-frame-1",
+				frameOrigin: "https://click-fc.example",
+			},
+		};
+		await host.dispatch(
+			"click",
+			{ tab: token, requester: "session:c", ref: "e1" },
+			"click-child",
+		);
+		const childCall = recorded.find(
+			(c) => c.method === "Runtime.callFunctionOn",
+		);
+		assert.equal(
+			childCall?.params?.userGesture,
+			false,
+			"child frame never gets userGesture: true",
+		);
+		assert.equal(
+			recorded.some((c) => c.method === "Page.setInterceptFileChooserDialog"),
+			false,
+			"child frame click does not toggle file-chooser intercept",
+		);
+
+		// (b) Main-frame click when intercept enable fails -> userGesture: false + best-effort disarm.
+		recorded.length = 0;
+		failEnable = true;
+		await host.dispatch(
+			"click",
+			{ tab: token, requester: "session:c", selector: "#btn" },
+			"click-fail-fc",
+		);
+		const failedCall = recorded.find(
+			(c) => c.method === "Runtime.callFunctionOn",
+		);
+		assert.equal(
+			failedCall?.params?.userGesture,
+			false,
+			"failed intercept must fail closed with userGesture: false",
+		);
+		await new Promise((r) => setImmediate(r));
+		assert.ok(
+			recorded.some(
+				(c) =>
+					c.method === "Page.setInterceptFileChooserDialog" &&
+					c.params?.enabled === false,
+			),
+			"failed intercept still attempts disarm",
+		);
+
+		// (c) Main-frame click when intercept succeeds -> userGesture: true AND intercept stays held past click return.
+		recorded.length = 0;
+		failEnable = false;
+		await host.dispatch(
+			"click",
+			{ tab: token, requester: "session:c", selector: "#btn" },
+			"click-ok-fc",
+		);
+		const okCall = recorded.find((c) => c.method === "Runtime.callFunctionOn");
+		assert.equal(okCall?.params?.userGesture, true);
+		assert.equal(
+			pool.isFileChooserInterceptActive(wc.id),
+			true,
+			"file-chooser intercept stays armed past click return for the transient activation window",
+		);
+		// Clean up the 5.5 s hold timer so the test exits immediately.
+		pool.clearFileChooserIntercept(wc.id);
+		await new Promise((r) => setImmediate(r));
+		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
+	}
 });

@@ -264,17 +264,27 @@ function skipOws(input: string, start: number): number {
 }
 
 /** Advance past the rest of a dictionary member (respecting quotes and parens)
- * to the next top-level `,` or end of string. */
-function skipToNextMember(input: string, start: number): number {
+ * to the next top-level `,` or end of string. Reports `unbalanced: true` when
+ * EOF is reached while still inside quotes or parentheses so callers fail
+ * closed instead of silently swallowing a trailing restricting directive. */
+function skipToNextMember(
+	input: string,
+	start: number,
+	initialParenDepth = 0,
+): { next: number; unbalanced: boolean } {
 	let i = start;
 	let inQuotes = false;
-	let parenDepth = 0;
+	let parenDepth = initialParenDepth;
 	while (i < input.length) {
 		const ch = input[i];
 		if (inQuotes) {
-			if (ch === "\\" && i + 1 < input.length) {
-				i += 2;
-				continue;
+			if (ch === "\\") {
+				if (i + 1 < input.length) {
+					i += 2;
+					continue;
+				}
+				i += 1;
+				break;
 			}
 			if (ch === '"') inQuotes = false;
 			i += 1;
@@ -287,11 +297,54 @@ function skipToNextMember(input: string, start: number): number {
 		} else if (ch === ")" && parenDepth > 0) {
 			parenDepth -= 1;
 		} else if (ch === "," && parenDepth === 0) {
-			return i + 1;
+			return { next: i + 1, unbalanced: false };
 		}
 		i += 1;
 	}
-	return i;
+	return { next: i, unbalanced: inQuotes || parenDepth > 0 };
+}
+
+/** Intersect two parsed allowlists for the same `ch-ua-*` directive so an
+ * explicit restriction (`()`) always wins regardless of header ordering. */
+function intersectPolicyAllowance(
+	a: "*" | Set<string>,
+	b: "*" | Set<string>,
+): "*" | Set<string> {
+	if (a === "*") return b === "*" ? "*" : new Set(b);
+	if (b === "*") return new Set(a);
+	const out = new Set<string>();
+	for (const entry of a) {
+		if (b.has(entry)) out.add(entry);
+	}
+	return out;
+}
+
+/** Whether a parsed directive rule grants any origin (`"*"` or non-empty set). */
+function isPermissiveRule(rule: "*" | Set<string>): boolean {
+	return rule === "*" || rule.size > 0;
+}
+
+/** Drop every permissive rule from `map`, retaining only explicit empty-set
+ * restrictions so malformed syntax never weakens a restriction or leaks a grant. */
+function dropPermissiveRules(map: PermissionsPolicyClientHints): void {
+	for (const [key, rule] of [...map.entries()]) {
+		if (isPermissiveRule(rule)) map.delete(key);
+	}
+}
+
+/** Merge `rule` into `map`, intersecting duplicate directives so restricting
+ * headers always take precedence over permissive ones. */
+function mergePolicyRule(
+	map: PermissionsPolicyClientHints,
+	headerName: string,
+	rule: "*" | Set<string>,
+): void {
+	const existing = map.get(headerName);
+	if (existing === undefined) {
+		map.set(headerName, rule === "*" ? "*" : new Set(rule));
+		return;
+	}
+	map.set(headerName, intersectPolicyAllowance(existing, rule));
 }
 
 /** Parse one RFC 8941 quoted string starting at `"`, returning its unescaped
@@ -375,7 +428,31 @@ export function parsePermissionsPolicyClientHints(
 ): PermissionsPolicyClientHints {
 	const result: PermissionsPolicyClientHints = new Map();
 	for (const header of headers ?? []) {
+		const headerRules: PermissionsPolicyClientHints = new Map();
+		let headerUnbalanced = false;
 		let i = 0;
+		const failDirective = (
+			mappedHeader: string | undefined,
+			recoveryStart: number,
+		): boolean => {
+			if (mappedHeader) {
+				const existingHeaderRule = headerRules.get(mappedHeader);
+				if (existingHeaderRule && isPermissiveRule(existingHeaderRule)) {
+					headerRules.delete(mappedHeader);
+				}
+				const existingResultRule = result.get(mappedHeader);
+				if (existingResultRule && isPermissiveRule(existingResultRule)) {
+					result.delete(mappedHeader);
+				}
+			}
+			const skipped = skipToNextMember(header, recoveryStart, 0);
+			i = skipped.next;
+			if (skipped.unbalanced) {
+				headerUnbalanced = true;
+				return true;
+			}
+			return false;
+		};
 		while (i < header.length) {
 			i = skipOws(header, i);
 			if (i >= header.length) break;
@@ -385,7 +462,7 @@ export function parsePermissionsPolicyClientHints(
 			}
 			const keyStart = i;
 			if (!DICT_KEY_START.test(header[i])) {
-				i = skipToNextMember(header, i);
+				if (failDirective(undefined, keyStart)) break;
 				continue;
 			}
 			while (i < header.length && DICT_KEY_CHAR.test(header[i])) i += 1;
@@ -393,13 +470,18 @@ export function parsePermissionsPolicyClientHints(
 			const mappedHeader = PERMISSIONS_POLICY_CLIENT_HINTS[key];
 			if (i >= header.length || header[i] !== "=") {
 				// Bare boolean member without `=`: fail closed for any recognized hint.
-				if (mappedHeader) result.delete(mappedHeader);
-				i = skipToNextMember(header, i);
+				if (failDirective(mappedHeader, i)) break;
 				continue;
 			}
 			i += 1; // consume `=`
+			const valueStart = i;
 			if (!mappedHeader) {
-				i = skipToNextMember(header, i);
+				const skipped = skipToNextMember(header, valueStart, 0);
+				i = skipped.next;
+				if (skipped.unbalanced) {
+					headerUnbalanced = true;
+					break;
+				}
 				continue;
 			}
 			let rule: "*" | Set<string> | null = null;
@@ -509,13 +591,22 @@ export function parsePermissionsPolicyClientHints(
 				}
 			}
 			if (rule !== null) {
-				result.set(mappedHeader, rule);
+				mergePolicyRule(headerRules, mappedHeader, rule);
 			} else {
-				// Malformed directive: clear any earlier entry for this hint so we
-				// always fail closed on cross-origin delegation.
-				result.delete(mappedHeader);
-				i = skipToNextMember(header, i);
+				// Malformed directive: recover from `valueStart` (before any consumed
+				// `(`) so inner-list text can never be misparsed as top-level members.
+				if (failDirective(mappedHeader, valueStart)) break;
 			}
+		}
+		if (headerUnbalanced) {
+			// Unbalanced `(` or `"` can swallow a trailing restriction (`ch-ua-*=()`).
+			// Fail closed by discarding all permissive grants while keeping explicit
+			// empty-set restrictions intact.
+			dropPermissiveRules(headerRules);
+			dropPermissiveRules(result);
+		}
+		for (const [mappedHeader, rule] of headerRules) {
+			mergePolicyRule(result, mappedHeader, rule);
 		}
 	}
 	return result;
@@ -602,6 +693,54 @@ function findHeader(
 		if (key.toLowerCase() === name) return headers[key];
 	}
 	return undefined;
+}
+
+/** Collect all values for a response header across case-variant duplicate keys
+ * (measured on Electron 45.1.0: `Permissions-Policy` and `permissions-policy`
+ * appear as distinct keys in `details.responseHeaders`). */
+function collectResponseHeaders(
+	headers: Record<string, string[]> | undefined,
+	lowerName: string,
+): string[] | undefined {
+	if (!headers) return undefined;
+	const values: string[] = [];
+	let found = false;
+	for (const [key, entries] of Object.entries(headers)) {
+		if (key.toLowerCase() !== lowerName) continue;
+		found = true;
+		if (Array.isArray(entries)) values.push(...entries);
+		else if (typeof entries === "string") values.push(entries);
+	}
+	return found ? values : undefined;
+}
+
+const ATTACHMENT_DISPOSITION = /^\s*attachment(?:\s*;|$)/i;
+
+/** Whether a `mainFrame` response actually commits a document rather than
+ * redirecting (3xx), returning no content (204/205), failing (4xx/5xx), or
+ * triggering a file download (`Content-Disposition: attachment`). */
+function commitsMainDocument(details: {
+	statusCode?: number;
+	responseHeaders?: Record<string, string[]>;
+}): boolean {
+	if (typeof details.statusCode === "number") {
+		if (
+			details.statusCode < 200 ||
+			details.statusCode >= 300 ||
+			details.statusCode === 204 ||
+			details.statusCode === 205
+		) {
+			return false;
+		}
+	}
+	const disposition = collectResponseHeaders(
+		details.responseHeaders,
+		"content-disposition",
+	);
+	if (disposition?.some((value) => ATTACHMENT_DISPOSITION.test(value))) {
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -751,16 +890,15 @@ export function installClientHints(
 	let driftReported = false;
 
 	browserSession.webRequest.onHeadersReceived((details, callback) => {
-		if (details.resourceType === "mainFrame") {
+		if (details.resourceType === "mainFrame" && commitsMainDocument(details)) {
 			const origin = originOf(details.url);
 			const trustworthy = Boolean(
 				origin && isPotentiallyTrustworthy(details.url),
 			);
-			const accept = details.responseHeaders
-				? Object.entries(details.responseHeaders).find(
-						([key]) => key.toLowerCase() === "accept-ch",
-					)?.[1]
-				: undefined;
+			const accept = collectResponseHeaders(
+				details.responseHeaders,
+				"accept-ch",
+			);
 			if (origin && trustworthy && accept !== undefined) {
 				const parsed = parseAcceptCh(accept);
 				acceptCh.delete(origin);
@@ -773,16 +911,17 @@ export function installClientHints(
 					}
 				}
 			}
-			// Replace or clear this tab's document Permissions-Policy on every mainFrame
-			// response so cross-origin delegation never leaks across navigations.
+			// Replace or clear this tab's document Permissions-Policy on every
+			// document-committing mainFrame response so cross-origin delegation
+			// never leaks across navigations and redirects/downloads cannot poison
+			// the still-committed document.
 			if (typeof details.webContentsId === "number") {
 				docPolicies.delete(details.webContentsId);
 				if (origin && trustworthy) {
-					const permPolicy = details.responseHeaders
-						? Object.entries(details.responseHeaders).find(
-								([key]) => key.toLowerCase() === "permissions-policy",
-							)?.[1]
-						: undefined;
+					const permPolicy = collectResponseHeaders(
+						details.responseHeaders,
+						"permissions-policy",
+					);
 					if (permPolicy !== undefined) {
 						const policy = parsePermissionsPolicyClientHints(permPolicy);
 						if (policy.size > 0) {

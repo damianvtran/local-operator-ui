@@ -460,12 +460,14 @@ export function installBrowserSessionHandlers(
 			}
 			if (permission === "clipboard-sanitized-write") {
 				const isMainFrame =
-					(details as { isMainFrame?: boolean } | undefined)?.isMainFrame !==
-					false;
-				// Fail closed when `hooks.allowClipboardWrite` is absent or frame is not main.
+					(details as { isMainFrame?: boolean } | undefined)?.isMainFrame ===
+					true;
+				// Fail closed when `webContents` is absent, frame is not explicitly
+				// main, or `hooks.allowClipboardWrite` is absent.
 				const granted =
+					Boolean(webContents) &&
 					isMainFrame &&
-					Boolean(webContents && hooks.allowClipboardWrite?.(webContents.id));
+					hooks.allowClipboardWrite?.(webContents.id) === true;
 				callback(
 					report(
 						"request",
@@ -504,15 +506,17 @@ export function installBrowserSessionHandlers(
 				);
 			}
 			const isMainFrame =
-				(details as { isMainFrame?: boolean } | undefined)?.isMainFrame !==
-				false;
+				(details as { isMainFrame?: boolean } | undefined)?.isMainFrame ===
+				true;
 			// Safe Chromium defaults only: background-sync (all frames), main-frame
 			// clipboard-sanitized-write (native clipboard-write query), and main-frame
-			// storage-access (third-party iframes stay denied on both handlers).
+			// storage-access (third-party iframes, missing webContents, and unknown
+			// frame contexts fail closed on both handlers).
 			const granted =
 				permission === "background-sync" ||
 				((permission === "clipboard-sanitized-write" ||
 					permission === "storage-access") &&
+					Boolean(webContents) &&
 					isMainFrame);
 			return report(
 				"check",
