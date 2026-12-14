@@ -37,7 +37,7 @@
 
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workingActivityHeading } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
 import {
@@ -53,6 +53,8 @@ import { formatDuration } from "./tool-row-model";
  */
 const CLOCK_MS = 1000;
 
+type ProseProgress = { key: string; length: number };
+
 export type WorkingLineProps = {
 	/**
 	 * What the agent is doing, as a rung plus its arguments rather than a sentence
@@ -67,6 +69,8 @@ export type WorkingLineProps = {
 	 * one phase however many times its label is re-derived.
 	 */
 	phase: string;
+	/** Only the canonical, streaming assistant row can supply this observation. */
+	prose?: ProseProgress;
 	/**
 	 * When this phase began, when the caller knows it.
 	 *
@@ -101,14 +105,47 @@ export type WorkingLineProps = {
 };
 
 export const WorkingLine = ({
-	activity,
-	phase,
-	startedAt,
+	activity: reportedActivity,
+	phase: reportedPhase,
+	startedAt: reportedStart,
+	prose,
 	clock,
 	enter = true,
 	className,
 }: WorkingLineProps) => {
 	useI18nLocale();
+	// A provider may leave a message open with no boundary or even another
+	// frame while it prepares calls. Sample committed text, not frame/render
+	// counts. A token just before the tick still gets a full quiet interval.
+	const key = prose?.key;
+	const length = prose?.length;
+	const progress = useRef<(ProseProgress & { at: number }) | undefined>();
+	useLayoutEffect(() => {
+		progress.current =
+			key !== undefined && length !== undefined
+				? { key, length, at: Date.now() }
+				: undefined;
+	}, [key, length]);
+	// A mount can inherit a folded start. Once we have seen a phase edge
+	// ourselves, the old responding fold cannot date the pause or the next
+	// burst. Keep that local zero across all later tokens of the burst.
+	const [span, setSpan] = useState<{
+		key?: string;
+		quietLength?: number;
+		local: boolean;
+	}>({ key, local: false });
+	const changed = span.key !== key;
+	if (changed) setSpan({ key, local: true });
+	const quiet = prose && !changed && span.quietLength === length;
+	const activity: WorkingActivity =
+		quiet && reportedActivity.kind === "responding"
+			? { kind: "thinking" }
+			: reportedActivity;
+	// Consecutive messages can both report responding. They still have
+	// separate phase clocks, even if they start with the same text.
+	const phase = quiet ? "thinking" : (key ?? reportedPhase);
+	const startedAt =
+		prose && (changed || span.local) ? undefined : reportedStart;
 	/*
 	 * Seeded from the phase's own start when the caller knows it, so the FIRST
 	 * frame shows the age the phase actually has: the clock below is an interval,
@@ -135,10 +172,9 @@ export const WorkingLine = ({
 	const [anchorWithdrawn, setAnchorWithdrawn] = useState(false);
 	/*
 	 * A phase that WITHHOLDS its clock (see `clock`) renders the slot empty and
-	 * runs no timer: counting from the phase edge would report the age of the
-	 * label, which is the invented number the phase arms exist to avoid. A WITHDRAWN
-	 * anchor is the second way into that state, and the interval is what has to
-	 * stop for it — a blank cell whose timer still runs is a number nobody sees.
+	 * runs no elapsed clock: counting from the phase edge would report only
+	 * the age of the label. A WITHDRAWN anchor is the second way into that
+	 * state. Only the prose observation can still need a tick then.
 	 */
 	const showsClock = clock !== false && !anchorWithdrawn;
 	// Wall-clock start of the phase, held in a ref so a re-render for a label
@@ -209,14 +245,22 @@ export const WorkingLine = ({
 		if (!wasCounting && counting && phaseHeld)
 			setElapsed(Math.floor((Date.now() - started.current) / 1000));
 	}, [clock, phase]);
+	// A mismatched/withheld phase clock says nothing about prose progress.
+	// Share the one tick; neither new tokens nor unrelated renders re-arm it.
+	const observing = !!prose && !quiet && reportedActivity.kind === "responding";
 	useEffect(() => {
-		if (!showsClock) return;
-		const timer = window.setInterval(
-			() => setElapsed(Math.floor((Date.now() - started.current) / 1000)),
-			CLOCK_MS,
-		);
+		if (!showsClock && !observing) return;
+		const timer = window.setInterval(() => {
+			const now = Date.now();
+			const last = progress.current;
+			if (observing && last && now - last.at >= CLOCK_MS) {
+				setSpan({ key: last.key, quietLength: last.length, local: true });
+			}
+			if (showsClock)
+				setElapsed(Math.floor((now - started.current) / CLOCK_MS));
+		}, CLOCK_MS);
 		return () => window.clearInterval(timer);
-	}, [showsClock]);
+	}, [showsClock, observing]);
 
 	const entered = useRef(enter);
 

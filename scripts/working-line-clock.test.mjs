@@ -1012,6 +1012,15 @@ async function paneFixture(initialNow, run) {
 			"",
 		/** The working line itself, when the pane claims one. */
 		line: () => window.document.querySelector("[data-lo-working-line]"),
+		bar: () => window.document.querySelector("[data-segment-active='true']"),
+		clockIds: () =>
+			[...intervals]
+				.filter(([, { delay }]) => delay === 1_000)
+				.map(([id]) => id),
+		// A frame can arrive between two ticks, including just before one.
+		elapse: (ms) => {
+			now += ms;
+		},
 		advance: (ms) => {
 			now += ms;
 			for (const entry of [...intervals.values()]) entry.fn();
@@ -1033,6 +1042,7 @@ async function paneFixture(initialNow, run) {
 	} finally {
 		Date.now = realNow;
 		await act(() => root.unmount());
+		queryClient.clear();
 		window.close();
 		for (const [key, descriptor] of originals) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -1053,6 +1063,180 @@ const cursor = (seq) => ({ epoch: "ack-epoch", seq });
 const live = (state, seq, event) =>
 	applyEvent(state, event, PHASE_STARTED_MS, { frame: cursor(seq) });
 
+const seed = (state, seq, event) =>
+	applyLiveSeed(
+		state,
+		{
+			epoch: "ack-epoch",
+			generation: 1,
+			streaming: true,
+			live_events: [start, event],
+		},
+		PHASE_STARTED_MS,
+		cursor(seq),
+	);
+// The runtime's sync payload can carry the whole accumulated text
+// in message.content and an empty delta, even after prose resumes.
+const snapshot = (text, extra) =>
+	update("", {
+		message: { ...message, content: [{ type: "text", text }] },
+		...extra,
+	});
+
+const respondingHeading = /^responding/i;
+const thinkingHeading = /^Thinking/;
+const ackText =
+	"I will check the three examples and compare their results before making any changes to the original application.";
+const acknowledgement = live(
+	live(paneTranscript, 1, start),
+	2,
+	update(ackText),
+);
+const respondingFold = {
+	activity_phase: "responding",
+	activity_phase_started_at: PHASE_STARTED_EPOCH,
+};
+
+for (const fold of [
+	respondingFold,
+	null,
+	{ ...respondingFold, activity_phase: "thinking" },
+]) {
+	test(`silent open reply reads Thinking before three calls, without a boundary (fold: ${fold?.activity_phase ?? "absent"})`, async (t) => {
+		await paneFixture(PHASE_STARTED_MS, async (api) => {
+			await api.render(fold, { transcript: acknowledgement });
+			const frames = [api.line().textContent];
+			// No more wire events, fold changes or parent renders for six seconds.
+			for (let second = 1; second <= 6; second++) {
+				await act(() => api.advance(1_000));
+				frames.push(api.line().textContent);
+			}
+			t.diagnostic(JSON.stringify(frames));
+			assert.match(frames[0], respondingHeading);
+			for (const frame of frames.slice(1)) assert.match(frame, thinkingHeading);
+			assert.equal(
+				api.label(),
+				fold?.activity_phase === "thinking" ? "" : "5s",
+			);
+			assert.equal(acknowledgement.records.at(-1).streaming, true);
+			assert.equal(acknowledgement.records.at(-1).text, ackText);
+			let calls = acknowledgement;
+			for (let i = 0; i < 3; i++) {
+				calls = live(calls, 3 + i, {
+					type: "tool_execution_start",
+					tool_call_id: `call-${i}`,
+					tool_name: "read",
+				});
+			}
+			await api.render(fold, { transcript: calls });
+			assert.equal(
+				ladder(base({ records: calls.records })).activity,
+				"running 3 tools",
+			);
+			assert.ok(api.bar(), "the active tool bar takes over");
+			assert.equal(api.line(), null, "no duplicate footer under the bar");
+		});
+	});
+}
+
+test("new prose just before each tick keeps one clock, then resumes from its own zero", async () => {
+	await paneFixture(PHASE_STARTED_MS + 9_000, async (api) => {
+		let transcript = acknowledgement;
+		await api.render(respondingFold, { transcript });
+		assert.equal(api.label(), "9s", "preserve a resumed phase's folded start");
+		const clocks = api.clockIds();
+		assert.equal(clocks.length, 1);
+		for (let i = 0; i < 3; i++) {
+			api.elapse(999);
+			transcript = live(transcript, 3 + i, update(" next"));
+			await api.render(respondingFold, { transcript });
+			await act(() => api.advance(1));
+			assert.match(api.line().textContent, respondingHeading);
+			assert.equal(api.label(), `${10 + i}s`);
+			assert.deepEqual(api.clockIds(), clocks, "no timer per token");
+		}
+		await act(() => api.advance(1_000));
+		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "0s");
+		transcript = live(transcript, 6, update(" more"));
+		await api.render(respondingFold, { transcript });
+		assert.match(api.line().textContent, respondingHeading);
+		assert.equal(api.label(), "0s");
+		api.elapse(500);
+		transcript = live(transcript, 7, update(" prose"));
+		await api.render(respondingFold, { transcript });
+		await act(() => api.advance(500));
+		assert.equal(api.label(), "1s", "the old fold cannot date this burst");
+	});
+});
+
+test("a reconnect only resumes on visible growth; the observation is per row and session", async () => {
+	const fold = { ...respondingFold, session_id: "synthetic-ack" };
+	await paneFixture(PHASE_STARTED_MS, async (api) => {
+		await api.render(fold, { transcript: acknowledgement });
+		api.elapse(900);
+		await api.render(null, {
+			status: "reconnecting",
+			transcript: acknowledgement,
+		});
+		await act(() => api.advance(100));
+		assert.match(api.line().textContent, thinkingHeading);
+		const same = seed(acknowledgement, 3, snapshot(ackText));
+		await api.render(fold, { transcript: same });
+		assert.match(api.line().textContent, thinkingHeading);
+		const grown = seed(same, 4, snapshot(`${ackText} Done.`));
+		await api.render(fold, { transcript: grown });
+		assert.match(api.line().textContent, respondingHeading);
+		assert.equal(api.label(), "0s");
+		await act(() => api.advance(1_000));
+		assert.match(api.line().textContent, thinkingHeading);
+		const next = { ...fold, session_id: "synthetic-other" };
+		await api.render(next, { transcript: grown });
+		assert.match(api.line().textContent, respondingHeading);
+		await act(() => api.advance(1_000));
+		assert.match(api.line().textContent, thinkingHeading);
+		const other = live(
+			paneTranscript,
+			5,
+			update(`${ackText} Done.`, { message: { ...message, id: "next" } }),
+		);
+		await api.render(next, { transcript: other });
+		assert.match(api.line().textContent, respondingHeading);
+	});
+});
+
+test("withheld clocks still observe progress, release their timer, and leave overrides alone", async () => {
+	await paneFixture(PHASE_STARTED_MS, async (api) => {
+		const props = { transcript: acknowledgement, idleDisputed: true };
+		await api.render(null, props);
+		assert.equal(api.label(), "");
+		assert.equal(api.clockIds().length, 1);
+		await act(() => api.advance(1_000));
+		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "");
+		assert.equal(api.clockIds().length, 0);
+		await api.render(null, { ...props, stopping: true });
+		assert.ok(api.line().textContent.startsWith("stopping the turn"));
+		const workingLine = {
+			phase: "responding",
+			activity: { kind: "responding" },
+			clock: false,
+		};
+		await api.render(null, { ...props, workingLine });
+		await act(() => api.advance(6_000));
+		assert.match(api.line().textContent, respondingHeading);
+		assert.equal(api.clockIds().length, 0);
+		await api.render(null, props);
+		assert.equal(api.clockIds().length, 1);
+		await api.render(null, {
+			transcript: live(acknowledgement, 3, { type: "agent_end" }),
+			waiting: false,
+		});
+		assert.equal(api.line(), null);
+		assert.equal(api.clockIds().length, 0);
+	});
+});
+
 test("a prose boundary changes the mounted line without settling or splitting the reply", async () => {
 	const opened = live(paneTranscript, 1, start);
 	const ack = live(opened, 2, update("Checking."));
@@ -1063,7 +1247,7 @@ test("a prose boundary changes the mounted line without settling or splitting th
 		activity_phase_started_at: PHASE_STARTED_EPOCH - 9,
 	};
 	// Hold the fold fixed: it can date the pause but cannot prove a pause or
-	// overrule fresh prose. Only the same row's boundary changes the label.
+	// overrule fresh prose. The same row's boundary wins before any tick.
 	await paneFixture(PHASE_STARTED_MS, async (api) => {
 		await api.render(fold, { transcript: ack });
 		assert.ok(api.line().textContent.toLowerCase().startsWith("responding"));
@@ -1092,25 +1276,6 @@ test("a prose boundary changes the mounted line without settling or splitting th
 test("coalesced prose and the newest reconnect update carry the same activity edge", () => {
 	const boundary = update("Checking.", { prose_ended: true });
 	const phase = ({ records }) => ladder(base({ records })).phase;
-	const seed = (state, seq, event) =>
-		applyLiveSeed(
-			state,
-			{
-				epoch: "ack-epoch",
-				generation: 1,
-				streaming: true,
-				live_events: [start, event],
-			},
-			PHASE_STARTED_MS,
-			cursor(seq),
-		);
-	// The runtime's sync payload can carry the whole accumulated text
-	// in message.content and an empty delta, even after prose resumes.
-	const snapshot = (text, extra) =>
-		update("", {
-			message: { ...message, content: [{ type: "text", text }] },
-			...extra,
-		});
 	const joined = seed(
 		EMPTY_TRANSCRIPT,
 		4,

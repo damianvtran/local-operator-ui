@@ -7733,6 +7733,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * two values that are already computed, and only `paneWorking` costs anything.
 	 */
 	const working = workingLine === undefined ? paneWorking : workingLine;
+	// Only this pane's own responding rung is backed by visible prose. A child
+	// override reports its activity independently of the durable rows we show.
+	const proseTail =
+		workingLine === undefined && working?.phase === "responding"
+			? shownRecords.at(-1)
+			: undefined;
+	const prose =
+		proseTail?.kind === "assistant" && proseTail.streaming
+			? {
+					key: JSON.stringify([foldKey, transcript.viewEpoch, proseTail.id]),
+					length: proseTail.text.length,
+				}
+			: undefined;
 	/* The widen's paint count reads these (see `widenInputs`): the collapse's own
 	 * liveness rule, stated once here and reused by the plan below, the mounted
 	 * size the widen measures from, and the reader's display mode — the same value
@@ -11152,6 +11165,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									<WorkingLine
 										activity={footWorking.activity}
 										phase={footWorking.phase}
+										prose={prose}
 										startedAt={footWorking.startedAt}
 										clock={footWorking.clock}
 										enter={
