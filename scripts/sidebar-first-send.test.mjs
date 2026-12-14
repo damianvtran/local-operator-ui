@@ -214,7 +214,30 @@ test("one slot from press through every create/admit publication; a prior list c
 	assert.deepEqual(state().firstSends, {});
 });
 
-test("early acceptance is not durable: idle reads during engagement do not release; a fresh idle read after HTTP does", async () => {
+test("a fresh head after HTTP can still trail busy, opener and name", async () => {
+	const { sent } = press();
+	await create(A);
+	messages[0].resolve(ok());
+	await sent;
+	// The real ChatPage re-reads on adoption. This request is NEWER than
+	// HTTP; its status still describes the just-created, empty session.
+	for (const row of [
+		owner(A, "recent"),
+		owner(A, "idle", text),
+		owner(A, "busy"),
+		owner(A, "busy", text),
+	]) {
+		await publish(row);
+		assert.deepEqual(rail(), [["running", "New chat"]]);
+	}
+	await publish(owner(A, "busy", title));
+	assert.deepEqual(rail(), [["running", title]]);
+	await publish(owner(A, "idle", title));
+	assert.deepEqual(rail(), [["today", title]]);
+	assert.deepEqual(state().firstSends, {});
+});
+
+test("early acceptance is not durable; a legacy resting row with an assistant reply can settle a missed busy edge", async () => {
 	const { sent, requestId } = press();
 	await create(A);
 	noteAdmissionAccepted(A, requestId);
@@ -224,6 +247,11 @@ test("early acceptance is not durable: idle reads during engagement do not relea
 	messages[0].resolve(ok());
 	await tick();
 	await publish(owner(A, "idle", text));
+	assert.deepEqual(rail(), [["running", "New chat"]]);
+	await publish({
+		...owner(A, "idle", text),
+		preview: "The garden order is ready.",
+	});
 	assert.deepEqual(rail(), [["today", text]]);
 	assert.deepEqual(state().firstSends, {});
 });
@@ -369,4 +397,30 @@ test("a late refusal cannot retire a new press on the same team draft key", asyn
 	messages[1].resolve(ok());
 	await second.sent;
 	assert.equal(state().activeSessionId, B);
+});
+
+test("an absent row in a complete fresh local list releases even when the active session is retained", async () => {
+	const { sent } = press();
+	await create(A);
+	messages[0].resolve(ok());
+	await sent;
+	await publish();
+	assert.equal(state().activeSessionId, A);
+	assert.deepEqual(state().firstSends, {});
+	assert.equal(project().sections.running.length, 0);
+});
+
+test("a terminal receipt can beat the first busy code and the admission response", async () => {
+	const { sent } = press();
+	await create(A);
+	state().applySessionStatus(
+		A,
+		{ code: "complete", label: "Complete" },
+		1,
+		"fixture",
+	);
+	assert.deepEqual(state().firstSends, {});
+	messages[0].resolve(ok());
+	await sent;
+	assert.equal(project().sections.running.length, 0);
 });

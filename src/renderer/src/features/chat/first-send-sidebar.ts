@@ -70,9 +70,9 @@ export function sessionStart(
 	);
 }
 
-/** Retire on evidence, not a timer. A catalogue request already in flight
- * when the message was admitted can only attest to the empty create. A
- * later head can also settle a turn whose busy edge we missed altogether. */
+/** Retire on evidence, not a timer. Even a request issued after HTTP
+ * admission (e.g. ChatPage's route refresh) can read the empty create:
+ * neither `recent` nor `idle` on its own proves a turn has finished. */
 export function reconcileFirstSends(
 	starts: FirstSends,
 	drafts: Record<string, ChatDraft>,
@@ -95,21 +95,25 @@ export function reconcileFirstSends(
 			start.firstUserAt ?? (lastUser && lastUser > 0 ? lastUser : undefined);
 		const followUp =
 			firstUserAt !== undefined && lastUser != null && lastUser > firstUserAt;
-		const catalogueSettled =
-			head &&
-			start.admittedAt !== undefined &&
-			head.at > start.admittedAt &&
-			(head.complete || (!!id && head.pageIds.includes(id)));
-		// A stale list's idle code is not the end of a busy turn. A live
-		// status edge or a completion receipt, on the other hand, is decisive.
+		const fresh =
+			head && start.admittedAt !== undefined && head.at > start.admittedAt;
+		const listed = !!id && head?.pageIds.includes(id);
+		// Completion receipts settle even if the busy edge never reached us.
+		// Older catalogues can show a resting row and the assistant's first
+		// reply instead. `name` is NOT such evidence: it may be the opener.
+		const returnedToRest = start.running && (!head || (fresh && listed));
+		const answered = fresh && listed && row?.preview?.trim();
 		const settled =
 			!!row?.attention?.completion_token ||
 			code === "complete" ||
 			code === "error" ||
 			code === "interrupted" ||
-			(!running && (head ? catalogueSettled : start.running));
+			(!running && (returnedToRest || answered));
+		// The active pane can keep a row even when it has disappeared. Only
+		// a complete local head can disprove presence, and never for a peer.
 		const unavailable =
 			!row ||
+			(fresh && head.complete && !listed && row.locality !== "remote") ||
 			row.archived ||
 			row.temporary ||
 			row.link_down ||
