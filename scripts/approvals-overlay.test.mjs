@@ -151,6 +151,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
       export * from "./src/main/browser/approvals-overlay";
+      export { BrowserHost } from "./src/main/browser/host";
       export { TabRegistry } from "./src/main/browser/registry";
       export { focusBrowserChordTarget } from "./src/main/window-raise";
       export * from "./src/main/browser/approvals-overlay-bounds";
@@ -2139,4 +2140,97 @@ test("Q3: one native request is one notice — one X hides it, one Esc hides the
 	assert.equal(controller.facts().visible, false, "one Esc hides it");
 	assert.equal(requests.viewForTab(7)?.requestId, "native-2");
 	controller.dispose("test");
+});
+
+test("R-MINOR-3: non-finite fontScale inputs are ignored instead of resetting an active non-default scale", async () => {
+	const { controller, children } = await presentedController();
+	const view = children.at(-1);
+	const pushedModels = [];
+	const original = view.webContents.executeJavaScript;
+	const pushPrefix = "window.__approvalsCard?.setModel(";
+	view.webContents.executeJavaScript = (script) => {
+		if (script.startsWith(pushPrefix) && script.endsWith(")")) {
+			pushedModels.push(JSON.parse(script.slice(pushPrefix.length, -1)));
+		}
+		return original(script);
+	};
+
+	try {
+		controller.setContext({ fontScale: 1.25 });
+		assert.equal(
+			pushedModels.at(-1)?.fontScale,
+			1.25,
+			"valid non-default fontScale is pushed to the card model",
+		);
+
+		for (const bad of [
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+		]) {
+			const beforeCount = pushedModels.length;
+			controller.setContext({ fontScale: bad });
+			assert.equal(
+				pushedModels.length,
+				beforeCount,
+				`setContext(${String(bad)}) must not trigger a reset push`,
+			);
+
+			controller.open({ focus: false, fontScale: bad });
+			assert.equal(
+				pushedModels.at(-1)?.fontScale,
+				1.25,
+				`open({ fontScale: ${String(bad)} }) must preserve 1.25`,
+			);
+
+			controller.setModel({ entries: entries(1), fontScale: bad });
+			assert.equal(
+				pushedModels.at(-1)?.fontScale,
+				1.25,
+				`setModel({ fontScale: ${String(bad)} }) must preserve 1.25`,
+			);
+		}
+	} finally {
+		controller.dispose("test");
+	}
+
+	// Verify BrowserHost.openApprovalsCard and setApprovalsCardContext filter
+	// non-finite fontScale before forwarding to the approvals card controller.
+	const openPayloads = [];
+	const contextPayloads = [];
+	const fakeHost = {
+		approvalsCard: {
+			open: (payload) => openPayloads.push(payload),
+			setContext: (payload) => contextPayloads.push(payload),
+		},
+		onChanged: () => {},
+		chromeState: () => ({}),
+	};
+
+	mod.BrowserHost.prototype.openApprovalsCard.call(fakeHost, {
+		fontScale: 1.25,
+	});
+	mod.BrowserHost.prototype.openApprovalsCard.call(fakeHost, {
+		fontScale: Number.NaN,
+	});
+	mod.BrowserHost.prototype.openApprovalsCard.call(fakeHost, {
+		fontScale: Number.POSITIVE_INFINITY,
+	});
+	assert.deepEqual(
+		openPayloads.map((payload) => payload.fontScale),
+		[1.25, undefined, undefined],
+	);
+
+	mod.BrowserHost.prototype.setApprovalsCardContext.call(fakeHost, {
+		fontScale: 1.25,
+	});
+	mod.BrowserHost.prototype.setApprovalsCardContext.call(fakeHost, {
+		fontScale: Number.NaN,
+	});
+	mod.BrowserHost.prototype.setApprovalsCardContext.call(fakeHost, {
+		fontScale: Number.NEGATIVE_INFINITY,
+	});
+	assert.equal(contextPayloads[0].fontScale, 1.25);
+	assert.equal("fontScale" in contextPayloads[1], false);
+	assert.equal("fontScale" in contextPayloads[2], false);
 });

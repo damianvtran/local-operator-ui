@@ -103,8 +103,18 @@ const appliedVars = new Set<string>();
 
 const kebabRole = (role: string): string =>
 	role.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+function sanitizeCardFontScale(value: unknown): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return 1;
+	const clamped = Math.min(1.35, Math.max(0.85, value));
+	return Number((Math.round(clamped * 20) / 20).toFixed(2));
+}
+
 function applyCardPalette(next: ApprovalsCardModel): void {
 	const root = document.documentElement;
+	const safeScale = sanitizeCardFontScale(next.fontScale);
+	root.style.setProperty("--lo-font-scale", String(safeScale));
+	root.dataset.fontScale = String(safeScale);
 	for (const property of appliedVars) root.style.removeProperty(property);
 	appliedVars.clear();
 	const modeName =

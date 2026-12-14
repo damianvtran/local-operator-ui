@@ -1267,15 +1267,18 @@ Those need a human and a screenshot.
 
 ## 4. Type
 
-| Step | Size | Use |
-|---|---|---|
-| `text-display` | 28px | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
-| `text-title` | 20px | Section and dialog titles |
-| `text-heading` | 16px | Group headings, card titles |
-| `text-body` | 14px | Default body |
-| `text-body-sm` | 13px | Dense rows, secondary panels |
-| `text-meta` | 12px | Captions, timestamps, counts |
-| `text-mono` / `-sm` | 13px / 12px | Machine voice only |
+| Step | Size (at 100%) | Line height | Use |
+|---|---|---|---|
+| `text-display` | 28px (`1.75rem`) | 1.2 | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
+| `text-title` | 20px (`1.25rem`) | 1.3 | Section and dialog titles |
+| `text-heading` | 17px (`1.0625rem`) | 1.35 | Group headings, card titles |
+| `text-body` | 15px (`0.9375rem`) | 1.55 | Default prose and conversation reading body |
+| `text-body-sm` | 14px (`0.875rem`) | 1.45 | Sidebar navigation, chat rows, buttons, inputs, tabs, trace summaries, descriptions |
+| `text-meta` | 13px (`0.8125rem`) | 1.4 | Captions, timestamps, counts |
+| `text-meta-sm` | 11px (`0.6875rem`) | 1.35 | Compact counted marks |
+| `text-mono` / `-sm` | 14px (`0.875rem`) / 13px (`0.8125rem`) | 1.5 / 1.4 | Machine voice only |
+
+Every step above multiplies its rem base by `var(--lo-font-scale, 1)` (user-adjustable in Settings -> Appearance from `0.85` / 85% to `1.35` / 135% in `0.05` / 5% steps, default `1` / 100%). Panel widths and spacing (`--spacing: 0.25rem`) stay fixed while text scales proportionally across sidebars, transcripts, composers, code editors, terminals, and diagrams.
 
 The site's display steps are deliberately absent. A desktop app has no hero, and
 a 60px headline in a tool is a marketing device applied to a working surface.

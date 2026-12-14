@@ -76,7 +76,7 @@ const CardGlyph: FC<{ children: ReactNode }> = ({ children }) => (
 
 const TrialCard: FC<{ card: CommunityTrialCard }> = ({ card }) => {
 	const title = (
-		<h2 className="text-[15px] font-medium text-ink">
+		<h2 className="text-heading font-medium text-ink">
 			{t("ui.community.noplan.trial.title")}
 		</h2>
 	);
@@ -102,7 +102,7 @@ const TrialCard: FC<{ card: CommunityTrialCard }> = ({ card }) => {
 					<Users size={16} />
 				</CardGlyph>
 				{title}
-				<p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+				<p className="mt-2 text-body-sm leading-relaxed text-ink-muted">
 					{card.orgName
 						? t("ui.community.noplan.trial.ask_owner_body", {
 								org: card.orgName,
@@ -146,11 +146,11 @@ const TrialCard: FC<{ card: CommunityTrialCard }> = ({ card }) => {
 				<Users size={16} />
 			</CardGlyph>
 			{title}
-			<p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+			<p className="mt-2 text-body-sm leading-relaxed text-ink-muted">
 				{t("ui.community.noplan.trial.body")}
 			</p>
 			{card.kind === "create_org" && (
-				<p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-muted">
+				<p className="mt-2 flex items-center gap-1.5 text-meta text-ink-muted">
 					<Info size={13} aria-hidden="true" className="shrink-0" />
 					{t("ui.community.noplan.trial.no_org")}
 				</p>
@@ -170,7 +170,7 @@ const TrialCard: FC<{ card: CommunityTrialCard }> = ({ card }) => {
 					<ExternalLink size={13} aria-hidden="true" className="shrink-0" />
 				</Button>
 			</div>
-			<p className="mt-2 text-[12px] leading-relaxed text-ink-dim">
+			<p className="mt-2 text-meta leading-relaxed text-ink-dim">
 				{action.hint}
 			</p>
 		</Card>
@@ -187,10 +187,10 @@ const CommunityCard: FC<{
 		<CardGlyph>
 			<Globe size={16} />
 		</CardGlyph>
-		<h2 className="text-[15px] font-medium text-ink">
+		<h2 className="text-heading font-medium text-ink">
 			{t("ui.community.noplan.community.title")}
 		</h2>
-		<p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+		<p className="mt-2 text-body-sm leading-relaxed text-ink-muted">
 			{t("ui.community.noplan.community.body")}
 		</p>
 		<div className="mt-4">
@@ -203,7 +203,7 @@ const CommunityCard: FC<{
 				</div>
 			) : access === "unavailable" || access === "failed" ? (
 				<div className="flex flex-col items-start gap-2">
-					<p className="text-[13px] text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.community.noplan.community.unavailable")}
 					</p>
 					{/* A failed read is retryable; a disabled community is not. */}
@@ -236,7 +236,7 @@ const CommunityCard: FC<{
 				</Button>
 			)}
 		</div>
-		<p className="mt-2 text-[12px] text-ink-dim">
+		<p className="mt-2 text-meta text-ink-dim">
 			{t("ui.community.noplan.community.free")}
 		</p>
 	</Card>
@@ -294,10 +294,10 @@ export const CommunityNoPlanView: FC<{
 	if (view.kind === "signed_out")
 		return (
 			<Frame state="signed-out">
-				<h1 className="text-[18px] font-medium text-ink">
+				<h1 className="text-title font-medium text-ink">
 					{t("ui.community.noplan.signed_out.title")}
 				</h1>
-				<p className="mt-2 text-[13px] text-ink-muted">
+				<p className="mt-2 text-body-sm text-ink-muted">
 					{t("ui.community.noplan.signed_out.body")}
 				</p>
 				{onSignIn && (
@@ -338,10 +338,10 @@ export const CommunityNoPlanView: FC<{
 		);
 	return (
 		<Frame state={view.kind === "offer" ? "offer" : "plan-check-failed"}>
-			<h1 className="text-[18px] font-medium text-ink">
+			<h1 className="text-title font-medium text-ink">
 				{t("ui.community.noplan.title")}
 			</h1>
-			<p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+			<p className="mt-2 text-body-sm leading-relaxed text-ink-muted">
 				{selfName
 					? t("ui.community.noplan.body", { name: selfName })
 					: t("ui.community.noplan.body_anonymous")}

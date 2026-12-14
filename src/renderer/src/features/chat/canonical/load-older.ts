@@ -1,5 +1,6 @@
 import type { DesktopHistoryPage } from "../../../../../shared/desktop-session-contract";
 import {
+	type ExpandingSpans,
 	type TranscriptState,
 	applyHistoryPage,
 	reanchorAfterCursorMiss,
@@ -66,6 +67,8 @@ export type OlderLoaderDeps = {
 	 * the local lane's behavior is byte-for-byte unchanged.
 	 */
 	peerSource?: () => boolean;
+	/** Read at commit: a bar can open while an older page is out. */
+	expandingSpans?: ExpandingSpans;
 };
 
 /**
@@ -149,6 +152,7 @@ export function createOlderLoader() {
 				 * back in time, never forward.
 				 */
 				return applyHistoryPage(current, page, {
+					expandingSpans: deps.expandingSpans,
 					...(current.oldestId === anchorAtDispatch
 						? { pagedBefore: anchor }
 						: {}),

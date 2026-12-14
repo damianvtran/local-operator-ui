@@ -1524,7 +1524,7 @@ test("error, retained unread error, and wedged yield the ask question icon to ba
 		assert.match(html, statusIcon, `${name} keeps its status icon`);
 		assert.match(
 			html,
-			/<span aria-hidden="true" class="tabular-nums text-ink-muted text-xs">2<\/span>/,
+			/<span aria-hidden="true" class="tabular-nums text-ink-muted text-meta">2<\/span>/,
 			`${name} renders bare tabular-nums count`,
 		);
 		assert.doesNotMatch(

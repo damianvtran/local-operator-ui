@@ -29,7 +29,7 @@ export const TabsList = forwardRef<
 	<TabsPrimitive.List
 		ref={ref}
 		className={cn(
-			"inline-flex h-8 w-fit items-center gap-1 rounded-md bg-sunken p-1",
+			"inline-flex min-h-8 w-fit items-center gap-1 rounded-md bg-sunken p-1",
 			className,
 		)}
 		{...props}
@@ -44,7 +44,7 @@ export const TabsTrigger = forwardRef<
 	<TabsPrimitive.Trigger
 		ref={ref}
 		className={cn(
-			"inline-flex h-6 items-center justify-center gap-1.5 whitespace-nowrap",
+			"inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap py-0.5",
 			"rounded-sm px-3 font-medium text-body-sm text-ink-muted",
 			"transition-colors duration-fast ease-out-quart",
 			"hover:text-ink",

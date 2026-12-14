@@ -379,7 +379,7 @@ export const TeamBridgeAttachmentStrip: FC<{
 				<p
 					role={tone === "danger" ? "alert" : "status"}
 					className={cn(
-						"pt-1.5 text-[12px]",
+						"pt-1.5 text-meta",
 						tone === "danger" ? "text-danger" : "text-ink-muted",
 					)}
 				>

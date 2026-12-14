@@ -85,7 +85,7 @@ export const CommunityBrowseView: FC<{
 				className="max-w-[600px] gap-0 p-0"
 			>
 				<div className="flex flex-col gap-3 p-4 pb-0">
-					<DialogTitle className="pe-8 text-[15px]">
+					<DialogTitle className="pe-8 text-heading">
 						{t("ui.community.browse.title", { community: communityName })}
 					</DialogTitle>
 					<div className="relative">
@@ -136,7 +136,7 @@ export const CommunityBrowseView: FC<{
 								aria-selected={tab === value}
 								onClick={() => setTab(value)}
 								className={cn(
-									"-mb-px flex items-center gap-1.5 border-b-2 px-1 pb-2 text-[13px]",
+									"-mb-px flex items-center gap-1.5 border-b-2 px-1 pb-2 text-body-sm",
 									tab === value
 										? "border-accent text-ink"
 										: "border-transparent text-ink-muted hover:text-ink",
@@ -161,17 +161,17 @@ export const CommunityBrowseView: FC<{
 					{tab === "people" ? (
 						<p
 							data-community-browse-people="soon"
-							className="px-3 py-10 text-center text-[13px] text-ink-muted"
+							className="px-3 py-10 text-center text-body-sm text-ink-muted"
 						>
 							{t("ui.community.browse.people_soon")}
 						</p>
 					) : state === "loading" ? (
-						<output className="block px-3 py-10 text-center text-[13px] text-ink-muted">
+						<output className="block px-3 py-10 text-center text-body-sm text-ink-muted">
 							{t("ui.community.browse.loading")}
 						</output>
 					) : state === "error" ? (
 						<div className="flex flex-col items-center gap-3 px-3 py-10">
-							<p className="text-[13px] text-ink">
+							<p className="text-body-sm text-ink">
 								{t("ui.community.browse.error")}
 							</p>
 							<Button variant="secondary" size="sm" onClick={onRetry}>
@@ -179,7 +179,7 @@ export const CommunityBrowseView: FC<{
 							</Button>
 						</div>
 					) : rows.length === 0 ? (
-						<p className="px-3 py-10 text-center text-[13px] text-ink-muted">
+						<p className="px-3 py-10 text-center text-body-sm text-ink-muted">
 							{t("ui.community.browse.empty")}
 						</p>
 					) : (
@@ -205,7 +205,7 @@ export const CommunityBrowseView: FC<{
 									)}
 									<div className="min-w-0 flex-1">
 										<p className="flex items-center gap-2">
-											<span className="truncate text-[13px] font-medium text-ink">
+											<span className="truncate text-body-sm font-medium text-ink">
 												{channel.name}
 											</span>
 											<span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-hairline px-1.5 text-meta-sm text-ink-muted">

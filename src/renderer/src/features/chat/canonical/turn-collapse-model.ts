@@ -75,10 +75,9 @@ import { isMusicGenTool, musicJobIdOf } from "./music-gen-tool";
 import { freezeRecordDeep } from "./record-immutability";
 import {
 	type FoldCountSegment,
-	type FoldableAction,
-	foldCountSegments,
-	foldSummary,
+	type FoldSummaryAction,
 	foldSummarySpec,
+	foldUnitSeparator,
 	workedSeconds,
 	workedSecondsOf,
 } from "./trace-fold-model";
@@ -1751,6 +1750,19 @@ export function collapsePlan(
 		) => boolean;
 	},
 ): CollapsePlan {
+	return planRows(rows, options, "render");
+}
+
+// The paging probes use the very same partition and visibility decisions as
+// the renderer, but never read a title, count label or prose summary. Keep
+// that cheaper projection private: a public plan must always carry its copy.
+type PlanPurpose = "render" | "measure";
+
+function planRows(
+	rows: Row[],
+	options: Parameters<typeof collapsePlan>[1],
+	purpose: PlanPurpose,
+): CollapsePlan {
 	dbgCollapsePlanCalls.count += 1;
 	/*
 	 * Only the NEWEST run can be the one in flight, and only while the pane says
@@ -1778,6 +1790,7 @@ export function collapsePlan(
 			planRun(
 				rows,
 				run,
+				purpose,
 				index === runs.length - 1 && options.live,
 				focusHold,
 				openRuns,
@@ -2601,27 +2614,31 @@ export function paintedRows(
 		options.live ?? false,
 	);
 	const visible = total > alignSize ? rows.slice(total - alignSize) : rows;
-	const plan = collapsePlan(visible, {
-		live: options.live ?? false,
-		openRuns: options.openRuns,
-		/*
-		 * The settlement latch straight through: this count is the widen's own
-		 * currency and the same arithmetic the render paints with, so a watched
-		 * run's reading cannot differ between the two (`collapsePlan`'s
-		 * `watchedRunId` option owns the account).
-		 */
-		watchedRunId: options.watchedRunId,
-		/*
-		 * The reader's own mode, passed straight through: this function has no rule of
-		 * its own about what a mode means (see the option's doc).
-		 */
-		mode: options.mode,
-		inlineBoundaryAfter: options.inlineBoundaryAfter,
-		olderRowsExist: olderRowsThanWindow(
-			options.hasMore,
-			total - visible.length,
-		),
-	});
+	const plan = planRows(
+		visible,
+		{
+			live: options.live ?? false,
+			openRuns: options.openRuns,
+			/*
+			 * The settlement latch straight through: this count is the widen's own
+			 * currency and the same arithmetic the render paints with, so a watched
+			 * run's reading cannot differ between the two (`collapsePlan`'s
+			 * `watchedRunId` option owns the account).
+			 */
+			watchedRunId: options.watchedRunId,
+			/*
+			 * The reader's own mode, passed straight through: this function has no rule of
+			 * its own about what a mode means (see the option's doc).
+			 */
+			mode: options.mode,
+			inlineBoundaryAfter: options.inlineBoundaryAfter,
+			olderRowsExist: olderRowsThanWindow(
+				options.hasMore,
+				total - visible.length,
+			),
+		},
+		"measure",
+	);
 	let hidden = 0;
 	for (const run of plan.runs) {
 		for (const segment of run.segments) {
@@ -2960,34 +2977,56 @@ function singleReceiptSenderOf(rows: readonly Row[]): string | null {
 	return receiptCount === 1 ? found : null;
 }
 
+// A condensed span may stand for thousands of calls. Keep its buckets whole
+// through both the disclosure and the aggregate fold, and keep the owner's
+// total separate: it can include actions without a bucket. Failures likewise
+// belong to the span, not to any particular name in it.
+function collectCollapsedActions(
+	placeholder: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+	hideCrossSession: boolean,
+	summary: FoldSummaryAction[] | null,
+) {
+	let bucketCount = 0;
+	for (const bucket of placeholder.actionBuckets) {
+		if (hideCrossSession && bucket.name === "send") continue;
+		// Match the old k < count expansion even for fractional or empty buckets.
+		const count = Math.ceil(bucket.count);
+		if (!Number.isFinite(count) || count <= 0) continue;
+		bucketCount += count;
+		summary?.push({
+			name: displayName(bucket.name),
+			op: bucket.op,
+			bucketCount: count,
+		});
+	}
+	return {
+		actions: hideCrossSession
+			? Math.max(
+					0,
+					placeholder.actionCount - placeholder.crossSessionActionCount,
+				)
+			: placeholder.actionCount,
+		bucketCount,
+		partial: placeholder.partial || !placeholder.complete,
+	};
+}
+
 function factsOfCollapsedSegment(
 	placeholder: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
 	hideCrossSession: boolean,
+	purpose: PlanPurpose = "render",
 ): TurnSummaryFacts {
-	const buckets = hideCrossSession
-		? placeholder.actionBuckets.filter((bucket) => bucket.name !== "send")
-		: placeholder.actionBuckets;
-	const actionsList: FoldableAction[] = [];
-	let failedRemaining = placeholder.failedCount;
-	for (const bucket of buckets) {
-		const mappedName = displayName(bucket.name);
-		const op = bucket.op ?? undefined;
-		for (let k = 0; k < bucket.count; k += 1) {
-			const failedHere = failedRemaining > 0;
-			if (failedHere) failedRemaining -= 1;
-			actionsList.push({ name: mappedName, failed: failedHere, op });
-		}
-	}
-	const actions = hideCrossSession
-		? Math.max(0, placeholder.actionCount - placeholder.crossSessionActionCount)
-		: placeholder.actionCount;
+	const summary: FoldSummaryAction[] | null = purpose === "render" ? [] : null;
+	const { actions, bucketCount, partial } = collectCollapsedActions(
+		placeholder,
+		hideCrossSession,
+		summary,
+	);
 	const worked = collapsedWorkedSeconds(placeholder, hideCrossSession);
-	const partial = placeholder.partial || !placeholder.complete;
-	const summarySpec =
-		actionsList.length > 0 ? foldSummarySpec(actionsList) : null;
+	const summarySpec = summary?.length ? foldSummarySpec(summary) : null;
 	const proseSummary =
 		summarySpec?.prose &&
-		actions === actionsList.length &&
+		actions === bucketCount &&
 		summarySpec.units.length === 1
 			? summarySpec.units[0]
 			: null;
@@ -3008,8 +3047,8 @@ function factsOfCollapsedSegment(
 		partial,
 		failed: placeholder.failedCount,
 		firstFailedId: null,
-		title: actionsList.length > 0 ? foldSummary(actionsList) : null,
-		countUnits: actionsList.length > 0 ? foldCountSegments(actionsList) : [],
+		title: summarySpec?.units.join(foldUnitSeparator()) ?? null,
+		countUnits: summarySpec?.countUnits ?? [],
 		intents: dedupeIntents(placeholder.intents ?? []),
 		latestIntent: latestToolIntent(placeholder.intents ?? []),
 		activeTool: null,
@@ -3063,6 +3102,7 @@ const TRIGGER_ADJACENCY_WINDOW_MS = 10_000;
 function factsOf(
 	rows: readonly Row[],
 	options: {
+		purpose?: PlanPurpose;
 		partial: boolean;
 		/** Whether the span's own head is loaded (see the duration's gate below). */
 		headLoaded: boolean;
@@ -3126,7 +3166,9 @@ function factsOf(
 					.filter((entry) => entry.rawIndex < tailOffset)
 					.map((entry) => entry.row)
 			: [];
-	const actions: FoldableAction[] = [];
+	const summary: FoldSummaryAction[] | null =
+		options.purpose === "measure" ? null : [];
+	let actionCount = 0;
 	const rawIntents: (string | null | undefined)[] = [];
 	const tailIntents: (string | null | undefined)[] = [];
 	let latestRunning: Extract<TranscriptRecord, { kind: "tool" }> | null = null;
@@ -3166,30 +3208,16 @@ function factsOf(
 		}
 		if (row.record.kind === "collapsed_segment") {
 			const hideCross = options.hideCrossSession === true;
-			const segFacts = factsOfCollapsedSegment(row.record, hideCross);
+			const segFacts = collectCollapsedActions(row.record, hideCross, summary);
 			for (const intent of row.record.intents ?? []) {
 				rawIntents.push(intent);
 				if (inTail) tailIntents.push(intent);
 			}
-			const buckets = hideCross
-				? row.record.actionBuckets.filter((b) => b.name !== "send")
-				: row.record.actionBuckets;
-			let bucketCount = 0;
-			let failedRem = row.record.failedCount;
-			for (const bucket of buckets) {
-				const mappedName = displayName(bucket.name);
-				const op = bucket.op ?? undefined;
-				for (let k = 0; k < bucket.count; k += 1) {
-					const failedHere = failedRem > 0;
-					if (failedHere) failedRem -= 1;
-					actions.push({ name: mappedName, failed: failedHere, op });
-					bucketCount += 1;
-				}
+			actionCount += segFacts.bucketCount;
+			if (segFacts.actions > segFacts.bucketCount) {
+				extraActionCount += segFacts.actions - segFacts.bucketCount;
 			}
-			if (segFacts.actions > bucketCount) {
-				extraActionCount += segFacts.actions - bucketCount;
-			}
-			failed += segFacts.failed;
+			failed += row.record.failedCount;
 			if (segFacts.partial) collapsedPartial = true;
 			// Sum unclamped `workedSeconds` (after cross-session subtraction) across
 			// segments before applying the run/merged-bar `>= 1` display threshold so
@@ -3246,7 +3274,8 @@ function factsOf(
 		 * fold group beside it said `team messages` - the two surfaces naming one
 		 * run two ways (found by the condense parity fixture's `Bp` cases).
 		 */
-		actions.push({
+		actionCount += 1;
+		summary?.push({
 			name: ledgerName(row.record),
 			failed: failedHere,
 			op: toolOp(row.record.args),
@@ -3284,8 +3313,8 @@ function factsOf(
 		priorWorked > 0
 			? priorWorked
 			: undefined;
-	const totalActions = actions.length + extraActionCount;
-	const summarySpec = actions.length > 0 ? foldSummarySpec(actions) : null;
+	const totalActions = actionCount + extraActionCount;
+	const summarySpec = summary?.length ? foldSummarySpec(summary) : null;
 	const proseSummary =
 		summarySpec?.prose &&
 		extraActionCount === 0 &&
@@ -3321,14 +3350,14 @@ function factsOf(
 		actions: totalActions,
 		/*
 		 * The count is a MINIMUM for exactly the reason the duration is absent: the
-		 * rows above the loaded span are unknown, so `actions.length` is what has
+		 * rows above the loaded span are unknown, so `totalActions` is what has
 		 * been LOADED of this turn. The bar says so (`N+ actions`).
 		 */
 		partial: options.partial || collapsedPartial,
 		failed,
 		firstFailedId,
-		title: actions.length > 0 ? foldSummary(actions) : null,
-		countUnits: actions.length > 0 ? foldCountSegments(actions) : [],
+		title: summarySpec?.units.join(foldUnitSeparator()) ?? null,
+		countUnits: summarySpec?.countUnits ?? [],
 		intents: dedupeIntents(rawIntents),
 		latestIntent:
 			tailOffset > 0
@@ -4568,6 +4597,7 @@ function splitSpansForInvocations(
 function planRun(
 	rows: Row[],
 	run: TurnRun,
+	purpose: PlanPurpose,
 	live: boolean,
 	focusHold: string | null,
 	openRuns: ReadonlySet<string>,
@@ -5046,8 +5076,9 @@ function planRun(
 					return mapped > 0 ? mapped : undefined;
 				})();
 				const facts = isSinglePlaceholderOnly
-					? factsOfCollapsedSegment(firstPlaceholder, hideCrossSession)
+					? factsOfCollapsedSegment(firstPlaceholder, hideCrossSession, purpose)
 					: factsOf(effectiveRows, {
+							purpose,
 							partial: !headLoadedHere,
 							headLoaded: headLoadedHere,
 							group: mergedGroup,
@@ -5330,6 +5361,7 @@ function planRun(
 					(isActiveTailSpan &&
 						(hasToolRow || receiptCount > 0 || internal !== null)));
 			const facts = factsOf(segRows, {
+				purpose,
 				partial: !headLoaded,
 				headLoaded,
 				group,
@@ -5444,6 +5476,7 @@ function planRun(
 	 * summing disclosure children. Head uncertainty remains explicit.
 	 */
 	const turnFacts = factsOf(turnRowsForFacts, {
+		purpose,
 		partial: !headLoadedIsTheRunsOwn,
 		headLoaded: headLoadedIsTheRunsOwn,
 		hideCrossSession,

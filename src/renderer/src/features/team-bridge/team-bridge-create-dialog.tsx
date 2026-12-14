@@ -103,13 +103,13 @@ export const TeamBridgeCreateDialog: FC<{
 		>
 			<DialogContent className="gap-4">
 				<DialogTitle>{t("ui.teamBridge.create.title")}</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{t("ui.teamBridge.create.channel_description")}
 				</DialogDescription>
 
 				<label
 					htmlFor={nameId}
-					className="flex flex-col gap-1 text-[13px] text-ink-muted"
+					className="flex flex-col gap-1 text-body-sm text-ink-muted"
 				>
 					{t("ui.teamBridge.create.name")}
 					<Input
@@ -124,7 +124,7 @@ export const TeamBridgeCreateDialog: FC<{
 
 				<label
 					htmlFor={topicId}
-					className="flex flex-col gap-1 text-[13px] text-ink-muted"
+					className="flex flex-col gap-1 text-body-sm text-ink-muted"
 				>
 					{t("ui.teamBridge.create.topic")}
 					<Input
@@ -135,7 +135,7 @@ export const TeamBridgeCreateDialog: FC<{
 					/>
 				</label>
 
-				<div className="flex flex-col gap-1 text-[13px] text-ink-muted">
+				<div className="flex flex-col gap-1 text-body-sm text-ink-muted">
 					<span>{t("ui.teamBridge.create.members")}</span>
 					<div className="relative -mx-5">
 						<TeamBridgeComposeBar
@@ -148,7 +148,7 @@ export const TeamBridgeCreateDialog: FC<{
 				</div>
 
 				{error && (
-					<p role="alert" className="text-[13px] text-danger">
+					<p role="alert" className="text-body-sm text-danger">
 						{error}
 					</p>
 				)}

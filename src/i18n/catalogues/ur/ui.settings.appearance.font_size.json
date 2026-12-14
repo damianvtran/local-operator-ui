@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "فونٹ کا سائز",
+	"ui.settings.appearance.font_size.description": "سائیڈ بارز، گفتگو، کمپوزر اور کوڈ میں متن کا سائز بدلتا ہے۔ پینلز کی چوڑائی اور فاصلہ وہی رہتے ہیں۔",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}% (ڈیفالٹ)",
+	"ui.settings.appearance.font_size.aria_value": "{value} فیصد",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} فیصد، ڈیفالٹ",
+	"ui.settings.appearance.font_size.start": "مزید چھوٹا",
+	"ui.settings.appearance.font_size.end": "مزید بڑا",
+	"ui.settings.appearance.font_size.reset": "ڈیفالٹ بحال کریں"
+}

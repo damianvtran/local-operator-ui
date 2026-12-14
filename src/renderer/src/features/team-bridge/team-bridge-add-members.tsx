@@ -674,7 +674,7 @@ export function TeamBridgeAddMembersView({
 					>
 						<h3
 							id={`${headingId}-current`}
-							className="flex h-8 items-center gap-2 text-sm font-medium text-ink"
+							className="flex h-8 items-center gap-2 text-body-sm font-medium text-ink"
 						>
 							{t("ui.teamBridge.members.current")}
 							<span className="font-normal text-ink-dim tabular-nums">
@@ -686,11 +686,11 @@ export function TeamBridgeAddMembersView({
 						</h3>
 						<div className={scrollColumn}>
 							{members.length === 0 ? (
-								<p className="px-2 py-4 text-sm text-ink-muted">
+								<p className="px-2 py-4 text-body-sm text-ink-muted">
 									{t("ui.teamBridge.members.current_empty")}
 								</p>
 							) : memberGroups.length === 0 ? (
-								<p className="px-2 py-4 text-sm text-ink-muted">
+								<p className="px-2 py-4 text-body-sm text-ink-muted">
 									{t("ui.teamBridge.members.current_no_matches")}
 								</p>
 							) : (
@@ -717,7 +717,7 @@ export function TeamBridgeAddMembersView({
 						aria-labelledby={searchId}
 					>
 						<div className="flex h-8 items-center justify-between gap-2">
-							<h3 id={searchId} className="text-sm font-medium text-ink">
+							<h3 id={searchId} className="text-body-sm font-medium text-ink">
 								{t("ui.teamBridge.members.invite")}
 							</h3>
 							{!canInvite && (
@@ -730,7 +730,7 @@ export function TeamBridgeAddMembersView({
 							<Spinner size="sm" label={t("ui.teamBridge.members.loading")} />
 						) : peopleState === "error" ? (
 							<div className="flex flex-col items-start gap-2">
-								<p className="text-sm text-ink-muted">
+								<p className="text-body-sm text-ink-muted">
 									{t("ui.teamBridge.members.load_error")}
 								</p>
 								{onRetryMembers && (
@@ -770,7 +770,7 @@ export function TeamBridgeAddMembersView({
 								</div>
 								<div className={scrollColumn}>
 									{filtered.length === 0 ? (
-										<p className="px-2 py-4 text-sm text-ink-muted">
+										<p className="px-2 py-4 text-body-sm text-ink-muted">
 											{candidates.length === 0 && !searching
 												? t("ui.teamBridge.members.empty")
 												: /*
@@ -820,7 +820,7 @@ export function TeamBridgeAddMembersView({
 					</section>
 				</div>
 				{mutationError && (
-					<p role="alert" className="px-6 pt-2 text-sm text-danger">
+					<p role="alert" className="px-6 pt-2 text-body-sm text-danger">
 						{t("ui.teamBridge.members.mutation_error")}
 					</p>
 				)}

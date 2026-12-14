@@ -307,7 +307,7 @@ export function TeamBridgeMembersPanel({
 		>
 			<PanelEdge side="start" />
 			<header className="flex h-11 shrink-0 items-center justify-between px-5">
-				<h2 className="font-semibold text-[15px] text-ink">
+				<h2 className="font-semibold text-heading text-ink">
 					{t("ui.teamBridge.members_panel.title")}
 				</h2>
 				<Button
@@ -366,7 +366,7 @@ export function TeamBridgeMembersPanel({
 			{failed && (
 				<p
 					role="alert"
-					className={cn("shrink-0 px-5 pb-2 text-[13px] text-danger")}
+					className={cn("shrink-0 px-5 pb-2 text-body-sm text-danger")}
 				>
 					{t("ui.teamBridge.members.mutation_error")}
 				</p>
@@ -587,7 +587,7 @@ export function TeamBridgeMemberConfirmDialog({
 		>
 			<DialogContent className="gap-4" closeDisabled={pending}>
 				<DialogTitle>{copy.title}</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{copy.body}
 				</DialogDescription>
 				<DialogFooter>

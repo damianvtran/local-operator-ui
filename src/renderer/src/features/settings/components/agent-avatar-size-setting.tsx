@@ -138,7 +138,7 @@ export const AgentAvatarSizeSetting: FC<AgentAvatarSizeSettingProps> = ({
 				<SizeSample size={parseAgentAvatarSize(value)} />
 			</div>
 			{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
-			<div className="flex h-6 shrink-0 items-center">
+			<div className="flex min-h-6 shrink-0 items-center">
 				<Tabs
 					value={value}
 					onValueChange={(next) => onChange(parseAgentAvatarSize(next))}

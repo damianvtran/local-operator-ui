@@ -1,0 +1,18 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "e89f0496e1c5-ru",
+  "status": "passed",
+  "namespace": "ui.settings.appearance.font_size",
+  "sha256": {
+    "en": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+    "ru": "e63c3f23d982bc64f967faab9ff890c98112b19e2595a0979675e46422c139d3"
+  },
+  "findings": [
+    {
+      "severity": "NIT",
+      "key": "ui.settings.appearance.font_size.reset",
+      "message": "\"Сбросить по умолчанию\" is elliptical UI shorthand (literally \"reset by default\"; fuller Russian is \"Сбросить к значению по умолчанию\"), though it fits the compact header link slot at 135% scale and matches existing ui.chat.overview.reset_defaults verbatim."
+    }
+  ]
+}

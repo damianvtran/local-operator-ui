@@ -32,6 +32,7 @@ const ALL = /.*/;
 globalThis.__orgLocaleTeam = {
 	id: "synthetic-team",
 	name: "test-team",
+	label: "  Release Planning  ",
 	members: [],
 	manager: null,
 	description: "fixture",
@@ -78,7 +79,7 @@ const built = await build({
 					resolveDir: process.cwd(),
 					contents: path.endsWith("use-org-teams-query")
 						? "const teams = [globalThis.__orgLocaleTeam]; export const useOrgTeamsQuery = () => ({teams, isLoading: false, isFetching: false, isError: false, refetch() {}});"
-						: `import {useState} from 'react'; export function useTeamPullMutation() { const [error, setError] = useState(null); return {error, isPending: false, mutate(_variables, callbacks) {setError(globalThis.__orgLocaleError); callbacks.onError(); callbacks.onSettled();}}; }`,
+						: `import {useState} from 'react'; export function useTeamPullMutation() { const [error, setError] = useState(null); return {error, isPending: false, mutate(variables, callbacks) {globalThis.__orgLocaleVariables = variables; setError(globalThis.__orgLocaleError); callbacks.onError(); callbacks.onSettled();}}; }`,
 				}));
 			},
 		},
@@ -109,6 +110,7 @@ after(() => {
 	dom.window.close();
 	globalThis.__orgLocaleTeam = undefined;
 	globalThis.__orgLocaleError = undefined;
+	globalThis.__orgLocaleVariables = undefined;
 	for (const handle of process._getActiveHandles?.() ?? [])
 		if (handle?.constructor?.name === "MessagePort") handle.close();
 });
@@ -149,6 +151,12 @@ test("coded team-pull refusal changes language after parent locale repaint", asy
 		const output = () =>
 			host.querySelector('[data-testid="org-team-pull-error"] output')
 				?.textContent;
+		assert.deepEqual(globalThis.__orgLocaleVariables, {
+			teamId: "synthetic-team",
+			tenantId: "synthetic-tenant",
+			name: "test-team",
+			label: globalThis.__orgLocaleTeam.label,
+		});
 		assert.equal(output(), t("ui.agents.publication.team_not_found.body"));
 		await React.act(async () => setLocale("fr"));
 		assert.ok(facts().includes("SANS-MEMBRES-FR"));
@@ -156,6 +164,24 @@ test("coded team-pull refusal changes language after parent locale repaint", asy
 			output(),
 			"EQUIPE-ABSENTE-FR",
 			"memoized refusal must follow locale, not merely its child labels",
+		);
+		await React.act(async () => setLocale("en"));
+		// Both the unclassified fallback and a treatment with a subject name the tile.
+		globalThis.__orgLocaleError = {};
+		await React.act(async () => pull.click());
+		assert.equal(
+			output(),
+			t("ui.hub.teams.pull_failed", { name: "Release Planning" }),
+		);
+		globalThis.__orgLocaleError = new PublicationError(
+			409,
+			"name_taken",
+			"opaque",
+		);
+		await React.act(async () => pull.click());
+		assert.equal(
+			output(),
+			t("ui.agents.publication.name_taken.body", { name: "Release Planning" }),
 		);
 	} finally {
 		await React.act(async () => root.unmount());

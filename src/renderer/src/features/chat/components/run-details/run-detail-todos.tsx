@@ -115,7 +115,7 @@ const TodoRow = ({ item }: { item: TodoItemView }) => {
 				<div className={cn("flex items-baseline gap-2")}>
 					<span
 						className={cn(
-							"min-w-0 flex-1 truncate text-body-sm leading-5",
+							"min-w-0 flex-1 truncate text-body-sm",
 							TODO_INK[item.status],
 							settled && "line-through",
 						)}
@@ -157,7 +157,7 @@ const TodoRow = ({ item }: { item: TodoItemView }) => {
 						 */}
 						<span
 							aria-hidden={true}
-							className={cn("line-clamp-2 text-ink-muted text-meta leading-4")}
+							className={cn("line-clamp-2 text-ink-muted text-meta")}
 							title={item.reason ?? undefined}
 						>
 							{reason}

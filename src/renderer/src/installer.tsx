@@ -2,7 +2,12 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./assets/fonts/fonts.css";
 import "@renderer/styles/index.css";
-import { DEFAULT_THEME, applyThemeToDocument } from "@shared/themes";
+import {
+	DEFAULT_FONT_SCALE,
+	DEFAULT_THEME,
+	applyFontScaleToDocument,
+	applyThemeToDocument,
+} from "@shared/themes";
 import { InstallerApp } from "./installer-app";
 import { ErrorBoundary } from "./shared/components/common/error-boundary";
 
@@ -16,6 +21,7 @@ import { ErrorBoundary } from "./shared/components/common/error-boundary";
  * document without the attribute renders this window with no colours at all.
  */
 applyThemeToDocument(DEFAULT_THEME);
+applyFontScaleToDocument(DEFAULT_FONT_SCALE);
 
 document.addEventListener("DOMContentLoaded", () => {
 	const root = ReactDOM.createRoot(

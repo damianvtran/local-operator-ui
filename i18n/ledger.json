@@ -152181,6 +152181,216 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "dc826349545a2c6d268269335278b904ef7c368545d69d4d94afa8253235f795",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-fr.json",
+					"receipt_sha256": "b9a4f9cfe332f55863e108c8110355a2025163880cf20a4d435fb30d52f7885f",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "e1b673b670aebc62a913af79bcf9496e91ae51b6f94c8a8e84d5bffeca3a547c",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean-with-findings",
+					"instance": "e89f0496e1c5-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-es.json",
+					"receipt_sha256": "389107ddd80fe46ce733cbc95efa8a1dc966913f8123ad01d0a7405258fc217b",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "2be2e4c6f6527b8aef12ee6b7a265b8e188f9ad3db8eb9e63ac7d38a7fa1a689",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-zh-CN.json",
+					"receipt_sha256": "2752e123cf0c0b3af25b10d62aa65e19da9d4a268461f6fcae38b79161da6120",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "e63c3f23d982bc64f967faab9ff890c98112b19e2595a0979675e46422c139d3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean-with-findings",
+					"instance": "e89f0496e1c5-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-ru.json",
+					"receipt_sha256": "86c0be402d2f7532dda5b1759c4001f82636b6a9988cf28a858ce9d1102d6235",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "22102eafcc89c572e683631d36279554e578f5891eb003595228a9541aa7a34e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-vi.json",
+					"receipt_sha256": "6a708c34e2287baf5e9b2fbcdd815d505c0a69f66024b549acca0b162c9595fc",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "3ddb9d8981b4ff5c68da0c8a84fb18465a7c16f617235c39027ddd31d120da12",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-ur.json",
+					"receipt_sha256": "8eb9126abb554a3b1b9212e687bfa5f6e1e695f77e178351f51549551c6d34e1",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.settings.appearance.font_size",
+			"source_sha256": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+			"target_sha256": "141a2559340f5ee019165949f07b98b0f81322439baf1345e0ea7bf6bd65d487",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-14"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-14",
+					"result": "clean",
+					"instance": "e89f0496e1c5-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/e89f0496e1c5-hi.json",
+					"receipt_sha256": "b526c87f4fae04bff0bf5beffc347d31265d141437f8a43dd4888d0448d04d4e",
+					"scope": "Full semantic, ICU, glossary, style-guide, RTL, and length-fit audit of ui.settings.appearance.font_size (9 keys)."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

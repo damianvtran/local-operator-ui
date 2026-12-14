@@ -157,20 +157,18 @@ export const CHAT_COLUMN_INSET = "px-6";
  *
  * Two blocks in the composer band grow and therefore cap themselves - the status
  * row's goal body and the send-error alert above the box - and both used
- * `max-h-32` (128px). At the composer's own `leading-5` that is six lines plus 8px
- * of a seventh, so the cap lands INSIDE a line's glyphs: the paint is a row of
- * letter TOPS under a complete line, which reads as a rendering accident rather
+ * `max-h-32` (128px). At a fixed `leading-5` (20px) that was six lines plus 8px
+ * of a seventh, so the cap landed INSIDE a line's glyphs: the paint was a row of
+ * letter TOPS under a complete line, which read as a rendering accident rather
  * than as "there is more" (design review round 1, D2, measured on the column
  * floor's frame at 5x: ink runs at y458-460, 3px of the seventh line's glyphs,
  * immediately above the plan chip).
  *
- * 120px is six whole lines, so the last painted line is always a complete one.
- * `leading-5` is stated rather than inherited for the same reason: the cap is an
- * arithmetic property of the leading, and a block whose leading came from a text
- * token (the alert's `text-body-sm` pairs 13px with 1.5, i.e. 19.5px) would put
- * the boundary back through a line. The alert's lines are therefore 20px rather
- * than 19.5px, which is the cost of one shared device instead of two magic
- * numbers, and it is the only visual change to that block.
+ * `max-h-[6lh]` paired with unitless `leading-normal` generalizes the six-whole-
+ * line invariant across the entire `--lo-font-scale` range (85% to 135%): the
+ * browser computes `6lh` from the element's actual scaled line box, so the last
+ * painted line is always complete at every font scale without slicing glyphs or
+ * colliding lines above 100%.
  *
  * A FADE was considered and rejected as the cue: the repo does have the device
  * (`picker-host.tsx`, `canvas-tabs.tsx`, `[mask-image:linear-gradient(...)]`),
@@ -180,4 +178,4 @@ export const CHAT_COLUMN_INSET = "px-6";
  * browser paints while scrolling is the interaction-time cue; what this constant
  * removes is the broken glyphs at rest.
  */
-export const CAPPED_BLOCK = "max-h-[7.5rem] overflow-y-auto leading-5";
+export const CAPPED_BLOCK = "max-h-[6lh] overflow-y-auto leading-normal";

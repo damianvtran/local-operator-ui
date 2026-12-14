@@ -160,7 +160,7 @@ export const CodeBlock: FC<CodeBlockProps> = ({
 					style={atomOneDark}
 					customStyle={{
 						borderRadius: "6px",
-						fontSize: "0.8125rem",
+						fontSize: "var(--text-mono)",
 						width: "100%",
 						padding: "0.75rem",
 						margin: 0,

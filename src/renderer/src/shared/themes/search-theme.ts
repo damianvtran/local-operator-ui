@@ -24,7 +24,7 @@ const searchSpec = {
 		border: "1px solid var(--color-hairline)",
 	},
 	".cm-search .cm-textfield": {
-		fontSize: "0.8125rem",
+		fontSize: "var(--text-body-sm)",
 		padding: "8px 12px",
 		backgroundColor: "var(--color-surface)",
 		borderRadius: "6px",
@@ -40,7 +40,7 @@ const searchSpec = {
 		},
 	},
 	".cm-search-results": {
-		fontSize: "0.75rem",
+		fontSize: "var(--text-meta)",
 		color: "var(--color-ink-muted)",
 		padding: "0 8px",
 		userSelect: "none",
@@ -53,7 +53,7 @@ const searchSpec = {
 		backgroundImage: "none",
 		cursor: "pointer",
 		color: "var(--color-ink-muted)",
-		fontSize: "0.75rem",
+		fontSize: "var(--text-meta)",
 		"&:hover": {
 			backgroundColor: "var(--color-accent-wash)",
 			borderColor: "var(--color-accent)",
@@ -62,7 +62,7 @@ const searchSpec = {
 	},
 	".cm-search label": {
 		gap: "8px",
-		fontSize: "0.75rem",
+		fontSize: "var(--text-meta)",
 		color: "var(--color-ink-muted)",
 		cursor: "pointer",
 	},
@@ -87,6 +87,7 @@ const searchSpec = {
 			top: "50%",
 			left: "50%",
 			transform: "translate(-50%, -50%)",
+			/* Fixed checkmark glyph sized to the fixed 16x16 checkbox box. */
 			fontSize: "12px",
 		},
 	},

@@ -64,6 +64,12 @@ export type TeamBridgeDictation = {
 	failure: string | null;
 	/** Milliseconds since this take's recorder started; 0 when idle. */
 	elapsedMs: number;
+	/**
+	 * The active microphone stream, lent read-only to the live waveform while
+	 * recording. `useTeamBridgeDictation` remains the sole owner of track stops;
+	 * `null` outside an active recording.
+	 */
+	stream: MediaStream | null;
 	/** Begin a take (the mic's press, or the push-to-talk hold's start). */
 	start: () => Promise<void>;
 	/** The hold contract's release (`release` keeps the take, `abort` drops it). */
@@ -94,6 +100,7 @@ export function useTeamBridgeDictation(args: {
 	const [isTranscribing, setIsTranscribing] = useState(false);
 	const [failure, setFailure] = useState<string | null>(null);
 	const [elapsedMs, setElapsedMs] = useState(0);
+	const [stream, setStream] = useState<MediaStream | null>(null);
 
 	/*
 	 * THE TAKE IN FLIGHT: the attempt (which may exist before a recorder does),
@@ -188,7 +195,10 @@ export function useTeamBridgeDictation(args: {
 	const settle = useCallback((reason: "release" | "abort") => {
 		setIsPreparing(false);
 		const live = recorder.current;
-		if (!live) return;
+		if (!live) {
+			setStream(null);
+			return;
+		}
 		const startedAt = attempt.current?.startedAt ?? null;
 		const elapsed =
 			startedAt === null
@@ -205,6 +215,7 @@ export function useTeamBridgeDictation(args: {
 		 */
 		if (live.state === "inactive") {
 			setIsRecording(false);
+			setStream(null);
 			setElapsedMs(0);
 			return;
 		}
@@ -212,10 +223,12 @@ export function useTeamBridgeDictation(args: {
 			live.onstop = () => {
 				for (const track of live.stream?.getTracks() ?? []) track.stop();
 				chunks.current = [];
+				setStream((current) => (current === live.stream ? null : current));
 			};
 		}
 		live.stop();
 		setIsRecording(false);
+		setStream(null);
 		setElapsedMs(0);
 	}, []);
 
@@ -233,6 +246,7 @@ export function useTeamBridgeDictation(args: {
 				 */
 				attempt.current = null;
 				setIsPreparing(false);
+				setStream(null);
 				return;
 			}
 			settle(reason);
@@ -266,7 +280,9 @@ export function useTeamBridgeDictation(args: {
 		setIsPreparing(true);
 		let granted: MediaStream | undefined;
 		try {
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			const mediaStream = await navigator.mediaDevices.getUserMedia({
+				audio: true,
+			});
 			/*
 			 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT. An identity
 			 * check rather than a flag: a released attempt nulls the ref, and a
@@ -274,11 +290,11 @@ export function useTeamBridgeDictation(args: {
 			 * microphone nothing can end.
 			 */
 			if (attempt.current !== mine) {
-				for (const track of stream.getTracks()) track.stop();
+				for (const track of mediaStream.getTracks()) track.stop();
 				return;
 			}
-			granted = stream;
-			const live = new MediaRecorder(stream);
+			granted = mediaStream;
+			const live = new MediaRecorder(mediaStream);
 			recorder.current = live;
 			chunks.current = [];
 			live.ondataavailable = (event) => {
@@ -287,17 +303,22 @@ export function useTeamBridgeDictation(args: {
 			live.onstop = () => {
 				const take = new Blob(chunks.current, { type: "audio/webm" });
 				chunks.current = [];
-				for (const track of stream.getTracks()) track.stop();
+				for (const track of mediaStream.getTracks()) track.stop();
+				// Defensive against an external recorder stop (device unplugged, OS
+				// permission revoked): release the borrowed stream without clobbering
+				// a newer take's stream.
+				setStream((current) => (current === mediaStream ? null : current));
 				// A new take supersedes any offer to resend the last one.
 				setFailure(null);
 				void transcribe(take);
 			};
 			live.start();
 			mine.startedAt = performance.now();
-			// One commit, both flags: the acknowledgment is replaced by the
-			// recording state, never shown beside it.
+			// One commit: the acknowledgment is replaced by the recording state and
+			// its borrowed stream arrives in the same render, never a frame apart.
 			setIsPreparing(false);
 			setIsRecording(true);
+			setStream(mediaStream);
 			setElapsedMs(0);
 		} catch (error) {
 			// Construction or start() can fail AFTER permission was granted.
@@ -310,6 +331,7 @@ export function useTeamBridgeDictation(args: {
 			if (attempt.current !== mine) return;
 			attempt.current = null;
 			setIsPreparing(false);
+			setStream(null);
 			console.error("Error accessing microphone:", error);
 			showErrorToast(
 				t(
@@ -430,6 +452,7 @@ export function useTeamBridgeDictation(args: {
 		isTranscribing,
 		failure,
 		elapsedMs,
+		stream,
 		start,
 		stop,
 		confirm,

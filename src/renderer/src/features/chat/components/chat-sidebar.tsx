@@ -443,7 +443,7 @@ type Props = {
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
-	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm text-ink-muted leading-5 hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -462,7 +462,8 @@ const rowStyle =
  * the picture, and only reachable while this wrapper is hovered or the link
  * itself holds focus - which is why the class is here rather than on the button.
  */
-const rowBoxStyle = "group/row relative flex h-8 items-center gap-1 rounded-md";
+const rowBoxStyle =
+	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
 
 /*
  * Where the bulk read receipt's label stops fitting, in the width of the header
@@ -5204,7 +5205,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							data-sidebar-page-more-tag={bucket.id}
 							onPointerDown={notePagePointer}
 							onClick={pressPageMore}
-							className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+							className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 						>
 							{footLabel}
 						</button>
@@ -7475,7 +7476,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							sectionFootFocusRef.current = { key, at: cap };
 							setSectionCaps((previous) => raiseSectionCap(previous, key));
 						}}
-						className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+						className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 					>
 						{sectionMoreLabel(hidden)}
 					</button>
@@ -9451,7 +9452,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								});
 							}}
 							className={cn(
-								"flex h-7 items-center rounded-md px-2 text-body-sm",
+								"flex min-h-7 items-center rounded-md px-2 py-0.5 text-body-sm",
 								"text-ink-dim transition-colors duration-fast ease-out-quart",
 								"hover:bg-row-hover hover:text-ink",
 								"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
@@ -9699,7 +9700,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-sidebar-page-more
 					onPointerDown={notePagePointer}
 					onClick={pressPageMore}
-					className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+					className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 				>
 					{footLabel}
 				</button>
@@ -10085,7 +10086,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=agent");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<UserPlus aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">
@@ -10100,7 +10101,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=team");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<Users aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">

@@ -1021,6 +1021,12 @@ test("a pulled team's report reads `invalid_name` as the boolean the wire sends"
 		"display the stored name, not the requested key",
 	);
 
+	assert.equal(
+		describePulledTeam({ name: "qa-team" }, "old-key", "Old Label").message,
+		"Added QA Team.",
+		"a stale catalogue label never hides a different stored name",
+	);
+
 	// `true` with the published name on `renamed_from`: the spelling was adjusted,
 	// and the name to quote is the published one because the flag carries none.
 	const adjusted = describePulledTeam({
@@ -1047,6 +1053,15 @@ test("a pulled team's report reads `invalid_name` as the boolean the wire sends"
 		/you already have a team called "Incident response"/,
 	);
 	assert.doesNotMatch(renamed.message, /—/);
+	assert.deepEqual(
+		describePulledTeam(
+			{ name: "Incident response 2", renamed_from: "Incident response" },
+			"Incident response",
+			"Operations",
+		),
+		renamed,
+		"collisions still quote both exact identifiers",
+	);
 
 	// The regression guard: a shape nothing sends must not throw either.
 	assert.doesNotThrow(() =>
@@ -1367,7 +1382,7 @@ after(async () => {
 	await unlink(hookPath).catch(() => {});
 });
 
-const mountPull = async (body) => {
+const mountPull = async (body, label) => {
 	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
 		pretendToBeVisual: true,
 		url: "http://localhost/",
@@ -1427,6 +1442,7 @@ const mountPull = async (body) => {
 			teamId: "team-qa-1",
 			tenantId: "org-a",
 			name: "Inbox-Triage",
+			label,
 		});
 	});
 	return {
@@ -1465,6 +1481,24 @@ test("the shipped pull hook toasts the real responses and crashes on neither", a
 					`${label}: an unchanged name is a success`,
 				);
 				assert.equal(message, "Added Inbox Triage.");
+			}
+		} finally {
+			await mounted.teardown();
+		}
+	}
+});
+
+test("the private pull hook confirms the catalogue label only for an ordinary Add", async () => {
+	for (const body of Object.values(CAPTURED_PULL)) {
+		const mounted = await mountPull(body, "  Customer Response Desk  ");
+		try {
+			if (body.result.invalid_name) {
+				assert.doesNotMatch(mounted.shown[0][1], /Customer Response Desk/);
+				assert.match(mounted.shown[0][1], /Feature-Release-Crew/);
+			} else {
+				assert.deepEqual(mounted.shown, [
+					["success", "Added Customer Response Desk."],
+				]);
 			}
 		} finally {
 			await mounted.teardown();

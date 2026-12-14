@@ -50,7 +50,7 @@ export const TeamBridgeDeliveryLines: FC<{
 	return (
 		// `gap-1` between recipients against the 1.5 line height inside one: a
 		// wrapped continuation must not read as the next recipient (D8).
-		<ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-[12px] text-ink-muted [overflow-wrap:anywhere]">
+		<ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
 			{lines.map((line) => (
 				<li key={line.key}>
 					<DeliveryLine line={line} />
@@ -458,7 +458,7 @@ export const TeamBridgeDeliveryAnnotation: FC<{
 	if (summary.lines.length === 0) {
 		return (
 			<p
-				className="m-0 mt-0.5 flex min-w-0 text-[12px] text-ink-muted"
+				className="m-0 mt-0.5 flex min-w-0 text-meta text-ink-muted"
 				title={text}
 			>
 				<SummaryRuns counts={summary.counts} single={summary.single} />
@@ -565,7 +565,7 @@ const DeliveryDetails: FC<{
 							setOpen(!open);
 						}}
 						// `min-h-6`: a 24 px tap target around 12 px text (UX U5).
-						className="inline-flex min-h-6 min-w-0 max-w-full items-center gap-1 rounded-sm text-left text-[12px] text-ink-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
+						className="inline-flex min-h-6 min-w-0 max-w-full items-center gap-1 rounded-sm text-left text-meta text-ink-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
 					>
 						<SummaryRuns counts={counts} single={single} />
 						<ChevronDown
@@ -605,7 +605,7 @@ const DeliveryDetails: FC<{
 			>
 				<TeamBridgeDeliveryLines lines={lines} />
 				{unmatchedNotReviewed(counts, lines) ? (
-					<p className="m-0 mt-2 text-[12px] text-ink-muted">
+					<p className="m-0 mt-2 text-meta text-ink-muted">
 						{t("ui.teamBridge.delivery.summary.not_reviewed_note")}
 					</p>
 				) : null}

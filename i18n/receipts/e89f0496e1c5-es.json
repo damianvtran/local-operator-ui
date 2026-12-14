@@ -1,0 +1,18 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "e89f0496e1c5-es",
+  "status": "passed",
+  "namespace": "ui.settings.appearance.font_size",
+  "sha256": {
+    "en": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+    "es": "e1b673b670aebc62a913af79bcf9496e91ae51b6f94c8a8e84d5bffeca3a547c"
+  },
+  "findings": [
+    {
+      "severity": "NIT",
+      "key": "ui.settings.appearance.font_size.reset",
+      "message": "\"Volver al predeterminado\" is slightly elliptical without an explicit noun (\"Restablecer predeterminado\" or \"Volver al valor predeterminado\" is more standard), though masculine agreement matches \"Tamaño de fuente\", parallels sibling \"Volver al acento del tema\", and stays compact (24 chars) at 135% scale."
+    }
+  ]
+}

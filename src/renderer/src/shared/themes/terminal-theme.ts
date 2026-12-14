@@ -11,6 +11,7 @@ import {
 } from "../../../../shared/theme-engine/css.mjs";
 import { sanitizePaletteVars } from "../../../../shared/theme-engine/roles.mjs";
 import type { ResolvedAppearance } from "./appearance";
+import { readFontScaleFromDocument } from "./font-scale";
 
 /** Legacy feeds remain names; composed feeds snapshot the palette, not just its
  * runtime id (which is meaningless in a different document without its CSS). */
@@ -429,20 +430,26 @@ export const missingTerminalRoles = (
 };
 
 /**
- * The mono face and step the mirror renders at.
+ * The mono face and base step the mirror renders at.
  *
  * `--font-mono` is the app's own stack (Geist Mono, which ships as a Nerd Font
  * patch — §2.7), read from the token rather than restated, and `TERMINAL_FONT_SIZE`
- * is xterm's `fontSize` in pixels.
- *
- * 13, and the reason is the app's own ramp rather than a preference: the mono
- * steps the app ships are 11px (`code-mirror-theme.ts`) and 13px (`text-mono`),
- * and a terminal is read for longer than a diff is. xterm's cell is then
- * measured, not assumed — `measureCell` below is what the pane reports to main,
- * so the pane's default width is derived from this face's real advance rather
- * than from the spike's Menlo.
+ * is xterm's base `fontSize` in pixels at 100% scale (matching `--text-mono` at
+ * 14px). `terminalFontSize()` applies the active document font scale and rounds
+ * to an integer pixel size so xterm cell metrics stay crisp.
  */
-export const TERMINAL_FONT_SIZE = 13;
+export const TERMINAL_FONT_SIZE = 14;
+
+/**
+ * Effective xterm pixel font size for the current document font scale.
+ * Rounded to integer pixels so cell advances and device-pixel row rounding
+ * remain sharp and deterministic.
+ */
+export const terminalFontSize = (
+	root: HTMLElement | null = typeof document !== "undefined"
+		? document.documentElement
+		: null,
+): number => Math.round(TERMINAL_FONT_SIZE * readFontScaleFromDocument(root));
 
 /** Resolve one role through the generated theme variables. */
 const resolveTerminalRole = (

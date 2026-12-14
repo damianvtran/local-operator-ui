@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "Cỡ chữ",
+	"ui.settings.appearance.font_size.description": "Điều chỉnh cỡ chữ trong thanh bên, cuộc trò chuyện, ô soạn tin và mã. Chiều rộng các bảng và khoảng cách giữ nguyên.",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}% (mặc định)",
+	"ui.settings.appearance.font_size.aria_value": "{value} phần trăm",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} phần trăm, mặc định",
+	"ui.settings.appearance.font_size.start": "Nhỏ hơn",
+	"ui.settings.appearance.font_size.end": "Lớn hơn",
+	"ui.settings.appearance.font_size.reset": "Khôi phục mặc định"
+}

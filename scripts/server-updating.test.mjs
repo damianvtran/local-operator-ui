@@ -533,7 +533,7 @@ test("the updating band keeps the 46px band height: spinner in the Button's h-7 
 	assert.match(source, RE_BUSY_SLOT);
 	assert.match(
 		readFileSync("src/renderer/src/shared/components/ui/button.tsx", "utf8"),
-		/sm:\s*"h-7/,
+		/sm:\s*"min-h-7/,
 		"the slot is the sm Button's own height",
 	);
 });

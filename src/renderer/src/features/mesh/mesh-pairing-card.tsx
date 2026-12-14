@@ -180,7 +180,7 @@ export const MeshPairingCodeInput: FC<{
 			// The shared field's border, invalid (`aria-invalid` → danger, design D3)
 			// and disabled paint (design D1); only width and the code's type here.
 			inputSize="lg"
-			className="w-36 text-center font-mono tracking-widest [font-size:1.125rem]"
+			className="w-36 text-center font-mono tracking-widest text-heading"
 			data-testid="mesh-pairing-code-input"
 		/>
 	);
@@ -391,7 +391,7 @@ export const MeshPairingCard: FC<MeshPairingCardProps> = ({
 						aria-label={t("ui.mesh.pairing.code.aria", {
 							digits: sasAriaDigits(row.code),
 						})}
-						className="font-mono text-ink tracking-widest [font-size:1.5rem] leading-9"
+						className="font-mono text-ink tracking-widest text-display leading-snug"
 						data-testid="mesh-pairing-local-code"
 					>
 						{groupPairingCode(row.code)}

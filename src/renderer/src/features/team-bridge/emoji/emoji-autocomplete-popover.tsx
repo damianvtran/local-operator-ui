@@ -125,7 +125,7 @@ export function EmojiAutocompletePopover({
 							aria-posinset={index + 1}
 							data-emoji-index={index}
 							className={cn(
-								"relative flex h-9 min-h-9 cursor-pointer items-center gap-2 px-3 text-body-sm text-ink",
+								"relative flex min-h-9 cursor-pointer items-center gap-2 px-3 py-1 text-body-sm text-ink",
 								index === active &&
 									"bg-accent-wash before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-accent",
 							)}
@@ -135,7 +135,7 @@ export function EmojiAutocompletePopover({
 							}}
 							onClick={() => onPick(row)}
 						>
-							<span aria-hidden="true" className="shrink-0 text-lg">
+							<span aria-hidden="true" className="shrink-0 text-[18px]">
 								{row.emoji}
 							</span>
 							<span className="truncate">{labelFor(row)}</span>

@@ -143,7 +143,7 @@ const MCP_CREDENTIALS_WORD: WithoutParams =
 /** The sentence form of a remedy, prefixed the way the row's prose lines are. */
 const words = (label: string) => (
 	<span
-		className={cn("truncate self-start text-ink-muted text-meta leading-4")}
+		className={cn("truncate self-start text-ink-muted text-meta")}
 		title={label}
 	>
 		{`— ${label}`}
@@ -230,17 +230,11 @@ const McpActionLine = ({
 			<span
 				className={cn("flex min-w-0 flex-wrap items-baseline gap-2 self-start")}
 			>
-				<span
-					className={cn("min-w-0 truncate text-ink-muted text-meta leading-4")}
-				>
+				<span className={cn("min-w-0 truncate text-ink-muted text-meta")}>
 					{t(MCP_GRANT_WORD[grant.status])}
 				</span>
 				{grant.status === "cancelled" && grant.credentialRemoved && (
-					<span
-						className={cn(
-							"min-w-0 truncate text-ink-muted text-meta leading-4",
-						)}
-					>
+					<span className={cn("min-w-0 truncate text-ink-muted text-meta")}>
 						{t("ui.chat.run_details.mcp.credential_removed")}
 					</span>
 				)}
@@ -317,10 +311,7 @@ const McpActionLine = ({
 			<span
 				className={cn("flex min-w-0 flex-wrap items-baseline gap-2 self-start")}
 			>
-				<span
-					role="alert"
-					className={cn("min-w-0 text-danger text-meta leading-4")}
-				>
+				<span role="alert" className={cn("min-w-0 text-danger text-meta")}>
 					{failure.message}
 				</span>
 				{row.remedy && row.remedy.kind !== "words" ? (
@@ -563,9 +554,7 @@ const McpRow = ({
 				 */}
 				<div className={cn("flex min-w-0 items-baseline gap-2")}>
 					<span
-						className={cn(
-							"min-w-0 flex-1 truncate text-body-sm text-ink leading-5",
-						)}
+						className={cn("min-w-0 flex-1 truncate text-body-sm text-ink")}
 						style={{ minWidth: line.nameMinPx }}
 						title={row.name}
 					>
@@ -682,9 +671,7 @@ const McpRow = ({
 					 * supposedly qualifying.
 					 */
 					<span
-						className={cn(
-							"line-clamp-2 font-mono text-ink-dim text-mono-sm leading-4",
-						)}
+						className={cn("line-clamp-2 font-mono text-ink-dim text-mono-sm")}
 						title={row.errorText}
 					>
 						{row.errorText}

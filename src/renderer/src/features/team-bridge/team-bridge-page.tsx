@@ -546,10 +546,10 @@ const PeopleFailure: FC<{
 	const retryable = kind === "unreachable" || kind === "server";
 	return (
 		<div className="flex flex-col items-start gap-2 px-2 py-1">
-			<p className="text-[12px] leading-snug text-ink-muted">
+			<p className="text-meta leading-snug text-ink-muted">
 				{t("ui.teamBridge.people.error")}
 			</p>
-			<p className="text-[12px] leading-snug text-ink-dim">{reason}</p>
+			<p className="text-meta leading-snug text-ink-dim">{reason}</p>
 			{retryable && onRetry && (
 				<Button type="button" size="sm" variant="outline" onClick={onRetry}>
 					{t("ui.teamBridge.list.retry")}
@@ -715,7 +715,7 @@ export const TeamBridgeEligibilityPanel: FC<{
 						className="mx-auto mb-3 text-ink-dim"
 					/>
 				)}
-				<h1 className="text-balance text-[16px] font-medium text-ink">
+				<h1 className="text-balance text-heading font-medium text-ink">
 					{t(copy[reason].title)}
 				</h1>
 				<div className="mt-2">
@@ -727,13 +727,13 @@ export const TeamBridgeEligibilityPanel: FC<{
 					{reason !== "off" &&
 						reason !== "off_local" &&
 						reason !== "rate_limited" && (
-							<p className="text-pretty text-[13px] leading-relaxed text-ink-muted">
+							<p className="text-pretty text-body-sm leading-relaxed text-ink-muted">
 								{t("ui.teamBridge.plan.body")}
 							</p>
 						)}
 					<p
 						className={cn(
-							"text-[12px] leading-snug text-ink-dim",
+							"text-meta leading-snug text-ink-dim",
 							// With the pitch gone, the reason sits right under the heading.
 							reason !== "rate_limited" && "mt-4",
 						)}
@@ -3062,7 +3062,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		<RailLoading label={t("ui.teamBridge.scope.loading")} />
 	) : organizationsFailed ? (
 		<div className="flex flex-col items-start gap-2 px-2 py-1">
-			<p className="text-[12px] leading-snug text-ink-muted">
+			<p className="text-meta leading-snug text-ink-muted">
 				{t("ui.teamBridge.scope.error")}
 			</p>
 			{onRetryMemberships && (
@@ -3446,7 +3446,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					type="button"
 					aria-current={quickView === "drafts" ? "page" : undefined}
 					onClick={() => openQuickView("drafts")}
-					className="flex h-8 items-center gap-2 rounded-md px-2 text-[14px] text-ink-muted hover:bg-row-hover hover:text-ink"
+					className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink"
 				>
 					<Pencil size={16} aria-hidden="true" />
 					{t("ui.teamBridge.drafts.title")}
@@ -3456,7 +3456,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					disabled={!selfAccountId}
 					aria-current={quickView === "scheduled" ? "page" : undefined}
 					onClick={() => openQuickView("scheduled")}
-					className="flex h-8 items-center gap-2 rounded-md px-2 text-[14px] text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+					className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
 				>
 					<Clock size={16} aria-hidden="true" />
 					{t("ui.teamBridge.schedule.list")}
@@ -3467,7 +3467,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						aria-current={quickView === "requests" ? "page" : undefined}
 						onClick={() => openQuickView("requests")}
 						className={cn(
-							"flex h-8 items-center gap-2 rounded-md px-2 text-[14px]",
+							"flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body-sm",
 							/* Visibly current while open, like Archived (design D8): the
 							   rail must not keep a conversation highlighted while the
 							   main region shows Approvals. */
@@ -3504,7 +3504,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						type="button"
 						aria-current={quickView === "invitations" ? "page" : undefined}
 						onClick={() => openQuickView("invitations")}
-						className="flex h-8 items-center gap-2 rounded-md px-2 text-[14px] text-ink-muted hover:bg-row-hover hover:text-ink"
+						className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink"
 					>
 						<MailPlus size={16} aria-hidden="true" />
 						<span className="min-w-0 flex-1 truncate text-start">
@@ -3543,7 +3543,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								openQuickView("archived");
 							}}
 							className={cn(
-								"flex h-8 items-center gap-2 rounded-md px-2 text-[14px]",
+								"flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body-sm",
 								/* The selected-row role every sidebar shares; Drafts and Scheduled
 								   mark `aria-current` only, so this is the one entry that is also
 								   visibly current while its view is open (design round 1, D3). */
@@ -3578,7 +3578,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				 */}
 				{listState === "error" &&
 					(sidebarRows.length > 0 ? (
-						<div className="space-y-1 px-4 py-3 text-[12px] text-ink-muted">
+						<div className="space-y-1 px-4 py-3 text-meta text-ink-muted">
 							<p>{t("ui.teamBridge.list.error_stale")}</p>
 							{onRetry && (
 								<button type="button" className="underline" onClick={onRetry}>
@@ -4094,7 +4094,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					<div
 						role="alert"
 						data-partial-leave=""
-						className="mx-5 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-danger-wash px-3 py-2 text-[13px] text-ink"
+						className="mx-5 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-danger-wash px-3 py-2 text-body-sm text-ink"
 					>
 						<span className="min-w-0 flex-1">
 							{partialLeave.retryFailed
@@ -4202,7 +4202,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-5"
 						aria-label={t("ui.teamBridge.drafts.title")}
 					>
-						<h2 className="text-lg font-medium text-ink">
+						<h2 className="text-title font-medium text-ink">
 							{t("ui.teamBridge.drafts.title")}
 						</h2>
 						{draftState.entries.filter(({ entry, tenantId }) =>
@@ -4225,10 +4225,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									}}
 									className="rounded-md bg-surface p-3 text-left text-ink hover:bg-row-hover"
 								>
-									<span className="block text-sm font-medium">
+									<span className="block text-body-sm font-medium">
 										{draftLabel(entry.target)}
 									</span>
-									<span className="block truncate text-sm text-ink-muted">
+									<span className="block truncate text-body-sm text-ink-muted">
 										{draftTextAt(tenantId, draftTargetKey(entry.target)) ||
 											entry.body}
 									</span>
@@ -4267,14 +4267,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										aria-hidden="true"
 										className="text-ink-dim"
 									/>
-									<p className="mt-3 font-semibold text-[15px] text-ink">
+									<p className="mt-3 font-semibold text-body text-ink">
 										{t("ui.teamBridge.list.error")}
 									</p>
 									{onRetry && (
 										<button
 											type="button"
 											onClick={onRetry}
-											className="mt-2 min-h-6 rounded-sm px-1.5 font-medium text-[13px] text-accent hover:underline"
+											className="mt-2 min-h-6 rounded-sm px-1.5 font-medium text-body-sm text-accent hover:underline"
 										>
 											{t("ui.teamBridge.list.retry")}
 										</button>
@@ -4287,10 +4287,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										aria-hidden="true"
 										className="text-ink-dim"
 									/>
-									<p className="mt-3 font-semibold text-[15px] text-ink">
+									<p className="mt-3 font-semibold text-body text-ink">
 										{t("ui.teamBridge.list.empty.title")}
 									</p>
-									<p className="mt-1 text-[13px] text-ink-muted">
+									<p className="mt-1 text-body-sm text-ink-muted">
 										{createDisabled
 											? createHint
 											: t("ui.teamBridge.list.empty.body")}
@@ -4368,7 +4368,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										className="shrink-0 text-accent"
 									/>
 								) : null}
-								<h2 className="min-w-0 truncate font-semibold text-[15px] text-ink">
+								<h2 className="min-w-0 truncate font-semibold text-heading text-ink">
 									{paneTitle ?? t("ui.teamBridge.list.untitled")}
 								</h2>
 								{mergedView && selectedOrganizationName && (
@@ -4430,7 +4430,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 												setMembersPanelOpen(true);
 											}}
 											className={cn(
-												"shrink-0 rounded-sm px-1 py-0.5 text-start text-[13px] text-ink-muted transition-colors duration-fast",
+												"shrink-0 rounded-sm px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast",
 												/* A FILL ON HOVER, not only ink (design review round 1, D1): an ink
 												   change alone left the count looking inert, the operator's original
 												   complaint. #1668 moved this header onto the pane's `canvas`
@@ -4474,7 +4474,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 													aria-hidden="true"
 													className="h-4 w-px shrink-0 bg-hairline"
 												/>
-												<span className="min-w-0 truncate text-[13px] text-ink-muted">
+												<span className="min-w-0 truncate text-body-sm text-ink-muted">
 													{shown.topic?.trim()
 														? shown.topic.trim()
 														: shownTopicKey
@@ -4535,12 +4535,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							</header>
 						)}
 						{notifyFailed && (
-							<p role="alert" className="px-5 pb-1 text-[12px] text-danger">
+							<p role="alert" className="px-5 pb-1 text-meta text-danger">
 								{t("ui.teamBridge.notify.error")}
 							</p>
 						)}
 						{agentNotifyFailed && (
-							<p role="alert" className="px-5 pb-1 text-[12px] text-danger">
+							<p role="alert" className="px-5 pb-1 text-meta text-danger">
 								{t("ui.teamBridge.agentNotify.error")}
 							</p>
 						)}
@@ -4583,11 +4583,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										onJoin={onJoin}
 									/>
 								) : metadataOnlySelected ? (
-									<p className="px-5 py-8 text-[13px] text-ink-muted">
+									<p className="px-5 py-8 text-body-sm text-ink-muted">
 										{t("ui.teamBridge.thread.not_available")}
 									</p>
 								) : selectedOrganizationUnknown ? (
-									<p className="px-5 py-8 text-[13px] text-ink-muted">
+									<p className="px-5 py-8 text-body-sm text-ink-muted">
 										{t("ui.teamBridge.scope.thread_unknown")}
 									</p>
 								) : target?.type === "conversation" &&
@@ -4603,7 +4603,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									 * messages (team-bridge report, 2026-10-28). Say the plain fact and leave
 									 * the composer closed: `canCompose` is already false for this target.
 									 */
-									<p className="px-5 py-8 text-[13px] text-ink-muted">
+									<p className="px-5 py-8 text-body-sm text-ink-muted">
 										{t("ui.teamBridge.thread.not_available")}
 									</p>
 								) : shown === null && merged.messages.length === 0 ? (
@@ -4618,7 +4618,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									 */
 									<div className="mt-auto flex flex-col gap-2 px-5 pb-5">
 										{target.type === "compose" ? (
-											<p className="text-[13px] text-ink-muted">
+											<p className="text-body-sm text-ink-muted">
 												{composeRecipients.length === 0
 													? t("ui.teamBridge.compose.empty")
 													: t("ui.teamBridge.thread.intro_group", {
@@ -4686,11 +4686,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 												)}
 												<p
 													data-draft-name=""
-													className="font-semibold text-[17px] text-ink"
+													className="font-semibold text-heading text-ink"
 												>
 													{paneTitle}
 												</p>
-												<p className="text-[13px] text-ink-muted">
+												<p className="text-body-sm text-ink-muted">
 													{target.type === "chief"
 														? t("ui.teamBridge.thread.intro_chief", {
 																name: paneTitle ?? "",
@@ -4707,7 +4707,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										label={t("ui.teamBridge.thread.loading")}
 									/>
 								) : messageState === "error" ? (
-									<div role="alert" className="px-5 py-8 text-[13px]">
+									<div role="alert" className="px-5 py-8 text-body-sm">
 										<p className="text-ink-muted">
 											{t("ui.teamBridge.thread.error")}
 										</p>
@@ -4720,7 +4720,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 											<button
 												type="button"
 												onClick={onRetryMessages}
-												className="-ml-1.5 mt-2 min-h-6 rounded-sm px-1.5 font-medium text-[13px] text-accent hover:underline"
+												className="-ml-1.5 mt-2 min-h-6 rounded-sm px-1.5 font-medium text-body-sm text-accent hover:underline"
 											>
 												{t("ui.teamBridge.list.retry")}
 											</button>
@@ -4730,11 +4730,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									/* An administrator opening an archived channel they never joined:
 									   the server lets them manage it but not read it (agent-server
 									   S4). Not an error to retry and not an empty channel. */
-									<p className="px-5 py-8 text-[13px] text-ink-muted">
+									<p className="px-5 py-8 text-body-sm text-ink-muted">
 										{t("ui.teamBridge.archive.thread.forbidden")}
 									</p>
 								) : merged.messages.length === 0 ? (
-									<p className="mt-auto px-5 pb-4 text-[13px] text-ink-muted">
+									<p className="mt-auto px-5 pb-4 text-body-sm text-ink-muted">
 										{/* Design round 1, D5: "Say hello" invites a post the line below
 										    refuses. An archived channel's empty state is a plain fact. */}
 										{shown?.status === "archived"
@@ -4862,12 +4862,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						{!metadataOnlySelected &&
 							(shown?.status === "archived" ? (
 								/* Nobody can post: the server refuses it too (`conversation_archived`). */
-								<p className="shrink-0 px-5 pb-4 text-[12px] text-ink-dim leading-snug">
+								<p className="shrink-0 px-5 pb-4 text-meta text-ink-dim leading-snug">
 									{t("ui.teamBridge.archive.composer.note")}
 								</p>
 							) : readOnly ? (
 								readOnlyExplained ? null : (
-									<p className="shrink-0 px-5 pb-4 text-[12px] text-ink-dim leading-snug">
+									<p className="shrink-0 px-5 pb-4 text-meta text-ink-dim leading-snug">
 										{t("ui.teamBridge.read_only.composer")}
 									</p>
 								)
@@ -4884,12 +4884,15 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									data-lo-composer-band={true}
 								>
 									{scheduleFailed && (
-										<p role="alert" className="text-sm text-danger">
+										<p role="alert" className="text-body-sm text-danger">
 											{t("ui.teamBridge.schedule.failed")}
 										</p>
 									)}
 									{scheduledSuccess && (
-										<p aria-live="polite" className="text-sm text-ink-muted">
+										<p
+											aria-live="polite"
+											className="text-body-sm text-ink-muted"
+										>
 											{t("ui.teamBridge.schedule.success")}
 										</p>
 									)}
@@ -4902,7 +4905,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									 * actually have: remove the chip, or send again.
 									 */}
 									{sendRefusal && (
-										<p className="text-sm text-danger" role="alert">
+										<p className="text-body-sm text-danger" role="alert">
 											{sendRefusal.kind === "capability" &&
 												t("ui.teamBridge.attachments.unsupported")}
 											{sendRefusal.kind === "expired" &&
@@ -4924,12 +4927,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										</p>
 									)}
 									{sendFailed && (
-										<p role="alert" className="text-sm text-danger">
+										<p role="alert" className="text-body-sm text-danger">
 											{t("ui.teamBridge.composer.error")}
 										</p>
 									)}
 									{draftState.storageFailed && (
-										<p role="alert" className="text-sm text-danger">
+										<p role="alert" className="text-body-sm text-danger">
 											{t("ui.teamBridge.drafts.storage_failed")}
 										</p>
 									)}
@@ -4968,7 +4971,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 											}}
 										/>
 									) : draftState.current?.createUncertain && !scheduling ? (
-										<div role="alert" className="text-sm text-danger">
+										<div role="alert" className="text-body-sm text-danger">
 											<p id={heldReasonId}>
 												{t("ui.teamBridge.schedule.create_uncertain")}
 											</p>
@@ -4988,7 +4991,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									   this host has - and states why it refuses instead of inviting
 									   text it cannot send. */}
 									{!canCompose && (
-										<p id={composeGateId} className="text-sm text-ink-muted">
+										<p
+											id={composeGateId}
+											className="text-body-sm text-ink-muted"
+										>
 											{t("ui.teamBridge.compose.empty")}
 										</p>
 									)}
@@ -5631,20 +5637,20 @@ export const TeamBridgePreviewBanner: FC<{
 	return (
 		<div className="flex flex-1 items-center justify-center px-6 py-10">
 			<div className="flex max-w-md flex-col items-center gap-3 text-center">
-				<p className="text-[13px] text-ink">
+				<p className="text-body-sm text-ink">
 					{invitation
 						? t("ui.teamBridge.invitations.human_pending")
 						: t("ui.teamBridge.preview.banner")}
 				</p>
 				{joinFailed && (
-					<p role="alert" className="text-[12px] text-danger">
+					<p role="alert" className="text-meta text-danger">
 						{invitation
 							? t("ui.teamBridge.invitations.human_join_error")
 							: t("ui.teamBridge.preview.join_error")}
 					</p>
 				)}
 				{readOnly ? (
-					<p className="text-[12px] leading-snug text-ink-dim">
+					<p className="text-meta leading-snug text-ink-dim">
 						{t("ui.teamBridge.read_only.note")}
 					</p>
 				) : (
