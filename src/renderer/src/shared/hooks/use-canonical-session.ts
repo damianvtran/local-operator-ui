@@ -2790,7 +2790,15 @@ function pageIsJournalTail(snapshot: DesktopSnapshot): boolean {
 		 */
 		"cold_reason" in snapshot &&
 		!snapshot.history.cursor_missing &&
-		snapshot.history.entries.length > 0
+		(snapshot.history.entries.length > 0 ||
+			// A cold run can spend the entire window on one collapsed span. It
+			// still owns the journal tail: read BEFORE it, not a second, differently
+			// sized suffix of the same work while the index is building.
+			(snapshot.history.condensed === true &&
+				(snapshot.history.condensed_state === "streaming" ||
+					snapshot.history.condensed_state === "indexed") &&
+				!snapshot.history.reconcile &&
+				(snapshot.history.collapsed_segments?.length ?? 0) > 0))
 	);
 }
 
@@ -5274,7 +5282,11 @@ export function useCanonicalSessionStream(
 						segments.some((seg) => heldIds.has(seg.id))
 					)
 						return true;
-					return openFrameCoversHeld(history, heldInstants, carried);
+					// A segment-only page with no shared id must still repair a held
+					// seam. Timestamp proximity alone cannot connect two sparse cuts.
+					return (
+						!!newest && openFrameCoversHeld(history, heldInstants, carried)
+					);
 				}
 				if (!newest) {
 					const newestSeg = segments.at(-1);

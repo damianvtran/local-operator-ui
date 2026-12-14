@@ -440,13 +440,30 @@ const sentencePart = (
 export const foldUnitSeparator = (): string =>
 	t("ui.chat.canonical.fold.unit_separator");
 
-export const foldSummarySpec = (actions: FoldableAction[]): FoldSummarySpec => {
+/**
+ * Only the two count projections accept compressed actions. A bucket carries
+ * no per-call liveness or failure information and must never stand in for a
+ * real call in the ledger, duration or span folds.
+ */
+export type FoldSummaryAction =
+	| FoldableAction
+	| { name: string; op?: string; bucketCount: number };
+
+const multiplicity = (action: FoldSummaryAction): number =>
+	"bucketCount" in action ? action.bucketCount : 1;
+
+export const foldSummarySpec = (
+	actions: FoldSummaryAction[],
+): FoldSummarySpec => {
 	const counts = new Map<string, number>();
 	let unknown = 0;
+	let total = 0;
 	for (const action of actions) {
+		const count = multiplicity(action);
+		total += count;
 		const cls = actionClass(action.name);
-		if (cls === null) unknown += 1;
-		else counts.set(cls, (counts.get(cls) ?? 0) + 1);
+		if (cls === null) unknown += count;
+		else counts.set(cls, (counts.get(cls) ?? 0) + count);
 	}
 	const segments = foldCountSegments(actions);
 	if (unknown > 0 || counts.size > 2) {
@@ -457,7 +474,7 @@ export const foldSummarySpec = (actions: FoldableAction[]): FoldSummarySpec => {
 				units.length === 0
 					? [
 							t("ui.chat.canonical.fold.count.actions", {
-								count: actions.length,
+								count: total,
 							}),
 						]
 					: units,
@@ -488,9 +505,7 @@ export const foldSummarySpec = (actions: FoldableAction[]): FoldSummarySpec => {
 	}
 	if (parts.length === 0)
 		return {
-			units: [
-				t("ui.chat.canonical.fold.count.actions", { count: actions.length }),
-			],
+			units: [t("ui.chat.canonical.fold.count.actions", { count: total })],
 			prose: true,
 			countUnits: segments,
 		};
@@ -756,15 +771,16 @@ export type FoldCountSegment = {
  * yet capped - `foldCountUnits` applies the cap.
  */
 export const foldCountSegments = (
-	actions: FoldableAction[],
+	actions: FoldSummaryAction[],
 ): FoldCountSegment[] => {
 	const counts = new Map<string, { kind: Kind; count: number }>();
-	const bump = (key: string, kind: Kind) => {
-		const seen = counts.get(key);
-		if (seen) seen.count += 1;
-		else counts.set(key, { kind, count: 1 });
-	};
 	for (const action of actions) {
+		const bump = (key: string, kind: Kind) => {
+			const seen = counts.get(key);
+			const count = multiplicity(action);
+			if (seen) seen.count += count;
+			else counts.set(key, { kind, count });
+		};
 		const n = action.name.toLowerCase();
 		if (n === "bash" || n === "exec" || n === "shell" || n === "run") {
 			bump("kind:shell", {

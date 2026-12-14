@@ -134,7 +134,7 @@ const bundle = await build({
 		contents: `
 			export { useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { admitChatDraft, useCanonicalSessionsStore, draftIdentityFor } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { EMPTY_TRANSCRIPT, appendPendingUser, applyEvent, applyHistoryPage, sealDisjointBlock } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+			export { EMPTY_TRANSCRIPT, appendPendingUser, applyEvent, applyHistoryPage, applyHistorySpan, sealDisjointBlock } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 			export { openFrameFacts } from "./src/renderer/src/features/chat/canonical/open-frame";
 			export { paintPendingSend, resyncCanonicalSession } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
@@ -1026,7 +1026,10 @@ const historyReads = () =>
  * capability is the pane's question, so the hook takes it as an option), which is
  * exactly the population the correction-under-the-watermark defect affects.
  */
-async function mountWithJournalOrder(sessionIdOf = () => SESSION_A) {
+async function mountWithJournalOrder(
+	sessionIdOf = () => SESSION_A,
+	condensedHistory = false,
+) {
 	const runtime = makeRuntime();
 	let handle;
 	runtime.render = () => {
@@ -1037,6 +1040,7 @@ async function mountWithJournalOrder(sessionIdOf = () => SESSION_A) {
 			sessionIdOf(),
 			{
 				journalOrder: true,
+				condensedHistory,
 			},
 		);
 		return handle;
@@ -2184,6 +2188,194 @@ test("a live owner's snapshot (cold_reason: null) is painted from its own page, 
 		0,
 		"a null cold_reason still proves a journal-tail backend",
 	);
+});
+
+// One long turn, two raw rows per call. The trailing no_reply closes quietly
+// and is deliberately absent from the read count. Streaming pages do not carry
+// ordinals, and the indexed projection can use an entirely different start id.
+function sparsePage(start, end, { indexed = false, quiet = true } = {}) {
+	const closes = quiet && end === 1122;
+	const rows = end - start + 1;
+	const count = rows / 2 - Number(closes);
+	return {
+		entries: [],
+		has_more: true,
+		cursor_missing: false,
+		next_before_id: `row-${start}`,
+		condensed: true,
+		condensed_state: indexed ? "indexed" : "streaming",
+		journal_order_state: indexed ? "ready" : "building",
+		...(indexed ? { journal_generation: "journal" } : {}),
+		collapsed_segments: [
+			{
+				id: `seg-span:row-${start}`,
+				span_start_id: `row-${start}`,
+				span_end_id: `row-${end}`,
+				first_id: `tool:call-${start + 1}`,
+				first_seq: indexed ? start : null,
+				last_seq: indexed ? end : null,
+				first_ts: 100,
+				last_ts: 100,
+				run_key: "answer",
+				segment_key: "seg:answer",
+				row_count: rows,
+				paintable_count: rows / 2,
+				saw_work: true,
+				is_step: true,
+				closes_quietly: closes,
+				action_count: count,
+				failed_count: 0,
+				action_buckets: [{ name: "read", count }],
+				partial: start > 243,
+				complete: true,
+			},
+		],
+	};
+}
+
+const readsIn = (state) =>
+	state.records.reduce((sum, row) => sum + (row.actionCount ?? 0), 0);
+
+test("a current segment-only snapshot goes straight to contiguous earlier pages", async () => {
+	reset({ transcript: makeTranscript([]) });
+	const pages = new Map([
+		[undefined, sparsePage(621, 1122)],
+		["row-1041", sparsePage(707, 1040)],
+		["row-707", sparsePage(243, 706)],
+	]);
+	globalThis.__gapTail = ({ beforeId }) => pages.get(beforeId);
+	const panel = await mountWithJournalOrder(undefined, true);
+	deliver(openFrame(1, true));
+	deliver(
+		snapshotFrame(2, {
+			cursor: "row-1122",
+			coldReason: null,
+			streaming: false,
+			openFrame: sparsePage(1041, 1122),
+		}),
+	);
+	await pump();
+	assert.equal(historyReads(), 0);
+	assert.equal(readsIn(panel.handle().transcript), 40);
+	for (const expected of [207, 439]) {
+		assert.equal(await panel.handle().loadOlder(), true);
+		await pump();
+		assert.equal(readsIn(panel.handle().transcript), expected);
+	}
+	assert.deepEqual(
+		olderReads().map((r) => r.beforeId),
+		["row-1041", "row-707"],
+	);
+	deliver(openFrame(3, true));
+	deliver(
+		snapshotFrame(4, {
+			cursor: "row-1122",
+			coldReason: null,
+			streaming: false,
+			openFrame: sparsePage(243, 1122, { indexed: true }),
+		}),
+	);
+	await pump();
+	assert.equal(readsIn(panel.handle().transcript), 439);
+	assert.deepEqual(panel.ids(), ["seg-span:row-243"]);
+	assert.equal(historyReads(), 2, "no duplicate tail on open or reopen");
+	assert.equal(panel.handle().transcript.oldestId, "row-243");
+});
+
+test("one indexed turn supersedes both streaming pieces without losing held rows", () => {
+	const tail = sparsePage(453, 1122, { quiet: false });
+	tail.entries.push(assistantRow("answer", 101, "Done."));
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, tail, {
+		authoritative: true,
+	});
+	assert.equal(readsIn(state), 335);
+	const older = sparsePage(243, 452, { quiet: false });
+	older.entries.push(userRow("question", 99, "Read the files."));
+	older.next_before_id = "question";
+	state = applyHistoryPage(state, older, { pagedBefore: "row-453" });
+	assert.equal(readsIn(state), 440);
+	const indexed = sparsePage(243, 1122, { indexed: true, quiet: false });
+	state = applyHistoryPage(state, indexed, { authoritative: true });
+	assert.equal(readsIn(state), 440);
+	assert.deepEqual(ids(state), ["question", "seg-span:row-243", "answer"]);
+});
+
+test("a competing head cut cannot consume the next before_id; a complete span owns its covered cursor", () => {
+	const authority = { authoritative: true };
+	const tail = sparsePage(1041, 1122);
+	const open = applyHistoryPage(EMPTY_TRANSCRIPT, tail, authority);
+	const repair = applyHistoryPage(open, sparsePage(621, 1122), authority);
+	assert.deepEqual(ids(repair), ids(open));
+	assert.equal(repair.oldestId, "row-1041");
+	const complete = applyHistoryPage(repair, sparsePage(243, 1122), authority);
+	assert.equal(complete.oldestId, "row-243");
+	assert.equal(readsIn(complete), 439);
+	// Reopen, then an older read dispatched before the replacement arrived.
+	const reopen = applyHistoryPage(complete, tail, authority);
+	const late = applyHistoryPage(reopen, sparsePage(243, 1040));
+	assert.equal(readsIn(late), 439);
+	assert.equal(late.oldestId, "row-243");
+	assert.deepEqual(ids(late), ["seg-span:row-243"]);
+});
+
+test("indexed containment uses actual ordinals and keeps unrelated and partially expanded rows", () => {
+	const authority = { authoritative: true };
+	const page = (a, b) => sparsePage(a, b, { indexed: true });
+	const old = page(101, 200);
+	old.collapsed_segments.push(...page(501, 600).collapsed_segments);
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, old, authority);
+	const full = page(243, 1122);
+	const merged = applyHistoryPage(state, full, authority);
+	assert.deepEqual(ids(merged), ["seg-span:row-101", "seg-span:row-243"]);
+	assert.equal(merged.oldestId, "row-101");
+	assert.deepEqual(
+		ids(applyHistoryPage(merged, page(501, 600), authority)),
+		ids(merged),
+	);
+	// Cold/ready projections of identical boundaries need not count silent
+	// bookkeeping the same way. The new owner's exact facts must still land.
+	const refresh = page(243, 1122);
+	refresh.collapsed_segments[0].row_count--;
+	assert.equal(
+		applyHistoryPage(merged, refresh, authority).records.at(-1).rowCount,
+		879,
+	);
+	const expanded = hook.applyHistorySpan(state, "row-501", {
+		entries: [toolRow("row-502", 100, "call-502", "read", "result")],
+		has_more_in_span: true,
+		next_after_id: "row-502",
+		remaining_rows: 98,
+	});
+	const after = applyHistoryPage(expanded, full, authority);
+	assert.deepEqual(ids(after), ids(expanded));
+	assert.ok(after.index.has("tool:call-502"));
+	assert.equal(
+		after.records[after.index.get("seg-span:row-501")].continuationAfterId,
+		"row-502",
+	);
+});
+
+test("a segment-only legacy, unsupported, or cursor-missing snapshot still reads back", async () => {
+	for (const variant of ["legacy", "unsupported", "cursor_missing"]) {
+		reset({ transcript: makeTranscript([]) });
+		const page = sparsePage(1041, 1122);
+		if (variant === "unsupported") page.condensed_state = "unsupported";
+		if (variant === "cursor_missing") page.cursor_missing = true;
+		globalThis.__gapTail = () => sparsePage(243, 1122);
+		const panel = await mountWithJournalOrder(undefined, true);
+		deliver(openFrame(1, true));
+		deliver(
+			snapshotFrame(2, {
+				cursor: "row-1122",
+				coldReason: variant === "legacy" ? undefined : null,
+				streaming: false,
+				openFrame: page,
+			}),
+		);
+		await pump();
+		assert.equal(historyReads(), 1, variant);
+		assert.equal(readsIn(panel.handle().transcript), 439, variant);
+	}
 });
 
 test("an empty journal-tail snapshot still reads its one page", async () => {

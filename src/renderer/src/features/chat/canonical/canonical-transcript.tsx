@@ -8410,12 +8410,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * the widen and the plan read), so "condensed" here means the bar the reader
 		 * is looking at.
 		 */
+		// A completed head ends both the reads and their debounce wakes. The
+		// remembered key survives only to preserve spent/failed state if the
+		// same run becomes cut again; it is not evidence of a current cut.
+		if (alignWalkKey === null) return;
 		const state = alignWalkStateFor(alignWalk.current, alignWalkKey);
 		const mayWalk = mayAutoWalk();
 		const decision = alignWalkDecision(state.spent, {
 			hasMore: Boolean(transcript.hasMore),
 			loadingOlder,
-			headCut: state.key !== null,
+			headCut: true,
 			mayWalk,
 			halted: state.halted,
 		});
@@ -8436,7 +8440,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * timer.
 			 */
 			const clockOnlyRefusal =
-				state.key !== null &&
 				Boolean(transcript.hasMore) &&
 				!loadingOlder &&
 				!state.halted &&
@@ -8460,7 +8463,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 			return () => window.clearTimeout(wake);
 		}
-		const dispatchedFor = state.key;
+		const dispatchedFor = alignWalkKey;
 		void walkLoadOlder().then((applied) => {
 			/*
 			 * A walk page that did not apply halts the walk. `applied` is the boolean
