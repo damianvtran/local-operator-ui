@@ -2,7 +2,14 @@ import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { TOOLTIP_DELAY_MS } from "@shared/components/ui/tooltip";
 import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { cn } from "@shared/lib/utils";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 
 /*
  * The sidebar conversation title: the clip box, the pan, and the edge fade.
@@ -241,6 +248,16 @@ export const ChatRowTitle = memo(function ChatRowTitle({
 		/* A pan already running when the setting is turned on stops with the mask. */
 		if (reduceMotion) resetPan();
 	}, [reduceMotion, resetPan]);
+
+	/* The dwell and measured offset belong to this title, not the row. Reset
+	   before paint: a held offset can put a shorter replacement entirely outside
+	   the clip. Only a new pointer entry re-arms it. */
+	const previousText = useRef(text);
+	useLayoutEffect(() => {
+		if (previousText.current === text) return;
+		previousText.current = text;
+		resetPan();
+	}, [text, resetPan]);
 
 	/* Nothing may outlive the row: a frame loop onto a detached node never stops. */
 	useEffect(() => resetPan, [resetPan]);
