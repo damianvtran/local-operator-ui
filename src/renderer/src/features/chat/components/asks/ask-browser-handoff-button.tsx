@@ -4,7 +4,7 @@ import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { showErrorToast } from "@shared/utils/toast-manager";
-import { Globe } from "lucide-react";
+import { AppWindow, PanelRightOpen } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import {
@@ -76,6 +76,12 @@ function LiveHandoffButton({
 	)
 		return null;
 
+	// Keep the cue behind the exact same eligibility checks as the action. The
+	// parsed origin is canonical; only its hostname belongs in the button.
+	const hostname = new URL(target.origin).hostname;
+	const inCanvas = action.presentation !== "route";
+	const Icon = inCanvas ? PanelRightOpen : AppWindow;
+
 	const handleOpen = async () => {
 		if (disabled || pending.current) return;
 		pending.current = true;
@@ -90,16 +96,17 @@ function LiveHandoffButton({
 		}
 		showErrorToast(t("ui.browser.errors.browser_unavailable"));
 	};
+	const isDisabled = disabled || opening;
 	return (
 		<Button
 			type="button"
 			variant="outline"
 			size="sm"
 			className={cn(
-				"my-1 h-auto min-h-8 max-w-full whitespace-normal",
+				"my-1 h-auto min-h-8 max-w-full whitespace-normal py-1 text-start",
 				className,
 			)}
-			disabled={disabled || opening}
+			disabled={isDisabled}
 			data-lo-ask-browser-handoff=""
 			onClick={(event) => {
 				if (isolateRowActivation) event.stopPropagation();
@@ -116,8 +123,27 @@ function LiveHandoffButton({
 					: undefined
 			}
 		>
-			<Globe aria-hidden="true" className="shrink-0" />
-			{t("ui.chat.canonical.link_actions.open_in_browser")}
+			<Icon
+				aria-hidden="true"
+				className={inCanvas ? "rtl:-scale-x-100" : undefined}
+			/>
+			<span className="min-w-0 [overflow-wrap:anywhere]">
+				<span className="block">
+					{t("ui.chat.canonical.link_actions.open_in_browser")}
+				</span>{" "}
+				<span
+					className={cn("block font-normal", !isDisabled && "text-ink-muted")}
+				>
+					{inCanvas && (
+						<>
+							{t("ui.canvas.shell.canvas")} <span aria-hidden="true">
+								·
+							</span>{" "}
+						</>
+					)}
+					<bdi dir="ltr">{hostname}</bdi>
+				</span>
+			</span>
 		</Button>
 	);
 }

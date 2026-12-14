@@ -715,7 +715,9 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			navigate("/browser", { state: { browserHandoff } }),
 		[navigate],
 	);
-	const rowBrowserHandoff = (item: DesktopNotificationItem) => {
+	const rowBrowserHandoff = (
+		item: DesktopNotificationItem,
+	): NotificationRowProps["browserHandoff"] => {
 		const askId = askIdOfItem(item);
 		const ask = indexedAsks.get(item.id);
 		const sessionId = item.session.id;
@@ -732,6 +734,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		return {
 			ask,
 			action: {
+				presentation: "route",
 				sessionIdOf: () => sessionId,
 				open: (chosen: PendingAsk) => {
 					const visit = rowVisit.current;

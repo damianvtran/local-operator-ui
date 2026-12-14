@@ -1991,11 +1991,30 @@ for (const surface of ["pane", "fleet"]) {
 	);
 }
 
+function assertBrowserHandoffCue(button, hostname, presentation) {
+	assert.equal(button?.tagName, "BUTTON");
+	assert.equal(button.tabIndex, 0);
+	assert.equal(button.getAttribute("aria-label"), null);
+	assert.equal(button.title, "");
+	assert.equal(button.querySelector('bdi[dir="ltr"]')?.textContent, hostname);
+	const canvas = presentation === "canvas";
+	assert.equal(
+		button.textContent,
+		`Open in browser ${canvas ? "Canvas · " : ""}${hostname}`,
+	);
+	const icon = canvas ? "panel-right-open" : "app-window";
+	assert.equal(
+		button.querySelector(`svg.lucide-${icon}`)?.getAttribute("aria-hidden"),
+		"true",
+	);
+}
+
 test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follow only the authoritative Ask instance", async (t) => {
 	const other = "bbbbbbbbbbb2";
+	const hostname = "fixture.test";
 	const target = {
 		surface: "ui:7",
-		origin: "https://fixture.test",
+		origin: `https://${hostname}`,
 		key: "a".repeat(64),
 	};
 	const tab = {
@@ -2297,6 +2316,14 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		};
 		await render();
 		await see(() => handoff() && field());
+		assertBrowserHandoffCue(handoff(), hostname, "canvas");
+		await act(async () =>
+			publishBrowserState({ ...decoyProjection, tabs: [otherTab] }),
+		);
+		await see(() => field() && !handoff());
+		assert.ok(!shell.textContent.includes(hostname));
+		await act(async () => publishBrowserState(decoyProjection));
+		await see(handoff);
 		assert.deepEqual(traffic, [], "rendering the fleet card is not a press");
 		await type("Keep the synthetic draft");
 		const draftKey = PAGE.fleetAskDraftKey(ask);
@@ -2786,16 +2813,17 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 });
 
 test("dashboard Ask row and detail independently open the same existing tab in the full Browser route", async (t) => {
+	const hostname = "handoff.example.test";
 	const proof = {
 		surface: "ui:12",
-		origin: "https://handoff.example.test",
+		origin: `https://${hostname}:8443`,
 		key: "c".repeat(64),
 	};
 	const tab = {
 		tabId: 12,
 		sessionId: SESSION,
 		title: "Exact synthetic browser page",
-		url: `${proof.origin}/read`,
+		url: `https://fixture-user@${hostname}:8443/read?fixture=query#fragment`,
 		browserHandoff: { key: proof.key, origin: proof.origin },
 	};
 	const neighbor = {
@@ -2892,22 +2920,41 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 					},
 				});
 				try {
-					const action = () =>
+					const source = () =>
 						surface === "detail"
-							? view
-									.card("a-1111")
-									?.querySelector("[data-lo-ask-browser-handoff]")
+							? view.card("a-1111")
 							: view.container.querySelector(
-									`[data-notification-row="${itemId}"] [data-lo-ask-browser-handoff]`,
+									`[data-notification-row="${itemId}"]`,
 								);
+					const action = () =>
+						source()?.querySelector("[data-lo-ask-browser-handoff]");
+					assert.equal(await view.settle(action), true);
+					assertBrowserHandoffCue(action(), hostname, "route");
+					const publishTabs = (tabs) =>
+						act(async () => {
+							chrome = { ...chrome, tabs };
+							for (const fn of listeners) fn();
+						});
+					await publishTabs([
+						{
+							...tab,
+							browserHandoff: { ...tab.browserHandoff, key: "d".repeat(64) },
+						},
+						neighbor,
+					]);
+					assert.equal(
+						await view.settle(() => source() && !action()),
+						true,
+						"a changed tab identity removes the shortcut without hiding the Ask",
+					);
+					assert.ok(!source().textContent.includes(hostname));
+					await publishTabs([tab, neighbor]);
 					assert.equal(await view.settle(action), true);
 					assert.deepEqual(
 						calls,
 						[],
 						"rendering an outstanding item is not an open",
 					);
-					assert.match(action().textContent, /Open in browser/i);
-					assert.equal(action().tabIndex, 0);
 					if (surface === "row") {
 						action().focus();
 						const enter = new window.KeyboardEvent("keydown", {

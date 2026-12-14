@@ -911,6 +911,7 @@ const DetailAsks: FC<{
 	const browserHandoff = useMemo<AskBrowserHandoffAction | undefined>(() => {
 		if (!onOpenBrowserHandoff) return;
 		return {
+			presentation: "route",
 			sessionIdOf: () => sessionId,
 			open: (ask) => {
 				const visit = source.current;

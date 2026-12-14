@@ -28,6 +28,8 @@ import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import { readAskAgentPlacement } from "./ask-command-actions";
 
 export type AskBrowserHandoffAction = {
+	/** Display only: Canvas by default; `open` still owns the actual presentation. */
+	presentation?: BrowserHandoffSlot;
 	sessionIdOf: (ask: PendingAsk) => string | null | undefined;
 	open: (ask: PendingAsk) => Promise<boolean>;
 };
