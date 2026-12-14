@@ -48,9 +48,9 @@ const result = await build({
 import React, { useRef } from 'react';
 import { useTranscriptDomWindow } from './src/renderer/src/features/chat/canonical/use-transcript-dom-window';
 export { createScrollLayoutCoordinator } from './src/renderer/src/features/chat/canonical/transcript-scroll-layout';
-export function Harness({ entries, layout, requested, report, startAtTail, onCommit }) {
+export function Harness({ entries, layout, requested, report, startAtTail, onCommit, sessionKey = 'synthetic' }) {
  const region = useRef(null), area = useRef(null);
- const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey:'synthetic',startAtTail});
+ const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey,startAtTail});
  report(window);
  React.useLayoutEffect(() => onCommit?.(window));
  return React.createElement('div',{ref:region,'data-region':true},React.createElement('div',{ref:area,'data-area':true},window.pieces.map(piece=>piece.kind==='entry' ? React.createElement('div',{key:entries[piece.index].key,'data-lo-entry-key':entries[piece.index].key,'data-record-id':entries[piece.index].recordIds[0]}) : React.createElement('div',{key:'spacer:'+piece.start,'data-spacer':true,style:{height:piece.height}}))));
@@ -87,6 +87,7 @@ const entries = Array.from({ length: 60 }, (_, index) => ({
 }));
 let reads = 0;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
+	configurable: true,
 	get: () => 100,
 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
@@ -218,6 +219,87 @@ test("the first tail projection skips distant mounts but keeps state leases and 
 			await control.close();
 		}
 	}
+});
+
+test("a measured hidden pane drops the provisional tail until resize or a new session", async (t) => {
+	let hidden = true;
+	const proto = window.HTMLElement.prototype;
+	const rect = proto.getBoundingClientRect;
+	t.mock.getter(proto, "clientHeight", () => (hidden ? 0 : 100));
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		return hidden ? new window.DOMRect() : rect.call(this);
+	});
+	let notify;
+	t.mock.method(
+		globalThis,
+		"ResizeObserver",
+		class extends ResizeObserver {
+			constructor(callback) {
+				super();
+				notify = callback;
+			}
+		},
+	);
+	let frame;
+	globalThis.requestAnimationFrame = (callback) => {
+		frame = callback;
+		return 1;
+	};
+	const outer = window.innerHeight;
+	window.innerHeight = 100;
+	t.after(() => {
+		window.innerHeight = outer;
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+	});
+	const counts = [];
+	const layout = {
+		begin() {},
+		cancel() {},
+		commit() {
+			counts.push(document.querySelectorAll("[data-lo-entry-key]").length);
+			return true;
+		},
+		heldId: () => null,
+	};
+	const view = await mounted(true, layout, entries, true);
+	t.after(view.close);
+	const region = view.host.querySelector("[data-region]");
+	const resize = () =>
+		act(async () => {
+			frame = null;
+			notify([{ target: region }]);
+			frame();
+		});
+	// The first commit is bounded, but an actual 0x0 box cannot locate a slice.
+	assert.deepEqual(counts, [10, 60]);
+	await resize();
+	assert.deepEqual(counts, [10, 60], "identical hidden samples do not commit");
+	counts.length = 0;
+	await act(async () =>
+		view.root.render(
+			React.createElement(Harness, {
+				entries,
+				requested: true,
+				startAtTail: true,
+				sessionKey: "next",
+				layout,
+				report() {},
+			}),
+		),
+	);
+	assert.deepEqual(counts, [10, 60], "the next session gets its own estimate");
+	hidden = false;
+	await resize();
+	assert.equal(counts.at(-1), 10);
+	assert.ok(region.querySelector('[data-record-id="r59"]'));
+	assert.equal(region.querySelector('[data-record-id="r0"]'), null);
+	// A previously measured tail inset must not turn a hidden sample into
+	// a synthetic viewport that needs correcting on every notification.
+	counts.length = 0;
+	hidden = true;
+	await resize();
+	await resize();
+	assert.deepEqual(counts, [60]);
 });
 
 test("a pinned answer commits its exact endpoint once unless the range or lease changes", async (t) => {

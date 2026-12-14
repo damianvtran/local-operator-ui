@@ -105,6 +105,9 @@ function entryKeyForNode(node: Node | null | undefined): string | null {
 }
 
 const EMPTY_VIEWPORT = {
+	// A hidden pane also reads as all zeroes. Only an unmeasured generation
+	// may borrow the outer window for its provisional tail.
+	measured: false,
 	top: 0,
 	bottom: 0,
 	width: 0,
@@ -256,8 +259,9 @@ export function useTranscriptDomWindow({
 					: top >= box.height
 						? previous.tailInset
 						: bottom - box.height;
-			const next = { top, bottom, width: box.width, tailInset };
+			const next = { measured: true, top, bottom, width: box.width, tailInset };
 			if (
+				previous.measured &&
 				previous.top === next.top &&
 				previous.bottom === next.bottom &&
 				previous.width === next.width &&
@@ -393,8 +397,7 @@ export function useTranscriptDomWindow({
 		contentPresent &&
 		startAtTail &&
 		held === null &&
-		viewportHeight === 0 &&
-		viewport.width === 0 &&
+		!viewport.measured &&
 		typeof window !== "undefined";
 	const sliceHeight = initialTail ? window.innerHeight : viewportHeight;
 	const totalHeight = prefix[prefix.length - 1];
@@ -451,7 +454,7 @@ export function useTranscriptDomWindow({
 	const { tailInset } = viewportRef.current;
 	let bottom = viewport.bottom;
 	if (initialTail) bottom = totalHeight;
-	else if (held === null && tailInset !== null) {
+	else if (viewportHeight > 0 && held === null && tailInset !== null) {
 		// A new text-length bucket is not evidence of a wrap. Project the
 		// leased answer from its last box until this commit measures it.
 		const prior = streamingTail && cache.current.get(streamingTail.key);
