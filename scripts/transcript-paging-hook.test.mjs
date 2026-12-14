@@ -11,7 +11,7 @@ const CACHE = join(ROOT, "node_modules", ".cache", "transcript-paging-hook");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { useScrollPaging, ANCHOR_HOLD_MS } from "./src/renderer/src/features/chat/canonical/use-scroll-paging";\nexport { MAX_ACT_ASKS, MAX_BACKFILL_FETCH, SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";\nexport { scrollToTail } from "./src/renderer/src/shared/hooks/scroll-to-tail";',
+			'export { useScrollPaging, ANCHOR_HOLD_MS } from "./src/renderer/src/features/chat/canonical/use-scroll-paging";\nexport { MAX_ACT_ASKS, MAX_BACKFILL_FETCH, SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";\nexport { scrollToTail } from "./src/renderer/src/shared/hooks/scroll-to-tail";\nexport { useScrollToBottom } from "./src/renderer/src/shared/hooks/use-scroll-to-bottom";',
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -35,6 +35,7 @@ const {
 	MAX_ACT_ASKS,
 	MAX_BACKFILL_FETCH,
 	scrollToTail,
+	useScrollToBottom,
 } = await import(new URL(`file://${bundlePath}`).href);
 const { createRoot } = await import("react-dom/client");
 
@@ -191,13 +192,20 @@ function mountHook(options = {}) {
 	const containerRef = { current: scroller };
 	const measuredSlot = { offsetHeight: 44 };
 	const startSlotRef = options.trackStart ? { current: null } : undefined;
-	function Harness() {
+	function WithJump() {
+		const { scrollToBottom } = useScrollToBottom(containerRef, {
+			contentKey: sessionKey,
+		});
+		return React.createElement(Harness, { onJumpToLatest: scrollToBottom });
+	}
+	function Harness({ onJumpToLatest }) {
 		const startMarkerEnabled =
 			Boolean(startSlotRef) && !cachedStartReserve && rowCount > 0;
 		if (startSlotRef)
 			startSlotRef.current = startMarkerEnabled ? measuredSlot : null;
 		handle = useScrollPaging({
 			containerRef,
+			onJumpToLatest,
 			startSlotRef,
 			startMarkerEnabled,
 			cachedStartReserve,
@@ -228,7 +236,10 @@ function mountHook(options = {}) {
 		});
 		return null;
 	}
-	const render = () => act(() => root.render(React.createElement(Harness)));
+	const render = () =>
+		act(() =>
+			root.render(React.createElement(options.withJump ? WithJump : Harness)),
+		);
 	const flushFrame = () => {
 		const callbacks = [...pendingFrames.values()];
 		pendingFrames.clear();
@@ -517,6 +528,308 @@ test("interactive descendants keep Space and cannot claim a passive scroll", () 
 		assert.equal(hook.keyDown(" ", { shiftKey: true, target }), true);
 		reach(hook, -200);
 		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a streaming layout cannot write against native transcript paging", async (t) => {
+	// The End offsets and 10204 -> 10226 extent are from the 1,440-phrase
+	// ChatPage trace. Only the geometry and Chromium's native steps are supplied.
+	for (const [key, from, first, next] of [
+		["PageUp", 0, -4, -320],
+		["PageDown", -1500, -1496, -1180],
+		["End", -2839, -2814.5, 0],
+	]) {
+		await t.test(key, (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: from,
+				scrollHeight: 10204,
+			});
+			try {
+				hook.scroller.tabIndex = 0;
+				hook.scroller.focus();
+				if (from !== 0) {
+					hook.scrollEvent();
+					t.mock.timers.tick(SETTLE_MS);
+					assert.equal(hook.layout.heldId(), "held-row");
+				}
+				assert.equal(hook.keyDown(key), true, "native key not prevented");
+				t.mock.timers.tick(SETTLE_MS / 2);
+				reach(hook, first);
+				t.mock.timers.tick(SETTLE_MS / 2); // input quiet, still scrolling
+				// A token commits between two frames of Chromium's key animation.
+				// Writing even just the growth here cancels the rest of that trip.
+				hook.layout.begin();
+				hook.setScrollHeight(10226);
+				hook.setRowTop(98);
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.equal(hook.scrollTop, first, "no correction between frames");
+				reach(hook, next);
+				hook.emitInput("scrollend");
+				hook.growAboveAnchor();
+				assert.equal(
+					hook.scrollTop,
+					next === 0 ? 0 : next + 24,
+					"new growth preserves the destination, including the tail",
+				);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("only native travel can finish a page through streaming growth", async (t) => {
+	for (const key of ["PageUp", "PageDown", "End"]) {
+		for (const scenario of [
+			"click",
+			"growth",
+			"mid-growth",
+			"busy",
+			"delayed",
+		]) {
+			await t.test(`${key} after ${scenario}`, (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				let now = 9000;
+				t.mock.method(performance, "now", () => now);
+				const step = (ms) => {
+					now += ms;
+					t.mock.timers.tick(ms);
+				};
+				const hook = mountHook({
+					...START_OPTIONS,
+					scrollTop: -1757.5,
+					scrollHeight: 10361,
+				});
+				t.after(hook.close);
+				hook.scroller.tabIndex = 0;
+				hook.scroller.focus();
+				hook.scrollEvent();
+				step(SETTLE_MS);
+				assert.equal(hook.layout.heldId(), "held-row");
+				if (scenario === "click") {
+					hook.pointerDown();
+					hook.pointerUp();
+					step(65);
+				}
+				assert.equal(hook.keyDown(key), true);
+				if (scenario === "growth") {
+					// A trusted Chromium trace: scrollend before the first scroll,
+					// then another at the same position. All 22px are new content.
+					hook.setScrollHeight(10383);
+					hook.setScrollTop(-1779.5);
+					hook.emitInput("scrollend");
+					hook.scrollEvent();
+					hook.emitInput("scrollend");
+					hook.layout.begin();
+					assert.equal(hook.layout.heldId(), null, "not a landing");
+				}
+				step(scenario === "delayed" ? 132 : 16);
+				reach(hook, hook.scrollTop + (key === "PageUp" ? -24.5 : 24.5));
+				if (scenario === "busy") step(132);
+				if (scenario === "mid-growth") {
+					hook.setScrollHeight(10383);
+					reach(hook, hook.scrollTop - 22);
+					hook.emitInput("scrollend");
+				}
+				const before = hook.scrollTop;
+				hook.layout.begin();
+				hook.setScrollHeight(10428);
+				hook.setRowTop(98);
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.equal(hook.scrollTop, before, "no competing writer");
+				const landing = key === "End" ? 0 : key === "PageUp" ? -2100 : -1400;
+				reach(hook, landing);
+				hook.emitInput("scrollend");
+				hook.growAboveAnchor();
+				assert.equal(hook.scrollTop, landing === 0 ? 0 : landing + 24);
+			});
+		}
+	}
+});
+
+test("focused End uses the page's cancellable jump through the growing reply", async (t) => {
+	for (const finish of ["land", "wheel", "drag", "PageUp", "switch"]) {
+		await t.test(finish, (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				withJump: true,
+				scrollTop: 0,
+				scrollHeight: 10361,
+			});
+			t.after(hook.close);
+			const step = (ms) => {
+				now += ms;
+				act(() => t.mock.timers.tick(ms));
+				hook.flushFrames();
+			};
+			const { scroller } = hook;
+			scroller.tabIndex = 0;
+			scroller.focus();
+			assert.equal(hook.keyDown("PageUp"), true);
+			hook.setScrollTop(-2.5);
+			hook.emitInput("scrollend"); // arrived before the first scroll event
+			hook.scrollEvent();
+			hook.layout.begin();
+			assert.equal(hook.layout.heldId(), null);
+			reach(hook, -1757.5);
+			hook.emitInput("scrollend");
+			hook.pointerDown();
+			hook.pointerUp();
+			step(65);
+			assert.equal(hook.keyDown("End"), false, "one owner, not two");
+			hook.setScrollHeight(10383);
+			hook.setScrollTop(-1779.5);
+			hook.emitInput("scrollend");
+			hook.scrollEvent();
+			step(32);
+			hook.growAboveAnchor();
+			step(132);
+			assert.ok(hook.scrollTop > -1757.5 && hook.scrollTop < 0);
+			if (finish === "wheel") hook.readerInput(-80);
+			if (finish === "drag") hook.pointerDown();
+			if (finish === "PageUp") assert.equal(hook.keyDown("PageUp"), true);
+			if (finish === "switch") hook.setSessionKey("other");
+			if (finish !== "land") reach(hook, -800);
+			step(600);
+			if (finish === "land") {
+				hook.scrollEvent();
+				hook.growAboveAnchor();
+				hook.layout.begin();
+				hook.setScrollHeight(12756);
+				hook.layout.commit();
+				assert.equal(hook.scrollTop, 0);
+			} else assert.equal(hook.scrollTop, -800, "later input owns the offset");
+		});
+	}
+});
+
+test("a near-wall PageUp defers a local reveal until native landing", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		hiddenRows: 120,
+		scrollTop: -8680,
+		scrollHeight: 10204,
+	});
+	t.after(hook.close);
+	hook.scrollEvent();
+	t.mock.timers.tick(SETTLE_MS);
+	assert.equal(hook.layout.heldId(), "held-row");
+	assert.equal(hook.keyDown("PageUp"), true);
+	for (let i = 1; i <= 8; i++) {
+		now += 16;
+		t.mock.timers.tick(16);
+		reach(hook, -8680 - 45 * i);
+		hook.flushFrames();
+	}
+	assert.equal(hook.widenCalls, 0);
+	hook.layout.begin();
+	hook.setRowTop(98);
+	hook.layout.commit();
+	assert.equal(hook.scrollTop, -9040);
+	hook.emitInput("scrollend");
+	hook.flushFrames();
+	assert.equal(hook.widenCalls, 1, "deferred demand is still spent");
+});
+
+test("a repeated native page yields to wheel input, a flight or a new view", async (t) => {
+	for (const [name, interrupt] of [
+		["wheel", (hook) => hook.readerInput(80)],
+		[
+			"drag",
+			(hook) => {
+				hook.pointerDown();
+				reach(hook, -90);
+				reach(hook, -100);
+			},
+		],
+		["flight", (hook) => startFlight(hook).cancel()],
+		["switch", (hook) => hook.setSessionKey("other-view")],
+	]) {
+		await t.test(name, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.keyDown("PageUp");
+				reach(hook, -80);
+				hook.keyDown("PageUp", { repeat: true });
+				hook.emitInput("scrollend"); // previous key, no new motion yet
+				reach(hook, -100);
+				hook.layout.begin();
+				assert.equal(hook.layout.heldId(), null, "repeat still owns motion");
+				interrupt(hook);
+				hook.layout.begin();
+				hook.setRowTop(110);
+				hook.layout.commit();
+				assert.equal(hook.scrollTop, -110, "layout can correct again");
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("clamped and motionless PageUp presses cannot strand a suspended hold", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hook = mountHook({ ...START_OPTIONS, scrollTop: -200 });
+	try {
+		hook.keyDown("PageUp");
+		hook.growAboveAnchor();
+		assert.equal(hook.scrollTop, -176, "clamped reader held immediately");
+		hook.keyDown("PageUp");
+		// No native scroll or scrollend. The input's own settle must release it.
+		t.mock.timers.tick(SETTLE_MS);
+		hook.growAboveAnchor();
+		assert.equal(hook.scrollTop, -152, "motionless key released at settle");
+	} finally {
+		hook.close();
+	}
+});
+
+test("only plain scroller paging keys relinquish a reader's hold", () => {
+	const hook = mountHook({ ...START_OPTIONS, withJump: true });
+	try {
+		const { scroller } = hook;
+		scroller.tabIndex = 0;
+		scroller.focus();
+		const doc = scroller.ownerDocument;
+		const target = scroller.appendChild(doc.createElement("textarea"));
+		hook.layout.retainNavigation()(); // rebase a standing reader hold
+		for (const key of ["End", "PageUp", "PageDown"]) {
+			for (const options of [
+				{ target },
+				{ shiftKey: true },
+				{ ctrlKey: true },
+				{ metaKey: true },
+				{ altKey: true },
+				{ isComposing: true },
+			]) {
+				assert.equal(hook.keyDown(key, options), true);
+				assert.equal(hook.layout.heldId(), "held-row");
+			}
+		}
+		scroller.addEventListener("keydown", (event) => event.preventDefault(), {
+			capture: true,
+			once: true,
+		});
+		assert.equal(hook.keyDown("End"), false);
+		assert.equal(hook.layout.heldId(), "held-row");
+		const row = scroller.querySelector("[data-record-id]");
+		row.textContent = "selected";
+		doc.getSelection().selectAllChildren(row);
+		assert.equal(doc.getSelection().isCollapsed, false);
+		assert.equal(hook.keyDown("End"), true);
+		assert.equal(hook.layout.heldId(), "held-row");
 	} finally {
 		hook.close();
 	}

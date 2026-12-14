@@ -8,6 +8,8 @@ export type ScrollLayoutCoordinator = {
 	commit: (retain?: boolean) => boolean;
 	heldId: () => string | null;
 	retarget: (from: string, to: string) => void;
+	/** Confirm a committed model deletion against the fully mounted DOM. */
+	retireMissing: (id: string) => boolean;
 	cancel: () => void;
 	/**
 	 * Forget the captured anchor without touching motion/navigation leases. A
@@ -35,7 +37,7 @@ export function createScrollLayoutCoordinator(options: {
 	rebase?: () => void;
 	onNavigation?: (active: boolean) => void;
 	onMissingAnchor?: (id: string) => void;
-	replaceHeld?: (sample: AnchorSample) => void;
+	replaceHeld?: (sample: AnchorSample | null) => void;
 	/**
 	 * True while something else owns the offset (a scroll-to-tail flight). The
 	 * flight rewrites `scrollTop` every frame, so any anchor captured or defended
@@ -127,6 +129,19 @@ export function createScrollLayoutCoordinator(options: {
 			};
 			transaction.sample = replacement;
 			options.replaceHeld?.(replacement);
+		},
+		retireMissing(id) {
+			if (navigating || options.measure(id)) return false;
+			// A scroll refresh can replace the standing sample while a retained
+			// transaction still defends the original. Retire only exact matches;
+			// motion and navigation leases belong to their respective callers.
+			const captured =
+				transaction?.input === options.inputRevision() &&
+				transaction.sample?.id === id;
+			const held = options.held()?.id === id;
+			if (captured) transaction = null;
+			if (held) options.replaceHeld?.(null);
+			return captured || held;
 		},
 		heldId() {
 			if (transaction?.input === options.inputRevision() && transaction.tail)

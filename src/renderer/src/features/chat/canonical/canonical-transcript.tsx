@@ -361,10 +361,14 @@ import {
 	withRecoveredOutcome,
 } from "./transcript-reducer";
 import {
+	type TranscriptRows,
+	projectTranscriptRows,
+	topRunOf,
+} from "./transcript-row-projection";
+import {
 	GAP,
 	type Row,
 	agentTurnHeads,
-	buildRows,
 	paintsSomething,
 	runsOf,
 	slotCarriesTurnHead,
@@ -399,7 +403,6 @@ import {
 	trimSegmentReplacedRow,
 	trimSegmentRows,
 	widenTarget,
-	windowTopRun,
 } from "./turn-collapse-model";
 import { isFinalResponse, isQuietTurnCall } from "./turn-segments";
 import { useActiveCheckpoint } from "./use-active-checkpoint";
@@ -933,6 +936,8 @@ export type CanonicalTranscriptProps = {
 	 */
 	cachedOlderRowsExist?: boolean;
 	containerRef: RefObject<HTMLDivElement>;
+	/** Reuse the page's Jump to latest flight for a focused End. */
+	onJumpToLatest?: () => void;
 	isSmallView: boolean;
 
 	/**
@@ -5372,6 +5377,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	openFrame,
 	cachedOlderRowsExist = false,
 	containerRef,
+	onJumpToLatest,
 	isSmallView,
 	agentMark = null,
 	agentName = null,
@@ -5709,13 +5715,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
 	useCompletionView(frontend, status === "live", containerRef, waiting);
-	const previousRows = useRef<Row[]>([]);
-	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
-		const prev = previousRows.current;
-		const next = buildRows(shownRecords, prev);
+	const previousRows = useRef<TranscriptRows | null>(null);
+	const { projection, rowsArePureAssistantDelta } = useMemo(() => {
+		const previous = previousRows.current;
+		const projection = projectTranscriptRows(shownRecords, previous);
+		const prev = previous?.rows ?? [];
+		const next = projection.rows;
 		let pureDelta = prev.length > 0 && prev.length === next.length;
 		if (pureDelta) {
-			for (let i = 0; i < next.length; i += 1) {
+			// Only the tail can differ on a proven patch. Still check it: a
+			// new inline widget, for example, is not a pure prose delta.
+			const start =
+				previous?.turnPartition === projection.turnPartition
+					? next.length - 1
+					: 0;
+			for (let i = start; i < next.length; i += 1) {
 				if (prev[i] === next[i]) continue;
 				if (!isPureAssistantProseDelta(prev[i], next[i])) {
 					pureDelta = false;
@@ -5723,9 +5737,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				}
 			}
 		}
-		previousRows.current = next;
-		return { rows: next, rowsArePureAssistantDelta: pureDelta };
+		previousRows.current = projection;
+		return { projection, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
+	const { rows } = projection;
 	// First Send paints before create, and create can name the pane before its
 	// snapshot. Those echoes belong to this pane but cannot authorize a read.
 	// A peer or a snapshot for a different selection owns neither input.
@@ -5851,7 +5866,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// belongs to the previous transcript.
 	const [windowSession, setWindowSession] = useState(conversation);
 	const [windowEpoch, setWindowEpoch] = useState(transcript.viewEpoch);
-	const [windowSize, setWindowSize] = useState(WINDOW);
+	// A cached reader names a row already in memory. Size the model window
+	// for it on the first pass, not after mounting a throwaway tail. Count
+	// painted rows, not raw record indices (empty assistant rows are absent).
+	const [windowSize, setWindowSize] = useState(() => {
+		if (restoredScroll?.pinned !== false || rows.length <= WINDOW)
+			return WINDOW;
+		// A condensed bar exposes firstId, not the journal placeholder's
+		// seg-span id. Match the same anchor the paint cache retained.
+		const index = rows.findIndex(({ record }) =>
+			record.kind === "collapsed_segment"
+				? record.firstId === restoredScroll.id
+				: record.id === restoredScroll.id,
+		);
+		return index < 0 ? WINDOW : Math.max(WINDOW, rows.length - index);
+	});
 	// Oldest row mounted in the last committed view for this `(conversation,
 	// viewEpoch)`. Used during render to retain already-visible turns when new
 	// rows append at the tail or expand in-window, without swallowing rows
@@ -6507,13 +6536,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	/*
 	 * The run under the RAW window edge, computed ONCE (agent review round 2,
 	 * R2-2): `windowTopRun` is a whole-store partition, and both the snap below and
-	 * the walk's store confirmation read the same run — this is the one partition
-	 * per render they share, rather than one each.
+	 * the walk's store confirmation read the same run. A streaming tail keeps
+	 * that query valid until the window moves or the partition changes.
 	 */
-	const storeTopRun = useMemo(
-		() => windowTopRun(rows, activeWindowSize),
-		[rows, activeWindowSize],
-	);
+	const storeTopRun = topRunOf(projection, activeWindowSize);
 	const alignSize = useMemo(
 		() =>
 			snapWindowToRunBoundary(
@@ -7180,6 +7206,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		onJumpToLatest,
 		startSlotRef,
 		cachedStartReserve: showOlderHistoryReserve,
 		startMarkerEnabled:
@@ -7224,11 +7251,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * pressed-bar correction's is: this scroller's listeners would otherwise read
 	 * it as the reader travelling older-ward and arm a page demand from it.
 	 *
-	 * A row that is not mounted (the render window is the newest 60) widens the
-	 * window to its own distance and re-runs; a row the transcript no longer
-	 * holds - the reconcile dropped it, or the paint is older than the page - is
-	 * a missing anchor, and the tail is the honest fallback rather than a guess
-	 * at the nearest neighbour.
+	 * The initial model window already includes the saved row and the DOM
+	 * window leases its slot for this commit. If the row is folded away or
+	 * the page no longer holds it, keep the tail; never guess a neighbour.
 	 */
 	const restorePending = useRef<PaintedScroll | null>(restoredScroll);
 	useLayoutEffect(() => {
@@ -7243,27 +7268,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				element.dataset.recordId === anchor.id ||
 				element.dataset.askRequestId === anchor.id,
 		);
-		if (!row) {
-			const index = rowsRef.current.findIndex(
-				(entry) => entry.record.id === anchor.id,
-			);
-			if (index === -1) {
-				restorePending.current = null;
-				return;
-			}
-			const distance = rowsRef.current.length - index;
-			if (distance > alignSize) {
-				setWindowSize(distance);
-				return;
-			}
-			restorePending.current = null;
-			return;
-		}
-		const before = region.scrollTop;
-		scrollRegionToTop(region, row, "reversed", anchor.offsetPx);
-		acknowledgeOwnWrite(before, region.scrollTop);
 		restorePending.current = null;
-	}, [acknowledgeOwnWrite, alignSize, containerRef]);
+		if (!row) return;
+		// The write is ours, so its scroll event cannot seed the reader's
+		// standing hold. Rebase it here, before any measured spacers replace
+		// estimates or a fresh page replaces the cached records.
+		const release = scrollLayout.retainNavigation();
+		try {
+			const before = region.scrollTop;
+			scrollRegionToTop(region, row, "reversed", anchor.offsetPx);
+			acknowledgeOwnWrite(before, region.scrollTop);
+		} finally {
+			release();
+		}
+	}, [acknowledgeOwnWrite, containerRef, scrollLayout]);
 	/*
 	 * REMEMBER THE READER'S PLACE ON THE WAY OUT.
 	 *
@@ -8323,9 +8341,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * KEYING THE EFFECT ON THIS STRING, NOT ON `rows`, IS THE PERF FIX: a streaming
 	 * flush moves `rows` on every frame, so the effect used to re-run — and pay a
 	 * whole-store `collapsePlan` — on each one even when no run it can act on had
-	 * changed. The store confirmation costs one `windowTopRun` per render, and only
-	 * while a cut bar is actually painted (the plan key short-circuits to null
-	 * otherwise), which is exactly when the walk has something to decide.
+	 * changed. Store confirmation uses the same top run as the window snap;
+	 * the plan key short-circuits to null when no cut bar is painted.
 	 */
 	const alignWalkKey = useMemo(
 		() => alignWalkRunKeyConfirmed(collapse, storeTopRun, openRuns),
@@ -9003,6 +9020,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	type EntryFact = {
 		key: string;
 		firstId: string;
+		summaryId?: string;
 		ids: readonly string[];
 		gap: keyof typeof GAP_PX;
 		type: string;
@@ -9159,6 +9177,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								.join(",")
 				}`,
 				firstId: mountKeyOf(first.record),
+				summaryId: entry.kind === "bar" ? entry.segment.firstId : undefined,
 				ids,
 				gap,
 				open,
@@ -9356,6 +9375,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				estimateText: first.text,
 				omitted: facts.every((fact) => fact.omitted),
 				collapsed: first.representation !== "inline" && !first.open,
+				summaryId: first.summaryId,
 				active: facts.some((fact) => fact.active),
 				unsafe: facts.some((fact) => fact.unsafe),
 			};
@@ -9409,7 +9429,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
 			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 		contentPresent: !holdPlaceholder && !collapsed,
+		modelReady:
+			!stale &&
+			!missing &&
+			!holdFiltering &&
+			!awaitingHydration &&
+			hydrationProven,
 		startAtTail: restoredScroll?.pinned !== false,
+		restoreAnchor:
+			restorePending.current?.pinned === false ? restorePending.current : null,
 		slotElementsRef,
 	});
 	mountAdapter.current = domWindow;

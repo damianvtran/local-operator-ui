@@ -61,6 +61,7 @@ import { rehypeBlockDirection } from "../utils/rehype-block-direction";
 import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
+import { remarkStreamingProse } from "../utils/remark-streaming-prose";
 import { remarkTableHtml } from "../utils/remark-table-html";
 import type { InlineQuoteEntry } from "../utils/reply-utils";
 import {
@@ -1655,6 +1656,9 @@ type StreamingBlockBodyProps = {
 	ink?: readonly InkBatch[];
 };
 
+// Only the growing, unlinked, non-math pipeline can use the prose shortcut.
+const OPEN_PROSE_PLUGINS = [...GFM_ONLY, remarkStreamingProse];
+
 const StreamingBlockBody = memo(
 	function StreamingBlockBody({
 		source,
@@ -1701,7 +1705,11 @@ const StreamingBlockBody = memo(
 		}
 		return (
 			<ReactMarkdown
-				remarkPlugins={remarkPlugins}
+				remarkPlugins={
+					!closed && remarkPlugins === GFM_ONLY
+						? OPEN_PROSE_PLUGINS
+						: remarkPlugins
+				}
 				rehypePlugins={plugins}
 				urlTransform={LINK_URL_TRANSFORM}
 				components={
