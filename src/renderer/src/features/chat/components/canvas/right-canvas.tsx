@@ -164,6 +164,8 @@ export type RightCanvasProps = {
 	consoleOwner: string;
 	ground?: "glass" | "solid";
 	paneWidth: number;
+	/** Matches the parent chat column's compact layout threshold so side conversations keep identical typography and formatting. */
+	isSmallView?: boolean;
 	// Documents / Files / Variables / Goals
 	documents: CanvasDocument[];
 	fileCount?: number | null;
@@ -213,6 +215,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 		consoleOwner,
 		ground = "glass",
 		paneWidth,
+		isSmallView = false,
 		documents,
 		fileCount,
 		filesSourceReady,
@@ -520,9 +523,10 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 
 						{activeTab?.kind === "side" && sessionId && (
 							<SideConversationPane
-								key={activeTab.sessionId}
+								key={activeTab.id}
 								tab={activeTab}
 								rootId={sessionId}
+								isSmallView={isSmallView}
 							/>
 						)}
 						{activeTab?.kind === "subagent" && (

@@ -220,14 +220,23 @@ const Pane = ({ sessionId, frontend }) => {
 	);
 	const [drafts, setDrafts] = React.useState({});
 	const composerRef = React.useRef(null);
-	React.useEffect(
-		() =>
-			registerComposerFocus(
-				() => composerRef.current?.focus(),
-				() => composerRef.current,
-			),
-		[],
-	);
+	React.useEffect(() => {
+		const unregisterPrimary = registerComposerFocus(
+			() => composerRef.current?.focus(),
+			() => composerRef.current,
+		);
+		const unregisterScoped = sessionId
+			? registerComposerFocus(
+					() => composerRef.current?.focus(),
+					() => composerRef.current,
+					sessionId,
+				)
+			: undefined;
+		return () => {
+			unregisterPrimary();
+			unregisterScoped?.();
+		};
+	}, [sessionId]);
 	return h(
 		"div",
 		null,
