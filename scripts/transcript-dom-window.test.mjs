@@ -224,6 +224,39 @@ test("a transaction's original held identity remains leased when a same-input pa
 	);
 });
 
+test("a confirmed orphan drops only the matching lease, not a refreshed pager row", () => {
+	let held = { id: "original", viewportOffset: 0, extent: 500 };
+	let present = true;
+	const layout = model.createScrollLayoutCoordinator({
+		held: () => held,
+		sample: () => held,
+		measure: () => (present ? held : null),
+		inputRevision: () => 1,
+		following: () => false,
+		replaceHeld: (sample) => {
+			held = sample;
+		},
+		write: () => assert.fail("no sibling corrections"),
+	});
+	const release = layout.retainMotion();
+	layout.begin();
+	assert.equal(layout.retireMissing("original"), false, "still in the DOM");
+	present = false;
+	assert.equal(
+		layout.commit(),
+		false,
+		"a transient miss alone cannot retire a lease",
+	);
+	assert.equal(layout.heldId(), "original");
+	held = { ...held, id: "refreshed" };
+	assert.equal(layout.retireMissing("original"), true);
+	assert.equal(layout.heldId(), "refreshed");
+	layout.begin();
+	assert.equal(layout.retireMissing("refreshed"), true);
+	assert.equal(layout.heldId(), null);
+	release();
+});
+
 test("a held transaction writes nothing once the reader is at the tail (PR #2068, R1-1)", () => {
 	/*
 	 * The entry slot's 240 ms height transition retains one transaction and

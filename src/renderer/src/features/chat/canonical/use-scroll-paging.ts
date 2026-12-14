@@ -133,6 +133,8 @@ const COMMIT_WAIT_FRAMES = 8;
 export type ScrollPagingOptions = {
 	/** The scroll container (`column-reverse`). */
 	containerRef: RefObject<HTMLDivElement>;
+	/** The host's existing Jump to latest command, if this pane has one. */
+	onJumpToLatest?: () => void;
 	/** The fixed history box, excluded from the one-screen threshold. */
 	startSlotRef?: RefObject<HTMLDivElement>;
 	/** False for a stale paint, navigation mismatch, or newly admitted send. */
@@ -357,6 +359,7 @@ const paintDelta = (
 
 export function useScrollPaging({
 	containerRef,
+	onJumpToLatest,
 	startSlotRef,
 	startMarkerEnabled = false,
 	cachedStartReserve = false,
@@ -595,9 +598,15 @@ export function useScrollPaging({
 	 * mid-gesture is a position the reader is still leaving.
 	 */
 	const scrollSettle = useRef<number>(0);
-	// One keydown starts many native scroll frames. A newer input (including
-	// repeat) or a view switch changes the revision and owns the offset instead.
-	const nativePageRevision = useRef<number | null>(null);
+	// The input settle can restore a stationary reader, but cannot end native
+	// travel: a busy streaming commit can outlast the entire debounce between
+	// two frames. Only a scroll (not a queued scrollend) can prove movement.
+	const nativePage = useRef<{
+		phase: "waiting" | "moving" | "idle";
+		direction: 1 | -1;
+		fromTail: number;
+		range: number;
+	} | null>(null);
 	/**
 	 * True while a scroll-to-tail flight (`scroll-to-tail.ts`) is moving this
 	 * scroller. Every hold path stands down for its duration: the flight writes
@@ -830,7 +839,8 @@ export function useScrollPaging({
 	 * the transcript out from under them (see `anchorDrift`).
 	 */
 	const refreshReaderHold = useCallback(() => {
-		nativePageRevision.current = null;
+		if (nativePage.current?.phase === "moving") return;
+		if (nativePage.current) nativePage.current.phase = "idle";
 		const el = containerRef.current;
 		if (!el || flying.current) return;
 		/*
@@ -973,6 +983,7 @@ export function useScrollPaging({
 				onMissingAnchor: (id) =>
 					console.warn("Transcript layout lost its leased anchor", id),
 				onNavigation: (active) => {
+					if (active) nativePage.current = null;
 					// A leased navigation can write and release before its scroll
 					// event arrives. Take the new drag baseline on release too.
 					if (active || navigating.current) {
@@ -990,7 +1001,8 @@ export function useScrollPaging({
 				// Chromium's animation. A reveal's own hold still wins at the wall.
 				suspended: () =>
 					flying.current ||
-					(nativePageRevision.current === travel.current.revision &&
+					(nativePage.current !== null &&
+						nativePage.current.phase !== "idle" &&
 						anchor.current.sample === null),
 			}),
 		[
@@ -1043,6 +1055,15 @@ export function useScrollPaging({
 			const el = containerRef.current;
 			const geo = measure();
 			if (!el || !geo) return;
+			// A prefetch inside the near zone would install its own anchor in
+			// the middle of a native page. Preserve the demand until landing;
+			// the actual wall still needs the reveal to make progress.
+			if (
+				nativePage.current &&
+				nativePage.current.phase !== "idle" &&
+				geo.distanceFromTopPx > HARD_TOP_PX
+			)
+				return;
 			/*
 			 * ONE clock for the decision and for the paint it drives (agent review
 			 * round 1, R1-1). `decide` and `slotClaimsLoad` both read `now` against
@@ -1473,6 +1494,15 @@ export function useScrollPaging({
 		});
 	}, [holdAnchor, measure, sampleAnchor, measureHeld, settle]);
 
+	const armReaderSettle = useCallback(() => {
+		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
+		scrollSettle.current = window.setTimeout(() => {
+			scrollSettle.current = 0;
+			refreshReaderHold();
+			if (nativePage.current) schedule();
+		}, SETTLE_MS);
+	}, [refreshReaderHold, schedule]);
+
 	/** Fold one real gesture in, then re-decide. */
 	const input = useCallback(
 		(
@@ -1480,6 +1510,7 @@ export function useScrollPaging({
 			continuous: boolean,
 			deliberate: PagingState["deliberate"] = false,
 		) => {
+			nativePage.current = null;
 			const el = containerRef.current;
 			const at = performance.now();
 			const geo = measure();
@@ -1563,11 +1594,10 @@ export function useScrollPaging({
 			 * moves nothing - there is no scroll event to come - and the hold must
 			 * still re-arm for the place they are actually at.
 			 */
-			if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-			scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
+			armReaderSettle();
 			schedule();
 		},
-		[containerRef, holdAnchor, measure, refreshReaderHold, schedule],
+		[armReaderSettle, containerRef, holdAnchor, measure, schedule],
 	);
 
 	const requestOlder = useCallback(() => {
@@ -1580,6 +1610,7 @@ export function useScrollPaging({
 	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
+		nativePage.current = null;
 		backfillStoppedAt.current = null;
 		anchor.current = {
 			sample: null,
@@ -1687,7 +1718,7 @@ export function useScrollPaging({
 		return registerScrollerWriteSink(el, {
 			acknowledge: acknowledgeOwnWrite,
 			releaseHold: () => {
-				nativePageRevision.current = null;
+				nativePage.current = null;
 				anchor.current = { sample: null, until: 0, inputRevision: 0 };
 				// The layout transaction is the same hold by another route (R1-1),
 				// and a settle still pending from the reader's last scroll would
@@ -1749,16 +1780,16 @@ export function useScrollPaging({
 			startVisit.current = null;
 		};
 		const onScrollEnd = () => {
-			// Re-anchor at the native destination, not several streaming commits
-			// later. An interrupted key's late scrollend cannot end its successor
-			// before it moves. The existing settle handles a key that never moves.
+			// Chromium can deliver the preceding scrollend before the first
+			// scroll of this key, with the *new* offset already in the DOM.
+			const page = nativePage.current;
 			if (
-				nativePageRevision.current === travel.current.revision &&
-				Math.abs(el.scrollTop) !== travel.current.fromTail
+				page?.phase === "moving" &&
+				page.fromTail === Math.abs(el.scrollTop)
 			) {
-				window.clearTimeout(scrollSettle.current);
-				scrollSettle.current = 0;
+				nativePage.current = null;
 				refreshReaderHold();
+				schedule();
 			}
 			const pending = startVisit.current;
 			// scrollend has no input identity. An interrupted PageUp can end
@@ -1856,12 +1887,33 @@ export function useScrollPaging({
 					break;
 			}
 			if (pageKey) {
-				// The native key still belongs to the browser. A clamped press can
-				// request history, but mustn't leave a stationary reader unprotected.
-				const { clamped, fromTail, revision } = travel.current;
-				if (event.key === "PageUp" ? clamped : fromTail === 0)
+				// A click to focus may still be inside the drag grace period. The
+				// key supersedes that attribution; a new pointerdown can take it back.
+				dragUntil = Number.NEGATIVE_INFINITY;
+				markerPointerId = null;
+				const { clamped, fromTail, extent } = travel.current;
+				const up = event.key === "PageUp";
+				if (up ? clamped : fromTail === 0) {
 					refreshReaderHold();
-				else nativePageRevision.current = revision;
+				} else if (
+					event.key === "End" &&
+					onJumpToLatest &&
+					event.cancelable &&
+					el.ownerDocument.activeElement === el
+				) {
+					// Native End targets a moving extent and Chromium can cancel it
+					// on growth alone. The host already owns a cancellable flight to
+					// exactly zero, including reduced motion and conversation changes.
+					event.preventDefault();
+					onJumpToLatest();
+				} else {
+					nativePage.current = {
+						phase: "waiting",
+						direction: up ? 1 : -1,
+						fromTail,
+						range: extent - el.clientHeight,
+					};
+				}
 			}
 		};
 		const onPointerDown = (event: PointerEvent) => {
@@ -1933,6 +1985,42 @@ export function useScrollPaging({
 					return;
 				}
 			}
+			const page = nativePage.current;
+			if (
+				page &&
+				page.phase === "idle" &&
+				performance.now() - travel.current.at >= GESTURE_GAP_MS
+			)
+				nativePage.current = null;
+			else if (page) {
+				// In reverse flow, adding 22px at the tail can move scrollTop
+				// by -22px without moving the reader. Require travel in the key's
+				// direction relative to *both* ends. Only the range is rounded.
+				const range = el.scrollHeight - el.clientHeight;
+				const delta = page.direction * (fromTail - page.fromTail);
+				const growth = page.direction * (range - page.range);
+				if (delta > 0 && (growth === 0 || delta > growth + 1)) {
+					if (page.phase === "idle") {
+						// A delayed first frame after a motionless settle supersedes
+						// the interim hold just as a new key would.
+						anchor.current.sample = null;
+						layout.drop();
+					}
+					page.phase = "moving";
+					window.clearTimeout(scrollSettle.current);
+					scrollSettle.current = 0;
+				} else if (
+					page.phase === "moving" &&
+					growth !== 0 &&
+					Math.abs(delta - growth) <= 1
+				) {
+					// Even mid-trip a content-only scroll can emit its own scrollend.
+					// Wait for fresh travel, or settle normally if the reader stopped.
+					page.phase = "waiting";
+				}
+				page.fromTail = fromTail;
+				page.range = range;
+			}
 			const pending = startVisit.current;
 			if (
 				pending &&
@@ -1952,10 +2040,8 @@ export function useScrollPaging({
 			 * Not while a flight owns the offset (`flying`): the landing's own
 			 * unclaimed event schedules the re-read once it is over.
 			 */
-			if (!flying.current) {
-				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-				scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
-			}
+			if (!flying.current && nativePage.current?.phase !== "moving")
+				armReaderSettle();
 			if (moved !== 0 && performance.now() <= dragUntil) {
 				input(moved > 0 ? "up" : "down", true);
 				return;
@@ -1999,12 +2085,15 @@ export function useScrollPaging({
 			settleTimer.current = 0;
 			if (scrollSettle.current) clearTimeout(scrollSettle.current);
 			scrollSettle.current = 0;
-			nativePageRevision.current = null;
+			nativePage.current = null;
 		};
 	}, [
+		armReaderSettle,
 		containerRef,
 		input,
+		layout,
 		observeStart,
+		onJumpToLatest,
 		refreshReaderHold,
 		schedule,
 		startSlotRef,

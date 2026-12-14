@@ -166,6 +166,7 @@ export function useTranscriptDomWindow({
 	requested,
 	minSlots = TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	contentPresent = true,
+	modelReady,
 	startAtTail = false,
 	restoreAnchor,
 	slotElementsRef,
@@ -179,6 +180,8 @@ export function useTranscriptDomWindow({
 	/** Optional lower slot threshold (e.g. short transcripts with huge char count). */
 	minSlots?: number;
 	contentPresent?: boolean;
+	/** A cached, filtered-out or hydrating projection cannot retire an owner. */
+	modelReady: boolean;
 	/** Only use the reversed tail as the initial position for a pinned reader. */
 	startAtTail?: boolean;
 	/** Pending only until the pane restores the exact row in its layout effect. */
@@ -320,6 +323,7 @@ export function useTranscriptDomWindow({
 		const map = new Map<string, number>();
 		entries.forEach((entry, index) => {
 			for (const id of entry.recordIds) map.set(id, index);
+			if (entry.summaryId) map.set(entry.summaryId, index);
 		});
 		return map;
 	}, [entries]);
@@ -331,15 +335,12 @@ export function useTranscriptDomWindow({
 	}
 	let held = requested ? layout.heldId() : null;
 	const owner = held ? recordToEntry.get(held) : undefined;
-	if (
-		owner !== undefined &&
-		entries[owner].collapsed &&
-		held !== entries[owner].recordIds[0]
-	) {
-		layout.retarget(held as string, entries[owner].recordIds[0]);
+	const entry = owner === undefined ? undefined : entries[owner];
+	if (held && entry?.collapsed && entry.summaryId && held !== entry.summaryId) {
+		layout.retarget(held, entry.summaryId);
 		held = layout.heldId();
 	}
-	const missingLease = held !== null && !recordToEntry.has(held);
+	const missingLease = held !== null && (!entry || entry.omitted);
 	const statePins = entries.flatMap((entry, index) =>
 		entry.unsafe ||
 		entry.active ||
@@ -412,7 +413,8 @@ export function useTranscriptDomWindow({
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
 	// Even a very tall or grouped slot can extend past its estimate. Lease
-	// the precise owner, not a nearest neighbour or a collapsed summary.
+	// the precise owner. A closed summary exposes only its own header, never
+	// a hidden child or a condensed placeholder that shares the same slot.
 	const restoreIndex =
 		initialSlice && restoreAnchor
 			? recordToEntry.get(restoreAnchor.id)
@@ -420,7 +422,8 @@ export function useTranscriptDomWindow({
 	const restoring =
 		restoreIndex !== undefined &&
 		!entries[restoreIndex].omitted &&
-		!entries[restoreIndex].collapsed;
+		(!entries[restoreIndex].collapsed ||
+			entries[restoreIndex].summaryId === restoreAnchor?.id);
 	if (restoring) leases.push(restoreIndex);
 	for (const id of [...navigation.current.values(), ...(held ? [held] : [])]) {
 		const index = recordToEntry.get(id);
@@ -548,6 +551,11 @@ export function useTranscriptDomWindow({
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
 		if (requested && contentPresent) {
+			// A full fallback just committed. Only if this model no longer owns
+			// the id AND the DOM confirms its absence may the pager forget it.
+			// Re-project before paint even if no more tokens or input arrive.
+			if (modelReady && missingLease && held && layout.retireMissing(held))
+				setRevision((value) => value + 1);
 			// A vanished row is a transient fail-open, not a session-long opt-out.
 			const nextFault = layout.commit() ? null : "missing-held-node";
 			if (faultRef.current !== nextFault) {

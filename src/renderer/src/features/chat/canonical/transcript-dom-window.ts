@@ -17,6 +17,8 @@ export type EntryDescriptor = {
 	unsafe?: boolean;
 	omitted?: boolean;
 	collapsed?: boolean;
+	/** The summary's data-record-id, independent of its slot key and hidden children. */
+	summaryId?: string;
 	estimateKind?: string;
 	gapPx?: number;
 	estimateType?: string;

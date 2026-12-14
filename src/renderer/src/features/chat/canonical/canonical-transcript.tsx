@@ -936,6 +936,8 @@ export type CanonicalTranscriptProps = {
 	 */
 	cachedOlderRowsExist?: boolean;
 	containerRef: RefObject<HTMLDivElement>;
+	/** Reuse the page's Jump to latest flight for a focused End. */
+	onJumpToLatest?: () => void;
 	isSmallView: boolean;
 
 	/**
@@ -5375,6 +5377,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	openFrame,
 	cachedOlderRowsExist = false,
 	containerRef,
+	onJumpToLatest,
 	isSmallView,
 	agentMark = null,
 	agentName = null,
@@ -5869,8 +5872,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const [windowSize, setWindowSize] = useState(() => {
 		if (restoredScroll?.pinned !== false || rows.length <= WINDOW)
 			return WINDOW;
-		const index = rows.findIndex(
-			({ record }) => record.id === restoredScroll.id,
+		// A condensed bar exposes firstId, not the journal placeholder's
+		// seg-span id. Match the same anchor the paint cache retained.
+		const index = rows.findIndex(({ record }) =>
+			record.kind === "collapsed_segment"
+				? record.firstId === restoredScroll.id
+				: record.id === restoredScroll.id,
 		);
 		return index < 0 ? WINDOW : Math.max(WINDOW, rows.length - index);
 	});
@@ -7199,6 +7206,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		onJumpToLatest,
 		startSlotRef,
 		cachedStartReserve: showOlderHistoryReserve,
 		startMarkerEnabled:
@@ -9012,6 +9020,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	type EntryFact = {
 		key: string;
 		firstId: string;
+		summaryId?: string;
 		ids: readonly string[];
 		gap: keyof typeof GAP_PX;
 		type: string;
@@ -9168,6 +9177,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								.join(",")
 				}`,
 				firstId: mountKeyOf(first.record),
+				summaryId: entry.kind === "bar" ? entry.segment.firstId : undefined,
 				ids,
 				gap,
 				open,
@@ -9365,6 +9375,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				estimateText: first.text,
 				omitted: facts.every((fact) => fact.omitted),
 				collapsed: first.representation !== "inline" && !first.open,
+				summaryId: first.summaryId,
 				active: facts.some((fact) => fact.active),
 				unsafe: facts.some((fact) => fact.unsafe),
 			};
@@ -9418,6 +9429,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
 			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 		contentPresent: !holdPlaceholder && !collapsed,
+		modelReady:
+			!stale &&
+			!missing &&
+			!holdFiltering &&
+			!awaitingHydration &&
+			hydrationProven,
 		startAtTail: restoredScroll?.pinned !== false,
 		restoreAnchor:
 			restorePending.current?.pinned === false ? restorePending.current : null,

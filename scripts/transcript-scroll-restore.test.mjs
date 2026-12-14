@@ -152,7 +152,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";',
+			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";\nexport { applyEvent, applyHistoryPage, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -189,6 +189,10 @@ const bundlePath = join(cache, `bundle-${process.pid}.mjs`);
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const {
 	CanonicalTranscript,
+	applyEvent,
+	applyHistoryPage,
+	collapsedSegmentId,
+	EMPTY_TRANSCRIPT,
 	writePaint,
 	writePaintScroll,
 	readPaint,
@@ -228,13 +232,13 @@ const mount = (over = {}) => {
 	document.body.appendChild(container);
 	const root = createRoot(container);
 	const containerRef = { current: null };
-	const render = (records, restoredScroll, stale) =>
+	const render = (records, restoredScroll, stale, transcript) =>
 		act(() => {
 			const pane = h(
 				QueryClientProvider,
 				{ client: queryClient },
 				h(CanonicalTranscript, {
-					transcript: { ...transcriptOf(records), viewEpoch: 0 },
+					transcript: transcript ?? { ...transcriptOf(records), viewEpoch: 0 },
 					pagingSessionId: over.pagingSessionId,
 					gate: null,
 					waiting: false,
@@ -261,10 +265,15 @@ const mount = (over = {}) => {
 					: pane,
 			);
 		});
-	render(over.records ?? RECORDS, over.restoredScroll ?? null, over.stale);
+	render(
+		over.records ?? RECORDS,
+		over.restoredScroll ?? null,
+		over.stale,
+		over.transcript,
+	);
 	return {
 		container,
-		confirm: (records) => render(records, null, false),
+		confirm: (records, transcript) => render(records, null, false, transcript),
 		scroller: container.querySelector("[data-lo-canonical-transcript]"),
 		unmount: () => {
 			act(() => root.unmount());
@@ -414,17 +423,16 @@ test("an anchor the render window has not mounted widens it, then restores", () 
 	mounted.unmount();
 });
 
-test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
+// In reverse flow a spacer below the anchor contributes to the offset.
+function reverseFlow(
+	t,
+	height = (el) => (el.querySelector("[data-turn-summary]") ? 38 : 116),
+) {
 	setup();
-	// In reverse flow a spacer below the anchor contributes to the offset.
-	// Make real slot heights differ from the cold estimates and change them
-	// again when refreshed records replace the cached page. No rAF runs here.
-	let height = 116;
-	let maxMounted = 0;
 	const slotHeight = (el) =>
 		el.hasAttribute("data-lo-transcript-spacer")
 			? Number.parseFloat(el.style.height)
-			: height;
+			: height(el);
 	const proto = window.HTMLElement.prototype;
 	const original = proto.getBoundingClientRect;
 	t.mock.method(proto, "getBoundingClientRect", function () {
@@ -444,12 +452,24 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 				el = el.previousElementSibling
 			)
 				y += slotHeight(el);
-			return rect(y, height);
+			return rect(y, height(this));
 		}
-		if (this.hasAttribute("data-record-id"))
+		if (
+			this.matches(
+				"[data-record-id], [data-lo-layout-anchor], [data-turn-summary] button[aria-expanded]",
+			)
+		)
 			return this.closest("[data-lo-entry-key]").getBoundingClientRect();
 		return original.call(this);
 	});
+}
+
+test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
+	// Make real slot heights differ from the cold estimates and change them
+	// again when refreshed records replace the cached page. No rAF runs here.
+	let height = 116;
+	let maxMounted = 0;
+	reverseFlow(t, () => height);
 	const records = Array.from({ length: 90 }, (_, i) => [
 		userRecord(`e${2 * i}`),
 		answerRecord(`e${2 * i + 1}`),
@@ -514,6 +534,200 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 	assert.equal(view.scroller.scrollTop, 0);
 	assert.equal(view.container.querySelector('[data-record-id="e51"]'), null);
 	assert.ok(view.container.querySelector('[data-record-id="e179"]'));
+});
+
+// A normal history and its condensed equivalent expose the same first tool
+// on a closed summary. The latter retains only the span's placeholder record.
+function longHistory({ toolsAt, condensed = false, replace = false } = {}) {
+	const entries = [];
+	const collapsed_segments = [];
+	let seq = 0;
+	const message = (id, role, text, extra = {}) => {
+		entries.push({
+			id,
+			ts: 5000 + seq,
+			journal_seq: seq++,
+			type: "message",
+			payload: {
+				role,
+				content: text ? [{ type: "text", text }] : [],
+				...extra,
+			},
+		});
+	};
+	const calls = {
+		stop_reason: "toolUse",
+		tool_calls: ["c1", "c2"].map((id) => ({
+			id,
+			name: "read",
+			arguments: { path: `${id}.md` },
+		})),
+	};
+	for (let i = 0; i < 90; i++) {
+		message(`u${i}`, "user", `Question ${i}`);
+		if (i === toolsAt && condensed) {
+			collapsed_segments.push({
+				id: collapsedSegmentId("m1"),
+				run_key: `a${i}`,
+				segment_key: `seg:a${i}`,
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m3",
+				first_seq: seq,
+				last_seq: seq + 2,
+				first_ts: 5000 + seq,
+				last_ts: 5002 + seq,
+				row_count: 3,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 3,
+				action_buckets: [{ name: "read", count: 2 }],
+			});
+			seq += 3;
+		} else if (i === toolsAt) {
+			message("m1", "assistant", "", calls);
+			for (const [index, call] of calls.tool_calls.entries())
+				message(`m${index + 2}`, "tool", "ok", {
+					tool_call_id: call.id,
+					tool_name: call.name,
+					duration_s: 1,
+				});
+		}
+		if (replace && i === 66) message("a66", "assistant", "", calls);
+		else message(`a${i}`, "assistant", `Answer ${i}`, { stop_reason: "stop" });
+	}
+	return {
+		entries,
+		collapsed_segments,
+		condensed,
+		condensed_state: "indexed",
+		journal_order_state: "ready",
+		journal_generation: "gen",
+		cursor_missing: false,
+		has_more: false,
+	};
+}
+
+for (const condensed of [false, true]) {
+	test(`a closed summary restores its exposed header only (condensed=${condensed})`, (t) => {
+		reverseFlow(t);
+		const page = longHistory({ toolsAt: condensed ? 16 : 66, condensed });
+		const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+			authoritative: true,
+		});
+		const scroll = { pinned: false, id: "tool:c1", offsetPx: -9 };
+		if (condensed) assert.equal(transcript.index.has(scroll.id), false);
+		writePaint("s1", { transcript, scroll });
+		const cached = readPaint("s1");
+		assert.deepEqual(cached.scroll, scroll);
+		const offsets = [];
+		const view = mount({
+			transcript: cached.transcript,
+			stale: true,
+			restoredScroll: cached.scroll,
+			onCommit(el) {
+				const header = el.querySelector(
+					'[data-turn-summary][data-record-id="tool:c1"]',
+				);
+				offsets.push(Math.round(header?.getBoundingClientRect().top));
+			},
+		});
+		try {
+			view.confirm(transcript.records, transcript);
+			assert.ok(
+				offsets.length && offsets.every((y) => y === -9),
+				offsets.join(","),
+			);
+			assert.equal(view.scroller.dataset.loDomWindow, "on");
+			assert.equal(
+				view.container.querySelector('[data-record-id="tool:c2"]'),
+				null,
+			);
+		} finally {
+			view.unmount();
+		}
+		assert.deepEqual(
+			readPaint("s1").scroll,
+			scroll,
+			"the header is also the departure anchor",
+		);
+		const hidden = mount({
+			transcript,
+			stale: true,
+			restoredScroll: {
+				...scroll,
+				id: condensed ? collapsedSegmentId("m1") : "tool:c2",
+			},
+		});
+		t.after(hidden.unmount);
+		assert.equal(hidden.scroller.scrollTop, 0);
+		assert.ok(hidden.container.querySelector('[data-record-id="a89"]'));
+	});
+}
+
+test("confirmation retiring an answer's visible owner releases its lease without input", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	reverseFlow(t);
+	const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, longHistory(), {
+		authoritative: true,
+	});
+	const restoredScroll = { pinned: false, id: "a66", offsetPx: -13 };
+	writePaint("s1", { transcript, scroll: restoredScroll });
+	const cached = readPaint("s1");
+	const view = mount({
+		transcript: cached.transcript,
+		stale: true,
+		restoredScroll: cached.scroll,
+	});
+	t.after(view.unmount);
+	act(() => view.scroller.dispatchEvent(new window.Event("scroll")));
+	act(() => t.mock.timers.tick(240));
+	assert.equal(
+		Math.round(
+			view.container
+				.querySelector('[data-record-id="a66"]')
+				.getBoundingClientRect().top,
+		),
+		-13,
+	);
+	let fresh = applyHistoryPage(
+		cached.transcript,
+		longHistory({ replace: true }),
+		{ authoritative: true },
+	);
+	assert.equal(fresh.viewEpoch, cached.transcript.viewEpoch);
+	assert.equal(fresh.records[fresh.index.get("a66")].text, "");
+	const check = () => {
+		view.confirm(fresh.records, fresh);
+		assert.equal(view.container.querySelector('[data-record-id="a66"]'), null);
+		assert.equal(
+			view.scroller.dataset.loDomWindow,
+			"on",
+			view.scroller.dataset.loDomWindowReason,
+		);
+		assert.ok(
+			view.container.querySelectorAll("[data-lo-entry-key]").length < 60,
+		);
+	};
+	check();
+	act(() => t.mock.timers.tick(500));
+	for (let i = 0; i < 5; i++) {
+		fresh = applyEvent(
+			fresh,
+			{
+				type: "message_update",
+				message: { role: "assistant", id: "more", content: [] },
+				delta: "more ",
+			},
+			TS + i,
+			{ frame: { epoch: "qa", seq: 500 + i } },
+		);
+		check();
+	}
+	assert.equal(fresh.records.at(-1).text, "more ".repeat(5));
 });
 
 test("leaving a scrolled transcript records the row the reader was on", () => {

@@ -621,6 +621,7 @@ function SideSession({
 						onExpandSpan={view.expandSpan}
 						onLoadAround={view.loadAround}
 						containerRef={container}
+						onJumpToLatest={scrollToBottom}
 						isSmallView={isSmallView}
 						status={view.status}
 						failure={view.failure}
