@@ -322,7 +322,7 @@ export const useTeams = () => ({ data: globalThis.__sidebarTeams ?? [], error: n
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
 	"@features/notifications/notifications-api": `import { sidebarAgentNotices } from "@features/notifications/notifications-model";
-		export const useUnreadAgentNotices = () => sidebarAgentNotices({agent_unread_at_ms:globalThis.__agentNotices,items:globalThis.__noticeItems});`,
+		export const useUnreadAgentNotices = () => sidebarAgentNotices({agent_unread_at_ms:globalThis.__agentNotices,agent_urgent_at_ms:globalThis.__urgentNotices,items:globalThis.__noticeItems});`,
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	/*
@@ -1536,7 +1536,7 @@ for (const mixed of [true, false]) {
 	});
 }
 
-test("fleet questions lead Unread once; answering or expiry restores work and the original pin order", async () => {
+test("fleet questions elevate to Needs you above Pinned; hiding Needs you or resolving them restores work and original pin order", async () => {
 	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
 	const reply = "c3d4e5f6a7b8";
 	const secondPin = "d4e5f6a7b8c9";
@@ -1578,16 +1578,29 @@ test("fleet questions lead Unread once; answering or expiry restores work and th
 	};
 	try {
 		await refresh("open", "open");
+		assert.deepEqual(ids("needs_you"), [SESSION, OTHER]);
 		assert.deepEqual(ids("pinned"), [secondPin]);
-		assert.deepEqual(ids("unread"), [SESSION, OTHER, reply]);
+		assert.deepEqual(ids("unread"), [reply]);
 		assert.deepEqual(ids("running"), []);
+		assert.deepEqual(
+			[...harness.container.querySelectorAll("[data-chat-section]")].map(
+				(node) => node.dataset.chatSection,
+			),
+			["needs_you", "pinned", "unread"],
+		);
+		assert.ok(
+			harness.container.querySelector(
+				`[data-chat-section="needs_you"] [data-session-row-button="${SESSION}"] [data-session-elevated-pin]`,
+			),
+			"elevated pinned row in Needs you draws the quiet 11px Pin cue",
+		);
 		assert.equal(
 			harness.container.querySelectorAll("[data-unread-dot]").length,
 			1,
 		);
 		assert.equal(
 			harness.container.querySelectorAll(
-				'[data-chat-section="unread"] .lucide-loader-circle',
+				'[data-chat-section="needs_you"] .lucide-loader-circle',
 			).length,
 			2,
 		);
@@ -1600,7 +1613,8 @@ test("fleet questions lead Unread once; answering or expiry restores work and th
 				'[data-chat-section="unread"] [data-chat-tag-group="work"]',
 			),
 		);
-		assert.deepEqual(ids("unread"), [SESSION, OTHER, reply]);
+		assert.deepEqual(ids("needs_you"), [SESSION, OTHER]);
+		assert.deepEqual(ids("unread"), [reply]);
 		await act(async () =>
 			setChatSidebarView({ ...view, groupBy: "tag", pins }),
 		);
@@ -1608,14 +1622,24 @@ test("fleet questions lead Unread once; answering or expiry restores work and th
 			new Set(ids("tag")),
 			new Set([SESSION, OTHER, reply, secondPin]),
 		);
+		assert.deepEqual(ids("needs_you"), []);
 		assert.deepEqual(ids("unread"), []);
+		// Hiding Needs you disables elevation gracefully without losing any row.
 		await act(async () =>
-			setChatSidebarView({ ...view, pins, hidden: ["unread"] }),
+			setChatSidebarView({ ...view, pins, hidden: ["needs_you"] }),
+		);
+		assert.deepEqual(ids("needs_you"), []);
+		assert.deepEqual(ids("pinned"), pins);
+		assert.deepEqual(ids("unread"), [OTHER, reply]);
+		// Hiding both Needs you and Unread falls busy ask back to Running.
+		await act(async () =>
+			setChatSidebarView({ ...view, pins, hidden: ["needs_you", "unread"] }),
 		);
 		assert.deepEqual(ids("pinned"), pins);
 		assert.deepEqual(ids("running"), [OTHER]);
 		await act(async () => setChatSidebarView({ ...view, pins }));
 		await refresh("answered", "timed_out");
+		assert.deepEqual(ids("needs_you"), []);
 		assert.deepEqual(ids("pinned"), pins);
 		assert.deepEqual(ids("unread"), [reply]);
 		assert.deepEqual(ids("running"), [OTHER]);
@@ -3408,5 +3432,305 @@ test("the label sheds on the section-heading row the control is actually drawn i
 			setLocale("en");
 		});
 		await harness.unmount();
+	}
+});
+
+test("Needs you renders above Pinned with count, keeps bulk Mark all read on Unread excluding errors and Needs you, and allows single-row error read", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	const errorId = "e1e2e3e4e5e6";
+	const replyId = "f1f2f3f4f5f6";
+	const pinId = "a9b8c7d6e5f4";
+	const sent = [];
+	globalThis.__ack = async (request) => {
+		sent.push(request);
+		return defaultAck(request);
+	};
+	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
+	const errorAttention = unread(errorId, {
+		kind: "error",
+		human_unread: {
+			sequence: 5,
+			at_ms: Date.now() - 1_000,
+			completion_token: `tok-${errorId}`,
+			anchor_id: `msg-${errorId}`,
+			kind: "error",
+		},
+	});
+	const harness = await mount([
+		{
+			...PILE[0],
+			status: { code: "approval", label: "Approval needed" },
+			attention: unread(SESSION),
+		},
+		{
+			session_id: errorId,
+			title: "Failed build",
+			status: { code: "complete", label: "Done" },
+			attention: errorAttention,
+		},
+		{
+			session_id: pinId,
+			title: "Pinned chat",
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+		},
+		{
+			session_id: replyId,
+			title: "Calm reply",
+			status: { code: "complete", label: "Done" },
+			attention: unread(replyId),
+		},
+	]);
+	const ids = (section) =>
+		[
+			...harness.container.querySelectorAll(
+				`[data-chat-section="${section}"] [data-session-row-button]`,
+			),
+		].map((button) => button.dataset.sessionRowButton);
+	try {
+		assert.deepEqual(ids("needs_you"), [SESSION, errorId]);
+		assert.deepEqual(ids("pinned"), [pinId]);
+		assert.deepEqual(ids("unread"), [replyId]);
+		// Heading count + pluralized screen-reader aria-label.
+		const heading = harness.container.querySelector(
+			'[data-chat-section="needs_you"] h3',
+		);
+		assert.equal(heading?.getAttribute("aria-label"), "Needs you, 2 chats");
+		assert.equal(
+			harness.container
+				.querySelector('[data-chat-section="needs_you"] [data-section-count]')
+				?.textContent?.trim(),
+			"2",
+		);
+		// Mark all read sits on Unread (NEVER Needs you), counts only calm replyId,
+		// and explains that Needs you items stay until handled.
+		const control = harness.control();
+		assert.ok(control);
+		assert.equal(
+			control.closest("[data-chat-section]")?.dataset.chatSection,
+			"unread",
+		);
+		assert.equal(
+			harness.container.querySelector(
+				'[data-chat-section="needs_you"] [data-mark-all-read]',
+			),
+			null,
+		);
+		assert.match(control.textContent ?? "", /Mark all 1 read/);
+		assert.match(
+			control.getAttribute("title") ?? "",
+			/Items in Needs you stay until handled\./,
+		);
+		assert.match(
+			control.getAttribute("aria-description") ?? "",
+			/Items in Needs you stay until handled\./,
+		);
+		// Clicking Mark all read sends ONLY replyId (excluding both approval SESSION and unread error errorId).
+		await harness.click(control);
+		const bulk = sent.find((req) => req.op === "attention.seen");
+		assert.ok(bulk, "bulk attention.seen request sent");
+		assert.deepEqual(
+			bulk.items.map((item) => item.sessionId),
+			[replyId],
+		);
+		// Individual row-level markSessionRead still works on unread errors.
+		sent.length = 0;
+		await act(async () => {
+			await store.getState().markSessionRead(errorId);
+		});
+		const single = sent.find((req) => req.op === "attention.seen");
+		assert.ok(single, "single-row markSessionRead sent for error row");
+		assert.deepEqual(
+			single.items.map((item) => item.sessionId),
+			[errorId],
+		);
+		// Hiding Unread while a calm unread row exists attaches Mark all read to the
+		// first passive section below Pinned, never to Needs you.
+		await act(async () => {
+			store.setState({
+				sessions: [
+					{
+						...PILE[0],
+						status: { code: "approval", label: "Approval needed" },
+						attention: undefined,
+					},
+					{
+						session_id: pinId,
+						title: "Pinned chat",
+						pinned: true,
+						status: { code: "idle", label: "Idle" },
+					},
+					{
+						session_id: replyId,
+						title: "Calm reply",
+						updated_at: Date.now() / 1000,
+						status: { code: "complete", label: "Done" },
+						attention: unread(replyId),
+					},
+				],
+			});
+			setChatSidebarView({ ...view, hidden: ["unread"] });
+		});
+		assert.equal(
+			harness.control()?.closest("[data-chat-section]")?.dataset.chatSection,
+			"today",
+		);
+		// Flat mode leads Needs you -> Pinned -> rest.
+		await act(async () => {
+			setChatSidebarView({ ...view, groupBy: "flat" });
+		});
+		assert.deepEqual(ids("all"), [SESSION, pinId, replyId]);
+		// Hiding Needs you disables elevation gracefully (approval falls back to Running, zero rows lost).
+		await act(async () => {
+			setChatSidebarView({ ...view, hidden: ["needs_you"] });
+		});
+		assert.deepEqual(ids("needs_you"), []);
+		assert.deepEqual(ids("pinned"), [pinId]);
+		assert.deepEqual(ids("unread"), [replyId]);
+		assert.deepEqual(ids("running"), [SESSION]);
+	} finally {
+		await harness.unmount();
+		globalThis.__ack = defaultAck;
+		globalThis.__sidebarFeatures = undefined;
+		setChatSidebarView(view);
+	}
+});
+
+test("high-priority notify elevates into Needs you, clears on visit independently, and re-elevates on a newer revision", async (t) => {
+	const navigate = routeWriter(t);
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__urgentNotices = { [SESSION]: 510 };
+	globalThis.__noticeItems = [
+		{
+			id: "n-urgent",
+			source: "notify",
+			priority: "high",
+			updated_at: 510,
+			revision: 1,
+			read: false,
+			dismissed: false,
+			session: { id: SESSION },
+		},
+	];
+	const row = {
+		...PILE[0],
+		attention: unread(SESSION, { human_unread: null }),
+	};
+	const harness = await mount([row], (id, token, notice) =>
+		openConversation(navigate, id, "sidebar", undefined, token, notice),
+	);
+	const reader = createRoot(document.createElement("div"));
+	function Reader({ view }) {
+		useSidebarCalloutVisit(SESSION, view, harness.queryClient);
+		return null;
+	}
+	const paint = (view) =>
+		act(async () => {
+			reader.render(React.createElement(Reader, { view }));
+		});
+	const button = () =>
+		harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	const inNeedsYou = () =>
+		!!button()?.closest('[data-chat-section="needs_you"]');
+	try {
+		assert.equal(inNeedsYou(), true);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="needs_you"] [data-urgent-notice]',
+			),
+			"high-priority notify renders PriorityBars in Needs you",
+		);
+		await paint({ status: "connecting", frontend: null });
+		await harness.click(button());
+		assert.equal(store.getState().readAckRearm.callout?.urgentAtMs, 510);
+		await paint({
+			status: "live",
+			frontend: { session_id: SESSION, attention: row.attention },
+		});
+		assert.equal(
+			inNeedsYou(),
+			false,
+			"visiting clears the current high-priority notice from Needs you",
+		);
+		assert.ok(
+			store.getState().visitedCallouts?.urgentBySession?.get(SESSION)?.has(510),
+		);
+		// A newer high-priority revision at the same ms re-elevates.
+		globalThis.__noticeItems = [
+			{
+				id: "n-urgent",
+				source: "notify",
+				priority: "high",
+				updated_at: 510,
+				revision: 2,
+				read: false,
+				dismissed: false,
+				session: { id: SESSION },
+			},
+		];
+		await act(async () => store.setState({ sessions: [{ ...row }] }));
+		assert.equal(
+			inNeedsYou(),
+			true,
+			"a newer high-priority revision re-elevates the conversation",
+		);
+	} finally {
+		await act(async () => reader.unmount());
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__urgentNotices = undefined;
+		globalThis.__noticeItems = undefined;
+	}
+});
+
+test("View Options popover renders Needs you first above Pinned with live count, checkbox toggle, and no reorder arrows", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	globalThis.__sidebarFeatures = { session_pins: 1 };
+	const harness = await mount([
+		{
+			...PILE[0],
+			status: { code: "approval", label: "Approval needed" },
+			attention: undefined,
+		},
+		{
+			...PILE[1],
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+			attention: undefined,
+		},
+	]);
+	try {
+		const trigger = harness.container.querySelector(
+			'button[aria-label="View options"]',
+		);
+		assert.ok(trigger, "View options trigger present");
+		await harness.click(trigger);
+		const sectionButtons = [
+			...document.querySelectorAll("[data-sidebar-view-section]"),
+		];
+		assert.equal(sectionButtons[0]?.dataset.sidebarViewSection, "needs_you");
+		assert.equal(sectionButtons[1]?.dataset.sidebarViewSection, "pinned");
+		assert.equal(sectionButtons[0]?.getAttribute("aria-checked"), "true");
+		assert.match(sectionButtons[0]?.textContent ?? "", /Needs you.*1/);
+		assert.equal(
+			document.querySelector('[data-sidebar-view-move="needs_you:up"]'),
+			null,
+			"Needs you has no up reorder arrow",
+		);
+		assert.equal(
+			document.querySelector('[data-sidebar-view-move="needs_you:down"]'),
+			null,
+			"Needs you has no down reorder arrow",
+		);
+		// Toggling Needs you hides the section cleanly.
+		await harness.click(sectionButtons[0]);
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="needs_you"]'),
+			null,
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+		setChatSidebarView(view);
 	}
 });

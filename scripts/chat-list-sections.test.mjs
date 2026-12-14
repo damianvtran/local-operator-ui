@@ -63,8 +63,13 @@ const bundle = await build({
 const {
 	CHAT_LIST_SECTIONS,
 	CHAT_LIST_SECTION_LABEL,
+	isDirectUnreadError,
+	isNeedsYouRow,
 	isRunningRow,
 	isStoppedOnReader,
+	needsYouLane,
+	needsYouOrderMs,
+	partitionNeedsYou,
 	relativeTime,
 	relativeTimeSentence,
 	rowTimeMs,
@@ -751,7 +756,7 @@ test("the basis is threaded from the view to the call sites, never defaulted", (
 	 */
 	assert.match(
 		sidebar,
-		/sectionRows\(pagedRows, listNow, view\.basis, unreadFirst\)/,
+		/sectionRows\(ordinaryPagedRows, listNow, view\.basis, unreadFirst\)/,
 	);
 	assert.match(sidebar, /view\.basis !== DEFAULT_SIDEBAR_VIEW\.basis/);
 });
@@ -834,4 +839,154 @@ test("[M-section-blocking] a bare gate stays Running; an approval plus a queued 
 	assert.equal(isStoppedOnReader(gate), true);
 	assert.equal(sectionOf(gate, NOW, ACTIVE), "unread");
 	assert.equal(sectionOf(approval, NOW, ACTIVE), "running");
+});
+
+test("needsYouLane assigns lanes 0..3 with strict precedence and excludes passive or busy errors", () => {
+	const directError = {
+		unseen: true,
+		completion_token: "tok-err",
+		human_unread: {
+			sequence: 5,
+			at_ms: NOW - 10_000,
+			completion_token: "tok-err",
+			anchor_id: "a1",
+			kind: "error",
+		},
+	};
+	const directReply = {
+		unseen: true,
+		completion_token: "tok-ok",
+		human_unread: {
+			sequence: 6,
+			at_ms: NOW - 5_000,
+			completion_token: "tok-ok",
+			anchor_id: "a2",
+			kind: "complete",
+		},
+	};
+	// Lane 0: blocking gates (approval / legacy blocking answer) outrank everything else.
+	const approval = row({
+		status: { code: "approval", label: "Approval needed" },
+		asks_open: 2,
+		agent_urgent_at_ms: NOW - 1_000,
+		attention: directError,
+	});
+	assert.equal(needsYouLane(approval), 0);
+	assert.equal(
+		needsYouLane(row({ status: { code: "answer", label: "Answer needed" } })),
+		0,
+	);
+	// Queued ask clears phantom `answer` via withQueuedAskStatuses -> lane 1, not lane 0.
+	const [queuedAsk] = withQueuedAskStatuses(
+		[
+			row({
+				...QUEUED_ASK,
+				live_state: "idle",
+				agent_urgent_at_ms: NOW - 1_000,
+			}),
+		],
+		ASK_COUNT,
+		new Map([["s", NOW - 2_000]]),
+	);
+	assert.equal(needsYouLane(queuedAsk), 1);
+	assert.equal(needsYouOrderMs(queuedAsk), NOW - 2_000);
+	// Lane 2: unread high-priority notice outranks wedged/error and applies while busy too.
+	const urgentBusy = row({
+		status: { code: "busy", label: "Working" },
+		agent_urgent_at_ms: NOW - 3_000,
+	});
+	assert.equal(needsYouLane(urgentBusy), 2);
+	assert.equal(needsYouOrderMs(urgentBusy), NOW - 3_000);
+	// Lane 3: wedged, direct unread error (when not actively working), and legacy unseen error.
+	assert.equal(
+		needsYouLane(row({ status: { code: "wedged", label: "Wedged" } })),
+		3,
+	);
+	const idleError = row({
+		status: { code: "complete", label: "Done" },
+		attention: directError,
+	});
+	assert.equal(isDirectUnreadError(idleError), true);
+	assert.equal(needsYouLane(idleError), 3);
+	assert.equal(needsYouOrderMs(idleError), NOW - 10_000);
+	const legacyError = row({
+		status: { code: "idle", label: "Idle" },
+		attention: { unseen: true, kind: "error" },
+	});
+	assert.equal(isDirectUnreadError(legacyError), true);
+	assert.equal(needsYouLane(legacyError), 3);
+	// Actively working rows suppress stale unread direct errors from lane 3.
+	for (const code of ["busy", "waiting", "delegating"]) {
+		const working = row({
+			status: { code, label: code },
+			attention: directError,
+		});
+		assert.equal(needsYouLane(working), null);
+	}
+	// Ambient errors (`human_unread: null`), passive replies, and normal notices stay out of Needs you.
+	assert.equal(
+		isDirectUnreadError(
+			row({
+				attention: {
+					unseen: true,
+					kind: "error",
+					completion_token: "wake",
+					human_unread: null,
+				},
+			}),
+		),
+		false,
+	);
+	assert.equal(
+		needsYouLane(
+			row({
+				status: { code: "complete", label: "Done" },
+				attention: directReply,
+				agent_unread_at_ms: NOW - 1_000,
+			}),
+		),
+		null,
+	);
+	assert.equal(isNeedsYouRow(idleError), true);
+	assert.equal(
+		isNeedsYouRow(row({ status: { code: "idle", label: "Idle" } })),
+		false,
+	);
+});
+
+test("partitionNeedsYou splits Needs you rows when enabled and passes all rows through when hidden", () => {
+	const gate = row({
+		session_id: "gate",
+		status: { code: "approval", label: "Approval needed" },
+	});
+	const reply = row({
+		session_id: "reply",
+		status: { code: "complete", label: "Done" },
+		attention: {
+			unseen: true,
+			completion_token: "t1",
+			human_unread: {
+				sequence: 1,
+				at_ms: NOW - 1_000,
+				completion_token: "t1",
+				anchor_id: "a1",
+				kind: "complete",
+			},
+		},
+	});
+	const enabled = partitionNeedsYou([gate, reply], true);
+	assert.deepEqual(
+		enabled.needsYou.map((entry) => entry.session_id),
+		["gate"],
+	);
+	assert.deepEqual(
+		enabled.rest.map((entry) => entry.session_id),
+		["reply"],
+	);
+	const disabled = partitionNeedsYou([gate, reply], false);
+	assert.deepEqual(disabled.needsYou, []);
+	assert.deepEqual(
+		disabled.rest.map((entry) => entry.session_id),
+		["gate", "reply"],
+	);
 });

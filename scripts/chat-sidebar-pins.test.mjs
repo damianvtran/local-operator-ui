@@ -478,8 +478,8 @@ test("pinned rows announce Pinned via sr-only and draw a quiet tag-mode glyph wi
 	);
 	assert.match(
 		source,
-		/pinned && groupBy === "tag" && !nested && \(\s*<Pin[\s\S]*?aria-hidden="true"[\s\S]*?data-session-tag-pin=""[\s\S]*?text-ink-dim/,
-		"tag mode draws a quiet non-interactive 11px Pin glyph",
+		/pinned\s*&&\s*\(groupBy === "tag" \|\| section === "needs_you"\)\s*&&\s*!nested\s*&&\s*\(\s*<Pin[\s\S]*?aria-hidden="true"[\s\S]*?data-session-elevated-pin=""[\s\S]*?data-session-tag-pin[\s\S]*?text-ink-dim/,
+		"tag mode and Needs you elevation draw a quiet non-interactive 11px Pin glyph",
 	);
 	const sidebarCopy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.sidebar.json", "utf8"),
