@@ -48,12 +48,13 @@ after(() => {
 	Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
 });
 
-function mount({ start = -3000 } = {}) {
+function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 	const dom = new JSDOM(
 		'<!doctype html><div id="root"></div><div id="scroller"></div>',
 		{ url: "http://localhost/", pretendToBeVisual: true },
 	);
 	const { window } = dom;
+	window.matchMedia = () => ({ matches: reducedMotion });
 	const scroller = window.document.querySelector("#scroller");
 	let top = start;
 	const writes = [];
@@ -110,8 +111,9 @@ function mount({ start = -3000 } = {}) {
 	const ref = { current: scroller };
 	let handle = null;
 	let contentKey = "conversation-a";
+	let activity = { count, newestId: count ? "a" : null, newestExtent: 0 };
 	function Harness() {
-		handle = useScrollToBottom(ref, { contentKey });
+		handle = useScrollToBottom(ref, { contentKey, activity });
 		return null;
 	}
 	const root = createRoot(window.document.querySelector("#root"));
@@ -135,6 +137,25 @@ function mount({ start = -3000 } = {}) {
 			return handle.isFarFromBottom;
 		},
 		scrollToBottom: () => act(() => handle.scrollToBottom()),
+		// The composer asks inside the same batch as the echo. jsdom has no
+		// layout: supply the new range and any partial native anchor adjustment
+		// before React runs the page's layout effects.
+		append: ({ echo = false, growth = 400, resize = 0, anchored = 0 } = {}) => {
+			act(() => {
+				if (echo) handle.scrollToBottom("echo");
+				Object.defineProperties(scroller, {
+					scrollHeight: { value: scroller.scrollHeight + growth },
+					clientHeight: { value: scroller.clientHeight + resize },
+				});
+				top -= anchored;
+				activity = {
+					count: activity.count + 1,
+					newestId: `message-${activity.count}`,
+					newestExtent: 0,
+				};
+				root.render(React.createElement(Harness));
+			});
+		},
 		step,
 		switchConversation: (key) => {
 			contentKey = key;
@@ -154,6 +175,77 @@ function mount({ start = -3000 } = {}) {
 			}
 		},
 	};
+}
+
+test("a pinned send holds the previous view before paint, then eases into the reserved room", (t) => {
+	const h = mount({ start: 0 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.append({ echo: true });
+	assert.equal(h.top, -400, "the echo commit did not jump to the new tail");
+	assert.equal(h.chip, false);
+	// A compact chat acquiring its history slot can cause a transient
+	// native correction before the reserve's ResizeObserver runs.
+	h.setTop(-356);
+	h.step();
+	assert.equal(h.top, -400, "the first frame starts where the reader was");
+	h.step();
+	assert.ok(h.top > -400 && h.top < 0);
+	const mid = h.top;
+	h.append({ echo: true, growth: 120 });
+	assert.equal(
+		h.top,
+		mid - 120,
+		"a second send departs from the current frame",
+	);
+	for (let i = 0; i < 60 && h.top !== 0; i++) {
+		const previous = h.top;
+		h.step();
+		assert.ok(h.top >= previous, "one uninterrupted descent");
+		assert.equal(h.chip, false);
+	}
+	assert.equal(h.top, 0);
+});
+
+test("a scrolled-back send counts native anchoring and composer resize only once", (t) => {
+	const h = mount({ start: -520 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.append({ echo: true, growth: 400, resize: 80, anchored: 175 });
+	assert.equal(h.top, -840);
+	assert.equal(h.chip, false);
+	// The textarea may finish shrinking in a nested commit before takeoff.
+	Object.defineProperty(h.scroller, "clientHeight", { value: 900 });
+	h.step();
+	assert.equal(h.top, -820);
+	h.step();
+	assert.ok(h.top > -820 && h.top < 0);
+	h.gesture("wheel");
+	h.setTop(-600);
+	h.append();
+	h.step();
+	assert.equal(h.top, -600, "a later arrival cannot restart a cancelled send");
+	assert.equal(h.chip, true);
+});
+
+for (const options of [{ reducedMotion: true }, { count: 0 }]) {
+	test(`no send flight with ${JSON.stringify(options)}`, (t) => {
+		const h = mount({ start: 0, ...options });
+		t.after(() => {
+			h.unmount();
+			h.close();
+		});
+		h.append({ echo: true });
+		h.append();
+		h.step();
+		h.step();
+		assert.equal(h.top, 0);
+		assert.deepEqual(h.writes, []);
+	});
 }
 
 test("the chip retires at takeoff, stays down mid-flight, and the flight lands", () => {
