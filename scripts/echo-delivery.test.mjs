@@ -1164,7 +1164,7 @@ test("an echoed send carries a scrolled-up sender to the tail, at the paint (202
 	const calls = [];
 	let atPaint = -1;
 	await driveComposer({
-		scrollToBottom: () => calls.push("tail"),
+		scrollToBottom: (source) => calls.push(source),
 		onSubmit: ({ onEchoPainted }) => {
 			onEchoPainted?.();
 			atPaint = calls.length;
@@ -1172,7 +1172,11 @@ test("an echoed send carries a scrolled-up sender to the tail, at the paint (202
 		},
 	});
 	assert.equal(atPaint, 1, "the tail is requested with the echo's paint");
-	assert.equal(calls.length, 1, "and not a second time when the send settles");
+	assert.deepEqual(
+		calls,
+		["echo"],
+		"only the pre-commit echo asks to preserve the viewport",
+	);
 });
 
 test("F1: a send whose echo never paints still retires the box (post-settle fallback)", async () => {

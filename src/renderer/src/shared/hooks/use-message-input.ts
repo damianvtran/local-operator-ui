@@ -663,7 +663,7 @@ type UseMessageInputOptions = {
 		onEchoPainted?: () => void,
 		options?: { delivery?: DeliveryMode | null },
 	) => SendOutcome | Promise<SendOutcome>;
-	scrollToBottom?: () => void;
+	scrollToBottom?: (source?: "echo") => void;
 };
 
 /**
@@ -1358,11 +1358,11 @@ export const useMessageInput = ({
 						 * message out of sight. Sending IS the request for the newest
 						 * row, so the composer asks for the tail here, with the echo,
 						 * rather than on receipt: by then the reader may have scrolled
-						 * again, and a scroll at settle would override that. The flight
-						 * is a no-op for a sender already at the tail, snaps under
-						 * reduced motion, and a gesture during it cancels it.
+						 * again, and a scroll at settle would override that. We're still
+						 * inside the echo batch: the page can capture the old viewport
+						 * before the transcript makes room for the new turn.
 						 */
-						scrollToBottom?.();
+						scrollToBottom?.("echo");
 					},
 					options,
 				);
@@ -1429,17 +1429,29 @@ export const useMessageInput = ({
 						clearStagedPayload(conversationId, staged),
 					);
 			}
-			clearOnce();
-			/*
-			 * AND THE HISTORY LOG IS FOR THE CONVERSATION'S OWN SENDS ONLY: an off-record
-			 * ask retires the box exactly like any other accepted send, but leaves no
-			 * entry for Up-arrow to recall and nothing on disk. See `OffRecordAsk`.
-			 */
-			if (recordsSubmittedMessage(outcome))
-				addSubmittedMessage(conversationId, submitted);
-			// Cleared BEFORE the store write so a synchronous restore inside
-			// `onSubmit` is not immediately overwritten by this submit's own clear.
-			retireDraft();
+			if (conversationId.startsWith("side:draft:")) {
+				// Transient side-draft keys are retired and cleared by
+				// `submitDraftSideMessage` when upgrading to a live side session (or
+				// closing mid-create). Writing history or an empty draft back under
+				// the retired key would resurrect an orphan in-memory row.
+				sendClearPendingRef.current = false;
+				pendingTranscriptRef.current = "";
+				lastPushedRef.current = "";
+				draftMessageRef.current = "";
+				useConversationInputStore.getState().clearAll?.(conversationId);
+			} else {
+				clearOnce();
+				/*
+				 * AND THE HISTORY LOG IS FOR THE CONVERSATION'S OWN SENDS ONLY: an off-record
+				 * ask retires the box exactly like any other accepted send, but leaves no
+				 * entry for Up-arrow to recall and nothing on disk. See `OffRecordAsk`.
+				 */
+				if (recordsSubmittedMessage(outcome))
+					addSubmittedMessage(conversationId, submitted);
+				// Cleared BEFORE the store write so a synchronous restore inside
+				// `onSubmit` is not immediately overwritten by this submit's own clear.
+				retireDraft();
+			}
 			// An echoed send already asked for the tail at its paint (above). A
 			// second scroll on receipt overrides a reader's position after that paint.
 			if (!echoPainted && scrollToBottom) {

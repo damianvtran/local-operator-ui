@@ -6,6 +6,7 @@
 	"ui.chat.transcript_copy.menu.copy_selection": "Copier la sélection",
 	"ui.chat.transcript_copy.role.assistant": "Assistant",
 	"ui.chat.transcript_copy.selection.quote": "Citer",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "Démarrer une conversation parallèle",
 	"ui.chat.transcript_copy.technical_details": "Détails techniques",
 	"ui.chat.transcript_copy.toast.copied_markdown": "Copié en Markdown",
 	"ui.chat.transcript_copy.toast.copied_selection": "Sélection copiée",

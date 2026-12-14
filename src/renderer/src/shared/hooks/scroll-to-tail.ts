@@ -1,6 +1,6 @@
 /**
  * The "take me to the newest row" motion: what a send (and the jump-to-latest
- * chip) does to a reader who is scrolled up.
+ * chip) does to a reader above the new tail, even if pinned before the send.
  *
  * WHY THIS EXISTS (operator report, 2026-11-23: "after sending a message, the
  * chat doesn't always automatically smoothly scroll down"). Two defects stacked:
@@ -218,6 +218,7 @@ export function scrollToTail(
 	el: TailScrollTarget,
 	env: TailScrollEnv,
 	onSettle?: (outcome: TailScrollOutcome) => void,
+	origin?: () => number,
 ): () => void {
 	let settled = false;
 	const settle = (outcome: TailScrollOutcome) => {
@@ -236,7 +237,15 @@ export function scrollToTail(
 		if (acknowledge) sinks.get(el)?.acknowledge(before, el.scrollTop);
 	};
 
-	const plan = planTailScroll(el.scrollTop, env.reducedMotion());
+	// A local echo can move the content without moving scrollTop. Put the
+	// reader back before planning the flight, so the paging hook also knows
+	// that this initial displacement was ours. Reduced motion never detours.
+	const reduced = env.reducedMotion();
+	if (!reduced && origin) {
+		const from = origin();
+		if (from !== el.scrollTop) write(from);
+	}
+	const plan = planTailScroll(el.scrollTop, reduced);
 	if (plan === "none") {
 		settle("none");
 		return () => {};
@@ -250,11 +259,12 @@ export function scrollToTail(
 	}
 
 	/*
-	 * Start and duration are read on the FIRST frame, not here (QA round 1, Q-1):
-	 * a send calls in at the echo's paint, and the browser's scroll anchoring then
-	 * moves the reader one row (~110 px) farther from the tail as the echo is
-	 * added. A start read now made the first visible step a jump of that row's
-	 * height and timed the trip from the shorter distance.
+	 * Without an explicit origin, sample on the FIRST frame so the trip includes
+	 * any browser anchoring since the request (Q-1). A send's measured origin
+	 * already includes the new turn. Refresh it once for a late dock resize,
+	 * rather than trusting scrollTop: when a short chat first overflows Chromium
+	 * may temporarily compensate for the history slot before the transcript's
+	 * resize observer incorporates it into the minimum.
 	 */
 	let start = 0;
 	let duration = 0;
@@ -278,7 +288,7 @@ export function scrollToTail(
 		const now = env.now();
 		if (t0 === null) {
 			t0 = now;
-			start = el.scrollTop;
+			start = origin?.() ?? el.scrollTop;
 			duration = tailScrollDurationMs(Math.abs(start));
 		}
 		const elapsed = now - t0;

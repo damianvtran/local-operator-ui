@@ -248,11 +248,15 @@ export function receiveJournalOrder(
 			const revision = (state.orderRevision ?? 0) + 1;
 			const owed = new Map<string, number>();
 			for (const record of state.records) {
+				// Condensed placeholders are server projections, not raw durable bodies
+				// fetchable by `payload` lookup under a synthetic `seg-span:` key.
 				const id =
-					record.sourceEntryId ??
-					(record.kind === "tool" || record.kind === "supplement"
+					record.kind === "collapsed_segment"
 						? null
-						: record.id);
+						: (record.sourceEntryId ??
+							(record.kind === "tool" || record.kind === "supplement"
+								? null
+								: record.id));
 				if (typeof id === "string" && id.length > 0 && id.length <= 128)
 					owed.set(id, revision);
 			}
@@ -885,6 +889,37 @@ function resolveLocalFact(
 	generation: string | undefined,
 	positions: TranscriptState["journalPositions"],
 ): TranscriptRecord {
+	if (record.kind === "collapsed_segment") {
+		// Condensed placeholders carry a synthetic `seg-span:<spanStartId>` id;
+		// resolve their journal ordinal via their real `spanStartId` entry and
+		// never overwrite `sourceEntryId` (Find/Jump treats `sourceEntryId` as a
+		// hydrated raw row, which would suppress span auto-expansion).
+		const a = positions?.get(record.spanStartId);
+		const b = positions?.get(record.id);
+		let fact: SourceCoordinate | undefined =
+			a && b ? (a.seq >= b.seq ? a : b) : (a ?? b);
+		if (
+			record.journalGeneration === generation &&
+			ordinal(record.journalSeq) &&
+			(!fact || record.journalSeq > fact.seq)
+		) {
+			fact = { entryId: record.spanStartId, seq: record.journalSeq };
+		}
+		if (!fact || !generation) return record;
+		if (
+			record.journalSeq === fact.seq &&
+			record.journalGeneration === generation &&
+			record.firstSeq !== undefined
+		) {
+			return record;
+		}
+		return {
+			...record,
+			journalSeq: fact.seq,
+			journalGeneration: generation,
+			...(record.firstSeq === undefined ? { firstSeq: fact.seq } : {}),
+		};
+	}
 	const a = positions?.get(record.sourceEntryId ?? record.id);
 	const b = positions?.get(record.id);
 	let fact: SourceCoordinate | undefined =
@@ -1350,10 +1385,11 @@ function journalOrderedPeerRecords(
 	let anyLoaded = false;
 	for (const record of input) {
 		if (record.sourcePrecedes !== undefined) anyLoaded = true;
-		const candidates = [
-			positions?.get(record.sourceEntryId ?? record.id),
-			positions?.get(record.id),
-		];
+		const lookupKey =
+			record.kind === "collapsed_segment"
+				? record.spanStartId
+				: (record.sourceEntryId ?? record.id);
+		const candidates = [positions?.get(lookupKey), positions?.get(record.id)];
 		let fact = candidates
 			.filter((value): value is SourceCoordinate => value !== undefined)
 			.sort((a, b) => b.seq - a.seq)[0];
@@ -1363,7 +1399,7 @@ function journalOrderedPeerRecords(
 			(!fact || record.journalSeq > fact.seq)
 		)
 			fact = {
-				entryId: record.sourceEntryId ?? record.id,
+				entryId: lookupKey,
 				seq: record.journalSeq,
 			};
 		if (fact) placement.set(record.id, fact);
@@ -1385,7 +1421,11 @@ function journalOrderedPeerRecords(
 		record === undefined
 			? undefined
 			: (placement.get(record.id) ??
-				positions?.get(record.sourceEntryId ?? record.id) ??
+				positions?.get(
+					record.kind === "collapsed_segment"
+						? record.spanStartId
+						: (record.sourceEntryId ?? record.id),
+				) ??
 				positions?.get(record.id));
 	let changed = false;
 	const records = input.slice();
@@ -1487,14 +1527,16 @@ export function journalLookupIds(state: TranscriptState): string[] {
 			record.journalGeneration !== state.journalGeneration ||
 			!ordinal(record.journalSeq),
 	);
-	const requested = [...pending, ...unresolved].map(
-		(record) =>
-			// A raw ID may contain ':' (even 'tool:'). Only these canonical
-			// kinds synthesize keys; durable sourceEntryId always wins.
-			record.sourceEntryId ??
-			(record.kind === "tool" || record.kind === "supplement"
-				? null
-				: record.id),
+	const requested = [...pending, ...unresolved].map((record) =>
+		// A raw ID may contain ':' (even 'tool:'). Condensed placeholders synthesize
+		// `seg-span:<spanStartId>`, so resolve them via their real `spanStartId`
+		// journal entry; durable sourceEntryId wins for all other records.
+		record.kind === "collapsed_segment"
+			? record.spanStartId
+			: (record.sourceEntryId ??
+				(record.kind === "tool" || record.kind === "supplement"
+					? null
+					: record.id)),
 	);
 	/*
 	 * THE UNION, BEFORE ANY GUARD SEES IT (docs/DESKTOP_API.md: "Raw-ID lookup
@@ -1558,10 +1600,12 @@ export function journalBodyOwedIds(state: TranscriptState): string[] {
 	const carried = new Set<string>();
 	for (const record of state.records) {
 		const id =
-			record.sourceEntryId ??
-			(record.kind === "tool" || record.kind === "supplement"
+			record.kind === "collapsed_segment"
 				? null
-				: record.id);
+				: (record.sourceEntryId ??
+					(record.kind === "tool" || record.kind === "supplement"
+						? null
+						: record.id));
 		if (typeof id === "string" && id.length > 0 && id.length <= 128)
 			carried.add(id);
 	}

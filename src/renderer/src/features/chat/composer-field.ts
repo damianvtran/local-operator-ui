@@ -71,10 +71,12 @@ export const REPLY_CHIP_REMOVE_SELECTOR = "[data-reply-chip-remove]";
  * implementation here that focused the textarea directly would leave that flag
  * set and make the next automatic hand-off think the user had moved on.
  *
- * The unscoped slot belongs to the main chat. A canvas can host another
- * session concurrently: keep its hand-off separate, or opening it redirects
- * the parent's shortcuts and closing it unregisters the parent as well.
- * Older hosts still use the unscoped slot, including their gate restores.
+ * The unscoped slot (`undefined`) belongs to the primary chat (used by
+ * palette/drawer restores and standalone test harnesses). Every mounted
+ * composer also registers under its own scope (`focusScope` for secondary
+ * panes such as side conversations, or `conversationId` for the primary chat)
+ * so addressed lookups NEVER silently fall back to the main composer when a
+ * scoped pane has unmounted.
  *
  * THE SLOT CARRIES THE NODE AS WELL AS THE HAND-OFF, because a caller that
  * wants to report WHERE the caret landed has to be able to name the same
@@ -90,8 +92,7 @@ type ComposerFocus = {
 	field: () => HTMLTextAreaElement | null;
 };
 const composers = new Map<string | undefined, ComposerFocus>();
-const composerFor = (scope?: string) =>
-	composers.get(scope) ?? composers.get(undefined);
+const composerFor = (scope?: string) => composers.get(scope);
 
 /**
  * Register the composer's focus hand-off and the node it focuses; returns the
@@ -167,13 +168,24 @@ export function registerFallbackQuoteInserter(
 }
 
 /**
+ * Whether a live cursor-aware composer quote inserter is currently mounted for
+ * `conversationId`.
+ */
+export function hasComposerQuoteInserter(conversationId: string): boolean {
+	return quoteInserters.has(conversationId);
+}
+
+/**
  * Insert a quote inline into `conversationId`'s composer: routes through the
  * live mounted composer (cursor-aware) when active for that conversation, or
- * falls back to the conversation input store + `focusComposer()`.
+ * falls back to the conversation input store + `focusComposer()` (unless
+ * `options.focus === false`, e.g. staging into an unmounted canvas side tab so
+ * `focusComposer` does not fall back to the parent chat composer).
  */
 export function insertQuoteIntoComposer(
 	conversationId: string,
 	quote: InlineQuotePayload,
+	options?: { focus?: boolean },
 ): void {
 	const insert = quoteInserters.get(conversationId);
 	if (insert) {
@@ -181,7 +193,9 @@ export function insertQuoteIntoComposer(
 		return;
 	}
 	fallbackQuoteInserter?.(conversationId, quote);
-	focusComposer(conversationId);
+	if (options?.focus !== false) {
+		focusComposer(conversationId);
+	}
 }
 
 /**

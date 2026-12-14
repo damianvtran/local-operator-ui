@@ -298,7 +298,10 @@ import {
 	ProviderRecoveryContext,
 } from "./provider-recovery";
 import { isQuotable } from "./quote-model";
-import { QuoteToolkit } from "./quote-toolkit";
+import {
+	QuoteToolkit,
+	type SideConversationSelectionTarget,
+} from "./quote-toolkit";
 import { RadientCreditsGuidance } from "./radient-credits-guidance";
 import {
 	createResponseStampSelector,
@@ -1097,6 +1100,12 @@ export type CanonicalTranscriptProps = {
 	 * chat" and "Back to chats" (`missingSessionNotice`). Ignored unless `missing`.
 	 */
 	missingTemporary?: boolean;
+	/**
+	 * Side-conversation launch target for selection toolbars when side
+	 * conversations are available for this session (local, non-temporary, real
+	 * session with `side_conversations` capability enabled).
+	 */
+	sideConversation?: SideConversationSelectionTarget;
 
 	/**
 	 * Which conversation's rows this is, for attachment resolution — defaulting
@@ -1409,6 +1418,7 @@ const UserRow = memo(function UserRow({
 	undelivered = null,
 	remote = false,
 	placementKnown = false,
+	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "user" }>;
 	isSmallView: boolean;
@@ -1421,6 +1431,7 @@ const UserRow = memo(function UserRow({
 	/** Hoisted from `CanonicalTranscriptPane` so rows do not scan `sessions` per store write. */
 	remote?: boolean;
 	placementKnown?: boolean;
+	sideConversation?: SideConversationSelectionTarget;
 }) {
 	/*
 	 * The element a highlight has to BEGIN inside to count as a quote of THIS
@@ -2035,6 +2046,7 @@ const UserRow = memo(function UserRow({
 								conversationId={conversationId}
 								turnRef={turnRef}
 								allowQuote={false}
+								sideConversation={sideConversation}
 							/>
 						)}
 					{conversationId && link.subject && (
@@ -2044,6 +2056,7 @@ const UserRow = memo(function UserRow({
 							subject={link.subject}
 							quoteAvailable={link.quoteAvailable}
 							onDismiss={link.dismiss}
+							sideConversation={sideConversation}
 						/>
 					)}
 				</div>
@@ -2146,6 +2159,7 @@ const AssistantRow = memo(function AssistantRow({
 	foot = null,
 	closingLineSuppressed = false,
 	conversationId,
+	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
 	scope: AttachmentScope | null;
@@ -2171,6 +2185,7 @@ const AssistantRow = memo(function AssistantRow({
 	 */
 	closingLineSuppressed?: boolean;
 	conversationId?: string;
+	sideConversation?: SideConversationSelectionTarget;
 }) {
 	/*
 	 * A memo row does not re-render for a locale change by itself: its props have
@@ -2473,7 +2488,11 @@ const AssistantRow = memo(function AssistantRow({
 				 * Quote and this control stays off screen.
 				 */}
 				{conversationId && quotable && !link.quoteAvailable && (
-					<QuoteToolkit conversationId={conversationId} turnRef={turnRef} />
+					<QuoteToolkit
+						conversationId={conversationId}
+						turnRef={turnRef}
+						sideConversation={sideConversation}
+					/>
 				)}
 				{conversationId && link.subject && (
 					<LinkToolkit
@@ -2482,6 +2501,7 @@ const AssistantRow = memo(function AssistantRow({
 						subject={link.subject}
 						quoteAvailable={link.quoteAvailable}
 						onDismiss={link.dismiss}
+						sideConversation={sideConversation}
 					/>
 				)}
 			</div>
@@ -4271,6 +4291,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	remote = false,
 	placementKnown = false,
 	bridgeRemote = false,
+	sideConversation,
 }: {
 	row: Row;
 	animateStream?: boolean;
@@ -4290,6 +4311,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	/** See `CanonicalTranscriptProps.refusedAttachments`. */
 	refusedAttachments?: AttachmentRefusals;
 	conversationId?: string;
+	sideConversation?: SideConversationSelectionTarget;
 	/**
 	 * The transcript's one read of the rail setting. A BOOLEAN rather than the
 	 * query, for the reason `labelPending` documents below: the rows are
@@ -4448,6 +4470,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					undelivered={undelivered?.recordId === record.id ? undelivered : null}
 					remote={remote}
 					placementKnown={placementKnown}
+					sideConversation={sideConversation}
 				/>
 			);
 			break;
@@ -4467,6 +4490,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					foot={foot}
 					closingLineSuppressed={closingLineSuppressed}
 					conversationId={conversationId}
+					sideConversation={sideConversation}
 				/>
 			);
 			break;
@@ -5076,6 +5100,7 @@ type UnifiedTranscriptSlotProps =
 			remote: boolean;
 			placementKnown: boolean;
 			bridgeRemote: boolean;
+			sideConversation?: SideConversationSelectionTarget;
 	  })
 	| (UnifiedTranscriptSlotBaseProps & {
 			slotKind: "bar";
@@ -5174,6 +5199,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							remote={props.remote}
 							placementKnown={props.placementKnown}
 							bridgeRemote={props.bridgeRemote}
+							sideConversation={props.sideConversation}
 						/>,
 					];
 	} else if (props.slotKind === "bar") {
@@ -5361,6 +5387,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	remote = false,
 	missing = false,
 	missingTemporary = false,
+	sideConversation,
 	attachmentScope,
 	toolCanvasOwner,
 	conversationId,
@@ -9735,6 +9762,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				remote={conversationRemote}
 				placementKnown={conversationPlacementKnown}
 				bridgeRemote={bridgeRemote}
+				sideConversation={sideConversation}
 			/>
 		);
 	const renderGroupRef = useRef<RenderGroupFn>(renderGroup);
@@ -10791,6 +10819,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															remote={conversationRemote}
 															placementKnown={conversationPlacementKnown}
 															bridgeRemote={bridgeRemote}
+															sideConversation={sideConversation}
 														/>
 													);
 												}
