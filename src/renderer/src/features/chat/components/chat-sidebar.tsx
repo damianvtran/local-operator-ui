@@ -6,6 +6,7 @@ import { hubLinkSourceName } from "@features/agents/components/hub-link-policy-c
 import { InstallBuiltinAgents } from "@features/agents/components/install-builtin-agents";
 import { hubLinkView } from "@features/agents/hub-link-adapter";
 import { hubLinkMark } from "@features/agents/hub-link-view";
+import { openTeamProposalReview } from "@features/agents/team-proposal-review";
 import { CHAT_ROW_MENU_SCROLL_CLASS } from "@features/chat/chat-row-menu";
 import {
 	TAG_DROP_PREVIEW_CLASSES,
@@ -78,6 +79,7 @@ import {
 import { useProfileProposals } from "@shared/api/local-operator/profile-proposal-hooks";
 import {
 	pendingProposalCount,
+	pendingProposalsByRecord,
 	proposalReviewPath,
 } from "@shared/api/local-operator/profile-proposals";
 import { useChatSearch } from "@shared/api/local-operator/session-search";
@@ -1683,6 +1685,32 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const proposalsEnabled =
 		ready && desktopFeatureEnabled(capabilities.data, "profile_proposals");
 	const proposals = useProfileProposals(proposalsEnabled);
+	// A team badge promises a review the user can open. Match the Agents
+	// roster's newest-first list, not a count that may outlive its proposals.
+	const teamProposals = useMemo(
+		() =>
+			pendingProposalsByRecord(
+				proposalsEnabled ? proposals.data : undefined,
+				"team",
+			),
+		[proposalsEnabled, proposals.data],
+	);
+	const proposalForEntity = (kind: ChatTarget["kind"], name: string) => {
+		if (!proposalsEnabled) return null;
+		if (kind === "team") {
+			const waiting = teamProposals.get(name);
+			if (!waiting?.[0]) return null;
+			const { id } = waiting[0];
+			return {
+				count: waiting.length,
+				open: () => openTeamProposalReview(name, id, navigate),
+			};
+		}
+		const count = pendingProposalCount(proposals.data, kind, name);
+		return count > 0
+			? { count, open: () => navigate(proposalReviewPath(kind, name)) }
+			: null;
+	};
 	const hubUpdates = useHubUpdates(
 		ready && desktopFeatureEnabled(capabilities.data, "hub_updates"),
 	);
@@ -3001,20 +3029,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * any group under a query - is the filter of the one list the panel holds:
 	 * today's render, unchanged.
 	 */
-	// Closed, pageable groups may not have a scope page yet. Count only
-	// known conversations in the already-loaded list, never the whole census
-	// and never a fetch per group. Build it on the existing identity pass.
-	const { matchingById, attentionByGroup } = useMemo(() => {
+	// Closed agents may not have a scope page yet. Count only loaded chats.
+	// A team chat's attention stays on the chat, never on either launcher.
+	const { matchingById, attentionByAgent } = useMemo(() => {
 		const matchingById = new Map<string, CanonicalSessionRow>();
-		const attentionByGroup = new Map<string, number>();
+		const attentionByAgent = new Map<string, number>();
 		for (const row of matching) {
 			matchingById.set(row.session_id, row);
-			const name = row.binding?.team || row.binding?.agent;
-			if (!name || !needsSidebarAttention(row)) continue;
-			const key = catalogueScopeKey(row.binding?.team ? "team" : "agent", name);
-			attentionByGroup.set(key, (attentionByGroup.get(key) ?? 0) + 1);
+			const name = row.binding?.agent;
+			if (row.binding?.team || !name || !needsSidebarAttention(row)) continue;
+			attentionByAgent.set(name, (attentionByAgent.get(name) ?? 0) + 1);
 		}
-		return { matchingById, attentionByGroup };
+		return { matchingById, attentionByAgent };
 	}, [matching]);
 	const scopeRows = (kind: ChatTarget["kind"], name: string) => {
 		if (!groupPaging) return children(kind, name);
@@ -6558,7 +6584,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 		const shown = page.rows;
 		const badge = entityBadge(kind, name, rows);
-		const attentionCount = open ? 0 : (attentionByGroup.get(key) ?? 0);
+		const attentionCount =
+			!open && kind === "agent" ? (attentionByAgent.get(name) ?? 0) : 0;
 		const attentionLabel = attentionCount
 			? t("ui.chat.sidebar.groups.attention", { count: attentionCount })
 			: undefined;
@@ -6605,9 +6632,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			isTargetDraftEntry(drafts, activeDraftKey);
 		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
 			entityHubFacts(kind, name);
-		const proposalCount = proposalsEnabled
-			? pendingProposalCount(proposals.data, kind, name)
-			: 0;
+		const proposal = proposalForEntity(kind, name);
+		const teamReview = kind === "team" ? proposal : null;
+		const proposalCount = kind === "agent" ? (proposal?.count ?? 0) : 0;
+		const reviewLabel = teamReview
+			? [
+					t("ui.agents.proposals.review"),
+					displayName,
+					t("ui.agents.proposals.waiting", { count: teamReview.count }),
+				].join(listSeparator())
+			: undefined;
 		/*
 		 * ACTIONABLE REST EXCEPTION ONLY (§8.2): healthy synced Hub links draw ZERO
 		 * permanent icon at rest. Only failures, pending proposals/reviews/unresolved
@@ -6711,7 +6745,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					}
 					onPointerDownCapture={rememberFocusBeforePress}
 					className={cn(
-						"group relative flex h-8 items-center rounded-md",
+						"group relative h-8 items-center rounded-md",
+						// Anchor the overlaid actions to the launcher's column. The review
+						// button keeps its own hit target even on hover or with a long name.
+						teamReview ? "grid grid-cols-[minmax(0,1fr)_auto]" : "flex",
 						!staged && "hover:bg-row-hover",
 						entityMenuOpen && !staged && "bg-row-hover",
 						staged && rowCurrent,
@@ -6731,7 +6768,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					>
 						<span
 							data-entity-label-fade=""
-							className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
+							className={cn(
+								"flex min-w-0 flex-1 items-center gap-1.5",
+								teamReview && canExpand
+									? "[@media(hover:none)]:pe-[calc(var(--row-hover-fade)-0.5rem)]"
+									: "[@media(hover:none)]:pe-8",
+							)}
 						>
 							<span className="flex min-w-0 flex-1 items-center gap-2">
 								{kind === "team" ? (
@@ -6746,6 +6788,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 							{restCue}
 						</span>
 					</button>
+					{teamReview && (
+						<button
+							type="button"
+							data-testid="profile-proposal-row-badge"
+							data-proposal-badge={name}
+							aria-label={reviewLabel}
+							title={reviewLabel}
+							className="me-1 flex h-6 min-w-6 items-center justify-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+							onClick={teamReview.open}
+						>
+							<AttentionBadge count={teamReview.count} aria-hidden="true" />
+						</button>
+					)}
 					{badge > 0 && (
 						<span className="sr-only">{groupBadgeLabel(badge)}</span>
 					)}
@@ -6763,6 +6818,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					<div
 						data-entity-hover-actions=""
 						className={cn(
+							teamReview && "col-start-1 col-end-2",
 							"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
 							"group-hover:pointer-events-auto group-hover:opacity-100",
 							"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
@@ -7386,6 +7442,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const menuHandedOffFocusRef = useRef(false);
 	const lastSessionMenuIdRef = useRef<string | null>(null);
 	const lastEntityMenuKeyRef = useRef<string | null>(null);
+	const reviewAfterMenuClose = useRef<(() => void) | null>(null);
 	const openMenuRowIdRef = useRef<string | null>(null);
 	const openEntityMenuRef = useRef<typeof openEntityMenu>(null);
 	useEffect(() => {
@@ -10591,10 +10648,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 						? active.kind === "agent" &&
 							sidebarView.pinnedAgents.includes(active.pinKey)
 						: false;
-					const entityProposals =
-						active && proposalsEnabled
-							? pendingProposalCount(proposals.data, active.kind, active.name)
-							: 0;
+					const entityProposal = active
+						? proposalForEntity(active.kind, active.name)
+						: null;
 					const entityHub = active
 						? entityHubFacts(active.kind, active.name)
 						: null;
@@ -10664,6 +10720,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 										const closedKey = lastEntityMenuKeyRef.current;
 										const remembered = menuFocusReturnRef.current;
 										menuFocusReturnRef.current = null;
+										// Wait for the menu's focus trap to release before the
+										// discard prompt or a cached proposal takes focus.
+										const review = reviewAfterMenuClose.current;
+										if (review) {
+											reviewAfterMenuClose.current = null;
+											menuOpenedByKeyboard.current = false;
+											review();
+											return;
+										}
 										if (!menuOpenedByKeyboard.current) {
 											if (remembered?.isConnected) remembered.focus();
 											else if (closedKey)
@@ -10743,11 +10808,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 											</span>
 										</DropdownMenuItem>
 									)}
-									{entityProposals > 0 && (
+									{entityProposal && (
 										<DropdownMenuItem
-											onSelect={() =>
-												navigate(proposalReviewPath(active.kind, active.name))
-											}
+											onSelect={() => {
+												if (active.kind === "team") {
+													reviewAfterMenuClose.current = entityProposal.open;
+												} else entityProposal.open();
+											}}
 										>
 											<CircleAlert
 												aria-hidden="true"
@@ -10755,7 +10822,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											/>
 											<span>
 												{t("ui.agents.proposals.waiting", {
-													count: entityProposals,
+													count: entityProposal.count,
 												})}
 											</span>
 										</DropdownMenuItem>

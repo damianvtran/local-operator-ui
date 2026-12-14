@@ -318,7 +318,7 @@ export const useDesktopCapabilities = () => ({
 });`,
 	// The other surfaces' data. None of it is what this file is about.
 	"@shared/api/local-operator/profile-hooks": `export const useProfiles = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });
-export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
+export const useTeams = () => ({ data: globalThis.__sidebarTeams ?? [], error: null, isLoading: false, refetch: async () => undefined });`,
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
 	"@features/notifications/notifications-api": `import { sidebarAgentNotices } from "@features/notifications/notifications-model";
@@ -377,6 +377,7 @@ const bundle = await build({
 			' export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";' +
 			' export { useCompletionView } from "./src/renderer/src/shared/hooks/use-completion-view";' +
 			' export { FLEET_ASKS_QUERY_KEY } from "./src/renderer/src/features/chat/fleet-asks";' +
+			' export { profileProposalKeys } from "./src/renderer/src/shared/api/local-operator/profile-proposal-hooks";' +
 			' export { useSidebarCalloutVisit } from "./src/renderer/src/features/chat/use-sidebar-callout-visit";' +
 			' export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";' +
 			' export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";' +
@@ -480,6 +481,7 @@ const {
 	useCompletionView,
 	useSidebarCalloutVisit,
 	FLEET_ASKS_QUERY_KEY,
+	profileProposalKeys,
 	useCanonicalSessionsStore: store,
 	useUiPreferencesStore: preferences,
 	ThemedToastContainer,
@@ -636,7 +638,11 @@ const describeRing = (ring) =>
 		.join(", ");
 
 /** Mount the shipped sidebar and return the handles a case drives it with. */
-const mount = async (rows, onSelectConversation = () => undefined) => {
+const mount = async (
+	rows,
+	onSelectConversation = () => undefined,
+	{ proposals, onStageDraft = () => undefined } = {},
+) => {
 	store.setState({ sessions: rows, loading: false, error: null });
 	const container = document.createElement("div");
 	document.body.append(container);
@@ -650,6 +656,7 @@ const mount = async (rows, onSelectConversation = () => undefined) => {
 			mutations: { gcTime: 0 },
 		},
 	});
+	if (proposals) queryClient.setQueryData(profileProposalKeys.list, proposals);
 	await act(async () => {
 		root.render(
 			React.createElement(
@@ -658,7 +665,7 @@ const mount = async (rows, onSelectConversation = () => undefined) => {
 				React.createElement(ChatSidebar, {
 					selectedConversation: undefined,
 					onSelectConversation,
-					onStageDraft: () => undefined,
+					onStageDraft,
 				}),
 			),
 		);
@@ -756,6 +763,120 @@ const PILE = [
 		attention: unread(OTHER),
 	},
 ];
+
+test("unread conversations do not turn the team total into a call to action", async () => {
+	const name = "pergamondev";
+	globalThis.__sidebarFeatures = { team_catalogue: 1 };
+	globalThis.__sidebarTeams = [{ name, label: "Pergamon Development" }];
+	const harness = await mount(
+		PILE.map((row) => ({ ...row, binding: { team: name } })),
+	);
+	try {
+		const team = harness.container.querySelector(
+			`[data-entity-row="team:${name}"]`,
+		);
+		assert.ok(team);
+		assert.equal(team.querySelectorAll("[data-attention-badge]").length, 0);
+		assert.equal(team.querySelector("[data-entity-rest-cue]").textContent, "2");
+		assert.equal(
+			team.querySelector("[data-disclosure]").ariaLabel,
+			"Expand Pergamon Development chats",
+		);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			2,
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarTeams = undefined;
+		globalThis.__sidebarFeatures = undefined;
+	}
+});
+
+test("only reviewable team proposals badge the row and open the newest match, not a draft", async () => {
+	const name = "pergamondev";
+	const team = { kind: "team", name };
+	const routes = [];
+	const drafts = [];
+	const priorState = store.getState();
+	globalThis.__sidebarFeatures = { team_catalogue: 1, profile_proposals: 1 };
+	globalThis.__sidebarTeams = [
+		{ name, label: "Pergamon Development" },
+		{ name: "other" },
+	];
+	globalThis.__sidebarNavigate = (path) => routes.push(path);
+	const harness = await mount(
+		[{ ...PILE[0], binding: { team: name } }],
+		undefined,
+		{
+			onStageDraft: (target) => {
+				drafts.push(target);
+				store.getState().stageDraft(target);
+			},
+			proposals: {
+				counts: { team: { [name]: 0, other: 7 } },
+				proposals: [
+					{ ...team, id: "old", state: "stale", created_at: 1 },
+					{ ...team, id: "new", state: "pending", created_at: 2 },
+					{ ...team, id: "done", state: "accepted", created_at: 3 },
+					{ kind: "agent", name, id: "agent", state: "pending", created_at: 4 },
+				],
+			},
+		},
+	);
+	try {
+		const row = harness.container.querySelector(
+			`[data-entity-row="team:${name}"]`,
+		);
+		const other = harness.container.querySelector(
+			'[data-entity-row="team:other"]',
+		);
+		assert.ok(other);
+		assert.equal(
+			other.querySelectorAll("[data-proposal-badge], [data-attention-badge]")
+				.length,
+			0,
+			"a count without a review is not actionable",
+		);
+		assert.equal(
+			row.querySelectorAll("[data-entity-exception], button button").length,
+			0,
+		);
+		assert.equal(row.querySelector("[data-entity-rest-cue]").textContent, "1");
+		const badge = row.querySelector("[data-attention-badge]");
+		assert.equal(badge?.textContent, "2");
+		const review = badge.closest("button");
+		assert.equal(review.tabIndex, 0);
+		assert.ok(review.classList.contains("focus-visible:outline-accent"));
+		assert.ok(review.ariaLabel.includes("Pergamon Development"));
+		assert.ok(review.ariaLabel.includes("2 proposed changes"));
+		const disclosure = row.querySelector("[data-disclosure]");
+		await harness.click(disclosure);
+		assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+		assert.ok(badge.isConnected, "review remains available when expanded");
+		await harness.click(disclosure);
+		await harness.click(badge);
+		assert.deepEqual(routes, [
+			"/agents?kind=team&name=pergamondev&proposal=new",
+		]);
+		assert.deepEqual(drafts, []);
+		await harness.click(row.querySelector("[data-entity-name]"));
+		assert.deepEqual(drafts, [team]);
+		// The wrapper owns hover even over the review column. An independent
+		// fill here would cover the dedicated draft's selection under the pointer.
+		assert.ok(row.hasAttribute("data-entity-staged"));
+		assert.ok(row.classList.contains("bg-row-selected"));
+		const stagedReview = row.querySelector("[data-proposal-badge]");
+		assert.ok(!stagedReview.classList.contains("hover:bg-row-hover"));
+		assert.ok(stagedReview.classList.contains("focus-visible:outline-accent"));
+	} finally {
+		await harness.unmount();
+		store.setState(priorState);
+		globalThis.__sidebarTeams = undefined;
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__sidebarNavigate = undefined;
+	}
+});
 
 test("ordinary and held sidebar rows localize empty titles without writing them into state", async () => {
 	const ordinaryId = "111111111111";
