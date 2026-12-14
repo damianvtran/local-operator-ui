@@ -139,7 +139,7 @@ const bundle = await build({
 			export { EMPTY_TRANSCRIPT, appendPendingUser, applyEvent, applyHistoryPage, applyHistorySpan, sealDisjointBlock } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 			export { openFrameFacts } from "./src/renderer/src/features/chat/canonical/open-frame";
 			export { paintPendingSend, resyncCanonicalSession } from "./src/renderer/src/shared/hooks/use-canonical-session";
-			export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
+			export { __resetPaintCache, readPaint, writePaint, __paintCacheStats } from "./src/renderer/src/shared/store/paint-cache";
 			export { __resetPendingSends, __resetLabelGapBookkeeping } from "./src/renderer/src/shared/hooks/use-canonical-session";
 		`,
 		resolveDir: process.cwd(),
@@ -218,6 +218,9 @@ const {
 	admitChatDraft,
 	useCanonicalSessionsStore,
 	__resetPaintCache,
+	readPaint,
+	writePaint,
+	__paintCacheStats,
 	__resetPendingSends,
 	__resetLabelGapBookkeeping,
 	EMPTY_TRANSCRIPT,
@@ -2450,6 +2453,160 @@ function disclosurePages() {
 	head.has_more = full.has_more = false;
 	return { head, tail, full };
 }
+
+for (const mode of ["complete", "partial", "byte only", "intact"]) {
+	test(`indexed disclosure on paint return: ${mode}`, async () => {
+		reset({ transcript: makeTranscript([]) });
+		let session = SESSION_A;
+		const { full } = disclosurePages();
+		globalThis.__gapTail = () => full;
+		const panel = await mountWithJournalOrder(() => session, true);
+		await deliverSpanPage(1, full, "answer");
+		const span = () => panel.row("seg-span:row-243");
+		const expand = async (after) => {
+			assert.ok(span(), "the owner must be reachable");
+			assert.equal(span().continuationAfterId, after);
+			await panel.handle().expandSpan("row-243", "row-1122", after);
+			await pump();
+		};
+		const small = mode === "byte only" || mode === "intact";
+		// Same two small chunks, each below the wire cap. Only the output
+		// weight differs, isolating the byte ceiling from the row ceiling.
+		globalThis.__gapSpan = (request) => {
+			const chunk = spanChunk(request);
+			if (!small) return chunk;
+			chunk.entries = chunk.entries.slice(0, 80);
+			chunk.next_after_id = chunk.entries.at(-1).id;
+			chunk.remaining_rows = 1122 - Number(chunk.next_after_id.slice(4));
+			if (mode === "byte only") {
+				for (const { payload } of chunk.entries) {
+					if (payload.role === "tool")
+						payload.content[0].text += "x".repeat(28 * 1024);
+				}
+			}
+			return chunk;
+		};
+		await expand();
+		if (small) await expand("row-322");
+		if (mode === "complete") {
+			await expand("row-642");
+			await expand("row-1042");
+		}
+		const leaveCount = panel.ids().length;
+		if (small) assert.ok(leaveCount < 200);
+		session = SESSION_B;
+		panel.rerender();
+		await pump();
+		assert.deepEqual(panel.ids(), []);
+		const paint = readPaint(SESSION_A);
+		const retained = paint.transcript.records;
+		const tools = retained.filter((r) => r.kind === "tool");
+		assert.ok(tools.length > 0 && retained.length <= 200);
+		const bytes = Buffer.byteLength(JSON.stringify(retained));
+		assert.equal(__paintCacheStats().bytes, bytes);
+		assert.ok(bytes <= 2 * 1024 * 1024);
+		const intact = mode === "intact";
+		assert.equal(retained.length === leaveCount, intact);
+		if (!intact) {
+			assert.equal(paint.transcript.oldestId, null);
+			assert.equal(paint.streamEpoch, undefined);
+			assert.equal(paint.lastSeq, undefined);
+			assert.equal(paint.deltaResumeEligible, undefined);
+			assert.equal(paint.complete, false);
+		}
+		session = SESSION_A;
+		panel.rerender();
+		await pump();
+		// Switch away a second time before the first owner frame. This write
+		// did not itself trim anything; it must not certify a damaged seed.
+		for (session of [SESSION_B, SESSION_A]) {
+			panel.rerender();
+			await pump();
+		}
+		assert.deepEqual(
+			panel.ids(),
+			retained.map((r) => r.id),
+		);
+		assert.equal(__paintCacheStats().bytes, bytes);
+		if (!intact) assert.equal(readPaint(SESSION_A).lastSeq, undefined);
+		await deliverSpanPage(3, full, "answer");
+		assert.equal(readsIn(panel.handle().transcript), 440);
+		assert.ok(tools.every((r) => span().hydratedIds.includes(r.id)));
+		globalThis.__gapSpan = spanChunk;
+		for (const after of intact
+			? ["row-402", "row-802"]
+			: [undefined, "row-642", "row-1042"]) {
+			await expand(after);
+			assert.equal(new Set(panel.ids()).size, panel.ids().length);
+		}
+		await deliverSpanPage(5, full, "answer");
+		assert.equal(span(), undefined);
+		assert.deepEqual(
+			panel.ids().filter((id) => id.startsWith("tool:")),
+			Array.from({ length: 440 }, (_, i) => `tool:call-${244 + i * 2}`),
+		);
+		assert.equal(await panel.handle().loadOlder(), false);
+	});
+}
+
+test("a paint cut belongs only to its exact indexed owner, not a neighbor or another generation", () => {
+	reset({ transcript: makeTranscript([]) });
+	const { full } = disclosurePages();
+	const segment = (first, last) =>
+		sparsePage(first, last, { indexed: true, quiet: false })
+			.collapsed_segments[0];
+	const split = {
+		...full,
+		collapsed_segments: [segment(243, 1042), segment(1043, 1122)],
+	};
+	const authority = { authoritative: true };
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, split, authority);
+	for (const [fromId, toId, afterId] of [
+		["row-243", "row-1042"],
+		["row-243", "row-1042", "row-642"],
+		["row-1043", "row-1122"],
+	]) {
+		state = hook.applyHistorySpan(
+			state,
+			fromId,
+			spanChunk({ fromId, toId, afterId }),
+		);
+	}
+	const scroll = { pinned: false, id: "tool:call-1000", offsetPx: -7 };
+	writePaint(SESSION_A, { transcript: state, scroll });
+	const paint = readPaint(SESSION_A);
+	assert.deepEqual(paint.scroll, scroll);
+	const seed = paint.transcript;
+	const merged = applyHistoryPage(seed, split, authority);
+	assert.equal(readsIn(merged), 400);
+	assert.ok(merged.index.has(scroll.id));
+	assert.ok(merged.index.has("tool:call-1122"));
+	assert.ok(!merged.index.has("seg-span:row-1043"));
+	// Stop inside the marked suffix, before the intact neighbor can veto
+	// this replacement itself. Matching just the start would admit it.
+	const shorter = { ...full, collapsed_segments: [segment(243, 1040)] };
+	assert.equal(readsIn(applyHistoryPage(seed, shorter, authority)), 0);
+	assert.equal(
+		readsIn(applyHistoryPage(seed, split, { statedByOwner: false })),
+		0,
+	);
+	const stale = { ...split, journal_generation: "other" };
+	assert.equal(readsIn(applyHistoryPage(seed, stale)), 0);
+	const rotated = applyHistoryPage(seed, stale, authority);
+	assert.equal(readsIn(rotated), 440);
+	assert.ok(rotated.records.every((r) => !r.hydratedIds && !r.spanOrigin));
+	// A real raw admission in this range still outranks the disclosure.
+	const entry = spanChunk({ fromId: "row-243", toId: "row-244" }).entries.at(
+		-1,
+	);
+	const raw = applyHistoryPage(
+		seed,
+		{ ...split, entries: [entry], collapsed_segments: [] },
+		authority,
+	);
+	assert.ok(raw.index.has("tool:call-244"));
+	assert.equal(readsIn(applyHistoryPage(raw, split, authority)), 0);
+});
 
 for (const order of ["head first", "tail first", "already committed"]) {
 	test(`disclosure survives indexed replacement: ${order}`, async () => {

@@ -1176,7 +1176,19 @@ export type InvocationStamp = {
 export type TranscriptRecord = TranscriptPayloadRecord &
 	JournalPosition &
 	ClippedStamp &
-	InvocationStamp;
+	InvocationStamp & {
+		/**
+		 * Only a historySpan admission can attest to membership. Share the tuple
+		 * across its chunk, not a list of every ID ever read. The cache measures
+		 * it with the row; 0 -> 1 marks a cut without changing its byte weight.
+		 */
+		spanOrigin?: readonly [
+			generation: string,
+			start: string,
+			end: string,
+			cut: 0 | 1,
+		];
+	};
 
 export type AskResponseQuestion = {
 	id: string;
@@ -6667,6 +6679,31 @@ export function applyHistoryPage(
 			: [];
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
+	const canReconcileSpans =
+		!generationRotated &&
+		!options.replace &&
+		!options.replaceCollapsed &&
+		!options.peerSource &&
+		!state.journalPeerSource &&
+		options.statedByOwner !== false &&
+		!page.cursor_missing &&
+		!page.reconcile &&
+		page.condensed === true &&
+		page.condensed_state !== "unsupported";
+	// Only the exact, current owner may reopen a cut disclosure. The suffix
+	// stays mounted, but counts inside that owner's aggregate, exactly like
+	// the prefix of a partial expansion. All other raw rows still win below.
+	const recoveryOwners =
+		canReconcileSpans &&
+		collapsedSegments.length &&
+		page.condensed_state === "indexed" &&
+		page.journal_order_state === "ready" &&
+		page.journal_generation &&
+		page.journal_generation === state.journalGeneration &&
+		backfilled.some((row) => row.spanOrigin?.[3] === 1)
+			? new Map(collapsedSegments.map((seg) => [seg.span_start_id, seg]))
+			: undefined;
+	const retainedBySegment = new Map<string, string[]>();
 	const residentRawIds = new Set<string>();
 	const residentRawSeqs: number[] = [];
 	if (!options.replace) {
@@ -6684,8 +6721,6 @@ export function applyHistoryPage(
 			) {
 				continue;
 			}
-			residentRawIds.add(record.id);
-			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
 			const seq =
 				(!state.journalMode ||
 					record.journalGeneration === state.journalGeneration) &&
@@ -6693,6 +6728,28 @@ export function applyHistoryPage(
 					? record.journalSeq
 					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
 							?.seq ?? state.journalPositions?.get(record.id)?.seq);
+			if (recoveryOwners && record.spanOrigin && isDurableOwnerRow(record)) {
+				const [generation, start, end, cut] = record.spanOrigin;
+				const owner = recoveryOwners.get(start);
+				if (
+					cut &&
+					generation === state.journalGeneration &&
+					record.journalGeneration === generation &&
+					owner?.span_end_id === end &&
+					typeof owner.first_seq === "number" &&
+					typeof owner.last_seq === "number" &&
+					typeof seq === "number" &&
+					seq >= owner.first_seq &&
+					seq <= owner.last_seq
+				) {
+					const ids = retainedBySegment.get(owner.id) ?? [];
+					ids.push(record.id);
+					retainedBySegment.set(owner.id, ids);
+					continue;
+				}
+			}
+			residentRawIds.add(record.id);
+			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
 			if (typeof seq === "number") residentRawSeqs.push(seq);
 		}
 	}
@@ -6745,22 +6802,17 @@ export function applyHistoryPage(
 						? previous.spanBeforeId
 						: undefined),
 			);
-			projectedSegments.push(projected);
+			const hydratedIds = retainedBySegment.get(seg.id);
+			projectedSegments.push(
+				hydratedIds
+					? freezeRecordDeep({ ...projected, hydratedIds })
+					: projected,
+			);
 			if (seg.run_key) runKeyBySegId.set(projected.id, seg.run_key);
 		}
 	}
 	const retired =
-		projectedSegments.length &&
-		!options.replace &&
-		!options.replaceCollapsed &&
-		!generationRotated &&
-		!options.peerSource &&
-		!state.journalPeerSource &&
-		options.statedByOwner !== false &&
-		page.condensed === true &&
-		!page.cursor_missing &&
-		!page.reconcile &&
-		page.condensed_state !== "unsupported"
+		projectedSegments.length && canReconcileSpans
 			? reconcileCollapsedSpans(
 					state,
 					projectedSegments,
@@ -7636,6 +7688,16 @@ export function applyHistorySpan(
 		? profileHistory.pending
 		: undefined;
 	const incoming: TranscriptRecord[] = [];
+	const placeholderId = collapsedSegmentId(spanStartId);
+	const placeholder = state.records[state.index.get(placeholderId) ?? -1];
+	const spanOrigin: TranscriptRecord["spanOrigin"] =
+		!state.journalPeerSource &&
+		placeholder?.kind === "collapsed_segment" &&
+		page.journal_generation &&
+		page.journal_generation === state.journalGeneration &&
+		page.journal_generation === placeholder.journalGeneration
+			? [page.journal_generation, spanStartId, placeholder.spanEndId, 0]
+			: undefined;
 	let carrySpanInvocationStart = false;
 	const spanInvocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
@@ -7670,7 +7732,11 @@ export function applyHistorySpan(
 				(record.kind === "tool" &&
 					profileWriteDetails(record.toolName, record.details)))
 		) {
-			record = { ...record, sourceEntryId: entry.id };
+			record = {
+				...record,
+				sourceEntryId: entry.id,
+				...(spanOrigin ? { spanOrigin } : {}),
+			};
 		}
 		if (record) incoming.push(freezeRecordDeep(record));
 	}
@@ -7746,7 +7812,6 @@ export function applyHistorySpan(
 			})
 		: state.records;
 
-	const placeholderId = collapsedSegmentId(spanStartId);
 	const existingById = new Map(backfilled.map((record) => [record.id, record]));
 	const existingPlaceholder = existingById.get(placeholderId);
 	const updatedById = new Map<string, TranscriptRecord>();
