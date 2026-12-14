@@ -122,7 +122,9 @@ const bundle = await build({
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { paintPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { LinkToolkit } from "./src/renderer/src/features/chat/canonical/link-toolkit";',
 			'export { SideConversationPane } from "./src/renderer/src/features/chat/components/canvas/side-conversation-pane";',
+			'export { rightCanvasTabLabel } from "./src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip";',
 			'export { ChatPage } from "./src/renderer/src/features/chat/components/chat-page";',
 			'export { sendSideMessage, useFailedSideSends } from "./src/renderer/src/features/chat/side-conversations";',
 			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
@@ -179,7 +181,9 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	LinkToolkit,
 	SideConversationPane,
+	rightCanvasTabLabel,
 	ChatPage,
 	useFailedSideSends,
 	Route,
@@ -2066,4 +2070,600 @@ test("a 300-character delta is on screen in the commit it arrives in and starts 
 	);
 	assert.equal(container.querySelector(".lo-stream-ink"), null);
 	assert.ok(container.textContent.includes(burst));
+});
+
+test("selection toolbar Start side conversation opens an unstarted draft with staged quote, focuses child composer, and upgrades cleanly on first send", async (t) => {
+	const rootId = "12345678sel1";
+	const forkedId = "12345678sel2";
+	const priorSessions = useCanonicalSessionsStore.getState();
+	const priorInputs = useConversationInputStore.getState();
+	const priorCanvas = useCanvasStore.getState();
+	useCanonicalSessionsStore.setState({
+		activeSessionId: rootId,
+		activeDraftKey: null,
+		sessionsById: { [rootId]: { title: "Main chat" } },
+	});
+	useConversationInputStore.getState().setComposerText(rootId, "Parent draft");
+	useCanvasStore.getState().resetConversationCanvas(rootId);
+
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, journal_order: 1, input_mode: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const rpcCalls = [];
+	let receiveSide;
+	window.api = {
+		desktop: {
+			stream: {
+				subscribe: (_args, fn) => {
+					receiveSide = fn;
+					return { dispose() {} };
+				},
+			},
+			request: async (req) => {
+				rpcCalls.push(req);
+				if (req.op === "capabilities") return ok(capabilities);
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (req.op === "sessions.history")
+					return ok({ entries: [], has_more: false, cursor_missing: false });
+				if (req.op === "sessions.get")
+					return ok({
+						type: "snapshot",
+						payload: {
+							frontend: {
+								epoch: "owner",
+								sequence: 1,
+								snapshot: {
+									...FRONTEND,
+									session_id: req.sessionId,
+									epoch: "owner",
+									sequence: 1,
+									live_events: [],
+									streaming: false,
+								},
+							},
+							history: { entries: [], has_more: false, cursor_missing: false },
+						},
+					});
+				if (req.op === "sessions.side.create") {
+					return ok({
+						data: {
+							type: "side_snapshot",
+							session_id: forkedId,
+							parent_id: req.sessionId,
+							cut_entry_id: "hidden-parent-cut",
+							first_child_seq: 10,
+						},
+					});
+				}
+				if (req.op === "sessions.message") return ok({});
+				return ok({});
+			},
+		},
+	};
+	t.after(() => {
+		window.getSelection()?.removeAllRanges();
+		Reflect.deleteProperty(window, "api");
+		useCanonicalSessionsStore.setState(priorSessions, true);
+		useConversationInputStore.setState(priorInputs, true);
+		useCanvasStore.setState(priorCanvas, true);
+	});
+
+	const mainRecords = recordsOf([
+		user("Ask about caching strategy"),
+		answer("The cache invalidation pipeline uses generational keys."),
+	]);
+	const selectSubstring = (node, substr) => {
+		const idx = node.textContent.indexOf(substr);
+		assert.ok(idx >= 0, `substring ${substr} not found in ${node.textContent}`);
+		const range = document.createRange();
+		range.setStart(node, idx);
+		range.setEnd(node, idx + substr.length);
+		range.getClientRects = () => [
+			{ top: 100, left: 40, right: 200, bottom: 120, width: 160, height: 20 },
+		];
+		range.getBoundingClientRect = () => ({
+			top: 100,
+			left: 40,
+			right: 200,
+			bottom: 120,
+			width: 160,
+			height: 20,
+		});
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		document.dispatchEvent(new window.Event("selectionchange"));
+	};
+
+	function Workspace({ sideEnabled }) {
+		const conv = useCanvasStore((s) => s.conversations[rootId]);
+		const activeTab = conv?.tabs.find((item) => item.id === conv.activeTabId);
+		return h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			h(
+				"div",
+				{ id: "main-pane" },
+				h(CanonicalTranscript, {
+					...props({ ...FRONTEND, session_id: rootId }, mainRecords),
+					conversationId: rootId,
+					waiting: false,
+					sideConversation: sideEnabled
+						? { rootId, parentId: rootId }
+						: undefined,
+				}),
+				h(MessageInput, {
+					conversationId: rootId,
+					paneHasSession: true,
+					messages: [],
+					isLoading: false,
+					onSendMessage: () => assert.fail("main composer must not submit"),
+				}),
+			),
+			activeTab?.kind === "side" &&
+				h(SideConversationPane, {
+					key: activeTab.id,
+					rootId,
+					tab: activeTab,
+					isSmallView: false,
+				}),
+		);
+	}
+
+	const { container, client, render } = await mount(t, Workspace);
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+
+	// 1. Gating: hidden when sideConversation target is absent (draft/remote/temp/unsupported).
+	await render({ sideEnabled: false });
+	const assistantTextNode = [
+		...container.querySelectorAll("#main-pane p"),
+	].find((p) => p.textContent.includes("generational keys"))?.firstChild;
+	assert.ok(assistantTextNode);
+	await act(async () => {
+		selectSubstring(assistantTextNode, "generational keys");
+	});
+	await flush();
+	const gatedToolbar = container.querySelector("[data-lo-quote-toolkit]");
+	assert.ok(
+		gatedToolbar,
+		"selection toolbar renders when prose is highlighted",
+	);
+	assert.equal(
+		gatedToolbar.querySelector('button[aria-label="Start side conversation"]'),
+		null,
+		"Start side conversation button is hidden when side conversations are unavailable",
+	);
+
+	// 2. Visible when sideConversation is enabled (both assistant AND user turns).
+	await render({ sideEnabled: true });
+	const sideBtn = container.querySelector(
+		'[data-lo-quote-toolkit] button[aria-label="Start side conversation"]',
+	);
+	assert.ok(
+		sideBtn,
+		"Start side conversation button appears on assistant selection",
+	);
+
+	// Also verify user turn offers Start side conversation (even though Quote is hidden).
+	const userTextNode = [...container.querySelectorAll("#main-pane p")].find(
+		(p) => p.textContent.includes("caching strategy"),
+	)?.firstChild;
+	assert.ok(userTextNode);
+	await act(async () => {
+		selectSubstring(userTextNode, "caching strategy");
+	});
+	await flush();
+	assert.ok(
+		container.querySelector(
+			'[data-lo-quote-toolkit] button[aria-label="Start side conversation"]',
+		),
+		"Start side conversation button also appears on user selection",
+	);
+
+	// Highlight assistant excerpt again and click Start side conversation.
+	await act(async () => {
+		selectSubstring(assistantTextNode, "generational keys");
+	});
+	await flush();
+	const assistantSideBtn = container.querySelector(
+		'[data-lo-quote-toolkit] button[aria-label="Start side conversation"]',
+	);
+	assert.ok(assistantSideBtn);
+	await act(async () => {
+		assistantSideBtn.click();
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	// Zero backend fork calls happened on click!
+	assert.equal(
+		rpcCalls.filter((c) => c.op === "sessions.side.create").length,
+		0,
+		"clicking Start side conversation must open a draft tab without creating a backend session",
+	);
+	const draftTab = useCanvasStore
+		.getState()
+		.conversations[rootId]?.tabs.find((item) => item.kind === "side");
+	assert.ok(
+		draftTab && draftTab.sessionId === null,
+		"draft side tab is active",
+	);
+	assert.equal(rightCanvasTabLabel(draftTab), "New side conversation");
+
+	// Draft pane is mounted, quote is staged in draft composer (not main), and focus is in draft composer.
+	const draftPane = container.querySelector("[data-side-draft]");
+	assert.ok(draftPane, "draft side pane mounted");
+	const mainField = container.querySelector(
+		'#main-pane textarea[role="combobox"]',
+	);
+	const draftField = draftPane.querySelector('textarea[role="combobox"]');
+	assert.equal(
+		mainField.value,
+		"Parent draft",
+		"main composer stays untouched",
+	);
+	assert.equal(
+		useConversationInputStore.getState().inputByConversation[draftTab.id]
+			?.replies?.[0]?.text,
+		"generational keys",
+		"highlighted excerpt is staged as inline quote in draft side composer",
+	);
+	assert.ok(
+		document.activeElement === draftField,
+		"focus lands in draft side composer, not main composer",
+	);
+	assert.equal(
+		draftField.selectionStart,
+		draftField.value.length,
+		"caret is positioned after staged inline quote",
+	);
+
+	// 3. Typing additional context and submitting forks ONCE, upgrades tab in place,
+	//    and shows ONLY the side turn even when a cold building snapshot lands.
+	const withContext = `${draftField.value}How do generations rotate?`;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			window.HTMLTextAreaElement.prototype,
+			"value",
+		).set.call(draftField, withContext);
+		draftField.setSelectionRange(withContext.length, withContext.length);
+		draftField.dispatchEvent(new window.Event("input", { bubbles: true }));
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await act(async () => {
+		draftField.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	assert.equal(
+		rpcCalls.filter((c) => c.op === "sessions.side.create").length,
+		1,
+		"first send forks parent exactly once",
+	);
+	const sentMsg = rpcCalls.find((c) => c.op === "sessions.message");
+	assert.ok(sentMsg, "first message sent to newly forked child session");
+	assert.equal(sentMsg.sessionId, forkedId);
+	assert.ok(sentMsg.text.includes("generational keys"));
+	assert.ok(sentMsg.text.includes("How do generations rotate?"));
+	assert.equal(
+		useCanvasStore.getState().conversations[rootId].activeTabId,
+		`side:${forkedId}`,
+		"draft tab upgraded in place to live side session",
+	);
+	assert.equal(container.querySelector("[data-side-draft]"), null);
+
+	// Cold building snapshot with inherited parent rows & collapsed_segment lands on the new side stream.
+	await act(async () => {
+		const frame = (seq, type, payload) =>
+			receiveSide({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: forkedId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			});
+		frame(1, "open", { subscription_id: "d".repeat(32), gap: false });
+		frame(2, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: 2,
+				snapshot: {
+					...FRONTEND,
+					session_id: forkedId,
+					epoch: "owner",
+					sequence: 2,
+					live_events: [],
+					streaming: true,
+				},
+			},
+			history: {
+				condensed: true,
+				condensed_state: "streaming",
+				journal_order_state: "building",
+				has_more: true,
+				cursor_missing: false,
+				entries: [
+					user("Inherited parent question"),
+					answer("Inherited parent answer"),
+				],
+				collapsed_segments: [
+					{
+						id: "seg-span:inh-1",
+						segment_key: "seg:inh-1",
+						first_id: "inh-1",
+						span_start_id: "inh-1",
+						span_end_id: "inh-2",
+						first_ts: TS + 1,
+						last_ts: TS + 2,
+						row_count: 2,
+						paintable_count: 2,
+						saw_work: true,
+						is_step: true,
+						closes_quietly: false,
+						quiet_close_id: null,
+						after_answer: false,
+						completed: true,
+						has_narration_rows: false,
+						all_cross_session: false,
+						label_kind: null,
+						action_count: 1,
+						failed_count: 0,
+						worked_seconds: 1,
+						partial: false,
+						complete: true,
+						cross_session_action_count: 0,
+						cross_session_worked_seconds: null,
+						action_buckets: [{ name: "bash", count: 1 }],
+						group: null,
+						internal: null,
+						media: [],
+						media_count: 0,
+						stamp_ts: TS + 2,
+						carries_turn_head: false,
+					},
+				],
+			},
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const liveSide = container.querySelector(`[data-side-session="${forkedId}"]`);
+	assert.ok(liveSide);
+	assert.ok(
+		liveSide.textContent.includes("How do generations rotate?"),
+		"child side question renders at top",
+	);
+	assert.ok(
+		!liveSide.textContent.includes("Inherited parent question"),
+		"inherited parent user row must never leak",
+	);
+	assert.ok(
+		!liveSide.textContent.includes("Inherited parent answer"),
+		"inherited parent answer must never leak",
+	);
+});
+
+test("LinkToolkit offers Start side conversation only when quoteAvailable is true and sideConversation is enabled", async (t) => {
+	const rootId = "12345678lnk1";
+	function LinkHost({ quoteAvailable, sideEnabled }) {
+		const turnRef = { current: null };
+		return h(
+			"div",
+			{
+				ref: (el) => {
+					turnRef.current = el;
+				},
+			},
+			h(
+				"a",
+				{
+					id: "test-link",
+					href: "https://example.com",
+					"data-lo-kind": "url",
+					"data-lo-target": "https://example.com",
+				},
+				"example.com",
+			),
+			h(LinkToolkitMount, { quoteAvailable, sideEnabled }),
+		);
+	}
+	function LinkToolkitMount({ quoteAvailable, sideEnabled }) {
+		const el = document.getElementById("test-link");
+		if (!el) return null;
+		return h(LinkToolkit, {
+			conversationId: rootId,
+			turnRef: { current: el.parentElement },
+			subject: el,
+			quoteAvailable,
+			onDismiss: () => {},
+			sideConversation: sideEnabled ? { rootId, parentId: rootId } : undefined,
+		});
+	}
+	const { container, render } = await mount(t, LinkHost);
+	await render({ quoteAvailable: false, sideEnabled: true });
+	await render({ quoteAvailable: false, sideEnabled: true });
+	assert.equal(
+		container.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Start side conversation"]',
+		),
+		null,
+		"hover-only link toolbar stays uncluttered without Start side conversation",
+	);
+	await render({ quoteAvailable: true, sideEnabled: true });
+	assert.ok(
+		container.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Start side conversation"]',
+		),
+		"selection inside link offers Start side conversation when enabled",
+	);
+	await render({ quoteAvailable: true, sideEnabled: false });
+	assert.equal(
+		container.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Start side conversation"]',
+		),
+		null,
+		"selection inside link hides Start side conversation when gated off",
+	);
+});
+
+test("SideConversationPane matches parent conversation typography via isSmallView (defaulting to body size, not hardcoded small)", async (t) => {
+	const rootId = "12345678typ1";
+	const sideId = "12345678typ2";
+	const tab = {
+		kind: "side",
+		id: `side:${sideId}`,
+		sessionId: sideId,
+		parentId: rootId,
+		cutEntryId: null,
+		firstChildSeq: 0,
+	};
+	const capabilities = {
+		desktop_available: true,
+		features: { side_conversations: 1, journal_order: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	let receive;
+	window.api = {
+		desktop: {
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+			request: async (req) => {
+				if (req.op === "capabilities") return ok(capabilities);
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (req.op === "sessions.history")
+					return ok({ entries: [], has_more: false, cursor_missing: false });
+				if (req.op === "sessions.get")
+					return ok({
+						type: "snapshot",
+						payload: {
+							frontend: {
+								epoch: "owner",
+								sequence: 1,
+								snapshot: {
+									...FRONTEND,
+									session_id: sideId,
+									epoch: "owner",
+									sequence: 1,
+									live_events: [],
+									streaming: false,
+								},
+							},
+							history: { entries: [], has_more: false, cursor_missing: false },
+						},
+					});
+				return ok({});
+			},
+		},
+	};
+	t.after(() => {
+		Reflect.deleteProperty(window, "api");
+	});
+	function Host({ isSmallView }) {
+		return h(
+			MemoryRouter,
+			{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+			h(SideConversationPane, { rootId, tab, isSmallView }),
+		);
+	}
+	const { container, client, render } = await mount(t, Host);
+	client.setQueryData(desktopKeys.capabilities, capabilities);
+	await render({ isSmallView: false });
+	await act(async () => {
+		const frame = (seq, type, payload) =>
+			receive({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: sideId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			});
+		frame(1, "open", { subscription_id: "e".repeat(32), gap: false });
+		frame(2, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: 2,
+				snapshot: {
+					...FRONTEND,
+					session_id: sideId,
+					epoch: "owner",
+					sequence: 2,
+					live_events: [],
+					streaming: false,
+				},
+			},
+			history: {
+				entries: [
+					{ ...user("Side user bubble"), journal_seq: 0 },
+					{ ...answer("Side assistant prose"), journal_seq: 1 },
+				],
+				journal_generation: "typ",
+				journal_order_state: "ready",
+				has_more: false,
+				cursor_missing: false,
+			},
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+	await flush();
+
+	const assistantMarkdown = container.querySelector(
+		'[data-record-kind="assistant"] .lo-markdown',
+	);
+	const userBubble = container.querySelector("[data-user-bubble]");
+	assert.ok(assistantMarkdown, "assistant markdown rendered");
+	assert.ok(userBubble, "user bubble rendered");
+	assert.equal(
+		assistantMarkdown.style.getPropertyValue("--md-font-size"),
+		"var(--text-body)",
+		"side conversation assistant prose uses --text-body (14px) matching parent",
+	);
+	assert.ok(
+		userBubble.className.includes("max-w-[85%]"),
+		`user bubble matches parent max-w-[85%] (got: ${userBubble.className})`,
+	);
+	assert.equal(
+		container.querySelector(".composer-dock-compact"),
+		null,
+		"side composer matches parent wide dock when isSmallView is false",
+	);
+
+	// Narrow parent column (`isSmallView: true`) steps side transcript + composer down together.
+	await render({ isSmallView: true });
+	assert.equal(
+		assistantMarkdown.style.getPropertyValue("--md-font-size"),
+		"var(--text-body-sm)",
+		"side conversation follows parent isSmallView=true down to --text-body-sm",
+	);
+	assert.ok(
+		userBubble.className.includes("max-w-[92%]"),
+		"user bubble follows parent isSmallView=true to max-w-[92%]",
+	);
+	assert.ok(
+		container.querySelector(".composer-dock-compact"),
+		"side composer follows parent isSmallView=true to compact dock",
+	);
 });

@@ -167,13 +167,24 @@ export function registerFallbackQuoteInserter(
 }
 
 /**
+ * Whether a live cursor-aware composer quote inserter is currently mounted for
+ * `conversationId`.
+ */
+export function hasComposerQuoteInserter(conversationId: string): boolean {
+	return quoteInserters.has(conversationId);
+}
+
+/**
  * Insert a quote inline into `conversationId`'s composer: routes through the
  * live mounted composer (cursor-aware) when active for that conversation, or
- * falls back to the conversation input store + `focusComposer()`.
+ * falls back to the conversation input store + `focusComposer()` (unless
+ * `options.focus === false`, e.g. staging into an unmounted canvas side tab so
+ * `focusComposer` does not fall back to the parent chat composer).
  */
 export function insertQuoteIntoComposer(
 	conversationId: string,
 	quote: InlineQuotePayload,
+	options?: { focus?: boolean },
 ): void {
 	const insert = quoteInserters.get(conversationId);
 	if (insert) {
@@ -181,7 +192,9 @@ export function insertQuoteIntoComposer(
 		return;
 	}
 	fallbackQuoteInserter?.(conversationId, quote);
-	focusComposer(conversationId);
+	if (options?.focus !== false) {
+		focusComposer(conversationId);
+	}
 }
 
 /**

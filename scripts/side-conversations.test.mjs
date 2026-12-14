@@ -12,7 +12,54 @@ const store = {
 	sessionsById: { root: { title: "Parent title" } },
 	inputByConversation,
 	setComposerText(id, text) {
-		inputByConversation[id] = { currentInput: text };
+		inputByConversation[id] = {
+			...(inputByConversation[id] ?? { replies: [], attachments: [] }),
+			currentInput: text,
+		};
+	},
+	insertInlineQuote(id, quote) {
+		const row = inputByConversation[id] ?? {
+			currentInput: "",
+			replies: [],
+			attachments: [],
+		};
+		const index = (row.replies?.length ?? 0) + 1;
+		inputByConversation[id] = {
+			...row,
+			currentInput: `${row.currentInput ? `${row.currentInput} ` : ""}[Quote #${index}] `,
+			replies: [...(row.replies ?? []), { ...quote, index }],
+		};
+	},
+	clearAll(id) {
+		delete inputByConversation[id];
+	},
+	returnInFlight(from, to) {
+		const source = inputByConversation[from];
+		if (!source) return;
+		inputByConversation[to] = {
+			...(inputByConversation[to] ?? {
+				currentInput: "",
+				replies: [],
+				attachments: [],
+			}),
+			currentInput: source.inFlight?.text ?? source.currentInput ?? "",
+			replies: source.inFlight?.replies ?? source.replies ?? [],
+			attachments: (source.inFlight?.attachments ?? []).map((path, i) => ({
+				id: `att-${i}`,
+				path,
+			})),
+		};
+		if (from !== to) delete inputByConversation[from];
+	},
+	settleInFlight(ids) {
+		for (const id of ids) {
+			if (inputByConversation[id]?.inFlight) {
+				inputByConversation[id] = {
+					...inputByConversation[id],
+					inFlight: undefined,
+				};
+			}
+		}
 	},
 	fetchSessions() {
 		calls.push({ op: "refresh" });
@@ -37,9 +84,12 @@ globalThis.sideFixtures = {
 		return "retracted";
 	},
 };
+const persistedWrites = [];
 globalThis.localStorage = {
 	getItem: () => null,
-	setItem: () => {},
+	setItem: (k, v) => {
+		persistedWrites.push([k, v]);
+	},
 	removeItem: () => {},
 };
 const FIXTURE_IMPORT =
@@ -49,7 +99,18 @@ const bundle = await build({
 	stdin: {
 		contents: `
         export * from "./src/renderer/src/features/chat/side-conversations";
-        export { EMPTY_TRANSCRIPT, appendPendingUser } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+        export {
+            EMPTY_TRANSCRIPT,
+            appendPendingUser,
+            applyEvent,
+            applyHistoryPage,
+            applyJournalOrderMetadata,
+        } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+        export {
+            journalLookupIds,
+            journalOrderRead,
+        } from "./src/renderer/src/features/chat/canonical/journal-order";
+        export { registerFallbackQuoteInserter } from "./src/renderer/src/features/chat/composer-field";
         export * from "./src/renderer/src/features/chat/components/slash-local-commands";
         export * from "./src/renderer/src/features/chat/components/slash-submit";
         export * from "./src/renderer/src/shared/store/canvas-store";
@@ -321,7 +382,20 @@ test("invisible cuts and reduced tool IDs do not leak inherited turns; pages who
 		mod.sideTranscript(history(inherited), side).transcript.records,
 		[],
 	);
-	assert.equal(mod.sideTranscript(history([child], true), side).atCut, false);
+	assert.equal(mod.sideTranscript(history([child], true), side).atCut, true);
+	assert.equal(
+		mod.sideTranscript(history([child], true), side).transcript.hasMore,
+		false,
+	);
+	const laterChild = { kind: "user", id: "later", journalSeq: 10 };
+	assert.equal(
+		mod.sideTranscript(history([laterChild], true), side).atCut,
+		false,
+	);
+	assert.equal(
+		mod.sideTranscript(history([laterChild], true), side).transcript.hasMore,
+		true,
+	);
 	assert.deepEqual(
 		mod.sideTranscript(
 			history(inherited.map(({ journalSeq, ...row }) => row)),
@@ -534,4 +608,560 @@ test("stale owner receipts never start prompts or normal forks", async () => {
 		calls.map((c) => c.op),
 		["sessions.side.create"],
 	);
+});
+
+const rawMsg = (id, role, text, ts, extra = {}) => ({
+	id,
+	ts,
+	type: "message",
+	payload: {
+		kind: "message",
+		role,
+		content: [{ text }],
+		...(role === "assistant" ? { stop_reason: "stop" } : {}),
+	},
+	...extra,
+});
+
+const collapsedSeg = (spanStartId, spanEndId, ts, extra = {}) => ({
+	id: `seg-span:${spanStartId}`,
+	segment_key: `seg:${spanStartId}`,
+	first_id: spanStartId,
+	span_start_id: spanStartId,
+	span_end_id: spanEndId,
+	first_ts: ts,
+	last_ts: ts + 1,
+	row_count: 3,
+	paintable_count: 2,
+	saw_work: true,
+	is_step: true,
+	closes_quietly: false,
+	quiet_close_id: null,
+	after_answer: false,
+	completed: true,
+	has_narration_rows: false,
+	all_cross_session: false,
+	label_kind: null,
+	action_count: 2,
+	failed_count: 0,
+	worked_seconds: 1,
+	partial: false,
+	complete: true,
+	cross_session_action_count: 0,
+	cross_session_worked_seconds: null,
+	action_buckets: [{ name: "bash", count: 2 }],
+	group: null,
+	internal: null,
+	media: [],
+	media_count: 0,
+	stamp_ts: ts + 1,
+	carries_turn_head: false,
+	...extra,
+});
+
+test("cold building snapshot with entries and collapsed_segments after paintPendingSend keeps only btw message at top with zero leaked history", () => {
+	const tab = mod.createSideCanvasTab(
+		"child-building",
+		"root",
+		"hidden-cut",
+		"My btw question",
+		10,
+	);
+	const admission = {
+		text: "My btw question",
+		input: { attachments: [], images: [], mode: "prompt", inputMode: "typed" },
+		requestId: "req-btw-1",
+		submittedAt: 2_000_000,
+		accepted: false,
+		error: null,
+	};
+	// 1. Optimistic pending send painted BEFORE the cold `"building"` snapshot.
+	let state = mod.appendPendingUser(
+		mod.EMPTY_TRANSCRIPT,
+		admission.requestId,
+		admission.text,
+		[],
+		admission.submittedAt,
+	);
+	// 2. Cold `"building"` snapshot arrives carrying inherited parent entries and
+	//    collapsed_segments with no journal_seq / first_seq / journal_generation.
+	state = mod.applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "streaming",
+			journal_order_state: "building",
+			has_more: true,
+			cursor_missing: false,
+			entries: [
+				rawMsg("p-u1", "user", "Parent prompt 1", 1000),
+				rawMsg("p-a1", "assistant", "Parent answer 1", 1005),
+				rawMsg("p-u2", "user", "Parent prompt 2", 1010),
+				rawMsg("p-a2", "assistant", "Parent answer 2", 1015),
+			],
+			collapsed_segments: [collapsedSeg("p-t1", "p-t2", 1002)],
+		},
+		{ authoritative: true },
+	);
+	// Canonical transcript must NOT pin the unplaced provisional echo above loaded history.
+	assert.equal(state.records.at(-1)?.id, admission.requestId);
+	assert.equal(
+		state.records.find((r) => r.id === admission.requestId)
+			?.sourceAdmissionAnchor,
+		"p-a2",
+	);
+	// Side conversation projection must show ONLY `[btw_message]`, zero inherited history, no Load earlier.
+	const coldView = mod.sideTranscript(state, tab, admission);
+	assert.deepEqual(
+		coldView.transcript.records.map((r) => r.id),
+		[admission.requestId],
+	);
+	assert.equal(coldView.atCut, true);
+	assert.equal(coldView.transcript.hasMore, false);
+
+	// 3. Partial `journal_order_ready` gives ONLY the new btw message its seq >= boundary
+	//    while inherited rows and collapsed_segments STILL lack ordinals.
+	const partialReady = mod.applyJournalOrderMetadata(
+		state,
+		{
+			entries: [],
+			has_more: true,
+			cursor_missing: false,
+			journal_generation: "g-child",
+			journal_order_state: "ready",
+			journal_ordinals: { [admission.requestId]: 10 },
+		},
+		mod.journalOrderRead(state),
+	);
+	const partialView = mod.sideTranscript(partialReady, tab, admission);
+	assert.deepEqual(
+		partialView.transcript.records.map((r) => r.id),
+		[admission.requestId],
+	);
+	assert.equal(partialView.atCut, true);
+	assert.equal(partialView.transcript.hasMore, false);
+
+	// Even if a synthetic/peer transcript placed `btw` ahead of unindexed inherited rows
+	// and collapsed_segments, `sideTranscript` must STILL refuse to leak them below it.
+	const invertedSource = {
+		...partialReady,
+		records: [
+			partialReady.records.find((r) => r.id === admission.requestId),
+			...partialReady.records.filter((r) => r.id !== admission.requestId),
+		],
+	};
+	invertedSource.index = new Map(
+		invertedSource.records.map((r, i) => [r.id, i]),
+	);
+	const invertedView = mod.sideTranscript(invertedSource, tab, admission);
+	assert.deepEqual(
+		invertedView.transcript.records.map((r) => r.id),
+		[admission.requestId],
+	);
+	assert.equal(invertedView.atCut, true);
+	assert.equal(invertedView.transcript.hasMore, false);
+});
+
+test("collapsed_segment journal-order repair resolves via spanStartId, never synthetic seg-span id", () => {
+	let state = mod.applyHistoryPage(
+		mod.EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "streaming",
+			journal_order_state: "building",
+			has_more: false,
+			cursor_missing: false,
+			entries: [
+				rawMsg("u-1", "user", "First", 1000),
+				rawMsg("a-1", "assistant", "Done", 1005),
+			],
+			collapsed_segments: [collapsedSeg("span-start-1", "span-end-1", 1002)],
+		},
+		{ authoritative: true },
+	);
+	const segBefore = state.records.find((r) => r.kind === "collapsed_segment");
+	assert.ok(segBefore);
+	assert.equal(segBefore.sourceEntryId, undefined);
+
+	const lookup = mod.journalLookupIds(state);
+	assert.ok(
+		lookup.includes("span-start-1"),
+		`expected spanStartId in lookup: ${JSON.stringify(lookup)}`,
+	);
+	assert.ok(
+		!lookup.includes("seg-span:span-start-1"),
+		`synthetic seg-span id must never be requested: ${JSON.stringify(lookup)}`,
+	);
+
+	state = mod.applyJournalOrderMetadata(
+		state,
+		{
+			entries: [],
+			has_more: false,
+			cursor_missing: false,
+			journal_generation: "g-repaired",
+			journal_order_state: "ready",
+			journal_ordinals: {
+				"u-1": 0,
+				"span-start-1": 1,
+				"a-1": 2,
+			},
+		},
+		mod.journalOrderRead(state),
+	);
+	const segAfter = state.records.find((r) => r.kind === "collapsed_segment");
+	assert.equal(segAfter.journalSeq, 1);
+	assert.equal(segAfter.firstSeq, 1);
+	assert.equal(segAfter.journalGeneration, "g-repaired");
+	assert.equal(segAfter.sourceEntryId, undefined);
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u-1", "seg-span:span-start-1", "a-1"],
+	);
+});
+
+test("multi-turn side conversation before journal_order settles preserves turn 1 and reply with zero inherited history", async () => {
+	const sessionId = "child-multiturn";
+	const tab = mod.createSideCanvasTab(
+		sessionId,
+		"root",
+		"hidden-cut",
+		undefined,
+		20,
+	);
+	request = () => ({});
+	await sendSideMessage(sessionId, "First side prompt");
+	const firstAdmission = useSideAdmissions.getState()[sessionId];
+	const req1 = firstAdmission.requestId;
+
+	let state = mod.appendPendingUser(
+		mod.EMPTY_TRANSCRIPT,
+		req1,
+		"First side prompt",
+		[],
+		firstAdmission.submittedAt,
+	);
+	// Cold building snapshot with inherited parent rows.
+	state = mod.applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "streaming",
+			journal_order_state: "building",
+			has_more: true,
+			cursor_missing: false,
+			entries: [
+				rawMsg("parent-1", "user", "Inherited user", 1000),
+				rawMsg("parent-2", "assistant", "Inherited answer", 1005),
+			],
+			collapsed_segments: [collapsedSeg("parent-seg-s", "parent-seg-e", 1002)],
+		},
+		{ authoritative: true },
+	);
+	// Live turn 1 echoes and assistant reply arrive before journal_order settles.
+	state = mod.applyEvent(
+		state,
+		{
+			type: "message_start",
+			message: {
+				id: req1,
+				role: "user",
+				content: [{ text: "First side prompt" }],
+			},
+		},
+		2_000_010,
+	);
+	state = mod.applyEvent(
+		state,
+		{
+			type: "message_start",
+			message: {
+				id: "child-a1",
+				role: "assistant",
+				content: [{ text: "First side reply" }],
+			},
+		},
+		2_000_020,
+	);
+	state = mod.applyEvent(
+		state,
+		{
+			type: "message_end",
+			message: {
+				id: "child-a1",
+				role: "assistant",
+				content: [{ text: "First side reply" }],
+				stop_reason: "stop",
+			},
+		},
+		2_000_030,
+	);
+	// Reconnect building snapshot merges durable copies over live turn 1 rows.
+	state = mod.applyHistoryPage(
+		state,
+		{
+			journal_order_state: "building",
+			has_more: true,
+			cursor_missing: false,
+			entries: [
+				rawMsg("parent-1", "user", "Inherited user", 1000),
+				rawMsg("parent-2", "assistant", "Inherited answer", 1005),
+				rawMsg(req1, "user", "First side prompt", 2000),
+				rawMsg("child-a1", "assistant", "First side reply", 2001),
+			],
+		},
+		{ authoritative: true },
+	);
+
+	// Send turn 2 before journal_order has settled.
+	await sendSideMessage(sessionId, "Second side prompt");
+	const secondAdmission = useSideAdmissions.getState()[sessionId];
+	const req2 = secondAdmission.requestId;
+	state = mod.appendPendingUser(
+		state,
+		req2,
+		"Second side prompt",
+		[],
+		secondAdmission.submittedAt,
+	);
+
+	const view = mod.sideTranscript(state, tab, secondAdmission);
+	assert.deepEqual(
+		view.transcript.records.map((r) => r.id),
+		[req1, "child-a1", req2],
+	);
+	assert.equal(view.atCut, true);
+	assert.equal(view.transcript.hasMore, false);
+});
+
+test("reopening an existing side conversation while building reveals post-cut turns via visible cutEntryId (including collapsed spanEndId) and promotion reveals full history", () => {
+	// 1. Visible cutEntryId on a collapsed_segment.spanEndId while unindexed (`building`).
+	const tabWithSpanCut = mod.createSideCanvasTab(
+		"reopen-span",
+		"root",
+		"cut-span-end",
+		undefined,
+		15,
+	);
+	const buildingState = mod.applyHistoryPage(
+		mod.EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "streaming",
+			journal_order_state: "building",
+			has_more: true,
+			cursor_missing: false,
+			entries: [
+				rawMsg("p-u", "user", "Parent", 1000),
+				rawMsg("c-u", "user", "Child Q", 2000),
+				rawMsg("c-a", "assistant", "Child A", 2005),
+			],
+			collapsed_segments: [
+				collapsedSeg("cut-span-start", "cut-span-end", 1005),
+			],
+		},
+		{ authoritative: true },
+	);
+	const spanReopen = mod.sideTranscript(buildingState, tabWithSpanCut);
+	assert.deepEqual(
+		spanReopen.transcript.records.map((r) => r.id),
+		["c-u", "c-a"],
+	);
+	assert.equal(spanReopen.atCut, true);
+	assert.equal(spanReopen.transcript.hasMore, false);
+
+	// 2. Invisible cutEntryId while building fails closed (zero leaked parent rows)
+	//    until journal_order settles, then shows only child turns.
+	const tabWithHiddenCut = mod.createSideCanvasTab(
+		"reopen-hidden",
+		"root",
+		"session_state_hidden",
+		undefined,
+		15,
+	);
+	assert.deepEqual(
+		mod.sideTranscript(buildingState, tabWithHiddenCut).transcript.records,
+		[],
+	);
+	const settledState = mod.applyJournalOrderMetadata(
+		buildingState,
+		{
+			entries: [],
+			has_more: true,
+			cursor_missing: false,
+			journal_generation: "g-reopen",
+			journal_order_state: "ready",
+			journal_ordinals: {
+				"p-u": 0,
+				"cut-span-start": 1,
+				"c-u": 15,
+				"c-a": 16,
+			},
+		},
+		mod.journalOrderRead(buildingState),
+	);
+	const settledReopen = mod.sideTranscript(settledState, tabWithHiddenCut);
+	assert.deepEqual(
+		settledReopen.transcript.records.map((r) => r.id),
+		["c-u", "c-a"],
+	);
+	assert.equal(settledReopen.atCut, true);
+	assert.equal(settledReopen.transcript.hasMore, false);
+
+	// 3. Promoting to a full conversation (`tab = undefined`) shows complete parent + child history.
+	const promoted = mod.sideTranscript(settledState, undefined);
+	assert.deepEqual(
+		promoted.transcript.records.map((r) => r.id),
+		["p-u", "seg-span:cut-span-start", "c-u", "c-a"],
+	);
+});
+
+test("draft side conversation opens without backend fork, stages quote, cleans up on close, and upgrades atomically on first send", async () => {
+	calls.length = 0;
+	mod.registerFallbackQuoteInserter((id, quote) =>
+		store.insertInlineQuote(id, quote),
+	);
+	const rootId = "draft-root";
+	store.activeSessionId = rootId;
+	store.activeDraftKey = null;
+	const visibility = [];
+	mod.registerRightCanvasOpenHandler((open) => visibility.push(open));
+	useCanvasStore.getState().resetConversationCanvas(rootId);
+	useCanvasStore.getState().openCanvasTab(rootId, mod.FILES_CANVAS_TAB);
+
+	// 1. Open draft side tab with quote -> zero backend requests!
+	const draft1 = mod.openDraftSideConversation(rootId, rootId, {
+		id: "q-1",
+		text: "Highlighted excerpt",
+		sourceRecordId: "rec-1",
+	});
+	assert.equal(mod.isDraftSideCanvasTab(draft1), true);
+	assert.equal(draft1.sessionId, null);
+	assert.equal(calls.length, 0, "opening a draft side tab must not fork");
+	assert.equal(visibility.at(-1), true);
+	assert.equal(
+		useCanvasStore.getState().conversations[rootId].activeTabId,
+		draft1.id,
+	);
+	const lastCanvasPersist = persistedWrites
+		.filter(([k]) => k === "canvas-store")
+		.at(-1)?.[1];
+	if (lastCanvasPersist) {
+		const parsed = JSON.parse(lastCanvasPersist);
+		const persistedTabs = parsed.state?.conversations?.[rootId]?.tabs ?? [];
+		assert.equal(
+			persistedTabs.some((t) => t.id === draft1.id),
+			false,
+			"draft side tabs must never be persisted to localStorage",
+		);
+	}
+	assert.equal(
+		inputByConversation[draft1.id].replies[0].text,
+		"Highlighted excerpt",
+	);
+	assert.equal(
+		inputByConversation[draft1.id].replies[0].sourceRecordId,
+		"rec-1",
+	);
+	assert.equal(mod.takeSideFocus(rootId, draft1), true);
+	assert.equal(
+		mod.takeSideFocus(rootId, draft1),
+		false,
+		"focus handoff is one-shot",
+	);
+
+	// 2. Non-empty draft is NOT reused; a new empty draft IS reused.
+	const draft2 = mod.openDraftSideConversation(rootId, rootId);
+	assert.notEqual(draft2.id, draft1.id);
+	const reusedDraft2 = mod.openDraftSideConversation(rootId, rootId, {
+		id: "q-2",
+		text: "Second excerpt",
+	});
+	assert.equal(reusedDraft2.id, draft2.id);
+
+	// 3. Closing draft2 removes its input draft and triggers zero backend calls.
+	useCanvasStore.getState().closeCanvasTab(rootId, draft2.id);
+	assert.equal(inputByConversation[draft2.id], undefined);
+	assert.equal(calls.length, 0);
+
+	// 4. First send failure on `sessions.side.create` preserves draft and retries with identical requestId.
+	const createIds = [];
+	let failCreate = true;
+	request = ({ op, sessionId, requestId }) => {
+		if (op === "sessions.side.create") {
+			createIds.push(requestId);
+			if (failCreate) throw new Error("temporary create error");
+			return {
+				data: {
+					type: "side_snapshot",
+					session_id: "forked-from-draft",
+					parent_id: sessionId,
+					cut_entry_id: "cut-draft",
+					first_child_seq: 12,
+				},
+			};
+		}
+		if (op === "sessions.message") return {};
+		throw new Error(`unexpected op ${op}`);
+	};
+	await assert.rejects(
+		mod.submitDraftSideMessage(rootId, draft1, "Explain this quote"),
+	);
+	assert.ok(
+		useCanvasStore
+			.getState()
+			.conversations[rootId].tabs.some((t) => t.id === draft1.id),
+		"draft tab stays open when create fails",
+	);
+	assert.ok(
+		inputByConversation[draft1.id],
+		"draft composer content stays intact",
+	);
+
+	// Retry succeeds: reuses same idempotent create requestId, upgrades tab IN PLACE at index 1, sends message.
+	failCreate = false;
+	const ok = await mod.submitDraftSideMessage(
+		rootId,
+		draft1,
+		"Explain this quote",
+		{
+			attachments: [],
+			images: [],
+			mode: "prompt",
+			inputMode: "typed",
+			onEchoPainted: () => {
+				inputByConversation[draft1.id] = {
+					currentInput: "",
+					replies: [],
+					attachments: [],
+					inFlight: {
+						text: "Explain this quote",
+						attachments: [],
+						replies: [],
+					},
+				};
+			},
+		},
+		"Explain this quote",
+	);
+	assert.equal(ok, true);
+	assert.equal(createIds.length, 2);
+	assert.equal(createIds[0], createIds[1], "create retry reuses requestId");
+	const convAfter = useCanvasStore.getState().conversations[rootId];
+	assert.deepEqual(
+		convAfter.tabs.map((t) => t.id),
+		["files", "side:forked-from-draft"],
+		"draft tab upgrades in place preserving exact tab order",
+	);
+	assert.equal(convAfter.activeTabId, "side:forked-from-draft");
+	assert.equal(
+		inputByConversation[draft1.id],
+		undefined,
+		"retired draft input key is cleaned up after send settles",
+	);
+	const sentCall = calls.find((c) => c.op === "sessions.message");
+	assert.equal(sentCall.sessionId, "forked-from-draft");
+	assert.equal(sentCall.text, "Explain this quote");
+
+	store.activeSessionId = "root";
 });
