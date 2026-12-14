@@ -123,6 +123,31 @@ export const isLiveOnlyRecord = (
 ): boolean =>
 	isLiveOnlyId(record.id) || isEphemeralNestedToolRecord(record, callOwners);
 
+/**
+ * Busy work can still enter before the echo after the press. Read its final
+ * predecessor when it registers or first gets a position, not on each live
+ * insertion: streaming the old turn must not keep replacing the user row.
+ * A still-held sibling can drain in either order, so is never a proof gap.
+ */
+export function sendPredecessor(
+	state: TranscriptState,
+	before = state.records.length,
+) {
+	if (!state.journalMode) return undefined;
+	for (let index = before - 1; index >= 0; index--) {
+		const row = state.records[index];
+		if (
+			(row.kind === "user" && row.provisional) ||
+			isLiveOnlyId(row.id) ||
+			isReusableComposeId(row.id) ||
+			isUnboundNestedToolRecord(row, state.journalCallOwners)
+		)
+			continue;
+		return row.id;
+	}
+	return undefined;
+}
+
 /** Compose slots repeat across steps; only a promoted call id names the call. */
 export const isReusableComposeId = (id: string): boolean =>
 	id.startsWith("tool:compose:");
@@ -373,14 +398,73 @@ export function rememberJournalCalls(
 function stampArrival(
 	records: TranscriptRecord[],
 	placed: (record: TranscriptRecord) => boolean,
-	local = false,
-	callOwners?: ReadonlyMap<string, string>,
+	state: TranscriptState,
+	peerPosition?: (record: TranscriptRecord) => number | undefined,
 ): boolean {
+	const local = !state.journalPeerSource;
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
 	let previous: TranscriptRecord | undefined;
+	// A partial read can lend a later press's visual rank to its neighbour.
+	// Once the block gets its real positions, its live reply belongs behind
+	// the last *source* user, not necessarily the last painted one. Repair
+	// the witness itself so subsequent deltas and descendants agree.
+	const sends = state.echoCandidates?.length
+		? new Set(state.echoCandidates)
+		: undefined;
+	let latest: TranscriptRecord | undefined;
+	let latestSeq = -1;
+	let tailSeq: number | undefined;
+	let predecessor: string | undefined;
 	for (let i = 0; i < records.length; i++) {
-		const record = records[i];
+		let record = records[i];
+		if (record.kind === "user" && sends?.has(record.id)) {
+			tailSeq = peerPosition
+				? peerPosition(record)
+				: placed(record)
+					? record.journalSeq
+					: undefined;
+			if (tailSeq !== undefined) {
+				// A fact can arrive before registration or body. Resolve the
+				// busy boundary once per run, without admitting any peer body.
+				const prior = state.records[state.index.get(record.id) ?? -1];
+				if (
+					prior?.kind === "user" &&
+					prior.busyEcho &&
+					record.sourcePrecedes === undefined
+				) {
+					predecessor ??= sendPredecessor(state, state.index.get(record.id));
+					if (
+						predecessor !== undefined &&
+						predecessor !== record.sourceAdmissionAnchor
+					) {
+						record = { ...record, sourceAdmissionAnchor: predecessor };
+						records[i] = record;
+						changed = true;
+					}
+				}
+				if (tailSeq > latestSeq) {
+					latest = record;
+					latestSeq = tailSeq;
+				}
+			}
+		} else if (latest) {
+			if (
+				tailSeq !== undefined &&
+				latestSeq > tailSeq &&
+				previous &&
+				(record.kind === "assistant" || record.kind === "tool") &&
+				!placed(record) &&
+				record.sourceAdmissionAnchor === previous.id
+			) {
+				record = stampBehind(record, latest, local);
+				records[i] = record;
+				changed = true;
+			}
+			latest = undefined;
+			latestSeq = -1;
+			predecessor = undefined;
+		}
 		if (record.kind === "user" && record.provisional === true) {
 			// Busy continuations enter before their pending sends in `upsert`.
 			// A row actually admitted after an echo must follow it, including
@@ -416,7 +500,9 @@ function stampArrival(
 		// Unbound live nested `eval` sub-calls have no journal coordinate yet (and
 		// ordinary ones never receive one). Keep `previous` on the last non-nested
 		// row in the local lane so later arrivals never chain onto a transient row.
-		if (!(local && isUnboundNestedToolRecord(records[i], callOwners))) {
+		if (
+			!(local && isUnboundNestedToolRecord(records[i], state.journalCallOwners))
+		) {
 			previous = records[i];
 		}
 	}
@@ -705,8 +791,9 @@ function precedesFloor(
  * (QA round 2 N1). Keep the coordinate as a fact, but rank the live arrival by
  * its chain until all earlier arrivals in that chain are placed. Durable rows
  * loaded without an arrival anchor keep their authoritative order immediately.
- * Only local order can step past renderer-only projections. Peer facts still
- * wait on the raw arrival chain, without changing body provenance or facts.
+ * Neither lane can ever get an ordinal for a renderer-only notice. Follow
+ * its predecessor so real gaps still block. Peer tools (including compose
+ * slots) keep their stricter raw-chain and body admission rules.
  */
 function gapSafeCoordinates(
 	byId: ReadonlyMap<string, TranscriptRecord>,
@@ -743,9 +830,10 @@ function gapSafeCoordinates(
 			}
 			if (
 				raw(at) === undefined &&
+				!isLiveOnlyId(at.id) &&
 				!(
 					local &&
-					(isLiveOnlyRecord(at, callOwners) ||
+					(isEphemeralNestedToolRecord(at, callOwners) ||
 						isUnboundNestedToolRecord(at, callOwners))
 				)
 			) {
@@ -1170,8 +1258,7 @@ export function journalOrderedRecords(
 	// An unplaced row keeps the slot its ARRIVAL gave it; see `stampArrival`.
 	const isPlaced = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, isPlaced, true, state.journalCallOwners))
-		changed = true;
+	if (stampArrival(records, isPlaced, state)) changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
 	const seqOf = gapSafeCoordinates(
@@ -1433,7 +1520,10 @@ function journalOrderedPeerRecords(
 	// placed by a FACT alone is stamped too (harmless: its own coordinate wins).
 	const admittedBody = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, admittedBody)) changed = true;
+	if (
+		stampArrival(records, admittedBody, state, (record) => factFor(record)?.seq)
+	)
+		changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
 	/*

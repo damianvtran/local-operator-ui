@@ -2137,6 +2137,170 @@ for (const peerSource of [false, true]) {
 		});
 	const send = (state, id) =>
 		R.appendPendingUser(state, id, id, [], 101_000, [], true);
+	const register = (state, id) => R.applyEvent(state, startMessage(id, "user"));
+	const notice = {
+		type: "subagent_end",
+		job_id: "task",
+		label: "Research",
+		status: "finished",
+	};
+	const work = (state) =>
+		R.applyEvent(R.applyEvent(state, startMessage("work")), {
+			type: "message_end",
+			message: msg("work", "assistant"),
+		});
+	const reply = (state) =>
+		R.applyEvent(R.applyEvent(state, startMessage("reply")), {
+			type: "message_update",
+			message: msg("reply", "assistant"),
+			delta: "answer",
+		});
+	const proofs = {
+		positions: (state, entries) =>
+			R.applyEvent(state, {
+				type: "journal_order_ready",
+				journal_generation: "scope-A",
+				rows: entries.map(({ id, journal_seq, payload }) => ({
+					id,
+					journal_seq,
+					role: payload.role,
+				})),
+			}),
+		page: (state, entries) =>
+			R.applyHistoryPage(state, page(entries), {
+				authoritative: true,
+				peerSource,
+			}),
+		...(peerSource && {
+			payload: (state, entries) =>
+				R.applyPeerSourcePayload(state, page(entries)),
+		}),
+	};
+	for (const [source, prove] of Object.entries(proofs)) {
+		test(`${lane} ${source}: a live reply follows both registered users when their source order reverses`, () => {
+			let state = send(send(open(), "a"), "b");
+			state = prove(register(state, "b"), [row("b", 2)]);
+			state = reply(register(state, "a"));
+			assert.deepEqual(ids(state), ["before", "a", "b", "reply"]);
+			for (const seq of [1, 3]) {
+				const users = seq === 1 ? ["a", "b"] : ["b", "a"];
+				const expected = ["before", ...users, "reply"];
+				const proven = prove(state, [row("a", seq)]);
+				assert.deepEqual(ids(proven), expected);
+				const ended = R.applyEvent(proven, {
+					type: "message_end",
+					message: msg("reply", "assistant", "answer"),
+				});
+				assert.equal(ended.index, proven.index);
+				assert.deepEqual(ids(ended), expected);
+				assert.deepEqual(
+					ids(
+						proofs.positions(ended, [
+							row("reply", 4, 99, msg("reply", "assistant")),
+						]),
+					),
+					expected,
+				);
+			}
+		});
+		test(`${lane} ${source}: a continuation between presses precedes both users through partial and batched reads`, () => {
+			const presses = send(work(send(open(), "a")), "b");
+			const live = reply(register(register(presses, "a"), "b"));
+			const expected = ["before", "work", "a", "b", "reply"];
+			const a = row("a", 2);
+			const b = row("b", 3);
+			const answer = row("reply", 4, 104, msg("reply", "assistant"));
+			for (const batches of [
+				[[a], [b]],
+				[[b], [a]],
+				[[a, b]],
+				[[answer], [b, a]],
+			]) {
+				let state = live;
+				for (const batch of batches) {
+					state = prove(state, batch);
+					assert.deepEqual(ids(state), expected);
+				}
+				for (const [id, seq] of [
+					["reply", 4],
+					["work", 1],
+				]) {
+					state = proofs.positions(state, [
+						row(id, seq, 100, msg(id, "assistant")),
+					]);
+					assert.deepEqual(ids(state), expected);
+				}
+			}
+		});
+	}
+	test(`${lane}: a missing middle position cannot strand the reply behind the wrong sibling`, () => {
+		let state = send(send(send(open(), "a"), "b"), "c");
+		state = confirm(register(state, "c"), "c", 3);
+		state = reply(register(register(state, "b"), "a"));
+		state = confirm(state, "a", 4);
+		const expected = ["before", "b", "c", "a", "reply"];
+		assert.deepEqual(ids(state), expected);
+		state = confirm(state, "b", 2);
+		assert.deepEqual(ids(state), expected);
+		// The reply's own position, when known, overrides the live inference.
+		state = proofs.positions(state, [
+			row("reply", 1, 101, msg("reply", "assistant")),
+		]);
+		assert.deepEqual(ids(state), ["before", "reply", "b", "c", "a"]);
+	});
+	test(`${lane}: a live notice does not split parallel calls at a busy press`, () => {
+		const tool = (id) => ({
+			type: "tool_execution_start",
+			tool_call_id: id,
+			tool_name: "read",
+			args: { path: "a.ts" },
+		});
+		let state = send(R.applyEvent(open(), tool("one")), "a");
+		const pending = state.records.at(-1);
+		state = R.applyEvent(R.applyEvent(state, notice), tool("two"));
+		const expected = ["before", "tool:one", "subagent:task", "tool:two", "a"];
+		assert.deepEqual(ids(state), expected);
+		assert.equal(state.records.at(-1), pending);
+		const otherTurn = R.applyEvent(register(state, "other"), tool("three"));
+		assert.deepEqual(ids(otherTurn), [...expected, "other", "tool:three"]);
+		state = R.applyEvent(register(state, "a"), tool("three"));
+		assert.deepEqual(ids(state), [...expected, "tool:three"]);
+	});
+	if (peerSource) {
+		test("peer: verified users can reorder behind fact-placed work following a transient notice", () => {
+			let state = send(send(work(R.applyEvent(open(), notice)), "a"), "b");
+			state = reply(register(register(state, "b"), "a"));
+			const bodies = [
+				row("b", 2),
+				row("a", 3),
+				row("reply", 4, 104, msg("reply", "assistant")),
+			];
+			state = proofs.positions(state, [
+				row("work", 1, 101, msg("work", "assistant")),
+				...bodies,
+			]);
+			for (const id of ["a", "b"])
+				assert.equal(state.records[state.index.get(id)].provisional, true);
+			state = proofs.payload(state, bodies);
+			assert.deepEqual(ids(state), [
+				"before",
+				"subagent:task",
+				"work",
+				"b",
+				"a",
+				"reply",
+			]);
+			assert.equal(
+				state.records[state.index.get("work")].journalSeq,
+				undefined,
+			);
+			for (const { id, journal_seq } of bodies)
+				assert.equal(
+					state.records[state.index.get(id)].journalSeq,
+					journal_seq,
+				);
+		});
+	}
 	test(`${lane}: live work stays together across a busy press and an owner restatement starts the reply chain`, () => {
 		let state = R.applyEvent(open(), startMessage("running"));
 		state = R.appendPendingUser(state, "first", "first", [], 101_000);
