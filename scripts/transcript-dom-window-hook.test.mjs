@@ -221,6 +221,50 @@ test("the first tail projection skips distant mounts but keeps state leases and 
 	}
 });
 
+test("a leading page projects the present passage and contiguous overscan before the first virtual refresh", async (t) => {
+	const height = window.innerHeight;
+	window.innerHeight = 100;
+	t.after(() => {
+		window.innerHeight = height;
+	});
+	const cuts = [];
+	const layout = {
+		begin() {},
+		commit: () => true,
+		heldId: () => null,
+		captureMutation: (prepend) =>
+			prepend
+				? {
+						sample: { id: "r40", viewportOffset: 0, extent: 480 },
+						commit() {
+							cuts.push(
+								Array.from(
+									document.querySelectorAll("[data-lo-entry-key]"),
+									(el) => el.dataset.loEntryKey,
+								),
+							);
+						},
+					}
+				: null,
+	};
+	const view = await mounted(false, layout, entries.slice(36));
+	t.after(view.close);
+	view.host.querySelector("[data-region]").scrollTop = -300;
+	await act(async () =>
+		view.root.render(
+			React.createElement(Harness, {
+				entries,
+				layout,
+				requested: true,
+				startAtTail: true,
+				report: () => {},
+			}),
+		),
+	);
+	// Reaching the right window only on the second commit can flash a spacer.
+	assert.deepEqual(cuts, [entries.slice(35, 50).map((row) => row.key)]);
+});
+
 test("a measured hidden pane drops the provisional tail until resize or a new session", async (t) => {
 	let hidden = true;
 	const proto = window.HTMLElement.prototype;

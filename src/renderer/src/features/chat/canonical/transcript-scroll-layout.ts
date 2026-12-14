@@ -1,7 +1,14 @@
 import type { AnchorSample } from "./scroll-paging";
 import { layoutTransactionDrift } from "./transcript-dom-window";
 
+/** A single render's visible passage, never a retained transaction/hold. */
+type MutationSnapshot = {
+	sample: AnchorSample;
+	commit: () => void;
+};
+
 export type ScrollLayoutCoordinator = {
+	captureMutation?: (prepend: boolean) => MutationSnapshot | null;
 	/** Capture before mutating nodes/spacers. The pager's existing hold wins. */
 	begin: () => void;
 	/** Residual correction after browser anchoring, including net-zero extent changes. */
@@ -30,6 +37,7 @@ export type ScrollLayoutCoordinator = {
  * invalidates the whole batch instead of being undone by a stale layout sample.
  */
 export function createScrollLayoutCoordinator(options: {
+	captureMutation?: ScrollLayoutCoordinator["captureMutation"];
 	held: () => AnchorSample | null;
 	sample: () => AnchorSample | null;
 	measure: (id: string) => AnchorSample | null;
@@ -57,6 +65,7 @@ export function createScrollLayoutCoordinator(options: {
 		tail: boolean;
 	} | null = null;
 	return {
+		captureMutation: options.captureMutation,
 		nativeKeyActive: options.nativeKeyActive,
 		begin() {
 			if (options.suspended?.()) return;

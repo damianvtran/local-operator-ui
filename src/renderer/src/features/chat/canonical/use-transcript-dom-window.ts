@@ -207,6 +207,7 @@ export function useTranscriptDomWindow({
 	faultRef.current = fault;
 	const generation = useRef(sessionKey);
 	const committedSession = useRef(sessionKey);
+	const committedEntries = useRef(entries);
 	const descriptorIndex = useMemo(() => {
 		const map = new Map<
 			string,
@@ -339,6 +340,21 @@ export function useTranscriptDomWindow({
 		});
 		return map;
 	}, [entries]);
+	// Only a leading insertion in the committed session can move the origin.
+	// Sample at render, not when history was requested: a subsequent gesture
+	// may already have moved to another passage, even in the intrinsic pane.
+	const previous = committedEntries.current;
+	const first = previous[0];
+	const prepend =
+		entries.length > previous.length &&
+		first !== undefined &&
+		(descriptorIndex.get(first.key)?.index ?? 0) > 0;
+	const mutation =
+		contentPresent && committedSession.current === sessionKey
+			? layout.captureMutation?.(prepend)
+			: null;
+	const passage =
+		prepend && mutation ? recordToEntry.get(mutation.sample.id) : undefined;
 	// Capture BEFORE projecting leases/ranges. Beginning only after projection
 	// can choose a row the projection has just scheduled for unmount.
 	if (requested) {
@@ -481,7 +497,11 @@ export function useTranscriptDomWindow({
 	// unmounts a live echo or DOM Range even if the next commit repairs the view.
 	const { tailInset } = viewportRef.current;
 	let bottom = viewport.bottom;
-	if (restoring && restoreAnchor) {
+	if (passage !== undefined && mutation) {
+		// An isolated id lease still leaves spacers across the viewport. Project
+		// normal contiguous overscan around the surviving row on this first cut.
+		bottom = prefix[passage] - mutation.sample.viewportOffset + sliceHeight;
+	} else if (restoring && restoreAnchor) {
 		// Only choose the surrounding slots here. The scroll write uses the
 		// actual record's DOM rect, not the slot estimate (a slot may group rows).
 		bottom = prefix[restoreIndex] - restoreAnchor.offsetPx + sliceHeight;
@@ -562,6 +582,13 @@ export function useTranscriptDomWindow({
 	// balances 1:1 even when the 16-dep measurement effect below skips.
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
+		committedEntries.current = entries;
+		if (!prepend || passage !== undefined) mutation?.commit();
+		if (passage !== undefined) {
+			// The old viewport state uses the pre-insertion prefix. Publish the
+			// corrected coordinates even if the projection was already exact.
+			viewportRef.current = EMPTY_VIEWPORT;
+		}
 		if (requested && contentPresent) {
 			// A full fallback just committed. Only if this model no longer owns
 			// the id AND the DOM confirms its absence may the pager forget it.
