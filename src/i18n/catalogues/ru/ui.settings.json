@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "Продолжить редактирование",
 	"ui.settings.personal_profile.edit": "Изменить профиль",
 	"ui.settings.personal_profile.description_lines": "Не более {count} строк.",
-	"ui.settings.personal_profile.field_too_long": "Не более {count} символов."
+	"ui.settings.personal_profile.field_too_long": "Не более {count} символов.",
+	"ui.settings.aida_guide.title": "Осваивайте и оптимизируйте работу с {name}",
+	"ui.settings.aida_guide.description": "{name} — ваш главный проводник в Local Operator. Спросите её, как настроить плагины, собрать команды агентов, импортировать разговоры или оптимизировать рабочий процесс.",
+	"ui.settings.aida_guide.action": "Спросить {name}"
 }

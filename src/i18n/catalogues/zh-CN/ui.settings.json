@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "继续编辑",
 	"ui.settings.personal_profile.edit": "编辑资料",
 	"ui.settings.personal_profile.description_lines": "最多输入{count}行。",
-	"ui.settings.personal_profile.field_too_long": "最多输入{count}个字符。"
+	"ui.settings.personal_profile.field_too_long": "最多输入{count}个字符。",
+	"ui.settings.aida_guide.title": "与{name}一起学习并优化",
+	"ui.settings.aida_guide.description": "{name}是Local Operator的主要向导。向她询问如何配置插件、组建智能体团队、导入对话或优化工作流。",
+	"ui.settings.aida_guide.action": "询问{name}"
 }

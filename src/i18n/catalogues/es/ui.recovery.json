@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "Mismo resultado · comprobado a las {time}",
 	"ui.recovery.local.copy": "Copiar",
 	"ui.recovery.local.alternative_body": "¿Prefieres no ejecutar modelos en este ordenador? Una cuenta de Radient no requiere configuración.",
-	"ui.recovery.local.use_radient": "Usar una cuenta de Radient en su lugar"
+	"ui.recovery.local.use_radient": "Usar una cuenta de Radient en su lugar",
+	"ui.recovery.send.use_local_failed_detail": "No se pudo configurar {brand} para los chats: {detail}",
+	"ui.recovery.local.retry_use": "Reintentar"
 }

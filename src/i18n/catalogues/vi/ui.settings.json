@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "Tiếp tục chỉnh sửa",
 	"ui.settings.personal_profile.edit": "Chỉnh sửa hồ sơ",
 	"ui.settings.personal_profile.description_lines": "Dùng tối đa {count} dòng.",
-	"ui.settings.personal_profile.field_too_long": "Dùng tối đa {count} ký tự."
+	"ui.settings.personal_profile.field_too_long": "Dùng tối đa {count} ký tự.",
+	"ui.settings.aida_guide.title": "Tìm hiểu và tối ưu hóa cùng {name}",
+	"ui.settings.aida_guide.description": "{name} là người hướng dẫn chính của bạn trong Local Operator. Hãy hỏi cô ấy cách thiết lập phần bổ trợ, xây dựng nhóm tác nhân, nhập cuộc trò chuyện hoặc tối ưu hóa quy trình làm việc của bạn.",
+	"ui.settings.aida_guide.action": "Hỏi {name}"
 }

@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "संपादन जारी रखें",
 	"ui.settings.personal_profile.edit": "प्रोफ़ाइल संपादित करें",
 	"ui.settings.personal_profile.description_lines": "{count} से ज़्यादा पंक्तियाँ न लिखें।",
-	"ui.settings.personal_profile.field_too_long": "{count} से ज़्यादा वर्ण न लिखें।"
+	"ui.settings.personal_profile.field_too_long": "{count} से ज़्यादा वर्ण न लिखें।",
+	"ui.settings.aida_guide.title": "{name} के साथ सीखें और बेहतर बनाएँ",
+	"ui.settings.aida_guide.description": "Local Operator के लिए {name} आपकी मुख्य मार्गदर्शक हैं। उनसे पूछें कि प्लग-इन कैसे सेट अप करें, एजेंट टीमें कैसे बनाएँ, बातचीत कैसे आयात करें या अपना वर्कफ़्लो कैसे बेहतर बनाएँ।",
+	"ui.settings.aida_guide.action": "{name} से पूछें"
 }

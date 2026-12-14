@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "Continuer à modifier",
 	"ui.settings.personal_profile.edit": "Modifier le profil",
 	"ui.settings.personal_profile.description_lines": "Utilisez {count} lignes au maximum.",
-	"ui.settings.personal_profile.field_too_long": "Utilisez {count} caractères au maximum."
+	"ui.settings.personal_profile.field_too_long": "Utilisez {count} caractères au maximum.",
+	"ui.settings.aida_guide.title": "Apprendre et optimiser avec {name}",
+	"ui.settings.aida_guide.description": "{name} est votre guide principal dans Local Operator. Demandez-lui comment configurer des plug-ins, créer des équipes d’agents, importer des conversations ou optimiser votre flux de travail.",
+	"ui.settings.aida_guide.action": "Demander à {name}"
 }

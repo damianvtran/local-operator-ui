@@ -41,5 +41,7 @@
 	"ui.recovery.local.same_result": "Тот же результат · проверено в {time}",
 	"ui.recovery.local.copy": "Копировать",
 	"ui.recovery.local.alternative_body": "Не хотите запускать модели на этом компьютере? Учётная запись Radient не требует настройки.",
-	"ui.recovery.local.use_radient": "Использовать учётную запись Radient"
+	"ui.recovery.local.use_radient": "Использовать учётную запись Radient",
+	"ui.recovery.send.use_local_failed_detail": "Не удалось настроить {brand} для чатов: {detail}",
+	"ui.recovery.local.retry_use": "Повторить"
 }

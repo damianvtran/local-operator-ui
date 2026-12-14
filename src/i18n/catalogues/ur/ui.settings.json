@@ -82,5 +82,8 @@
 	"ui.settings.personal_profile.keep_editing": "ترمیم جاری رکھیں",
 	"ui.settings.personal_profile.edit": "پروفائل میں ترمیم کریں",
 	"ui.settings.personal_profile.description_lines": "{count} سے زیادہ سطریں نہ لکھیں۔",
-	"ui.settings.personal_profile.field_too_long": "{count} سے زیادہ حروف نہ لکھیں۔"
+	"ui.settings.personal_profile.field_too_long": "{count} سے زیادہ حروف نہ لکھیں۔",
+	"ui.settings.aida_guide.title": "{name} کے ساتھ سیکھیں اور بہتر بنائیں",
+	"ui.settings.aida_guide.description": "Local Operator کے لیے {name} آپ کی بنیادی رہنما ہیں۔ ان سے پوچھیں کہ پلگ اِنز کیسے سیٹ اپ کریں، ایجنٹ ٹیمیں کیسے بنائیں، گفتگو کیسے درآمد کریں، یا اپنا ورک فلو کیسے بہتر بنائیں۔",
+	"ui.settings.aida_guide.action": "{name} سے پوچھیں"
 }
