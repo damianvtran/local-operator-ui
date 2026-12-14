@@ -1,0 +1,32 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor (Gemini 4 Neon)",
+	"session": "4473cf4c-bbc1-4832-a31a-2dd450a4f197",
+	"instance": "4473cf4cbbc1-start-side-conv-ur",
+	"model": "Gemini 4 Neon",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1 (1 added key ui.chat.transcript_copy.selection.start_side_conversation across 7 locales). Did not author or edit any translation catalogue.",
+	"date": "2026-12-14",
+	"branch": "fix/side-conversation-order-ux",
+	"reviewed_head": "512d8ea2b682df2945cd83ae6abf06abe66c1ff1",
+	"namespace": "ui.chat.transcript_copy",
+	"locale": "ur",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Delta audit of 1 added key ui.chat.transcript_copy.selection.start_side_conversation (commit 512d8ea2b682df2945cd83ae6abf06abe66c1ff1); 14 prior keys verified byte-identical.",
+	"keys_audited": [
+		"ui.chat.transcript_copy.selection.start_side_conversation"
+	],
+	"key_count": 1,
+	"sha256": {
+		"en": "d327beee86ee747ef6a6fe42689376e783b55ceb850b6b0c6517ce4f4438549d",
+		"ur": "4b6192ddeebefa5efb682da88f50e908939908a48c155eb430bd051508036e44"
+	},
+	"context_sha256": "7945514fe0a8aa7f8e1be45dc07fcbe1f15273a6a94fd5f597066d75b0157d92",
+	"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "~/local-operator/i18n/style-guides/ur.md",
+	"style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60",
+	"checked": "15-key parity with en (14 prior keys unchanged); 'ذیلی گفتگو شروع کریں' matches ui.canvas.side.description ('Canvas میں ذیلی گفتگو شروع کریں') and term 'ذیلی گفتگو', respectful آپ imperative ('شروع کریں'), proper Urdu codepoints (U+06CC, U+06A9, U+06AF, U+06BA), pure RTL logical order with zero manual bidi controls, no trailing Urdu full stop, NFC, tooltip/aria-label fit verified.",
+	"findings": []
+}

@@ -2057,7 +2057,10 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * Decorative: the accessible name above already carries the chord, so the
 				 * caps are hidden from a screen reader rather than announced beside it.
 				 */}
-				<span aria-hidden="true" className="ms-auto">
+				<span
+					aria-hidden="true"
+					className="invisible ms-auto group-hover:visible"
+				>
 					<KeyboardShortcut shortcut={caps} joined />
 				</span>
 			</button>

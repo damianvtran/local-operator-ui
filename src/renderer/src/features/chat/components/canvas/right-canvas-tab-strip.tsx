@@ -124,7 +124,12 @@ export function rightCanvasTabLabel(
 		case "project":
 			return tab.title?.trim() || t("ui.canvas.right_strip.tab.projects");
 		case "side":
-			return tab.title?.trim() || t("ui.canvas.side.title");
+			return (
+				tab.title?.trim() ||
+				(tab.sessionId === null
+					? t("ui.canvas.side.new")
+					: t("ui.canvas.side.title"))
+			);
 		case "subagent":
 			return (
 				liveSubagent?.label?.trim() ||

@@ -83,7 +83,7 @@ import {
 	selectionSpeechKey,
 	useSpeechStore,
 } from "@shared/store/speech-store";
-import { Check, Copy, Quote } from "lucide-react";
+import { Check, Copy, MessageSquarePlus, Quote } from "lucide-react";
 import type { FC } from "react";
 import {
 	useCallback,
@@ -92,6 +92,8 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { v4 as uuidv4 } from "uuid";
+import { openDraftSideConversation } from "../side-conversations";
 import { copyTarget } from "../utils/link-open";
 import { COPY_FEEDBACK_MS } from "./message-actions";
 import { QUOTE_TOOLKIT_ATTR, quoteSelectionIn } from "./quote-model";
@@ -100,6 +102,11 @@ import { useHighlightText } from "./use-highlight-text";
 import { useQuotePress } from "./use-quote-press";
 
 const quoteLiveCounts = new WeakMap<Element, number>();
+
+export type SideConversationSelectionTarget = {
+	rootId: string;
+	parentId: string;
+};
 
 type QuoteToolkitProps = {
 	/**
@@ -133,12 +140,19 @@ type QuoteToolkitProps = {
 	 * same strip for Copy and Speak but no Quote (design round 2, D1).
 	 */
 	allowQuote?: boolean;
+	/**
+	 * Side-conversation launch target when side conversations are supported for
+	 * this session (local, non-temporary, real session with capability enabled).
+	 * Absent on drafts, peer/remote sessions, temporary chats, and read-only views.
+	 */
+	sideConversation?: SideConversationSelectionTarget;
 };
 
 export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	conversationId,
 	turnRef,
 	allowQuote = true,
+	sideConversation,
 }) => {
 	useI18nLocale();
 	/*
@@ -247,6 +261,29 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 			setCopied(false);
 		}, COPY_FEEDBACK_MS);
 	}, [highlight, turnRef]);
+	// Opens an unstarted local draft side conversation in the Right Canvas with
+	// the live highlight pre-quoted (no backend fork until the user sends).
+	const handleStartSideConversation = useCallback(() => {
+		if (!sideConversation) return;
+		const selection = quoteSelectionIn(turnRef.current);
+		const text = selection?.text ?? null;
+		if (!text) return;
+		const sourceRecordId =
+			turnRef.current
+				?.closest("[data-record-id]")
+				?.getAttribute("data-record-id") ?? undefined;
+		openDraftSideConversation(
+			sideConversation.rootId,
+			sideConversation.parentId,
+			{
+				id: uuidv4(),
+				text,
+				sourceRecordId,
+			},
+		);
+		window.getSelection()?.removeAllRanges();
+		clearHighlight();
+	}, [sideConversation, turnRef, clearHighlight]);
 	const { controlRef, placement } = useFloatingControl({
 		turnRef,
 		visible: owns,
@@ -365,6 +402,26 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 						onClick={handleQuote}
 					>
 						<Quote />
+					</Button>
+				</Tooltip>
+			)}
+			{sideConversation && (
+				<Tooltip
+					content={t(
+						"ui.chat.transcript_copy.selection.start_side_conversation",
+					)}
+					side={placement?.placement === "below" ? "bottom" : "top"}
+				>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						aria-label={t(
+							"ui.chat.transcript_copy.selection.start_side_conversation",
+						)}
+						className="text-ink-dim hover:bg-accent-wash hover:text-accent"
+						onClick={handleStartSideConversation}
+					>
+						<MessageSquarePlus aria-hidden="true" />
 					</Button>
 				</Tooltip>
 			)}

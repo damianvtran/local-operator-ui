@@ -5,7 +5,13 @@ import {
 	followsTail,
 	initialActivityState,
 } from "@features/chat/canonical/new-activity";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { browserTailScrollEnv, scrollToTail } from "./scroll-to-tail";
 
 /**
@@ -107,33 +113,76 @@ export const useScrollToBottom = (
 	 * the two reach the tail the same way. A second request replaces a running
 	 * flight from wherever it has got to.
 	 */
-	const scrollToBottom = useCallback(() => {
-		const container = containerRef.current;
-		if (!container) return;
-		flightRef.current?.();
-		let cancel: (() => void) | null = null;
-		let done = false;
-		cancel = scrollToTail(container, browserTailScrollEnv(), () => {
-			done = true;
-			if (flightRef.current === cancel) flightRef.current = null;
-			updateScrollPosition();
-		});
-		// A synchronous settle (no motion, or a snap) has already run above.
-		if (!done) {
-			flightRef.current = cancel;
-			updateScrollPosition();
-		}
-	}, [containerRef, updateScrollPosition]);
+	const flyToBottom = useCallback(
+		(origin?: () => number) => {
+			const container = containerRef.current;
+			if (!container) return;
+			flightRef.current?.();
+			let cancel: (() => void) | null = null;
+			let done = false;
+			cancel = scrollToTail(
+				container,
+				browserTailScrollEnv(),
+				() => {
+					done = true;
+					if (flightRef.current === cancel) flightRef.current = null;
+					updateScrollPosition();
+				},
+				origin,
+			);
+			// A synchronous settle (no motion, or a snap) has already run above.
+			if (!done) {
+				flightRef.current = cancel;
+				updateScrollPosition();
+			}
+		},
+		[containerRef, updateScrollPosition],
+	);
 
-	/**
-	 * Put the newest row under the reader NOW, without an animation.
-	 *
-	 * Sending is the reader asking for the newest row, and a send has to land
-	 * with the echo visible in the same commit that clears the box - a smooth
-	 * scroll would spend the first frames of the reader's own message still
-	 * travelling down through the turn above it. The chip also retires in this
-	 * same tick rather than chasing the animation.
-	 */
+	// The echo callback runs inside the send batch, before React commits the
+	// row. In a reversed scroller 0 is the tail both before and after adding
+	// room for the answer. Preserve the distance from the *other* end instead.
+	const pendingEcho = useRef<{
+		container: HTMLDivElement;
+		contentKey: unknown;
+		scrollTop: number;
+		range: number;
+	} | null>(null);
+	const scrollToBottom = useCallback(
+		(source?: "echo") => {
+			const container = containerRef.current;
+			if (source === "echo" && container && activityRef.current?.count) {
+				pendingEcho.current = {
+					container,
+					contentKey,
+					scrollTop: container.scrollTop,
+					range: container.scrollHeight - container.clientHeight,
+				};
+				return;
+			}
+			pendingEcho.current = null;
+			flyToBottom();
+		},
+		[containerRef, contentKey, flyToBottom],
+	);
+
+	// Child layout effects have sized the turn and cleared the dock. Restore
+	// the absolute position before paint (Chromium may have already anchored
+	// some of the growth), once only — not on streaming or receipt updates.
+	useLayoutEffect(() => {
+		const echo = pendingEcho.current;
+		if (!echo) return;
+		pendingEcho.current = null;
+		const { container } = echo;
+		if (container !== containerRef.current || echo.contentKey !== contentKey)
+			return;
+		flyToBottom(() => {
+			const range = container.scrollHeight - container.clientHeight;
+			return Math.min(0, echo.scrollTop - (range - echo.range));
+		});
+	});
+
+	/** Put the newest row under the reader NOW, without an animation. */
 	const snapToBottom = useCallback(() => {
 		const container = containerRef.current;
 		if (!container) return;
