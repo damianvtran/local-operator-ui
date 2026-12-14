@@ -15,6 +15,8 @@
 	"ui.chat.sidebar_view.move_up": "上移{section}",
 	"ui.chat.sidebar_view.move_down": "下移{section}",
 	"ui.chat.sidebar_view.hidden": "{count, plural, other {已隐藏{count, number, ::group-off}个分区}}",
+	"ui.chat.sidebar_view.section.needs_you": "待你处理",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, other {待你处理，{count, number, ::group-off}个对话}}",
 	"ui.chat.sidebar_view.section.pinned": "已置顶",
 	"ui.chat.sidebar_view.section.running": "运行中",
 	"ui.chat.sidebar_view.section.unread": "未读",

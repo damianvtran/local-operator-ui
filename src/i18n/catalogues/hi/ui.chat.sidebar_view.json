@@ -15,6 +15,8 @@
 	"ui.chat.sidebar_view.move_up": "{section} ऊपर ले जाएँ",
 	"ui.chat.sidebar_view.move_down": "{section} नीचे ले जाएँ",
 	"ui.chat.sidebar_view.hidden": "{count, plural, one {{count, number, ::group-off} खंड छिपा है} other {{count, number, ::group-off} खंड छिपे हैं}}",
+	"ui.chat.sidebar_view.section.needs_you": "आपका ध्यान चाहिए",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, one {आपका ध्यान चाहिए, {count, number, ::group-off} चैट} other {आपका ध्यान चाहिए, {count, number, ::group-off} चैट}}",
 	"ui.chat.sidebar_view.section.pinned": "पिन किए हुए",
 	"ui.chat.sidebar_view.section.running": "चल रहे",
 	"ui.chat.sidebar_view.section.unread": "अपठित",
