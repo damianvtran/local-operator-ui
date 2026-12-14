@@ -157,18 +157,24 @@ export async function assertPointOutsideAuthPrompt(
 }
 
 /**
- * Refuse a TARGETLESS key while a provider prompt is present and holds focus,
- * or while its focus cannot be read (review B4): the key would type into vault
- * UI. Read from the main process (`webContents.focusedFrame`), which is the
- * browser's own record of the focused frame and is not something the page can
- * spoof. A key aimed at a page element (`press` with a selector) never asks:
- * that path moves focus to the element first.
+ * Refuse keyboard dispatch while an inline autofill menu (`menu.html`) is open
+ * — for BOTH targeted and targetless `press`, because 1Password listens on the
+ * host `<input>` and treats `ArrowDown`/`Enter` as vault autofill selection —
+ * or refuse a TARGETLESS key while another provider prompt (`notification.html`,
+ * `universal-sign-on.html`, `modal.html`) holds focus or focus cannot be read
+ * (review B4). Read from the main process (`webContents.focusedFrame`), which
+ * the page cannot spoof. A targeted key aimed at a page element still works
+ * when only a non-menu provider prompt is open.
  */
 export function assertKeyNotIntoAuthPrompt(
 	ctx: BrowserActionContext,
 	record: TabRecord,
+	options: { targeted?: boolean } = {},
 ): void {
 	const contents = record.view.webContents;
+	if (ctx.registry.inlineMenuPresent?.(contents.id))
+		throw authPromptRefusal("key", null, false, true);
+	if (options.targeted === true) return;
 	if (!ctx.registry.authPromptPresent(contents.id)) return;
 	const focusedUrl = focusedFrameUrl(contents);
 	if (focusedUrl === null) return;

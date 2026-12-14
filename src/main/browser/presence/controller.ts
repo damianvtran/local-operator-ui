@@ -78,6 +78,9 @@ export interface PresenceControllerOptions {
 	program: { source: string; config: string };
 	/** The coarse activity or the control state of some tab changed. */
 	onChanged(): void;
+	/** Called whenever an agent is about to actuate on `tabId` (when current and
+	 * not taken over), so direct human page interaction is cleared immediately. */
+	onActuation?: (tabId: number) => void;
 	/** Debug-level log. Durations and counts only. */
 	debug(message: string): void;
 }
@@ -136,6 +139,9 @@ function rethrow(error: unknown, tabId: number): never {
 interface AuthorizedActuation {
 	tab: PresenceTab;
 	generation: string;
+	/** True for driving-session commands that carry an admitted hold budget and
+	 * also claim post-dispatch popup attribution on the arbiter. */
+	attribute: boolean;
 	end?: () => void;
 }
 
@@ -147,6 +153,10 @@ export class PresenceController {
 	 * be waiting while the first is still in the lane. */
 	private readonly budgets = new WeakMap<object, HoldBudget>();
 	private readonly actuations = new WeakMap<object, AuthorizedActuation>();
+	/** In-flight actuation count for authorized non-driving (proof-less) callers
+	 * so `isActuating` still fences inline autofill without affecting arbiter
+	 * popup attribution (`personActedLast`). */
+	private readonly prooflessActuations = new Map<number, number>();
 
 	constructor(private readonly options: PresenceControllerOptions) {}
 
@@ -475,11 +485,27 @@ export class PresenceController {
 		}
 		if (taken && refusedUnderTakeover(method, params))
 			throw refusal("user_takeover", tab.tabId);
-		// Snapshot only the authorized driver's generation. The registry mutates
-		// this same record in place on hand-over; keeping the object alone is not
-		// proof that the driver who sent this command still holds the tab.
-		if (driving && tab.nonce && this.budgets.has(params))
-			this.actuations.set(params, { tab, generation: tab.nonce });
+		// Snapshot the authorized command's generation. The registry mutates this
+		// same record in place on hand-over; keeping the object alone is not proof
+		// that the driver who sent this command still holds the tab. Track both
+		// driving callers (arbiter attribution + `isActuating`) and proof-less
+		// authorized callers (`isActuating` + `onActuation`, without altering
+		// `personActedLast`).
+		if (tab.nonce && actuates(method, params)) {
+			this.actuations.set(params, {
+				tab,
+				generation: tab.nonce,
+				attribute: driving && this.budgets.has(params),
+			});
+		}
+	}
+
+	/** Whether an agent actuation dispatch is currently in flight on `tabId`. */
+	isActuating(tabId: number): boolean {
+		return (
+			this.options.arbiter.isActuating(tabId) ||
+			(this.prooflessActuations.get(tabId) ?? 0) > 0
+		);
 	}
 
 	/** Spend the remaining quiet budget after the glide. A check may finish
@@ -494,20 +520,38 @@ export class PresenceController {
 		await this.hold(tab, admitted ?? this.options.arbiter.newBudget());
 	}
 
-	/** Attribution only, not another permission/hold gate. Scope the residual
-	 * race between actual dispatch and event routing to the authorized driver. */
+	/** Attribution and actuation signaling, not another permission/hold gate.
+	 * Scope the residual race between actual dispatch and event routing to the
+	 * authorized driver, and always notify `onActuation` while the tab is
+	 * current and not taken over (including proof-less callers). */
 	markActuation(tab: PresenceTab, params: Record<string, unknown>): void {
-		const action = this.actuations.get(params);
-		if (
-			!action ||
-			action.end ||
-			action.tab !== tab ||
-			this.options.tab(tab.tabId) !== tab ||
-			action.generation !== tab.nonce ||
-			this.hasCurrentTakeover(tab)
-		)
+		if (this.options.tab(tab.tabId) !== tab || this.hasCurrentTakeover(tab))
 			return;
-		action.end = this.options.arbiter.beginActuation(tab.tabId);
+		const action = this.actuations.get(params);
+		if (!action) {
+			this.options.onActuation?.(tab.tabId);
+			return;
+		}
+		if (action.tab !== tab || action.generation !== tab.nonce) return;
+		this.options.onActuation?.(tab.tabId);
+		if (action.end) return;
+		if (action.attribute) {
+			action.end = this.options.arbiter.beginActuation(tab.tabId);
+		} else {
+			const tabId = tab.tabId;
+			this.prooflessActuations.set(
+				tabId,
+				(this.prooflessActuations.get(tabId) ?? 0) + 1,
+			);
+			let ended = false;
+			action.end = () => {
+				if (ended) return;
+				ended = true;
+				const next = (this.prooflessActuations.get(tabId) ?? 1) - 1;
+				if (next > 0) this.prooflessActuations.set(tabId, next);
+				else this.prooflessActuations.delete(tabId);
+			};
+		}
 	}
 
 	finishActuation(params: Record<string, unknown>): void {
@@ -735,6 +779,7 @@ export class PresenceController {
 		const entry = this.entries.get(tabId);
 		entry?.cancelTimer?.();
 		this.entries.delete(tabId);
+		this.prooflessActuations.delete(tabId);
 		this.options.arbiter.forget(tabId);
 	}
 }

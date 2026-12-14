@@ -853,6 +853,10 @@ export async function press(
 		// sent, since the key would otherwise go to whatever else held focus.
 		const target =
 			stringParam(params, "ref") || stringParam(params, "selector");
+		// Refuse before resolving or focusing any target if an inline autofill menu
+		// is open (or a targetless key would land in a focused prompt), so we avoid
+		// focus churn and keyboard-driven vault autofill.
+		assertKeyNotIntoAuthPrompt(ctx, record, { targeted: Boolean(target) });
 		let node: ResolvedNode | null = null;
 		if (target) {
 			node = await resolveNode(ctx, record, target);
@@ -882,19 +886,19 @@ export async function press(
 				);
 			}
 		}
-		// A TARGETLESS key goes wherever focus is; if that is a password
-		// manager's prompt, the agent would be typing into vault UI (review B4).
-		// A key aimed at a page element was focused there just above.
 		if (!target) {
-			assertKeyNotIntoAuthPrompt(ctx, record);
 			// A key with no target goes wherever focus is, so that is where the
 			// pointer goes too (or it stays put when focus has no box). This is
 			// the one dispatch a person can redirect - by focusing something else
-			// in the instant after this check - which is why the check is here,
-			// immediately before the key, and why the result reports it.
+			// in the instant after this check - which is why the auth-prompt check
+			// is repeated synchronously immediately before dispatch below.
 			const focused = (await ctx.presence?.focusPoint(record)) ?? null;
 			await approach(ctx, record, params, focused);
 		}
+		// Recheck immediately before Input.dispatchKeyEvent with zero awaits in
+		// between to close any TOCTOU window if an inline menu or focused prompt
+		// appeared during resolve/focus/approach.
+		assertKeyNotIntoAuthPrompt(ctx, record, { targeted: Boolean(target) });
 		let keyDownFailed = true;
 		try {
 			ctx.presence?.markActuation(record, params);

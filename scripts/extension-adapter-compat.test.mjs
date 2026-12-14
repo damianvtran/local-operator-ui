@@ -115,6 +115,67 @@ test("ordinary web service workers never run injectExtensionAPIs or expose globa
 	}
 });
 
+test("Electron 45 service-worker preload (location absent in isolated world, present in main world) injects ONLY for chrome-extension://", async () => {
+	const runSplitWorlds = (mainHref) => {
+		const seen = [];
+		const mainWorld = vm.createContext({
+			location: { href: mainHref },
+			clients: {
+				matchAll(options) {
+					seen.push(options);
+					return Promise.resolve([]);
+				},
+			},
+			chrome: {
+				i18n: { getMessage: () => "" },
+				runtime: {
+					id: "a".repeat(32),
+					getManifest: () => ({ manifest_version: 3 }),
+					onMessage: { addListener() {} },
+				},
+			},
+			crypto: { randomUUID: () => "synthetic" },
+			console: { log() {}, debug() {}, warn() {}, error() {} },
+		});
+		const ipcRenderer = Object.assign(new EventEmitter(), {
+			send() {},
+			invoke: async () => undefined,
+		});
+		const electron = {
+			ipcRenderer,
+			contextBridge: {
+				exposeInMainWorld(name, value) {
+					mainWorld[name] = value;
+				},
+				executeInMainWorld({ func }) {
+					return vm.runInContext(`(${func.toString()})()`, mainWorld);
+				},
+			},
+		};
+		// Isolated preload world intentionally has NO `location` global, matching Electron 45 service workers.
+		const preloadWorld = vm.createContext({
+			require: () => electron,
+			process: { type: "service-worker", contextIsolated: true },
+			console: { log() {}, debug() {}, warn() {}, error() {} },
+		});
+		vm.runInContext(preload, preloadWorld);
+		return { mainWorld, seen };
+	};
+
+	const ext = runSplitWorlds(
+		`chrome-extension://${"a".repeat(32)}/background.js`,
+	);
+	await ext.mainWorld.clients.matchAll({ type: "window" });
+	assert.deepEqual(JSON.parse(JSON.stringify(ext.seen)), [
+		{ type: "window", includeUncontrolled: true },
+	]);
+
+	const web = runSplitWorlds("https://example.com/sw.js");
+	assert.equal("electron" in web.mainWorld, false);
+	await web.mainWorld.clients.matchAll({ type: "window" });
+	assert.deepEqual(JSON.parse(JSON.stringify(web.seen)), [{ type: "window" }]);
+});
+
 function getLastFocusedFrom(file) {
 	const source = readFileSync(join(root, file), "utf8");
 	const match = /\n {2}getLastFocused\(event\) \{\n([\s\S]*?)\n {2}\}\n/.exec(
@@ -179,3 +240,28 @@ test("the pnpm patch ships policy-option declarations, not only locally edited i
 	for (const removed of ["allowNativeMessaging", "allowNotifications"])
 		assert.ok(!declaration.includes(`+    ${removed}?:`), removed);
 });
+
+for (const file of ["dist/cjs/index.js", "dist/esm/index.mjs"])
+	test(`${file}: TabsAPI.onActivated guards re-entrant rollback and scopes active flags per window, and ExtensionStore recovers lastFocusedWindowId`, () => {
+		const source = readFileSync(join(root, file), "utf8");
+		assert.match(
+			source,
+			/if \(this\.ctx\.store\.getActiveTabFromWindow\(win\)\?\.id !== tabId\) return;/,
+			`${file}: onActivated checks actual active tab after setActiveTab`,
+		);
+		assert.match(
+			source,
+			/if \(tabInfo\.windowId === win\?\.id\) \{\s*tabInfo\.active = tabId === cacheTabId;\s*\}/,
+			`${file}: onActivated scopes tabDetailsCache update to the tab's window`,
+		);
+		assert.match(
+			source,
+			/removeWindow\(window\) \{[\s\S]{0,400}this\.lastFocusedWindowId = Array\.from\(this\.windows\)\.find\(\(w\) => !w\.isDestroyed\(\)\)\?\.id;/,
+			`${file}: removeWindow recovers lastFocusedWindowId`,
+		);
+		assert.match(
+			source,
+			/if \(!windowHasTabs\) \{\s*this\.windows\.delete\(win\);[\s\S]{0,260}this\.lastFocusedWindowId = Array\.from\(this\.windows\)\.find\(\(w\) => !w\.isDestroyed\(\)\)\?\.id;/,
+			`${file}: removeTab recovers lastFocusedWindowId when last tab of popup window closes`,
+		);
+	});

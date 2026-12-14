@@ -255,7 +255,10 @@ export function useBrowserChords(
 				await new Promise((resolve) => setTimeout(resolve, 5));
 			}
 		};
-		const execute = async ({ intent, origin }: BrowserChordMessage) => {
+		const execute = async (
+			{ intent, origin }: BrowserChordMessage,
+			trusted: boolean,
+		) => {
 			if (!alive) return;
 			const current = latest.current;
 			const c = current.chrome;
@@ -320,14 +323,14 @@ export function useBrowserChords(
 				const target = chordTarget(current.tabs, cursor, intent);
 				if (target !== null) {
 					cursor = target;
-					await c.activateTab(target);
+					await c.activateTab(target, trusted);
 				}
 			}
 			if (origin === "page" && alive) await api.focusPage();
 		};
-		const enqueue = (message: BrowserChordMessage) => {
+		const enqueue = (message: BrowserChordMessage, trusted: boolean) => {
 			// Hook-to-renderer messages are internal main output, not an agent door.
-			chain = chain.then(() => execute(message)).catch(() => {});
+			chain = chain.then(() => execute(message, trusted)).catch(() => {});
 		};
 		const key = (event: KeyboardEvent) => {
 			if (
@@ -410,7 +413,7 @@ export function useBrowserChords(
 			// Main clears its report on restart/teardown; a real accepted DOM press
 			// reasserts the derived owner, never an OS/window focus override.
 			report(true, true);
-			enqueue({ intent, origin: "chrome" });
+			enqueue({ intent, origin: "chrome" }, event.isTrusted);
 		};
 		const reconcile = (force = false) =>
 			report(chordOwner(document) !== null, force);
@@ -475,7 +478,7 @@ export function useBrowserChords(
 					candidates.length === 1 &&
 					candidates[0] === root)
 			)
-				enqueue(message);
+				enqueue(message, true);
 		});
 		return () => {
 			alive = false;

@@ -34,7 +34,7 @@ const flush = async () => {
 };
 
 /** A controller over one agent tab, with every push to the page recorded. */
-function rig() {
+function rig({ onActuation } = {}) {
 	let now = 2_000_000;
 	let timers = [];
 	const clock = {
@@ -99,6 +99,7 @@ function rig() {
 		onChanged: () => {
 			changed += 1;
 		},
+		onActuation,
 		debug: () => {},
 	});
 	return {
@@ -561,4 +562,57 @@ test("R1-2 & S1-3: takeover refuses network_start and record_start at both admit
 		await controller.admit(tab, method, {});
 		controller.authorized(tab, method, {}, true);
 	}
+});
+
+test("D4: isActuating and onActuation cover driving and proof-less callers without firing on taken-over or stale tabs", async () => {
+	const actuated = [];
+	const { tab, arbiter, controller } = rig({
+		onActuation: (tabId) => actuated.push(tabId),
+	});
+	// Normal driving command: sets both arbiter.isActuating and controller.isActuating and fires onActuation.
+	const drivingParams = { selector: "#email" };
+	await controller.admit(tab, "click", drivingParams);
+	controller.authorized(tab, "click", drivingParams, true);
+	assert.equal(controller.isActuating(tab.tabId), false);
+	controller.markActuation(tab, drivingParams);
+	assert.equal(arbiter.isActuating(tab.tabId), true);
+	assert.equal(controller.isActuating(tab.tabId), true);
+	assert.deepEqual(actuated, [tab.tabId]);
+	controller.finishActuation(drivingParams);
+	assert.equal(arbiter.isActuating(tab.tabId), false);
+	assert.equal(controller.isActuating(tab.tabId), false);
+
+	// Proof-less authorized caller (`driving: false`): fires onActuation and sets controller.isActuating
+	// without disturbing arbiter.personActedLast.
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+	const proofless = { selector: "#email" };
+	controller.authorized(tab, "click", proofless, false);
+	controller.markActuation(tab, proofless);
+	assert.equal(controller.isActuating(tab.tabId), true);
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+	assert.deepEqual(actuated, [tab.tabId, tab.tabId]);
+	controller.finishActuation(proofless);
+	assert.equal(controller.isActuating(tab.tabId), false);
+
+	// Direct markActuation without authorized record still signals onActuation.
+	controller.markActuation(tab, { selector: "#direct" });
+	assert.deepEqual(actuated, [tab.tabId, tab.tabId, tab.tabId]);
+
+	// Taken-over tab: markActuation does NOT fire onActuation or set isActuating.
+	controller.takeOver(tab);
+	controller.markActuation(tab, { selector: "#blocked" });
+	assert.deepEqual(actuated, [tab.tabId, tab.tabId, tab.tabId]);
+	assert.equal(controller.isActuating(tab.tabId), false);
+	controller.resume(tab);
+
+	// Stale generation after handover: does NOT fire onActuation or set isActuating.
+	const stale = { selector: "#stale" };
+	await controller.admit(tab, "click", stale);
+	controller.authorized(tab, "click", stale, true);
+	tab.nonce = "receiving-generation";
+	controller.markActuation(tab, stale);
+	assert.deepEqual(actuated, [tab.tabId, tab.tabId, tab.tabId]);
+	assert.equal(controller.isActuating(tab.tabId), false);
 });

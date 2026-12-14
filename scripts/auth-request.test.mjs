@@ -65,16 +65,21 @@ const {
 	AUTH_REQUEST_REFUSAL_REASON,
 	AuthRequests,
 	CdpPool,
+	INLINE_AUTOFILL_DOCUMENTS,
+	INLINE_MENU_DOCUMENTS,
 	PASSKEY_PROMPT_DOCUMENTS,
 	TabRegistry,
 	assertNotExtensionFrame,
 	closeTab,
 	discardRecordingForAuthPrompt,
 	hover,
+	inlineAutofillProvider,
+	isInlineMenuDocument,
 	navigateView,
 	passkeyPromptKind,
 	PasskeyNotices,
 	press,
+	providerDocumentInfo,
 	recordStart,
 	recordStop,
 	screenshot,
@@ -1777,5 +1782,557 @@ test("R11: an agent navigation ends the person's engagement of THAT tab", async 
 	assert.doesNotMatch(
 		readSource("src/main/browser/extensions/tab-engagement.ts"),
 		/when the person moves into the\s+\* app's own chrome or chat/,
+	);
+});
+
+// ---- D1–D4: two-tier engagement & inline autofill admission ----------------
+
+test("D2: inline autofill documents are classified distinctly from passkey prompts", () => {
+	assert.deepEqual([...INLINE_AUTOFILL_DOCUMENTS.keys()], [ONEPASSWORD]);
+	assert.deepEqual([...INLINE_MENU_DOCUMENTS.keys()], [ONEPASSWORD]);
+	assert.equal(inlineAutofillProvider(MENU), ONEPASSWORD);
+	assert.equal(inlineAutofillProvider(MODAL), ONEPASSWORD);
+	assert.equal(inlineAutofillProvider(PROMPT), null);
+	assert.equal(inlineAutofillProvider(USO), null);
+	assert.equal(
+		inlineAutofillProvider(
+			`chrome-extension://${ONEPASSWORD}/popup/index.html`,
+		),
+		null,
+	);
+	assert.equal(isInlineMenuDocument(MENU), true);
+	assert.equal(isInlineMenuDocument(`${MENU}?tab=1#anchor`), true);
+	assert.equal(isInlineMenuDocument(MODAL), false);
+	assert.equal(isInlineMenuDocument(PROMPT), false);
+	assert.deepEqual(providerDocumentInfo(MENU), {
+		providerId: ONEPASSWORD,
+		docClass: "inline_autofill",
+		inlineMenu: true,
+	});
+	assert.deepEqual(providerDocumentInfo(MODAL), {
+		providerId: ONEPASSWORD,
+		docClass: "inline_autofill",
+		inlineMenu: false,
+	});
+	assert.deepEqual(providerDocumentInfo(PROMPT), {
+		providerId: ONEPASSWORD,
+		docClass: "passkey",
+		inlineMenu: false,
+	});
+	assert.equal(
+		providerDocumentInfo(`chrome-extension://${ONEPASSWORD}/app/app.html`),
+		null,
+	);
+});
+
+test("D2: inline autofill admission matrix — direct page interaction only, never while agent actuating, presence-only", () => {
+	const { requests, events } = rig();
+	// Tab-strip engagement alone (`engaged: true, pageEngaged: false`) refuses menu/modal.
+	for (const url of [MENU, MODAL]) {
+		assert.equal(
+			requests.admit({
+				webContentsId: 10,
+				tabId: 1,
+				url,
+				engaged: true,
+				pageEngaged: false,
+				agentActuating: false,
+				isInstalled: installed,
+				frame: LIVE,
+			}),
+			false,
+			`${url}: tab-strip selection alone must not admit inline autofill`,
+		);
+	}
+	// Agent actuating refuses even when `pageEngaged: true`.
+	for (const url of [MENU, MODAL]) {
+		assert.equal(
+			requests.admit({
+				webContentsId: 10,
+				tabId: 1,
+				url,
+				engaged: true,
+				pageEngaged: true,
+				agentActuating: true,
+				isInstalled: installed,
+				frame: LIVE,
+			}),
+			false,
+			`${url}: agent actuation in flight blocks inline autofill`,
+		);
+	}
+	// Disabled or throwing install check refuses.
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MENU,
+			engaged: true,
+			pageEngaged: true,
+			agentActuating: false,
+			isInstalled: () => false,
+			frame: LIVE,
+		}),
+		false,
+	);
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MENU,
+			engaged: true,
+			pageEngaged: true,
+			agentActuating: false,
+			isInstalled: () => {
+				throw new Error("boom");
+			},
+			frame: LIVE,
+		}),
+		false,
+	);
+	// Direct human page interaction with no agent actuation admits `menu.html`
+	// as presence-only (even if `corroborated: true`!).
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MENU,
+			engaged: true,
+			pageEngaged: true,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+			corroborated: true,
+		}),
+		true,
+	);
+	assert.equal(requests.promptPresent(10), true);
+	assert.equal(requests.inlineMenuPresent(10), true);
+	assert.equal(requests.hasRequests(), false, "zero ceremony request");
+	assert.equal(requests.viewForTab(1), null, "zero WAITING / corner notice");
+	assert.deepEqual(events, [], "zero begin/change/end events");
+	for (const action of ["close", "navigate", "prompt_document"]) {
+		assert.equal(
+			requests.conflict(10, action),
+			null,
+			`inline autofill never refuses ${action}`,
+		);
+	}
+	// `corroborate` NEVER promotes an inline_autofill frame into a passkey ceremony.
+	assert.equal(requests.corroborate(10), false);
+	assert.equal(requests.hasRequests(), false);
+	assert.deepEqual(events, []);
+	// Admitting a passkey frame alongside `menu.html` allows `corroborate` to
+	// promote ONLY the passkey frame.
+	const passkeyFrame = {
+		gone: false,
+		isDestroyed() {
+			return this.gone;
+		},
+	};
+	assert.equal(
+		requests.admit(ceremony(undefined, { url: PROMPT, frame: passkeyFrame })),
+		true,
+	);
+	assert.equal(requests.corroborate(10), true);
+	assert.equal(requests.hasRequests(), true);
+	// Once the passkey frame dies (even while `menu.html` stays alive!), sweep ends the ceremony.
+	passkeyFrame.gone = true;
+	assert.equal(requests.sweep(10), false);
+	assert.equal(requests.hasRequests(), false);
+	assert.equal(requests.inlineMenuPresent(10), true);
+});
+
+test("D2: inlineContinues never bootstraps from passive notification.html, allows menu->modal across blur, and fails closed on throw", () => {
+	const { requests } = rig();
+	// Passive notification.html is alive in tab 10.
+	assert.equal(
+		requests.admit(ceremony(undefined, { url: PROMPT, frame: LIVE })),
+		true,
+	);
+	// Passive notification.html NEVER satisfies inlineContinues.
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MENU,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+		}),
+		false,
+		"passive notification.html must not bootstrap menu.html",
+	);
+	// Now open menu.html with direct page interaction.
+	const menuFrame = {
+		gone: false,
+		isDestroyed() {
+			return this.gone;
+		},
+	};
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MENU,
+			engaged: true,
+			pageEngaged: true,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: menuFrame,
+		}),
+		true,
+	);
+	// Across Touch ID / unlock blur (`pageEngaged: false`), modal.html continues in the SAME tab.
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MODAL,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: GONE,
+		}),
+		true,
+	);
+	// Another tab cannot borrow tab 10's inlineContinues.
+	assert.equal(
+		requests.admit({
+			webContentsId: 11,
+			tabId: 2,
+			url: MODAL,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+		}),
+		false,
+	);
+	// Agent actuating still refuses even when inlineContinues is true.
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MODAL,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: true,
+			isInstalled: installed,
+			frame: LIVE,
+		}),
+		false,
+	);
+	// Once menu.html closes, unengaged modal.html is refused again (no stale latch).
+	menuFrame.gone = true;
+	assert.equal(
+		requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MODAL,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+		}),
+		false,
+	);
+	// A throwing frame fails closed to FALSE for inlineContinues (and TRUE for inlineMenuPresent).
+	const throwing = rig();
+	throwing.requests.admit({
+		webContentsId: 10,
+		tabId: 1,
+		url: MENU,
+		engaged: true,
+		pageEngaged: true,
+		agentActuating: false,
+		isInstalled: installed,
+		frame: {
+			isDestroyed() {
+				throw new Error("unreadable");
+			},
+		},
+	});
+	assert.equal(
+		throwing.requests.admit({
+			webContentsId: 10,
+			tabId: 1,
+			url: MODAL,
+			engaged: false,
+			pageEngaged: false,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+		}),
+		false,
+		"throwing frame never bootstraps inlineContinues",
+	);
+	assert.equal(
+		throwing.requests.inlineMenuPresent(10),
+		true,
+		"throwing frame fails closed to present for keyboard quarantine",
+	);
+});
+
+test("D1: two-tier TabEngagement separates selected() from direct page interaction, handles focus race, keys, and agentActed", () => {
+	const engagement = new TabEngagement();
+	const live = {
+		synthetic: false,
+		primary: true,
+		windowFocused: true,
+		active: true,
+		presented: true,
+	};
+	// Tab-strip selection grants tab-level engagement ONLY (never page interaction).
+	engagement.selected(1, true, true);
+	assert.equal(engagement.has(1), true);
+	assert.equal(engagement.hasPageInteraction(1), false);
+
+	// Unpresented page press grants nothing.
+	engagement.pagePressed(1, { ...live, presented: false });
+	assert.equal(engagement.hasPageInteraction(1), false);
+
+	// Direct focused active presented page press grants BOTH tiers.
+	engagement.pagePressed(1, live);
+	assert.equal(engagement.has(1), true);
+	assert.equal(engagement.hasPageInteraction(1), true);
+
+	// `agentActed` clears page interaction (and pending focus release) while keeping `has(1)` for passkeys.
+	engagement.agentActed(1);
+	assert.equal(engagement.hasPageInteraction(1), false);
+	assert.equal(engagement.has(1), true);
+
+	// Focus-acquiring click race: unfocused primary press -> `windowFocused(1)` promotes BEFORE release.
+	engagement.windowBlurred();
+	assert.equal(engagement.has(1), false);
+	assert.equal(engagement.hasPageInteraction(1), false);
+	engagement.pagePressed(1, { ...live, windowFocused: false });
+	assert.equal(engagement.hasPageInteraction(1), false);
+	// Focusing a different tab (or null) does NOT promote tab 1.
+	engagement.windowFocused(2);
+	assert.equal(engagement.hasPageInteraction(1), false);
+	engagement.windowFocused(null);
+	assert.equal(engagement.hasPageInteraction(1), false);
+	// Focusing the matching active presented tab promotes BOTH tiers immediately.
+	engagement.windowFocused(1);
+	assert.equal(engagement.has(1), true);
+	assert.equal(engagement.hasPageInteraction(1), true);
+
+	// `agentActed` cancels an unfinished focus-acquiring press too.
+	engagement.windowBlurred();
+	engagement.pagePressed(1, { ...live, windowFocused: false });
+	engagement.agentActed(1);
+	engagement.windowFocused(1);
+	assert.equal(engagement.hasPageInteraction(1), false);
+	engagement.pageReleased(1, live);
+	assert.equal(engagement.hasPageInteraction(1), false);
+
+	// `pageKeyPressed`: non-synthetic focused active presented grants BOTH tiers; negatives grant nothing.
+	for (const bad of [
+		{ synthetic: true, windowFocused: true, active: true, presented: true },
+		{ synthetic: false, windowFocused: false, active: true, presented: true },
+		{ synthetic: false, windowFocused: true, active: false, presented: true },
+		{ synthetic: false, windowFocused: true, active: true, presented: false },
+	]) {
+		const fresh = new TabEngagement();
+		fresh.pageKeyPressed(1, bad);
+		assert.equal(fresh.has(1), false, JSON.stringify(bad));
+		assert.equal(fresh.hasPageInteraction(1), false, JSON.stringify(bad));
+	}
+	const keyFresh = new TabEngagement();
+	keyFresh.pageKeyPressed(1, {
+		synthetic: false,
+		windowFocused: true,
+		active: true,
+		presented: true,
+	});
+	assert.equal(keyFresh.has(1), true);
+	assert.equal(keyFresh.hasPageInteraction(1), true);
+	// Switching active tab clears page interaction too.
+	keyFresh.activated(2);
+	assert.equal(keyFresh.hasPageInteraction(1), false);
+	assert.equal(keyFresh.has(1), false);
+});
+
+test("D3: inline menu blocks BOTH targeted and targetless press (including TOCTOU race) while preserving B4 for notification/modal", async () => {
+	const menuFrame = {
+		gone: false,
+		isDestroyed() {
+			return this.gone;
+		},
+	};
+	const { requests, ctx, record, contents, target } = await wired({
+		answers: {
+			"DOM.getDocument": { root: { nodeId: 1 } },
+			"DOM.querySelector": { nodeId: 2 },
+			"DOM.resolveNode": { object: { objectId: "o-1" } },
+			"DOM.describeNode": { node: { nodeName: "INPUT" } },
+			"Runtime.callFunctionOn": { result: { value: true } },
+		},
+	});
+	requests.admit({
+		...target,
+		url: MENU,
+		engaged: true,
+		pageEngaged: true,
+		agentActuating: false,
+		isInstalled: installed,
+		frame: menuFrame,
+	});
+	// Even with focus on the page's own document, BOTH targetless and targeted press are refused BEFORE resolveNode/dispatch.
+	Object.defineProperty(contents, "focusedFrame", {
+		value: { url: "https://login.example/" },
+		configurable: true,
+	});
+	for (const params of [
+		{ tab: surfaceToken(record), key: "Enter" },
+		{ tab: surfaceToken(record), key: "ArrowDown", selector: "#email" },
+	]) {
+		const before = contents.debugger.commands.length;
+		await assert.rejects(press(ctx, params), (error) => {
+			assert.equal(error.code, "owner_refused");
+			assert.equal(error.data?.reason, AUTH_REQUEST_REFUSAL_REASON);
+			assert.equal(error.data?.action, "key");
+			assert.match(error.message, /inline password-manager autofill menu/i);
+			return true;
+		});
+		assert.equal(
+			contents.debugger.commands.length,
+			before,
+			"refused before resolving target or dispatching keys",
+		);
+	}
+	// Closing the menu restores both targeted and targetless press.
+	menuFrame.gone = true;
+	await press(ctx, { tab: surfaceToken(record), key: "a", selector: "#email" });
+	assert.ok(contents.debugger.commands.includes("Input.dispatchKeyEvent"));
+
+	// TOCTOU race: menu.html admitted DURING `Runtime.callFunctionOn` (focus) of a targeted press -> refused before Input.dispatchKeyEvent!
+	const race = await wired({
+		answers: {
+			"DOM.getDocument": { root: { nodeId: 1 } },
+			"DOM.querySelector": { nodeId: 2 },
+			"DOM.resolveNode": { object: { objectId: "o-1" } },
+			"DOM.describeNode": { node: { nodeName: "INPUT" } },
+			"Runtime.callFunctionOn": { result: { value: true } },
+		},
+		hooks: {
+			"Runtime.callFunctionOn": () => {
+				race.requests.admit({
+					...race.target,
+					url: MENU,
+					engaged: true,
+					pageEngaged: true,
+					agentActuating: false,
+					isInstalled: installed,
+					frame: LIVE,
+				});
+			},
+		},
+	});
+	await assert.rejects(
+		press(race.ctx, {
+			tab: surfaceToken(race.record),
+			key: "Enter",
+			selector: "#email",
+		}),
+		(error) =>
+			error.data?.reason === AUTH_REQUEST_REFUSAL_REASON &&
+			error.data?.action === "key" &&
+			/inline password-manager autofill menu/i.test(error.message),
+	);
+	assert.ok(
+		!race.contents.debugger.commands.includes("Input.dispatchKeyEvent"),
+		"TOCTOU pre-dispatch recheck prevented Input.dispatchKeyEvent",
+	);
+
+	// `modal.html` (inlineMenu: false) still allows B4 targeted press while quarantining screenshot.
+	const modalRig = await wired({
+		answers: {
+			"DOM.getDocument": { root: { nodeId: 1 } },
+			"DOM.querySelector": { nodeId: 2 },
+			"DOM.resolveNode": { object: { objectId: "o-1" } },
+			"DOM.describeNode": { node: { nodeName: "INPUT" } },
+			"Runtime.callFunctionOn": { result: { value: true } },
+		},
+	});
+	modalRig.requests.admit({
+		...modalRig.target,
+		url: MODAL,
+		engaged: true,
+		pageEngaged: true,
+		agentActuating: false,
+		isInstalled: installed,
+		frame: LIVE,
+	});
+	assert.equal(
+		modalRig.requests.promptPresent(modalRig.target.webContentsId),
+		true,
+	);
+	assert.equal(
+		modalRig.requests.inlineMenuPresent(modalRig.target.webContentsId),
+		false,
+	);
+	await assert.rejects(
+		screenshot(modalRig.ctx, { tab: surfaceToken(modalRig.record) }),
+		(error) => error.data?.action === "capture",
+	);
+	await press(modalRig.ctx, {
+		tab: surfaceToken(modalRig.record),
+		key: "a",
+		selector: "#email",
+	});
+	assert.ok(
+		modalRig.contents.debugger.commands.includes("Input.dispatchKeyEvent"),
+		"targeted press still works while modal.html (non-menu) is open",
+	);
+
+	// Committed-tree backstop (`hasInlineMenuFrame`) + fail closed on throw.
+	assert.equal(
+		rig({ hasInlineMenuFrame: () => true }).requests.inlineMenuPresent(10),
+		true,
+	);
+	assert.equal(
+		rig({
+			hasInlineMenuFrame: () => {
+				throw new Error("boom");
+			},
+		}).requests.inlineMenuPresent(10),
+		true,
+	);
+});
+
+test("D4: index.ts wires two-tier engagement, inline menu backstop, popup registration, and window focus", () => {
+	const index = readSource("src/main/browser/index.ts");
+	assert.match(index, /hasInlineMenuFrame:/);
+	assert.match(
+		index,
+		/onAgentActuation: \(tabId\) => engagement\.agentActed\(tabId\)/,
+	);
+	assert.match(index, /options\.window\.on\("focus", onWindowFocus\)/);
+	assert.match(
+		index,
+		/options\.window\.removeListener\("focus", onWindowFocus\)/,
+	);
+	assert.match(
+		index,
+		/pageEngaged:\s*engagement\.hasPageInteraction\(tabId\) \|\| takenOverActive/,
+	);
+	assert.match(index, /agentActuating,/);
+	assert.match(index, /engagement\.pageKeyPressed\(tabId,/);
+	assert.match(
+		index,
+		/extensionsBinding\.adapter\.addTab\(childContents, child\)/,
+	);
+	assert.match(index, /livePopupWindows\.add\(child\)/);
+	// `userTabFocused()` must remain strictly owner === "user" for `mayInstallFrom`.
+	assert.match(
+		index,
+		/mayInstallFrom:[\s\S]{0,160}record\?\.owner === "user" && userTabFocused\(contents\)/,
 	);
 });

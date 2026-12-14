@@ -44,29 +44,35 @@
  *                 decision, which leaked exactly that);
  *   - `input`   — a coordinate mouse/touch dispatch whose point falls inside a
  *                 provider frame's rect (review S1); outside it, input works;
- *   - `key`     — a targetless key while the provider frame holds focus (or
+ *   - `key`     — a targetless key while any provider frame holds focus (or
  *                 focus is unknowable): it would type into the vault UI
- *                 (review B4). A key aimed at a page element still works.
+ *                 (review B4). While an inline autofill menu (`menu.html`) is
+ *                 open, BOTH targeted and targetless `press` are refused
+ *                 because 1Password forwards `ArrowDown`/`Enter` from the host
+ *                 `<input>` to fill vault credentials. A targeted key aimed at
+ *                 a page element still works when only `notification.html`,
+ *                 `universal-sign-on.html`, or `modal.html` is present.
  *
- *    Presence is read from the frames themselves (`promptPresent`), NOT from
- *    whether a request is recorded: a passive card is no request yet is still
- *    vault UI. An unreadable answer counts as present (fail closed). None of
- *    this can happen before a person engages the tab, because nothing is
- *    admitted before that ("WHAT IS ADMITTED" below), so the agent's ordinary
- *    work on a login page it reached by itself sees no refusal at all.
+ *    Presence is read from the frames themselves (`promptPresent` /
+ *    `inlineMenuPresent`), NOT from whether a request is recorded: a passive
+ *    card or inline autofill menu is no request yet is still vault UI. An
+ *    unreadable answer counts as present (fail closed). None of this can
+ *    happen before a person engages the tab, because nothing is admitted
+ *    before that ("WHAT IS ADMITTED" below), so the agent's ordinary work on a
+ *    login page it reached by itself sees no refusal at all.
  *
  * WHAT IS ADMITTED, and why the document alone cannot decide it. Only an
- * installed, enabled extension's known prompt documents
- * (`PASSKEY_PROMPT_DOCUMENTS`), measured from the shipped bundle rather than
- * guessed: 1Password 8.12.44.33 shows its passkey sign-in and save prompts in
- * `inline/notification/notification.html` (`passkey-signin-prompt`,
- * `sign-in-with-passkey`, `select-passkey-item`, `use-system-passkeys` in
- * `notification.js`) and finishes them in
- * `inline/universal-sign-on/universal-sign-on.html` (`passkey-completed`, the
- * `webauthnCredential*` errors). The autofill menu (`inline/menu/menu.html`) is
- * NEVER admitted — it renders vault items next to the field an agent focused —
- * and neither is `modal.html`, which carries no passkey route. Every other
- * extension frame stays refused exactly as before.
+ * installed, enabled extension's measured documents, split into two classes:
+ *   - `PASSKEY_PROMPT_DOCUMENTS` (1Password 8.12.44.33:
+ *     `inline/notification/notification.html` and
+ *     `inline/universal-sign-on/universal-sign-on.html`): admitted under
+ *     tab-level engagement (`tab-engagement.ts` `has(tabId)`).
+ *   - `INLINE_AUTOFILL_DOCUMENTS` (1Password 8.12.44.33:
+ *     `inline/menu/menu.html` and `inline/modal/modal.html`): admitted ONLY
+ *     after direct human page interaction (`hasPageInteraction(tabId)`) or
+ *     explicit Take Over, and NEVER while an agent is actuating. They are
+ *     strictly presence-only: quarantined while open, never a passkey ceremony
+ *     request or WAITING row. Every other extension frame stays refused.
  *
  * The GENERIC host document cannot tell its passive card from its passkey
  * prompt: the URL hash is `type=notificationManager` for every kind. So the
@@ -100,9 +106,9 @@ import { BrowserHostError } from "../errors";
  * agree on this shape, and a local duplicate is how they stop agreeing. */
 export type { PendingAuthRequestView };
 
-/** Chrome Web Store id → the prompt documents (path, query and hash ignored)
- * that may be admitted into an agent tab. Measured per provider from the shipped
- * bundle; add one only with the same evidence. */
+/** Chrome Web Store id → the passkey prompt documents (path, query and hash
+ * ignored) that may be admitted into an agent tab. Measured per provider from
+ * the shipped bundle; add one only with the same evidence. */
 export const PASSKEY_PROMPT_DOCUMENTS: ReadonlyMap<string, readonly string[]> =
 	new Map([
 		[
@@ -113,6 +119,39 @@ export const PASSKEY_PROMPT_DOCUMENTS: ReadonlyMap<string, readonly string[]> =
 			],
 		],
 	]);
+
+/** Chrome Web Store id → the inline autofill documents (path, query and hash
+ * ignored) that may be admitted into an agent tab ONLY after direct human page
+ * interaction (or explicit takeover) and never while an agent is actuating.
+ * Presence-only: they are quarantined while visible and NEVER create a passkey
+ * ceremony request or WAITING row. Measured from 1Password 8.12.44.33. */
+export const INLINE_AUTOFILL_DOCUMENTS: ReadonlyMap<string, readonly string[]> =
+	new Map([
+		[
+			"aeblfdkhhhdcdjpifhhbdiojplfjncoa", // 1Password (measured 8.12.44.33)
+			["/inline/menu/menu.html", "/inline/modal/modal.html"],
+		],
+	]);
+
+/** The subset of `INLINE_AUTOFILL_DOCUMENTS` whose open menu accepts keyboard
+ * shortcuts (`ArrowDown`/`Enter`) forwarded from the host `<input>` to trigger
+ * vault autofill — requiring keyboard dispatch to pause for BOTH targeted and
+ * targetless `press` while present. */
+export const INLINE_MENU_DOCUMENTS: ReadonlyMap<string, readonly string[]> =
+	new Map([
+		[
+			"aeblfdkhhhdcdjpifhhbdiojplfjncoa", // 1Password (measured 8.12.44.33)
+			["/inline/menu/menu.html"],
+		],
+	]);
+
+export type ProviderDocumentClass = "passkey" | "inline_autofill";
+
+export interface ProviderDocumentInfo {
+	providerId: string;
+	docClass: ProviderDocumentClass;
+	inlineMenu: boolean;
+}
 
 /** The subset of `PASSKEY_PROMPT_DOCUMENTS` that only a passkey ceremony uses,
  * so its admission alone means a person is being asked something
@@ -134,6 +173,47 @@ export function passkeyPromptProvider(url: string): string | null {
 	const documents = PASSKEY_PROMPT_DOCUMENTS.get(parsed.hostname);
 	if (!documents) return null;
 	return documents.includes(parsed.pathname) ? parsed.hostname : null;
+}
+
+/** The extension id of a frame URL that is a known inline autofill document of
+ * a provider (`menu.html` / `modal.html`), or null. Pure. */
+export function inlineAutofillProvider(url: string): string | null {
+	const parsed = extensionUrl(url);
+	if (!parsed) return null;
+	const documents = INLINE_AUTOFILL_DOCUMENTS.get(parsed.hostname);
+	if (!documents) return null;
+	return documents.includes(parsed.pathname) ? parsed.hostname : null;
+}
+
+/** Whether a frame URL is an inline autofill menu document (`menu.html`) whose
+ * open state hijacks page-level Enter/ArrowDown keys to fill vault items. */
+export function isInlineMenuDocument(url: string): boolean {
+	const parsed = extensionUrl(url);
+	if (!parsed) return false;
+	const documents = INLINE_MENU_DOCUMENTS.get(parsed.hostname);
+	return documents ? documents.includes(parsed.pathname) : false;
+}
+
+/** Classify any measured provider subframe document into its admission class,
+ * or null for unknown/other extension documents (which stay refused). */
+export function providerDocumentInfo(url: string): ProviderDocumentInfo | null {
+	const passkeyId = passkeyPromptProvider(url);
+	if (passkeyId) {
+		return {
+			providerId: passkeyId,
+			docClass: "passkey",
+			inlineMenu: false,
+		};
+	}
+	const inlineId = inlineAutofillProvider(url);
+	if (inlineId) {
+		return {
+			providerId: inlineId,
+			docClass: "inline_autofill",
+			inlineMenu: isInlineMenuDocument(url),
+		};
+	}
+	return null;
 }
 
 /** Whether an admitted document is a ceremony on its own, or only the generic
@@ -176,13 +256,20 @@ export type ConflictingAction = "close" | "navigate" | "prompt_document";
  * refuses whether or not it is a ceremony. */
 export type QuarantinedAction = "capture" | "input" | "key";
 
+interface PresentFrame {
+	frame: AdmittedFrame;
+	providerId: string;
+	docClass: ProviderDocumentClass;
+	inlineMenu: boolean;
+}
+
 /** Every admitted provider frame of one view, ceremony or not: the presence
- * `quarantine` keys on, and the frames a later passkey signal reclassifies
- * (`corroborate`). */
+ * `quarantine` keys on, and the passkey frames a later passkey signal
+ * reclassifies (`corroborate`). */
 interface Presence {
 	tabId: number;
 	providerId: string;
-	frames: AdmittedFrame[];
+	frames: PresentFrame[];
 }
 
 interface Request extends PendingAuthRequestView {
@@ -229,6 +316,12 @@ export interface AuthRequestOptions {
 	 * unreadable case and counts as present).
 	 */
 	hasProviderFrame?: (webContentsId: number) => boolean;
+	/**
+	 * Whether this view's COMMITTED frame tree still holds an inline autofill
+	 * menu frame (`menu.html`). Read by `inlineMenuPresent` as the committed-tree
+	 * backstop alongside admitted frames; a throw fails closed to present.
+	 */
+	hasInlineMenuFrame?: (webContentsId: number) => boolean;
 	log?: (message: string) => void;
 	now?: () => number;
 }
@@ -266,6 +359,13 @@ export class AuthRequests {
 		tabId: number;
 		url: string;
 		engaged: boolean;
+		/** Direct human page interaction (or explicit takeover) on this tab:
+		 * required for `inline_autofill` documents (`menu.html` / `modal.html`). */
+		pageEngaged?: boolean;
+		/** Whether an agent actuation or CDP input is currently in flight on this
+		 * view; blocks `inline_autofill` admission so agent DOM focus can never
+		 * summon `menu.html` / `modal.html`. */
+		agentActuating?: boolean;
 		isInstalled: (extensionId: string) => boolean;
 		/** The navigating frame; absent means "unknown", which is tracked as a
 		 * frame that never goes away until the main document changes (fail
@@ -276,52 +376,76 @@ export class AuthRequests {
 		 * from the generic host. */
 		corroborated?: boolean;
 	}): boolean {
-		const providerId = passkeyPromptProvider(request.url);
-		if (!providerId) return false;
-		// Engagement is the lock on the ambiguous document: an agent that opens a
-		// tab or navigates to a login page admits nothing, so the passive card
-		// never enters a tab nobody is looking at.
-		//
-		// THE ONE EXCEPTION is the ceremony a person already started here (review
-		// U7/R12/Q6). 1Password finishes a passkey sign-in in a SECOND document
-		// (`universal-sign-on.html`), and between the two an unlock or Touch ID
-		// sheet owned by another process can take key focus; the window blurs and
-		// engagement ends (`tab-engagement.ts`). Refusing the completion document
-		// then strands both sides: the person cannot finish and the live request
-		// keeps refusing the agent's close/navigate. So while THIS view still
-		// holds live presence or a live request from the SAME provider — itself
-		// only ever admitted under engagement — that provider's prompt documents
-		// keep loading here. The latch is the presence itself: once it ends, a new
-		// frame needs a fresh engagement again (no stale latch, review S4/B3).
-		if (
-			!request.engaged &&
-			!this.ceremonyContinues(request.webContentsId, providerId)
-		)
-			return false;
+		const info = providerDocumentInfo(request.url);
+		if (!info) return false;
+		if (info.docClass === "passkey") {
+			// Engagement is the lock on the ambiguous document: an agent that opens a
+			// tab or navigates to a login page admits nothing, so the passive card
+			// never enters a tab nobody is looking at.
+			//
+			// THE ONE EXCEPTION is the ceremony a person already started here (review
+			// U7/R12/Q6). 1Password finishes a passkey sign-in in a SECOND document
+			// (`universal-sign-on.html`), and between the two an unlock or Touch ID
+			// sheet owned by another process can take key focus; the window blurs and
+			// engagement ends (`tab-engagement.ts`). Refusing the completion document
+			// then strands both sides: the person cannot finish and the live request
+			// keeps refusing the agent's close/navigate. So while THIS view still
+			// holds live presence or a live request from the SAME provider — itself
+			// only ever admitted under engagement — that provider's prompt documents
+			// keep loading here. The latch is the presence itself: once it ends, a new
+			// frame needs a fresh engagement again (no stale latch, review S4/B3).
+			if (
+				!request.engaged &&
+				!this.ceremonyContinues(request.webContentsId, info.providerId)
+			)
+				return false;
+		} else {
+			// Inline autofill (`menu.html` / `modal.html`) requires direct human
+			// page interaction (or a live inline session continuing after Touch ID /
+			// unlock blur) AND no agent actuation in flight. Passive
+			// `notification.html` NEVER satisfies `inlineContinues`.
+			if (
+				request.agentActuating === true ||
+				(request.pageEngaged !== true &&
+					!this.inlineContinues(request.webContentsId, info.providerId))
+			)
+				return false;
+		}
 		let installed = false;
 		try {
-			installed = request.isInstalled(providerId);
+			installed = request.isInstalled(info.providerId);
 		} catch {
 			installed = false; // fail closed: an unanswerable check refuses
 		}
 		if (!installed) return false;
 		const frame: AdmittedFrame =
-			request.frame ?? this.placeholder(request.webContentsId);
-		// PRESENCE FIRST, for every admitted kind: the passive card is vault UI
-		// too, so it is quarantined from capture and positional input even though
-		// it is never a request (no notice, no row).
+			request.frame ?? this.placeholder(request.webContentsId, info.inlineMenu);
+		const entry: PresentFrame = {
+			frame,
+			providerId: info.providerId,
+			docClass: info.docClass,
+			inlineMenu: info.inlineMenu,
+		};
+		// PRESENCE FIRST, for every admitted kind: both passive cards and inline
+		// autofill menus render vault UI, so they are quarantined from capture,
+		// positional input inside their rect, and (for `menu.html`) keyboard
+		// dispatch, without ever holding the tab.
 		this.epochs.set(
 			request.webContentsId,
 			(this.epochs.get(request.webContentsId) ?? 0) + 1,
 		);
 		const present = this.presence.get(request.webContentsId);
-		if (present) present.frames.push(frame);
+		if (present) present.frames.push(entry);
 		else
 			this.presence.set(request.webContentsId, {
 				tabId: request.tabId,
-				providerId,
-				frames: [frame],
+				providerId: info.providerId,
+				frames: [entry],
 			});
+		// Inline autofill is strictly presence-only: never open a ceremony
+		// request, never emit `onBegin`, and never refuse `close`/`navigate`,
+		// even if a passkey notice happened to be pending on the tab.
+		if (info.docClass === "inline_autofill") return true;
 		const ceremony =
 			request.corroborated === true ||
 			passkeyPromptKind(request.url) === "ceremony";
@@ -331,7 +455,7 @@ export class AuthRequests {
 			existing.frames.push(frame);
 			return true;
 		}
-		this.open(request.webContentsId, request.tabId, providerId, [frame]);
+		this.open(request.webContentsId, request.tabId, info.providerId, [frame]);
 		return true;
 	}
 
@@ -340,17 +464,25 @@ export class AuthRequests {
 	 * admitted (review B5). 1Password loads `notification.html` before the
 	 * page's `credentials.get()` is observed, so the admission-time
 	 * `corroborated` was false and the ceremony went unrecorded: no notice, and
-	 * `close`/`navigate` were not refused while a person was answering it. The
-	 * still-present admitted frames become the ceremony now. Returns whether a
-	 * request was opened; idempotent.
+	 * `close`/`navigate` were not refused while a person was answering it. Only
+	 * still-present `passkey`-class frames become the ceremony now — an open
+	 * inline autofill `menu.html` / `modal.html` is never promoted into a
+	 * passkey request. Returns whether a request was opened; idempotent.
 	 */
 	corroborate(webContentsId: number): boolean {
 		if (this.requests.has(webContentsId)) return false;
 		const present = this.presence.get(webContentsId);
 		if (!present) return false;
-		const alive = present.frames.filter(isAlive);
+		const alive = present.frames.filter(
+			(entry) => entry.docClass === "passkey" && isAlive(entry.frame),
+		);
 		if (alive.length === 0) return false;
-		this.open(webContentsId, present.tabId, present.providerId, [...alive]);
+		this.open(
+			webContentsId,
+			present.tabId,
+			alive[0].providerId,
+			alive.map((entry) => entry.frame),
+		);
 		return true;
 	}
 
@@ -364,7 +496,12 @@ export class AuthRequests {
 	): boolean {
 		try {
 			const present = this.presence.get(webContentsId);
-			if (present?.providerId === providerId && present.frames.some(isAlive))
+			if (
+				present?.frames.some(
+					(entry) =>
+						entry.providerId === providerId && isVerifiedAlive(entry.frame),
+				)
+			)
 				return true;
 			const record = this.requests.get(webContentsId);
 			return (
@@ -380,22 +517,46 @@ export class AuthRequests {
 		}
 	}
 
+	/** Whether this view already holds a live `inline_autofill` frame from
+	 * `providerId` (for example `menu.html` transitioning to `modal.html` across
+	 * an unlock/Touch ID blur). Passive `notification.html` (`docClass ===
+	 * "passkey"`) NEVER satisfies this check. Fails closed to false on throw. */
+	private inlineContinues(webContentsId: number, providerId: string): boolean {
+		try {
+			const present = this.presence.get(webContentsId);
+			if (!present) return false;
+			return present.frames.some(
+				(entry) =>
+					entry.providerId === providerId &&
+					entry.docClass === "inline_autofill" &&
+					isVerifiedAlive(entry.frame),
+			);
+		} catch {
+			return false;
+		}
+	}
+
 	/**
 	 * Stands in for a frame `will-frame-navigate` did not name (Electron types
 	 * it `WebFrameMain | null`). Before the frame commits, the committed tree
 	 * cannot see it, so it counts as alive (fail closed). Once the committed tree
-	 * HAS shown a provider frame and then verifiably no longer does, it is gone
-	 * (review U9: a placeholder used to live until the main document changed,
-	 * keeping capture and input quarantined with no prompt on screen). An
-	 * unreadable tree keeps it alive. A frame that never commits at all is
+	 * HAS shown a matching provider frame and then verifiably no longer does, it
+	 * is gone (review U9: a placeholder used to live until the main document
+	 * changed, keeping capture and input quarantined with no prompt on screen).
+	 * An unreadable tree keeps it alive. A frame that never commits at all is
 	 * dropped by the next main-document commit (`committed`).
 	 */
-	private placeholder(webContentsId: number): AdmittedFrame {
+	private placeholder(
+		webContentsId: number,
+		inlineMenu = false,
+	): AdmittedFrame {
 		let seenCommitted = false;
 		const placeholder: AdmittedFrame & { [PLACEHOLDER]: true } = {
 			[PLACEHOLDER]: true,
 			isDestroyed: () => {
-				const read = this.options.hasProviderFrame;
+				const read = inlineMenu
+					? (this.options.hasInlineMenuFrame ?? this.options.hasProviderFrame)
+					: this.options.hasProviderFrame;
 				if (!read) return false;
 				let inTree: boolean;
 				try {
@@ -450,11 +611,31 @@ export class AuthRequests {
 		try {
 			const present = this.presence.get(webContentsId);
 			if (present) {
-				present.frames = present.frames.filter(isAlive);
+				present.frames = present.frames.filter((entry) => isAlive(entry.frame));
 				if (present.frames.length > 0) return true;
 				this.presence.delete(webContentsId);
 			}
 			return this.options.hasProviderFrame?.(webContentsId) ?? false;
+		} catch {
+			return true;
+		}
+	}
+
+	/**
+	 * Whether an inline autofill menu (`menu.html`) is PRESENT in this view: an
+	 * admitted inline menu frame still alive, or one present in the committed
+	 * frame tree (`hasInlineMenuFrame`). Fails closed to true on error so
+	 * keyboard dispatch cannot trigger vault autofill if presence is unreadable.
+	 */
+	inlineMenuPresent(webContentsId: number): boolean {
+		try {
+			const present = this.presence.get(webContentsId);
+			if (present) {
+				present.frames = present.frames.filter((entry) => isAlive(entry.frame));
+				if (present.frames.some((entry) => entry.inlineMenu)) return true;
+				if (present.frames.length === 0) this.presence.delete(webContentsId);
+			}
+			return this.options.hasInlineMenuFrame?.(webContentsId) ?? false;
 		} catch {
 			return true;
 		}
@@ -633,7 +814,9 @@ export class AuthRequests {
 	committed(webContentsId: number): void {
 		const present = this.presence.get(webContentsId);
 		if (present) {
-			present.frames = present.frames.filter((frame) => !isPlaceholder(frame));
+			present.frames = present.frames.filter(
+				(entry) => !isPlaceholder(entry.frame),
+			);
 			if (present.frames.length === 0) this.presence.delete(webContentsId);
 		}
 		const record = this.requests.get(webContentsId);
@@ -698,6 +881,16 @@ function isAlive(frame: AdmittedFrame): boolean {
 	}
 }
 
+/** Strict liveness for admission-continuation latches: an unreadable frame
+ * fails closed to FALSE (refuse admission), opposite of quarantine presence. */
+function isVerifiedAlive(frame: AdmittedFrame): boolean {
+	try {
+		return !frame.isDestroyed();
+	} catch {
+		return false;
+	}
+}
+
 function viewOf(record: Request): PendingAuthRequestView {
 	return {
 		requestId: record.requestId,
@@ -731,10 +924,13 @@ const QUARANTINE_MESSAGE: Record<QuarantinedAction, string> = {
 const UNMEASURED_INPUT_MESSAGE =
 	"a password manager's prompt is open in that tab and its position could not be measured, so no point in the tab can be shown to be outside it and nothing was dispatched. Selector- or ref-targeted click and type still work; positional input works again once the prompt closes.";
 
+const INLINE_MENU_KEY_MESSAGE =
+	"an inline password-manager autofill menu is open in that tab, so keyboard dispatch is paused to avoid triggering vault autofill. read, query, snapshot, scroll, click outside the menu, goto and close all continue; press works again once the menu closes.";
+
 /** The presence-keyed refusal (`AuthRequests.quarantine`). Same typed reason as
  * the ceremony refusal, with the `action` that was refused, so an agent can
  * pick the named alternative instead of retrying. `requestId` is null for a
- * passive card, which is no request. */
+ * passive card or inline autofill menu, which is no request. */
 export function authPromptRefusal(
 	action: QuarantinedAction,
 	requestId: string | null,
@@ -742,11 +938,17 @@ export function authPromptRefusal(
 	 * shown to be inside it, so the copy must not say it was, nor promise that
 	 * "outside the prompt" works when no outside could be computed either. */
 	unmeasured = false,
+	/** An inline autofill menu (`menu.html`) is open: keyboard dispatch is
+	 * paused for both targeted and targetless `press` so host-input key
+	 * forwarding cannot fill vault credentials. */
+	inlineMenu = false,
 ): BrowserHostError {
 	const message =
-		unmeasured && action === "input"
-			? UNMEASURED_INPUT_MESSAGE
-			: QUARANTINE_MESSAGE[action];
+		action === "key" && inlineMenu
+			? INLINE_MENU_KEY_MESSAGE
+			: unmeasured && action === "input"
+				? UNMEASURED_INPUT_MESSAGE
+				: QUARANTINE_MESSAGE[action];
 	return new BrowserHostError("owner_refused", message, {
 		reason: AUTH_REQUEST_REFUSAL_REASON,
 		action,
