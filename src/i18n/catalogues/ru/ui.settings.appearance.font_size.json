@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "Размер шрифта",
+	"ui.settings.appearance.font_size.description": "Масштабирует текст на боковых панелях, в разговорах, поле ввода и коде. Ширина панелей и отступы остаются прежними.",
+	"ui.settings.appearance.font_size.value": "{value} %",
+	"ui.settings.appearance.font_size.value_default": "{value} % (по умолчанию)",
+	"ui.settings.appearance.font_size.aria_value": "{value} процентов",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} процентов, по умолчанию",
+	"ui.settings.appearance.font_size.start": "Меньше",
+	"ui.settings.appearance.font_size.end": "Больше",
+	"ui.settings.appearance.font_size.reset": "Сбросить по умолчанию"
+}

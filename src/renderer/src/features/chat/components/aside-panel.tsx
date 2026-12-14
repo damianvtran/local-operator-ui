@@ -117,14 +117,14 @@ const ASIDE_EXCHANGE_LINES = 10;
  * The QUESTION's own line box, and the gap under it — the ceiling's other two terms
  * (design round 2, D10).
  *
- * `1.5` is the leading `--text-body-sm` carries (`--text-body-sm--line-height` in
+ * `1.45` is the leading `--text-body-sm` carries (`--text-body-sm--line-height` in
  * `styles/index.css`), and the question is painted at that step at both window
  * sizes. `gap-1` is the 4px the turn's own `flex flex-col` puts between the question
  * and its answer. The cap counts the question block as the panel MEASURES it and not
- * as a multiple of this box (design round 4, D16), so `1.5` now survives only as the
+ * as a multiple of this box (design round 4, D16), so `1.45` now survives only as the
  * floor `ASIDE_QUESTION_MIN_BOX` states for the pass before that measurement exists.
  */
-const ASIDE_QUESTION_LINE_HEIGHT = 1.5;
+const ASIDE_QUESTION_LINE_HEIGHT = 1.45;
 const ASIDE_TURN_GAP_REM = "0.25rem";
 
 /**

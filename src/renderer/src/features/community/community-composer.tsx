@@ -309,7 +309,7 @@ const ReadOnlyBar: FC<{
 		className="flex items-center gap-3 rounded-lg border border-hairline bg-surface px-3 py-2.5"
 	>
 		<Lock size={14} aria-hidden="true" className="shrink-0 text-ink-dim" />
-		<p className="min-w-0 flex-1 text-[13px] text-ink-muted">
+		<p className="min-w-0 flex-1 text-body-sm text-ink-muted">
 			{posting === "locked"
 				? t("ui.community.composer.locked")
 				: posting === "archived"

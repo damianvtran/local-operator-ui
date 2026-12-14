@@ -131,7 +131,7 @@ const SegmentRow: FC<{
 					{description}
 				</p>
 			</div>
-			<div className="flex h-6 shrink-0 items-center">
+			<div className="flex min-h-6 shrink-0 items-center">
 				<Tabs value={value} onValueChange={onValueChange}>
 					<TabsList aria-labelledby={labelId}>
 						{options.map((option) => (

@@ -77,7 +77,7 @@ export const TranscriptDisplayModeSetting: FC<
 			</div>
 			{/* Fixed height, matching `ToggleSetting`: swapping control shapes between
 			    modes must not move the row's own baseline. */}
-			<div className="flex h-6 shrink-0 items-center">
+			<div className="flex min-h-6 shrink-0 items-center">
 				<Tabs
 					value={value}
 					/*

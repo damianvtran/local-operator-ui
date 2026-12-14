@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "फ़ॉन्ट का आकार",
+	"ui.settings.appearance.font_size.description": "साइडबार, बातचीत, कंपोज़र और कोड में टेक्स्ट का आकार बदलता है। पैनलों की चौड़ाई और स्पेसिंग वही रहती हैं।",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}% (डिफ़ॉल्ट)",
+	"ui.settings.appearance.font_size.aria_value": "{value} प्रतिशत",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} प्रतिशत, डिफ़ॉल्ट",
+	"ui.settings.appearance.font_size.start": "और छोटा",
+	"ui.settings.appearance.font_size.end": "और बड़ा",
+	"ui.settings.appearance.font_size.reset": "डिफ़ॉल्ट पर रीसेट करें"
+}

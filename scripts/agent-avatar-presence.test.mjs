@@ -425,9 +425,11 @@ test("the pixel tables grow with the step, spell their own class, and respect th
 	}
 	/* The header's bar is 40px (`min-h-10`): its largest box must leave air. */
 	assert.ok(Math.max(...px(HEADER_AVATAR_BOX)) <= 32);
-	/* The row class names the same pixels as the box. */
+	/* The row class names the same minimum pixels as the box. */
 	for (const size of AGENT_AVATAR_SIZE_OPTIONS) {
-		const unit = Number(HEADER_AVATAR_BOX[size].rowClassName.replace("h-", ""));
+		const unit = Number(
+			HEADER_AVATAR_BOX[size].rowClassName.replace(/^(?:min-)?h-/, ""),
+		);
 		assert.equal(unit * 4, HEADER_AVATAR_BOX[size].px);
 	}
 });
@@ -609,7 +611,7 @@ test("the header sizes its title row from the table only when a mark is drawn, f
 		/if \(!mark\) return \{ avatar: null, rowClassName: NO_MARK_ROW \}/,
 	);
 	assert.match(hook, /rowClassName: box\.rowClassName/);
-	assert.match(header, /const NO_MARK_ROW = "h-5"/);
+	assert.match(header, /const NO_MARK_ROW = "min-h-5"/);
 	/* M1: the hook is never called in ChatHeader's own body, only under a component. */
 	const body = header.slice(
 		header.indexOf("export const ChatHeader: FC<ChatHeaderProps>"),

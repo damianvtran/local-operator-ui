@@ -1338,7 +1338,7 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 						 */}
 						<div
 							className={cn(
-								"sticky top-0 z-[1] flex items-center gap-2 border-b border-hairline bg-sunken pt-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-dim",
+								"sticky top-0 z-[1] flex items-center gap-2 border-b border-hairline bg-sunken pt-2 pb-1.5 text-meta-sm font-semibold uppercase tracking-wide text-ink-dim",
 								pad,
 							)}
 						>
@@ -1354,7 +1354,7 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 									variant="ghost"
 									size="sm"
 									data-voice-history-clear=""
-									className="ml-auto h-6 px-1.5 text-meta font-normal normal-case tracking-normal text-ink-muted"
+									className="ml-auto min-h-6 px-1.5 py-0.5 text-meta font-normal normal-case tracking-normal text-ink-muted"
 									onClick={() => useVoiceStore.getState().clearStory()}
 								>
 									{t("ui.chat.voice.history_clear")}

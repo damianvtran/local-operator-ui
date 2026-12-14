@@ -1838,6 +1838,10 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  */
 :root {
 	--lo-chat-measure: 810px;
+	/* Centralized proportional font-size multiplier (0.85..1.35 in 0.05 steps,
+	   default 1). Published by `applyFontScaleToDocument`; spacing (`--spacing`)
+	   stays fixed so panel geometry never drifts while text scales smoothly. */
+	--lo-font-scale: 1;
 }
 
 /*
@@ -1988,47 +1992,49 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	 * steps removed and the body steps kept — the app's largest routine text
 	 * is a page title, not a headline.
 	 *
-	 * Sizes are rem against a 16px root. Line-heights are unitless.
+	 * Sizes are rem against a 16px root multiplied by `--lo-font-scale` (default
+	 * 1; range 0.85..1.35) so every semantic step scales proportionally without
+	 * disturbing `--spacing`. Line-heights are unitless.
 	 */
-	--text-display: 1.75rem;
+	--text-display: calc(1.75rem * var(--lo-font-scale, 1));
 	--text-display--line-height: 1.2;
 	--text-display--letter-spacing: -0.02em;
 	--text-display--font-weight: 600;
 
-	--text-title: 1.25rem;
+	--text-title: calc(1.25rem * var(--lo-font-scale, 1));
 	--text-title--line-height: 1.3;
 	--text-title--letter-spacing: -0.012em;
 	--text-title--font-weight: 600;
 
-	--text-heading: 1rem;
-	--text-heading--line-height: 1.4;
+	--text-heading: calc(1.0625rem * var(--lo-font-scale, 1));
+	--text-heading--line-height: 1.35;
 	--text-heading--letter-spacing: -0.006em;
 	--text-heading--font-weight: 600;
 
-	--text-body: 0.875rem;
+	--text-body: calc(0.9375rem * var(--lo-font-scale, 1));
 	--text-body--line-height: 1.55;
 
-	--text-body-sm: 0.8125rem;
-	--text-body-sm--line-height: 1.5;
+	--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));
+	--text-body-sm--line-height: 1.45;
 
-	--text-meta: 0.75rem;
-	--text-meta--line-height: 1.45;
+	--text-meta: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-meta--line-height: 1.4;
 
 	/* One step below `meta`, for the counted mark: a numeral inside a 16px circle
 	   needs the air this step buys, or the digit fills the ring (the "janky
 	   bubble" the operator reported, 2026-09-30). `ink-dim` is the register it
-	   pairs with (its own doc: captions, metadata, 11-13px), so the pair is the
-	   quiet count family rather than a fourth weight of attention. */
-	--text-meta-sm: 0.6875rem;
-	--text-meta-sm--line-height: 1.45;
+	   pairs with (its own doc: captions, metadata), so the pair is the quiet
+	   count family rather than a fourth weight of attention. */
+	--text-meta-sm: calc(0.6875rem * var(--lo-font-scale, 1));
+	--text-meta-sm--line-height: 1.35;
 
 	/* Machine voice: paths, code, counts, timestamps, trace labels. The one
 	   place monospace is permitted, and the reason it reads as machine output
 	   without needing a box drawn around it. */
-	--text-mono: 0.8125rem;
+	--text-mono: calc(0.875rem * var(--lo-font-scale, 1));
 	--text-mono--line-height: 1.5;
-	--text-mono-sm: 0.75rem;
-	--text-mono-sm--line-height: 1.45;
+	--text-mono-sm: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-mono-sm--line-height: 1.4;
 
 	/*
 	 * Only name faces this app actually ships or the OS actually has.

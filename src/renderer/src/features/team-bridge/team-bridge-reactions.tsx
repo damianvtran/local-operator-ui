@@ -269,15 +269,15 @@ function TeamBridgeReactionChipsBody({
 						 * and its pin below is unchanged. Hover is an ink step to
 						 * `accent-hover` (>= 5.15:1 on the wash), never a lift.
 						 *
-						 * FIXED HEIGHT, NOT `min-h`: `h-6` (24px, the WCAG 2.5.8 target
-						 * floor) on every pill and on the `+`, so a pill with a taller emoji
-						 * glyph, a fallback name or a busy mark cannot grow its row. Emoji
-						 * and count are `leading-none` so their line boxes are their glyph
-						 * size and `items-center` centres the glyphs rather than a 1.5
-						 * line-height box whose half-leading sat the emoji low.
+						 * FLOORED HEIGHT: `min-h-6 py-0.5` keeps every pill at the 24px
+						 * WCAG 2.5.8 target floor at 100% font scale while allowing scaled
+						 * `text-meta` numerals or fallback text to expand cleanly at higher
+						 * font scales without clipping. Emoji and count stay `leading-none`
+						 * so their line boxes match their glyph size and `items-center`
+						 * centres them cleanly.
 						 */
 						className={cn(
-							"inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none transition-colors duration-fast ease-out-quart disabled:text-ink-dim",
+							"inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-meta leading-none transition-colors duration-fast ease-out-quart disabled:text-ink-dim",
 							reaction.reacted_by_me
 								? "bg-accent-wash font-semibold text-accent hover:text-accent-hover"
 								: "bg-elevated text-ink-muted hover:bg-sunken hover:text-ink",
@@ -372,7 +372,7 @@ function TeamBridgeReactionChipsBody({
 				</TeamBridgeReactionPicker>
 			)}
 			{error && (
-				<span role="alert" className="text-[12px] text-danger">
+				<span role="alert" className="text-meta text-danger">
 					{t("ui.teamBridge.reactions.failed")}
 				</span>
 			)}

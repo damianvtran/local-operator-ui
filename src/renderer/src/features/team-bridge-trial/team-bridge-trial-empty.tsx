@@ -77,10 +77,10 @@ export const TeamBridgeTrialEmptyView: FC<{
 	if (view.kind === "ineligible")
 		return (
 			<Frame state="ineligible">
-				<h1 className="text-balance text-[16px] font-medium text-ink">
+				<h1 className="text-balance text-heading font-medium text-ink">
 					{t("ui.teamBridgeTrial.ineligible.title")}
 				</h1>
-				<p className="mt-2 text-pretty text-[13px] leading-relaxed text-ink-muted">
+				<p className="mt-2 text-pretty text-body-sm leading-relaxed text-ink-muted">
 					{t(INELIGIBLE_COPY[view.reason])}
 				</p>
 				{/* Only a viewer who can buy gets the button (C3: owners AND admins
@@ -101,10 +101,10 @@ export const TeamBridgeTrialEmptyView: FC<{
 		);
 	return (
 		<Frame state="eligible">
-			<h1 className="text-balance text-[16px] font-medium text-ink">
+			<h1 className="text-balance text-heading font-medium text-ink">
 				{t("ui.teamBridgeTrial.empty.title")}
 			</h1>
-			<p className="mt-2 text-pretty text-[13px] leading-relaxed text-ink-muted">
+			<p className="mt-2 text-pretty text-body-sm leading-relaxed text-ink-muted">
 				{t("ui.teamBridgeTrial.empty.body")}
 			</p>
 			<Button

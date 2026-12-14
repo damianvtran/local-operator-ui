@@ -126,7 +126,10 @@ export function ChatAsksOutstanding({
 	// "not blocked" announcement while the decision is pending.
 	if (row.status?.code === "approval")
 		return (
-			<span aria-hidden="true" className="tabular-nums text-ink-muted text-xs">
+			<span
+				aria-hidden="true"
+				className={cn("tabular-nums text-ink-muted text-meta")}
+			>
 				{count}
 			</span>
 		);
@@ -148,7 +151,9 @@ export function ChatAsksOutstanding({
 			className={cn("inline-flex shrink-0 items-center gap-0.5")}
 		>
 			{/* Keep the number before its glyph, as on the approval arm. */}
-			<span className="tabular-nums text-ink-muted text-xs">{count}</span>
+			<span className={cn("tabular-nums text-ink-muted text-meta")}>
+				{count}
+			</span>
 			<MessageCircleQuestion
 				aria-hidden="true"
 				size={14}

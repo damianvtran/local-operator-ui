@@ -72,11 +72,12 @@ const bundle = await build({
 			import { ToggleSetting } from "./src/renderer/src/shared/components/common/toggle-setting";
 			import { TranscriptDisplayModeSetting } from "./src/renderer/src/features/settings/components/transcript-display-mode-setting";
 			import { AgentAvatarSizeSetting } from "./src/renderer/src/features/settings/components/agent-avatar-size-setting";
+			import { FontSizeSetting } from "./src/renderer/src/features/settings/components/font-size-setting";
 			import { WindowGlassSetting } from "./src/renderer/src/features/settings/components/window-glass-setting";
 			import { EditableField } from "./src/renderer/src/shared/components/common/editable-field";
 			export {
 				createElement, KeyboardShortcutsSection, ToggleSetting,
-				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, WindowGlassSetting, EditableField,
+				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, FontSizeSetting, WindowGlassSetting, EditableField,
 			};
 		`,
 		resolveDir: process.cwd(),
@@ -284,6 +285,24 @@ test("a shared row component's searchRow prop is what paints the markers", async
 		}),
 	);
 	assertEveryControlCovered(field);
+
+	const fontSize = await mount(
+		t,
+		components.createElement(components.FontSizeSetting, {
+			searchRow: "appearance.font-size",
+			value: 1.15,
+			onChange: () => {},
+		}),
+	);
+	assertEveryControlCovered(fontSize);
+	assert.equal(
+		fontSize.querySelector("[data-search-row='appearance.font-size']") !== null,
+		true,
+	);
+	assert.equal(
+		fontSize.querySelector("input[type='range'][data-search-control]") !== null,
+		true,
+	);
 
 	const glass = await mount(
 		t,

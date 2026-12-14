@@ -20,6 +20,8 @@
  * smaller shape.
  */
 
+import { sanitizeFontScale } from "../shared/themes/font-scale";
+
 export interface MiniFrameState {
 	/**
 	 * The sentence under the box when it is not the resting hint, or null.
@@ -148,12 +150,42 @@ export function themeNameFromPreferencesWrite(input: {
 }
 
 /**
+ * Whether a persisted preferences write changed `fontScale` relative to the
+ * scale this document is currently painting. Returns false for foreign keys,
+ * cleared values, malformed JSON, or unchanged scale values.
+ */
+function fontScaleChangedInPreferencesWrite(input: {
+	eventKey: string | null;
+	storeKey: string;
+	newValue: string | null;
+	currentFontScale?: number;
+}): boolean {
+	if (
+		input.currentFontScale === undefined ||
+		input.eventKey !== input.storeKey ||
+		input.newValue === null
+	) {
+		return false;
+	}
+	try {
+		const parsed = JSON.parse(input.newValue) as {
+			state?: { fontScale?: unknown };
+		};
+		if (!parsed || typeof parsed !== "object" || !parsed.state) return false;
+		const nextScale = sanitizeFontScale(parsed.state.fontScale);
+		return nextScale !== sanitizeFontScale(input.currentFontScale);
+	} catch {
+		return false;
+	}
+}
+
+/**
  * THE WRITE ADAPTER the mini document installs.
  *
  * Behavioural, not a convention: the caller hands in exactly two capabilities -
  * a read-only `rehydrate` and a `publish` that repaints - so there is no path
- * from a preferences write to a preferences WRITE. A non-theme write (the blob's
- * theme equals ours) adopts nothing at all. The first version called
+ * from a preferences write to a preferences WRITE. A non-theme/non-font-scale
+ * write adopts nothing at all. The first version called
  * `setTheme`, the persist-wrapped setter, and every write to the shared key made
  * the mini persist its stale snapshot over it (review round 1, R1; round 2, F5
  * asked for this to be proved by behaviour rather than a source grep).
@@ -164,11 +196,13 @@ export function adoptPreferencesWrite(input: {
 	newValue: string | null;
 	currentTheme: string;
 	currentAppearance?: string;
+	currentFontScale?: number;
 	rehydrate: () => unknown;
 	publish: () => void;
 }): boolean {
 	const themeName = themeNameFromPreferencesWrite(input);
-	if (!themeName) return false;
+	const fontScaleChanged = fontScaleChangedInPreferencesWrite(input);
+	if (!themeName && !fontScaleChanged) return false;
 	Promise.resolve(input.rehydrate()).then(input.publish, () => {});
 	return true;
 }

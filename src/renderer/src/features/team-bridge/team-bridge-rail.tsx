@@ -87,7 +87,7 @@ import {
  */
 
 export const RAIL_ROW =
-	"group/row relative flex h-8 w-full items-center gap-2 rounded-md px-2 text-start text-[14px] transition-colors duration-fast ease-out-quart";
+	"group/row relative flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-start text-body-sm transition-colors duration-fast ease-out-quart";
 
 /*
  * THE SELECTED ROW'S GLYPH TURNS ACCENT (contract C4, docs/branding.md § 2).
@@ -147,7 +147,7 @@ export const RailGroupHeader: FC<{
 		title={name}
 		className={cn(
 			// Truncation, never wrapping: a wrapped name breaks the 4px rhythm.
-			"truncate py-1 ps-2 pe-1 text-xs font-normal text-ink-muted",
+			"truncate py-1 ps-2 pe-1 text-meta font-normal text-ink-muted",
 			!first && "mt-2",
 		)}
 	>
@@ -165,7 +165,7 @@ export const RailGroupHeader: FC<{
  * brighter `ink-muted` a first-person failure uses.
  */
 export const RailQuietLine: FC<{ children: ReactNode }> = ({ children }) => (
-	<p className="px-2 py-1 text-[12px] text-ink-dim leading-snug">{children}</p>
+	<p className="px-2 py-1 text-meta text-ink-dim leading-snug">{children}</p>
 );
 
 /**
@@ -966,7 +966,7 @@ export const RailLoading: FC<{ label: string }> = ({ label }) => (
 			<div
 				key={width}
 				aria-hidden="true"
-				className="flex h-8 items-center gap-2 px-2"
+				className="flex min-h-8 items-center gap-2 px-2 py-1"
 			>
 				<Skeleton className="size-4 shrink-0 rounded-xs" />
 				<Skeleton className="h-3 rounded-xs" style={{ width }} />

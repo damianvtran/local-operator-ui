@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "Font size",
+	"ui.settings.appearance.font_size.description": "Scales text across sidebars, conversations, the composer, and code. Panel widths and spacing stay the same.",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}% (default)",
+	"ui.settings.appearance.font_size.aria_value": "{value} percent",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} percent, default",
+	"ui.settings.appearance.font_size.start": "Smaller",
+	"ui.settings.appearance.font_size.end": "Larger",
+	"ui.settings.appearance.font_size.reset": "Reset to default"
+}

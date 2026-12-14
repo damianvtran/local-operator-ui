@@ -297,10 +297,10 @@ export function TeamBridgeRequestsView({
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.approvals.title")}
 		>
-			<h2 className="text-lg font-medium text-ink">
+			<h2 className="text-title font-medium text-ink">
 				{t("ui.teamBridge.approvals.title")}
 			</h2>
-			<p className="max-w-prose text-sm text-ink-muted">
+			<p className="max-w-prose text-body-sm text-ink-muted">
 				{t("ui.teamBridge.approvals.intro")}
 			</p>
 			<Tabs defaultValue={initialTab} className="flex min-h-0 flex-col">
@@ -333,7 +333,7 @@ export function TeamBridgeRequestsView({
 						<Spinner size="sm" label={t("ui.teamBridge.approvals.loading")} />
 					) : listState === "error" && rows.length === 0 ? (
 						<div role="alert" className="flex flex-col items-start gap-2">
-							<p className="text-sm text-ink-muted">
+							<p className="text-body-sm text-ink-muted">
 								{t("ui.teamBridge.approvals.load_failed")}
 							</p>
 							{onRetry && (
@@ -344,7 +344,7 @@ export function TeamBridgeRequestsView({
 						</div>
 					) : rows.length === 0 ? (
 						heldFirst ? null : (
-							<p className="text-sm text-ink-muted">
+							<p className="text-body-sm text-ink-muted">
 								{t("ui.teamBridge.approvals.empty")}
 							</p>
 						)
@@ -358,7 +358,7 @@ export function TeamBridgeRequestsView({
 								<div className="sticky -top-5 z-10 -mx-5 flex min-h-8 flex-wrap items-center gap-2 bg-surface px-5 py-2">
 									<label
 										htmlFor={selectAllId}
-										className="flex items-center gap-2 text-sm text-ink-muted"
+										className="flex items-center gap-2 text-body-sm text-ink-muted"
 									>
 										<Checkbox
 											id={selectAllId}
@@ -411,14 +411,14 @@ export function TeamBridgeRequestsView({
 								</div>
 							)}
 							{capped && (
-								<p className="text-sm text-ink-muted" aria-live="polite">
+								<p className="text-body-sm text-ink-muted" aria-live="polite">
 									{t("ui.teamBridge.approvals.cap_reached", {
 										max: TEAM_BRIDGE_APPROVAL_BATCH_MAX,
 									})}
 								</p>
 							)}
 							{excluded > 0 && (
-								<p className="text-sm text-ink-muted" aria-live="polite">
+								<p className="text-body-sm text-ink-muted" aria-live="polite">
 									{t("ui.teamBridge.approvals.excluded", { count: excluded })}
 								</p>
 							)}
@@ -522,7 +522,7 @@ function RequestRow({
 				unknown={!row.sender.name && !row.sender.email}
 			/>
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
-				<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+				<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-body-sm">
 					<span className="truncate font-medium">{sender}</span>
 					{email && (
 						<span className="truncate text-meta text-ink-dim">{email}</span>
@@ -543,7 +543,7 @@ function RequestRow({
 					   pretend it is proof of the full message; Open card stays available. */
 					<p
 						dir="auto"
-						className="whitespace-pre-wrap break-words text-sm text-ink"
+						className="whitespace-pre-wrap break-words text-body-sm text-ink"
 					>
 						{row.excerpt}
 					</p>
@@ -662,7 +662,7 @@ function FlowStatus({
 		return (
 			<p
 				aria-live="polite"
-				className="flex items-center gap-2 text-sm text-ink-muted"
+				className="flex items-center gap-2 text-body-sm text-ink-muted"
 			>
 				<Spinner size="sm" />
 				{flow.phase === "authorizing"
@@ -691,7 +691,7 @@ function FlowStatus({
 	return (
 		<output
 			className={cn(
-				"flex flex-wrap items-start gap-2 text-sm text-ink",
+				"flex flex-wrap items-start gap-2 text-body-sm text-ink",
 				blocking && "rounded-lg bg-warning-wash px-3 py-2",
 			)}
 		>
@@ -739,7 +739,7 @@ function DecideResults({
 	return (
 		<div className="flex flex-col gap-2" aria-live="polite">
 			<div className="flex items-center gap-2">
-				<p className="text-sm font-medium text-ink">
+				<p className="text-body-sm font-medium text-ink">
 					{t("ui.teamBridge.approvals.results_title", { done, notSent })}
 				</p>
 				{onDismiss && (
@@ -755,7 +755,7 @@ function DecideResults({
 						<li
 							key={result.message_id}
 							className={cn(
-								"text-sm",
+								"text-body-sm",
 								line.tone === "done" ? "text-ink-muted" : "text-ink",
 							)}
 						>
@@ -788,7 +788,7 @@ function ForeignTraceLine({
 	const time = stamp(trace.at) ?? "";
 	const params = { count: trace.count, time };
 	return (
-		<div className="flex flex-wrap items-start gap-2 rounded-lg bg-warning-wash px-3 py-2 text-sm text-ink">
+		<div className="flex flex-wrap items-start gap-2 rounded-lg bg-warning-wash px-3 py-2 text-body-sm text-ink">
 			<ShieldAlert
 				size={16}
 				aria-hidden="true"
@@ -831,13 +831,13 @@ function DecisionHistory({
 		);
 	if (state === "error" && rows.length === 0)
 		return (
-			<p role="alert" className="text-sm text-ink-muted">
+			<p role="alert" className="text-body-sm text-ink-muted">
 				{t("ui.teamBridge.approvals.history.load_failed")}
 			</p>
 		);
 	if (rows.length === 0)
 		return (
-			<p className="text-sm text-ink-muted">
+			<p className="text-body-sm text-ink-muted">
 				{t("ui.teamBridge.approvals.history.empty")}
 			</p>
 		);
@@ -855,7 +855,7 @@ function DecisionHistory({
 						key={row.request_id}
 						className="flex flex-col gap-0.5 py-3 text-ink"
 					>
-						<p className="flex min-w-0 items-baseline gap-2 text-sm">
+						<p className="flex min-w-0 items-baseline gap-2 text-body-sm">
 							<span className="shrink-0 font-medium">
 								{row.decision === "approved"
 									? t("ui.teamBridge.approvals.history.approved")
@@ -875,7 +875,7 @@ function DecisionHistory({
 							)}
 						</p>
 						{local?.excerpt && (
-							<p className="line-clamp-2 text-sm text-ink-muted">
+							<p className="line-clamp-2 text-body-sm text-ink-muted">
 								{local.excerpt}
 							</p>
 						)}

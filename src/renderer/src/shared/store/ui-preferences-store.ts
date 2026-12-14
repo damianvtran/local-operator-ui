@@ -52,6 +52,10 @@ import type {
 } from "@shared/keymap/keymap-registry";
 import { DEFAULT_THEME, isThemeName } from "@shared/themes";
 import type { ThemeName } from "@shared/themes";
+import {
+	DEFAULT_FONT_SCALE,
+	sanitizeFontScale,
+} from "@shared/themes/font-scale";
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import type { AccentRef } from "../../../../shared/theme-engine/accent.mjs";
@@ -892,6 +896,17 @@ type UiPreferencesState = {
 	themeName: ThemeName;
 
 	/**
+	 * Global proportional font-size multiplier (0.85..1.35 in 0.05 steps,
+	 * default 1). Applied to `--lo-font-scale` on `document.documentElement` so
+	 * all semantic `--text-*` tokens scale together while spacing stays fixed.
+	 */
+	fontScale: number;
+	/** Set the global font scale (clamped and snapped via `sanitizeFontScale`). */
+	setFontScale: (scale: number) => void;
+	/** Reset the global font scale back to `DEFAULT_FONT_SCALE` (`1`). */
+	resetFontScale: () => void;
+
+	/**
 	 * The appearance layers over `themeName` (v5; see
 	 * `src/shared/theme-engine/appearance.mjs` for each field's why). Contrast
 	 * and accent are PER MODE - "how much contrast I want in dark mode" survives
@@ -1587,14 +1602,13 @@ export type CodeReviewReveal = {
  * the row itself, and that bound is the same subtraction for all six.
  *
  * WHY 640 AND NOT A ROUNDER 600. It is the number the browser already shipped
- * (a page's room), and it is exactly 80 terminal columns at the shipped face:
- * `ceil(80 x measureCell().cellWidth)` is 624 (a 7.8px cell at the 13px face)
- * plus the pane's 16px of chrome - the `px-2` gutter on each side of the
- * terminal in `console-pane.tsx` - is 640. `scripts/console-pane.test.mjs` pins
- * that sum, so a font step or a gutter change breaks a test rather than silently
- * cropping the grid. 600 is a 74-column pane, i.e. a cropped legacy-80 grid. The console's old 100-column default (796) is dropped:
- * it was already undelivered below ~1580px windows, where the row's leftover
- * capped it, and the user can still drag to 100 columns.
+ * (a page's room), and it originated as 80 terminal columns at the former 13px
+ * face (`ceil(80 x 7.8) + 16 = 640`). After lifting `TERMINAL_FONT_SIZE` to 14px
+ * (`--text-mono`) and adding `--lo-font-scale` proportional scaling, panel widths
+ * deliberately stay anchored at 640 so typography changes never shove panels or
+ * shrink the chat column; the console refits its PTY grid dynamically (74 columns
+ * at 100% scale, or dragged wider up to `RIGHT_SLOT_MAX_PX`). `scripts/console-pane.test.mjs`
+ * pins the 640 default and the pane's 16px `px-2` gutter against `CONSOLE_PANE_WIDTH`.
  *
  * WHAT IT DOES NOT TOUCH: the per-pane FLOORS (run 320, browser and console 480,
  * canvas 400), the slot's one ceiling (`RIGHT_SLOT_MAX_PX`, 1200, in
@@ -2076,6 +2090,9 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			transcriptDisplayMode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 			agentAvatarSize: DEFAULT_AGENT_AVATAR_SIZE,
 			themeName: DEFAULT_THEME,
+			fontScale: DEFAULT_FONT_SCALE,
+			setFontScale: (scale) => set({ fontScale: sanitizeFontScale(scale) }),
+			resetFontScale: () => set({ fontScale: DEFAULT_FONT_SCALE }),
 			contrast: DEFAULT_CONTRAST,
 			accent: DEFAULT_ACCENT,
 			customAccents: [],
@@ -3052,6 +3069,7 @@ export function mergePersistedUiPreferences(
 			sanitizeCustomAccents(blob.customAccents),
 		),
 		customThemeId: sanitizeCustomThemeId(blob.customThemeId),
+		fontScale: sanitizeFontScale(blob.fontScale),
 	};
 }
 

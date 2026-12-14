@@ -47,9 +47,9 @@ const selectTriggerVariants = cva(
 	{
 		variants: {
 			selectSize: {
-				sm: "h-7 px-2 text-meta focus-visible:outline-offset-1!",
-				md: "h-8 px-3 text-body-sm",
-				lg: "h-9 px-3 text-body",
+				sm: "min-h-7 px-2 py-1 text-meta focus-visible:outline-offset-1!",
+				md: "min-h-8 px-3 py-1 text-body-sm",
+				lg: "min-h-9 px-3 py-1.5 text-body",
 			},
 		},
 		defaultVariants: { selectSize: "md" },

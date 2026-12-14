@@ -139,9 +139,9 @@ const buttonVariants = cva(
 	{
 		variants: {
 			size: {
-				sm: "h-7 gap-1 rounded-sm px-2 text-meta [&_svg]:size-3.5 focus-visible:outline-offset-1!",
-				md: "h-8 gap-1.5 rounded-sm px-3 text-body-sm [&_svg]:size-4",
-				lg: "h-9 gap-2 rounded-sm px-4 text-body [&_svg]:size-4",
+				sm: "min-h-7 gap-1 rounded-sm px-2 py-1 text-meta [&_svg]:size-3.5 focus-visible:outline-offset-1!",
+				md: "min-h-8 gap-1.5 rounded-sm px-3 py-1 text-body-sm [&_svg]:size-4",
+				lg: "min-h-9 gap-2 rounded-sm px-4 py-1.5 text-body [&_svg]:size-4",
 				icon: "size-8 rounded-sm [&_svg]:size-4",
 				"icon-sm":
 					"size-7 rounded-sm [&_svg]:size-3.5 focus-visible:outline-offset-1!",
@@ -177,7 +177,7 @@ const buttonVariants = cva(
 					"disabled:border-hairline disabled:bg-transparent disabled:text-ink-disabled",
 				],
 				link: [
-					"h-auto rounded-xs p-0 text-accent underline-offset-4",
+					"h-auto min-h-0 rounded-xs p-0 text-accent underline-offset-4",
 					"hover:text-accent-hover hover:underline",
 					"active:underline active:decoration-2",
 					"disabled:text-ink-disabled disabled:no-underline",
@@ -228,7 +228,7 @@ const buttonVariants = cva(
 					"disabled:bg-sunken disabled:text-ink-disabled",
 				],
 				linkQuiet: [
-					"h-auto rounded-xs p-0 text-ink-dim underline-offset-4",
+					"h-auto min-h-0 rounded-xs p-0 text-ink-dim underline-offset-4",
 					"hover:text-ink hover:underline",
 					"active:underline active:decoration-2",
 					"disabled:text-ink-disabled disabled:no-underline",

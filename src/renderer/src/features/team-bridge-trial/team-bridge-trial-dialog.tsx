@@ -117,13 +117,13 @@ export const TeamBridgeTrialDialogView: FC<TeamBridgeTrialDialogViewProps> = ({
 		>
 			<DialogContent className="gap-4" data-team-bridge-trial="dialog">
 				<DialogTitle>{t("ui.teamBridgeTrial.dialog.title")}</DialogTitle>
-				<DialogDescription className="text-[13px] leading-relaxed text-ink-muted">
+				<DialogDescription className="text-body-sm leading-relaxed text-ink-muted">
 					{t("ui.teamBridgeTrial.dialog.lead", { date })}
 				</DialogDescription>
 
 				<label
 					htmlFor={nameId}
-					className="flex flex-col gap-1 text-[13px] text-ink-muted"
+					className="flex flex-col gap-1 text-body-sm text-ink-muted"
 				>
 					{t("ui.teamBridgeTrial.dialog.org_label")}
 					<Input
@@ -136,10 +136,10 @@ export const TeamBridgeTrialDialogView: FC<TeamBridgeTrialDialogViewProps> = ({
 				</label>
 
 				<section className="flex flex-col gap-1">
-					<h2 className="text-[13px] font-medium text-ink">
+					<h2 className="text-body-sm font-medium text-ink">
 						{t("ui.teamBridgeTrial.dialog.included_heading")}
 					</h2>
-					<ul className="list-disc ps-5 text-[13px] leading-relaxed text-ink-muted">
+					<ul className="list-disc ps-5 text-body-sm leading-relaxed text-ink-muted">
 						{INCLUDED.map((key) => (
 							<li key={key}>{t(key)}</li>
 						))}
@@ -147,10 +147,10 @@ export const TeamBridgeTrialDialogView: FC<TeamBridgeTrialDialogViewProps> = ({
 				</section>
 
 				<section className="flex flex-col gap-1">
-					<h2 className="text-[13px] font-medium text-ink">
+					<h2 className="text-body-sm font-medium text-ink">
 						{t("ui.teamBridgeTrial.dialog.end_heading")}
 					</h2>
-					<ul className="list-disc ps-5 text-[13px] leading-relaxed text-ink-muted">
+					<ul className="list-disc ps-5 text-body-sm leading-relaxed text-ink-muted">
 						{AT_END.map((key) => (
 							<li key={key}>{t(key)}</li>
 						))}
@@ -166,7 +166,7 @@ export const TeamBridgeTrialDialogView: FC<TeamBridgeTrialDialogViewProps> = ({
 							disabled={pending}
 							aria-required="true"
 						/>
-						<label htmlFor={termsId} className="text-[13px] text-ink">
+						<label htmlFor={termsId} className="text-body-sm text-ink">
 							{t("ui.teamBridgeTrial.dialog.terms_agree")}
 						</label>
 					</div>
@@ -182,7 +182,7 @@ export const TeamBridgeTrialDialogView: FC<TeamBridgeTrialDialogViewProps> = ({
 				</div>
 
 				{failure && (
-					<p role="alert" className="text-[13px] text-danger">
+					<p role="alert" className="text-body-sm text-danger">
 						{t(FAILURE_COPY[failure])}
 					</p>
 				)}

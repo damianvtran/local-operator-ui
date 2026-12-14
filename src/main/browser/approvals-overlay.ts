@@ -58,6 +58,7 @@ import {
 	type ApprovalsCardModelInput,
 	approvalsCardModelFrom,
 	paletteName,
+	sanitizeApprovalsFontScale,
 } from "./approvals-overlay-model";
 import { setBrowserViewPresented } from "./view-presentation";
 
@@ -285,6 +286,7 @@ export class ApprovalsOverlayController {
 	private palette: string | null;
 	/** The composed palette's role values; see `ApprovalsCardModel.paletteVars`. */
 	private paletteVars: Record<string, string> | null;
+	private fontScale: number;
 	private actionError: "stale" | "unavailable" | null;
 	private explicitOpen: boolean;
 	private pendingFocus: boolean;
@@ -333,6 +335,7 @@ export class ApprovalsOverlayController {
 		this.requesterLabels = { ...(deps.requesterLabels ?? {}) };
 		this.palette = deps.palette ?? null;
 		this.paletteVars = null;
+		this.fontScale = 1;
 		this.actionError = null;
 		this.explicitOpen = false;
 		this.pendingFocus = false;
@@ -421,6 +424,7 @@ export class ApprovalsOverlayController {
 		theme?: "light" | "dark";
 		palette?: string | null;
 		paletteVars?: Record<string, string> | null;
+		fontScale?: number;
 		requesterLabels?: Readonly<Record<string, string>>;
 		busy?: boolean;
 		error?: "stale" | "unavailable" | null;
@@ -434,6 +438,12 @@ export class ApprovalsOverlayController {
 			this.theme = input.theme;
 		}
 		if ("palette" in input) this.adoptPalette(input);
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
+			this.fontScale = sanitizeApprovalsFontScale(input.fontScale);
+		}
 		if (input.requesterLabels) {
 			this.requesterLabels = { ...input.requesterLabels };
 		}
@@ -447,6 +457,7 @@ export class ApprovalsOverlayController {
 			theme: this.theme,
 			palette: this.palette,
 			paletteVars: this.paletteVars,
+			fontScale: this.fontScale,
 			requesterLabels: this.requesterLabels,
 			view: this.model?.view ?? "request",
 			focus: false,
@@ -507,6 +518,7 @@ export class ApprovalsOverlayController {
 			theme: this.theme,
 			palette: this.palette,
 			paletteVars: this.paletteVars,
+			fontScale: this.fontScale,
 			requesterLabels: this.requesterLabels,
 			view: this.model?.view ?? "request",
 			focus: false,
@@ -567,6 +579,7 @@ export class ApprovalsOverlayController {
 			theme?: "light" | "dark";
 			palette?: string | null;
 			paletteVars?: Record<string, string> | null;
+			fontScale?: number;
 			requesterLabels?: Readonly<Record<string, string>>;
 		} = {},
 	): void {
@@ -579,6 +592,12 @@ export class ApprovalsOverlayController {
 			this.theme = input.theme;
 		}
 		if ("palette" in input) this.adoptPalette(input);
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
+			this.fontScale = sanitizeApprovalsFontScale(input.fontScale);
+		}
 		if (input.requesterLabels) {
 			this.requesterLabels = { ...input.requesterLabels };
 		}
@@ -604,6 +623,7 @@ export class ApprovalsOverlayController {
 				theme: this.theme,
 				palette: this.palette,
 				paletteVars: this.paletteVars,
+				fontScale: this.fontScale,
 				requesterLabels: this.requesterLabels,
 				view: "request",
 				focus: false,
@@ -650,6 +670,7 @@ export class ApprovalsOverlayController {
 		theme?: "light" | "dark";
 		palette?: string | null;
 		paletteVars?: Record<string, string> | null;
+		fontScale?: number;
 		requesterLabels?: Readonly<Record<string, string>>;
 	}): void {
 		if (this.disposed) return;
@@ -682,6 +703,16 @@ export class ApprovalsOverlayController {
 			this.adoptPalette(input);
 			changed = true;
 		}
+		if (
+			typeof input.fontScale === "number" &&
+			Number.isFinite(input.fontScale)
+		) {
+			const nextScale = sanitizeApprovalsFontScale(input.fontScale);
+			if (nextScale !== this.fontScale) {
+				this.fontScale = nextScale;
+				changed = true;
+			}
+		}
 		if (input.requesterLabels) {
 			const labels = sanitizeRequesterLabels(input.requesterLabels);
 			if (JSON.stringify(labels) !== JSON.stringify(this.requesterLabels)) {
@@ -699,6 +730,7 @@ export class ApprovalsOverlayController {
 				theme: this.theme,
 				palette: this.palette,
 				paletteVars: this.paletteVars,
+				fontScale: this.fontScale,
 				requesterLabels: this.requesterLabels,
 				view: this.model.view,
 				focus: false,
@@ -923,6 +955,7 @@ export class ApprovalsOverlayController {
 				theme: this.theme,
 				palette: this.palette,
 				paletteVars: this.paletteVars,
+				fontScale: this.fontScale,
 				requesterLabels: this.requesterLabels,
 				view: this.model.view,
 				focus: false,
@@ -970,6 +1003,7 @@ export class ApprovalsOverlayController {
 			theme: this.theme,
 			palette: this.palette,
 			paletteVars: this.paletteVars,
+			fontScale: this.fontScale,
 			requesterLabels: this.requesterLabels,
 			view: this.model.view,
 			focus: false,
@@ -1441,6 +1475,7 @@ export class ApprovalsOverlayController {
 			theme: this.theme,
 			palette: this.palette,
 			paletteVars: this.paletteVars,
+			fontScale: this.fontScale,
 			focus: focus === true,
 		};
 		this.model = model;

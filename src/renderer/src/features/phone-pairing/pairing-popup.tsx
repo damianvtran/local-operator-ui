@@ -564,7 +564,7 @@ export const PairingPopupView: FC<PairingPopupViewProps> = ({
 							</span>
 							<span
 								{...CODE_LTR}
-								className="font-mono text-ink tracking-widest [font-size:1.75rem] leading-none"
+								className="font-mono text-ink tracking-widest text-display leading-none"
 								aria-label={t("ui.phone_pairing.popup.code_aria", {
 									digits: sasAriaDigits(card.sas),
 								})}
@@ -639,7 +639,7 @@ export const PairingPopupView: FC<PairingPopupViewProps> = ({
 								setCode(edit);
 							}}
 							disabled={deciding}
-							className="h-10 rounded-sm border border-control bg-surface px-3 text-center font-mono text-ink tracking-widest [font-size:1.25rem]"
+							className="min-h-10 py-1 rounded-sm border border-control bg-surface px-3 text-center font-mono text-ink tracking-widest text-title"
 							data-testid="pairing-code-input"
 						/>
 						<p id={hintId} className="text-meta text-ink-muted">

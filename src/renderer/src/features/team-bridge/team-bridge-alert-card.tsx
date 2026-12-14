@@ -202,19 +202,19 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 									? "neutral"
 									: SEVERITY_BADGE[root.severity]
 							}
-							className="py-0 leading-4"
+							className="py-0 leading-snug"
 						>
 							{severityLabel}
 						</Badge>
 					)}
 					<Badge
 						variant={status === "resolved" ? "success" : "outline"}
-						className="py-0 leading-4"
+						className="py-0 leading-snug"
 					>
 						{t("ui.teamBridge.alerts.status", { status })}
 					</Badge>
 					{root?.isTest && (
-						<Badge variant="neutral" className="py-0 leading-4">
+						<Badge variant="neutral" className="py-0 leading-snug">
 							{t("ui.teamBridge.alerts.test_badge")}
 						</Badge>
 					)}
@@ -249,7 +249,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							<Badge
 								key={`${label.key}=${label.value}`}
 								variant="neutral"
-								className="min-w-0 max-w-[min(12rem,100%)] py-0 leading-4"
+								className="min-w-0 max-w-[min(12rem,100%)] py-0 leading-snug"
 								title={`${label.key}: ${label.value}`}
 							>
 								<span className="truncate">
@@ -260,7 +260,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 						{hidden > 0 && (
 							<Badge
 								variant="neutral"
-								className="py-0 leading-4"
+								className="py-0 leading-snug"
 								title={root.labels
 									.slice(ALERT_CARD_VISIBLE_LABELS)
 									.map((label) => `${label.key}: ${label.value}`)

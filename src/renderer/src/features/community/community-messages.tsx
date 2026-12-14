@@ -75,7 +75,7 @@ const AuthorName: FC<{ message: CommunityMessage }> = ({ message }) => {
 			: author.display_name;
 	return (
 		<span className="flex min-w-0 items-center gap-1.5">
-			<span className="truncate text-[13px] font-medium text-ink">{name}</span>
+			<span className="truncate text-body-sm font-medium text-ink">{name}</span>
 			{author.kind === "agent" && (
 				<span className="rounded-sm border border-hairline px-1 text-meta-sm text-ink-muted">
 					{t("ui.community.message.agent_badge")}
@@ -231,7 +231,7 @@ export const CommunityMessageRow: FC<
 					</div>
 				) : (
 					message.text && (
-						<div className="text-[13px] text-ink">
+						<div className="text-body-sm text-ink">
 							<TeamBridgeMarkdown>{message.text}</TeamBridgeMarkdown>
 						</div>
 					)
@@ -417,7 +417,7 @@ export const CommunityMessageListView: FC<
 			icon={<WifiOff size={15} aria-hidden="true" />}
 			className="mx-6 mt-4"
 		>
-			<AlertDescription className="text-[13px] text-ink">
+			<AlertDescription className="text-body-sm text-ink">
 				{t("ui.community.channel.offline")}
 			</AlertDescription>
 		</Alert>
@@ -464,11 +464,11 @@ export const CommunityMessageListView: FC<
 					>
 						<Hash size={16} />
 					</span>
-					<p className="text-[15px] font-medium text-ink">
+					<p className="text-body font-medium text-ink">
 						{t("ui.community.channel.empty.title")}
 					</p>
 					{channelPurpose && (
-						<p className="mt-2 max-w-md text-[13px] text-ink-muted">
+						<p className="mt-2 max-w-md text-body-sm text-ink-muted">
 							{channelPurpose}
 						</p>
 					)}
@@ -538,7 +538,7 @@ export const CommunityThreadPane: FC<
 			className="flex h-full w-[360px] shrink-0 flex-col bg-surface"
 		>
 			<header className="flex h-12 shrink-0 items-center justify-between px-4">
-				<h2 className="text-[14px] font-medium text-ink">
+				<h2 className="text-body-sm font-medium text-ink">
 					{t("ui.community.thread.title")}
 				</h2>
 				<Button

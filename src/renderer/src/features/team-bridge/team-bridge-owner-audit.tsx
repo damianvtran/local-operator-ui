@@ -128,7 +128,10 @@ export function AuditFailure({
 	inset?: "px-2" | "px-3" | "px-5";
 }) {
 	return (
-		<div role="alert" className={cn("space-y-2 text-sm text-danger", inset)}>
+		<div
+			role="alert"
+			className={cn("space-y-2 text-body-sm text-danger", inset)}
+		>
 			<p>
 				{t(
 					state === "auth"
@@ -180,7 +183,7 @@ export function OwnerAuditRailView({
 	useI18nLocale();
 	if (state === "loading")
 		return (
-			<output className="px-2 py-2 text-sm text-ink-muted">
+			<output className="px-2 py-2 text-body-sm text-ink-muted">
 				{t("ui.ownerAudit.loading")}
 			</output>
 		);
@@ -189,7 +192,7 @@ export function OwnerAuditRailView({
 	return (
 		<>
 			{conversations.length === 0 && (
-				<p className="px-2 py-2 text-sm text-ink-muted">
+				<p className="px-2 py-2 text-body-sm text-ink-muted">
 					{t("ui.ownerAudit.empty_list")}
 				</p>
 			)}
@@ -458,7 +461,7 @@ function OwnerAuditWindowEnd({
 		);
 	}
 	return (
-		<p className="mx-5 mt-4 border-hairline border-t pt-3 text-ink text-sm">
+		<p className="mx-5 mt-4 border-hairline border-t pt-3 text-ink text-body-sm">
 			{membership === "left"
 				? t("ui.ownerAudit.left")
 				: membership === "removed"
@@ -651,7 +654,7 @@ export function OwnerAuditPanelView({
 					<span className="text-ink-dim">
 						<ConversationKindIcon kind={conversation.kind} />
 					</span>
-					<h2 className="min-w-0 flex-1 truncate font-semibold text-[15px] text-ink">
+					<h2 className="min-w-0 flex-1 truncate font-semibold text-heading text-ink">
 						{title(conversation)}
 					</h2>
 					{/* One retry per scope: while the body shows AuditFailure, the
@@ -729,7 +732,7 @@ export function OwnerAuditPanelView({
 			>
 				<div className="min-h-full">
 					{state === "loading" ? (
-						<output className="block px-5 py-8 text-[13px] text-ink-muted">
+						<output className="block px-5 py-8 text-body-sm text-ink-muted">
 							{t("ui.ownerAudit.loading")}
 						</output>
 					) : failedState(state) ? (
@@ -739,7 +742,7 @@ export function OwnerAuditPanelView({
 					) : (
 						<>
 							{messages.length === 0 ? (
-								<p className="px-5 py-8 text-[13px] text-ink-muted">
+								<p className="px-5 py-8 text-body-sm text-ink-muted">
 									{t("ui.ownerAudit.empty_history")}
 								</p>
 							) : (
@@ -886,7 +889,7 @@ function AuditReplies({
 							density="compact"
 						/>
 						{count > 0 && (
-							<p className="px-5 py-3 text-[12px] text-ink-dim">
+							<p className="px-5 py-3 text-meta text-ink-dim">
 								{t("ui.teamBridge.replies.count", { count })}
 							</p>
 						)}
@@ -913,7 +916,7 @@ function AuditReplies({
 							<AuditFailure state={state} retry={refresh} inset="px-5" />
 						</div>
 					) : query.replies.length === 0 ? (
-						<p className="px-5 py-6 text-sm text-ink-muted">
+						<p className="px-5 py-6 text-body-sm text-ink-muted">
 							{t("ui.ownerAudit.empty_replies")}
 						</p>
 					) : (

@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "Tamaño de fuente",
+	"ui.settings.appearance.font_size.description": "Ajusta el tamaño del texto en las barras laterales, las conversaciones, el cuadro de mensaje y el código. El ancho de los paneles y el espaciado se mantienen igual.",
+	"ui.settings.appearance.font_size.value": "{value} %",
+	"ui.settings.appearance.font_size.value_default": "{value} % (predeterminado)",
+	"ui.settings.appearance.font_size.aria_value": "{value} por ciento",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} por ciento, predeterminado",
+	"ui.settings.appearance.font_size.start": "Más pequeño",
+	"ui.settings.appearance.font_size.end": "Más grande",
+	"ui.settings.appearance.font_size.reset": "Volver al predeterminado"
+}

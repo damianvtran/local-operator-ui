@@ -227,7 +227,7 @@ export const MonitorRowView = ({
 					<>
 						<span
 							aria-hidden={true}
-							className={cn("line-clamp-2 text-ink-muted text-meta leading-4")}
+							className={cn("line-clamp-2 text-ink-muted text-meta")}
 							title={identity}
 						>
 							{identity}
@@ -237,7 +237,7 @@ export const MonitorRowView = ({
 				)}
 				{cancelState?.kind === "refused" && (
 					<output
-						className="block pt-0.5 text-danger text-meta leading-4 [overflow-wrap:anywhere]"
+						className="block pt-0.5 text-danger text-meta [overflow-wrap:anywhere]"
 						data-monitor-cancel-state="refused"
 					>
 						{cancelState.detail}
