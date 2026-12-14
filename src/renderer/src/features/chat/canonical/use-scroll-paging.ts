@@ -609,7 +609,9 @@ export function useScrollPaging({
 	// free gestures may also resume after a scrollend, without new input.
 	const nativeScroll = useRef<{
 		phase: "waiting" | "moving" | "idle";
-		source: "key" | "wheel" | "touch" | "drag";
+		source: "key" | "gesture" | "drag";
+		/** Only the first step after a touchmove can spend that input. */
+		pendingTouch?: boolean;
 		lastStepAt: number;
 		// Keys animate to a target. Free gestures can reverse between events.
 		direction: 1 | -1 | 0;
@@ -929,13 +931,17 @@ export function useScrollPaging({
 	// The compositor can advance scrollTop *before* dispatching scroll. A
 	// transaction opened since the last wheel event is then already stale, as
 	// is a reveal's finite hold if the reader left the old history wall.
+	// The gesture gap expires input attribution, not the last acknowledged
+	// wheel/touch geometry. A busy frame can outlast the gap between a coast
+	// step and its scroll event, even with scrollend after every step.
 	const pendingTravel = useCallback(() => {
 		const motion = nativeScroll.current;
 		const el = containerRef.current;
 		if (
 			!motion ||
 			!el ||
-			(motion.phase === "idle" &&
+			(motion.source !== "gesture" &&
+				motion.phase === "idle" &&
 				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS)
 		)
 			return false;
@@ -1974,7 +1980,8 @@ export function useScrollPaging({
 		};
 		const beginGesture = (source: "wheel" | "touch" | "drag") => {
 			nativeScroll.current = {
-				source,
+				source: source === "drag" ? "drag" : "gesture",
+				pendingTouch: source === "touch",
 				lastStepAt: performance.now(),
 				phase: source === "drag" ? "moving" : "waiting",
 				direction: 0,
@@ -2229,12 +2236,19 @@ export function useScrollPaging({
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
 				if (ours && !step) {
+					// A rounded acknowledgement is still the delivered position.
+					// Don't leave a fractional difference pending indefinitely.
+					if (motion?.source === "gesture" && motion.fromTail !== fromTail) {
+						motion.fromTail = fromTail;
+						motion.range = el.scrollHeight - el.clientHeight;
+					}
 					observeStart(el, fromTail, "layout");
 					return;
 				}
 			}
 			if (
 				motion &&
+				motion.source !== "gesture" &&
 				motion.phase === "idle" &&
 				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS
 			)
@@ -2252,15 +2266,34 @@ export function useScrollPaging({
 				// the new space by LESS than the growth. Only following the new
 				// clamp exactly is passive; don't restore the old hold on repaint.
 				const reveal = growth > 0 && hasWallHold(motion.range, motion.fromTail);
-				const progressed =
+				let progressed =
 					motion.source === "key" && !reveal
 						? delta > growth + 1
 						: Math.abs(delta - growth) > 1;
+				// Earlier arrivals can add exactly one coast step of range. Unlike
+				// a translated origin, the held passage then moves by the full
+				// signed step. Measure only that tie, never a reveal's wall clamp.
+				const held = anchor.current.sample;
+				if (
+					!progressed &&
+					motion.source === "gesture" &&
+					!reveal &&
+					delta > 1 &&
+					held
+				) {
+					const drift = anchorDrift(held, measureHeld(held.id));
+					progressed = Math.abs(drift - travelDelta) <= 1;
+				}
 				if (delta > 0 && (growth === 0 || progressed)) {
-					if (motion.source === "touch" && motion.phase === "waiting") {
+					if (
+						motion.pendingTouch &&
+						motion.phase === "waiting" &&
+						performance.now() - motion.lastStepAt < GESTURE_GAP_MS
+					) {
 						input(direction > 0 ? "up" : "down", true);
 						nativeScroll.current = motion;
 					}
+					motion.pendingTouch = false;
 					// A delayed step or continued momentum past a reveal supersedes
 					// both the pager's sample and any transaction retaining that row.
 					anchor.current.sample = null;
@@ -2369,6 +2402,7 @@ export function useScrollPaging({
 		hasWallHold,
 		input,
 		layout,
+		measureHeld,
 		observeStart,
 		onJumpToLatest,
 		refreshReaderHold,
