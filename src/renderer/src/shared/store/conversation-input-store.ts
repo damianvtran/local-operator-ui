@@ -1080,6 +1080,8 @@ function partializeConversationInputs(
 	const out: Record<string, ConversationInputState> = {};
 	for (const id in source) {
 		if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
+		// Transient unstarted side-conversation drafts are never persisted across restarts.
+		if (id.startsWith("side:draft:")) continue;
 		out[id] = sanitizeInputRow(source[id]);
 	}
 	const result: PersistedDraftRows = { inputByConversation: out };
@@ -1696,7 +1698,9 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			},
 
 			clearAll: (conversationId) => {
-				const { [conversationId]: _, ...rest } = get().inputByConversation;
+				const current = get().inputByConversation;
+				if (!(conversationId in current)) return;
+				const { [conversationId]: _, ...rest } = current;
 				set({
 					inputByConversation: rest,
 				});

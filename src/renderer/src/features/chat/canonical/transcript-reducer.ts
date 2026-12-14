@@ -1188,6 +1188,14 @@ export type TranscriptState = {
 	 * never re-collapse a span the reader has already expanded.
 	 */
 	hydratedSpans?: ReadonlySet<string>;
+	/**
+	 * Record ids born live or locally in this view (optimistic sends, live SSE
+	 * frames, live seeds, and non-reset catch-up deltas). Preserved when a
+	 * durable history page merges over the same id so side-conversation cutoff
+	 * filtering can distinguish child-originated rows from unindexed cold
+	 * history-page rows while `journal_order_state` is `"building"`.
+	 */
+	liveRecordIds?: ReadonlySet<string>;
 	/** Non-rendered, bounded profile prunes awaiting their older native target. */
 	profileHistoryPending?: readonly PendingProfileHistoryReplacement[];
 	/** Order revision is independent of turn generation, view epoch and planner facts. */
@@ -2349,6 +2357,16 @@ function pendingEchoFrontier(records: TranscriptRecord[]): number {
 	return frontier;
 }
 
+function withLiveRecordId(
+	existing: ReadonlySet<string> | undefined,
+	id: string,
+): ReadonlySet<string> {
+	if (existing?.has(id)) return existing;
+	const next = new Set(existing);
+	next.add(id);
+	return next;
+}
+
 function withTimeOrder(
 	records: TranscriptRecord[],
 	/**
@@ -2367,7 +2385,78 @@ function withTimeOrder(
 	// The doctrine below is the explicit OLD-backend fallback. Negotiated
 	// source positions have their own transitive policy; no ts hybrid/guess.
 	if (orderState?.journalMode) {
-		const ordered = journalOrderedRecords(orderState, records, tailAppended);
+		let journalInput = records;
+		// When a contiguous history page (or anchored seed) lands while an
+		// unplaced provisional user echo is already painted (e.g. cold `/btw`
+		// send before a `"building"` snapshot), `byId` appends the incoming rows
+		// behind the echo. Without ordinals yet, both would rank in group 1 by
+		// array index, pinning the echo ABOVE all loaded history and chaining
+		// loaded history behind it in `stampArrival`. Hoist contiguous owner rows
+		// ahead of the provisional tail block — mirroring legacy `inTailBlock` —
+		// and give unanchored local provisional echoes their predecessor witness
+		// so a partial `journal_order_ready` wake cannot jump the echo back above
+		// still-unplaced history.
+		if (!tailAppended && ownerIds.size > 0) {
+			const frontier = pendingEchoFrontier(records);
+			if (frontier < records.length) {
+				let hasHoistableOwner = false;
+				for (let i = frontier + 1; i < records.length; i += 1) {
+					const record = records[i];
+					if (ownerIds.has(record.id) && !isPendingEcho(record)) {
+						hasHoistableOwner = true;
+						break;
+					}
+				}
+				if (hasHoistableOwner) {
+					const beforeTail: TranscriptRecord[] = [];
+					const tailBlock: TranscriptRecord[] = [];
+					for (let i = 0; i < records.length; i += 1) {
+						const record = records[i];
+						const inTail =
+							isPendingEcho(record) ||
+							(i > frontier && !ownerIds.has(record.id));
+						if (inTail) tailBlock.push(record);
+						else beforeTail.push(record);
+					}
+					if (!orderState.journalPeerSource && beforeTail.length > 0) {
+						let predecessorId: string | undefined;
+						for (let i = beforeTail.length - 1; i >= 0; i -= 1) {
+							const row = beforeTail[i];
+							if (
+								isPendingEcho(row) ||
+								isLiveOnlyId(row.id) ||
+								isReusableComposeId(row.id) ||
+								isUnboundNestedToolRecord(row, orderState.journalCallOwners)
+							) {
+								continue;
+							}
+							predecessorId = row.id;
+							break;
+						}
+						if (predecessorId !== undefined) {
+							for (let i = 0; i < tailBlock.length; i += 1) {
+								const row = tailBlock[i];
+								if (
+									isPendingEcho(row) &&
+									row.sourceAdmissionAnchor === undefined
+								) {
+									tailBlock[i] = freezeRecordDeep({
+										...row,
+										sourceAdmissionAnchor: predecessorId,
+									});
+								}
+							}
+						}
+					}
+					journalInput = [...beforeTail, ...tailBlock];
+				}
+			}
+		}
+		const ordered = journalOrderedRecords(
+			orderState,
+			journalInput,
+			tailAppended,
+		);
 		// Freeze in place only when dev immutability checks are enabled; avoiding
 		// `.map(freezeRecordDeep)` preserves `ordered === records` identity so tail
 		// appends take the O(1) `withStringMapEntry` index update.
@@ -2937,7 +3026,15 @@ function upsert(
 				records.length - 1,
 			)
 		: withIndex(records);
-	return { ...nextStateBase, records, index };
+	return {
+		...nextStateBase,
+		records,
+		index,
+		liveRecordIds: withLiveRecordId(
+			nextStateBase.liveRecordIds,
+			appendedRecord.id,
+		),
+	};
 }
 
 function removeMatching(
@@ -3074,7 +3171,12 @@ function supersedesRekey(
 				}
 			: record;
 	records[at] = freezeRecordDeep(promoted);
-	return { ...state, records, index: withIndex(records) };
+	return {
+		...state,
+		records,
+		index: withIndex(records),
+		liveRecordIds: withLiveRecordId(state.liveRecordIds, promoted.id),
+	};
 }
 
 // ---------------------------------------------------------------- durable
@@ -5803,7 +5905,9 @@ function projectCollapsedSegment(
 		mediaCount: seg.media_count ?? media.length,
 		stampTs: seg.stamp_ts != null ? Math.round(seg.stamp_ts * 1000) : null,
 		carriesTurnHead: seg.carries_turn_head === true,
-		...(journalMode ? { sourceEntryId: seg.id } : {}),
+		// Do not stamp synthetic `seg.id` (`seg-span:<spanStartId>`) as
+		// `sourceEntryId`: `journal-order.ts` resolves condensed placeholders via
+		// `spanStartId`, and `Find/Jump` treats `sourceEntryId` as a hydrated row.
 		...(journalMode && firstSeq !== undefined && journalGeneration
 			? { journalSeq: firstSeq, journalGeneration }
 			: {}),
@@ -5864,8 +5968,12 @@ function mergeIncomingWithSegments(
 	];
 	const seqOf = (record: TranscriptRecord): number | undefined => {
 		if (typeof record.journalSeq === "number") return record.journalSeq;
-		if (record.kind === "collapsed_segment" && record.firstSeq !== undefined) {
-			return record.firstSeq;
+		if (record.kind === "collapsed_segment") {
+			if (record.firstSeq !== undefined) return record.firstSeq;
+			return (
+				positions?.get(record.spanStartId)?.seq ??
+				positions?.get(record.id)?.seq
+			);
 		}
 		return (
 			positions?.get(record.sourceEntryId ?? record.id)?.seq ??
@@ -8860,6 +8968,17 @@ export function applyEvent(
 				statedByOwner: replace,
 				peerSource: peerLane,
 			});
+			if (!replace && next.records.length > 0) {
+				let liveIds = next.liveRecordIds;
+				for (const rec of next.records) {
+					if (!state.index.has(rec.id)) {
+						liveIds = withLiveRecordId(liveIds, rec.id);
+					}
+				}
+				if (liveIds !== next.liveRecordIds) {
+					next = { ...next, liveRecordIds: liveIds };
+				}
+			}
 			// Live `wake` / `peer` / custom trigger rows arrive through non-reset
 			// `history_delta` right after `agent_start`: consume `pendingInvocationStart`
 			// on the first newly-inserted paintable work/trigger record (or clear it on

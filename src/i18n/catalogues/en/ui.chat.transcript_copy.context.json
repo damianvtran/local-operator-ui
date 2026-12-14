@@ -62,6 +62,11 @@
 		"tone": "plain",
 		"note": "Adds the selected text to the composer as a quotation."
 	},
+	"ui.chat.transcript_copy.selection.start_side_conversation": {
+		"role": "accessible name and tooltip of the button on the floating selection toolbar that opens a new draft side conversation in the right canvas with the highlighted text pre-quoted",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"note": "Opens an unstarted side conversation pane with the highlighted text quoted in its composer so the reader can ask a side question about the selection."
+	},
 	"ui.chat.transcript_copy.technical_details": {
 		"role": "disclosure summary",
 		"tone": "plain",

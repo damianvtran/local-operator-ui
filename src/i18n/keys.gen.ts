@@ -9168,6 +9168,7 @@ export type MessageParams = {
 	"ui.chat.transcript_copy.row.your_message": undefined;
 	"ui.chat.transcript_copy.selection.copy": undefined;
 	"ui.chat.transcript_copy.selection.quote": undefined;
+	"ui.chat.transcript_copy.selection.start_side_conversation": undefined;
 	"ui.chat.transcript_copy.selection.toolbar": undefined;
 	"ui.chat.transcript_copy.technical_details": undefined;
 	"ui.chat.transcript_copy.toast.copied_markdown": undefined;
