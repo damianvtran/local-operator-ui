@@ -12,8 +12,8 @@
  * 1. **It says what kind of work, not the word "working".** "thinking",
  *    "responding", the model's own stated intent, or `running N tools`. The
  *    label is derived from events the backend actually sends (`intent` rides
- *    `tool_execution_start`; a streaming assistant record is what "responding"
- *    means) rather than invented, because a narration the backend never sent is
+ *    `tool_execution_start`; "responding" follows the active assistant prose
+ *    span) rather than invented, because a narration the backend never sent is
  *    a claim the rows above it immediately contradict.
  * 2. **The clock times the PHASE, not the turn.** A batch shedding calls one by
  *    one keeps re-deriving its label, and restarting the clock on every label

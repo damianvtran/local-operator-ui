@@ -132,7 +132,7 @@ const transcriptBundle = await build({
 	stdin: {
 		contents: `
 			export { CanonicalTranscript } from "./${canonical}canonical-transcript";
-			export { EMPTY_TRANSCRIPT } from "./${canonical}transcript-reducer";
+			export { EMPTY_TRANSCRIPT, applyEvent, applyLiveSeed } from "./${canonical}transcript-reducer";
 			export { streamFailureNotice } from "./src/renderer/src/features/chat/canonical/session-failure-notice";
 		`,
 		resolveDir: process.cwd(),
@@ -218,8 +218,13 @@ try {
 } finally {
 	await unlink(transcriptBundlePath);
 }
-const { CanonicalTranscript, EMPTY_TRANSCRIPT, streamFailureNotice } =
-	transcriptModule;
+const {
+	CanonicalTranscript,
+	EMPTY_TRANSCRIPT,
+	applyEvent,
+	applyLiveSeed,
+	streamFailureNotice,
+} = transcriptModule;
 
 const h = React.createElement;
 
@@ -937,7 +942,8 @@ const paneProps = {
  * band reads the wall clock against its anchor, so a real clock would make `1m32s`
  * a function of how long the harness took to get there.
  */
-async function paneFixture(now, run) {
+async function paneFixture(initialNow, run) {
+	let now = initialNow;
 	const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
 	const { window } = dom;
 	const intervals = new Map();
@@ -1006,6 +1012,10 @@ async function paneFixture(now, run) {
 			"",
 		/** The working line itself, when the pane claims one. */
 		line: () => window.document.querySelector("[data-lo-working-line]"),
+		advance: (ms) => {
+			now += ms;
+			for (const entry of [...intervals.values()]) entry.fn();
+		},
 		render: async (frontend, over = {}) => {
 			await act(() =>
 				root.render(
@@ -1030,6 +1040,125 @@ async function paneFixture(now, run) {
 		}
 	}
 }
+
+const message = { id: "ack", role: "assistant", content: [] };
+const start = { type: "message_start", message };
+const update = (delta, extra) => ({
+	type: "message_update",
+	message,
+	delta,
+	...extra,
+});
+const cursor = (seq) => ({ epoch: "ack-epoch", seq });
+const live = (state, seq, event) =>
+	applyEvent(state, event, PHASE_STARTED_MS, { frame: cursor(seq) });
+
+test("a prose boundary changes the mounted line without settling or splitting the reply", async () => {
+	const opened = live(paneTranscript, 1, start);
+	const ack = live(opened, 2, update("Checking."));
+	const paused = live(ack, 4, update("", { prose_ended: true }));
+	const reply = live(paused, 6, update(" Here it is."));
+	const fold = {
+		activity_phase: "thinking",
+		activity_phase_started_at: PHASE_STARTED_EPOCH - 9,
+	};
+	// Hold the fold fixed: it can date the pause but cannot prove a pause or
+	// overrule fresh prose. Only the same row's boundary changes the label.
+	await paneFixture(PHASE_STARTED_MS, async (api) => {
+		await api.render(fold, { transcript: ack });
+		assert.ok(api.line().textContent.toLowerCase().startsWith("responding"));
+		await api.render(fold, { transcript: paused });
+		assert.ok(api.line().textContent.startsWith("Thinking"));
+		assert.equal(api.label(), "0s", "a phase change renders its own edge");
+		await act(() => api.advance(1_000));
+		assert.equal(api.label(), "10s", "the next tick uses the folded anchor");
+		await api.render(fold, { transcript: reply });
+		assert.ok(api.line().textContent.toLowerCase().startsWith("responding"));
+	});
+	assert.equal(paused.records.at(-1).text, "Checking.");
+	assert.equal(paused.records.at(-1).streaming, true);
+	assert.equal(reply.records.length, 2);
+	assert.equal(reply.records.at(-1).text, "Checking. Here it is.");
+	assert.equal(live(paused, 3, update(" stale")), paused);
+	assert.equal(live(reply, 5, update("", { prose_ended: true })), reply);
+	assert.equal(live(reply, 7, update("", { prose_ended: "true" })), reply);
+	assert.equal(live(paused, 5, update("")), paused);
+	assert.equal(
+		ladder(base({ records: [runningRow("t", 1), ...paused.records] })).phase,
+		"running",
+	);
+});
+
+test("coalesced prose and the newest reconnect update carry the same activity edge", () => {
+	const boundary = update("Checking.", { prose_ended: true });
+	const phase = ({ records }) => ladder(base({ records })).phase;
+	const seed = (state, seq, event) =>
+		applyLiveSeed(
+			state,
+			{
+				epoch: "ack-epoch",
+				generation: 1,
+				streaming: true,
+				live_events: [start, event],
+			},
+			PHASE_STARTED_MS,
+			cursor(seq),
+		);
+	// The runtime's sync payload can carry the whole accumulated text
+	// in message.content and an empty delta, even after prose resumes.
+	const snapshot = (text, extra) =>
+		update("", {
+			message: { ...message, content: [{ type: "text", text }] },
+			...extra,
+		});
+	const joined = seed(
+		EMPTY_TRANSCRIPT,
+		4,
+		snapshot("Checking.", { prose_ended: true }),
+	);
+	assert.equal(phase(joined), "thinking");
+	assert.equal(phase(seed(joined, 5, snapshot("Checking."))), "thinking");
+	const stale = seed(joined, 3, snapshot("Checking. Stale."));
+	assert.equal(stale.records[0].text, "Checking.");
+	assert.equal(phase(stale), "thinking");
+	const continued = seed(joined, 6, snapshot("Checking. Done."));
+	assert.equal(continued.records[0].text, "Checking. Done.");
+	assert.equal(phase(continued), "responding");
+	const ack = live(live(EMPTY_TRANSCRIPT, 1, start), 2, update("Checking."));
+	for (const paused of [
+		live(EMPTY_TRANSCRIPT, 3, boundary),
+		live(ack, 3, update(" One moment.", { prose_ended: true })),
+		seed(EMPTY_TRANSCRIPT, 3, boundary),
+		seed(ack, 3, boundary),
+		seed(
+			ack,
+			3,
+			update(".", {
+				message: { ...message, content: [{ type: "text", text: "Checking" }] },
+				prose_ended: true,
+			}),
+		),
+		seed(ack, 3, {
+			...boundary,
+			inline_ui: {
+				version: 1,
+				messages: { ack: { version: 1, text: boundary.delta, widgets: [] } },
+			},
+		}),
+		seed(ack, 3, update("", { prose_ended: true })),
+	]) {
+		assert.equal(phase(paused), "thinking");
+		assert.equal(paused.records.length, 1);
+		assert.equal(paused.records[0].streaming, true);
+		assert.equal(phase(live(paused, 4, update(" Answer."))), "responding");
+	}
+	const held = seed(ack, 4, boundary);
+	assert.equal(held.records[0].text, "Checking.");
+	assert.equal(phase(seed(held, 3, update(" stale"))), "thinking");
+	const resumed = seed(held, 6, update(" Answer."));
+	assert.equal(phase(resumed), "responding");
+	assert.equal(phase(seed(resumed, 5, boundary)), "responding");
+});
 
 test("the pane's own call site hands the fold's zero to the band", async () => {
 	/*
