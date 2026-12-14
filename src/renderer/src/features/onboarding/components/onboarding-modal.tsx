@@ -549,44 +549,40 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 							<AlertTitle>
 								{t("ui.onboarding.meet.error.title", { name: aidaName })}
 							</AlertTitle>
-							<AlertDescription className="mt-1 flex flex-col gap-3">
-								<span>{meetError}</span>
-								<div>
-									<Button
-										type="button"
-										variant="secondary"
-										size="sm"
-										disabled={meeting}
-										onClick={() => void meetAida()}
-									>
-										{t("ui.onboarding.meet.error.try_again")}
-									</Button>
-								</div>
-							</AlertDescription>
+							<AlertDescription className="mt-1">{meetError}</AlertDescription>
+							<div className="pt-2">
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={meeting}
+									onClick={() => void meetAida()}
+								>
+									{t("ui.onboarding.meet.error.try_again")}
+								</Button>
+							</div>
 						</Alert>
 					);
 				}
 				if (aida.isError && !aida.data) {
 					return (
 						<Alert variant="neutral" className="text-start">
-							<AlertDescription className="flex flex-col gap-3">
-								<span>
-									{t("ui.onboarding.meet.error.status_failed", {
-										name: aidaName,
-									})}
-								</span>
-								<div>
-									<Button
-										type="button"
-										variant="secondary"
-										size="sm"
-										disabled={aida.isFetching}
-										onClick={() => void aida.refetch()}
-									>
-										{t("ui.onboarding.meet.error.retry_status")}
-									</Button>
-								</div>
+							<AlertDescription>
+								{t("ui.onboarding.meet.error.status_failed", {
+									name: aidaName,
+								})}
 							</AlertDescription>
+							<div className="pt-2">
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={aida.isFetching}
+									onClick={() => void aida.refetch()}
+								>
+									{t("ui.onboarding.meet.error.retry_status")}
+								</Button>
+							</div>
 						</Alert>
 					);
 				}

@@ -111,6 +111,7 @@ export const useCheckFirstTimeUser = () => {
 		legacy,
 		configuredHosting: defaultModel.hosting,
 		configuredModel: defaultModel.model,
+		configLoading: defaultModel.isLoading,
 		midOnboarding:
 			hasStartedOnboarding || currentStep !== OnboardingStep.CONNECT_PROVIDER,
 	});

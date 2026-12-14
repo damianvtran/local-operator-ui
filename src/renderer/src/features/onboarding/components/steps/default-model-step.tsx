@@ -176,6 +176,8 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 				choice,
 				hosting: config.hosting,
 				model: config.model,
+				pendingHosting,
+				loadFailed,
 				catalogue: {
 					ready: modelsReady,
 					failed: Boolean(modelsError),
@@ -186,6 +188,8 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 			choice,
 			config.hosting,
 			config.model,
+			pendingHosting,
+			loadFailed,
 			modelsReady,
 			modelsError,
 			catalogueProviders,
@@ -193,8 +197,7 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 	);
 	const { shownProvider, write, block, noCatalogue, modelToWrite } = plan;
 	const activeHosting = pendingHosting ?? shownProvider;
-	const activeModel =
-		pendingHosting && pendingHosting !== config.hosting ? "" : modelToWrite;
+	const activeModel = modelToWrite;
 	const modelsFetchFailed = !modelsReady && Boolean(modelsError);
 	/*
 	 * The model this Local Operator can name for a provider, in the same preference
@@ -237,22 +240,22 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 		return (
 			<div className="onboarding-glass flex flex-col gap-3 p-5">
 				<Alert variant="danger">
-					<AlertDescription className="flex flex-col gap-3">
-						<span>{t("ui.onboarding.default_model.error.load_failed")}</span>
-						<div>
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								onClick={() => {
-									void providers.refetch();
-									void config.refetch();
-								}}
-							>
-								{t("ui.onboarding.default_model.error.retry")}
-							</Button>
-						</div>
+					<AlertDescription>
+						{t("ui.onboarding.default_model.error.load_failed")}
 					</AlertDescription>
+					<div className="pt-2">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								void providers.refetch();
+								void config.refetch();
+							}}
+						>
+							{t("ui.onboarding.default_model.error.retry")}
+						</Button>
+					</div>
 				</Alert>
 			</div>
 		);
@@ -332,20 +335,20 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 		<div className="onboarding-glass flex flex-col gap-5 p-5">
 			{modelsFetchFailed ? (
 				<Alert variant="warning">
-					<AlertDescription className="flex flex-col gap-3">
-						<span>{t("ui.onboarding.default_model.error.models_failed")}</span>
-						<div>
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								disabled={modelsLoading}
-								onClick={() => void refreshModels()}
-							>
-								{t("ui.onboarding.default_model.error.retry_models")}
-							</Button>
-						</div>
+					<AlertDescription>
+						{t("ui.onboarding.default_model.error.models_failed")}
 					</AlertDescription>
+					<div className="pt-2">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={modelsLoading}
+							onClick={() => void refreshModels()}
+						>
+							{t("ui.onboarding.default_model.error.retry_models")}
+						</Button>
+					</div>
 				</Alert>
 			) : null}
 			{noCatalogue ? (
@@ -383,6 +386,8 @@ export const DefaultModelStep: FC<DefaultModelStepProps> = ({
 			) : null}
 			{editing ||
 			choice.kind === "choose" ||
+			(choice.kind === "applied" && !choice.model) ||
+			noCatalogue ||
 			modelsFetchFailed ||
 			pendingHosting !== null ? (
 				editor

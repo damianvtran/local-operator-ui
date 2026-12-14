@@ -35,6 +35,13 @@ export type DefaultModelPlanInput = {
 	hosting: string | null;
 	/** `config.model`. */
 	model: string | null;
+	/**
+	 * Local hosting selection the user switched to when its cached catalogue was
+	 * empty, before they picked or typed a model ID for it.
+	 */
+	pendingHosting?: string | null;
+	/** True when either the provider census or `/v1/config` failed to load. */
+	loadFailed?: boolean;
 	/** The providers this Local Operator can list at least one model for. */
 	catalogue: { ready: boolean; failed?: boolean; providers: readonly string[] };
 };
@@ -74,29 +81,49 @@ export const LOADING_MODELS_KEY =
 export function planDefaultModelWrite(
 	input: DefaultModelPlanInput,
 ): DefaultModelPlan {
-	const { choice, hosting, model, catalogue } = input;
+	const { choice, hosting, model, pendingHosting, loadFailed, catalogue } =
+		input;
+	if (loadFailed) {
+		return {
+			shownProvider: "",
+			write: null,
+			block: t("ui.onboarding.default_model.error.load_failed"),
+			noCatalogue: false,
+			modelToWrite: "",
+		};
+	}
+	const pendingDiffers = Boolean(
+		pendingHosting && (pendingHosting !== hosting || !model),
+	);
 	/*
-	 * The provider the step shows is the configured one when there is one, and
-	 * otherwise the provider the choice names -- `choose` and `proposed` are exactly
-	 * the two kinds that know which provider the user just connected.
+	 * The provider the step shows is any pending local switch first, then the
+	 * configured one when there is one, and otherwise the provider the choice
+	 * names -- `choose` and `proposed` are exactly the two kinds that know which
+	 * provider the user just connected.
 	 */
 	const shownProvider =
+		pendingHosting ??
 		hosting ??
 		(choice && (choice.kind === "choose" || choice.kind === "proposed")
 			? choice.provider.id
 			: "");
-	const chosenModel = model ?? "";
-	const suggestedModel = choice?.kind === "proposed" ? choice.model.id : "";
+	const chosenModel = pendingDiffers ? "" : (model ?? "");
+	const suggestedModel =
+		!pendingDiffers && choice?.kind === "proposed" ? choice.model.id : "";
 	const modelToWrite = chosenModel || suggestedModel;
 	const catalogueHasModels =
-		catalogue.ready && catalogue.providers.includes(shownProvider);
+		catalogue.ready &&
+		Boolean(shownProvider) &&
+		catalogue.providers.includes(shownProvider);
 	/*
-	 * A model is owed when the choice is a pick (`choose`) or when the backend said
-	 * it applied defaults but reported no model with them (`applied` without one).
+	 * A model is owed when the user switched to a model-less hosting, when the
+	 * choice is a pick (`choose`), or when the backend said it applied defaults
+	 * but reported no model with them (`applied` without one).
 	 */
 	const needsModel =
 		!modelToWrite &&
-		(choice?.kind === "choose" ||
+		(pendingDiffers ||
+			choice?.kind === "choose" ||
 			(choice?.kind === "applied" && !choice.model));
 
 	/*

@@ -743,7 +743,9 @@ export type CanonicalTranscriptProps = {
 	 * Send handler for interactive inline generative UI cards (`actions` prompt
 	 * tiles and `preferences` cards). Omitted on read-only or unavailable panes.
 	 */
-	onSendPrompt?: (text: string) => Promise<void> | void;
+	onSendPrompt?: (
+		text: string,
+	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */

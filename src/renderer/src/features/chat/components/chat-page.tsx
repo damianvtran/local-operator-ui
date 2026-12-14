@@ -1520,16 +1520,17 @@ function SessionPanel({
 		}
 	}, [aidaWakeBusyAction, wakeAidaControl]);
 
+	const refetchWakeAidaTarget = wakeAidaTarget.refetch;
 	const handleAidaWakeCheckAgain = useCallback(async () => {
 		if (aidaWakeBusyAction !== null) return;
 		setAidaWakeBusyAction("check");
 		setAidaWakeActionError(null);
 		try {
-			await wakeAidaTarget.refetch();
+			await refetchWakeAidaTarget();
 		} finally {
 			setAidaWakeBusyAction(null);
 		}
-	}, [aidaWakeBusyAction, wakeAidaTarget]);
+	}, [aidaWakeBusyAction, refetchWakeAidaTarget]);
 
 	const handleAidaWakeOpenProviders = useCallback(() => {
 		openSettings({ panel: "models" });

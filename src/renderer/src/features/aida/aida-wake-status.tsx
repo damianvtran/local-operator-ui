@@ -63,32 +63,42 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 	useI18nLocale();
 
 	const isAlert = phase === "failed" || phase === "stalled";
+	const hasWorkingLine = phase === "thinking" && Boolean(footWorking);
 	const busy = busyAction !== null;
 
 	return (
 		<div
 			data-aida-wake-status={phase}
-			role={isAlert ? "alert" : "status"}
-			aria-live="polite"
+			data-glass-panel="subtle"
+			role={hasWorkingLine ? undefined : isAlert ? "alert" : "status"}
+			aria-live={hasWorkingLine || isAlert ? undefined : "polite"}
 			className={cn(
-				"mx-auto my-auto flex w-full max-w-xl flex-col gap-3 rounded-xl border bg-surface/70 px-5 py-4 text-start",
+				"mx-auto my-auto flex w-full max-w-xl flex-col gap-3 rounded-xl border bg-surface px-5 py-4 text-start",
 				phase === "failed"
-					? "border-danger/35"
+					? "border-danger-border"
 					: phase === "stalled"
-						? "border-warn/35"
+						? "border-warning-border"
 						: "border-hairline",
 				className,
 			)}
 		>
 			{(phase === "waking" || phase === "thinking") && (
 				<>
-					<div className={cn("flex items-center gap-2.5")}>
-						<span
-							aria-hidden="true"
-							className={cn(
-								"size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none",
-							)}
-						/>
+					{phase === "thinking" && footWorking ? (
+						<>
+							<p className={cn("text-body-sm font-medium text-ink")}>
+								{t("ui.chat.canonical.aida_wake.thinking_title", { name })}
+							</p>
+							<WorkingLine
+								activity={footWorking.activity}
+								phase={footWorking.phase}
+								startedAt={footWorking.startedAt}
+								clock={footWorking.clock}
+								enter={false}
+								className="mx-0 w-full px-0"
+							/>
+						</>
+					) : (
 						<IntentShimmer
 							text={
 								phase === "thinking"
@@ -99,18 +109,7 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							immediate
 							className={cn("text-body-sm font-medium text-ink")}
 						/>
-					</div>
-					{phase === "thinking" && footWorking ? (
-						<div className={cn("ps-4.5")}>
-							<WorkingLine
-								activity={footWorking.activity}
-								phase={footWorking.phase}
-								startedAt={footWorking.startedAt}
-								clock={footWorking.clock}
-								enter={false}
-							/>
-						</div>
-					) : null}
+					)}
 					<p className={cn("text-body-sm text-ink-muted leading-relaxed")}>
 						{t("ui.chat.canonical.aida_wake.waking_detail")}
 					</p>
@@ -200,7 +199,7 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							<RefreshCw
 								aria-hidden="true"
 								className={cn(
-									"me-1.5 size-3.5",
+									"size-3.5",
 									busyAction === "check" && "animate-spin",
 								)}
 							/>
@@ -217,7 +216,7 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							aria-hidden="true"
 							className={cn(
 								"mt-0.5 size-4 shrink-0",
-								phase === "failed" ? "text-danger" : "text-warn",
+								phase === "failed" ? "text-danger" : "text-warning",
 							)}
 						/>
 						<div className={cn("flex flex-col gap-1")}>
@@ -255,7 +254,7 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							<RefreshCw
 								aria-hidden="true"
 								className={cn(
-									"me-1.5 size-3.5",
+									"size-3.5",
 									busyAction === "wake" && "animate-spin",
 								)}
 							/>
@@ -273,7 +272,7 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							>
 								<SlidersHorizontal
 									aria-hidden="true"
-									className={cn("me-1.5 size-3.5")}
+									className={cn("size-3.5")}
 								/>
 								{t("ui.chat.canonical.aida_wake.provider_settings")}
 							</Button>

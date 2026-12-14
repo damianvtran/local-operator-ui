@@ -7,10 +7,35 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { build } from "esbuild";
-import React from "react";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+
+// React DOM feature-detects input events at import time, so install jsdom globals
+// before importing `react-dom/client`.
+const bootstrapDOM = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/",
+});
+for (const key of Object.getOwnPropertyNames(bootstrapDOM.window)) {
+	if (key === "window" || key === "self" || key === "globalThis") continue;
+	if (key in globalThis) continue;
+	try {
+		globalThis[key] = bootstrapDOM.window[key];
+	} catch {
+		// Skip accessors that cannot be read out of context.
+	}
+}
+globalThis.window = bootstrapDOM.window;
+globalThis.document = bootstrapDOM.window.document;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { createRoot } = await import("react-dom/client");
+after(() => {
+	bootstrapDOM.window.close();
+	globalThis.window = undefined;
+	globalThis.document = undefined;
+});
 
 const root = import.meta.dirname.replace(/\/scripts$/, "");
 const { outputFiles } = await build({
@@ -37,6 +62,8 @@ export {
 	resolveInlineActionTarget,
 } from './src/renderer/src/features/chat/canonical/inline-ui-parts';
 export { InlineUiProvider } from './src/renderer/src/features/chat/canonical/inline-ui-context';
+export { InlineActionsCard } from './src/renderer/src/features/chat/canonical/inline-ui-actions-card';
+export { InlinePreferencesCard } from './src/renderer/src/features/chat/canonical/inline-ui-preferences-card';
 export { InlineUiHost } from './src/renderer/src/features/chat/canonical/inline-ui-host';
 export {
 	decideFirstTimeUser,
@@ -54,6 +81,7 @@ export {
 	planDefaultModelWrite,
 } from './src/renderer/src/features/onboarding/components/steps/default-model-plan';
 export { OnboardingStep } from './src/renderer/src/shared/store/onboarding-store';
+export { InstallerShell } from './src/renderer/src/features/installer/components/installer-content';
 export { InstallPanel } from './src/renderer/src/features/installer/components/installer-panel';
 export { INSTALL_IPC_CHANNELS, installFailureSentence } from './src/shared/install-progress';
 `,
@@ -89,8 +117,11 @@ const {
 	INLINE_ACTION_SETTINGS_TARGETS,
 	INLINE_ACTION_TARGETS,
 	INSTALL_IPC_CHANNELS,
+	InlineActionsCard,
+	InlinePreferencesCard,
 	InlineUiHost,
 	InlineUiProvider,
+	InstallerShell,
 	LOADING_MODELS_KEY,
 	OnboardingStep,
 	PICK_A_MODEL_KEY,
@@ -900,5 +931,538 @@ test("installer failure UI exposes expandable details, copy error, and open logs
 	assert.match(aidaTarget, /stillSafeToOpen/);
 	const app = source("src/renderer/src/app.tsx");
 	assert.match(app, /isAidaGreetingActive\(durableAida\.data\)/);
+	assert.match(
+		app,
+		/useAidaGreetingRequested\(\s*durableAida\.data\?\.session_id,?\s*\)/,
+	);
 	assert.match(app, /agentMessagesDialogOpen/);
+});
+
+test("F3: inline preferences rejects prototype/reserved field ids, multi default overflow/dups, and inherited values", () => {
+	for (const badId of [
+		"__proto__",
+		"constructor",
+		"prototype",
+		"toString",
+		"valueOf",
+		"hasOwnProperty",
+		"__defineGetter__",
+		"__defineSetter__",
+		"__lookupGetter__",
+		"__lookupSetter__",
+		"bad space",
+		"-leading-dash",
+	]) {
+		assert.equal(
+			readInlineUi(
+				{
+					version: 1,
+					text: "",
+					widgets: [
+						{
+							offset: 0,
+							payload: {
+								type: "preferences",
+								title: "Prefs",
+								fields: [{ id: badId, label: "Field", kind: "text" }],
+							},
+						},
+					],
+				},
+				"",
+			),
+			undefined,
+			`field id "${badId}" must be rejected`,
+		);
+	}
+
+	// multi default exceeding options.length or containing duplicates must be rejected
+	for (const badDefaults of [
+		["A", "B", "A"],
+		["A", "A"],
+	]) {
+		assert.equal(
+			readInlineUi(
+				{
+					version: 1,
+					text: "",
+					widgets: [
+						{
+							offset: 0,
+							payload: {
+								type: "preferences",
+								title: "Prefs",
+								fields: [
+									{
+										id: "topics",
+										label: "Topics",
+										kind: "multi",
+										options: ["A", "B"],
+										default: badDefaults,
+									},
+								],
+							},
+						},
+					],
+				},
+				"",
+			),
+			undefined,
+		);
+	}
+
+	// formatPreferencesResponse must ignore Object.prototype properties via Object.hasOwn
+	const syntheticCard = {
+		type: "preferences",
+		title: "Synthetic",
+		fields: [{ id: "toString", label: "ToString", kind: "text" }],
+	};
+	assert.equal(formatPreferencesResponse(syntheticCard, {}), null);
+});
+
+test("F2 + D4: inline actions & preferences keep unsent state on false/rejection, show inline alert, and expose empty-submit hint + focus", async () => {
+	const dom = bootstrapDOM;
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.appendChild(container);
+	const root = createRoot(container);
+
+	try {
+		// 1. InlineActionsCard: false outcome -> stays unsent, renders alert, retry succeeds
+		let actionCalls = 0;
+		const actionsValue = {
+			type: "actions",
+			title: "Next steps",
+			items: [
+				{ label: "Route tile", target: "agents" },
+				{ label: "Ask Aida", prompt: "Help me set up a team." },
+			],
+		};
+		await act(async () => {
+			root.render(
+				React.createElement(
+					InlineUiProvider,
+					{
+						onSendPrompt: async () => {
+							actionCalls += 1;
+							if (actionCalls === 1) return false;
+							if (actionCalls === 2) throw new Error("network failure");
+							return true;
+						},
+					},
+					React.createElement(InlineActionsCard, { value: actionsValue }),
+				),
+			);
+		});
+
+		// D4: routeUnavailable tile carries a title tooltip
+		const routeBtn = container.querySelector(
+			'[data-inline-action-kind="route"]',
+		);
+		assert.equal(routeBtn?.disabled, true);
+		assert.match(routeBtn?.getAttribute("title") ?? "", /unavailable/i);
+
+		const promptBtn = container.querySelector(
+			'[data-inline-action-kind="prompt"]',
+		);
+		assert.ok(promptBtn);
+
+		// First click -> returns false -> must NOT mark sent, must show alert
+		await act(async () => {
+			promptBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), null);
+		assert.match(
+			container.querySelector('[role="alert"]')?.textContent ?? "",
+			/Your message wasn't sent\./,
+		);
+
+		// Second click -> rejects -> no unhandled rejection, stays unsent, shows alert
+		await act(async () => {
+			promptBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), null);
+		assert.match(
+			container.querySelector('[role="alert"]')?.textContent ?? "",
+			/Your message wasn't sent\./,
+		);
+
+		// Third click -> succeeds -> marks sent & clears alert
+		await act(async () => {
+			promptBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), "true");
+		assert.equal(container.querySelector('[role="alert"]'), null);
+
+		// 2. InlinePreferencesCard: empty submit reveals hint + focuses first control; false/reject stay editing with alert
+		let prefCalls = 0;
+		const prefsValue = {
+			type: "preferences",
+			title: "How you work",
+			fields: [
+				{ id: "role", label: "Role", kind: "text", placeholder: "Engineer" },
+				{
+					id: "style",
+					label: "Style",
+					kind: "single",
+					options: ["Concise", "Detailed"],
+				},
+			],
+		};
+		await act(async () => {
+			root.render(
+				React.createElement(
+					InlineUiProvider,
+					{
+						onSendPrompt: async () => {
+							prefCalls += 1;
+							if (prefCalls === 1) return false;
+							if (prefCalls === 2) throw new Error("send rejected");
+							return true;
+						},
+					},
+					React.createElement(InlinePreferencesCard, { value: prefsValue }),
+				),
+			);
+		});
+
+		const submitBtn = container.querySelector(
+			"[data-inline-preferences-submit]",
+		);
+		assert.ok(submitBtn);
+		assert.equal(
+			submitBtn.disabled,
+			false,
+			"D4: submit button must remain clickable when empty so emptyHintVisible is reachable",
+		);
+		await act(async () => {
+			submitBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.match(
+			container.querySelector("output")?.textContent ?? "",
+			/Answer at least one field/i,
+		);
+		const textInput = container.querySelector('input[type="text"]');
+		assert.equal(
+			dom.window.document.activeElement,
+			textInput,
+			"D4: empty submit must focus the first enabled control",
+		);
+
+		// Fill text input, submit -> returns false -> stays editing with alert
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(
+				dom.window.HTMLInputElement.prototype,
+				"value",
+			).set;
+			setter.call(textInput, "Staff engineer");
+			textInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		});
+		await act(async () => {
+			submitBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(
+			container
+				.querySelector("[data-inline-preferences-state]")
+				?.getAttribute("data-inline-preferences-state"),
+			"editing",
+		);
+		assert.match(
+			container.querySelector('[role="alert"]')?.textContent ?? "",
+			/Your message wasn't sent\./,
+		);
+
+		// Submit again -> rejects -> stays editing with alert
+		await act(async () => {
+			submitBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(
+			container
+				.querySelector("[data-inline-preferences-state]")
+				?.getAttribute("data-inline-preferences-state"),
+			"editing",
+		);
+		assert.match(
+			container.querySelector('[role="alert"]')?.textContent ?? "",
+			/Your message wasn't sent\./,
+		);
+
+		// Third submit -> succeeds -> transitions to sent
+		await act(async () => {
+			submitBtn.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(
+			container
+				.querySelector("[data-inline-preferences-state]")
+				?.getAttribute("data-inline-preferences-state"),
+			"sent",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+	}
+});
+
+test("F6: planDefaultModelWrite blocks on loadFailed and honors pendingHosting without writing stale config", () => {
+	// (a) loadFailed returns non-null block and null write
+	const failed = planDefaultModelWrite({
+		choice: null,
+		hosting: null,
+		model: null,
+		loadFailed: true,
+		catalogue: { ready: true, providers: ["openai"] },
+	});
+	assert.equal(
+		failed.block,
+		"Couldn't load your provider or configuration settings.",
+	);
+	assert.equal(failed.write, null);
+
+	// (b) Switching from openai/gpt-4o to model-less ollama drops stale openai/gpt-4o write and shows noCatalogue
+	const switchedToOllama = planDefaultModelWrite({
+		choice: { kind: "applied", hosting: "openai", model: "gpt-4o" },
+		hosting: "openai",
+		model: "gpt-4o",
+		pendingHosting: "ollama",
+		catalogue: { ready: true, providers: ["openai"] },
+	});
+	assert.equal(switchedToOllama.shownProvider, "ollama");
+	assert.equal(switchedToOllama.modelToWrite, "");
+	assert.equal(
+		switchedToOllama.write,
+		null,
+		"switching to model-less ollama must never write stale openai/gpt-4o",
+	);
+	assert.equal(switchedToOllama.noCatalogue, true);
+	assert.equal(switchedToOllama.block, null);
+
+	// Once ollama models load into catalogue, block requires picking one
+	const ollamaLoaded = planDefaultModelWrite({
+		choice: { kind: "applied", hosting: "openai", model: "gpt-4o" },
+		hosting: "openai",
+		model: "gpt-4o",
+		pendingHosting: "ollama",
+		catalogue: { ready: true, providers: ["openai", "ollama"] },
+	});
+	assert.equal(ollamaLoaded.noCatalogue, false);
+	assert.equal(ollamaLoaded.block, "Pick a model to continue.");
+	assert.equal(ollamaLoaded.write, null);
+});
+
+test("F7: decideFirstTimeUser stays pending while /v1/config is still loading for local-only users", () => {
+	const ollamaOnly = [
+		{
+			id: "ollama",
+			local: true,
+			credential_optional: true,
+			configured: true,
+			has_credential: false,
+		},
+	];
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: false,
+			census: { status: "ready", providers: ollamaOnly },
+			legacy: { status: "loading" },
+			configuredHosting: null,
+			configuredModel: null,
+			configLoading: true,
+			midOnboarding: false,
+		}),
+		"pending",
+	);
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: false,
+			census: { status: "ready", providers: ollamaOnly },
+			legacy: { status: "loading" },
+			configuredHosting: "ollama",
+			configuredModel: "llama3.2",
+			configLoading: false,
+			midOnboarding: false,
+		}),
+		"returning",
+	);
+	// Cloud provider connected resolves immediately even while config is loading
+	assert.equal(
+		decideFirstTimeUser({
+			onboardingComplete: false,
+			census: {
+				status: "ready",
+				providers: [
+					...ollamaOnly,
+					{
+						id: "openai",
+						local: false,
+						credential_optional: false,
+						configured: true,
+						has_credential: true,
+					},
+				],
+			},
+			legacy: { status: "loading" },
+			configLoading: true,
+			midOnboarding: false,
+		}),
+		"returning",
+	);
+});
+
+test("M1: settled empty Aida room never shows first-run introduction thinking state", () => {
+	for (const aidaState of [
+		{
+			enabled: true,
+			paused: false,
+			held: false,
+			greeted: true,
+			first_run_pending: false,
+			greeting_state: "delivered",
+		},
+		{
+			enabled: true,
+			paused: false,
+			held: false,
+			greeted: false,
+			first_run_pending: false,
+			greeting_state: "skipped",
+		},
+		{
+			enabled: true,
+			paused: false,
+			held: false,
+			greeted: true,
+			first_run_pending: false,
+			greeting_state: null,
+		},
+	]) {
+		assert.deepEqual(
+			deriveAidaEmptyRoomState({
+				isAidaSession: true,
+				recordCount: 0,
+				aidaState,
+				turnAlive: true,
+				awaitingHydration: false,
+			}),
+			{ phase: "none", errorDetail: null },
+		);
+	}
+});
+
+test("D1/D2/D3/D5/D6/D8/D9/D11: installer scrollability, valid Tailwind tokens, single liveness cue, glass panels, and zero disabled opacity", () => {
+	// D1 + D8: InstallerShell scrolls cleanly, InstallPanel centers with my-auto and uses Button toggle >= 24px
+	const shellHtml = renderToStaticMarkup(
+		React.createElement(
+			InstallerShell,
+			null,
+			React.createElement(InstallPanel, {
+				phase: "components",
+				installed: false,
+				failure: {
+					phase: "components",
+					reason: "Setup stopped.",
+					detail: "ERROR: test",
+					exitCode: 1,
+				},
+				onCancel: () => {},
+				onRetry: () => {},
+				onOpenLogs: () => {},
+			}),
+		),
+	);
+	assert.match(shellHtml, /overflow-y-auto/);
+	assert.match(shellHtml, /px-8 py-6/);
+	assert.match(shellHtml, /my-auto/);
+	assert.match(shellHtml, /min-h-6/);
+	const installerPanelSrc = source(
+		"src/renderer/src/features/installer/components/installer-panel.tsx",
+	);
+	assert.match(installerPanelSrc, /max-h-20/);
+	assert.match(installerPanelSrc, /overflow-y-auto/);
+
+	// D2 + D5 + D6: AidaWakeStatus uses valid tokens, glass panel, single liveness cue, no animate-pulse, no nested aria-live
+	const stalledHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "stalled",
+			name: "Aida",
+			onWake: () => {},
+		}),
+	);
+	assert.match(stalledHtml, /data-glass-panel="subtle"/);
+	assert.match(stalledHtml, /border-warning-border/);
+	assert.match(stalledHtml, /text-warning/);
+	assert.doesNotMatch(stalledHtml, /\b(border|text)-warn\b/);
+
+	const failedHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "failed",
+			name: "Aida",
+			errorDetail: "401",
+			onWake: () => {},
+		}),
+	);
+	assert.match(failedHtml, /border-danger-border/);
+
+	const thinkingHtml = renderToStaticMarkup(
+		React.createElement(AidaWakeStatus, {
+			phase: "thinking",
+			name: "Aida",
+			footWorking: {
+				activity: { kind: "thinking" },
+				phase: "thinking",
+				clock: false,
+			},
+		}),
+	);
+	assert.doesNotMatch(thinkingHtml, /animate-pulse/);
+	// Exactly one IntentShimmer (inside WorkingLine) and one aria-live="polite"
+	assert.equal(
+		(thinkingHtml.match(/lo-intent-shimmer/g) ?? []).length > 0,
+		true,
+	);
+	assert.equal((thinkingHtml.match(/aria-live="polite"/g) ?? []).length, 1);
+	assert.equal(
+		(thinkingHtml.match(/data-lo-working-line="true"/g) ?? []).length,
+		1,
+	);
+
+	// D11: AidaWakeStatus Storybook stories exist
+	assert.equal(
+		existsSync(
+			`${root}/src/renderer/src/features/aida/aida-wake-status.stories.tsx`,
+		),
+		true,
+	);
+
+	// D3 + D6 + D9: InlineActionsCard & InlinePreferencesCard tokens, container query, glass, zero opacity on disabled
+	const actionsSrc = source(
+		"src/renderer/src/features/chat/canonical/inline-ui-actions-card.tsx",
+	);
+	assert.match(actionsSrc, /data-glass-panel="subtle"/);
+	assert.match(actionsSrc, /@container/);
+	assert.match(actionsSrc, /@\[460px\]:grid-cols-2/);
+	assert.match(actionsSrc, /bg-accent-wash/);
+	assert.match(actionsSrc, /border-control/);
+	assert.match(actionsSrc, /rtl:scale-x-\[-1\]/);
+	assert.doesNotMatch(actionsSrc, /opacity-(60|65|90)/);
+
+	const prefsSrc = source(
+		"src/renderer/src/features/chat/canonical/inline-ui-preferences-card.tsx",
+	);
+	assert.match(prefsSrc, /data-glass-panel="subtle"/);
+	assert.match(prefsSrc, /bg-accent-wash/);
+	assert.match(prefsSrc, /border-control/);
+	assert.doesNotMatch(prefsSrc, /opacity-(60|65|90)/);
 });

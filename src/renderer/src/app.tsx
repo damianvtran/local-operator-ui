@@ -33,6 +33,7 @@ import {
 import {
 	useAidaAutoGreetBusy,
 	useAidaFirstRunAutoGreet,
+	useAidaGreetingRequested,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
 import { BrowserRoutePending } from "@features/browser/components/browser-workspace";
@@ -750,6 +751,9 @@ const App: FC = () => {
 	// Reuse `capabilities` read above rather than mounting a second observer.
 	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const durableAida = useAidaTarget(aidaCapable);
+	const aidaGreetingRequested = useAidaGreetingRequested(
+		durableAida.data?.session_id,
+	);
 	const displayedSessionId = useCanonicalSessionsStore((state) => {
 		const draft = state.activeDraftKey
 			? state.drafts[state.activeDraftKey]
@@ -1339,7 +1343,9 @@ const App: FC = () => {
 								isLowCreditsDialogOpen ||
 								isCommandPaletteOpen ||
 								isCreateAgentDialogOpen ||
-								(aidaCapable && isAidaGreetingActive(durableAida.data))
+								(aidaCapable &&
+									(isAidaGreetingActive(durableAida.data) ||
+										aidaGreetingRequested))
 							}
 							sessionId={durableAida.data?.session_id ?? null}
 						/>

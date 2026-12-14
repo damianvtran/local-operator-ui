@@ -6499,8 +6499,12 @@ app
 					!backendService.startupFailureReported() &&
 					!backendService.isStartBlockedByOccupiedAddress()
 				) {
+					const logLocation =
+						typeof logger.getLogPath === "function"
+							? `at ${logger.getLogPath()} `
+							: "";
 					reportBackendFailure(
-						`Failed to start the Local Operator backend service after installation. Check the logs at ${logger.getLogPath()} or restart Local Operator.`,
+						`Failed to start the Local Operator backend service after installation. Check the logs ${logLocation}or restart Local Operator.`,
 						LogFileType.INSTALLER,
 					);
 					app.quit();

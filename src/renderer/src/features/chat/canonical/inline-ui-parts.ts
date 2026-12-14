@@ -158,10 +158,32 @@ const isText = (value: unknown): value is string =>
 	typeof value === "string" && value.length <= 256;
 const isLabel = (value: unknown): value is string =>
 	isText(value) && value.trim().length > 0;
-const isFieldId = (value: unknown): value is string =>
-	typeof value === "string" &&
-	value.trim().length > 0 &&
-	value.length <= MAX_FIELD_ID_LENGTH;
+const RESERVED_FIELD_IDS = new Set([
+	"__proto__",
+	"constructor",
+	"prototype",
+	"toString",
+	"valueOf",
+	"hasOwnProperty",
+	"__defineGetter__",
+	"__defineSetter__",
+	"__lookupGetter__",
+	"__lookupSetter__",
+]);
+// Preference field ids become form-state keys and DOM ids, so restrict them to
+// clean identifier slugs and explicitly reject prototype/Object.prototype names.
+const FIELD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const isFieldId = (value: unknown): value is string => {
+	if (typeof value !== "string" || value.length > MAX_FIELD_ID_LENGTH) {
+		return false;
+	}
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		FIELD_ID_RE.test(trimmed) &&
+		!RESERVED_FIELD_IDS.has(trimmed)
+	);
+};
 const isPrompt = (value: unknown): value is string =>
 	typeof value === "string" &&
 	value.trim().length > 0 &&
@@ -192,7 +214,9 @@ export function formatPreferencesResponse(
 ): string | null {
 	const lines: string[] = [];
 	for (const field of card.fields) {
-		const raw = values[field.id];
+		const raw = Object.prototype.hasOwnProperty.call(values, field.id)
+			? values[field.id]
+			: undefined;
 		if (field.kind === "multi") {
 			const picked = Array.isArray(raw)
 				? raw.map((entry) => entry.trim()).filter(Boolean)
@@ -357,6 +381,7 @@ function decodePreferences(
 				if (field.default !== undefined) {
 					if (
 						!Array.isArray(field.default) ||
+						field.default.length > options.length ||
 						!field.default.every(
 							(entry): entry is string =>
 								typeof entry === "string" && optionSet.has(entry.trim()),
@@ -364,9 +389,12 @@ function decodePreferences(
 					) {
 						return null;
 					}
-					defaults = Array.from(
-						new Set(field.default.map((entry) => entry.trim())),
-					);
+					const normalized = field.default.map((entry) => entry.trim());
+					const uniqueDefaults = Array.from(new Set(normalized));
+					if (uniqueDefaults.length !== normalized.length) {
+						return null;
+					}
+					defaults = uniqueDefaults;
 				}
 				decodedFields.push({
 					id,

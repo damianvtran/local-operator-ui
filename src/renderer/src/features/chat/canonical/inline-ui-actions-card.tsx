@@ -101,6 +101,7 @@ function InlineActionsCardInner({
 		() => new Set(),
 	);
 	const [sendingIndex, setSendingIndex] = useState<number | null>(null);
+	const [sendError, setSendError] = useState<string | null>(null);
 
 	const handleItemClick = useCallback(
 		async (item: InlineActionItem, index: number) => {
@@ -117,13 +118,20 @@ function InlineActionsCardInner({
 				return;
 			}
 			setSendingIndex(index);
+			setSendError(null);
 			try {
-				await onSendPrompt(item.prompt);
+				const outcome = await onSendPrompt(item.prompt);
+				if (outcome === false) {
+					setSendError(t("ui.chat.canonical.send_failure.generic"));
+					return;
+				}
 				setSentIndices((prev) => {
 					const next = new Set(prev);
 					next.add(index);
 					return next;
 				});
+			} catch {
+				setSendError(t("ui.chat.canonical.send_failure.generic"));
 			} finally {
 				setSendingIndex((current) => (current === index ? null : current));
 			}
@@ -135,8 +143,9 @@ function InlineActionsCardInner({
 		<section
 			aria-labelledby={titleId}
 			data-lo-inline-ui="actions"
+			data-glass-panel="subtle"
 			className={cn(
-				"my-1 min-w-0 rounded-xl border border-hairline bg-surface/60 p-4 text-start",
+				"@container my-1 min-w-0 rounded-xl border border-hairline bg-surface p-4 text-start",
 			)}
 		>
 			<div className={cn("mb-3 flex flex-col gap-1")}>
@@ -155,7 +164,7 @@ function InlineActionsCardInner({
 			<div
 				className={cn(
 					"grid grid-cols-1 gap-2",
-					value.items.length > 1 && "sm:grid-cols-2",
+					value.items.length > 1 && "@[460px]:grid-cols-2",
 				)}
 			>
 				{value.items.map((item, index) => {
@@ -171,6 +180,7 @@ function InlineActionsCardInner({
 						routeUnavailable ||
 						isSent ||
 						(isPrompt && sendingIndex !== null);
+					const disabledResting = disabled && !isSent;
 					const Icon = item.target ? TARGET_ICONS[item.target] : Sparkles;
 					const AffordanceIcon = isSent
 						? Check
@@ -186,7 +196,7 @@ function InlineActionsCardInner({
 							type="button"
 							disabled={disabled}
 							title={
-								promptUnavailable
+								promptUnavailable || routeUnavailable
 									? t("ui.chat.canonical.inline_ui.actions.send_unavailable")
 									: undefined
 							}
@@ -197,28 +207,31 @@ function InlineActionsCardInner({
 							data-inline-action-sent={isSent ? "true" : undefined}
 							onClick={() => void handleItemClick(item, index)}
 							className={cn(
-								"group flex min-w-0 items-start gap-2.5 rounded-lg border border-hairline bg-canvas/55 px-3 py-2.5 text-start transition-colors",
-								"focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
-								disabled
-									? "cursor-default opacity-65"
-									: "cursor-pointer hover:border-control hover:bg-elevated/75 active:bg-elevated",
-								isSent && "border-accent/35 bg-accent/5 opacity-90",
+								"group flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 text-start transition-colors",
+								"focus-visible:outline-2 focus-visible:outline-accent",
+								isSent
+									? "cursor-default border-accent bg-accent-wash"
+									: disabledResting
+										? "cursor-default border-hairline bg-sunken text-ink-disabled"
+										: "cursor-pointer border-control bg-canvas hover:border-ink-dim hover:bg-elevated active:bg-sunken",
 							)}
 						>
-							<span
+							<Icon
 								aria-hidden="true"
 								className={cn(
-									"mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-hairline bg-surface text-ink-muted transition-colors",
-									!disabled && "group-hover:text-ink",
-									isSent && "border-accent/30 text-accent",
+									"mt-0.5 size-4 shrink-0 transition-colors",
+									isSent
+										? "text-accent"
+										: disabledResting
+											? "text-ink-disabled"
+											: "text-ink-muted group-hover:text-ink",
 								)}
-							>
-								<Icon className={cn("size-3.5")} />
-							</span>
+							/>
 							<span className={cn("min-w-0 flex-1")}>
 								<span
 									className={cn(
-										"block wrap-anywhere text-body-sm font-medium text-ink",
+										"block wrap-anywhere text-body-sm font-medium",
+										disabledResting ? "text-ink-disabled" : "text-ink",
 									)}
 								>
 									{item.label}
@@ -226,7 +239,8 @@ function InlineActionsCardInner({
 								{item.description ? (
 									<span
 										className={cn(
-											"mt-0.5 line-clamp-2 block wrap-anywhere text-meta text-ink-muted",
+											"mt-0.5 line-clamp-2 block wrap-anywhere text-meta",
+											disabledResting ? "text-ink-disabled" : "text-ink-muted",
 										)}
 									>
 										{item.description}
@@ -245,9 +259,13 @@ function InlineActionsCardInner({
 							<AffordanceIcon
 								aria-hidden="true"
 								className={cn(
-									"mt-1 size-3.5 shrink-0 text-ink-dim transition-colors",
-									!disabled && "group-hover:text-ink",
-									isSent && "text-accent",
+									"mt-1 size-3.5 shrink-0 transition-colors",
+									!isSent && "rtl:scale-x-[-1]",
+									isSent
+										? "text-accent"
+										: disabledResting
+											? "text-ink-disabled"
+											: "text-ink-dim group-hover:text-ink",
 									isSending && "animate-pulse motion-reduce:animate-none",
 								)}
 							/>
@@ -255,6 +273,11 @@ function InlineActionsCardInner({
 					);
 				})}
 			</div>
+			{sendError ? (
+				<p role="alert" className={cn("mt-3 text-meta text-danger")}>
+					{sendError}
+				</p>
+			) : null}
 		</section>
 	);
 }

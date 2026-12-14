@@ -86,10 +86,16 @@ globalThis.window.api = {
 				case "providers.list":
 					return ok({ providers: census(globalThis.window.__suggested) });
 				case "config.get":
+					if (globalThis.window.__configError) {
+						throw new Error("config transport unreachable");
+					}
 					return ok({
 						version: 1,
 						metadata: {},
-						values: { hosting: null, model: null },
+						values: globalThis.window.__configValues ?? {
+							hosting: null,
+							model_name: null,
+						},
 					});
 				case "config.update":
 					globalThis.window.__writes.push(request.value);
@@ -133,6 +139,8 @@ globalThis.window.api = {
 globalThis.window.__writes = [];
 /** What `providers.list` reports as the backend's suggestion, per test. */
 globalThis.window.__suggested = null;
+globalThis.window.__configError = false;
+globalThis.window.__configValues = null;
 /*
  * The step's queries sit behind the connectivity gate, whose fallback is a real
  * HEALTH CHECK against the configured origin -- which a jsdom process cannot reach,
@@ -426,5 +434,56 @@ trackedTest(
 			/onBlockReason\(block\);/,
 			"the step reports something other than the block it computed",
 		);
+	},
+);
+
+trackedTest(
+	"F6: loadFailed reports a non-null block reason so Continue stays disabled over the error alert",
+	async (t) => {
+		globalThis.window.__configError = true;
+		try {
+			seedCatalogue(SERVED);
+			const mounted = await mount(t);
+			await settle();
+			assert.equal(
+				mounted.blocks.at(-1),
+				"Couldn't load your provider or configuration settings.",
+				"loadFailed must block Continue with a non-null reason",
+			);
+		} finally {
+			globalThis.window.__configError = false;
+		}
+	},
+);
+
+trackedTest(
+	"D7: applied choice with no model and empty catalogue still renders the inline model editor below the custom hint",
+	async (t) => {
+		globalThis.window.__configValues = {
+			hosting: PROVIDER,
+			model_name: null,
+		};
+		try {
+			seedCatalogue([]);
+			const mounted = await mount(t);
+			await settle();
+			assert.match(
+				mounted.text(),
+				/type a model ID directly in the model field below/i,
+				"noCatalogue custom hint must render",
+			);
+			assert.equal(
+				mounted.container.querySelector("[data-default-model]"),
+				null,
+				"DefaultModelSummary must NOT hide the model editor when noCatalogue is true",
+			);
+			assert.ok(
+				mounted.container.querySelectorAll("input, button[role='combobox']")
+					.length > 0,
+				"inline editor controls must be rendered below the custom hint",
+			);
+		} finally {
+			globalThis.window.__configValues = null;
+		}
 	},
 );

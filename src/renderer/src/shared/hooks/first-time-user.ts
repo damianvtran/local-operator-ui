@@ -91,6 +91,12 @@ export function decideFirstTimeUser(input: {
 	/** Configured default model from `/v1/config`, if read. */
 	configuredModel?: string | null;
 	/**
+	 * True while `/v1/config` is still loading. Keeps a returning local-only
+	 * user (e.g. Ollama) from briefly resolving to `"first_time"` if the provider
+	 * census arrives before `/v1/config`.
+	 */
+	configLoading?: boolean;
+	/**
 	 * True when onboarding was actively started in this profile and has not yet
 	 * been completed (e.g. reload right after connecting a provider on Step 1).
 	 * Resumes the wizard cleanly instead of abandoning Steps 2-4.
@@ -114,6 +120,9 @@ export function decideFirstTimeUser(input: {
 			Boolean(input.configuredModel?.trim())
 		) {
 			return "returning";
+		}
+		if (input.configLoading === true) {
+			return "pending";
 		}
 		return "first_time";
 	}

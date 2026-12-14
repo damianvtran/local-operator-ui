@@ -605,7 +605,12 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 		 * both this comment and the PR described a fade (design D5, review R1-8).
 		 * The utility comes from `--animate-install-enter` in the theme block.
 		 */
-		<div className="animate-install-enter flex w-full max-w-95 flex-col items-center text-center">
+		<div
+			className={cn(
+				"animate-install-enter my-auto flex w-full flex-col items-center text-center",
+				failure ? "max-w-112" : "max-w-95",
+			)}
+		>
 			{/* Decorative: the heading below is the accessible name, and a first-run
 			    screen announcing the product twice is noise. */}
 			<img
@@ -614,7 +619,7 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 				aria-hidden="true"
 				className="size-10 rounded-lg object-contain"
 			/>
-			<h1 className="mt-3 text-title text-ink">
+			<h1 className={cn(failure ? "mt-2" : "mt-3", "text-title text-ink")}>
 				{t("ui.installer.installer_panel.local_operator")}
 			</h1>
 			{/*
@@ -699,7 +704,7 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 			 * - a component does not own its outer margin, its container does (review
 			 * N3, which is why the rail no longer ships `mt-8`).
 			 */}
-			<div className="mt-8">
+			<div className={failure ? "mt-4" : "mt-8"}>
 				<StageRail phase={phase} installed={installed} failure={failure} />
 			</div>
 
@@ -751,7 +756,7 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 				 * (branding section 5's tiers are 4/8/12/16/24/32/48/64), so this is the
 				 * same change as dropping to the next tier down below the mark.
 				 */
-				<div className="mt-4 flex w-full flex-col items-center">
+				<div className="mt-3 flex w-full flex-col items-center">
 					{/*
 					 * THE SENTENCE FIRST, AT READING WEIGHT. The failure used to render
 					 * the last line the install captured, verbatim -
@@ -769,7 +774,7 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 						ref={reasonRef}
 						tabIndex={-1}
 						role="alert"
-						className="max-w-90 text-body text-ink outline-none"
+						className="max-w-105 text-body text-ink outline-none"
 					>
 						{failure.reason}
 					</p>
@@ -784,11 +789,11 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 					 * failure state still has ground under its buttons at 480px.
 					 */}
 					{failure.detail && (
-						<div className="mt-2 flex w-full max-w-90 flex-col items-center gap-1">
+						<div className="mt-1.5 flex w-full max-w-105 flex-col items-center gap-1">
 							{detailExpanded ? (
 								<pre
 									data-install-error-detail="expanded"
-									className="max-h-24 w-full overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-sunken p-2 text-start font-mono text-meta text-ink-muted select-text"
+									className="max-h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-sunken p-2 text-start font-mono text-meta text-ink-muted select-text"
 								>
 									{failure.detail}
 								</pre>
@@ -800,17 +805,19 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 									{failure.detail}
 								</p>
 							)}
-							<button
+							<Button
 								type="button"
+								variant="link"
+								size="sm"
 								data-install-error-toggle=""
 								aria-expanded={detailExpanded}
 								onClick={() => setDetailExpanded((open) => !open)}
-								className="text-accent text-meta underline-offset-4 hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+								className="min-h-6 px-2"
 							>
 								{detailExpanded
 									? t("ui.installer.installer_panel.hide_error_details")
 									: t("ui.installer.installer_panel.show_error_details")}
-							</button>
+							</Button>
 						</div>
 					)}
 					{/*
@@ -822,13 +829,13 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 					 * user's PATH, so "nothing on this computer changed" was already false
 					 * there by the time this screen could appear.
 					 */}
-					<p className="mt-2 max-w-90 text-body-sm text-ink-muted">
+					<p className="mt-1.5 max-w-105 text-body-sm text-ink-muted">
 						{t(
 							"ui.installer.installer_panel.setup_keeps_everything_it_installs_in_its_own_folder_nothing_of_y",
 						)}
 					</p>
-					<div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-						<Button variant="secondary" onClick={onRetry}>
+					<div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+						<Button variant="secondary" size="sm" onClick={onRetry}>
 							{t("ui.common.actions.retry_again")}
 						</Button>
 						<Button
@@ -859,7 +866,7 @@ export const InstallPanel: React.FC<InstallPanelProps> = ({
 						 * "Quit" and not "Close": this window is the whole app, so the
 						 * button that ends the process is not dismissing anything (UX U11).
 						 */}
-						<Button variant="ghost" onClick={onCancel}>
+						<Button variant="ghost" size="sm" onClick={onCancel}>
 							{t("ui.installer.installer_panel.quit")}
 						</Button>
 					</div>

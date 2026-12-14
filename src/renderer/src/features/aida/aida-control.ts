@@ -498,10 +498,14 @@ export function deriveAidaEmptyRoomState(input: {
 			rawLastError !== null ||
 			input.justGreeted === true);
 
-	// Phase B: an active LLM turn on Aida's empty room (do not claim first-run
-	// thinking over a returning user's already-settled conversation while its
+	// Phase B: an active LLM turn on Aida's unsettled empty room (never claim
+	// first-run thinking over an already-settled room or while a returning user's
 	// history page is still hydrating).
-	if (input.turnAlive && (pendingGreeting || !input.awaitingHydration)) {
+	if (
+		!settled &&
+		input.turnAlive &&
+		(pendingGreeting || !input.awaitingHydration)
+	) {
 		return { phase: "thinking", errorDetail: null };
 	}
 	if (!pendingGreeting) {

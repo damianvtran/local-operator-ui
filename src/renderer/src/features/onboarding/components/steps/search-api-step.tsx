@@ -225,6 +225,16 @@ const SearchKeyRow: FC<{
 	 * (UX round 1, U2), the way the providers panel states a rejected key.
 	 */
 	const [saveError, setSaveError] = useState<string | null>(null);
+	/*
+	 * Track the active save promise so clicking Continue right after typing (which
+	 * fires `onBlur` -> `handleSave(false)` just before `beforeContinue` calls
+	 * `handleSave(true)`) awaits the same in-flight write and propagates its error
+	 * rather than returning early and advancing past a failed save.
+	 */
+	const inFlightSaveRef = useRef<{
+		value: string;
+		promise: Promise<void>;
+	} | null>(null);
 	const inputId = keyInputId(credential.key);
 	const showSaved = isStored || savedLocally;
 	const hasUnsavedInput = value.trim().length > 0 && value.trim() !== lastSaved;
@@ -232,30 +242,62 @@ const SearchKeyRow: FC<{
 	const handleSave = useCallback(
 		async (rethrow = false) => {
 			const trimmed = value.trim();
-			if (!trimmed || isSaving || trimmed === lastSaved) return;
-			try {
+			if (!trimmed || trimmed === lastSaved) return;
+			const inFlight = inFlightSaveRef.current;
+			if (inFlight) {
+				if (inFlight.value === trimmed) {
+					try {
+						await inFlight.promise;
+					} catch (error) {
+						if (rethrow) throw error;
+					}
+					return;
+				}
+				try {
+					await inFlight.promise;
+				} catch {
+					// Prior failure was already recorded on the row; proceed with the latest value.
+				}
+			}
+			const entry: { value: string; promise: Promise<void> } = {
+				value: trimmed,
+				promise: Promise.resolve(),
+			};
+			const run = (async () => {
 				setIsSaving(true);
 				setSaveError(null);
-				await save(credential.key, trimmed);
-				setLastSaved(trimmed);
-				setSavedLocally(true);
+				try {
+					await save(credential.key, trimmed);
+					setLastSaved(trimmed);
+					setSavedLocally(true);
+				} catch (error) {
+					/*
+					 * "Not saved" rather than "invalid": the row cannot tell a refusal from
+					 * an unreachable backend, and both leave the value in place for Retry
+					 * or the next blur.
+					 */
+					const message = userFacingMessage(
+						error,
+						t("ui.onboarding.search.row.save_failed"),
+					);
+					setSaveError(t("ui.onboarding.search.row.not_saved", { message }));
+					throw error;
+				} finally {
+					setIsSaving(false);
+					if (inFlightSaveRef.current === entry) {
+						inFlightSaveRef.current = null;
+					}
+				}
+			})();
+			entry.promise = run;
+			inFlightSaveRef.current = entry;
+			try {
+				await run;
 			} catch (error) {
-				/*
-				 * "Not saved" rather than "invalid": the row cannot tell a refusal from
-				 * an unreachable backend, and both leave the value in place for Retry
-				 * or the next blur.
-				 */
-				const message = userFacingMessage(
-					error,
-					t("ui.onboarding.search.row.save_failed"),
-				);
-				setSaveError(t("ui.onboarding.search.row.not_saved", { message }));
 				if (rethrow) throw error;
-			} finally {
-				setIsSaving(false);
 			}
 		},
-		[credential.key, isSaving, lastSaved, save, value],
+		[credential.key, lastSaved, save, value],
 	);
 
 	useEffect(() => {
@@ -308,7 +350,7 @@ const SearchKeyRow: FC<{
 					<Button
 						type="button"
 						variant="secondary"
-						size="md"
+						size="lg"
 						disabled={isSaving}
 						onClick={() => void handleSave()}
 					>
@@ -521,9 +563,12 @@ export const SearchApiStep: FC<SearchApiStepProps> = ({
 										className="w-fit"
 										aria-busy={radientWaiting || undefined}
 										onClick={() => {
+											// Never collapse an actively waiting OAuth well on repeat clicks,
+											// and let `onFlowPhase` stay the sole writer of `radientWaiting`
+											// so clicking after a settled/failed attempt never locks the button.
+											if (radientWaiting) return;
 											setMode("radient");
-											setRadientWellOpen(true);
-											setRadientWaiting(true);
+											setRadientWellOpen((open) => !open);
 										}}
 									>
 										{radientWaiting ? <Spinner size="sm" /> : null}

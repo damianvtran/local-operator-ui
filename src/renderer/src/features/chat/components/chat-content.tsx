@@ -2751,9 +2751,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const inlineUiSendPrompt = useMemo(
 			() =>
 				!guardWork.readOnly && !conversationUnavailable
-					? async (text: string) => {
-							await onSendMessage(text, []);
-						}
+					? async (text: string) => (await onSendMessage(text, [])) !== false
 					: undefined,
 			[conversationUnavailable, guardWork.readOnly, onSendMessage],
 		);

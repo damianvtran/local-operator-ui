@@ -12,7 +12,9 @@
 import { type ReactNode, createContext, useContext, useMemo } from "react";
 
 export type InlineUiContextValue = {
-	onSendPrompt?: (text: string) => Promise<void> | void;
+	onSendPrompt?: (
+		text: string,
+	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
 };
 
 const InlineUiContext = createContext<InlineUiContextValue>({});
@@ -21,7 +23,9 @@ export function InlineUiProvider({
 	onSendPrompt,
 	children,
 }: {
-	onSendPrompt?: (text: string) => Promise<void> | void;
+	onSendPrompt?: (
+		text: string,
+	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
 	children: ReactNode;
 }) {
 	const value = useMemo<InlineUiContextValue>(
