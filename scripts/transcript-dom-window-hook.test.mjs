@@ -817,3 +817,385 @@ test("layout.begin() and layout.commit() stay 1:1 balanced across non-entry re-r
 		await view.close();
 	}
 });
+
+// Off-tail streaming growth (operator: "scroll jitter when scrolling up").
+// A 100px pane with 8px below the entries; e59 is the streaming answer. The
+// reader parks 150px above the tail, so e59 is mounted only by its active
+// lease and its height can move no spacer. `coordinator: "real"` wires the
+// real coordinator the way the pager does: a standing reader hold (sampled
+// once the gesture settled), the first visible row as the transaction sample,
+// `following` at scrollTop 0 and drift written back to the scroller.
+async function offTailStream(
+	t,
+	{
+		coordinator = "stub",
+		heldId = () => null,
+		standingRow = null,
+		park = -150,
+	} = {},
+) {
+	const proto = dom.window.HTMLElement.prototype;
+	let tailHeight = 20;
+	let width = 600;
+	let scrollTop = 0;
+	const heights = new Map();
+	const rowHeight = (key) =>
+		key === "e59" ? tailHeight : (heights.get(key) ?? 20);
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		const extent = 59 * 20 + tailHeight;
+		const areaTop = 100 - 8 - extent - scrollTop;
+		const box = (top, height) => ({
+			top,
+			bottom: top + height,
+			left: 0,
+			right: width,
+			width,
+			height,
+			x: 0,
+			y: top,
+		});
+		if (this.hasAttribute("data-region")) return box(0, 100);
+		if (this.hasAttribute("data-area")) return box(areaTop, extent);
+		const key = this.dataset.loEntryKey;
+		if (!key) return box(0, 0);
+		const index = Number(key.slice(1));
+		let top = areaTop;
+		for (let i = 0; i < index; i += 1) top += rowHeight(`e${i}`);
+		return box(top, rowHeight(key));
+	});
+	const frames = new Map();
+	let frameId = 0;
+	globalThis.requestAnimationFrame = (callback) => {
+		frames.set(++frameId, callback);
+		return frameId;
+	};
+	globalThis.cancelAnimationFrame = (key) => frames.delete(key);
+	t.after(() => {
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+		Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+	});
+	const counts = { begin: 0, commit: 0 };
+	let input = 0;
+	let standing = null;
+	const rowSample = (el) => ({
+		id: el.dataset.recordId,
+		viewportOffset: el.getBoundingClientRect().top,
+		extent: 0,
+	});
+	const visible = () => {
+		for (const el of document.querySelectorAll("[data-record-id]")) {
+			const { top, bottom } = el.getBoundingClientRect();
+			if (bottom > 0 && top < 100) return rowSample(el);
+		}
+		return null;
+	};
+	const inner =
+		coordinator === "real"
+			? createScrollLayoutCoordinator({
+					held: () => standing,
+					sample: visible,
+					measure: (id) => {
+						const el = document.querySelector(`[data-record-id="${id}"]`);
+						return el ? rowSample(el) : null;
+					},
+					inputRevision: () => input,
+					following: () => scrollTop === 0,
+					write: (drift) => {
+						scrollTop = drift === "tail" ? 0 : scrollTop + drift;
+					},
+				})
+			: {
+					begin() {},
+					commit: () => true,
+					heldId,
+					retarget() {},
+					retireMissing: () => false,
+					cancel() {},
+					retainNavigation: () => () => {},
+				};
+	const layout = {
+		...inner,
+		begin() {
+			counts.begin += 1;
+			inner.begin();
+		},
+		commit(retain) {
+			counts.commit += 1;
+			return inner.commit(retain);
+		},
+	};
+	const tail = {
+		...entries.at(-1),
+		active: true,
+		estimateType: "assistant",
+		estimateKind: "answer",
+	};
+	const history = entries.slice(0, -1);
+	const view = await mounted(true, layout, [...history, tail], true);
+	t.after(view.close);
+	const region = view.host.querySelector("[data-region]");
+	Object.defineProperty(region, "scrollTop", {
+		configurable: true,
+		get: () => scrollTop,
+		set: (value) => {
+			scrollTop = value;
+		},
+	});
+	let cues = 0;
+	region.addEventListener("lo:transcript-layout", () => {
+		cues += 1;
+	});
+	const flush = () =>
+		act(async () => {
+			for (const [key, callback] of [...frames]) {
+				frames.delete(key);
+				callback();
+			}
+		});
+	const mountedKeys = () =>
+		[...region.querySelectorAll("[data-lo-entry-key]")]
+			.map((el) => el.dataset.loEntryKey)
+			.join(",");
+	let current = view.get();
+	let commits = 0;
+	let committedEnd = null;
+	const render = async (rows) => {
+		await act(async () =>
+			view.root.render(
+				React.createElement(Harness, {
+					entries: rows,
+					requested: true,
+					startAtTail: true,
+					layout,
+					report: (state) => {
+						current = state;
+					},
+					onCommit: (state) => {
+						commits += 1;
+						committedEnd = state.committedPrefix.current.at(-1);
+					},
+				}),
+			),
+		);
+	};
+	let step = 0;
+	const stream = {
+		region,
+		tail,
+		history,
+		counts,
+		get current() {
+			return current;
+		},
+		get scrollTop() {
+			return scrollTop;
+		},
+		mountedKeys,
+		flush,
+		setWidth: (value) => {
+			width = value;
+		},
+		setHeight: (key, value) => {
+			heights.set(key, value);
+		},
+		get tailHeight() {
+			return tailHeight;
+		},
+		/** A settled reader gesture: real travel, a frame, then the standing hold. */
+		scroll: async (top) => {
+			input += 1;
+			standing = null;
+			scrollTop = top;
+			region.dispatchEvent(new Event("scroll"));
+			await flush();
+			if (coordinator === "real") {
+				const row = standingRow
+					? document.querySelector(`[data-record-id="${standingRow}"]`)
+					: null;
+				standing = row ? rowSample(row) : visible();
+			}
+		},
+		/**
+		 * One streaming flush. `anchor` models browser scroll anchoring for the
+		 * stub (the real coordinator writes its own correction in commit).
+		 */
+		grow: async ({
+			to = tailHeight + 8,
+			anchor = coordinator !== "real",
+			row = {},
+			rows = (earlier) => earlier,
+			before = () => {},
+		} = {}) => {
+			const keys = mountedKeys();
+			const revision = current.revision;
+			const begins = counts.begin;
+			const commitCalls = counts.commit;
+			commits = 0;
+			cues = 0;
+			if (anchor) scrollTop -= to - tailHeight;
+			tailHeight = to;
+			step += 1;
+			before();
+			await render([
+				...rows(history),
+				{ ...tail, signature: `grow-${step}`, ...row },
+			]);
+			return {
+				commits,
+				cues,
+				begins: counts.begin - begins,
+				commitCalls: counts.commit - commitCalls,
+				revisionBumps: current.revision - revision,
+				recut: mountedKeys() !== keys,
+				committedEnd,
+			};
+		},
+	};
+	// Settle the tail-pinned mount, then park the reader off the tail.
+	await render([...history, tail]);
+	await stream.scroll(park);
+	return stream;
+}
+
+/** The row at the pane's top edge must be mounted (coverage, not a spacer). */
+function assertCovered(stream, label) {
+	for (const el of stream.region.querySelectorAll("[data-lo-entry-key]")) {
+		const { top, bottom } = el.getBoundingClientRect();
+		if (top <= 0 && bottom > 0) return;
+	}
+	assert.fail(`${label}: no mounted row covers the top of the pane`);
+}
+
+for (const coordinator of ["stub", "real"]) {
+	test(`off-tail streaming growth at a parked position commits once without a revision (${coordinator} coordinator)`, async (t) => {
+		const stream = await offTailStream(t, { coordinator });
+		const parked = stream.mountedKeys();
+		assert.ok(parked.includes("e59"), "the active answer stays leased");
+		assert.ok(!parked.includes("e58"), "a spacer sits between slice and tail");
+		for (let i = 1; i <= 5; i += 1) {
+			const result = await stream.grow();
+			assert.equal(result.commits, 1, `growth ${i}: one commit`);
+			assert.equal(result.revisionBumps, 0, `growth ${i}: no revision`);
+			assert.equal(result.begins, 1, `growth ${i}: one layout transaction`);
+			assert.equal(result.commitCalls, 1);
+			assert.equal(result.recut, false, `growth ${i}: slice unchanged`);
+			assert.equal(result.committedEnd, 59 * 20 + stream.tailHeight);
+			assert.equal(result.cues, 1, "the layout cue carries the new endpoint");
+			assertCovered(stream, `growth ${i}`);
+		}
+		assert.equal(stream.mountedKeys(), parked);
+		assert.equal(stream.scrollTop, -150 - 5 * 8, "the reader's row held");
+	});
+
+	test(`continued native motion still recuts real slice moves between off-tail growths (${coordinator} coordinator)`, async (t) => {
+		const stream = await offTailStream(t, { coordinator });
+		const seen = new Set([stream.mountedKeys()]);
+		for (let i = 1; i <= 6; i += 1) {
+			await stream.scroll(stream.scrollTop - 40);
+			assertCovered(stream, `scroll ${i}`);
+			seen.add(stream.mountedKeys());
+			const result = await stream.grow();
+			assert.equal(result.commits, 1, `growth ${i}: one commit`);
+			assert.equal(result.revisionBumps, 0, `growth ${i}: no revision`);
+			assertCovered(stream, `growth ${i}`);
+		}
+		assert.ok(seen.size > 2, "native travel moved the slice several times");
+	});
+}
+
+test("off-tail growth that leaves its slice recuts it through refresh (stub, no anchoring)", async (t) => {
+	const stream = await offTailStream(t);
+	const parked = stream.mountedKeys();
+	let recut = false;
+	for (let i = 0; i < 4 && !recut; i += 1) {
+		const result = await stream.grow({
+			to: stream.tailHeight + 24,
+			anchor: false,
+		});
+		assertCovered(stream, `unanchored growth ${i}`);
+		assert.equal(result.committedEnd, 59 * 20 + stream.tailHeight);
+		recut = result.recut;
+	}
+	assert.ok(recut, "the viewport moved out of its slice and was recut");
+	assert.notEqual(stream.mountedKeys(), parked);
+});
+
+test("off-tail growth keeps the full re-projection for every other change", async (t) => {
+	const revised = (result, label) => {
+		assert.ok(result.revisionBumps > 0, `${label}: revision path`);
+		assert.equal(result.commits, 2, `${label}: second commit kept`);
+	};
+	await t.test(
+		"a fresh fractional departure still carries the tail inset",
+		async (t) => {
+			const stream = await offTailStream(t);
+			await stream.scroll(0);
+			stream.region.scrollTop = -0.5; // no scroll frame has re-measured it
+			revised(await stream.grow({ anchor: false }), "departure");
+		},
+	);
+	await t.test("a pager hold inside the growing answer", async (t) => {
+		revised(
+			await (await offTailStream(t, { heldId: () => "r59" })).grow(),
+			"stub hold on r59",
+		);
+		const real = await offTailStream(t, {
+			coordinator: "real",
+			standingRow: "r59",
+		});
+		const result = await real.grow();
+		assert.ok(result.revisionBumps > 0, "real hold on r59: revision path");
+	});
+	await t.test("a width change", async (t) => {
+		const stream = await offTailStream(t);
+		stream.setWidth(580);
+		revised(await stream.grow(), "width");
+	});
+	await t.test("an active selection", async (t) => {
+		const stream = await offTailStream(t);
+		const slot = stream.region.querySelector('[data-lo-entry-key="e50"]');
+		slot.append(document.createTextNode("selected words"));
+		await act(async () => {
+			window.getSelection().selectAllChildren(slot);
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		revised(await stream.grow(), "selection");
+		window.getSelection().removeAllRanges();
+	});
+	await t.test("a disclosure toggled in the same flush", async (t) => {
+		const stream = await offTailStream(t);
+		const slot = stream.region.querySelector('[data-lo-entry-key="e50"]');
+		const trigger = document.createElement("button");
+		trigger.setAttribute("data-lo-uncontrolled-disclosure", "");
+		slot.append(trigger);
+		const result = await stream.grow({
+			before: () =>
+				trigger.dispatchEvent(new Event("click", { bubbles: true })),
+		});
+		assert.ok(result.revisionBumps >= 2, "toggle plus re-projection");
+		assert.ok(result.begins >= 2, "a second layout transaction");
+	});
+	await t.test("a shrinking answer", async (t) => {
+		const stream = await offTailStream(t);
+		revised(await stream.grow({ to: 12 }), "shrink");
+	});
+	await t.test("a settled answer growing", async (t) => {
+		// Parked near enough that the settled answer stays in the slice (an
+		// unleased answer outside it is not measured at all, as today).
+		const stream = await offTailStream(t, { park: -50 });
+		assert.ok(stream.mountedKeys().includes("e59"));
+		revised(await stream.grow({ row: { active: false } }), "settled");
+	});
+	await t.test("a second entry changing with the answer", async (t) => {
+		const stream = await offTailStream(t);
+		// A real re-measure needs a new signature; ResizeObserver covers the rest.
+		const result = await stream.grow({
+			before: () => stream.setHeight("e50", 30),
+			rows: (earlier) =>
+				earlier.map((row) =>
+					row.key === "e50" ? { ...row, signature: "taller" } : row,
+				),
+		});
+		assert.ok(result.revisionBumps > 0, "two entries: revision path");
+	});
+});
