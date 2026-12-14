@@ -798,6 +798,7 @@ test("only reviewable team proposals badge the row and open the newest match, no
 	const team = { kind: "team", name };
 	const routes = [];
 	const drafts = [];
+	const priorState = store.getState();
 	globalThis.__sidebarFeatures = { team_catalogue: 1, profile_proposals: 1 };
 	globalThis.__sidebarTeams = [
 		{ name, label: "Pergamon Development" },
@@ -808,7 +809,10 @@ test("only reviewable team proposals badge the row and open the newest match, no
 		[{ ...PILE[0], binding: { team: name } }],
 		undefined,
 		{
-			onStageDraft: (target) => drafts.push(target),
+			onStageDraft: (target) => {
+				drafts.push(target);
+				store.getState().stageDraft(target);
+			},
 			proposals: {
 				counts: { team: { [name]: 0, other: 7 } },
 				proposals: [
@@ -843,6 +847,7 @@ test("only reviewable team proposals badge the row and open the newest match, no
 		assert.equal(badge?.textContent, "2");
 		const review = badge.closest("button");
 		assert.equal(review.tabIndex, 0);
+		assert.ok(review.classList.contains("focus-visible:outline-accent"));
 		assert.ok(review.ariaLabel.includes("Pergamon Development"));
 		assert.ok(review.ariaLabel.includes("2 proposed changes"));
 		const disclosure = row.querySelector("[data-disclosure]");
@@ -857,8 +862,16 @@ test("only reviewable team proposals badge the row and open the newest match, no
 		assert.deepEqual(drafts, []);
 		await harness.click(row.querySelector("[data-entity-name]"));
 		assert.deepEqual(drafts, [team]);
+		// The wrapper owns hover even over the review column. An independent
+		// fill here would cover the dedicated draft's selection under the pointer.
+		assert.ok(row.hasAttribute("data-entity-staged"));
+		assert.ok(row.classList.contains("bg-row-selected"));
+		const stagedReview = row.querySelector("[data-proposal-badge]");
+		assert.ok(!stagedReview.classList.contains("hover:bg-row-hover"));
+		assert.ok(stagedReview.classList.contains("focus-visible:outline-accent"));
 	} finally {
 		await harness.unmount();
+		store.setState(priorState);
 		globalThis.__sidebarTeams = undefined;
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__sidebarNavigate = undefined;

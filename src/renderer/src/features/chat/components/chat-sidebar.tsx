@@ -6,6 +6,7 @@ import { hubLinkSourceName } from "@features/agents/components/hub-link-policy-c
 import { InstallBuiltinAgents } from "@features/agents/components/install-builtin-agents";
 import { hubLinkView } from "@features/agents/hub-link-adapter";
 import { hubLinkMark } from "@features/agents/hub-link-view";
+import { openTeamProposalReview } from "@features/agents/team-proposal-review";
 import { CHAT_ROW_MENU_SCROLL_CLASS } from "@features/chat/chat-row-menu";
 import {
 	TAG_DROP_PREVIEW_CLASSES,
@@ -1699,13 +1700,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 		if (kind === "team") {
 			const waiting = teamProposals.get(name);
 			if (!waiting?.[0]) return null;
+			const { id } = waiting[0];
 			return {
 				count: waiting.length,
-				path: proposalReviewPath(kind, name, waiting[0].id),
+				open: () => openTeamProposalReview(name, id, navigate),
 			};
 		}
 		const count = pendingProposalCount(proposals.data, kind, name);
-		return count > 0 ? { count, path: proposalReviewPath(kind, name) } : null;
+		return count > 0
+			? { count, open: () => navigate(proposalReviewPath(kind, name)) }
+			: null;
 	};
 	const hubUpdates = useHubUpdates(
 		ready && desktopFeatureEnabled(capabilities.data, "hub_updates"),
@@ -6791,8 +6795,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 							data-proposal-badge={name}
 							aria-label={reviewLabel}
 							title={reviewLabel}
-							className="me-1 flex h-6 min-w-6 items-center justify-center rounded-md hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-							onClick={() => navigate(teamReview.path)}
+							className="me-1 flex h-6 min-w-6 items-center justify-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+							onClick={teamReview.open}
 						>
 							<AttentionBadge count={teamReview.count} aria-hidden="true" />
 						</button>
@@ -7438,6 +7442,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const menuHandedOffFocusRef = useRef(false);
 	const lastSessionMenuIdRef = useRef<string | null>(null);
 	const lastEntityMenuKeyRef = useRef<string | null>(null);
+	const reviewAfterMenuClose = useRef<(() => void) | null>(null);
 	const openMenuRowIdRef = useRef<string | null>(null);
 	const openEntityMenuRef = useRef<typeof openEntityMenu>(null);
 	useEffect(() => {
@@ -10715,6 +10720,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 										const closedKey = lastEntityMenuKeyRef.current;
 										const remembered = menuFocusReturnRef.current;
 										menuFocusReturnRef.current = null;
+										// Wait for the menu's focus trap to release before the
+										// discard prompt or a cached proposal takes focus.
+										const review = reviewAfterMenuClose.current;
+										if (review) {
+											reviewAfterMenuClose.current = null;
+											menuOpenedByKeyboard.current = false;
+											review();
+											return;
+										}
 										if (!menuOpenedByKeyboard.current) {
 											if (remembered?.isConnected) remembered.focus();
 											else if (closedKey)
@@ -10796,7 +10810,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 									)}
 									{entityProposal && (
 										<DropdownMenuItem
-											onSelect={() => navigate(entityProposal.path)}
+											onSelect={() => {
+												if (active.kind === "team") {
+													reviewAfterMenuClose.current = entityProposal.open;
+												} else entityProposal.open();
+											}}
 										>
 											<CircleAlert
 												aria-hidden="true"

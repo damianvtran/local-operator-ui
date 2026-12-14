@@ -331,6 +331,8 @@ const pageBundle = await build({
 	stdin: {
 		contents: [
 			'export { AgentsPage } from "./src/renderer/src/features/agents/components/agents-page";',
+			'export { ChatSidebar } from "@features/chat/components/chat-sidebar";',
+			'export { DesktopNavigationRouter } from "@shared/components/navigation/desktop-navigation-router";',
 			'export { AIDA_SEAT_NAME, displayNameFor } from "./src/renderer/src/features/aida/use-aida-target";',
 			/*
 			 * The box's own store, so the storage below can be given to THAT store and no
@@ -399,12 +401,30 @@ const pageBundlePath = new URL(
 	`./_agent-class-page-${process.pid}.mjs`,
 	import.meta.url,
 );
+// Radix chooses its portal effect and React its input event support at
+// import time. Expose the DOM now, but not storage (see below).
+const { JSDOM } = await import("jsdom");
+const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
+const { window } = dom;
+const originals = new Map();
+const installGlobal = (key, value) => {
+	originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+	Object.defineProperty(globalThis, key, {
+		configurable: true,
+		writable: true,
+		value,
+	});
+};
+installGlobal("window", window);
+installGlobal("document", window.document);
+installGlobal("navigator", window.navigator);
 await writeFile(pageBundlePath, pageBundle.outputFiles[0].text);
-const PAGE = await import(pageBundlePath.href);
-await unlink(pageBundlePath);
+const PAGE = await import(pageBundlePath.href).finally(() =>
+	unlink(pageBundlePath),
+);
 
 /*
- * WHY THE DOM AND ITS STORAGE ARRIVE AFTER THE BUNDLE, AND WHAT THAT COSTS THE
+ * WHY STORAGE ARRIVES AFTER THE BUNDLE, AND WHAT THAT COSTS THE
  * ONE CASE THAT NEEDS THEM EARLIER (QA round 2, Q1).
  *
  * zustand's `persist` resolves its storage ONCE, when the store module is
@@ -414,7 +434,7 @@ await unlink(pageBundlePath);
  * connectivity poller (`useInternetConnectivity`), and the file then never exits
  * (`Promise resolution is still pending but the event loop has already resolved`,
  * with react-query's "Query data cannot be undefined" once per interval). The
- * ordering therefore stays as it was: the import first, the DOM after.
+ * ordering therefore stays as it was: the import first, storage after.
  *
  * The cost is that `useConversationInputStore` captured `undefined` as its
  * storage, so the box's own text threw `Cannot read properties of undefined
@@ -472,9 +492,6 @@ if (persistApi) {
 	await persistApi.rehydrate();
 }
 
-const { JSDOM } = await import("jsdom");
-const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
-const { window } = dom;
 /*
  * THE DESKTOP BRIDGE, INERT.
  *
@@ -545,10 +562,9 @@ const SHIMMED_GLOBALS = [
 	"XMLSerializer",
 ];
 const shims = {
-	window,
-	document: window.document,
-	navigator: window.navigator,
 	localStorage: window.localStorage,
+	// jsdom lacks CSS.escape; our entity keys are safe in quoted selectors.
+	CSS: window.CSS ?? { escape: String },
 	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (callback) => {
 		setTimeout(callback, 0);
@@ -575,20 +591,14 @@ const shims = {
 for (const key of SHIMMED_GLOBALS) {
 	if (key in window) shims[key] = window[key];
 }
-const originals = new Map();
-for (const [key, value] of Object.entries(shims)) {
-	originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-	Object.defineProperty(globalThis, key, {
-		configurable: true,
-		writable: true,
-		value,
-	});
-}
+for (const [key, value] of Object.entries(shims)) installGlobal(key, value);
 window.matchMedia ??= shims.matchMedia;
 
 const { createRoot } = await import("react-dom/client");
 const { act, createElement: h } = await import("react");
-const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { HashRouter, Link, MemoryRouter, Route, Routes } = await import(
+	"react-router-dom"
+);
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
@@ -630,6 +640,7 @@ const installBridge = (
 		features = {},
 		teams = [],
 		teamWrites = [],
+		proposals = [],
 	} = {},
 ) => {
 	const calls = [];
@@ -691,6 +702,13 @@ const installBridge = (
 				const hit = rows.find((entry) => entry.name === request.name);
 				if (!hit) return { status: 404, body: { detail: "missing" } };
 				return { status: 200, body: { result: { ...hit } } };
+			}
+			case "profileProposals.list":
+				return { status: 200, body: { result: { proposals } } };
+			case "profileProposals.get": {
+				const hit = proposals.find((entry) => entry.id === request.proposalId);
+				if (!hit) return { status: 404, body: { detail: "missing" } };
+				return { status: 200, body: { result: { ...hit, changes: [] } } };
 			}
 			case "teams.list":
 				return {
@@ -771,23 +789,35 @@ const mount = async (path, rows, options) => {
 	});
 	ownedClients.add(client);
 	const root = createRoot(container);
-	await act(async () => {
-		root.render(
-			h(
-				MemoryRouter,
-				{ initialEntries: [path] },
+	const routes = h(
+		Routes,
+		null,
+		h(Route, { path: "/agents", element: h(PAGE.AgentsPage) }),
+		h(Route, { path: "/agents/:agentId", element: h(PAGE.AgentsPage) }),
+		h(Route, { path: "/chat", element: h("div", null, "Chat") }),
+	);
+	// The expanded rail outlives the outlet. Use the desktop router here:
+	// unlike MemoryRouter it coalesces repeat pushes of the same address.
+	if (options?.withSidebar)
+		window.history.replaceState({ idx: 0 }, "", `#${path}`);
+	const page = options?.withSidebar
+		? h(
+				HashRouter,
+				null,
 				h(
-					QueryClientProvider,
-					{ client },
-					h(
-						Routes,
-						null,
-						h(Route, { path: "/agents", element: h(PAGE.AgentsPage) }),
-						h(Route, { path: "/agents/:agentId", element: h(PAGE.AgentsPage) }),
-					),
+					PAGE.DesktopNavigationRouter,
+					null,
+					h(Link, { to: "/chat" }, "Chat"),
+					h(PAGE.ChatSidebar, {
+						onStageDraft: () => assert.fail("unexpected draft"),
+						onSelectConversation: () => {},
+					}),
+					routes,
 				),
-			),
-		);
+			)
+		: h(MemoryRouter, { initialEntries: [path] }, routes);
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, page));
 	});
 	return { container, root, calls };
 };
@@ -834,9 +864,13 @@ const withPage = async (body) => {
 
 test("the seat prints her configured name while its row keeps the registry key", async () => {
 	await withPage(async (world) => {
-		const { container } = await mount("/agents?kind=agent&name=aida", world, {
-			aidaName: "Nova",
-		});
+		const { container, root } = await mount(
+			"/agents?kind=agent&name=aida",
+			world,
+			{
+				aidaName: "Nova",
+			},
+		);
 		const loaded = await settle(() =>
 			Boolean(container.querySelector('[data-testid="roster-row-aida"]')),
 		);
@@ -860,6 +894,7 @@ test("the seat prints her configured name while its row keeps the registry key",
 		);
 		assert.equal(PAGE.displayNameFor("reviewer", "Nova"), "reviewer");
 		assert.equal(PAGE.displayNameFor(PAGE.AIDA_SEAT_NAME, "Nova"), "Nova");
+		await act(async () => root.unmount());
 	});
 });
 
@@ -929,9 +964,13 @@ test("a switch round-trips: the re-read paints it, and a fresh mount re-reads it
 
 test("a refusal reverts the switch and says why", async () => {
 	await withPage(async (world) => {
-		const { container } = await mount("/agents?kind=agent&name=aida", world, {
-			failWrite: "refuse",
-		});
+		const { container, root } = await mount(
+			"/agents?kind=agent&name=aida",
+			world,
+			{
+				failWrite: "refuse",
+			},
+		);
 		assert.ok(await settle(() => Boolean(switchEl(container))));
 		await act(async () => {
 			switchEl(container)?.click();
@@ -951,6 +990,7 @@ test("a refusal reverts the switch and says why", async () => {
 		assert.doesNotMatch(alert?.textContent ?? "", /The class was not changed/);
 		assert.equal(switchEl(container)?.getAttribute("aria-checked"), "false");
 		assert.equal(rosterSaysProactive(container, "aida"), false);
+		await act(async () => root.unmount());
 	});
 });
 
@@ -962,9 +1002,13 @@ test("a write that failed AFTER the backend committed is corrected by the re-rea
 		 * timeout after a commit leaves behind - so a pane that did not re-read
 		 * would sit there saying the class was not changed while the agent nudges.
 		 */
-		const { container } = await mount("/agents?kind=agent&name=aida", world, {
-			failWrite: "after-commit",
-		});
+		const { container, root } = await mount(
+			"/agents?kind=agent&name=aida",
+			world,
+			{
+				failWrite: "after-commit",
+			},
+		);
 		assert.ok(await settle(() => Boolean(switchEl(container))));
 		await act(async () => {
 			switchEl(container)?.click();
@@ -984,6 +1028,7 @@ test("a write that failed AFTER the backend committed is corrected by the re-rea
 			rosterSaysProactive(container, "aida"),
 			"the roster badge did not follow the re-read",
 		);
+		await act(async () => root.unmount());
 	});
 });
 
@@ -1272,6 +1317,17 @@ test("a count-less member reads 1 in the stepper, and + and - move from there", 
 	});
 });
 
+const changeTeamDescription = async (description, value) => {
+	await act(async () => {
+		description.focus();
+		Object.getOwnPropertyDescriptor(
+			window.HTMLInputElement.prototype,
+			"value",
+		).set.call(description, value);
+		description.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+};
+
 test("an untouched count-less row is not rewritten on save; a touched one writes a concrete count", async () => {
 	await withPage(async (world) => {
 		/* Description only: the members must not appear in the update at all. */
@@ -1279,24 +1335,7 @@ test("an untouched count-less row is not rewritten on save; a touched one writes
 		const first = await mountCrewEdit(world, writes);
 		const description = first.container.querySelector("#team-description");
 		assert.ok(description, "the description field is not mounted");
-		/*
-		 * THE FIELD IS DRIVEN THROUGH ITS OWN `onChange`, not a synthesised `input`
-		 * event. MEASURED: here a native-setter write plus a bubbling `input` event
-		 * changes the element's value but leaves React's value tracker on the old
-		 * string, so the controlled field's `onChange` never fires (clicks, the only
-		 * input every other case in this file uses, are unaffected). The likely reason
-		 * is the import-before-DOM order described under "WHY THE DOM AND ITS STORAGE
-		 * ARRIVE AFTER THE BUNDLE", but that is not proven; the case does not depend on
-		 * it, because calling the prop is the same function React would call.
-		 */
-		const propsKey = Object.keys(description).find((key) =>
-			key.startsWith("__reactProps"),
-		);
-		await act(async () => {
-			description[propsKey].onChange({
-				target: { value: "Ships things, carefully." },
-			});
-		});
+		await changeTeamDescription(description, "Ships things, carefully.");
 		await act(async () => saveOf(first.container)?.click());
 		assert.ok(
 			await settle(() => writes.length === 1),
@@ -1396,6 +1435,109 @@ const barOf = (container) =>
 
 const tabNamed = (container, testid) =>
 	container.querySelector(`[data-testid="${testid}"]`);
+
+test("docked team review guards dirty text, reveals again and deep-links after Agents unmounts", async () => {
+	await withPage(async (world) => {
+		const team = { ...crew(), id: "team-other", name: "other" };
+		const proposal = {
+			id: "pp_1111222233334444",
+			kind: "team",
+			name: team.name,
+			state: "pending",
+			created_at: 2,
+		};
+		const start = "/agents?kind=team&name=crew";
+		const destination = `#/agents?kind=team&name=other&proposal=${proposal.id}`;
+		const { container, root, calls } = await mount(start, world, {
+			withSidebar: true,
+			features: { session_catalogue: 2, profile_proposals: 1 },
+			teams: [crew(), team],
+			proposals: [
+				{ ...proposal, id: "pp_1111222233334443", created_at: 1 },
+				proposal,
+			],
+		});
+		const badge = () =>
+			container.querySelector('[data-proposal-badge="other"]');
+		const click = async (element) => {
+			assert.ok(element, "expected a mounted control");
+			await act(async () => element.click());
+		};
+		const reviewFromMenu = async () => {
+			await click(
+				container.querySelector('[data-entity-menu-button="team:other"]'),
+			);
+			await frame();
+			const items = [...document.querySelectorAll('[role="menuitem"]')];
+			assert.ok(items.length, "missing review menu");
+			const review = items.find((item) =>
+				item.textContent.includes("proposed changes"),
+			);
+			assert.ok(review, items.map((item) => item.textContent).join(", "));
+			await click(review);
+			await frame();
+		};
+		const expectReview = async () => {
+			assert.equal(window.location.hash, destination);
+			assert.ok(
+				await settle(
+					() =>
+						document.activeElement ===
+						container.querySelector(`[data-proposal-id="${proposal.id}"] h3`),
+				),
+				`newest proposal heading should have focus; found ${document.activeElement?.outerHTML.slice(0, 120)}`,
+			);
+		};
+		try {
+			assert.ok(
+				await settle(() => badge() && buttonNamed(container, "Edit")),
+				`missing team or review: ${calls.join(", ")}`,
+			);
+			await click(buttonNamed(container, "Edit"));
+			const input = container.querySelector("#team-description");
+			assert.ok(input);
+			await changeTeamDescription(input, "Unsaved description");
+			assert.ok(
+				container
+					.querySelector('[data-testid="edit-footer"]')
+					.textContent.includes("Unsaved changes"),
+			);
+			await click(badge());
+			assert.ok(
+				barOf(container),
+				"sidebar review must ask before discarding the edit",
+			);
+			assert.equal(window.location.hash, `#${start}`);
+			await click(buttonNamed(barOf(container), "Keep editing"));
+			assert.ok(!barOf(container) && input.isConnected);
+			assert.equal(input.value, "Unsaved description");
+			await reviewFromMenu();
+			assert.equal(window.location.hash, `#${start}`);
+			await click(buttonNamed(barOf(container), "Keep editing"));
+			assert.ok(input.isConnected);
+			assert.equal(input.value, "Unsaved description");
+			await click(badge());
+			await click(buttonNamed(barOf(container), "Discard changes"));
+			assert.ok(!input.isConnected);
+			await expectReview();
+			await act(async () => badge().focus());
+			same(document.activeElement, badge(), "focus moved back to the rail");
+			await click(badge());
+			await expectReview();
+			await act(async () => badge().focus());
+			await reviewFromMenu();
+			await expectReview();
+			await click(container.querySelector('a[href="#/chat"]'));
+			assert.equal(window.location.hash, "#/chat");
+			await click(badge());
+			await expectReview();
+			assert.ok(!calls.includes("teams.update"));
+		} finally {
+			await act(async () => root.unmount());
+			window.history.replaceState(null, "", "/");
+		}
+	});
+});
 
 test("Keep editing closes the bar on the tab route, wherever the tab left focus (QA round 3, Q1)", async () => {
 	await withPage(async (world) => {

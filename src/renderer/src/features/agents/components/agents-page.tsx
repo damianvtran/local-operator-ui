@@ -91,6 +91,7 @@ import {
 	lazy,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -120,6 +121,7 @@ import {
 	scopeSkills,
 	skillComposerGate,
 } from "../skills-library-model";
+import { registerTeamProposalReview } from "../team-proposal-review";
 import { CLASS_LABEL, classOf } from "../utils/agent-class";
 import { agentDescriptionText } from "../utils/agent-description";
 import { AgentCreate, AgentDetail } from "./agent-detail";
@@ -681,6 +683,11 @@ export function AgentsPage() {
 		},
 		[editDirty, go],
 	);
+	// The docked rail is outside this route. Keep its handoff current before
+	// the next press, but leave /agents/:agentId (legacy) on the deep link.
+	useLayoutEffect(() => {
+		if (!agentId) return registerTeamProposalReview(requestGo);
+	}, [agentId, requestGo]);
 	const dismissBar = useCallback(() => {
 		setPendingNav(null);
 		const target = barReturnFocus.current;
