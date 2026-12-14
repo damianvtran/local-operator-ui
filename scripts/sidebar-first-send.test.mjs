@@ -22,7 +22,7 @@ const bundle = await build({
 		export {resolveChatTitle} from "./src/renderer/src/features/chat/chat-title";
 		export {statusLabelText, statusSpokenText, sessionStatusMark} from "./src/renderer/src/features/chat/components/chat-session-status";
 		export {t} from "@shared/i18n";
-		export {untargetedDraftRows} from "./src/renderer/src/features/chat/draft-rows";
+		export {currentSessionRowId, untargetedDraftRows} from "./src/renderer/src/features/chat/draft-rows";
 		export {__resetPendingSends} from "@shared/hooks/use-canonical-session";
 	`,
 		resolveDir: process.cwd(),
@@ -56,6 +56,7 @@ const {
 	t,
 	openerLabel,
 	runningOrderMs,
+	currentSessionRowId,
 	untargetedDraftRows,
 	conversationTitleForDisplay,
 } = await import(
@@ -156,6 +157,17 @@ function rail() {
 		...draftsOnly.map((row) => ["drafts", row.title]),
 	];
 }
+
+test("only an unbound active draft selects the pending first-send row", () => {
+	const key = "draft";
+	const drafts = { [key]: { pending: true } };
+	assert.equal(currentSessionRowId(key, drafts, B, key), key);
+	assert.equal(currentSessionRowId(key, {}, B, key), undefined);
+	assert.equal(currentSessionRowId(null, drafts, B, key), B);
+	assert.equal(currentSessionRowId(null, drafts, undefined, key), undefined);
+	drafts[key].sessionId = A;
+	assert.equal(currentSessionRowId(key, drafts, B, key), A);
+});
 
 test("one slot from press through every create/admit publication; a prior list cannot disprove a first send", async () => {
 	const key = state().stageDraft(undefined, true);

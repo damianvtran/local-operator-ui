@@ -4622,15 +4622,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const sidebarView = view;
 	const draft = activeDraftKey ? drafts[activeDraftKey] : undefined;
-	// The row marked current, which follows the active draft's session from the
-	// create's answer (`currentSessionRowId`, design round 1 D3).
 	const activeStart = draft && firstSends[draft.admissionRequestId];
-	const currentRowId =
-		currentSessionRowId(activeDraftKey, drafts, selectedConversation) ??
+	// Until a warm session is listed, the pending row still uses the draft key.
+	const firstSendRowId =
 		activeStart?.sessionId ??
 		(activeStart?.warmId && listedSessionIds.has(activeStart.warmId)
 			? activeStart.warmId
 			: activeStart?.key);
+	const currentRowId = currentSessionRowId(
+		activeDraftKey,
+		drafts,
+		selectedConversation,
+		firstSendRowId,
+	);
 	const bindingName = (row: CanonicalSessionRow) =>
 		row.binding?.team || row.binding?.agent || "";
 	/*
