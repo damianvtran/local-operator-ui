@@ -1906,6 +1906,8 @@ export function resyncCanonicalSession(sessionId: string): boolean {
  */
 
 export type PendingSend = {
+	/** Set by the new-chat press, before the draft is re-keyed to a session. */
+	opening?: boolean;
 	/** The press can fall between two live rows, when neither looks active. */
 	busy?: boolean;
 	/** The identity this entry is addressed by right now. */
@@ -2000,6 +2002,32 @@ const pendingSends = new Map<string, Map<string, PendingSend>>();
 const MAX_PENDING_SENDS_PER_IDENTITY = 4;
 const MAX_PENDING_SEND_IDENTITIES = 16;
 
+// Both the press and a fresh mount must identify the same opening request.
+// Keep just the id with the transcript: message_start releases the registry
+// entry before a recovery delta can supply its durable row.
+function withPendingSend(
+	state: TranscriptState,
+	entry: PendingSend,
+): TranscriptState {
+	const next = appendPendingUser(
+		state,
+		entry.id,
+		entry.text,
+		entry.images,
+		undefined,
+		entry.documents,
+		entry.busy,
+	);
+	// A follow-up can be pressed before the opener reaches history. Only
+	// the opening request itself may claim or release its recovery hold.
+	if (!entry.opening || (entry.settled && next.openingSendId !== entry.id))
+		return next;
+	const openingSendId = entry.settled ? undefined : entry.id;
+	return next.openingSendId === openingSendId
+		? next
+		: { ...next, openingSendId };
+}
+
 /**
  * Put one entry's row into a registered transcript's state, and let the entry
  * say it painted the first time.
@@ -2013,19 +2041,7 @@ function applyPendingSend(
 	target: (mutate: (state: TranscriptState) => TranscriptState) => void,
 	entry: PendingSend,
 ): void {
-	target((state) =>
-		appendPendingUser(
-			state,
-			entry.id,
-			entry.text,
-			entry.images,
-			// `now` is the fifth positional parameter; the echo's document blocks
-			// follow it, so the client stamp stays where callers already put it.
-			undefined,
-			entry.documents,
-			entry.busy,
-		),
-	);
+	target((state) => withPendingSend(state, entry));
 	if (!entry.painted) {
 		entry.painted = true;
 		entry.onPainted?.();
@@ -2101,6 +2117,7 @@ export function paintPendingSend(
 		onPainted?: () => void;
 		/** Only `resynthesisePendingSend`'s resolved arm passes this; see `settled`. */
 		settled?: boolean;
+		opening?: boolean;
 		busy?: boolean;
 		/** The press's clock anchor; see `PendingSend.submittedAt`. */
 		submittedAt?: number;
@@ -2130,6 +2147,9 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
+		// Binding changes the pane's address, not which request opened it.
+		// A same-id retry inherits that fact, never the failed attempt's settlement.
+		opening: entries.get(send.id)?.opening ?? send.opening,
 		busy: send.busy,
 		submittedAt: send.submittedAt,
 	};
@@ -2192,7 +2212,15 @@ export function resolvePendingSend(identity: string, id: string): void {
  */
 export function settlePendingSend(identity: string, id: string): void {
 	const entry = pendingSends.get(identity)?.get(id);
-	if (entry) entry.settled = true;
+	if (!entry) return;
+	entry.settled = true;
+	// Keep the failed row for Edit, but stop protecting it from replacement.
+	if (entry.opening)
+		echoTargets.get(identity)?.((state) =>
+			state.openingSendId === id
+				? { ...state, openingSendId: undefined }
+				: state,
+		);
 }
 
 /**
@@ -2385,27 +2413,7 @@ export function seedPendingSends(
 	const entries = pendingSends.get(identity);
 	if (!entries) return state;
 	let seeded = state;
-	for (const entry of entries.values()) {
-		/*
-		 * The files travel with the row here for the same reason `applyPendingSend`
-		 * passes them: the seed is what a freshly mounted pane paints FIRST, so a
-		 * seed that dropped them would show the message without its card until the
-		 * owner's durable row arrived - the exact window this function exists to
-		 * close for the row's text.
-		 */
-		seeded = appendPendingUser(
-			seeded,
-			entry.id,
-			entry.text,
-			entry.images,
-			// The clock stays the default (`now` = `Date.now()`); `documents` is the
-			// sixth parameter, after it, so passing the list here must not be read as
-			// a stamp - the sibling `applyPendingSend` says the same at its own call.
-			undefined,
-			entry.documents,
-			entry.busy,
-		);
-	}
+	for (const entry of entries.values()) seeded = withPendingSend(seeded, entry);
 	return seeded;
 }
 

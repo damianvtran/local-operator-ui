@@ -5570,6 +5570,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		/** The stated id the ledger was last seeded under (`foldIdentity.session`). */
 		stated: string | null;
 		epoch: number;
+		rowEpoch: number;
+		openingEcho: string | null;
 		ids: Set<string>;
 		feedReady: boolean;
 		/** Survives promotion of a local echo to an owner row with the same id. */
@@ -6033,7 +6035,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the echo the press just painted.
 	 */
 	const foldIdentity = useRef<FoldIdentity | null>(null);
-	foldIdentity.current = foldIdentityFor(foldIdentity.current, sessionId);
+	// A warm draft's bridge can be replaced by a different id at create.
+	// Only the selected session can name this new conversation; treating the
+	// bridge as its first id remounts the rising prompt on the real snapshot.
+	const statedSession =
+		pagingNewSession &&
+		pagingSessionId !== undefined &&
+		pagingSessionId !== sessionId
+			? null
+			: sessionId;
+	foldIdentity.current = foldIdentityFor(foldIdentity.current, statedSession);
 	const foldKey = foldIdentity.current.key;
 	const foldSession = useRef(sessionId);
 	foldSession.current = foldIdentity.current.session;
@@ -9589,10 +9600,22 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		arrivalLedger.current?.session !== foldKey ||
 		arrivalLedger.current?.epoch !== transcript.viewEpoch
 	) {
+		// A recovery reset must still fence stale reads and reset the layout
+		// ledger. But if the opening echo is still first, it hasn't left the
+		// screen: preserve just the React mount through promotion, not the epoch
+		// used by paging, measurement or subsequent arrivals.
+		const previous = arrivalLedger.current;
+		const first = rows[0]?.record;
+		const keepOpeningRow =
+			previous?.session === foldKey &&
+			first?.kind === "user" &&
+			previous.openingEcho === first.id;
 		arrivalLedger.current = {
 			session: foldKey,
 			stated: foldIdentity.current.session,
 			epoch: transcript.viewEpoch,
+			rowEpoch: keepOpeningRow ? previous.rowEpoch : transcript.viewEpoch,
+			openingEcho: null,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 			feedReady: motionFeedReady,
 			// Only the initial, session-scoped paint may seed geometry. A later
@@ -9689,6 +9712,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
 		ledger.sentPrompt = sentPrompt;
+		const first = rows[0]?.record;
+		ledger.openingEcho =
+			pagingNewSession &&
+			first?.kind === "user" &&
+			(first.local || first.provisional)
+				? first.id
+				: null;
 		workingLinePainted.current = {
 			session: foldKey,
 			epoch: transcript.viewEpoch,
@@ -9734,6 +9764,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		ledger,
 		known,
 		sentPrompt,
+		pagingNewSession,
 		motionFeedReady,
 		foldKey,
 		transcript.viewEpoch,
@@ -10805,7 +10836,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							 * they had and nothing about their tree changes shape.
 							 */
 							<TranscriptViewStateContext.Provider
-								key={`${foldKey}:${transcript.viewEpoch}`}
+								key={`${foldKey}:${ledger.rowEpoch}`}
 								value={viewState.current.store}
 							>
 								<CanvasPaneProvider conversationId={conversationId}>

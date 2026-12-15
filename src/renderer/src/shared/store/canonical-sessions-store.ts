@@ -3247,6 +3247,10 @@ export function noteAdmissionFailed(
 	// row existed yet (out-of-order early SSE frame). Once applied to a draft,
 	// clear any cached verdict so a subsequent user Retry (`replay`) dispatches.
 	if (appliedToDraft) {
+		// A post-receipt refusal bypasses admitChatDraft's catch. It ends
+		// the same pending claim, including protection from a recovery reset.
+		if (rowIdentity && saved?.key.startsWith("draft:"))
+			settlePendingSend(rowIdentity, requestId);
 		earlyAdmissionVerdicts.delete(requestId);
 	} else {
 		recordEarlyVerdict(requestId, verdict);
@@ -3825,6 +3829,7 @@ export async function admitChatDraft(
 	if (paintIdentity)
 		paintPendingSend(paintIdentity, {
 			id: admissionRequestId,
+			opening: !sessionId && !draft.sessionId,
 			submittedAt,
 			busy: mode === "steer",
 			text,

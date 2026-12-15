@@ -2108,6 +2108,390 @@ test("a new chat's echo keeps its node and its arrival through the id being lear
 	);
 });
 
+test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
+	const { container, render } = await mount(t);
+	window.api = {
+		desktop: {
+			request: async (req) => ({
+				status: 200,
+				body: {
+					result:
+						req.op === "config.get"
+							? { values: {} }
+							: { index: { state: "ready" }, checkpoints: [] },
+				},
+			}),
+		},
+	};
+	t.after(() => Reflect.deleteProperty(window, "api"));
+	const warm = { ...FRONTEND, session_id: "aa1234567890" };
+	const draft = { pagingNewSession: true, pagingSessionId: null };
+	const bound = { ...draft, pagingSessionId: FRONTEND.session_id };
+	const [echo] = recordsOf([user("New conversation")]);
+	const pending = [{ ...echo, local: true, provisional: true }];
+	await render({ ...props(warm, []), ...draft });
+	await render({ ...props(warm, pending), ...draft });
+	const row = container.querySelector(".lo-transcript-arrival-rise");
+	assert.ok(row);
+	for (const frontend of [warm, null, FRONTEND]) {
+		await render({ ...props(frontend, pending), ...bound });
+		assert.ok(
+			container.querySelector("[data-record-id]") === row,
+			"the original row stays mounted",
+		);
+	}
+	await render({ ...props(FRONTEND, [echo]), ...bound });
+	assert.ok(
+		container.querySelector("[data-record-id]") === row,
+		"the original row stays mounted",
+	);
+	// A different, selected conversation still owns a new tree, even with a shared id.
+	await render({ ...props(warm, [echo]), pagingSessionId: warm.session_id });
+	assert.equal(row.isConnected, false);
+});
+
+async function mountOpeningSend(t, sessionId) {
+	const cwd = "/work/first-send";
+	const caps = {
+		desktop_available: true,
+		features: { session_catalogue: 2, session_stream: 1, session_interrupt: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const create = Promise.withResolvers();
+	const posts = [];
+	let receive;
+	window.api = {
+		desktop: {
+			request: async (req) => {
+				if (req.op === "capabilities") return ok(caps);
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (req.op === "sessions.create") return create.promise;
+				if (req.op === "sessions.message") {
+					const receipt = Promise.withResolvers();
+					posts.push({ ...req, receipt });
+					return receipt.promise;
+				}
+				if (req.op === "sessions.history")
+					return ok({ entries: [], has_more: false, cursor_missing: false });
+				return ok({});
+			},
+			stream: {
+				subscribe: (_args, onEvent) => {
+					receive = onEvent;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+	];
+	const initial = stores.map((s) => s.getState());
+	useCanonicalSessionsStore.setState({ cwd, fetchSessions: async () => {} });
+	useCanonicalSessionsStore.getState().stageDraft(undefined, true);
+	const Surface = () =>
+		h(
+			MemoryRouter,
+			{
+				initialEntries: ["/chat"],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			h(
+				Routes,
+				null,
+				h(Route, { path: "/chat", element: h(ChatPage) }),
+				h(Route, { path: "/chat/:agentId", element: h(ChatPage) }),
+			),
+		);
+	const { container, client, render } = await mount(t, Surface);
+	t.after(() => {
+		create.resolve(ok({ session_id: sessionId }));
+		for (const post of posts) post.receipt.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const run = async (action) => {
+		await act(async () => {
+			action();
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await flush();
+	};
+	const press = async (text) => {
+		const field = container.querySelector('textarea[role="combobox"]');
+		await run(() => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, text);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await run(() =>
+			field.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			),
+		);
+	};
+	const bind = () =>
+		run(() =>
+			create.resolve(ok({ session_id: sessionId, binding: { kind: "none" } })),
+		);
+	const receipt = (response = ok({})) =>
+		run(() => posts.at(-1).receipt.resolve(response));
+	const deliver = (seq, type, payload) =>
+		run(() =>
+			receive({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: sessionId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			}),
+		);
+	const open = async () => {
+		await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
+		await deliver(2, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: 2,
+				snapshot: {
+					session_id: sessionId,
+					epoch: "owner",
+					sequence: 2,
+					cwd: "/work/resolved",
+					conversation_title: "Milestones",
+					live_events: [],
+				},
+			},
+			history: { entries: [], has_more: false, cursor_missing: false },
+		});
+	};
+	return { container, run, press, bind, receipt, posts, deliver, open };
+}
+
+test("a new chat keeps its prompt and directory from receipt through owner recovery", async (t) => {
+	const { container, run, press, bind, receipt, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc456");
+	const text = "Plan the next milestone";
+	const shelf = () =>
+		container.querySelector("[data-lo-composer-shelf]").textContent;
+	const splash = () => container.querySelector("[data-lo-empty-mark]");
+	assert.ok(splash());
+	await press(text);
+	const row = container.querySelector('[data-record-kind="user"]');
+	assert.ok(row?.textContent.includes(text));
+	const check = () => {
+		assert.ok(!splash());
+		assert.ok(!container.querySelector("[data-lo-conversation-loading]"));
+		const users = container.querySelectorAll('[data-record-kind="user"]');
+		assert.equal(users.length, 1);
+		assert.ok(users[0] === row, "the first message keeps its DOM node");
+		assert.equal(
+			container.querySelector("[data-lo-transcript-content]").style.minHeight,
+			"",
+		);
+	};
+	check();
+	await bind();
+	const [posted] = posts;
+	assert.equal(posted.requestId, row.dataset.recordId);
+	check();
+	await run(() =>
+		useCanonicalSessionsStore.setState({ cwd: "/work/unrelated" }),
+	);
+	await receipt();
+	check();
+	assert.ok(shelf().includes("first-send"));
+	await open();
+	check();
+	assert.ok(shelf().includes("resolved"));
+	await deliver(3, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	check();
+	await deliver(4, "event", {
+		type: "message_start",
+		message: { id: posted.requestId, role: "user", content: [{ text }] },
+	});
+	check();
+	// Once an answer has retired the wait line, losing the user row would
+	// actually collapse the pane and bring back the new-chat greeting.
+	await deliver(5, "event", {
+		type: "message_end",
+		message: {
+			id: "live-answer",
+			role: "assistant",
+			content: [{ text: "An early answer" }],
+			stop_reason: "stop",
+		},
+	});
+	assert.ok(container.textContent.includes("An early answer"));
+	await deliver(6, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	assert.ok(!container.textContent.includes("An early answer"));
+	check();
+	await deliver(7, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [{ id: posted.requestId, role: "user", content: [{ text }] }],
+	});
+	check();
+	await run(() =>
+		useCanonicalSessionsStore.getState().setActiveSession("abc993abc456"),
+	);
+	assert.equal(row.isConnected, false);
+	assert.ok(!shelf().includes("first-send") && !shelf().includes("resolved"));
+});
+
+for (const scenario of ["bound retry", "pending follow-up"]) {
+	test(`the opening row survives recovery after a ${scenario}`, async (t) => {
+		const retry = scenario === "bound retry";
+		const { container, run, press, bind, receipt, posts, deliver, open } =
+			await mountOpeningSend(t, retry ? "fee123abc459" : "fee123abc460");
+		const text = "First accepted prompt";
+		const users = () => container.querySelectorAll('[data-record-kind="user"]');
+		await press(text);
+		const row = users()[0];
+		await bind();
+		await open();
+		const id = posts[0].requestId;
+		assert.equal(row.dataset.recordId, id);
+		if (retry) {
+			await receipt({
+				status: 503,
+				body: { detail: { code: "unavailable", text: "Synthetic refusal" } },
+			});
+			const again = [...row.querySelectorAll("button")].find(
+				(button) => button.textContent.trim() === "Send again",
+			);
+			assert.ok(again && !again.disabled);
+			await run(() => again.click());
+			assert.equal(posts.length, 2);
+			assert.equal(posts[1].requestId, id, "retry reuses the opening request");
+		}
+		await receipt();
+		const opening = { id, role: "user", content: [{ text }] };
+		await deliver(3, "event", { type: "message_start", message: opening });
+		await deliver(4, "event", {
+			type: "message_end",
+			message: {
+				id: "answer",
+				role: "assistant",
+				content: [{ text: "Early answer" }],
+				stop_reason: "stop",
+			},
+		});
+		assert.ok(container.textContent.includes("Early answer"));
+		assert.ok(users()[0] === row);
+		const followUp = "Follow-up before history";
+		if (!retry) {
+			await press(followUp);
+			assert.equal(posts.length, 2);
+			assert.notEqual(posts[1].requestId, id);
+			assert.equal(users().length, 2);
+		}
+		await deliver(5, "event", {
+			type: "history_delta",
+			reset: true,
+			messages: [],
+		});
+		try {
+			assert.equal(users().length, 1, "only the opening request is protected");
+			assert.ok(users()[0] === row, "the original DOM node remains mounted");
+			assert.ok(!container.querySelector("[data-lo-empty-mark]"));
+			assert.equal(
+				container.querySelector("[data-lo-transcript-content]").style.minHeight,
+				"",
+			);
+		} finally {
+			if (!retry) await receipt();
+		}
+		const messages = [{ ...opening, content: [{ text: "Owner version" }] }];
+		if (!retry)
+			messages.push({
+				id: posts[1].requestId,
+				role: "user",
+				content: [{ text: followUp }],
+			});
+		await deliver(6, "event", { type: "history_delta", reset: true, messages });
+		assert.equal(users().length, messages.length);
+		assert.ok(users()[0] === row && row.textContent.includes("Owner version"));
+	});
+}
+
+test("a late admission refusal releases the opening hold before a reset", async (t) => {
+	const { container, press, bind, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc458");
+	await press("Not admitted");
+	await bind();
+	await open();
+	const request = { request_id: posts[0].requestId };
+	await deliver(3, "admission.accepted", request);
+	await deliver(4, "admission.failed", {
+		...request,
+		code: "runtime_refused",
+		detail: "Late refusal",
+	});
+	assert.ok(container.textContent.includes("Late refusal"));
+	await deliver(5, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	assert.equal(container.querySelector('[data-record-kind="user"]'), null);
+});
+
+test("an owner reset drops a refused first prompt after a different send", async (t) => {
+	const { container, press, bind, receipt, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc457");
+	await press("Old refused prompt");
+	await bind();
+	await open();
+	await receipt({
+		status: 422,
+		body: { detail: { code: "invalid_input", text: "Synthetic refusal" } },
+	});
+	assert.ok(container.textContent.includes("Synthetic refusal"));
+	// Type a new payload directly: Edit would remove the old echo itself.
+	const text = "Different prompt";
+	await press(text);
+	assert.equal(posts.length, 2);
+	assert.notEqual(posts[0].requestId, posts[1].requestId);
+	await receipt();
+	const message = { id: posts[1].requestId, role: "user", content: [{ text }] };
+	await deliver(3, "event", { type: "message_start", message });
+	await deliver(4, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [message],
+	});
+	const users = container.querySelectorAll('[data-record-kind="user"]');
+	assert.equal(users.length, 1);
+	assert.equal(users[0].dataset.recordId, message.id);
+	assert.ok(users[0].textContent.includes(text));
+	assert.ok(!container.textContent.includes("Old refused prompt"));
+});
+
 test("a genuinely new row after the id is learned still arrives", async (t) => {
 	const { container, render } = await mount(t);
 	await render(props(null, []));

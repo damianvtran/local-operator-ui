@@ -1276,6 +1276,9 @@ export type TranscriptState = {
 	 * next send compacts it, so settled sends do not accumulate across turns.
 	 */
 	echoCandidates?: readonly string[];
+	/** The new-chat press, not an inference from an empty or partial viewport.
+	 * As with echoCandidates, only a still-painted, non-durable row qualifies. */
+	openingSendId?: string;
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
 	/** Owner generation is scoped separately from the bridge's receipt cursor. */
@@ -6330,10 +6333,15 @@ export function applyHistoryPage(
 	 * half-applied (a flag written without its debt clear, or the reverse).
 	 */
 	const finish = (result: TranscriptState): TranscriptState => {
-		const normalized =
+		let normalized =
 			options.replace || options.authoritative
 				? clearPendingInvocationStart(result)
 				: result;
+		if (result.openingSendId) {
+			const row = result.records[result.index.get(result.openingSendId) ?? -1];
+			if (row?.kind !== "user" || isDurableOwnerRow(row))
+				normalized = { ...normalized, openingSendId: undefined };
+		}
 		const next = finalizePeerLane(
 			clearPeerAdmissions(
 				normalized.profileHistoryPending === pendingProfiles
@@ -6655,14 +6663,10 @@ export function applyHistoryPage(
 		: state.records;
 
 	/*
-	 * A FULL REPLACEMENT (a reset delta's fold) rebuilds the viewport from the
-	 * incoming set - but a PEER reset must not erase UNRELATED held/local rows:
-	 * an optimistic send belongs to this viewer, not to the owner's replaced
-	 * viewport, and the owner's reset says nothing about it. Rows the reset
-	 * DOES name are replaced by their durable versions in the merge below. The
-	 * local lane keeps the historical EMPTY base byte-for-byte (the inherited
-	 * reset loss is documented, not inherited into the complete contract -
-	 * assessment finding 2, reset reading).
+	 * A peer reset must not erase unrelated held/local rows: the owner's
+	 * replaced viewport says nothing about them. A local replacement starts
+	 * empty unless the caller identifies rows outside its scope. On either
+	 * lane the incoming version of a named row always wins.
 	 */
 	const incomingIds = new Set(page.entries.map((entry) => entry.id));
 	const preserveOnReplace = options.preserveOnReplace;
@@ -9301,6 +9305,14 @@ export function applyEvent(
 				replace,
 				statedByOwner: replace,
 				peerSource: peerLane,
+				// An opening send can outlive both the draft and the wait line.
+				// message_start acknowledges it, but only history replaces its echo.
+				preserveOnReplace: state.openingSendId
+					? (record) =>
+							record.id === state.openingSendId &&
+							record.kind === "user" &&
+							!isDurableOwnerRow(record)
+					: undefined,
 			});
 			if (!replace && next.records.length > 0) {
 				let liveIds = next.liveRecordIds;
