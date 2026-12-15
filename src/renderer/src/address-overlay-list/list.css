@@ -62,7 +62,7 @@ body {
 	border-bottom: 1px solid var(--lo-hairline);
 	color: var(--lo-ink-muted);
 	/* text-meta */
-	font-size: calc(13px * var(--lo-font-scale, 1));
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	line-height: 1;
 	white-space: nowrap;
 	overflow: hidden;
@@ -132,7 +132,7 @@ body {
 	text-overflow: ellipsis;
 	font-family: ui-monospace, Menlo, monospace;
 	/* text-mono-sm */
-	font-size: calc(13px * var(--lo-font-scale, 1));
+	font-size: calc(12px * var(--lo-font-scale, 1));
 	color: var(--lo-ink);
 }
 
@@ -156,12 +156,12 @@ body {
  */
 .lo-row-text.is-sentence {
 	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-	font-size: calc(14px * var(--lo-font-scale, 1));
+	font-size: calc(13px * var(--lo-font-scale, 1));
 }
 
 .lo-row-text.is-sentence bdi {
 	font-family: ui-monospace, Menlo, monospace;
-	font-size: calc(13px * var(--lo-font-scale, 1));
+	font-size: calc(12px * var(--lo-font-scale, 1));
 }
 
 .lo-row-title {
@@ -180,7 +180,7 @@ body {
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	/* text-body-sm */
-	font-size: calc(14px * var(--lo-font-scale, 1));
+	font-size: calc(13px * var(--lo-font-scale, 1));
 	color: var(--lo-ink-muted);
 }
 
@@ -188,9 +188,9 @@ body {
 	box-sizing: border-box;
 	padding: 8px 12px;
 	color: var(--lo-ink-muted);
-	font-size: calc(14px * var(--lo-font-scale, 1));
-	/* The dock's `text-body-sm` line-height is 1.42. */
-	line-height: 1.42;
+	font-size: calc(13px * var(--lo-font-scale, 1));
+	/* The dock's `text-body-sm` line-height is 1.45. */
+	line-height: 1.45;
 	overflow-wrap: anywhere;
 }
 

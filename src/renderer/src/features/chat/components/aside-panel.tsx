@@ -103,12 +103,12 @@ export type AsidePanelProps = {
  * The answer's own type step, in ONE place, because the exchange's cap is derived
  * from it (see `asideExchangeCap`).
  *
- * `lineHeight: 1.47` is the transcript's own leading, and `var(--text-body)` its
+ * `lineHeight: 1.5` is the transcript's own leading, and `var(--text-body)` its
  * own size at the wide step — the aside reads as the agent's answer, not as a
  * second kind of prose, and a surface that picked its own step would be the
  * second typography this panel exists to avoid.
  */
-const ASIDE_ANSWER_LINE_HEIGHT = 1.47;
+const ASIDE_ANSWER_LINE_HEIGHT = 1.5;
 
 /** The whole number of the answer's line boxes the exchange shows before it scrolls. */
 const ASIDE_EXCHANGE_LINES = 10;
@@ -117,14 +117,14 @@ const ASIDE_EXCHANGE_LINES = 10;
  * The QUESTION's own line box, and the gap under it — the ceiling's other two terms
  * (design round 2, D10).
  *
- * `1.42` is the leading `--text-body-sm` carries (`--text-body-sm--line-height` in
+ * `1.45` is the leading `--text-body-sm` carries (`--text-body-sm--line-height` in
  * `styles/index.css`), and the question is painted at that step at both window
  * sizes. `gap-1` is the 4px the turn's own `flex flex-col` puts between the question
  * and its answer. The cap counts the question block as the panel MEASURES it and not
- * as a multiple of this box (design round 4, D16), so `1.42` now survives only as the
+ * as a multiple of this box (design round 4, D16), so `1.45` now survives only as the
  * floor `ASIDE_QUESTION_MIN_BOX` states for the pass before that measurement exists.
  */
-const ASIDE_QUESTION_LINE_HEIGHT = 1.42;
+const ASIDE_QUESTION_LINE_HEIGHT = 1.45;
 const ASIDE_TURN_GAP_REM = "0.25rem";
 
 /**
@@ -173,10 +173,10 @@ const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
  * block boundary is a whole number of line boxes, so the aside states the gap as one
  * line box and the property holds at any number of paragraphs.
  *
- * `calc(1em * var(--md-line-height, 1.47))` rather than a length: the line box is
+ * `calc(1em * var(--md-line-height, 1.5))` rather than a length: the line box is
  * the answer's own font size times the leading `MarkdownRenderer` is painting it
- * with, so the two steps this panel uses (15px at 1.47 = 22.05px and 14px at
- * 1.47 = 20.58px; wide cap 10 x 22.05 + 14 x 1.42 [19.88] + 4 = 244.38px)
+ * with, so the two steps this panel uses (14px at 1.5 = 21.0px and 13px at
+ * 1.5 = 19.5px; wide cap 10 x 21.0 + 13 x 1.45 [18.85] + 4 = 232.85px)
  * both get their own exact box, and a caller that moves the leading moves the
  * gap with it instead of silently breaking the cut. The rule itself lives in
  * `markdown.css`, where the rest of this renderer's descendant rules are - the
@@ -298,8 +298,8 @@ const AsideQuestion: FC<{ question: string }> = ({ question }) => {
 			 * measured) and `ASIDE_QUESTION_MIN_BOX` is the floor for the pass before
 			 * that measurement exists, so the marker is built to move neither: an
 			 * inline span adds no padding, no ground and no line box of its own - at
-			 * `text-meta` its 17.94px leaded box is shorter than the question's own
-			 * 19.88px line, so a line it shares cannot grow, and a question is still
+			 * `text-meta` its 16.8px leaded box is shorter than the question's own
+			 * 18.85px line, so a line it shares cannot grow, and a question is still
 			 * at least one line, so the floor still holds. A block-level label (a row
 			 * of its own, the composer's `Replying to` idiom) would have moved both,
 			 * which is why this is not one.

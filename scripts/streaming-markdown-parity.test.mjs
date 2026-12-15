@@ -1008,7 +1008,7 @@ test("the transcript row renders incrementally while streaming and whole once se
 					createElement(MarkdownRenderer, {
 						content: item.text,
 						linkify: true,
-						styleProps: { fontSize: "var(--text-body)", lineHeight: 1.47 },
+						styleProps: { fontSize: "var(--text-body)", lineHeight: 1.5 },
 					}),
 				);
 			});

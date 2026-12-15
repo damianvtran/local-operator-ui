@@ -933,8 +933,8 @@ test("D6: ThemeOptionTile constrains button and label row to its grid track for 
  * 7. Calibrated default 100% typography ramp & surface alignment
  * ------------------------------------------------------------------ */
 
-const RE_BODY_RULE_147 =
-	/body\s*\{[^}]*font-size:\s*var\(--text-body\);[^}]*line-height:\s*1\.47;/;
+const RE_BODY_RULE_15 =
+	/body\s*\{[^}]*font-size:\s*var\(--text-body\);[^}]*line-height:\s*1\.5;/;
 const RE_TB_BODY_LINE_HEIGHT =
 	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.45;\s*\}/;
 const RE_TB_BODY_PARA_MARGIN =
@@ -947,53 +947,57 @@ const RE_TB_SENDER_BUTTON_BODY =
 	/data-sender=\{known === null \? "unknown" : "known"\}\s*className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"/;
 const RE_TB_SENDER_SPAN_BODY =
 	/data-sender=\{known === null \? "unknown" : "known"\}\s*className=\{cn\(\s*"truncate text-body",/;
-const RE_MD_LINE_HEIGHT_147 =
-	/\.lo-markdown\s*\{[^}]*line-height:\s*var\(--md-line-height,\s*1\.47\);/;
-const RE_MD_ROW_GRID_147 =
-	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.47\)\) 0;\s*\}/;
-const RE_ROW_BODY_STYLE_147 =
-	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47,\s*\};/;
-const RE_ROW_BODY_STYLE_SMALL_147 =
-	/const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.47,\s*\};/;
-const RE_MESSAGE_PAPER_LINE_HEIGHT_147 =
-	/fontSize: isSmallView \? "var\(--text-body-sm\)" : "var\(--text-body\)",\s*lineHeight: 1\.47,/;
+const RE_MD_LINE_HEIGHT_15 =
+	/\.lo-markdown\s*\{[^}]*line-height:\s*var\(--md-line-height,\s*1\.5\);/;
+const RE_MD_ROW_GRID_15 =
+	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.5\)\) 0;\s*\}/;
+const RE_MD_PRE_MONO_LINE_HEIGHT =
+	/\.lo-markdown pre\s*\{[^}]*line-height:\s*var\(--text-mono--line-height\);/;
+const RE_ROW_BODY_STYLE_15 =
+	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,\s*\};/;
+const RE_ROW_BODY_STYLE_SMALL_15 =
+	/const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.5,\s*\};/;
+const RE_MESSAGE_PAPER_LINE_HEIGHT_15 =
+	/fontSize: isSmallView \? "var\(--text-body-sm\)" : "var\(--text-body\)",\s*lineHeight: 1\.5,/;
 const RE_TB_PANE_HEADING =
 	/<h2 className="(?:text-heading font-semibold|font-semibold text-heading) text-ink">/;
 const RE_UNDEFINED_TEXT_LABEL = /(?<![\w-])text-label(?![\w-])/;
 const RE_MESH_PAIRING_TITLE =
 	/className="[^"]*\btext-title\b[^"]*"\s*data-testid="mesh-pairing-local-code"/;
-const RE_MERMAID_BASE_FONT_15 = /const MERMAID_BASE_FONT_SIZE = 15;/;
+const RE_MERMAID_BASE_FONT_14 = /const MERMAID_BASE_FONT_SIZE = 14;/;
 const RE_MERMAID_INT_ROUND = /Math\.round\(MERMAID_BASE_FONT_SIZE \* scale\)/;
 const RE_PELE_INT_ROUND =
 	/fontSize: Math\.round\(PELE_FONT_SIZE \* fontScale\),/;
 const RE_HELD_SENDER_BODY =
 	/<span\s+className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"\s+dir="auto"\s*>\s*\{name\}/;
-const RE_MUI_SUBTITLE1_147 =
-	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47,/;
-const RE_MUI_SUBTITLE2_142 =
-	/subtitle2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42,/;
-const RE_MUI_BODY1_147 =
-	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47\s*\},/;
-const RE_MUI_BODY2_142 =
-	/body2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42\s*\},/;
-const RE_MUI_CAPTION_138 =
-	/caption:\s*\{\s*fontSize: "var\(--text-meta\)",\s*lineHeight: 1\.38\s*\},/;
-const RE_MUI_OVERLINE_138 =
-	/overline:\s*\{\s*fontSize: "var\(--text-meta\)",\s*lineHeight: 1\.38,/;
-const RE_MUI_BUTTON_142 =
-	/button:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42,/;
+const RE_MUI_SUBTITLE1_15 =
+	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,/;
+const RE_MUI_SUBTITLE2_145 =
+	/subtitle2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.45,/;
+const RE_MUI_BODY1_15 =
+	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5\s*\},/;
+const RE_MUI_BODY2_145 =
+	/body2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.45\s*\},/;
+const RE_MUI_CAPTION_14 =
+	/caption:\s*\{\s*fontSize: "var\(--text-meta\)",\s*lineHeight: 1\.4\s*\},/;
+const RE_MUI_OVERLINE_14 =
+	/overline:\s*\{\s*fontSize: "var\(--text-meta\)",\s*lineHeight: 1\.4,/;
+const RE_MUI_BUTTON_145 =
+	/button:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.45,/;
 const RE_SCHEDULED_MARKDOWN_CLASS =
 	/<TeamBridgeMarkdown className="team-bridge-message-body text-body">/;
 const RE_CARD_CLOSE_FLOOR =
-	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(12px \* var\(--lo-font-scale, 1\)\)\);/;
+	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
 const RE_CARD_REVIEW_FLOOR =
-	/\.card-review\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(12px \* var\(--lo-font-scale, 1\)\)\);/;
+	/\.card-review\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
 const RE_CARD_ERROR_FLOOR =
-	/\.card-error\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(12px \* var\(--lo-font-scale, 1\)\)\);/;
+	/\.card-error\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+const RE_ADDRESS_OVERLAY_12 = /calc\(12px \* var\(--lo-font-scale, 1\)\)/;
 const RE_ADDRESS_OVERLAY_13 = /calc\(13px \* var\(--lo-font-scale, 1\)\)/;
-const RE_ADDRESS_OVERLAY_14 = /calc\(14px \* var\(--lo-font-scale, 1\)\)/;
+const RE_ADDRESS_NOTICE_LINE_HEIGHT_145 =
+	/#address-list-notice\s*\{[^}]*line-height:\s*1\.45;/;
 
-test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBridge hierarchy, and 1.47 prose leading", () => {
+test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBridge hierarchy, and 1.5 prose leading", () => {
 	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
 	const expectedThemeTokens = [
 		"--text-display: calc(1.75rem * var(--lo-font-scale, 1));",
@@ -1002,17 +1006,18 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"--text-title--line-height: 1.3;",
 		"--text-heading: calc(1rem * var(--lo-font-scale, 1));",
 		"--text-heading--line-height: 1.35;",
-		"--text-body: calc(0.9375rem * var(--lo-font-scale, 1));",
-		"--text-body--line-height: 1.47;",
-		"--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));",
-		"--text-body-sm--line-height: 1.42;",
-		"--text-meta: calc(0.8125rem * var(--lo-font-scale, 1));",
-		"--text-meta--line-height: 1.38;",
+		"--text-body: calc(0.875rem * var(--lo-font-scale, 1));",
+		"--text-body--line-height: 1.5;",
+		"--text-body-sm: calc(0.8125rem * var(--lo-font-scale, 1));",
+		"--text-body-sm--line-height: 1.45;",
+		"--text-meta: calc(0.75rem * var(--lo-font-scale, 1));",
+		"--text-meta--line-height: 1.4;",
+		"--text-meta--letter-spacing: 0.005em;",
 		"--text-meta-sm: calc(0.6875rem * var(--lo-font-scale, 1));",
 		"--text-meta-sm--line-height: 1.35;",
-		"--text-mono: calc(0.875rem * var(--lo-font-scale, 1));",
+		"--text-mono: calc(0.8125rem * var(--lo-font-scale, 1));",
 		"--text-mono--line-height: 1.5;",
-		"--text-mono-sm: calc(0.8125rem * var(--lo-font-scale, 1));",
+		"--text-mono-sm: calc(0.75rem * var(--lo-font-scale, 1));",
 		"--text-mono-sm--line-height: 1.4;",
 	];
 	for (const token of expectedThemeTokens) {
@@ -1021,7 +1026,7 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 			`index.css @theme must declare calibrated token: ${token}`,
 		);
 	}
-	assert.match(indexCss, RE_BODY_RULE_147);
+	assert.match(indexCss, RE_BODY_RULE_15);
 	assert.match(indexCss, RE_TB_BODY_LINE_HEIGHT);
 	assert.match(indexCss, RE_TB_BODY_PARA_MARGIN);
 
@@ -1043,21 +1048,22 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"src/renderer/src/features/chat/components/markdown.css",
 		"utf8",
 	);
-	assert.match(markdownCss, RE_MD_LINE_HEIGHT_147);
-	assert.match(markdownCss, RE_MD_ROW_GRID_147);
+	assert.match(markdownCss, RE_MD_LINE_HEIGHT_15);
+	assert.match(markdownCss, RE_MD_ROW_GRID_15);
+	assert.match(markdownCss, RE_MD_PRE_MONO_LINE_HEIGHT);
 
 	const transcript = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
-	assert.match(transcript, RE_ROW_BODY_STYLE_147);
-	assert.match(transcript, RE_ROW_BODY_STYLE_SMALL_147);
+	assert.match(transcript, RE_ROW_BODY_STYLE_15);
+	assert.match(transcript, RE_ROW_BODY_STYLE_SMALL_15);
 
 	const messagePaper = readFileSync(
 		"src/renderer/src/features/chat/components/message-item/message-paper.tsx",
 		"utf8",
 	);
-	assert.match(messagePaper, RE_MESSAGE_PAPER_LINE_HEIGHT_147);
+	assert.match(messagePaper, RE_MESSAGE_PAPER_LINE_HEIGHT_15);
 
 	for (const tbPane of [
 		"src/renderer/src/features/team-bridge/team-bridge-page.tsx",
@@ -1092,12 +1098,12 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 
 	// Wave 1 remediation pins: diagram bases, HeldRow sender hierarchy, MUI leading,
 	// scheduled message rhythm, and approvals-overlay 10px floor at 85% zoom.
-	assert.equal(mod.PELE_FONT_SIZE, 15);
+	assert.equal(mod.PELE_FONT_SIZE, 14);
 	const mermaidDiagramSrc = readFileSync(
 		"src/renderer/src/features/chat/components/mermaid-diagram.tsx",
 		"utf8",
 	);
-	assert.match(mermaidDiagramSrc, RE_MERMAID_BASE_FONT_15);
+	assert.match(mermaidDiagramSrc, RE_MERMAID_BASE_FONT_14);
 	assert.match(mermaidDiagramSrc, RE_MERMAID_INT_ROUND);
 	assert.match(
 		readFileSync(
@@ -1117,13 +1123,13 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"src/renderer/src/shared/themes/base-theme.ts",
 		"utf8",
 	);
-	assert.match(baseTheme, RE_MUI_SUBTITLE1_147);
-	assert.match(baseTheme, RE_MUI_SUBTITLE2_142);
-	assert.match(baseTheme, RE_MUI_BODY1_147);
-	assert.match(baseTheme, RE_MUI_BODY2_142);
-	assert.match(baseTheme, RE_MUI_CAPTION_138);
-	assert.match(baseTheme, RE_MUI_OVERLINE_138);
-	assert.match(baseTheme, RE_MUI_BUTTON_142);
+	assert.match(baseTheme, RE_MUI_SUBTITLE1_15);
+	assert.match(baseTheme, RE_MUI_SUBTITLE2_145);
+	assert.match(baseTheme, RE_MUI_BODY1_15);
+	assert.match(baseTheme, RE_MUI_BODY2_145);
+	assert.match(baseTheme, RE_MUI_CAPTION_14);
+	assert.match(baseTheme, RE_MUI_OVERLINE_14);
+	assert.match(baseTheme, RE_MUI_BUTTON_145);
 	assert.match(
 		readFileSync(
 			"src/renderer/src/features/team-bridge/team-bridge-scheduled.tsx",
@@ -1142,6 +1148,7 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"src/renderer/src/address-overlay-list/list.css",
 		"utf8",
 	);
+	assert.match(addressListCss, RE_ADDRESS_OVERLAY_12);
 	assert.match(addressListCss, RE_ADDRESS_OVERLAY_13);
-	assert.match(addressListCss, RE_ADDRESS_OVERLAY_14);
+	assert.match(addressListCss, RE_ADDRESS_NOTICE_LINE_HEIGHT_145);
 });

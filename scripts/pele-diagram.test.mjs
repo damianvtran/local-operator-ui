@@ -124,14 +124,15 @@ const SOURCES = {
 };
 
 test("pele renders the transcript diagram types to themeable svg", async () => {
+	assert.equal(theme.PELE_FONT_SIZE, 14);
 	const pele = await import("pele");
 	for (const [name, source] of Object.entries(SOURCES)) {
 		const { svg } = pele.render(source, { fontSize: theme.PELE_FONT_SIZE });
 		assert.ok(svg.startsWith("<svg"), name);
 		assert.ok(svg.includes("var(--pele-"), `${name} reads --pele-* variables`);
 		assert.ok(
-			svg.includes(`font:${theme.PELE_FONT_SIZE}px`),
-			`${name} emits expected integer font-size`,
+			svg.includes("font:14px"),
+			`${name} emits expected integer 14px font-size`,
 		);
 		assert.equal(
 			svg.includes("NaN"),

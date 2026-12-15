@@ -455,7 +455,7 @@
 }
 
 /* Slack-calibrated conversational prose density for TeamBridge messages:
- * tighter 1.45 line-height (21.75px at 15px default) and 6px paragraph gaps
+ * tighter 1.45 line-height (20.3px at 14px default) and 6px paragraph gaps
  * while inheriting --text-body and scaling cleanly with --lo-font-scale. */
 .lo-markdown.team-bridge-message-body {
 	--md-line-height: 1.45;
@@ -2128,14 +2128,17 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 	--text-heading--letter-spacing: -0.006em;
 	--text-heading--font-weight: 600;
 
-	--text-body: calc(0.9375rem * var(--lo-font-scale, 1));
-	--text-body--line-height: 1.47;
+	--text-body: calc(0.875rem * var(--lo-font-scale, 1));
+	--text-body--line-height: 1.5;
 
-	--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));
-	--text-body-sm--line-height: 1.42;
+	--text-body-sm: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-body-sm--line-height: 1.45;
 
-	--text-meta: calc(0.8125rem * var(--lo-font-scale, 1));
-	--text-meta--line-height: 1.38;
+	/* Subtle positive tracking opens up 12px counters on dark grounds without
+	 * changing weight or widening rows past their existing budgets. */
+	--text-meta: calc(0.75rem * var(--lo-font-scale, 1));
+	--text-meta--line-height: 1.4;
+	--text-meta--letter-spacing: 0.005em;
 
 	/* One step below `meta`, for the counted mark: a numeral inside a 16px circle
 	   needs the air this step buys, or the digit fills the ring (the "janky
@@ -2148,9 +2151,9 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 	/* Machine voice: paths, code, counts, timestamps, trace labels. The one
 	   place monospace is permitted, and the reason it reads as machine output
 	   without needing a box drawn around it. */
-	--text-mono: calc(0.875rem * var(--lo-font-scale, 1));
+	--text-mono: calc(0.8125rem * var(--lo-font-scale, 1));
 	--text-mono--line-height: 1.5;
-	--text-mono-sm: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-mono-sm: calc(0.75rem * var(--lo-font-scale, 1));
 	--text-mono-sm--line-height: 1.4;
 
 	/*
@@ -2664,7 +2667,7 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 		font-family: var(--font-sans);
 		font-optical-sizing: auto;
 		font-size: var(--text-body);
-		line-height: 1.47;
+		line-height: 1.5;
 		-webkit-font-smoothing: antialiased;
 		text-rendering: optimizeLegibility;
 	}
