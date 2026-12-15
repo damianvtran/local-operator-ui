@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "改用打字";
 "perm.btn.enable_screenshots" = "启用截屏";
 "perm.btn.finish_setup" = "完成设置";
+"perm.btn.open_system_settings" = "打开系统设置";
 "perm.btn.restart_companion" = "重启Local Operator Computer";
 
 /* Read-only /permissions/guide instructions */

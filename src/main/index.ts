@@ -4391,6 +4391,14 @@ app
 				url: backendService.getBackendUrl(),
 				token: backendService.getDesktopToken(),
 			}),
+			getActiveSessionId: () => {
+				const liveSessionId =
+					desktopNotifier.presence().sessionId?.trim() || "";
+				return liveSessionId || null;
+			},
+			onCancelPlayback: () => {
+				qwenVoice.cancelPlayback();
+			},
 			log: {
 				info: (line) => logger.info(line, LogFileType.BACKEND),
 				warn: (line) => logger.warn(line, LogFileType.BACKEND),

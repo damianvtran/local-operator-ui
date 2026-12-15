@@ -282,8 +282,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Check if TCC Screen Recording is requesting quit-and-reopen during onboarding.
+        // U4: Atomically persist durable 0600 `restart-intent.json` BEFORE closing HTTP or exiting
+        // so Electron's owned-child exit handler reliably respawns once with preserved controlKey.
         MainActor.assumeIsolated {
             if self.permissionCoordinator?.shouldCheckpointOnTermination == true {
+                try? self.discoveryStore.saveRestartIntent(
+                    reason: "after_tcc_restart",
+                    oldInstanceId: self.instanceId
+                )
                 self.permissionCoordinator?.requestSingleOwnerTCCRestart()
             }
         }
@@ -472,7 +478,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             guard let self else { return }
             let requestId = UUID().uuidString.lowercased()
             let (binding, mic) = self.stateLock.withLock { () -> (String, MicCaptureState) in
-                let b = self.activeDirectBindingId ?? "direct-local"
+                let b = self.activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
                 self.activeDirectBindingId = b
                 self.pendingSubmitRequestId = requestId
                 self.pendingSubmitDraft = text
@@ -534,7 +540,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             controlKey: controlKey
         )
         perms.onRequestManagedRestart = { [weak self] reason in
-            self?.directEventQueue.enqueue(
+            guard let self else { return }
+            // U4: Persist durable 0600 `restart-intent.json` BEFORE enqueuing / exiting so
+            // OS-triggered TCC quit is never lost when the loopback HTTP server closes.
+            try? self.discoveryStore.saveRestartIntent(
+                reason: reason,
+                oldInstanceId: self.instanceId
+            )
+            self.directEventQueue.enqueue(
                 kind: .restartRequested,
                 reason: reason
             )
@@ -760,7 +773,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         stateLock.withLock {
             hudVisible = true
             if activeDirectBindingId == nil {
-                activeDirectBindingId = "direct-local"
+                activeDirectBindingId = "direct-\(UUID().uuidString.lowercased())"
             }
         }
         pill.show(source: .directUI, focusField: true)
@@ -786,7 +799,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
 
         let binding = stateLock.withLock { () -> String in
-            let b = activeDirectBindingId ?? "direct-local"
+            let b = activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
             activeDirectBindingId = b
             hudVisible = true
             return b
@@ -1137,7 +1150,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
             if mode == .input {
                 physicalMonitor.setLeaseActive(true)
-                hotkeyManager.setEmergencyStopActive(true)
+                if !options.disableHotkey {
+                    let emergencyOutcome = hotkeyManager.setEmergencyStopActive(true)
+                    if emergencyOutcome.status != .registered {
+                        physicalMonitor.setLeaseActive(false)
+                        _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
+                        throw ComputerAPIError(
+                            httpStatus: 503,
+                            code: "emergency_stop_unavailable",
+                            message: emergencyOutcome.message
+                        )
+                    }
+                }
             } else if mode == .stream {
                 do {
                     try await captureEngine.startTier2Stream(leaseId: lease.leaseId, target: target)
@@ -1395,6 +1419,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         case let .success(chord):
             if !options.disableHotkey {
                 await ensureAppKitBooted()
+                // U2 fail-closed: verify emergency-stop (⌘.) can be registered without leaving it
+                // intercepted at rest; refuse summon registration if ⌘. cannot be registered.
+                let emergencyProbe = hotkeyManager.probeEmergencyStopAvailability()
+                if emergencyProbe.status != .registered {
+                    return ShortcutConfigureResult(
+                        ok: false,
+                        registered: false,
+                        shortcut: chord.canonicalString,
+                        enabled: false,
+                        error: emergencyProbe.message
+                    )
+                }
             }
             let outcome = hotkeyManager.registerSummonChord(chord)
             let registered = (outcome.status == .registered)
@@ -1402,10 +1438,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 try? discoveryStore.saveShortcutConfig(.init(shortcut: chord.canonicalString, enabled: true))
             }
             return ShortcutConfigureResult(
-                ok: true,
+                ok: registered || outcome.status == .taken,
                 registered: registered,
                 shortcut: chord.canonicalString,
-                enabled: params.enabled,
+                enabled: registered ? params.enabled : false,
                 error: registered ? nil : outcome.message
             )
         }

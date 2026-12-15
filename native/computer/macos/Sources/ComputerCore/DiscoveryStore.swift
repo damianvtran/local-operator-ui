@@ -13,6 +13,7 @@ public final class DiscoveryStore: @unchecked Sendable {
     public let hostFileURL: URL
     public let wizardResumeURL: URL
     public let restartCheckpointURL: URL
+    public let restartIntentURL: URL
     public let shortcutConfigURL: URL
 
     private let lock = NSLock()
@@ -28,6 +29,7 @@ public final class DiscoveryStore: @unchecked Sendable {
         self.hostFileURL = runDir.appendingPathComponent("host.json")
         self.wizardResumeURL = runDir.appendingPathComponent("wizard-resume.json")
         self.restartCheckpointURL = runDir.appendingPathComponent("restart-checkpoint.json")
+        self.restartIntentURL = runDir.appendingPathComponent("restart-intent.json")
         self.shortcutConfigURL = runDir.appendingPathComponent("shortcut.json")
     }
 
@@ -164,6 +166,28 @@ public final class DiscoveryStore: @unchecked Sendable {
         }
     }
 
+    public struct RestartIntent: Codable, Equatable, Sendable {
+        public let reason: String
+        public let oldInstanceId: String
+        public let requestedAt: Double
+
+        enum CodingKeys: String, CodingKey {
+            case reason
+            case oldInstanceId = "old_instance_id"
+            case requestedAt = "requested_at"
+        }
+
+        public init(
+            reason: String = "after_tcc_restart",
+            oldInstanceId: String,
+            requestedAt: Double = Date().timeIntervalSince1970
+        ) {
+            self.reason = reason
+            self.oldInstanceId = oldInstanceId
+            self.requestedAt = requestedAt
+        }
+    }
+
     public struct PersistedShortcutConfig: Codable, Equatable, Sendable {
         public let shortcut: String
         public let enabled: Bool
@@ -177,6 +201,36 @@ public final class DiscoveryStore: @unchecked Sendable {
     public func saveRestartCheckpoint(step: String, reason: String = "after_tcc_restart") throws {
         let checkpoint = RestartCheckpoint(step: step, reason: reason)
         try writeAtomicJSON(checkpoint, to: restartCheckpointURL)
+    }
+
+    /// Atomically persists durable `0600` `restart-intent.json` BEFORE closing HTTP or exiting
+    /// so an OS-triggered TCC quit is never lost and Electron's child exit handler can respawn once.
+    public func saveRestartIntent(
+        reason: String = "after_tcc_restart",
+        oldInstanceId: String,
+        requestedAt: Double = Date().timeIntervalSince1970
+    ) throws {
+        let intent = RestartIntent(
+            reason: reason,
+            oldInstanceId: oldInstanceId,
+            requestedAt: requestedAt
+        )
+        try writeAtomicJSON(intent, to: restartIntentURL)
+    }
+
+    /// Atomically claims and removes `restart-intent.json` once via POSIX `rename(2)`.
+    public func consumeRestartIntent() -> RestartIntent? {
+        let claimURL = runDir.appendingPathComponent(".restart-intent-claim.\(UUID().uuidString.lowercased())")
+        guard rename(restartIntentURL.path, claimURL.path) == 0 else {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: claimURL) }
+        guard let data = try? Data(contentsOf: claimURL),
+              let intent = try? JSONDecoder().decode(RestartIntent.self, from: data)
+        else {
+            return nil
+        }
+        return intent
     }
 
     /// Consumes (reads and deletes) `restart-checkpoint.json` once on `--after-tcc-restart`,

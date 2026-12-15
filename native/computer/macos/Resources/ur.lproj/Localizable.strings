@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "ٹائپنگ استعمال کریں";
 "perm.btn.enable_screenshots" = "اسکرین شاٹ آن کریں";
 "perm.btn.finish_setup" = "مکمل کریں";
+"perm.btn.open_system_settings" = "ترتیبات کھولیں";
 "perm.btn.restart_companion" = "Local Operator Computer ری اسٹارٹ کریں";
 
 /* Read-only /permissions/guide instructions */

@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "Вводить текстом";
 "perm.btn.enable_screenshots" = "Включить снимки";
 "perm.btn.finish_setup" = "Завершить";
+"perm.btn.open_system_settings" = "Открыть настройки";
 "perm.btn.restart_companion" = "Перезапуск Local Operator Computer";
 
 /* Read-only /permissions/guide instructions */

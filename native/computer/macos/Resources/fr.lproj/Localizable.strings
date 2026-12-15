@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "Utiliser le clavier";
 "perm.btn.enable_screenshots" = "Activer les captures";
 "perm.btn.finish_setup" = "Terminer";
+"perm.btn.open_system_settings" = "Ouvrir les réglages";
 "perm.btn.restart_companion" = "Relancer Local Operator Computer";
 
 /* Read-only /permissions/guide instructions */

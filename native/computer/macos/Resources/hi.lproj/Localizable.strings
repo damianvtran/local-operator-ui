@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "टाइपिंग इस्तेमाल करें";
 "perm.btn.enable_screenshots" = "स्क्रीनशॉट चालू करें";
 "perm.btn.finish_setup" = "सेटअप पूरा करें";
+"perm.btn.open_system_settings" = "सिस्टम सेटिंग खोलें";
 "perm.btn.restart_companion" = "Local Operator Computer फिर से शुरू करें";
 
 /* Read-only /permissions/guide instructions */

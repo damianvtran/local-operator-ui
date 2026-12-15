@@ -101,6 +101,8 @@ export type ComputerShortcutStatus =
 	(typeof COMPUTER_SHORTCUT_STATUSES)[number];
 
 export interface ComputerShortcutState {
+	/** Explicit opt-in flag: false on fresh install until the user enables and saves a shortcut. */
+	enabled: boolean;
 	/** Normalized chord string (e.g. `alt+space`), or `""` when disabled. */
 	value: string;
 	/** Display label formatted for the current platform (e.g. `⌥Space`, `Ctrl+Space`). */

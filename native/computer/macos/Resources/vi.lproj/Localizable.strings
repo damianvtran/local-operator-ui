@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "Nhập bằng bàn phím";
 "perm.btn.enable_screenshots" = "Bật chụp màn hình";
 "perm.btn.finish_setup" = "Hoàn tất";
+"perm.btn.open_system_settings" = "Mở Cài đặt hệ thống";
 "perm.btn.restart_companion" = "Khởi động lại Local Operator Computer";
 
 /* Read-only /permissions/guide instructions */

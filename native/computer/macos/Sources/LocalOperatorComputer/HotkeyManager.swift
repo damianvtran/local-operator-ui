@@ -224,11 +224,19 @@ public struct HotkeyTestSnapshot: Equatable, Sendable {
 public final class HotkeyManager: @unchecked Sendable {
     public typealias Callback = @Sendable () -> Void
     public typealias DeliveryCallback = @Sendable (_ shortcut: String, _ deliveryCount: Int) -> Void
+    public typealias HotKeyRegistrar = @Sendable (
+        _ keyCode: UInt32,
+        _ modifiers: UInt32,
+        _ hotKeyID: EventHotKeyID
+    ) -> (OSStatus, EventHotKeyRef?)
+    public typealias HotKeyUnregistrar = @Sendable (_ ref: EventHotKeyRef) -> Void
 
     private let lock = NSLock()
     private var handlerRef: EventHandlerRef?
     private var summonHotKeyRef: EventHotKeyRef?
     private var emergencyHotKeyRef: EventHotKeyRef?
+    private var emergencyStopAvailable = true
+    private var emergencyStopError: String?
 
     private var activeSummonChord: HotkeyChord?
     private var miniViewChord: HotkeyChord = .miniViewDefault
@@ -236,6 +244,8 @@ public final class HotkeyManager: @unchecked Sendable {
     private var deliveryCount: Int = 0
     private var lastDeliveredAt: Double?
     private var disabledByLaunchFlag: Bool
+    private let registrar: HotKeyRegistrar
+    private let unregistrar: HotKeyUnregistrar
 
     private var onSummon: Callback?
     private var onTestConfirmed: Callback?
@@ -246,8 +256,27 @@ public final class HotkeyManager: @unchecked Sendable {
     private let summonID: UInt32 = 1
     private let emergencyID: UInt32 = 2
 
-    public init(disabledByLaunchFlag: Bool = false) {
+    public init(
+        disabledByLaunchFlag: Bool = false,
+        registrar: HotKeyRegistrar? = nil,
+        unregistrar: HotKeyUnregistrar? = nil
+    ) {
         self.disabledByLaunchFlag = disabledByLaunchFlag
+        self.registrar = registrar ?? { keyCode, modifiers, hkID in
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                keyCode,
+                modifiers,
+                hkID,
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            return (status, ref)
+        }
+        self.unregistrar = unregistrar ?? { ref in
+            UnregisterEventHotKey(ref)
+        }
     }
 
     deinit {
@@ -276,6 +305,62 @@ public final class HotkeyManager: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return activeSummonChord
+    }
+
+    public func emergencyStopAvailability() -> (available: Bool, error: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (emergencyStopAvailable, emergencyStopError)
+    }
+
+    /// Probes whether emergency-stop (`⌘.`) can be registered without leaving it intercepted
+    /// at rest: immediately unregisters on success, or marks emergency stop unavailable and
+    /// logs clearly on failure (fail-closed, U2).
+    public func probeEmergencyStopAvailability() -> HotkeyValidationOutcome {
+        if disabledByLaunchFlag {
+            let msg = "Emergency stop (⌘.) is unavailable in headless/no-hotkey mode."
+            lock.lock()
+            emergencyStopAvailable = false
+            emergencyStopError = msg
+            lock.unlock()
+            return HotkeyValidationOutcome(status: .unavailable, message: msg)
+        }
+
+        lock.lock()
+        let alreadyActive = (emergencyHotKeyRef != nil)
+        lock.unlock()
+        if alreadyActive {
+            lock.lock()
+            emergencyStopAvailable = true
+            emergencyStopError = nil
+            lock.unlock()
+            return HotkeyValidationOutcome(status: .registered, message: "Emergency stop (⌘.) available.")
+        }
+
+        ensureEventHandlerInstalled()
+        let hkID = EventHotKeyID(signature: signature, id: emergencyID)
+        let (status, ref) = registrar(
+            HotkeyChord.commandPeriod.keyCode,
+            HotkeyChord.commandPeriod.carbonModifiers,
+            hkID
+        )
+        if status == noErr, let ref {
+            unregistrar(ref)
+            lock.lock()
+            emergencyStopAvailable = true
+            emergencyStopError = nil
+            lock.unlock()
+            return HotkeyValidationOutcome(status: .registered, message: "Emergency stop (⌘.) available.")
+        }
+
+        let errStatus: HotkeyRegistrationStatus = (status == OSStatus(eventHotKeyExistsErr)) ? .taken : .unavailable
+        let msg = "Emergency stop (⌘.) could not be registered (OSStatus \(status)); desktop control requires an available emergency stop."
+        fputs("LocalOperatorComputer error: \(msg)\n", stderr)
+        lock.lock()
+        emergencyStopAvailable = false
+        emergencyStopError = msg
+        lock.unlock()
+        return HotkeyValidationOutcome(status: errStatus, message: msg)
     }
 
     public func testSnapshot() -> HotkeyTestSnapshot {
@@ -315,14 +400,10 @@ public final class HotkeyManager: @unchecked Sendable {
         unregisterSummon()
 
         let hkID = EventHotKeyID(signature: signature, id: summonID)
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
+        let (status, ref) = registrar(
             chord.keyCode,
             chord.carbonModifiers,
-            hkID,
-            GetApplicationEventTarget(),
-            0,
-            &ref
+            hkID
         )
 
         if status == noErr, let ref {
@@ -338,14 +419,10 @@ public final class HotkeyManager: @unchecked Sendable {
 
         // Restore previous working chord on failure.
         if let previousChord {
-            var restoredRef: EventHotKeyRef?
-            let restoreStatus = RegisterEventHotKey(
+            let (restoreStatus, restoredRef) = registrar(
                 previousChord.keyCode,
                 previousChord.carbonModifiers,
-                hkID,
-                GetApplicationEventTarget(),
-                0,
-                &restoredRef
+                hkID
             )
             if restoreStatus == noErr, let restoredRef {
                 lock.lock()
@@ -401,42 +478,66 @@ public final class HotkeyManager: @unchecked Sendable {
     }
 
     /// Registers `⌘.` ONLY while desktop control is active; unregisters immediately when idle
-    /// so there is zero app-wide interception at rest.
-    public func setEmergencyStopActive(_ active: Bool) {
-        if disabledByLaunchFlag { return }
+    /// so there is zero app-wide interception at rest. Fails closed on registration failure (U2):
+    /// marks emergency stop unavailable, logs clearly, and returns an error outcome instead of swallowing it.
+    @discardableResult
+    public func setEmergencyStopActive(_ active: Bool) -> HotkeyValidationOutcome {
+        if disabledByLaunchFlag {
+            if active {
+                let msg = "Emergency stop (⌘.) is disabled in headless/no-hotkey mode."
+                lock.lock()
+                emergencyStopAvailable = false
+                emergencyStopError = msg
+                lock.unlock()
+                return HotkeyValidationOutcome(status: .unavailable, message: msg)
+            }
+            return HotkeyValidationOutcome(status: .registered, message: "Emergency stop disarmed.")
+        }
         lock.lock()
         let currentlyRegistered = (emergencyHotKeyRef != nil)
         lock.unlock()
 
         if active == currentlyRegistered {
-            return
+            return HotkeyValidationOutcome(
+                status: .registered,
+                message: active ? "Emergency stop (⌘.) active." : "Emergency stop disarmed."
+            )
         }
 
         if active {
             ensureEventHandlerInstalled()
             let hkID = EventHotKeyID(signature: signature, id: emergencyID)
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
+            let (status, ref) = registrar(
                 HotkeyChord.commandPeriod.keyCode,
                 HotkeyChord.commandPeriod.carbonModifiers,
-                hkID,
-                GetApplicationEventTarget(),
-                0,
-                &ref
+                hkID
             )
             if status == noErr, let ref {
                 lock.lock()
                 emergencyHotKeyRef = ref
+                emergencyStopAvailable = true
+                emergencyStopError = nil
                 lock.unlock()
+                return HotkeyValidationOutcome(status: .registered, message: "Emergency stop (⌘.) active.")
             }
+            let errStatus: HotkeyRegistrationStatus = (status == OSStatus(eventHotKeyExistsErr)) ? .taken : .unavailable
+            let msg = "Emergency stop (⌘.) registration failed (OSStatus \(status))."
+            fputs("LocalOperatorComputer error: \(msg)\n", stderr)
+            lock.lock()
+            emergencyHotKeyRef = nil
+            emergencyStopAvailable = false
+            emergencyStopError = msg
+            lock.unlock()
+            return HotkeyValidationOutcome(status: errStatus, message: msg)
         } else {
             lock.lock()
             let ref = emergencyHotKeyRef
             emergencyHotKeyRef = nil
             lock.unlock()
             if let ref {
-                UnregisterEventHotKey(ref)
+                unregistrar(ref)
             }
+            return HotkeyValidationOutcome(status: .registered, message: "Emergency stop disarmed.")
         }
     }
 

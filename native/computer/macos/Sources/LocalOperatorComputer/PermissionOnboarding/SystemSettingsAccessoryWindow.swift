@@ -12,6 +12,7 @@ public enum OnboardingStepDisplayState: Equatable, Sendable {
     case pending(statusHint: String?)
     case granted
     case restartingForTCC
+    case stillOffAfterRestart
     case denied
 }
 
@@ -226,6 +227,8 @@ public final class SystemSettingsAccessoryContentView: NSView {
     public var onSecondaryAction: (() -> Void)?
     public var onPrimaryAction: (() -> Void)?
     public var onRestartCompanion: (() -> Void)?
+    public var onReopenSettings: (() -> Void)?
+    public var onFinishAccessibilityOnly: (() -> Void)?
     public var onDropRejected: (() -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
@@ -461,7 +464,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
                 micRequestButton.title = L10n.t("perm.btn.open_mic_settings")
                 micRequestButton.visualStyle = .primary
                 micRequestButton.isEnabled = true
-            case .pending, .restartingForTCC:
+            case .pending, .restartingForTCC, .stillOffAfterRestart:
                 micRequestButton.title = L10n.t("perm.btn.allow_mic")
                 micRequestButton.visualStyle = .primary
                 micRequestButton.isEnabled = true
@@ -494,6 +497,14 @@ public final class SystemSettingsAccessoryContentView: NSView {
             statusLabelLeadingNoIcon?.isActive = true
             statusLabel.stringValue = L10n.t("perm.status.restarting_tcc")
             statusLabel.textColor = tokens.primaryInk
+            statusHeight = measureStatusHeight(statusLabel.stringValue)
+
+        case .stillOffAfterRestart:
+            statusIconView.isHidden = true
+            statusLabelLeadingWithIcon?.isActive = false
+            statusLabelLeadingNoIcon?.isActive = true
+            statusLabel.stringValue = L10n.t("perm.status.still_off_after_restart")
+            statusLabel.textColor = tokens.hintInk
             statusHeight = measureStatusHeight(statusLabel.stringValue)
 
         case .denied:
@@ -585,6 +596,20 @@ public final class SystemSettingsAccessoryContentView: NSView {
             leadingButton.isHidden = true
             trailingButton.isHidden = true
 
+        case (_, .stillOffAfterRestart):
+            // U4: Wire BOTH promised recovery actions ("Open System Settings" + "Finish setup" AX-only).
+            leadingButton.isHidden = false
+            trailingButton.isHidden = false
+            leadingButton.title = L10n.t("perm.btn.open_system_settings")
+            leadingButton.visualStyle = .primary
+            leadingButton.keyEquivalent = "\r"
+            trailingButton.title = L10n.t("perm.btn.finish_setup")
+            trailingButton.visualStyle = .secondary
+            trailingButton.keyEquivalent = ""
+            leadingWidthConstraint?.constant = 160
+            trailingFullWidthLeading?.isActive = false
+            trailingSplitLeading?.isActive = true
+
         default:
             leadingButton.isHidden = false
             trailingButton.isHidden = false
@@ -604,13 +629,20 @@ public final class SystemSettingsAccessoryContentView: NSView {
         switch (currentStep, currentState) {
         case (.accessibility, .granted):
             onPrimaryAction?()
+        case (_, .stillOffAfterRestart):
+            onReopenSettings?()
         default:
             onShowInFinder?()
         }
     }
 
     @objc private func handleTrailingButton() {
-        onSecondaryAction?()
+        switch (currentStep, currentState) {
+        case (_, .stillOffAfterRestart):
+            onFinishAccessibilityOnly?()
+        default:
+            onSecondaryAction?()
+        }
     }
 
     @objc private func handlePrimaryButton() {

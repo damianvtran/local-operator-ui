@@ -429,6 +429,19 @@ export class QwenVoice {
 		return this.getStatus();
 	}
 
+	/**
+	 * Interrupt any active TTS/audio playback immediately (e.g. when the Computer
+	 * companion emits `direct_cancel` on Esc, Stop, ⌘., or voice barge-in) without
+	 * tearing down the voice rig.
+	 */
+	cancelPlayback(): void {
+		this.deps.byok?.cancelPlayback?.();
+		if (this.playing) {
+			this.playing = false;
+			this.deps.gateway.send({ type: "cancel_all" });
+		}
+	}
+
 	/** One frame off the machine feed (main's own subscription). */
 	observeFrame(frame: { type?: string; payload?: unknown }): void {
 		if (!this.enabled) return;

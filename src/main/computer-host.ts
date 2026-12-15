@@ -53,7 +53,6 @@ import {
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
-	defaultComputerShortcut,
 	formatComputerShortcutDisplay,
 	validateComputerShortcut,
 } from "../shared/computer-use";
@@ -65,11 +64,32 @@ const HEADER_CONTROL_KEY = "X-Local-Operator-Computer-Control-Key";
 const CONTROL_KEY_ENV = "LOCAL_OPERATOR_COMPUTER_CONTROL_KEY";
 const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
 const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
+const RESTART_INTENT_FILENAME = "restart-intent.json";
+const RESTART_INTENT_MAX_AGE_S = 60;
+const TRAILING_SLASH_RE = /\/$/;
 const DIRECT_POLL_ACTIVE_MS = 150;
 const DIRECT_POLL_IDLE_MS = 300;
 const STALE_HEARTBEAT_S = 45;
+const ASSISTANT_REPLY_TIMEOUT_MS = 120_000;
+const ASSISTANT_POLL_INTERVAL_MS = 200;
 const UUID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PLACEHOLDER_BINDING_IDS = new Set([
+	"desktop-ui",
+	"direct-local",
+	"default",
+	"hud",
+]);
+
+function isPlaceholderBindingId(bindingId: string): boolean {
+	const trimmed = bindingId.trim();
+	return (
+		!trimmed ||
+		PLACEHOLDER_BINDING_IDS.has(trimmed) ||
+		trimmed.startsWith("direct-") ||
+		trimmed.startsWith("binding-")
+	);
+}
 
 function shortcutStorePath(env: NodeJS.ProcessEnv = process.env): string {
 	return join(
@@ -80,38 +100,71 @@ function shortcutStorePath(env: NodeJS.ProcessEnv = process.env): string {
 	);
 }
 
-function readPersistedShortcut(env: NodeJS.ProcessEnv = process.env): {
+function restartIntentPath(env: NodeJS.ProcessEnv = process.env): string {
+	return join(
+		quickSendConfigDir(env),
+		"run",
+		"computer-use",
+		RESTART_INTENT_FILENAME,
+	);
+}
+
+interface PersistedShortcutRecord {
 	present: boolean;
+	enabled: boolean;
 	value: string;
-} {
+}
+
+function readPersistedShortcut(
+	env: NodeJS.ProcessEnv = process.env,
+): PersistedShortcutRecord {
 	const filePath = shortcutStorePath(env);
 	try {
-		if (!existsSync(filePath)) return { present: false, value: "" };
+		if (!existsSync(filePath)) {
+			return { present: false, enabled: false, value: "" };
+		}
 		const stat = lstatSync(filePath);
-		if (!stat.isFile()) return { present: false, value: "" };
+		if (!stat.isFile()) {
+			return { present: false, enabled: false, value: "" };
+		}
 		const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
+			enabled?: unknown;
 			value?: unknown;
 		};
 		if (typeof parsed.value === "string") {
-			return { present: true, value: parsed.value };
+			const enabled =
+				typeof parsed.enabled === "boolean"
+					? parsed.enabled && parsed.value.length > 0
+					: parsed.value.length > 0;
+			return { present: true, enabled, value: enabled ? parsed.value : "" };
 		}
-		return { present: false, value: "" };
+		return { present: false, enabled: false, value: "" };
 	} catch {
-		return { present: false, value: "" };
+		return { present: false, enabled: false, value: "" };
 	}
 }
 
 function writePersistedShortcut(
 	value: string,
+	enabled: boolean,
 	env: NodeJS.ProcessEnv = process.env,
 ): void {
 	const filePath = shortcutStorePath(env);
 	const dir = dirname(filePath);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const normalizedEnabled = Boolean(enabled && value.length > 0);
 	const tmp = join(dir, `.shortcut-${process.pid}-${randomUUID()}.tmp`);
 	writeFileSync(
 		tmp,
-		JSON.stringify({ value, updatedAt: Date.now() }, null, 2),
+		JSON.stringify(
+			{
+				enabled: normalizedEnabled,
+				value: normalizedEnabled ? value : "",
+				updatedAt: Date.now(),
+			},
+			null,
+			2,
+		),
 		{ mode: 0o600 },
 	);
 	renameSync(tmp, filePath);
@@ -122,6 +175,79 @@ function removePersistedShortcut(env: NodeJS.ProcessEnv = process.env): void {
 		rmSync(shortcutStorePath(env), { force: true });
 	} catch {
 		// Best-effort rollback when no prior store existed.
+	}
+}
+
+export interface RestartIntentRecord {
+	reason: string;
+	old_instance_id: string;
+	requested_at: number;
+}
+
+/**
+ * Atomically claim and consume `<config_dir>/run/computer-use/restart-intent.json`
+ * via POSIX `rename(2)` so a durable OS-triggered TCC quit intent can NEVER fire twice.
+ */
+export function consumeRestartIntent(
+	expectedInstanceId: string,
+	env: NodeJS.ProcessEnv = process.env,
+	nowUnixS: number = Date.now() / 1000,
+): RestartIntentRecord | null {
+	if (!expectedInstanceId) return null;
+	const intentPath = restartIntentPath(env);
+	const dir = dirname(intentPath);
+	const claimPath = join(
+		dir,
+		`.restart-intent-claim-${process.pid}-${randomUUID()}.json`,
+	);
+	try {
+		renameSync(intentPath, claimPath);
+	} catch {
+		return null;
+	}
+	try {
+		const stat = lstatSync(claimPath);
+		if (!stat.isFile()) return null;
+		const parsed = JSON.parse(
+			readFileSync(claimPath, "utf8"),
+		) as Partial<RestartIntentRecord>;
+		if (
+			typeof parsed.old_instance_id !== "string" ||
+			parsed.old_instance_id !== expectedInstanceId ||
+			typeof parsed.requested_at !== "number" ||
+			!Number.isFinite(parsed.requested_at)
+		) {
+			return null;
+		}
+		const ageS = nowUnixS - parsed.requested_at;
+		if (ageS < -5 || ageS > RESTART_INTENT_MAX_AGE_S) {
+			return null;
+		}
+		const reason =
+			typeof parsed.reason === "string" && parsed.reason.trim().length > 0
+				? parsed.reason.trim()
+				: "after_tcc_restart";
+		return {
+			reason,
+			old_instance_id: parsed.old_instance_id,
+			requested_at: parsed.requested_at,
+		};
+	} catch {
+		return null;
+	} finally {
+		try {
+			rmSync(claimPath, { force: true });
+		} catch {
+			// Best effort cleanup of claimed temp file.
+		}
+	}
+}
+
+function clearRestartIntent(env: NodeJS.ProcessEnv = process.env): void {
+	try {
+		rmSync(restartIntentPath(env), { force: true });
+	} catch {
+		// Best effort when no intent exists.
 	}
 }
 
@@ -157,17 +283,154 @@ function ensureWavBuffer(raw: Buffer, sampleRate = 16_000): Buffer {
 	return Buffer.concat([header, raw]);
 }
 
-function summarizeDirectReply(raw: unknown): string {
+function compactHudText(raw: string): string {
+	const clean = raw.replace(/\s+/g, " ").trim();
+	return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
+}
+
+function extractTextFromContent(content: unknown): string {
+	if (typeof content === "string") {
+		return compactHudText(content);
+	}
+	if (Array.isArray(content)) {
+		const parts: string[] = [];
+		for (const item of content) {
+			if (typeof item === "string") {
+				parts.push(item);
+			} else if (item && typeof item === "object") {
+				const block = item as Record<string, unknown>;
+				if (block.type === "text" && typeof block.text === "string") {
+					parts.push(block.text);
+				}
+			}
+		}
+		return compactHudText(parts.join(" "));
+	}
+	return "";
+}
+
+/**
+ * Extract ONLY an explicit synchronous assistant answer (never `MessageAdmission.detail`,
+ * never a user's own dictated transcript or prompt).
+ */
+function extractSynchronousAssistantReply(
+	raw: unknown,
+	userPrompt?: string,
+): string {
 	if (!raw || typeof raw !== "object") return "";
 	const obj = raw as Record<string, unknown>;
 	const candidate =
 		(typeof obj.response === "string" && obj.response) ||
 		(typeof obj.reply === "string" && obj.reply) ||
-		(typeof obj.text === "string" && obj.text) ||
-		(typeof obj.message === "string" && obj.message) ||
+		(typeof obj.assistant_reply === "string" && obj.assistant_reply) ||
+		(typeof obj.answer === "string" && obj.answer) ||
 		"";
-	const clean = candidate.replace(/\s+/g, " ").trim();
-	return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
+	const clean = compactHudText(candidate);
+	if (!clean) return "";
+	if (userPrompt && clean === compactHudText(userPrompt)) {
+		return "";
+	}
+	return clean;
+}
+
+function extractHistoryEntries(body: unknown): Array<Record<string, unknown>> {
+	if (!body || typeof body !== "object") return [];
+	const root = body as Record<string, unknown>;
+	const result =
+		root.result && typeof root.result === "object"
+			? (root.result as Record<string, unknown>)
+			: root;
+	const payload =
+		result.payload && typeof result.payload === "object"
+			? (result.payload as Record<string, unknown>)
+			: result;
+	const history =
+		payload.history && typeof payload.history === "object"
+			? (payload.history as Record<string, unknown>)
+			: payload;
+	const list = Array.isArray(history.entries)
+		? history.entries
+		: Array.isArray(result.entries)
+			? result.entries
+			: Array.isArray(result.messages)
+				? result.messages
+				: [];
+	return list.filter(
+		(row): row is Record<string, unknown> =>
+			Boolean(row) && typeof row === "object",
+	);
+}
+
+function entryIdOf(entry: Record<string, unknown>): string {
+	if (typeof entry.id === "string" && entry.id) return entry.id;
+	const payload =
+		entry.payload && typeof entry.payload === "object"
+			? (entry.payload as Record<string, unknown>)
+			: null;
+	if (payload && typeof payload.id === "string" && payload.id) {
+		return payload.id;
+	}
+	return "";
+}
+
+function assistantTextOfEntry(entry: Record<string, unknown>): string {
+	const payload =
+		entry.payload && typeof entry.payload === "object"
+			? (entry.payload as Record<string, unknown>)
+			: entry;
+	if (payload.role !== "assistant") return "";
+	const fromContent = extractTextFromContent(payload.content);
+	if (fromContent) return fromContent;
+	if (typeof payload.text === "string") return compactHudText(payload.text);
+	if (typeof payload.response === "string") {
+		return compactHudText(payload.response);
+	}
+	return "";
+}
+
+function collectBaselineAssistantIds(body: unknown): Set<string> {
+	const ids = new Set<string>();
+	for (const entry of extractHistoryEntries(body)) {
+		const payload =
+			entry.payload && typeof entry.payload === "object"
+				? (entry.payload as Record<string, unknown>)
+				: entry;
+		if (payload.role !== "assistant") continue;
+		const id = entryIdOf(entry);
+		if (id) ids.add(id);
+	}
+	return ids;
+}
+
+function findNewAssistantReply(
+	body: unknown,
+	baselineIds: Set<string>,
+): string {
+	const entries = extractHistoryEntries(body);
+	for (let i = entries.length - 1; i >= 0; i -= 1) {
+		const entry = entries[i];
+		const id = entryIdOf(entry);
+		if (id && baselineIds.has(id)) continue;
+		const text = assistantTextOfEntry(entry);
+		if (text) return text;
+	}
+	return "";
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.resolve();
+	return new Promise<void>((resolvePromise) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolvePromise();
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolvePromise();
+		}, ms);
+		timer.unref?.();
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 export interface HostDiscoveryRecord {
@@ -543,6 +806,8 @@ export interface ComputerHostManagerOptions {
 	getBackendRelay?: () => { url: string; token: string | null } | null;
 	/** Optional resolver for the active desktop session ID when a direct event omits a concrete session binding. */
 	getActiveSessionId?: () => string | null;
+	/** Optional hook invoked immediately on `direct_cancel` to interrupt any active TTS/audio playback. */
+	onCancelPlayback?: (sessionId: string | null) => void;
 	/** Optional logger callbacks. */
 	log?: {
 		info: (msg: string) => void;
@@ -554,6 +819,18 @@ export interface ComputerHostManagerOptions {
 	onShortcutChange?: (state: ComputerShortcutState) => void;
 	execRunner?: ExecRunner;
 	fetchImpl?: typeof fetch;
+}
+
+interface ActiveDirectTask {
+	bindingId: string;
+	requestId: string;
+	sessionId: string | null;
+	controller: AbortController;
+}
+
+interface BoundSessionInfo {
+	sessionId: string;
+	baselineAssistantIds: Set<string>;
 }
 
 export class ComputerHostManager {
@@ -570,6 +847,7 @@ export class ComputerHostManager {
 		token: string | null;
 	} | null;
 	private readonly getActiveSessionId?: () => string | null;
+	private readonly onCancelPlayback?: (sessionId: string | null) => void;
 	private readonly log: {
 		info: (msg: string) => void;
 		warn: (msg: string) => void;
@@ -587,12 +865,18 @@ export class ComputerHostManager {
 	private stagedPath: string | null = null;
 	private executablePath: string | null = null;
 	private ownedInstanceId: string | null = null;
+	private stopping = false;
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
 	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
 	private directPollRunning = false;
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
-	private activeDirectControllers = new Map<string, AbortController>();
+	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
+	private activeDirectTasks = new Map<string, ActiveDirectTask>();
+	/** Immutable binding_id -> verified real backend session_id ownership map (U3). */
+	private bindingSessions = new Map<string, string>();
+	/** Deduplicates in-flight initial bind verification per bindingId. */
+	private pendingBinds = new Map<string, Promise<BoundSessionInfo | null>>();
 	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
 	private shortcutState: ComputerShortcutState;
 	private pendingShortcutTestResolve: ((verified: boolean) => void) | null =
@@ -610,6 +894,7 @@ export class ComputerHostManager {
 		this.env = options.env ?? process.env;
 		this.getBackendRelay = options.getBackendRelay;
 		this.getActiveSessionId = options.getActiveSessionId;
+		this.onCancelPlayback = options.onCancelPlayback;
 		this.log = options.log ?? {
 			info: () => {},
 			warn: () => {},
@@ -621,17 +906,30 @@ export class ComputerHostManager {
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
 		this.controlKey = randomBytes(32).toString("hex");
+		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
+		// auto-claims alt+space/ctrl+space until the user explicitly enables and saves it.
 		const persisted = readPersistedShortcut(this.env);
-		const initialChord = persisted.present
-			? persisted.value
-			: defaultComputerShortcut(this.platform);
-		this.shortcutState = {
-			value: initialChord,
-			display: formatComputerShortcutDisplay(initialChord, this.platform),
-			status: "unavailable",
-			deliveryVerified: false,
-			reason: "Companion not started yet",
-		};
+		const optedIn =
+			persisted.present && persisted.enabled && persisted.value.length > 0;
+		this.shortcutState = optedIn
+			? {
+					enabled: true,
+					value: persisted.value,
+					display: formatComputerShortcutDisplay(
+						persisted.value,
+						this.platform,
+					),
+					status: "unavailable",
+					deliveryVerified: false,
+					reason: "Companion not started yet",
+				}
+			: {
+					enabled: false,
+					value: "",
+					display: "",
+					status: "unavailable",
+					deliveryVerified: false,
+				};
 		this.lastStatus = this.buildOfflineStatus();
 	}
 
@@ -722,10 +1020,27 @@ export class ComputerHostManager {
 				`[computer] companion exited (code=${code ?? "null"}, signal=${signal ?? "null"})`,
 			);
 			if (this.child === child) {
+				const exitedInstanceId = this.ownedInstanceId;
 				this.child = null;
 				this.ownedInstanceId = null;
+				this.bindingSessions.clear();
+				this.pendingBinds.clear();
 				this.stopDirectEventPoller();
 				this.updateStatus(this.buildOfflineStatus());
+
+				// U4 durable OS-quit restart handoff: if macOS TCC terminated our owned
+				// companion after it persisted `restart-intent.json`, atomically claim &
+				// consume the intent once and spawn ONE replacement with preserved controlKey.
+				if (!this.stopping && !this.restartInFlight && exitedInstanceId) {
+					const intent = consumeRestartIntent(exitedInstanceId, this.env);
+					if (intent) {
+						void this.respawnFromIntent(intent).catch((error) => {
+							this.log.warn(
+								`[computer] durable restart-intent respawn failed: ${String(error)}`,
+							);
+						});
+					}
+				}
 			}
 		});
 		child.on("error", (err) => {
@@ -823,27 +1138,39 @@ export class ComputerHostManager {
 		});
 	}
 
-	/** Push the current persisted shortcut chord to our owned companion on startup. */
+	/**
+	 * Push the persisted shortcut chord to our owned companion on startup ONLY when
+	 * the user has explicitly opted in (`enabled: true` in `computer-shortcut.json`).
+	 * Fresh installs NEVER call `/shortcut/configure` automatically (U1).
+	 */
 	private async syncShortcutToCompanion(): Promise<void> {
 		if (!this.ownedInstanceId) return;
-		const chord = this.shortcutState.value;
-		const enabled = chord.length > 0;
+		const persisted = readPersistedShortcut(this.env);
+		if (!persisted.present || !persisted.enabled || !persisted.value) {
+			this.shortcutState = {
+				enabled: false,
+				value: "",
+				display: "",
+				status: "unavailable",
+				deliveryVerified: false,
+			};
+			this.onShortcutChange?.(this.shortcutState);
+			return;
+		}
+		const chord = persisted.value;
 		const res = await this.postDirectControl<{
 			ok: boolean;
 			registered: boolean;
 			shortcut: string;
 			enabled: boolean;
 			error: string | null;
-		}>("/shortcut/configure", { shortcut: chord, enabled });
+		}>("/shortcut/configure", { shortcut: chord, enabled: true });
 		if (!res.ok) return;
 		this.shortcutState = {
+			enabled: true,
 			value: chord,
 			display: formatComputerShortcutDisplay(chord, this.platform),
-			status: !enabled
-				? "unavailable"
-				: res.result.registered
-					? "registered"
-					: "taken",
+			status: res.result.registered ? "registered" : "taken",
 			deliveryVerified: false,
 			...(res.result.error ? { reason: res.result.error } : {}),
 		};
@@ -925,6 +1252,7 @@ export class ComputerHostManager {
 		if (!verdict.ok) {
 			// Keep last working chord intact; return failed state for UI feedback.
 			return {
+				enabled: this.shortcutState.enabled,
 				value: verdict.normalized,
 				display: verdict.display,
 				status: verdict.status,
@@ -937,7 +1265,7 @@ export class ComputerHostManager {
 		const previousState = this.shortcutState;
 		const enabled = verdict.normalized.length > 0;
 
-		writePersistedShortcut(verdict.normalized, this.env);
+		writePersistedShortcut(verdict.normalized, enabled, this.env);
 
 		if (this.ownedInstanceId) {
 			const configured = await this.postDirectControl<{
@@ -952,11 +1280,17 @@ export class ComputerHostManager {
 			});
 
 			const registrationFailed =
-				!configured.ok || (enabled && !configured.result.registered);
+				!configured.ok ||
+				!configured.result.ok ||
+				(enabled && !configured.result.registered);
 			if (registrationFailed) {
 				// Roll back persisted store and keep previous working shortcut active.
 				if (previousPersisted.present) {
-					writePersistedShortcut(previousPersisted.value, this.env);
+					writePersistedShortcut(
+						previousPersisted.value,
+						previousPersisted.enabled,
+						this.env,
+					);
 				} else {
 					removePersistedShortcut(this.env);
 				}
@@ -966,9 +1300,11 @@ export class ComputerHostManager {
 						"Shortcut could not be registered by the OS.")
 					: configured.message;
 				return {
+					enabled: previousState.enabled,
 					value: verdict.normalized,
 					display: verdict.display,
-					status: configured.ok ? "taken" : "unavailable",
+					status:
+						configured.ok && configured.result.ok ? "taken" : "unavailable",
 					deliveryVerified: false,
 					reason: failureReason,
 				};
@@ -976,6 +1312,7 @@ export class ComputerHostManager {
 		}
 
 		this.shortcutState = {
+			enabled,
 			value: verdict.normalized,
 			display: verdict.display,
 			status: enabled ? "registered" : "unavailable",
@@ -1182,6 +1519,7 @@ export class ComputerHostManager {
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
+		await this.bindSessionOnce(bindingId).catch(() => null);
 		const res = await this.postDirectControl<{ visible: boolean }>(
 			"/hud/show",
 			{ binding_id: bindingId },
@@ -1191,6 +1529,8 @@ export class ComputerHostManager {
 	}
 
 	async hideHud(bindingId: string): Promise<{ visible: boolean }> {
+		this.bindingSessions.delete(bindingId);
+		this.pendingBinds.delete(bindingId);
 		const res = await this.postDirectControl<{ visible: boolean }>(
 			"/hud/hide",
 			{ binding_id: bindingId },
@@ -1203,10 +1543,16 @@ export class ComputerHostManager {
 		bindingId: string,
 		messageId: string,
 		text: string,
+		requestId?: string,
 	): Promise<{ displayed: boolean }> {
 		const res = await this.postDirectControl<{ displayed: boolean }>(
 			"/hud/display",
-			{ binding_id: bindingId, message_id: messageId, text },
+			{
+				binding_id: bindingId,
+				message_id: messageId,
+				...(requestId ? { request_id: requestId } : {}),
+				text,
+			},
 		);
 		if (!res.ok) throw new Error(`${res.code}: ${res.message}`);
 		return res.result;
@@ -1232,11 +1578,36 @@ export class ComputerHostManager {
 					respawn_self: false,
 				});
 			}
+			// Consume any durable intent file so the child exit handler never double-spawns.
+			clearRestartIntent(this.env);
 			await this.stop({ force: true });
 			const started = await this.start({
 				afterTccRestart: reason === "after_tcc_restart",
 			});
 			return { accepted: started, old_instance_id: oldId };
+		})();
+		this.restartInFlight = run;
+		try {
+			return await run;
+		} finally {
+			if (this.restartInFlight === run) {
+				this.restartInFlight = null;
+			}
+		}
+	}
+
+	/** Single-owner respawn driven by an atomically consumed `restart-intent.json` (U4). */
+	private async respawnFromIntent(
+		intent: RestartIntentRecord,
+	): Promise<ComputerRestartResponse> {
+		if (this.restartInFlight) {
+			return await this.restartInFlight;
+		}
+		const run = (async (): Promise<ComputerRestartResponse> => {
+			const started = await this.start({
+				afterTccRestart: intent.reason === "after_tcc_restart",
+			});
+			return { accepted: started, old_instance_id: intent.old_instance_id };
 		})();
 		this.restartInFlight = run;
 		try {
@@ -1271,10 +1642,10 @@ export class ComputerHostManager {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
 		}
-		for (const ctrl of this.activeDirectControllers.values()) {
-			ctrl.abort();
+		for (const task of this.activeDirectTasks.values()) {
+			task.controller.abort();
 		}
-		this.activeDirectControllers.clear();
+		this.activeDirectTasks.clear();
 	}
 
 	private async runDirectEventPollTick(): Promise<void> {
@@ -1282,7 +1653,9 @@ export class ComputerHostManager {
 		const hadActivity = await this.pollDirectEventsOnce();
 		if (!this.ownedInstanceId) return;
 		const nextDelay =
-			hadActivity || this.pendingShortcutTestResolve !== null
+			hadActivity ||
+			this.pendingShortcutTestResolve !== null ||
+			this.activeDirectTasks.size > 0
 				? DIRECT_POLL_ACTIVE_MS
 				: DIRECT_POLL_IDLE_MS;
 		this.scheduleDirectEventPoll(nextDelay);
@@ -1293,6 +1666,10 @@ export class ComputerHostManager {
 	 * pending event (`direct_submit`, `voice_utterance`, `direct_cancel`,
 	 * `shortcut_delivered`, `restart_requested`). Returns `true` if any event
 	 * was processed.
+	 *
+	 * U2 concurrency invariant: `direct_submit` and `voice_utterance` run as
+	 * tracked async tasks with `AbortController`s rather than blocking the poller,
+	 * so a subsequent `direct_cancel` interrupts in-flight turns & playback immediately.
 	 */
 	async pollDirectEventsOnce(): Promise<boolean> {
 		if (!this.ownedInstanceId || this.directPollRunning) {
@@ -1341,46 +1718,519 @@ export class ComputerHostManager {
 		}
 	}
 
-	private async resolveBoundSessionId(
-		bindingId: string | null | undefined,
-	): Promise<string | null> {
-		const candidate = String(bindingId ?? "").trim();
-		if (
-			candidate &&
-			candidate !== "desktop-ui" &&
-			candidate !== "default" &&
-			candidate !== "hud"
-		) {
-			return candidate;
+	/**
+	 * U3 immutable binding ownership: bind `bindingId -> verified real session_id`
+	 * ONCE and NEVER re-query the mutable `/v1/desktop/sessions` list.
+	 * Placeholder binding IDs (`direct-local`, `desktop-ui`, `direct-*`, etc.) are
+	 * NEVER sent literally as backend session IDs; if no verified active session is
+	 * available, fails closed (`null`) so the companion preserves the user's draft.
+	 */
+	private async bindSessionOnce(
+		bindingId: string,
+		signal?: AbortSignal,
+	): Promise<BoundSessionInfo | null> {
+		const existingSessionId = this.bindingSessions.get(bindingId);
+		if (existingSessionId) {
+			const baselineAssistantIds = await this.readBaselineAssistantIds(
+				existingSessionId,
+				signal,
+			);
+			return { sessionId: existingSessionId, baselineAssistantIds };
 		}
-		const fromCallback = this.getActiveSessionId?.();
-		if (fromCallback?.trim()) {
-			return fromCallback.trim();
+
+		const inFlight = this.pendingBinds.get(bindingId);
+		if (inFlight) {
+			return await inFlight;
 		}
+
+		const work = (async (): Promise<BoundSessionInfo | null> => {
+			// Prefer the real active desktop session ID; only treat bindingId itself
+			// as a session ID if it is NOT a placeholder and getActiveSessionId is absent.
+			const fromCallback = this.getActiveSessionId?.()?.trim() || "";
+			let candidate = "";
+			if (fromCallback && !isPlaceholderBindingId(fromCallback)) {
+				candidate = fromCallback;
+			} else if (!isPlaceholderBindingId(bindingId)) {
+				candidate = bindingId.trim();
+			}
+			if (!candidate) {
+				return null;
+			}
+
+			const verified = await this.verifySessionAndReadBaseline(candidate);
+			if (!verified.ok) {
+				return null;
+			}
+
+			// Lock immutably for the lifetime of this binding_id.
+			this.bindingSessions.set(bindingId, candidate);
+			return {
+				sessionId: candidate,
+				baselineAssistantIds: verified.baselineAssistantIds,
+			};
+		})();
+
+		this.pendingBinds.set(bindingId, work);
+		try {
+			return await work;
+		} finally {
+			if (this.pendingBinds.get(bindingId) === work) {
+				this.pendingBinds.delete(bindingId);
+			}
+		}
+	}
+
+	private async verifySessionAndReadBaseline(
+		sessionId: string,
+		signal?: AbortSignal,
+	): Promise<{ ok: boolean; baselineAssistantIds: Set<string> }> {
 		const relay = this.getBackendRelay?.();
-		if (!relay || !relay.url || !relay.token) {
-			return null;
+		if (!relay?.url || !relay.token) {
+			return { ok: false, baselineAssistantIds: new Set() };
 		}
 		try {
+			const url = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}`;
+			const res = await this.fetchImpl(url, {
+				method: "GET",
+				headers: { Authorization: `Bearer ${relay.token}` },
+				signal: signal
+					? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+					: AbortSignal.timeout(5_000),
+			});
+			// 404/400/422 proves session does not exist -> fail closed!
+			if (res.status === 404 || res.status === 400 || res.status === 422) {
+				return { ok: false, baselineAssistantIds: new Set() };
+			}
+			if (!res.ok) {
+				return { ok: false, baselineAssistantIds: new Set() };
+			}
+			const body = await res.json().catch(() => ({}));
+			return {
+				ok: true,
+				baselineAssistantIds: collectBaselineAssistantIds(body),
+			};
+		} catch {
+			return { ok: false, baselineAssistantIds: new Set() };
+		}
+	}
+
+	private async readBaselineAssistantIds(
+		sessionId: string,
+		signal?: AbortSignal,
+	): Promise<Set<string>> {
+		const relay = this.getBackendRelay?.();
+		if (!relay?.url || !relay.token) return new Set();
+		try {
+			const url = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/history?limit=10`;
+			const res = await this.fetchImpl(url, {
+				method: "GET",
+				headers: { Authorization: `Bearer ${relay.token}` },
+				signal: signal
+					? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+					: AbortSignal.timeout(5_000),
+			});
+			if (!res.ok) return new Set();
+			const body = await res.json().catch(() => ({}));
+			return collectBaselineAssistantIds(body);
+		} catch {
+			return new Set();
+		}
+	}
+
+	/**
+	 * Observe the bound turn's actual concise assistant response via SSE
+	 * `GET /v1/desktop/sessions/{id}/events`, falling back to bounded `/history`
+	 * polling if the endpoint is non-SSE. Honors `signal` immediately on cancel.
+	 */
+	private async observeAssistantReply(
+		relay: { url: string; token: string },
+		sessionId: string,
+		baselineAssistantIds: Set<string>,
+		signal: AbortSignal,
+		userPrompt?: string,
+	): Promise<string> {
+		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		const sseAnswer = await this.observeAssistantReplyViaSSE(
+			baseUrl,
+			relay.token,
+			sessionId,
+			baselineAssistantIds,
+			signal,
+			userPrompt,
+		);
+		if (sseAnswer || signal.aborted) {
+			return sseAnswer;
+		}
+		return await this.observeAssistantReplyViaHistoryPoll(
+			baseUrl,
+			relay.token,
+			sessionId,
+			baselineAssistantIds,
+			signal,
+			userPrompt,
+		);
+	}
+
+	private async observeAssistantReplyViaSSE(
+		baseUrl: string,
+		token: string,
+		sessionId: string,
+		baselineAssistantIds: Set<string>,
+		signal: AbortSignal,
+		userPrompt?: string,
+	): Promise<string> {
+		const deadline = Date.now() + ASSISTANT_REPLY_TIMEOUT_MS;
+		const sseController = new AbortController();
+		const onParentAbort = () => sseController.abort();
+		signal.addEventListener("abort", onParentAbort, { once: true });
+		const timeoutTimer = setTimeout(
+			() => sseController.abort(),
+			ASSISTANT_REPLY_TIMEOUT_MS,
+		);
+		timeoutTimer.unref?.();
+
+		try {
 			const res = await this.fetchImpl(
-				`${relay.url.replace(/\/$/, "")}/v1/desktop/sessions?limit=1`,
+				`${baseUrl}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/events`,
 				{
 					method: "GET",
-					headers: { Authorization: `Bearer ${relay.token}` },
-					signal: AbortSignal.timeout(5_000),
+					headers: {
+						Accept: "text/event-stream",
+						Authorization: `Bearer ${token}`,
+					},
+					signal: sseController.signal,
 				},
 			);
-			if (!res.ok) return null;
-			const body = (await res.json().catch(() => ({}))) as {
-				result?: { sessions?: Array<{ id?: string; session_id?: string }> };
-				sessions?: Array<{ id?: string; session_id?: string }>;
+			const contentType = res.headers.get("content-type") ?? "";
+			if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
+				return "";
+			}
+
+			const reader = res.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = "";
+			let latestAssistantText = "";
+			let streamingText = "";
+			let sawStreamingTrue = false;
+			const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
+
+			const acceptCandidate = (text: string): string => {
+				const clean = compactHudText(text);
+				if (!clean) return "";
+				if (cleanPrompt && clean === cleanPrompt) return "";
+				return clean;
 			};
-			const rows = body.result?.sessions ?? body.sessions ?? [];
-			const first = rows[0];
-			return first?.id ?? first?.session_id ?? null;
+
+			while (!signal.aborted && Date.now() < deadline) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				buffer += decoder.decode(value, { stream: true });
+
+				let boundary = buffer.indexOf("\n\n");
+				while (boundary !== -1) {
+					const rawBlock = buffer.slice(0, boundary);
+					buffer = buffer.slice(boundary + 2);
+					boundary = buffer.indexOf("\n\n");
+
+					const dataLines = rawBlock
+						.split("\n")
+						.filter((l) => l.startsWith("data:"))
+						.map((l) => l.slice(5).trim());
+					if (dataLines.length === 0) continue;
+
+					let frame: Record<string, unknown>;
+					try {
+						frame = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+					} catch {
+						continue;
+					}
+
+					const frameType = String(frame.type ?? "");
+					const payload =
+						frame.payload && typeof frame.payload === "object"
+							? (frame.payload as Record<string, unknown>)
+							: {};
+
+					if (frameType === "snapshot") {
+						const frontend =
+							payload.frontend && typeof payload.frontend === "object"
+								? (payload.frontend as Record<string, unknown>)
+								: {};
+						const isStreaming = frontend.streaming === true;
+						if (isStreaming) sawStreamingTrue = true;
+						const newFromSnap = acceptCandidate(
+							findNewAssistantReply(payload, baselineAssistantIds),
+						);
+						if (newFromSnap) {
+							latestAssistantText = newFromSnap;
+							if (!isStreaming) {
+								await reader.cancel().catch(() => {});
+								return latestAssistantText;
+							}
+						}
+						continue;
+					}
+
+					if (
+						frameType === "frontend.update" ||
+						frameType === "frontend.replace"
+					) {
+						const frontend =
+							payload.frontend && typeof payload.frontend === "object"
+								? (payload.frontend as Record<string, unknown>)
+								: payload;
+						if (frontend.streaming === true) {
+							sawStreamingTrue = true;
+						} else if (
+							frontend.streaming === false &&
+							(latestAssistantText || streamingText)
+						) {
+							await reader.cancel().catch(() => {});
+							return latestAssistantText || acceptCandidate(streamingText);
+						}
+						continue;
+					}
+
+					if (frameType === "event") {
+						const evType = String(payload.type ?? "");
+						if (evType === "message_start") {
+							const msg =
+								payload.message && typeof payload.message === "object"
+									? (payload.message as Record<string, unknown>)
+									: null;
+							if (msg?.role === "assistant") {
+								streamingText = extractTextFromContent(msg.content);
+							}
+						} else if (evType === "message_update" || evType === "text_delta") {
+							const msg =
+								payload.message && typeof payload.message === "object"
+									? (payload.message as Record<string, unknown>)
+									: null;
+							const delta =
+								typeof payload.delta === "string" ? payload.delta : "";
+							if (!msg || msg.role === "assistant") {
+								const base = msg ? extractTextFromContent(msg.content) : "";
+								const combined = acceptCandidate(
+									base ? `${base}${delta}` : `${streamingText}${delta}`,
+								);
+								if (combined) {
+									streamingText = combined;
+									latestAssistantText = combined;
+								}
+							}
+						} else if (evType === "message_end") {
+							const msg =
+								payload.message && typeof payload.message === "object"
+									? (payload.message as Record<string, unknown>)
+									: null;
+							if (msg?.role === "assistant") {
+								const msgText = acceptCandidate(
+									extractTextFromContent(msg.content) || streamingText,
+								);
+								if (msgText) {
+									latestAssistantText = msgText;
+								}
+								const hasToolCalls =
+									Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
+								if (latestAssistantText && !hasToolCalls) {
+									await reader.cancel().catch(() => {});
+									return latestAssistantText;
+								}
+							}
+						} else if (evType === "history_delta") {
+							const msgs = Array.isArray(payload.messages)
+								? payload.messages
+								: [];
+							for (let i = msgs.length - 1; i >= 0; i -= 1) {
+								const row = msgs[i];
+								if (!row || typeof row !== "object") continue;
+								const rec = row as Record<string, unknown>;
+								const id = entryIdOf(rec);
+								if (id && baselineAssistantIds.has(id)) continue;
+								const candidate = acceptCandidate(assistantTextOfEntry(rec));
+								if (candidate) {
+									latestAssistantText = candidate;
+									break;
+								}
+							}
+						} else if (
+							evType === "turn_end" ||
+							evType === "agent_end" ||
+							evType === "turn_cancelled" ||
+							evType === "error"
+						) {
+							const direct =
+								typeof payload.response === "string"
+									? acceptCandidate(payload.response)
+									: typeof payload.text === "string"
+										? acceptCandidate(payload.text)
+										: "";
+							const finalAnswer =
+								direct || latestAssistantText || acceptCandidate(streamingText);
+							await reader.cancel().catch(() => {});
+							return finalAnswer;
+						}
+					}
+				}
+			}
+
+			if (sawStreamingTrue && (latestAssistantText || streamingText)) {
+				return latestAssistantText || acceptCandidate(streamingText);
+			}
+			return latestAssistantText;
 		} catch {
-			return null;
+			return "";
+		} finally {
+			clearTimeout(timeoutTimer);
+			signal.removeEventListener("abort", onParentAbort);
+			sseController.abort();
 		}
+	}
+
+	private async observeAssistantReplyViaHistoryPoll(
+		baseUrl: string,
+		token: string,
+		sessionId: string,
+		baselineAssistantIds: Set<string>,
+		signal: AbortSignal,
+		userPrompt?: string,
+	): Promise<string> {
+		const deadline = Date.now() + Math.min(ASSISTANT_REPLY_TIMEOUT_MS, 30_000);
+		const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
+		while (!signal.aborted && Date.now() < deadline) {
+			try {
+				const res = await this.fetchImpl(
+					`${baseUrl}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/history?limit=10`,
+					{
+						method: "GET",
+						headers: { Authorization: `Bearer ${token}` },
+						signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+					},
+				);
+				if (res.status === 404 || res.status === 405) {
+					return "";
+				}
+				if (res.ok) {
+					const body = await res.json().catch(() => ({}));
+					const answer = findNewAssistantReply(body, baselineAssistantIds);
+					if (answer && (!cleanPrompt || answer !== cleanPrompt)) {
+						return answer;
+					}
+				}
+			} catch {
+				if (signal.aborted) return "";
+			}
+			await sleepAbortable(ASSISTANT_POLL_INTERVAL_MS, signal);
+		}
+		return "";
+	}
+
+	/**
+	 * Interrupt the bound session's current turn via `POST /v1/desktop/sessions/{id}/interrupt`
+	 * (falling back to `/sessions/{id}/stop` or `/v1/desktop/stop` ONLY if 404/405/501).
+	 */
+	private async stopBoundSession(
+		relay: { url: string; token: string },
+		sessionId: string,
+	): Promise<void> {
+		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		const headers = {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${relay.token}`,
+		};
+		const encoded = encodeURIComponent(sessionId);
+
+		// 1. Canonical Local Operator turn interrupt route (stops current turn, preserves session).
+		const interruptRes = await this.fetchImpl(
+			`${baseUrl}/v1/desktop/sessions/${encoded}/interrupt`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ request_id: randomUUID() }),
+				signal: AbortSignal.timeout(5_000),
+			},
+		).catch(() => null);
+		if (interruptRes?.ok) return;
+
+		// 2. Fallback per-session /stop route ONLY if /interrupt is not exposed (404/405/501).
+		if (
+			interruptRes &&
+			(interruptRes.status === 404 ||
+				interruptRes.status === 405 ||
+				interruptRes.status === 501)
+		) {
+			const sessionStopRes = await this.fetchImpl(
+				`${baseUrl}/v1/desktop/sessions/${encoded}/stop`,
+				{
+					method: "POST",
+					headers,
+					body: JSON.stringify({ request_id: randomUUID() }),
+					signal: AbortSignal.timeout(5_000),
+				},
+			).catch(() => null);
+			if (sessionStopRes?.ok) return;
+			// Only fall back to legacy /v1/desktop/stop if BOTH per-session routes are absent.
+			if (
+				sessionStopRes &&
+				(sessionStopRes.status === 404 ||
+					sessionStopRes.status === 405 ||
+					sessionStopRes.status === 501)
+			) {
+				await this.fetchImpl(`${baseUrl}/v1/desktop/stop`, {
+					method: "POST",
+					headers,
+					body: JSON.stringify({
+						request_id: randomUUID(),
+						targets: [sessionId],
+					}),
+					signal: AbortSignal.timeout(5_000),
+				}).catch(() => {});
+			}
+		}
+	}
+
+	private isDirectTaskActive(
+		bindingId: string,
+		task: ActiveDirectTask,
+	): boolean {
+		return (
+			!task.controller.signal.aborted &&
+			this.activeDirectTasks.get(bindingId) === task
+		);
+	}
+
+	private launchDirectTask(
+		bindingId: string,
+		requestId: string,
+		run: (task: ActiveDirectTask) => Promise<void>,
+	): void {
+		const previous = this.activeDirectTasks.get(bindingId);
+		if (previous) {
+			previous.controller.abort();
+		}
+		const task: ActiveDirectTask = {
+			bindingId,
+			requestId,
+			sessionId: this.bindingSessions.get(bindingId) ?? null,
+			controller: new AbortController(),
+		};
+		this.activeDirectTasks.set(bindingId, task);
+		this.scheduleDirectEventPoll(DIRECT_POLL_ACTIVE_MS);
+		void (async () => {
+			try {
+				await run(task);
+			} catch (error) {
+				if (!task.controller.signal.aborted) {
+					this.log.warn(
+						`[computer] direct task (${bindingId}/${requestId}) failed: ${String(error)}`,
+					);
+				}
+			} finally {
+				if (this.activeDirectTasks.get(bindingId) === task) {
+					this.activeDirectTasks.delete(bindingId);
+				}
+			}
+		})();
 	}
 
 	private async ackDirectEvent(
@@ -1416,69 +2266,133 @@ export class ComputerHostManager {
 				return;
 			}
 			case "direct_cancel": {
-				const existingCtrl = this.activeDirectControllers.get(bindingId);
-				if (existingCtrl) {
-					existingCtrl.abort();
-					this.activeDirectControllers.delete(bindingId);
+				const existingTask = this.activeDirectTasks.get(bindingId);
+				if (existingTask) {
+					existingTask.controller.abort();
+					this.activeDirectTasks.delete(bindingId);
 				}
-				const sessionId = await this.resolveBoundSessionId(event.binding_id);
+				// U3 immutable ownership: read ONLY the bound session for this bindingId
+				// (never re-query /v1/desktop/sessions or active session on cancel!).
+				let sessionId =
+					this.bindingSessions.get(bindingId) ??
+					existingTask?.sessionId ??
+					null;
+				if (!sessionId && this.pendingBinds.has(bindingId)) {
+					const settled = await this.pendingBinds
+						.get(bindingId)
+						?.catch(() => null);
+					sessionId = settled?.sessionId ?? null;
+				}
+				// Immediately interrupt any active TTS/audio playback (U2).
+				try {
+					this.onCancelPlayback?.(sessionId);
+				} catch (error) {
+					this.log.warn(
+						`[computer] onCancelPlayback hook failed: ${String(error)}`,
+					);
+				}
 				const relay = this.getBackendRelay?.();
 				if (sessionId && relay?.url && relay.token) {
-					await this.fetchImpl(
-						`${relay.url.replace(/\/$/, "")}/v1/desktop/stop`,
-						{
-							method: "POST",
-							headers: {
-								"Content-Type": "application/json",
-								Authorization: `Bearer ${relay.token}`,
-							},
-							body: JSON.stringify({
-								request_id: randomUUID(),
-								targets: [sessionId],
-								confirmed: true,
-							}),
-							signal: AbortSignal.timeout(5_000),
-						},
-					).catch(() => {});
+					await this.stopBoundSession(
+						{ url: relay.url, token: relay.token },
+						sessionId,
+					);
 				}
 				await this.ackDirectEvent(ackId, true, null, null);
-				await this.hideHud(bindingId).catch(() => {});
 				return;
 			}
 			case "voice_utterance": {
-				const sessionId = await this.resolveBoundSessionId(event.binding_id);
-				if (!sessionId) {
+				const relay = this.getBackendRelay?.();
+				if (!relay?.url || !relay.token) {
 					await this.ackDirectEvent(
 						ackId,
 						false,
-						"no_active_session",
+						"backend_unavailable",
 						event.text ?? null,
 					);
 					return;
 				}
-				const relayRes = await this.relayVoiceUtterance({
-					sessionId,
-					requestId,
-					text: event.text ?? "",
-					audioBase64: event.audio_b64 ?? undefined,
-					sampleRate: event.sample_rate ?? undefined,
-				});
-				await this.ackDirectEvent(
-					ackId,
-					relayRes.ok,
-					relayRes.ok
-						? null
-						: (relayRes.message ?? relayRes.errorCode ?? "voice_failed"),
-					relayRes.text ?? null,
-				);
-				const displayLine = relayRes.ok
-					? summarizeDirectReply({ text: relayRes.text })
-					: (relayRes.message ?? relayRes.errorCode ?? "");
-				if (displayLine) {
-					await this.displayHud(bindingId, requestId, displayLine).catch(
-						() => {},
+				const relayUrl = relay.url;
+				const relayToken = relay.token;
+				this.launchDirectTask(bindingId, requestId, async (task) => {
+					const bound = await this.bindSessionOnce(
+						bindingId,
+						task.controller.signal,
 					);
-				}
+					if (!this.isDirectTaskActive(bindingId, task)) return;
+					if (!bound) {
+						await this.ackDirectEvent(
+							ackId,
+							false,
+							"no_active_session",
+							event.text ?? null,
+						);
+						return;
+					}
+					const { sessionId, baselineAssistantIds } = bound;
+					task.sessionId = sessionId;
+
+					const relayRes = await this.relayVoiceUtterance(
+						{
+							sessionId,
+							requestId,
+							text: event.text ?? "",
+							audioBase64: event.audio_b64 ?? undefined,
+							sampleRate: event.sample_rate ?? undefined,
+						},
+						task.controller.signal,
+					);
+					if (!this.isDirectTaskActive(bindingId, task)) return;
+
+					// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`
+					// — NEVER display the user's own transcript as the assistant answer on `/hud/display`!
+					await this.ackDirectEvent(
+						ackId,
+						relayRes.ok,
+						relayRes.ok
+							? null
+							: (relayRes.message ?? relayRes.errorCode ?? "voice_failed"),
+						relayRes.text ?? null,
+					);
+					if (!relayRes.ok) {
+						const errLine = relayRes.message ?? relayRes.errorCode ?? "";
+						if (errLine && this.isDirectTaskActive(bindingId, task)) {
+							await this.displayHud(
+								bindingId,
+								randomUUID(),
+								errLine,
+								requestId,
+							).catch(() => {});
+						}
+						return;
+					}
+
+					const syncReply = extractSynchronousAssistantReply(
+						relayRes.admission,
+						relayRes.text,
+					);
+					const assistantReply =
+						syncReply ||
+						(await this.observeAssistantReply(
+							{ url: relayUrl, token: relayToken },
+							sessionId,
+							baselineAssistantIds,
+							task.controller.signal,
+							relayRes.text,
+						));
+					if (
+						assistantReply &&
+						this.isDirectTaskActive(bindingId, task) &&
+						this.bindingSessions.get(bindingId) === sessionId
+					) {
+						await this.displayHud(
+							bindingId,
+							randomUUID(),
+							assistantReply,
+							requestId,
+						).catch(() => {});
+					}
+				});
 				return;
 			}
 			case "direct_submit": {
@@ -1487,60 +2401,104 @@ export class ComputerHostManager {
 					await this.ackDirectEvent(ackId, false, "empty_prompt", null);
 					return;
 				}
-				const sessionId = await this.resolveBoundSessionId(event.binding_id);
 				const relay = this.getBackendRelay?.();
-				if (!sessionId || !relay?.url || !relay.token) {
+				if (!relay?.url || !relay.token) {
 					await this.ackDirectEvent(ackId, false, "backend_unavailable", null);
 					return;
 				}
-				const controller = new AbortController();
-				this.activeDirectControllers.set(bindingId, controller);
-				try {
-					const endpoint = `${relay.url.replace(/\/$/, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/messages`;
-					const res = await this.fetchImpl(endpoint, {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							Authorization: `Bearer ${relay.token}`,
-						},
-						body: JSON.stringify({
-							request_id: requestId,
-							text: promptText,
-							images: [],
-							mode: "prompt",
-						}),
-						signal: controller.signal,
-					});
-					const body = (await res.json().catch(() => ({}))) as {
-						result?: unknown;
-						detail?: { message?: string } | string;
-						response?: string;
-						text?: string;
-					};
-					if (res.ok) {
-						await this.ackDirectEvent(ackId, true, null, null);
-						const replyText = summarizeDirectReply(body.result ?? body);
-						if (replyText) {
-							await this.displayHud(bindingId, requestId, replyText).catch(
-								() => {},
-							);
+				const relayUrl = relay.url;
+				const relayToken = relay.token;
+				this.launchDirectTask(bindingId, requestId, async (task) => {
+					const bound = await this.bindSessionOnce(
+						bindingId,
+						task.controller.signal,
+					);
+					if (!this.isDirectTaskActive(bindingId, task)) return;
+					if (!bound) {
+						await this.ackDirectEvent(ackId, false, "no_active_session", null);
+						return;
+					}
+					const { sessionId, baselineAssistantIds } = bound;
+					task.sessionId = sessionId;
+
+					try {
+						const endpoint = `${relayUrl.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/messages`;
+						const res = await this.fetchImpl(endpoint, {
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								Authorization: `Bearer ${relayToken}`,
+							},
+							body: JSON.stringify({
+								request_id: requestId,
+								text: promptText,
+								images: [],
+								mode: "prompt",
+							}),
+							signal: task.controller.signal,
+						});
+						if (!this.isDirectTaskActive(bindingId, task)) return;
+
+						const body = (await res.json().catch(() => ({}))) as {
+							result?: unknown;
+							detail?: { message?: string } | string;
+							response?: string;
+							reply?: string;
+						};
+						if (!res.ok) {
+							const errMsg =
+								typeof body.detail === "string"
+									? body.detail
+									: (body.detail?.message ?? `http_${res.status}`);
+							await this.ackDirectEvent(ackId, false, errMsg, null);
+							if (this.isDirectTaskActive(bindingId, task)) {
+								await this.displayHud(
+									bindingId,
+									randomUUID(),
+									errMsg,
+									requestId,
+								).catch(() => {});
+							}
+							return;
 						}
-					} else {
-						const errMsg =
-							typeof body.detail === "string"
-								? body.detail
-								: (body.detail?.message ?? `http_${res.status}`);
-						await this.ackDirectEvent(ackId, false, errMsg, null);
-						await this.displayHud(bindingId, requestId, errMsg).catch(() => {});
+
+						// Admit confirmed -> immediately clear pill draft via `/direct/ack`.
+						await this.ackDirectEvent(ackId, true, null, null);
+						if (!this.isDirectTaskActive(bindingId, task)) return;
+
+						// U2: Display the actual assistant answer (either explicit sync reply or
+						// observed from SSE `/events` / `/history`), NEVER silent ACK or user prompt.
+						const syncReply = extractSynchronousAssistantReply(
+							body.result ?? body,
+							promptText,
+						);
+						const assistantReply =
+							syncReply ||
+							(await this.observeAssistantReply(
+								{ url: relayUrl, token: relayToken },
+								sessionId,
+								baselineAssistantIds,
+								task.controller.signal,
+								promptText,
+							));
+						if (
+							assistantReply &&
+							this.isDirectTaskActive(bindingId, task) &&
+							this.bindingSessions.get(bindingId) === sessionId
+						) {
+							await this.displayHud(
+								bindingId,
+								randomUUID(),
+								assistantReply,
+								requestId,
+							).catch(() => {});
+						}
+					} catch (error) {
+						if (task.controller.signal.aborted) return;
+						const msg = error instanceof Error ? error.message : String(error);
+						await this.ackDirectEvent(ackId, false, msg, null);
 					}
-				} catch (error) {
-					const msg = error instanceof Error ? error.message : String(error);
-					await this.ackDirectEvent(ackId, false, msg, null);
-				} finally {
-					if (this.activeDirectControllers.get(bindingId) === controller) {
-						this.activeDirectControllers.delete(bindingId);
-					}
-				}
+				});
 				return;
 			}
 		}
@@ -1556,6 +2514,7 @@ export class ComputerHostManager {
 	 */
 	async relayVoiceUtterance(
 		req: ComputerVoiceUtteranceRequest,
+		signal?: AbortSignal,
 	): Promise<ComputerVoiceUtteranceResponse> {
 		const trimmed = String(req.text ?? "").trim();
 		const audioB64 = String(req.audioBase64 ?? "").trim();
@@ -1612,14 +2571,16 @@ export class ComputerHostManager {
 		form.append("allow_approval", "false");
 
 		try {
-			const endpoint = `${relay.url.replace(/\/$/, "")}/v1/desktop/voice/utterance`;
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice/utterance`;
 			const res = await this.fetchImpl(endpoint, {
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${relay.token}`,
 				},
 				body: form,
-				signal: AbortSignal.timeout(15_000),
+				signal: signal
+					? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+					: AbortSignal.timeout(15_000),
 			});
 			const body = (await res.json().catch(() => ({}))) as {
 				result?: { text?: string; admission?: unknown };
@@ -1669,50 +2630,57 @@ export class ComputerHostManager {
 	 *   lease unless `force: true` is passed (e.g. companion-only TCC restart).
 	 */
 	async stop(options: { force?: boolean } = {}): Promise<void> {
-		if (this.healthTimer) {
-			clearInterval(this.healthTimer);
-			this.healthTimer = null;
-		}
-		this.stopDirectEventPoller();
-		const child = this.child;
-		if (!child) return;
-
-		if (!options.force) {
-			const status = await this.refreshStatus().catch(() => null);
-			if (
-				status?.activeLeaseSessionId &&
-				status.activeLeaseSessionId !== "desktop-ui"
-			) {
-				this.log.info(
-					`[computer] leaving companion running for external session lease ${status.activeLeaseSessionId}`,
-				);
-				this.child = null;
-				return;
-			}
-		}
-
-		this.child = null;
-		this.ownedInstanceId = null;
+		this.stopping = true;
 		try {
-			child.kill("SIGTERM");
-		} catch {
-			// Process may already have exited.
-		}
-		await new Promise<void>((resolvePromise) => {
-			const timer = setTimeout(() => {
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Already gone.
+			if (this.healthTimer) {
+				clearInterval(this.healthTimer);
+				this.healthTimer = null;
+			}
+			this.stopDirectEventPoller();
+			this.bindingSessions.clear();
+			this.pendingBinds.clear();
+			const child = this.child;
+			if (!child) return;
+
+			if (!options.force) {
+				const status = await this.refreshStatus().catch(() => null);
+				if (
+					status?.activeLeaseSessionId &&
+					status.activeLeaseSessionId !== "desktop-ui"
+				) {
+					this.log.info(
+						`[computer] leaving companion running for external session lease ${status.activeLeaseSessionId}`,
+					);
+					this.child = null;
+					return;
 				}
-				resolvePromise();
-			}, 2_000);
-			timer.unref?.();
-			child.once("exit", () => {
-				clearTimeout(timer);
-				resolvePromise();
+			}
+
+			this.child = null;
+			this.ownedInstanceId = null;
+			try {
+				child.kill("SIGTERM");
+			} catch {
+				// Process may already have exited.
+			}
+			await new Promise<void>((resolvePromise) => {
+				const timer = setTimeout(() => {
+					try {
+						child.kill("SIGKILL");
+					} catch {
+						// Already gone.
+					}
+					resolvePromise();
+				}, 2_000);
+				timer.unref?.();
+				child.once("exit", () => {
+					clearTimeout(timer);
+					resolvePromise();
+				});
 			});
-		});
+		} finally {
+			this.stopping = false;
+		}
 	}
 
 	/** Synchronous emergency cleanup for `process.on("exit")`. */

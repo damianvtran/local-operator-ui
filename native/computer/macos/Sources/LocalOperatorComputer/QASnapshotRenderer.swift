@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import ComputerCore
 
@@ -170,6 +171,16 @@ public final class QASnapshotRenderer {
         ))
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
+            filename: "onboarding-still-off-after-restart-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .screenRecording,
+            state: .stillOffAfterRestart,
+            showArrow: false,
+            description: "SystemSettingsAccessoryWindow stillOffAfterRestart recovery state with Open System Settings + Finish setup (dark)"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
             filename: "onboarding-accessibility-granted-dark.png",
             appearance: .darkAqua,
             backdrop: .dark,
@@ -331,6 +342,46 @@ public final class QASnapshotRenderer {
         let visibleButtons = micDeniedView.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
         let settingsButtons = visibleButtons.filter { $0.title.localizedCaseInsensitiveContains("Settings") }
         check(settingsButtons.count == 1, "Microphone denied state has exactly 1 Settings button (found \(settingsButtons.count))")
+
+        // 5. U4: stillOffAfterRestart recovery state shows BOTH recovery buttons ("Open System Settings" +
+        //    "Finish setup", never "Show in Finder" / "Not now") and invokes both callbacks.
+        let recoveryView = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        var reopenedSettings = 0
+        var finishedAxOnly = 0
+        var showedFinder = 0
+        recoveryView.onReopenSettings = { reopenedSettings += 1 }
+        recoveryView.onFinishAccessibilityOnly = { finishedAxOnly += 1 }
+        recoveryView.onShowInFinder = { showedFinder += 1 }
+        _ = recoveryView.configure(step: .screenRecording, state: .stillOffAfterRestart)
+        recoveryView.layoutSubtreeIfNeeded()
+        check(!recoveryView.leadingButton.isHidden, "stillOffAfterRestart leadingButton (Open System Settings) is visible")
+        check(!recoveryView.trailingButton.isHidden, "stillOffAfterRestart trailingButton (Finish setup) is visible")
+        check(
+            recoveryView.leadingButton.title == L10n.t("perm.btn.open_system_settings"),
+            "stillOffAfterRestart leadingButton title is Open System Settings (got '\(recoveryView.leadingButton.title)')"
+        )
+        check(
+            recoveryView.trailingButton.title == L10n.t("perm.btn.finish_setup"),
+            "stillOffAfterRestart trailingButton title is Finish setup (got '\(recoveryView.trailingButton.title)')"
+        )
+        recoveryView.leadingButton.performClick(nil)
+        recoveryView.trailingButton.performClick(nil)
+        check(reopenedSettings == 1, "stillOffAfterRestart leadingButton invokes onReopenSettings (got \(reopenedSettings))")
+        check(finishedAxOnly == 1, "stillOffAfterRestart trailingButton invokes onFinishAccessibilityOnly (got \(finishedAxOnly))")
+        check(showedFinder == 0, "stillOffAfterRestart leadingButton does NOT invoke onShowInFinder (got \(showedFinder))")
+
+        // 6. U2: Fail-closed emergency-stop (⌘.) registration via injected registrar (zero live OS hotkeys).
+        let failingHotkeys = HotkeyManager(
+            disabledByLaunchFlag: false,
+            registrar: { _, _, _ in (OSStatus(eventHotKeyExistsErr), nil) },
+            unregistrar: { _ in }
+        )
+        let probeOutcome = failingHotkeys.probeEmergencyStopAvailability()
+        check(probeOutcome.status == .taken, "probeEmergencyStopAvailability fails closed when ⌘. is taken (got \(probeOutcome.status))")
+        let availAfterProbe = failingHotkeys.emergencyStopAvailability()
+        check(availAfterProbe.available == false && availAfterProbe.error != nil, "emergencyStopAvailability records unavailable + error message on failure")
+        let activeOutcome = failingHotkeys.setEmergencyStopActive(true)
+        check(activeOutcome.status == .taken, "setEmergencyStopActive(true) fails closed instead of swallowing RegisterEventHotKey error")
 
         return failures.isEmpty
     }

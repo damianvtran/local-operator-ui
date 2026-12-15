@@ -1075,5 +1075,16 @@ struct ComputerCoreTests {
         let consumed = DiscoveryStore.consumeOneShotControlToken(atPath: tokenURL.path)
         #expect(consumed == "secret-control-key-abc")
         #expect(!FileManager.default.fileExists(atPath: tokenURL.path))
+
+        // U4: Durable 0600 restart-intent.json writes atomically and is consumed strictly once.
+        try store.saveRestartIntent(reason: "after_tcc_restart", oldInstanceId: "inst-old-123", requestedAt: 1797350000.0)
+        let intentPerms = try FileManager.default.attributesOfItem(atPath: store.restartIntentURL.path)[.posixPermissions] as? Int
+        #expect(intentPerms == 0o600)
+        let intent = store.consumeRestartIntent()
+        #expect(intent?.reason == "after_tcc_restart")
+        #expect(intent?.oldInstanceId == "inst-old-123")
+        #expect(intent?.requestedAt == 1797350000.0)
+        #expect(store.consumeRestartIntent() == nil)
+        #expect(!FileManager.default.fileExists(atPath: store.restartIntentURL.path))
     }
 }

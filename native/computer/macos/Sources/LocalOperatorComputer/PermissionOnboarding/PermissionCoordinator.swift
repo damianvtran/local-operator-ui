@@ -168,8 +168,12 @@ public final class PermissionCoordinator {
         let granted = (step == .screenRecording)
             ? CGPreflightScreenCaptureAccess()
             : AXIsProcessTrusted()
-        let hint = granted ? nil : L10n.t("perm.status.still_off_after_restart")
-        presentStep(step, initialHint: hint, standalone: granted)
+        presentStep(
+            step,
+            initialHint: nil,
+            standalone: true,
+            forcedState: granted ? .granted : .stillOffAfterRestart
+        )
     }
 
     /// Closes the onboarding panel cleanly without revoking any existing permission grants.
@@ -248,18 +252,27 @@ public final class PermissionCoordinator {
 
     // MARK: - Internal Presentation & 250 ms Read-Only Polling
 
-    private func presentStep(_ step: OnboardingStep, initialHint: String?, standalone: Bool) {
+    private func presentStep(
+        _ step: OnboardingStep,
+        initialHint: String?,
+        standalone: Bool,
+        forcedState: OnboardingStepDisplayState? = nil
+    ) {
         currentStep = step
         isStandaloneMode = standalone
         userDraggedDetachedFrame = false
-        let preflight = currentStepPermissionState()
-        switch preflight {
-        case .granted:
-            currentState = .granted
-        case .denied where step == .microphone:
-            currentState = .denied
-        default:
-            currentState = .pending(statusHint: initialHint)
+        if let forcedState {
+            currentState = forcedState
+        } else {
+            let preflight = currentStepPermissionState()
+            switch preflight {
+            case .granted:
+                currentState = .granted
+            case .denied where step == .microphone:
+                currentState = .denied
+            default:
+                currentState = .pending(statusHint: initialHint)
+            }
         }
 
         ensurePanelBuilt()
@@ -329,6 +342,12 @@ public final class PermissionCoordinator {
         cv.onRestartCompanion = { [weak self] in
             self?.requestSingleOwnerTCCRestart(reason: "after_tcc_restart")
         }
+        cv.onReopenSettings = { [weak self] in
+            self?.reopenSettingsForCurrentStep()
+        }
+        cv.onFinishAccessibilityOnly = { [weak self] in
+            self?.finishAccessibilityOnly()
+        }
 
         surface.contentHostView.addSubview(cv)
         panel.contentView = surface
@@ -375,6 +394,20 @@ public final class PermissionCoordinator {
         let h = contentView?.configure(step: .microphone, state: currentState)
             ?? SystemSettingsAccessoryContentView.nominalHeight
         settingsObserver.start(panelHeight: h)
+    }
+
+    private func reopenSettingsForCurrentStep() {
+        let kind: PermissionKind
+        switch currentStep {
+        case .accessibility: kind = .accessibility
+        case .screenRecording: kind = .screenRecording
+        case .microphone: kind = .microphone
+        }
+        _ = openOnboarding(for: kind, openSystemSettings: true)
+    }
+
+    private func finishAccessibilityOnly() {
+        close()
     }
 
     private func revealAppInFinderOrOpenSettings() {

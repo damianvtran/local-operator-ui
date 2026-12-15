@@ -55,6 +55,7 @@
 "perm.btn.use_typing" = "Use typing";
 "perm.btn.enable_screenshots" = "Enable screenshots";
 "perm.btn.finish_setup" = "Finish setup";
+"perm.btn.open_system_settings" = "Open System Settings";
 "perm.btn.restart_companion" = "Restart Local Operator Computer";
 
 /* Read-only /permissions/guide instructions */
