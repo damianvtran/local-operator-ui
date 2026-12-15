@@ -41,6 +41,11 @@ import {
 	useRef,
 	useState,
 } from "react";
+import {
+	InlineTodoList,
+	type InlineTodos,
+	TodoProgress,
+} from "../../canonical/inline-todos";
 import { foldUnitSeparator } from "../../canonical/trace-fold-model";
 import type {
 	QuietGroupFamily,
@@ -71,6 +76,7 @@ export type TurnSummaryProps = {
 	anchorRecordId: string;
 	/** Optional extra classes on the outer wrapper. */
 	className?: string;
+	todos?: InlineTodos;
 	/** Worked seconds reported by the span's calls, or null when unknown/head-cut. */
 	durationS: number | null;
 	/** Tool rows in the span; zero for receipt-only spans. */
@@ -242,6 +248,7 @@ const turnSummaryPropsEqual = (
 ): boolean => {
 	if (
 		prev.open !== next.open ||
+		prev.todos !== next.todos ||
 		prev.recordIds !== next.recordIds ||
 		prev.segmentIds !== next.segmentIds ||
 		prev.anchorRecordId !== next.anchorRecordId ||
@@ -288,6 +295,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	segmentIds,
 	anchorRecordId,
 	className,
+	todos,
 	durationS,
 	actionCount,
 	partial = false,
@@ -523,7 +531,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 		return parts.join(" ");
 	})();
 
-	return (
+	const summary = (
 		<div
 			ref={rootRef}
 			className={cn(className)}
@@ -545,9 +553,14 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				chevron="inline"
 				triggerLabel={partialTriggerLabel}
 				triggerTitle={tooltip ?? undefined}
+				trailing={
+					todos && !todos.live ? <TodoProgress view={todos} /> : undefined
+				}
+				wrapTrailing
 				rowClassName={ACTIVITY_ROW_HEIGHT}
 				triggerClassName={cn(
 					ACTIVITY_ROW_MEASURE,
+					todos && !todos.live && "w-fit max-w-[calc(100%+1rem)]",
 					"group/toolgroup rounded-md",
 					"hover:bg-row-hover-surface",
 				)}
@@ -710,5 +723,12 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				</div>
 			)}
 		</div>
+	);
+	return (
+		<>
+			{todos?.live && <InlineTodoList view={todos} />}
+			{summary}
+			{todos && !todos.live && todos.open && <InlineTodoList view={todos} />}
+		</>
 	);
 }, turnSummaryPropsEqual);

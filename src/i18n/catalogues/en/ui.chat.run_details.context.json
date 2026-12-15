@@ -232,6 +232,16 @@
 	"ui.chat.run_details.todos.title": {
 		"note": "Heading of the to-do plan section."
 	},
+	"ui.chat.run_details.todos.progress": {
+		"role": "Button just after the work summary chevron in the transcript. Expands or collapses the to-do list.",
+		"tone": "Neutral progress count, not a claim of success.",
+		"length": "Compact fraction and noun, e.g. 3/5 to-dos.",
+		"note": "Keep the fraction in closed/total order with ungrouped digits. Agree the noun with the total. Dropped items count as closed, not as successful.",
+		"placeholders": {
+			"closed": "Number of done or dropped to-dos, including zero.",
+			"total": "Total number of to-dos in the list, always greater than zero."
+		}
+	},
 	"ui.chat.run_details.todos.dropped": {
 		"note": "Inline tag on a dropped to-do item."
 	},

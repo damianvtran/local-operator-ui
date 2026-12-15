@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "Cancelled",
 	"ui.chat.run_details.monitors.cancel_refused": "Cancel refused",
 	"ui.chat.run_details.todos.title": "To-dos",
+	"ui.chat.run_details.todos.progress": "{total, plural, one {{closed, number, ::group-off}/{total, number, ::group-off} to-do} other {{closed, number, ::group-off}/{total, number, ::group-off} to-dos}}",
 	"ui.chat.run_details.todos.dropped": "— dropped",
 	"ui.chat.run_details.todos.blocked": "— blocked",
 	"ui.chat.run_details.todos.blocked_reason": "— blocked: {reason}",
