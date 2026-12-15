@@ -27,7 +27,14 @@ const FONT_VARIABLES = {
 } as const satisfies Record<string, string>;
 
 /** Base Pele diagram font size in px at 100% scale (matches `--text-body`). */
-export const PELE_FONT_SIZE = 14;
+export const PELE_FONT_SIZE = 14.5;
+
+/**
+ * Effective Pele diagram font size rounded to 0.5px Retina half-steps so
+ * 100% stays at exact 14.5px (matching `--text-body`) without float noise.
+ */
+export const scaledPeleFontSize = (scale: number): number =>
+	Math.round(PELE_FONT_SIZE * scale * 2) / 2;
 
 export const PELE_THEME_STYLE: CSSProperties = Object.fromEntries(
 	Object.entries({ ...THEME_ROLES, ...FONT_VARIABLES }).map(([name, role]) => [

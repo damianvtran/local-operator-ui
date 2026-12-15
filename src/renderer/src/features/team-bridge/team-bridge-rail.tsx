@@ -71,7 +71,7 @@ import {
  * recipient. A right-click is deliberately NOT bound: the desktop shell owns
  * the native context menu, and a second one would fight it.
  *
- * GEOMETRY (visual refresh, 2026-11-04): 32px rows, 20px marks, 13px labels via
+ * GEOMETRY (visual refresh, 2026-11-04): 32px rows, 20px marks, 13.5px labels via
  * `text-body-sm` - matching the docked chat sidebar's label step with slightly
  * roomier 32px row pitch (vs 30px), because this column is the page's whole
  * navigation now that it replaces the app sidebar. Every colour is a token role,

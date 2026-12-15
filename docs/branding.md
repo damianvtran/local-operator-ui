@@ -1271,12 +1271,12 @@ Those need a human and a screenshot.
 |---|---|---|---|
 | `text-display` | 28px (`1.75rem`) | 1.2 | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
 | `text-title` | 20px (`1.25rem`) | 1.3 | Section and dialog titles |
-| `text-heading` | 16px (`1rem`) | 1.35 | Group headings, card titles, pane headers |
-| `text-body` | 14px (`0.875rem`) | 1.5 | Default prose and conversation reading body |
-| `text-body-sm` | 13px (`0.8125rem`) | 1.45 | Sidebar navigation, chat rows, buttons, inputs, tabs, trace summaries, descriptions |
-| `text-meta` | 12px (`0.75rem`) | 1.4 | Captions, timestamps, counts |
+| `text-heading` | 16.5px (`1.03125rem`) | 1.35 | Group headings, card titles, pane headers |
+| `text-body` | 14.5px (`0.90625rem`) | 1.5 | Default prose and conversation reading body |
+| `text-body-sm` | 13.5px (`0.84375rem`) | 1.45 | Sidebar navigation, chat rows, buttons, inputs, tabs, trace summaries, descriptions |
+| `text-meta` | 12.5px (`0.78125rem`) | 1.4 | Captions, timestamps, counts |
 | `text-meta-sm` | 11px (`0.6875rem`) | 1.35 | Compact counted marks |
-| `text-mono` / `-sm` | 13px (`0.8125rem`) / 12px (`0.75rem`) | 1.5 / 1.4 | Machine voice only |
+| `text-mono` / `-sm` | 13.5px (`0.84375rem`) / 12.5px (`0.78125rem`) | 1.5 / 1.4 | Machine voice only |
 
 Every step above multiplies its rem base by `var(--lo-font-scale, 1)` (user-adjustable in Settings -> Appearance from `0.85` / 85% to `1.35` / 135% in `0.05` / 5% steps, default `1` / 100%). Panel widths and spacing (`--spacing: 0.25rem`) stay fixed while text scales proportionally across sidebars, transcripts, composers, code editors, terminals, and diagrams.
 

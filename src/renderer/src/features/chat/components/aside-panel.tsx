@@ -175,9 +175,10 @@ const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
  *
  * `calc(1em * var(--md-line-height, 1.5))` rather than a length: the line box is
  * the answer's own font size times the leading `MarkdownRenderer` is painting it
- * with, so the two steps this panel uses (14px at 1.5 = 21.0px and 13px at 1.5 =
- * 19.5px) both get their own exact box, and a caller that moves the leading moves
- * the gap with it instead of silently breaking the cut. The rule itself lives in
+ * with, so the two steps this panel uses (14.5px at 1.5 = 21.75px and 13.5px at
+ * 1.5 = 20.25px; wide cap 10 x 21.75 + 13.5 x 1.45 [19.575] + 4 = 241.075px)
+ * both get their own exact box, and a caller that moves the leading moves the
+ * gap with it instead of silently breaking the cut. The rule itself lives in
  * `markdown.css`, where the rest of this renderer's descendant rules are - the
  * same reason that file exists rather than forty `[&_p]:...` variants.
  */
@@ -297,8 +298,8 @@ const AsideQuestion: FC<{ question: string }> = ({ question }) => {
 			 * measured) and `ASIDE_QUESTION_MIN_BOX` is the floor for the pass before
 			 * that measurement exists, so the marker is built to move neither: an
 			 * inline span adds no padding, no ground and no line box of its own - at
-			 * `text-meta` its 17.4px leaded box is shorter than the question's own
-			 * 19.5px line, so a line it shares cannot grow, and a question is still
+			 * `text-meta` its 17.5px leaded box is shorter than the question's own
+			 * 19.575px line, so a line it shares cannot grow, and a question is still
 			 * at least one line, so the floor still holds. A block-level label (a row
 			 * of its own, the composer's `Replying to` idiom) would have moved both,
 			 * which is why this is not one.

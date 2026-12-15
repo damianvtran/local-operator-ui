@@ -89,7 +89,7 @@ const fontFamily = "var(--font-mono)";
  * The editor chrome. Shared by both variants below, so the light and dark
  * builds differ only in the flag CodeMirror keys its own base theme off.
  *
- * Uses `var(--text-mono-sm)` (12px at 100% scale) so file editing tracks the
+ * Uses `var(--text-mono-sm)` (12.5px at 100% scale) so file editing tracks the
  * centralized font-scale preference live without remounting the editor.
  */
 const editorSpec = {

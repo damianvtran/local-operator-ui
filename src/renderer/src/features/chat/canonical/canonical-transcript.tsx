@@ -1807,7 +1807,7 @@ const UserRow = memo(function UserRow({
 							className={cn(
 								"relative",
 								/*
-								 * Eight lines of `text-body` at 1.5 is 8 x 21.0 = 168px (D2);
+								 * Eight lines of `text-body` at 1.5 is 8 x 21.75 = 174px (D2);
 								 * `USER_TURN_CLAMP_PX` is the same number, pinned equal by
 								 * `scripts/user-turn-clamp.test.mjs` (Tailwind needs the literal).
 								 *
@@ -1822,7 +1822,7 @@ const UserRow = memo(function UserRow({
 								 * The hidden text stays in the DOM, so selection, copy and
 								 * quoting reach all of it.
 								 */
-								!expanded && "max-h-[168px] overflow-hidden",
+								!expanded && "max-h-[174px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
 							 * attachments above. An alpha mask dissolves the actual ink

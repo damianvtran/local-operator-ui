@@ -455,7 +455,7 @@
 }
 
 /* Slack-calibrated conversational prose density for TeamBridge messages:
- * tighter 1.45 line-height (20.3px at 14px default) and 6px paragraph gaps
+ * tighter 1.45 line-height (21.025px at 14.5px default) and 6px paragraph gaps
  * while inheriting --text-body and scaling cleanly with --lo-font-scale. */
 .lo-markdown.team-bridge-message-body {
 	--md-line-height: 1.45;
@@ -2022,18 +2022,18 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	--text-title--letter-spacing: -0.012em;
 	--text-title--font-weight: 600;
 
-	--text-heading: calc(1rem * var(--lo-font-scale, 1));
+	--text-heading: calc(1.03125rem * var(--lo-font-scale, 1));
 	--text-heading--line-height: 1.35;
 	--text-heading--letter-spacing: -0.006em;
 	--text-heading--font-weight: 600;
 
-	--text-body: calc(0.875rem * var(--lo-font-scale, 1));
+	--text-body: calc(0.90625rem * var(--lo-font-scale, 1));
 	--text-body--line-height: 1.5;
 
-	--text-body-sm: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-body-sm: calc(0.84375rem * var(--lo-font-scale, 1));
 	--text-body-sm--line-height: 1.45;
 
-	--text-meta: calc(0.75rem * var(--lo-font-scale, 1));
+	--text-meta: calc(0.78125rem * var(--lo-font-scale, 1));
 	--text-meta--line-height: 1.4;
 
 	/* One step below `meta`, for the counted mark: a numeral inside a 16px circle
@@ -2047,9 +2047,9 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	/* Machine voice: paths, code, counts, timestamps, trace labels. The one
 	   place monospace is permitted, and the reason it reads as machine output
 	   without needing a box drawn around it. */
-	--text-mono: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-mono: calc(0.84375rem * var(--lo-font-scale, 1));
 	--text-mono--line-height: 1.5;
-	--text-mono-sm: calc(0.75rem * var(--lo-font-scale, 1));
+	--text-mono-sm: calc(0.78125rem * var(--lo-font-scale, 1));
 	--text-mono-sm--line-height: 1.4;
 
 	/*

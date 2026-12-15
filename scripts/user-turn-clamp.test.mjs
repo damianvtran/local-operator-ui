@@ -152,8 +152,8 @@ window.Element.prototype.scrollIntoView = function scrollIntoView() {};
 
 /*
  * THE GEOMETRY MODEL. A user turn's content is `ceil(chars / 80)` lines of
- * 21.0px; `charsPerLine` is a knob so a case can narrow the column. The box's
- * client height is that content height, capped at 168px when the box carries
+ * 21.75px; `charsPerLine` is a knob so a case can narrow the column. The box's
+ * client height is that content height, capped at 174px when the box carries
  * the cap class - which is exactly how a browser answers, and why a cap gated
  * on this read can never engage.
  *
@@ -161,8 +161,8 @@ window.Element.prototype.scrollIntoView = function scrollIntoView() {};
  * that moment: the first entry is the first commit's layout effect, i.e. the
  * box as it would be painted.
  */
-const LINE_PX = 21.0;
-const CAP_CLASS = "max-h-[168px]";
+const LINE_PX = 21.75;
+const CAP_CLASS = "max-h-[174px]";
 const USER_FADE_MASK =
 	"linear-gradient(to bottom, black calc(100% - 24px), transparent 100%)";
 let charsPerLine = 80;
@@ -173,7 +173,7 @@ const contentHeight = (element) =>
 	Math.ceil((element.textContent ?? "").length / charsPerLine) * LINE_PX;
 const modeledBorderHeight = (element) =>
 	element.classList.contains(CAP_CLASS)
-		? Math.min(contentHeight(element), 168)
+		? Math.min(contentHeight(element), 174)
 		: contentHeight(element);
 /*
  * Deliver only REAL size changes in this explicit geometry model. Calling a
@@ -201,7 +201,7 @@ for (const [name, height] of [
 		"clientHeight",
 		(element) =>
 			element.classList.contains(CAP_CLASS)
-				? Math.min(contentHeight(element), 168)
+				? Math.min(contentHeight(element), 174)
 				: contentHeight(element),
 	],
 ]) {
@@ -312,7 +312,7 @@ const {
 await unlink(bundlePath);
 
 const TOGGLE_RE = /^Show (more|less)$/;
-const CAP_RE = /max-h-\[168px\]/;
+const CAP_RE = /max-h-\[174px\]/;
 const OVERFLOW_RE = /overflow-hidden/;
 const TAIL_RE = /THE-TAIL/;
 
@@ -622,7 +622,7 @@ test("a short turn and a turn exactly at the cap get no control", async (t) => {
 	assert.equal(
 		mounted.toggle("u-eight"),
 		null,
-		"eight lines (168px) fit under the 168px cap",
+		"eight lines (174px) fit under the 174px cap",
 	);
 	assert.ok(
 		mounted.toggle("u-nine"),
@@ -659,13 +659,13 @@ test("a turn that starts overflowing after mount gains the control from the shar
 
 /*
  * R1: hold text and width fixed while an asynchronous image/font changes only
- * intrinsic height. At 168 AND 169 the observed clipped box would remain 168,
+ * intrinsic height. At 174 AND 175 the observed clipped box would remain 174,
  * so a model that invokes callbacks regardless of target size would falsely
  * pass. `deliverSizeChanges` compares each observation target's actual modeled
  * border height and sends nothing for an unchanged box. This is a geometry-
  * model test of the shipped React wiring, NOT a native-renderer reproduction.
  */
-for (const boundary of [168, 169]) {
+for (const boundary of [174, 175]) {
 	test(`intrinsic ${boundary}px → 1200px and back invalidates without text/viewport changes`, async (t) => {
 		intrinsicHeight = boundary;
 		const mounted = await mount(t, [
@@ -676,12 +676,12 @@ for (const boundary of [168, 169]) {
 		const text = body.textContent;
 		assert.equal(mounted.toggle("u-intrinsic"), null);
 		assert.equal(body.style.maskImage, "");
-		assert.equal(modeledBorderHeight(body), 168);
+		assert.equal(modeledBorderHeight(body), 174);
 		intrinsicHeight = 1200;
 		await act(async () => deliverSizeChanges());
 		assert.equal(
 			modeledBorderHeight(body),
-			168,
+			174,
 			"the collapsed viewport never resized",
 		);
 		assert.equal(
@@ -712,7 +712,7 @@ for (const boundary of [168, 169]) {
 		await mounted.press(mounted.toggle("u-intrinsic"));
 		intrinsicHeight = boundary;
 		await act(async () => deliverSizeChanges());
-		assert.equal(modeledBorderHeight(body), 168);
+		assert.equal(modeledBorderHeight(body), 174);
 		assert.equal(
 			mounted.toggle("u-intrinsic"),
 			null,
@@ -773,13 +773,13 @@ test("a 10,000-character collapsed turn retains full selection and full-copy tex
 });
 
 test("the rule and the class spell the same cap", () => {
-	assert.equal(USER_TURN_CLAMP_PX, 168);
+	assert.equal(USER_TURN_CLAMP_PX, 174);
 	const source = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
 	assert.match(source, new RegExp(`max-h-\\[${USER_TURN_CLAMP_PX}px\\]`));
-	assert.equal(overflowsUserTurnClamp(168), false);
-	assert.equal(overflowsUserTurnClamp(169), false, "1px of sub-pixel slack");
-	assert.equal(overflowsUserTurnClamp(170), true);
+	assert.equal(overflowsUserTurnClamp(174), false);
+	assert.equal(overflowsUserTurnClamp(175), false, "1px of sub-pixel slack");
+	assert.equal(overflowsUserTurnClamp(176), true);
 });
