@@ -920,6 +920,67 @@ test("nothing unread sends no request and writes nothing", async () => {
 	);
 });
 
+test("bulk separates local and peer receipts; an unreachable owner is not a build deferral", async () => {
+	seed([
+		completeRow(SESSION),
+		completeRow(OTHER),
+		completeRow(FULL_HEX, { locality: "remote" }),
+	]);
+	store.setState({ placementFacts: { [OTHER]: { locality: "remote" } } });
+	globalThis.__attentionRequest = async (request) => {
+		requests.push(request);
+		if (request.op === "attention.seen")
+			return {
+				read: [unread(SESSION, { unseen: false, revision: [4, 4] })],
+				superseded: [],
+				unknown: [],
+			};
+		if (request.sessionId === OTHER) throw new Error("offline");
+		return unread(FULL_HEX, { unseen: false, revision: [4, 4] });
+	};
+	try {
+		const result = await store.getState().markAllRead();
+		assert.deepEqual(requests, [
+			{ op: "attention.seen", items: [item()] },
+			{ op: "sessions.seen", ...item(OTHER) },
+			{ op: "sessions.seen", ...item(FULL_HEX) },
+		]);
+		assert.deepEqual(result, {
+			attempted: 3,
+			cleared: 2,
+			unknown: 1,
+			deferred: 0,
+			unsupported: 0,
+			superseded: 0,
+		});
+		assert.equal(rowFor(SESSION).attention.unseen, false);
+		assert.equal(rowFor(OTHER).attention.unseen, true);
+		assert.equal(rowFor(FULL_HEX).attention.unseen, false);
+	} finally {
+		store.setState({ placementFacts: {} });
+	}
+});
+
+test("a stale remote receipt cannot consume a reply that arrived after render", async () => {
+	const shown = [completeRow(SESSION, { locality: "remote" })];
+	const newer = unread(SESSION, {
+		completion_token: LATER_TOKEN,
+		revision: [5, 3],
+		human_unread: {
+			...unread(SESSION).human_unread,
+			completion_token: LATER_TOKEN,
+			sequence: 5,
+		},
+	});
+	seed([completeRow(SESSION, { locality: "remote", attention: newer })]);
+	serve(unread(SESSION, { unseen: false, revision: [4, 4] }));
+	const result = await store.getState().markAllRead(undefined, shown);
+	assert.deepEqual(requests, [{ op: "sessions.seen", ...item() }]);
+	assert.equal(result.cleared, 0);
+	assert.equal(result.unknown, 1);
+	assert.equal(rowFor(SESSION).attention, newer);
+});
+
 test("only the answer's `read` bucket clears a mark", async () => {
 	seed([
 		completeRow(SESSION, { title: "Reconcile" }),

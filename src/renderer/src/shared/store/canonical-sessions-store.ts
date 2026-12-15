@@ -4822,9 +4822,8 @@ export function placementHeldIds(
  * plus the row's own wire fields: the placement fact a peers-inclusive page
  * settled (`PlacementFact`), and `locality` on a row that a listing carried it
  * for. Both are consulted HERE, where `placementHeldIds` needs only the first,
- * because the bulk receipt's `unknown` bucket names ids that may no longer be
- * rows at all - a fact outlives the row it was written for - and a row can
- * carry a `locality` without a fact that the settle never wrote for it.
+ * because a held placement can outlive a page, while a newly listed row
+ * can already carry locality before the placement map settles.
  */
 export function remoteOwnedIds(
 	sessions: CanonicalSessionRow[],
@@ -5838,14 +5837,14 @@ type CanonicalSessionsState = {
 	 */
 	applyAttentionMany: (states: CompletionAttention[]) => void;
 	/**
-	 * Clear the unread marks THIS CLIENT holds, in one call.
+	 * Clear the rendered reply marks in one gesture, routed by owner.
 	 *
 	 * The set is enumerated from the store's own rows and is TOKEN-bound: a row
 	 * is sent only when it is DRAWING an outstanding completion mark
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
 	 * the render is not in it and stays unread. A legacy watermark is excluded.
-	 * A direct reply alongside a gate has its own token; reading it leaves the gate alone.
+	 * Protected Needs you rows stay out of the batch.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -5855,15 +5854,13 @@ type CanonicalSessionsState = {
 	 * counters are returned rather than toasted here so the SURFACE decides the
 	 * copy, and it can name the remainder instead of claiming everything cleared.
 	 *
-	 * `deferred` IS CARVED OUT OF `unknown`, not added beside it: a conversation on
-	 * another device has no completion in THIS root's attention store, so its item
-	 * can only answer `unknown` - the truthful bucket, and the wrong sentence, since
-	 * the surface's remainder copy would report a deferral as a failure ("could not
-	 * be cleared"). `deferred` therefore names the subset of `unknown` this client
-	 * knows lives on another device (`remoteOwnedIds`), so the copy can say those
-	 * clear when that device updates (operator report, 2026-10-05).
+	 * A peer owns its own watermark. Only a receipt refusal indicating
+	 * build skew counts as deferred, never an unknown item in a local batch.
 	 */
-	markAllRead: (excludedSessionIds?: ReadonlySet<string>) => Promise<{
+	markAllRead: (
+		excludedSessionIds?: ReadonlySet<string>,
+		renderedRows?: CanonicalSessionRow[],
+	) => Promise<{
 		attempted: number;
 		cleared: number;
 		superseded: number;
@@ -6230,6 +6227,13 @@ function mergeRow(
 export type UnreadMarkKind = UnreadCompletionKind;
 
 export const unreadMarkKind = sidebarUnreadKind;
+
+/** Only called for a named unread reply; a later wake may own the head. */
+const sidebarReceiptItem = (row: CanonicalSessionRow) => ({
+	sessionId: row.session_id,
+	completionToken: sidebarReadToken(row.attention) as string,
+	...retainedReceipt(row.attention),
+});
 
 /**
  * The rows a bulk acknowledgement can NAME, in the store's own terms.
@@ -9227,58 +9231,99 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return sessions === state.sessions ? state : { ...state, sessions };
 				});
 			},
-			markAllRead: async (excludedSessionIds) => {
-				/*
-				 * Enumerated from the STORE rather than from the rendered list, which is
-				 * what makes the control's own count and this batch the same fact: a
-				 * search filter over the sidebar cannot make a visible count disagree
-				 * with the set that is sent. The same classification drives the sidebar
-				 * explanation, so skipped marks cannot drift into the count or batch.
-				 */
+			markAllRead: async (
+				excludedSessionIds,
+				renderedRows = get().sessions,
+			) => {
+				// Freeze the label's observations, not a second listing after a peer
+				// round trip. Never substitute a result that arrived after the press.
 				const { ackable, unsupported } = classifyUnreadAckableRows(
-					get().sessions,
+					renderedRows,
 					excludedSessionIds,
 				);
-				const items = ackable.map((row) => ({
-					sessionId: row.session_id,
-					completionToken: sidebarReadToken(row.attention) as string,
-					...retainedReceipt(row.attention),
-				}));
-				/*
-				 * Nothing unread is not an empty request: `items` has a 1-item floor on
-				 * the wire, and a batch of zero would clear nothing while still costing
-				 * a round trip and a store write. Resolving without a request is also
-				 * what keeps the caller's receipt honest — zero attempted, zero cleared.
-				 */
-				if (items.length === 0)
-					return {
-						attempted: 0,
-						cleared: 0,
-						superseded: 0,
-						unknown: 0,
-						deferred: 0,
-						unsupported,
-					};
-				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
-					op: "attention.seen",
-					items,
-				});
-				// A malformed 2xx must not count as a successful read here any
-				// more than on the single-item path. Match by identity, never by
-				// response order, and accept at most one answer per observation.
-				const answers = new Map(
-					receipt.read.map((state) => [state?.conversation_id, state]),
-				);
+				const remote = remoteOwnedIds(renderedRows, get().placementFacts);
+				const local: CanonicalSessionRow[] = [];
+				const owners = new Map<string, CanonicalSessionRow[]>();
+				for (const row of ackable) {
+					if (!remote.has(row.session_id)) {
+						local.push(row);
+						continue;
+					}
+					const owner = row.owner_device ?? "";
+					const group = owners.get(owner) ?? [];
+					group.push(row);
+					owners.set(owner, group);
+				}
+
+				// The batch endpoint only knows this machine. Like a row press, use
+				// sessions.seen for peers, with one in flight per device so one slow
+				// link neither floods its relay nor blocks another owner's write.
+				let deferred = 0;
+				let superseded = 0;
+				const answers = new Map<string, CompletionAttention>();
+				const readLocal = async () => {
+					if (!local.length) return;
+					let receipt: CompletionAttentionAckReceipt;
+					try {
+						receipt = await desktopResult<CompletionAttentionAckReceipt>({
+							op: "attention.seen",
+							items: local.map(sidebarReceiptItem),
+						});
+					} catch (error) {
+						// Keep the actionable whole-call refusal for a local batch. In a
+						// mixed batch the other owners may already have succeeded.
+						if (!owners.size) throw error;
+						return;
+					}
+					const read = new Map<string, CompletionAttention>();
+					if (Array.isArray(receipt?.read)) {
+						for (const state of receipt.read) {
+							if (state?.conversation_id)
+								read.set(state.conversation_id, state);
+						}
+					}
+					const newer = new Set(
+						Array.isArray(receipt?.superseded) ? receipt.superseded : [],
+					);
+					for (const { session_id: id } of local) {
+						const state = read.get(`session/${id}`);
+						if (state) answers.set(id, state);
+						else if (newer.has(id)) superseded++;
+					}
+				};
+				const readOwner = async (rows: CanonicalSessionRow[]) => {
+					for (const row of rows) {
+						try {
+							const state = await desktopResult<CompletionAttention>({
+								op: "sessions.seen",
+								...sidebarReceiptItem(row),
+							});
+							answers.set(row.session_id, state);
+						} catch (error) {
+							if (
+								error instanceof DesktopControlError &&
+								error.remoteReceiptDeferred
+							)
+								deferred++;
+						}
+					}
+				};
+				await Promise.all([
+					readLocal(),
+					...Array.from(owners.values(), readOwner),
+				]);
+
+				// Match each owner's answer to its original target AND the latest
+				// observation. Missing or invalid answers stay unread, once per chat.
 				const latest = new Map(
 					get().sessions.map((row) => [row.session_id, row.attention]),
 				);
 				const settled: CompletionAttention[] = [];
-				let rejected = 0;
 				for (const row of ackable) {
-					const state = answers.get(`session/${row.session_id}`);
-					if (!state) continue;
+					const state = answers.get(row.session_id);
 					const token = sidebarReadToken(row.attention);
 					if (
+						state &&
 						row.attention &&
 						token &&
 						receiptSettled(
@@ -9288,26 +9333,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							row.attention,
 							latest.get(row.session_id),
 						)
-					) {
+					)
 						settled.push(state);
-					} else rejected += 1;
 				}
-				get().applyAttentionMany(settled);
-				/*
-				 * WHY THE UNKNOWN BUCKET IS SPLIT: see the action's own docblock above
-				 * (`deferred`) - the subset of `unknown` whose ids this client's state
-				 * calls remote, which the surface's copy names separately so a deferral
-				 * does not read as a failure.
-				 */
-				const remote = remoteOwnedIds(get().sessions, get().placementFacts);
-				const deferred = receipt.unknown.filter((id) => remote.has(id)).length;
+				if (settled.length) get().applyAttentionMany(settled);
 				return {
-					attempted: items.length,
+					attempted: ackable.length,
 					cleared: settled.length,
-					superseded: receipt.superseded.length,
-					// Reject only purported successes; leave the owner's deferral
-					// and superseded buckets intact.
-					unknown: receipt.unknown.length + rejected,
+					superseded,
+					unknown: ackable.length - settled.length - superseded,
 					deferred,
 					unsupported,
 				};
@@ -9326,11 +9360,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}
 				// The batch route is local. Only sessions.seen routes a named
 				// remote reply to its owner, like an active view receipt.
-				const request = {
-					sessionId,
-					completionToken,
-					...retainedReceipt(target.attention),
-				};
+				const request = sidebarReceiptItem(target);
 				const state = remoteOwnedId(
 					get().sessions,
 					get().placementFacts,

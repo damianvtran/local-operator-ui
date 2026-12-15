@@ -104,7 +104,10 @@ import {
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
 import { Tooltip, TooltipProvider } from "@shared/components/ui/tooltip";
-import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
+import {
+	radientAuthoritySnapshot,
+	useObservedRadientAuthority,
+} from "@shared/hooks/radient-account-authority";
 import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
@@ -133,6 +136,7 @@ import {
 	showSuccessToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
+import { useQueryClient } from "@tanstack/react-query";
 import { Tag } from "lucide-react";
 import {
 	Archive,
@@ -375,6 +379,7 @@ import {
 	tailExtendDue,
 } from "../sidebar-scope-paging";
 import { sidebarScrollerSpaceIsDead } from "../sidebar-space-dead";
+import { mergeSidebarCallouts } from "../use-sidebar-callout-visit";
 import { builtinOfferSentence } from "./builtin-offer-sentence";
 import { ChatRemoteMark } from "./chat-remote-mark";
 import { ChatRowTitle } from "./chat-row-title";
@@ -2422,226 +2427,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		asksBySession,
 	]);
 	const hasNeedsYouScope = needsYouExcludedIds.size > 0;
-	const unreadCopy = markAllReadCopy(
-		sessions,
-		noticeScope,
-		hasNeedsYouScope,
-		needsYouExcludedIds,
-	);
-	const shedWidth = markAllReadShedWidth(unreadCopy.label);
-	const raiseBulkReadDeferral = useCanonicalSessionsStore(
-		(s) => s.raiseBulkReadDeferral,
-	);
-	const [clearingUnread, setClearingUnread] = useState(false);
-	const markAllReadShown =
-		unreadCopy.count > 0 &&
-		!query.trim() &&
-		desktopFeatureEnabled(capabilities.data, "completion_ack_bulk");
-	const clearUnread = async () => {
-		setClearingUnread(true);
-		try {
-			const receipt = markAllReadReceipt(
-				await markAllRead(needsYouExcludedIds),
-			);
-			if (!receipt) return;
-			const { tone, message } = receipt;
-			if (tone === "success") showSuccessToast(message);
-			else showWarningToast(message);
-		} catch (failure) {
-			/*
-			 * BOTH facts, because the question an irreversible action raises is "did it
-			 * happen?" and the transport's own translation answers a different one: a
-			 * reader told only "the backend is unreachable" has to infer the marks'
-			 * state from the rows (UX round 1, U5). Nothing moved — `markAllRead` writes
-			 * local state only from the answer's `read` bucket, so a refused request (a
-			 * background window refused by main's foreground gate, a busy store
-			 * answering 503) leaves every mark exactly where it was — and the sentence
-			 * says so rather than only reporting the transport failure.
-			 *
-			 * EXCEPT THE DEFERRAL, WHICH IS NOT A FAILURE (operator report, 2026-10-05):
-			 * a whole call refused because the marks live on other devices gets the
-			 * deferral sentence - the same words the receipt's own bucket split composes
-			 * one level down (`markAllReadDeferredSentence`) - so the class never reads
-			 * as the failure it is not. The count is the control's own set, which is the
-			 * extent the label named and the batch would have carried.
-			 */
-			if (isRemoteReceiptDeferral(failure)) {
-				/*
-				 * THE RAISE MOVED OFF THIS PANEL (agent review round 2, B2 = QA
-				 * round 2, Q3): a raiser here is a second, unmountable copy of a
-				 * message class the app draws from its always-mounted surface -
-				 * the archive guard's toast discipline bans the info raise in
-				 * this file wholesale. The panel writes the store slot and
-				 * `UndoToasts` raises the deferral's info from it - once, on the
-				 * non-error register, exactly as the direct raise did (design
-				 * round 1, D2).
-				 */
-				raiseBulkReadDeferral(unreadCopy.count);
-			} else {
-				showWarningToast(
-					t("ui.notices.chat.unread_not_cleared", {
-						reason: userFacingMessage(
-							failure,
-							t("ui.notices.chat.unread_backend_silent"),
-						),
-					}),
-				);
-			}
-		} finally {
-			setClearingUnread(false);
-		}
-	};
-	/**
-	 * Where focus goes when the control leaves the screen by succeeding.
-	 *
-	 * The control unmounts when the last mark is cleared, and a focused element
-	 * that unmounts drops focus to `<body>` — so the next Tab restarted from the
-	 * top of the panel, outside the list, which is the opposite of what a reader
-	 * who just cleared the pile wants (UX round 1, U2). Focus is handed to the
-	 * section's own disclosure instead, which is in the ring and adjacent to where
-	 * the control was.
-	 *
-	 * Guarded on `document.activeElement` rather than taken unconditionally: the
-	 * count can also reach zero while focus is somewhere else entirely (the reader
-	 * clicked a row, the feed cleared the last mark in another window), and moving
-	 * focus then would steal the cursor from wherever they actually are. `<body>`
-	 * is the signature of the unmount-drop and of nothing else here.
-	 */
-	const controlWasShown = useRef(markAllReadShown);
-	useEffect(() => {
-		if (controlWasShown.current && !markAllReadShown) {
-			const active = document.activeElement;
-			if (active === null || active === document.body) {
-				/*
-				 * The list's first row, which is where the control sat in the ring: the
-				 * section labels are not controls any more (§C1, U22), so the row the
-				 * control preceded is the adjacent stop.
-				 *
-				 * SCOPED TO THE CHATS REGION, and the scope is load-bearing: the one-scroll
-				 * change bound BOTH region refs to the merged scroller (`bindPanelRef`), so
-				 * an unscoped query answered with the ENTITY region's first stop - the
-				 * `Agents` disclosure, the first `[data-chat-row]` in the merged flow - and
-				 * focus landed on a group header instead of the row the control preceded
-				 * (`scripts/mark-all-read-control.test.mjs`, "clearing the last mark hands
-				 * focus to the list"). The region marker is the same partition the R3 work
-				 * put on this list for the rigs; the app reads it here for the same reason.
-				 */
-				listPanelRef.current
-					?.querySelector<HTMLElement>(
-						'[data-sidebar-region="chats"] [data-chat-row]',
-					)
-					?.focus();
-			}
-		}
-		controlWasShown.current = markAllReadShown;
-	}, [markAllReadShown]);
-	/**
-	 * The control, as the sibling of a section's toggle rather than inside it: a
-	 * button nested in the toggle's own button would share its hit area, so the
-	 * inner click and the outer one could not be told apart, and the arrow walk
-	 * over `[data-chat-row]` would land on a control whose activation also
-	 * collapsed the group.
-	 *
-	 * IT IS A STOP IN THAT WALK, and for the WHOLE exchange. `keyDown` moves by
-	 * calling `.focus()` on the next `[data-chat-row]`, so the stamp is what makes
-	 * this a row-scoped action a keyboard reader can reach — ArrowDown from the
-	 * Active chats disclosure stops here before the first conversation — and it
-	 * MUST NOT drop out while the request is open, because dropping it shortens the
-	 * ring to less than the DOM being walked. The stop is kept by not using
-	 * `disabled` at all (see below); the ring's order is pinned in
-	 * `scripts/mark-all-read-control.test.mjs`.
-	 */
-	const markAllReadControl: ReactNode = markAllReadShown ? (
-		<Button
-			size="sm"
-			variant="ghost"
-			data-chat-row
-			data-tour-tag="mark-all-read"
-			/*
-			 * `aria-disabled` and NOT `disabled`, which is the Older history slot's rule
-			 * and the reason it states: Chrome blurs a button the moment `disabled`
-			 * lands, so a keyboard reader who pressed Enter loses focus to `<body>` for
-			 * the length of the request and the next Tab restarts from the top of the
-			 * panel. The click is ignored while the promise is open instead, and focus —
-			 * and this ring stop — stay exactly where the reader put them.
-			 */
-			aria-disabled={clearingUnread || undefined}
-			title={unreadCopy.scope}
-			aria-description={
-				hasNeedsYouScope && noticeScope
-					? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-							chats: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
-							tokenless: t("ui.chat.sidebar.notice_read_scope"),
-						})
-					: hasNeedsYouScope
-						? t("ui.chat.sidebar.mark_all_read.needs_you_scope")
-						: noticeScope
-							? t("ui.chat.sidebar.notice_read_scope")
-							: undefined
-			}
-			onClick={() => {
-				if (clearingUnread) return;
-				void clearUnread();
-			}}
-			/*
-			 * The primitive, with exactly two overrides (design D5). Its authored hover
-			 * ground is `accent-wash`; this row's own step is `rowHover`, the state the
-			 * row family takes, and two hover grounds in one row is the inconsistency
-			 * branding § 5 asks us not to ship. The rest ink steps down to
-			 * `ink-dim` so the action and the section's count are two REGISTERS rather
-			 * than one phrase (design D3): the count is a fact at `ink-muted`/medium, the
-			 * action is a control below it and takes `ink` on hover. `ink-dim` clears
-			 * 4.5:1 on every ground in all 59 palettes.
-			 *
-			 * `shrink-0` because the action must not be squashed, and the label's
-			 * `min-w-0 truncate` below is what keeps the group's own name from being the
-			 * thing that gives way — the pair is safe only because the label ALSO sheds
-			 * with `sr-only` below the two-digit row width where it stops fitting (design
-			 * D1, D2-1).
-			 */
-			className={cn(
-				"shrink-0 text-ink-dim hover:bg-row-hover",
-				// The ladder estimates average characters. Even wider scripts
-				// must leave the heading its measured 70px plus the 4px gap.
-				noticeScope && "max-w-[calc(100cqi-74px)]",
-			)}
-		>
-			{clearingUnread ? (
-				/*
-				 * Only the GLYPH steps down while the request is open: this control is
-				 * WORKING, not unavailable, so the label holds its readable ink and the
-				 * spinner is the thing that dims (design D4). `ink-disabled` is a colour
-				 * step rather than an opacity, per § 6.
-				 */
-				<LoaderCircle
-					className="text-ink-disabled motion-safe:animate-spin"
-					aria-hidden="true"
-				/>
-			) : (
-				<CheckCheck aria-hidden="true" />
-			)}
-			{/*
-			 * The label NAMES THE NUMBER the request will carry (UX U1), and it sheds to
-			 * `sr-only` below the two-digit row width so the group's own name never breaks
-			 * to make room for it (design D1/D2-1) WITHOUT leaving the accessibility
-			 * tree: below that width the glyph, the `sr-only` label and the `sr-only`
-			 * scope suffix are the whole name, and the tooltip is the description rather
-			 * than the name (review R2-1 / UX U2-1).
-			 */}
-			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
-				{unreadCopy.label}
-			</span>
-			{/*
-			 * The rows this control reaches outside its own section, in the accessible
-			 * name as well as the tooltip. APPENDED rather than replacing the label, so
-			 * the visible text stays a prefix of the name (WCAG 2.5.3 Label in Name) —
-			 * the shape `ChatSessionStatus` uses for its own ", unread" suffix.
-			 */}
-			{unreadCopy.nameSuffix ? (
-				<span className="sr-only">{unreadCopy.nameSuffix}</span>
-			) : null}
-		</Button>
-	) : null;
 	useEffect(() => {
 		localStorage.setItem("chat-sidebar-disclosures", JSON.stringify(expanded));
 	}, [expanded]);
@@ -4591,6 +4376,261 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => sectionRows(ordinaryPagedRows, listNow, view.basis, unreadFirst),
 		[ordinaryPagedRows, listNow, view.basis, unreadFirst],
 	);
+	// A normal Inbox notice can be the sole reason a chat appears under
+	// Unread. Include those actual promotions, not off-page pins, running
+	// notices or hidden sections. A chat with a reply still counts once.
+	const callouts = sectioned.unread.filter(
+		(row) =>
+			(row.agent_unread_at_ms ?? 0) > 0 &&
+			!needsYouExcludedIds.has(row.session_id) &&
+			unreadMarkKind(row) !== "error",
+	);
+	const calloutOnly = callouts.filter(
+		(row) => !sidebarReadToken(row.attention),
+	);
+	const queryClient = useQueryClient();
+	const unreadCopy = markAllReadCopy(
+		sessions,
+		noticeScope,
+		hasNeedsYouScope,
+		needsYouExcludedIds,
+		calloutOnly,
+	);
+	const shedWidth = markAllReadShedWidth(unreadCopy.label);
+	const raiseBulkReadDeferral = useCanonicalSessionsStore(
+		(s) => s.raiseBulkReadDeferral,
+	);
+	const [clearingUnread, setClearingUnread] = useState(false);
+	const markAllReadShown =
+		unreadCopy.count > 0 &&
+		!query.trim() &&
+		desktopFeatureEnabled(capabilities.data, "completion_ack_bulk");
+	const clearUnread = async () => {
+		setClearingUnread(true);
+		try {
+			const result = await markAllRead(needsYouExcludedIds, sessions);
+			// Use the exact notice identities shown at the press. An account
+			// switch, a newer revision or a later urgent notice must survive.
+			if (
+				callouts.length &&
+				authority === radientAuthoritySnapshot(queryClient)
+			) {
+				useCanonicalSessionsStore.setState((state) => ({
+					visitedCallouts: mergeSidebarCallouts(
+						state.visitedCallouts,
+						authority,
+						callouts.map(({ session_id: id, agent_unread_at_ms: atMs }) => [
+							id,
+							{
+								atMs,
+								itemKeys: agentNotices?.[id]?.itemKeys,
+							},
+						]),
+					),
+				}));
+				result.attempted += calloutOnly.length;
+				result.cleared += calloutOnly.length;
+			}
+			const receipt = markAllReadReceipt(result);
+			if (!receipt) return;
+			const { tone, message } = receipt;
+			if (tone === "success") showSuccessToast(message);
+			else showWarningToast(message);
+		} catch (failure) {
+			/*
+			 * BOTH facts, because the question an irreversible action raises is "did it
+			 * happen?" and the transport's own translation answers a different one: a
+			 * reader told only "the backend is unreachable" has to infer the marks'
+			 * state from the rows (UX round 1, U5). Nothing moved — `markAllRead` writes
+			 * local state only from the answer's `read` bucket, so a refused request (a
+			 * background window refused by main's foreground gate, a busy store
+			 * answering 503) leaves every mark exactly where it was — and the sentence
+			 * says so rather than only reporting the transport failure.
+			 *
+			 * EXCEPT THE DEFERRAL, WHICH IS NOT A FAILURE (operator report, 2026-10-05):
+			 * a whole call refused because the marks live on other devices gets the
+			 * deferral sentence - the same words the receipt's own bucket split composes
+			 * one level down (`markAllReadDeferredSentence`) - so the class never reads
+			 * as the failure it is not. The count is the control's own set, which is the
+			 * extent the label named and the batch would have carried.
+			 */
+			if (isRemoteReceiptDeferral(failure)) {
+				/*
+				 * THE RAISE MOVED OFF THIS PANEL (agent review round 2, B2 = QA
+				 * round 2, Q3): a raiser here is a second, unmountable copy of a
+				 * message class the app draws from its always-mounted surface -
+				 * the archive guard's toast discipline bans the info raise in
+				 * this file wholesale. The panel writes the store slot and
+				 * `UndoToasts` raises the deferral's info from it - once, on the
+				 * non-error register, exactly as the direct raise did (design
+				 * round 1, D2).
+				 */
+				raiseBulkReadDeferral(unreadCopy.count - calloutOnly.length);
+			} else {
+				showWarningToast(
+					t("ui.notices.chat.unread_not_cleared", {
+						reason: userFacingMessage(
+							failure,
+							t("ui.notices.chat.unread_backend_silent"),
+						),
+					}),
+				);
+			}
+		} finally {
+			setClearingUnread(false);
+		}
+	};
+	/**
+	 * Where focus goes when the control leaves the screen by succeeding.
+	 *
+	 * The control unmounts when the last mark is cleared, and a focused element
+	 * that unmounts drops focus to `<body>` — so the next Tab restarted from the
+	 * top of the panel, outside the list, which is the opposite of what a reader
+	 * who just cleared the pile wants (UX round 1, U2). Focus is handed to the
+	 * section's own disclosure instead, which is in the ring and adjacent to where
+	 * the control was.
+	 *
+	 * Guarded on `document.activeElement` rather than taken unconditionally: the
+	 * count can also reach zero while focus is somewhere else entirely (the reader
+	 * clicked a row, the feed cleared the last mark in another window), and moving
+	 * focus then would steal the cursor from wherever they actually are. `<body>`
+	 * is the signature of the unmount-drop and of nothing else here.
+	 */
+	const controlWasShown = useRef(markAllReadShown);
+	useEffect(() => {
+		if (controlWasShown.current && !markAllReadShown) {
+			const active = document.activeElement;
+			if (active === null || active === document.body) {
+				/*
+				 * The list's first row, which is where the control sat in the ring: the
+				 * section labels are not controls any more (§C1, U22), so the row the
+				 * control preceded is the adjacent stop.
+				 *
+				 * SCOPED TO THE CHATS REGION, and the scope is load-bearing: the one-scroll
+				 * change bound BOTH region refs to the merged scroller (`bindPanelRef`), so
+				 * an unscoped query answered with the ENTITY region's first stop - the
+				 * `Agents` disclosure, the first `[data-chat-row]` in the merged flow - and
+				 * focus landed on a group header instead of the row the control preceded
+				 * (`scripts/mark-all-read-control.test.mjs`, "clearing the last mark hands
+				 * focus to the list"). The region marker is the same partition the R3 work
+				 * put on this list for the rigs; the app reads it here for the same reason.
+				 */
+				listPanelRef.current
+					?.querySelector<HTMLElement>(
+						'[data-sidebar-region="chats"] [data-chat-row]',
+					)
+					?.focus();
+			}
+		}
+		controlWasShown.current = markAllReadShown;
+	}, [markAllReadShown]);
+	/**
+	 * The control, as the sibling of a section's toggle rather than inside it: a
+	 * button nested in the toggle's own button would share its hit area, so the
+	 * inner click and the outer one could not be told apart, and the arrow walk
+	 * over `[data-chat-row]` would land on a control whose activation also
+	 * collapsed the group.
+	 *
+	 * IT IS A STOP IN THAT WALK, and for the WHOLE exchange. `keyDown` moves by
+	 * calling `.focus()` on the next `[data-chat-row]`, so the stamp is what makes
+	 * this a row-scoped action a keyboard reader can reach — ArrowDown from the
+	 * Active chats disclosure stops here before the first conversation — and it
+	 * MUST NOT drop out while the request is open, because dropping it shortens the
+	 * ring to less than the DOM being walked. The stop is kept by not using
+	 * `disabled` at all (see below); the ring's order is pinned in
+	 * `scripts/mark-all-read-control.test.mjs`.
+	 */
+	const markAllReadControl: ReactNode = markAllReadShown ? (
+		<Button
+			size="sm"
+			variant="ghost"
+			data-chat-row
+			data-tour-tag="mark-all-read"
+			/*
+			 * `aria-disabled` and NOT `disabled`, which is the Older history slot's rule
+			 * and the reason it states: Chrome blurs a button the moment `disabled`
+			 * lands, so a keyboard reader who pressed Enter loses focus to `<body>` for
+			 * the length of the request and the next Tab restarts from the top of the
+			 * panel. The click is ignored while the promise is open instead, and focus —
+			 * and this ring stop — stay exactly where the reader put them.
+			 */
+			aria-disabled={clearingUnread || undefined}
+			title={unreadCopy.scope}
+			aria-description={
+				hasNeedsYouScope && noticeScope
+					? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+							chats: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
+							tokenless: t("ui.chat.sidebar.notice_read_scope"),
+						})
+					: hasNeedsYouScope
+						? t("ui.chat.sidebar.mark_all_read.needs_you_scope")
+						: noticeScope
+							? t("ui.chat.sidebar.notice_read_scope")
+							: undefined
+			}
+			onClick={() => {
+				if (clearingUnread) return;
+				void clearUnread();
+			}}
+			/*
+			 * The primitive, with exactly two overrides (design D5). Its authored hover
+			 * ground is `accent-wash`; this row's own step is `rowHover`, the state the
+			 * row family takes, and two hover grounds in one row is the inconsistency
+			 * branding § 5 asks us not to ship. The rest ink steps down to
+			 * `ink-dim` so the action and the section's count are two REGISTERS rather
+			 * than one phrase (design D3): the count is a fact at `ink-muted`/medium, the
+			 * action is a control below it and takes `ink` on hover. `ink-dim` clears
+			 * 4.5:1 on every ground in all 59 palettes.
+			 *
+			 * `shrink-0` because the action must not be squashed, and the label's
+			 * `min-w-0 truncate` below is what keeps the group's own name from being the
+			 * thing that gives way — the pair is safe only because the label ALSO sheds
+			 * with `sr-only` below the two-digit row width where it stops fitting (design
+			 * D1, D2-1).
+			 */
+			className={cn(
+				"shrink-0 text-ink-dim hover:bg-row-hover",
+				// The ladder estimates average characters. Even wider scripts
+				// must leave the heading its measured 70px plus the 4px gap.
+				noticeScope && "max-w-[calc(100cqi-74px)]",
+			)}
+		>
+			{clearingUnread ? (
+				/*
+				 * Only the GLYPH steps down while the request is open: this control is
+				 * WORKING, not unavailable, so the label holds its readable ink and the
+				 * spinner is the thing that dims (design D4). `ink-disabled` is a colour
+				 * step rather than an opacity, per § 6.
+				 */
+				<LoaderCircle
+					className="text-ink-disabled motion-safe:animate-spin"
+					aria-hidden="true"
+				/>
+			) : (
+				<CheckCheck aria-hidden="true" />
+			)}
+			{/*
+			 * The label NAMES THE NUMBER the request will carry (UX U1), and it sheds to
+			 * `sr-only` below the two-digit row width so the group's own name never breaks
+			 * to make room for it (design D1/D2-1) WITHOUT leaving the accessibility
+			 * tree: below that width the glyph, the `sr-only` label and the `sr-only`
+			 * scope suffix are the whole name, and the tooltip is the description rather
+			 * than the name (review R2-1 / UX U2-1).
+			 */}
+			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
+				{unreadCopy.label}
+			</span>
+			{/*
+			 * The rows this control reaches outside its own section, in the accessible
+			 * name as well as the tooltip. APPENDED rather than replacing the label, so
+			 * the visible text stays a prefix of the name (WCAG 2.5.3 Label in Name) —
+			 * the shape `ChatSessionStatus` uses for its own ", unread" suffix.
+			 */}
+			{unreadCopy.nameSuffix ? (
+				<span className="sr-only">{unreadCopy.nameSuffix}</span>
+			) : null}
+		</Button>
+	) : null;
 	const drawnSections = shownSections(view).filter(
 		(key): key is ChatListSection =>
 			key !== "needs_you" && key !== "pinned" && !isEntitySection(key),
