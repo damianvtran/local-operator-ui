@@ -488,7 +488,7 @@ export const createBaseTheme = (palette: ThemePalette): Theme => {
 
 			subtitle1: {
 				fontSize: "var(--text-body)",
-				lineHeight: 1.55,
+				lineHeight: 1.5,
 				fontWeight: 600,
 			},
 			subtitle2: {
@@ -496,7 +496,7 @@ export const createBaseTheme = (palette: ThemePalette): Theme => {
 				lineHeight: 1.45,
 				fontWeight: 600,
 			},
-			body1: { fontSize: "var(--text-body)", lineHeight: 1.55 },
+			body1: { fontSize: "var(--text-body)", lineHeight: 1.5 },
 			body2: { fontSize: "var(--text-body-sm)", lineHeight: 1.45 },
 			caption: { fontSize: "var(--text-meta)", lineHeight: 1.4 },
 			overline: {

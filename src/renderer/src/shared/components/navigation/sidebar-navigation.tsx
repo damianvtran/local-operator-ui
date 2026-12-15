@@ -175,7 +175,7 @@ import { t } from "../../../../../i18n/messages";
  *
  * 260px docked (user-resizable 220-320), 56px collapsed, and the thresholds live
  * in `chat-sidebar-layout.ts` where they can be asserted. Expanded navigation
- * rows are 30px: 16px glyph, inherited body label, 8px of inline padding.
+ * rows are 30px: 16px glyph, `text-body-sm` label, 8px of inline padding.
  */
 
 type SidebarNavigationProps = Record<string, never>;

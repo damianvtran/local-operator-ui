@@ -71,11 +71,11 @@ import {
  * recipient. A right-click is deliberately NOT bound: the desktop shell owns
  * the native context menu, and a second one would fight it.
  *
- * GEOMETRY (visual refresh, 2026-11-04): 32px rows, 20px marks, 14px labels -
- * Slack's and Discord's sidebar density, one step roomier than the 30/13 the
- * docked chat sidebar uses, because this column is the page's whole navigation
- * now that it replaces the app sidebar. Every colour is a token role, so no
- * section draws its own frame.
+ * GEOMETRY (visual refresh, 2026-11-04): 32px rows, 20px marks, 13px labels via
+ * `text-body-sm` - matching the docked chat sidebar's label step with slightly
+ * roomier 32px row pitch (vs 30px), because this column is the page's whole
+ * navigation now that it replaces the app sidebar. Every colour is a token role,
+ * so no section draws its own frame.
  *
  * THREE ROW STATES, EACH WITH ITS OWN CHANNEL, so no two read alike:
  *  - selected: `rowCurrent`'s ground step + the glyph in `text-accent` (C4);

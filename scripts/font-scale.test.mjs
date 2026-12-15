@@ -52,6 +52,7 @@ const bundle = await build({
 				TERMINAL_FONT_SIZE,
 				terminalFontSize,
 			} from "./src/renderer/src/shared/themes/terminal-theme";
+			export { PELE_FONT_SIZE } from "./src/renderer/src/features/chat/components/pele-theme";
 			export {
 				THEME_VARIABLE_NAMES,
 				readSupplementTheme,
@@ -961,6 +962,21 @@ const RE_TB_PANE_HEADING =
 const RE_UNDEFINED_TEXT_LABEL = /(?<![\w-])text-label(?![\w-])/;
 const RE_MESH_PAIRING_TITLE =
 	/className="[^"]*\btext-title\b[^"]*"\s*data-testid="mesh-pairing-local-code"/;
+const RE_MERMAID_BASE_FONT_14 = /const MERMAID_BASE_FONT_SIZE = 14;/;
+const RE_HELD_SENDER_BODY =
+	/<span\s+className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"\s+dir="auto"\s*>\s*\{name\}/;
+const RE_MUI_SUBTITLE1_15 =
+	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,/;
+const RE_MUI_BODY1_15 =
+	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5\s*\},/;
+const RE_SCHEDULED_MARKDOWN_CLASS =
+	/<TeamBridgeMarkdown className="team-bridge-message-body text-body">/;
+const RE_CARD_CLOSE_FLOOR =
+	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+const RE_CARD_REVIEW_FLOOR =
+	/\.card-review\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+const RE_CARD_ERROR_FLOOR =
+	/\.card-error\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
 
 test("calibrated 100% @theme typography ramp, sidebar alignment, TeamBridge hierarchy, and 1.5 prose leading", () => {
 	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
@@ -1058,4 +1074,42 @@ test("calibrated 100% @theme typography ramp, sidebar alignment, TeamBridge hier
 		"utf8",
 	);
 	assert.match(meshPairing, RE_MESH_PAIRING_TITLE);
+
+	// Wave 1 remediation pins: diagram bases, HeldRow sender hierarchy, MUI leading,
+	// scheduled message rhythm, and approvals-overlay 10px floor at 85% zoom.
+	assert.equal(mod.PELE_FONT_SIZE, 14);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/chat/components/mermaid-diagram.tsx",
+			"utf8",
+		),
+		RE_MERMAID_BASE_FONT_14,
+	);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-held-messages.tsx",
+			"utf8",
+		),
+		RE_HELD_SENDER_BODY,
+	);
+	const baseTheme = readFileSync(
+		"src/renderer/src/shared/themes/base-theme.ts",
+		"utf8",
+	);
+	assert.match(baseTheme, RE_MUI_SUBTITLE1_15);
+	assert.match(baseTheme, RE_MUI_BODY1_15);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-scheduled.tsx",
+			"utf8",
+		),
+		RE_SCHEDULED_MARKDOWN_CLASS,
+	);
+	const cardCss = readFileSync(
+		"src/renderer/src/approvals-overlay/card.css",
+		"utf8",
+	);
+	assert.match(cardCss, RE_CARD_CLOSE_FLOOR);
+	assert.match(cardCss, RE_CARD_REVIEW_FLOOR);
+	assert.match(cardCss, RE_CARD_ERROR_FLOOR);
 });

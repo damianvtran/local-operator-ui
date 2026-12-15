@@ -889,7 +889,9 @@ export function TeamBridgeScheduledRow({
 					</p>
 				)}
 				{message.body.trim() !== "" && (
-					<TeamBridgeMarkdown>{message.body}</TeamBridgeMarkdown>
+					<TeamBridgeMarkdown className="team-bridge-message-body text-body">
+						{message.body}
+					</TeamBridgeMarkdown>
 				)}
 				{(message.attachments?.length ?? 0) > 0 && (
 					<TeamBridgeScheduledAttachments

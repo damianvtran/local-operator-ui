@@ -712,11 +712,14 @@ function HeldRow({
 				/>
 			)}
 			<div className="flex min-w-0 flex-1 flex-col gap-2">
-				<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-body-sm">
+				<div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
 					{detail.state === "loading" ? (
 						<Spinner size="sm" label={t("ui.teamBridge.holds.loading")} />
 					) : (
-						<span className="min-w-0 break-words font-medium" dir="auto">
+						<span
+							className="min-w-0 break-words font-semibold text-body"
+							dir="auto"
+						>
 							{name}
 						</span>
 					)}

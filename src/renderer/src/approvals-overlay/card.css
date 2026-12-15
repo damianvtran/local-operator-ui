@@ -121,10 +121,11 @@ html[data-opaque="1"] #approvals-card {
 	 * (design round 4, D10). `auto` absorbs the free space with or without a
 	 * visible title, and mirrors under RTL. */
 	margin-inline-start: auto;
-	/* The app's 28px control ladder; the earlier 19px button read as a tag. */
+	/* The app's 28px control ladder; the earlier 19px button read as a tag.
+	 * Floor at 10px so 85% zoom never drops action labels below legibility. */
 	min-height: 28px;
 	padding: 0 8px;
-	font-size: calc(11px * var(--lo-font-scale, 1));
+	font-size: max(10px, calc(11px * var(--lo-font-scale, 1)));
 }
 
 .card-close-x-hidden {
@@ -370,7 +371,7 @@ html[data-opaque="1"] #approvals-card {
 	width: 100%;
 	min-height: 28px;
 	padding: 4px 8px;
-	font-size: calc(11px * var(--lo-font-scale, 1));
+	font-size: max(10px, calc(11px * var(--lo-font-scale, 1)));
 }
 
 /*
@@ -431,6 +432,6 @@ html[dir="rtl"] .card-review::after {
 .card-error {
 	margin: 0 0 6px;
 	color: var(--lo-danger);
-	font-size: calc(11px * var(--lo-font-scale, 1));
+	font-size: max(10px, calc(11px * var(--lo-font-scale, 1)));
 	line-height: 1.4;
 }
