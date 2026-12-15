@@ -693,6 +693,42 @@ test("established chat metadata shelf survives rapid empty and populated destina
 	}
 });
 
+test("an Ask above the composer moves the only jump action into the shelf until the Ask leaves", async () => {
+	let jumps = 0;
+	const { container, rerender } = await mount({
+		isFarFromBottom: true,
+		cwd: "/synthetic/chat",
+		scrollToBottom: () => jumps++,
+	});
+	const jump = "[data-lo-scroll-to-bottom]";
+	const shelf = container.querySelector("[data-lo-composer-shelf]");
+	try {
+		for (const hasNewActivity of [false, true]) {
+			await rerender({ dockScrollToBottom: true, hasNewActivity });
+			assert.equal(container.querySelectorAll(jump).length, 1);
+			const button = shelf.querySelector(`button${jump}`);
+			assert.ok(button, "no floating control over the Ask actions");
+			assert.equal(button.tabIndex, 0);
+			assert.equal(
+				button.getAttribute("aria-label"),
+				hasNewActivity
+					? t("ui.chat.scroll_to_bottom.label_new_activity")
+					: t("ui.chat.scroll_to_bottom.label"),
+			);
+			await act(async () => button.click());
+		}
+		assert.equal(jumps, 2);
+		assert.ok(shelf.querySelector("[data-lo-cwd-chip]"));
+		await rerender({ dockScrollToBottom: true, isFarFromBottom: false });
+		assert.equal(container.querySelector(jump), null);
+		await rerender({ dockScrollToBottom: false });
+		assert.equal(shelf.querySelector(jump), null);
+		assert.equal(container.querySelector(`${jump} button`)?.tabIndex, 0);
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
 test("cached revisits render immediately with cached-metadata cue while cold switches gain arrival fade-in", async () => {
 	// Cached revisit mounted with Frame-1 metadata: zero arrival animation (no blink),
 	// subtle cached-metadata attribute while cached, cleared once live snapshot lands.
