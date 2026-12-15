@@ -76,6 +76,9 @@ const scrollCalls = [];
 let reduceMotion = false;
 const shims = {
 	window,
+	// The second user checkpoint uses CSS.escape in a quoted selector. jsdom
+	// has no CSS namespace; these synthetic ids contain no escapes.
+	CSS: globalThis.CSS ?? { escape: String },
 	document: window.document,
 	HTMLElement: window.HTMLElement,
 	Node: window.Node,
@@ -175,6 +178,7 @@ const bundle = await build({
 			'export { __resetWatchedRuns, watchedRunOf, writeWatchedRun } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 			/* The gap tiers as VALUES, so the report's spacing asserts against the shipped table rather than a retyped class. */
 			'export { GAP } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
+			'export { projectTurnTodos } from "./src/renderer/src/features/chat/canonical/inline-todo-model";',
 			/* The walk's bound and plan counter, so the assertions below name the shipped module. */
 			'export { ALIGN_WALK_MAX_PAGES, dbgCollapsePlanCalls } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { deriveWorkingLine, ownerInFlight } from "./src/renderer/src/features/chat/canonical/working-line-model";',
@@ -254,6 +258,7 @@ const {
 	watchedRunOf,
 	writeWatchedRun,
 	GAP,
+	projectTurnTodos,
 	ALIGN_WALK_MAX_PAGES,
 	dbgCollapsePlanCalls,
 	deriveWorkingLine,
@@ -2496,6 +2501,240 @@ const orderOf = (mounted) =>
 const barsOf = (mounted) => [
 	...mounted.container.querySelectorAll("[data-turn-summary]"),
 ];
+
+// The plan belongs to the user turn, not to each tool receipt or to the
+// session snapshot by itself. Exercise the same slots that fold the audit.
+const todoRecord = (id, args, overrides) =>
+	toolRecord(id, {
+		toolName: "todo",
+		args,
+		output: "not a machine-readable receipt",
+		...overrides,
+	});
+const planRows = (root) => [...root.querySelectorAll("[data-todo-status]")];
+const statuses = (root) => planRows(root).map((row) => row.dataset.todoStatus);
+
+test("inline todos: latest work only, independent progress disclosure, sent follow-up", async (t) => {
+	__resetTurnCollapseOpen();
+	const items = ["Group rows", "Keep headings", "Check keyboard"];
+	const before = [
+		userRecord("prompt"),
+		todoRecord("init", { op: "init", items }),
+		toolRecord("first"),
+	];
+	const mounted = await mount(t, before, { waiting: true });
+	const { container } = mounted;
+	const panel = () => container.querySelector("[data-inline-todos]");
+	const progress = () => container.querySelector("[data-todo-progress]");
+	assert.deepEqual(statuses(container), ["pending", "pending", "pending"]);
+	assert.equal(
+		panel().querySelector("h3"),
+		null,
+		"implicit phase is headerless",
+	);
+	assert.equal(panel().querySelectorAll(".lo-todo-wave > span").length, 4);
+	assert.equal(progress(), null);
+	const records = [
+		...before,
+		answerRecord("interim", { text: "Headings are ready." }),
+		todoRecord("done", { op: "done", items: items.slice(0, 2) }),
+		toolRecord("second"),
+	];
+	await mounted.render(records, { waiting: true });
+	assert.deepEqual(statuses(container), ["done", "done", "pending"]);
+	assert.equal(panel().nextElementSibling, barsOf(mounted).at(-1));
+	assert.equal(
+		panel().querySelector("[data-todo-focus]").dataset.todoFocus,
+		"live",
+	);
+	const settled = [...records, answerRecord("answer")];
+	await mounted.render(settled, {});
+	const bars = barsOf(mounted);
+	assert.equal(bars.length, 2);
+	assert.equal(container.querySelectorAll("[data-todo-progress]").length, 1);
+	assert.ok(bars[1].contains(progress()));
+	assert.equal(panel(), null);
+	assert.ok(progress().textContent.includes("2/3"));
+	const work = bars[1].querySelector("button");
+	assert.notEqual(work, progress());
+	await click(progress());
+	assert.equal(work.getAttribute("aria-expanded"), "false");
+	assert.equal(panel().previousElementSibling, bars[1]);
+	assert.equal(
+		panel().querySelector("[data-todo-focus]").dataset.todoFocus,
+		"paused",
+	);
+	assert.equal(panel().querySelector(".lo-todo-wave"), null);
+	assert.equal(
+		document
+			.getElementById(progress().getAttribute("aria-controls"))
+			.closest("section"),
+		panel(),
+	);
+	await click(work);
+	assert.ok(rowBox(mounted, "done"), "the audit is still accessible");
+	assert.equal(container.querySelectorAll("[data-inline-todos]").length, 1);
+	await click(work);
+	await mounted.render(
+		[
+			...settled,
+			userRecord("follow-up", {
+				local: true,
+				provisional: true,
+				busyEcho: true,
+			}),
+		],
+		{ waiting: true },
+	);
+	assert.equal(panel(), null);
+	assert.equal(progress().getAttribute("aria-expanded"), "false");
+	await click(progress());
+	assert.deepEqual(statuses(container), ["done", "done", "pending"]);
+});
+
+test("inline todos: authoritative partial write, all closed while live, no receipt-only plan", async (t) => {
+	const items = ["Implement", "Verify"];
+	const prompt = userRecord("request");
+	const init = todoRecord("init", { op: "init", items });
+	const partial = todoRecord(
+		"partial",
+		{ op: "done", items: [items[0], "missing"] },
+		{ isError: true },
+	);
+	const frontend = {
+		todos: [
+			{
+				name: "Todos",
+				items: [
+					{ text: items[0], status: "done" },
+					{ text: items[1], status: "pending" },
+				],
+			},
+		],
+	};
+	const live = { waiting: true, frontend };
+	const mounted = await mount(t, [prompt, init, partial], live);
+	const { container } = mounted;
+	assert.deepEqual(statuses(container), ["done", "pending"]);
+	const closed = {
+		todos: [
+			{ name: "Todos", items: items.map((text) => ({ text, status: "done" })) },
+		],
+	};
+	await mounted.render([prompt, init, partial], {
+		waiting: true,
+		frontend: closed,
+	});
+	assert.deepEqual(statuses(container), ["done", "done"]);
+	assert.equal(container.querySelector("[data-todo-focus]"), null);
+	for (const row of [
+		todoRecord("view", { op: "view" }),
+		partial,
+		{ ...init, stopped: true },
+		{ ...init, neverSent: true },
+		{ ...init, phase: "running" },
+		toolRecord("ordinary"),
+	]) {
+		await mounted.render([prompt, row], live);
+		assert.equal(
+			container.querySelector("[data-inline-todos],[data-todo-progress]"),
+			null,
+			row.id,
+		);
+	}
+});
+
+test("inline todos: parallel steps after peer update, named phases and compact expansion", async (t) => {
+	const pending = Array.from({ length: 8 }, (_, i) => `Check ${i}`);
+	const records = [
+		userRecord("prompt"),
+		todoRecord("init", {
+			op: "init",
+			phases: [
+				{ phase: "Discovery", items: ["Read", "Trace"] },
+				{ phase: "Verification", items: pending },
+			],
+		}),
+		todoRecord("done", { op: "done", phase: "Discovery" }),
+		todoRecord("first-focus", { op: "start", items: [pending[0]] }),
+		todoRecord("parallel", {
+			op: "start",
+			items: pending.slice(2, 4),
+			phase: "Verification",
+		}),
+		todoRecord("blocked", {
+			op: "block",
+			items: [pending[7]],
+			reason: "Waiting for a display",
+		}),
+		answerRecord("note"),
+		peerRecord("peer"),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const panel = mounted.container.querySelector("[data-inline-todos]");
+	assert.equal(planRows(panel).length, 6);
+	assert.equal(panel.querySelectorAll(".lo-todo-wave").length, 2);
+	assert.deepEqual(
+		[...panel.querySelectorAll("[data-todo-focus] bdi")].map(
+			(el) => el.textContent,
+		),
+		pending.slice(2, 4),
+	);
+	assert.ok(panel.textContent.includes("Waiting for a display"));
+	assert.equal(panel.querySelectorAll("h3").length, 2);
+	const expand = panel.querySelector("button");
+	await click(expand);
+	assert.equal(planRows(panel).length, 10);
+	await click(expand);
+	assert.equal(planRows(panel).length, 6);
+});
+
+test("inline todos: history snapshots keep their own phases and start selections across re-init", () => {
+	const earlier = [
+		userRecord("one"),
+		todoRecord("init", { op: "init", items: ["First", "Second"] }),
+		todoRecord("add", {
+			op: "add",
+			phase: "Test",
+			items: ["Verify", "Verify"],
+		}),
+		todoRecord("start", { op: "start", items: ["First", "Second"] }),
+		todoRecord("drop", null, { details: { op: "drop", resolved: ["First"] } }),
+		toolRecord("last"),
+	];
+	const wire = [
+		{ name: "Todos", items: [{ text: "New task", status: "done" }] },
+	];
+	const next = [
+		userRecord("two"),
+		todoRecord("new", { op: "init", items: ["New task"] }),
+	];
+	const { plans } = projectTurnTodos([...earlier, ...next], wire);
+	assert.deepEqual(
+		plans.map(({ anchor, owner, plan }) => [
+			owner,
+			anchor,
+			plan.doneTodos,
+			plan.droppedTodos,
+			plan.totalTodos,
+		]),
+		[
+			["one", "last", 0, 1, 3],
+			["two", "new", 1, 0, 1],
+		],
+	);
+	assert.equal(plans[0].plan.todos[0].items[0].active, false);
+	assert.equal(plans[0].plan.todos[0].items[1].active, true);
+	assert.equal(plans[0].plan.todos[1].name, "Test");
+	assert.equal(
+		projectTurnTodos(
+			[...earlier, next[0], todoRecord("view", { op: "view" })],
+			wire,
+		).plans[0].plan.totalTodos,
+		3,
+		"unrelated session data must not replace the first turn",
+	);
+});
 
 test("a pinned row between two hidden spans stays BETWEEN their bars, before and after a press", async (t) => {
 	/*
