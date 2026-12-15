@@ -7,6 +7,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -2390,5 +2391,452 @@ test("U1 + R3-4: physical Ctrl vs Cmd preservation on macOS, dirty draft isolati
 	} finally {
 		cleanupShared();
 		cleanupGroup();
+	}
+});
+
+test("macOS .app launches via /usr/bin/open -g -n -a with 0600 --control-key-file, tracks real ownedPid, recovers restart-intent, and keeps standalone scripts on direct spawn", async () => {
+	const { host, cleanup } = await loadModules();
+	let macManager = null;
+	let standaloneManager = null;
+	const launchedRealChildren = [];
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const homeDir = join(dir, "home");
+			const logFile = join(dir, "macos-ls-events.ndjson");
+			const triggerQuitFile = join(dir, "trigger-tcc-quit");
+
+			// Packaged outer Electron .app carrying bundled Local Operator Computer.app
+			const outerApp = join(dir, "Local Operator.app");
+			const resourcesPath = join(outerApp, "Contents", "Resources");
+			mkdirSync(resourcesPath, { recursive: true });
+			const bundledCompanionApp = join(
+				outerApp,
+				"Contents",
+				"Helpers",
+				"Local Operator Computer.app",
+			);
+			const bundledExecDir = join(bundledCompanionApp, "Contents", "MacOS");
+			mkdirSync(bundledExecDir, { recursive: true });
+			const bundledExec = join(bundledExecDir, "LocalOperatorComputer");
+			writeFileSync(
+				bundledExec,
+				`#!${process.execPath}
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const argv = process.argv.slice(2);
+const flagValue = (name) => {
+  const idx = argv.indexOf(name);
+  return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : null;
+};
+const configDir = flagValue("--config-dir") || process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+
+const tokenFile = flagValue("--control-key-file");
+let controlKey = "";
+if (tokenFile && existsSync(tokenFile)) {
+  controlKey = readFileSync(tokenFile, "utf8").trim();
+  rmSync(tokenFile, { force: true });
+} else {
+  controlKey = process.env.LOCAL_OPERATOR_COMPUTER_CONTROL_KEY || "";
+}
+
+const instanceId = randomUUID();
+const sessionKey = "9".repeat(64);
+const logFile = ${JSON.stringify(logFile)};
+const triggerQuitFile = ${JSON.stringify(triggerQuitFile)};
+const log = (obj) => appendFileSync(logFile, JSON.stringify(obj) + "\\n");
+
+log({
+  kind: "boot",
+  pid: process.pid,
+  instanceId,
+  controlKey,
+  managedFlag: argv.includes("--managed"),
+  managedEnv: process.env.LOCAL_OPERATOR_COMPUTER_MANAGED || "",
+  envHadControlKey: Boolean(process.env.LOCAL_OPERATOR_COMPUTER_CONTROL_KEY),
+  argv,
+});
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    const okWrap = (result) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result }));
+    };
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: "darwin", arch: process.arch, app_version: "0.76.14", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      okWrap({
+        platform: "darwin", arch: process.arch, app_version: "0.76.14",
+        capabilities: ["ax", "hud", "voice"],
+        permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+        frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+      });
+      return;
+    }
+    if ((req.headers["x-local-operator-computer-control-key"] || "") !== controlKey) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: false, error: { code: "source_forbidden", message: "forbidden", retryable: false } }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      okWrap({ events: [], latest_seq: 0 });
+      return;
+    }
+    if (req.url === "/voice/toggle") {
+      okWrap({ enabled: Boolean(env.params?.enabled), session_id: env.params?.binding_id || "hud-ls" });
+      return;
+    }
+    okWrap({ ok: true });
+  });
+});
+
+process.on("SIGTERM", () => {
+  log({ kind: "sigterm", pid: process.pid, instanceId });
+  try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 100).unref();
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: "darwin", arch: process.arch, app_version: "0.76.14",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+
+  // On first boot, watch for the simulated OS TCC quit trigger file.
+  if (!argv.includes("--after-tcc-restart")) {
+    const quitPoll = setInterval(() => {
+      if (!existsSync(triggerQuitFile)) return;
+      clearInterval(quitPoll);
+      writeFileSync(
+        join(runDir, "restart-intent.json"),
+        JSON.stringify({
+          reason: "after_tcc_restart",
+          old_instance_id: instanceId,
+          requested_at: Date.now() / 1000,
+        }),
+        { mode: 0o600 },
+      );
+      try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+      server.close(() => process.exit(0));
+    }, 30);
+    quitPoll.unref();
+  }
+});
+`,
+				"utf8",
+			);
+			chmodSync(bundledExec, 0o755);
+
+			const stubCodesign = (cmd, args) => {
+				if (cmd === "/usr/bin/codesign" && args.includes("--verify")) {
+					return { status: 0, stdout: "", stderr: "" };
+				}
+				if (cmd === "/usr/bin/codesign" && args.includes("-dvv")) {
+					return {
+						status: 0,
+						stdout: "",
+						stderr: "CDHash=fedcba9876543210fedcba9876543210fedcba98\n",
+					};
+				}
+				return { status: 0, stdout: "", stderr: "" };
+			};
+
+			const spawnCalls = [];
+			const observedTokens = [];
+			const spySpawn = (command, args, opts) => {
+				spawnCalls.push({ command, args: [...args], opts });
+				if (command === "/usr/bin/open") {
+					const appIdx = args.indexOf("-a");
+					const bundlePath = appIdx >= 0 ? args[appIdx + 1] : "";
+					const argsIdx = args.indexOf("--args");
+					const appArgs = argsIdx >= 0 ? args.slice(argsIdx + 1) : [];
+					const tokenIdx = appArgs.indexOf("--control-key-file");
+					const tokenPath = tokenIdx >= 0 ? appArgs[tokenIdx + 1] : "";
+					assert.ok(
+						tokenPath,
+						"macOS .app launch must pass --control-key-file",
+					);
+					assert.equal(
+						existsSync(tokenPath),
+						true,
+						"one-shot control token file must exist before /usr/bin/open runs",
+					);
+					const mode = statSync(tokenPath).mode & 0o777;
+					const token = readFileSync(tokenPath, "utf8").trim();
+					observedTokens.push({ tokenPath, mode, token });
+
+					// Propagate ONLY explicit `--env` pairs to mimic LaunchServices isolation
+					// (never inheriting parent LOCAL_OPERATOR_COMPUTER_CONTROL_KEY!).
+					const lsEnv = { PATH: process.env.PATH };
+					for (let i = 0; i < args.length; i += 1) {
+						if (args[i] === "--env" && i + 1 < args.length) {
+							const kv = args[i + 1];
+							const eq = kv.indexOf("=");
+							if (eq > 0) {
+								lsEnv[kv.slice(0, eq)] = kv.slice(eq + 1);
+							}
+						}
+					}
+					const realExec = join(
+						bundlePath,
+						"Contents",
+						"MacOS",
+						"LocalOperatorComputer",
+					);
+					const realChild = spawn(process.execPath, [realExec, ...appArgs], {
+						env: lsEnv,
+						stdio: ["ignore", "ignore", "ignore"],
+					});
+					launchedRealChildren.push(realChild);
+
+					// Return a short-lived process that exits 0 immediately, exactly like `/usr/bin/open`.
+					return spawn(process.execPath, ["-e", "process.exit(0)"], {
+						stdio: ["ignore", "pipe", "pipe"],
+					});
+				}
+				return spawn(command, args, opts);
+			};
+
+			macManager = new host.ComputerHostManager({
+				isPackaged: true,
+				platform: "darwin",
+				arch: process.arch,
+				resourcesPath,
+				appVersion: "0.76.14",
+				home: homeDir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: configDir },
+				execRunner: stubCodesign,
+				spawnImpl: spySpawn,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+
+			const started = await macManager.start();
+			assert.equal(started, true);
+			assert.equal(spawnCalls.length, 1);
+
+			const stagedAppPath = host.macosStagedAppPath(homeDir);
+			assert.equal(spawnCalls[0].command, "/usr/bin/open");
+			assert.deepEqual(spawnCalls[0].args.slice(0, 4), [
+				"-g",
+				"-n",
+				"-a",
+				stagedAppPath,
+			]);
+			assert.equal(
+				spawnCalls[0].args.includes("LOCAL_OPERATOR_COMPUTER_MANAGED=1"),
+				true,
+			);
+			assert.equal(spawnCalls[0].args.includes("--args"), true);
+			assert.equal(spawnCalls[0].args.includes("--config-dir"), true);
+			assert.equal(spawnCalls[0].args.includes("--control-key-file"), true);
+			assert.equal(spawnCalls[0].args.includes("--managed"), true);
+
+			// Token file MUST be 0600, contain a 64-hex controlKey, NEVER appear in argv, and be consumed.
+			assert.equal(observedTokens.length, 1);
+			assert.equal(observedTokens[0].mode, 0o600);
+			assert.match(observedTokens[0].token, /^[0-9a-f]{64}$/);
+			assert.equal(
+				spawnCalls[0].args.join(" ").includes(observedTokens[0].token),
+				false,
+				"private controlKey MUST NEVER appear anywhere in /usr/bin/open argv",
+			);
+			assert.equal(
+				existsSync(observedTokens[0].tokenPath),
+				false,
+				"one-shot control token file must be unlinked after consumption",
+			);
+
+			// Authenticated direct_ui RPC must succeed using the controlKey delivered via 0600 file!
+			const voiceRes = await macManager.toggleVoice({
+				enabled: true,
+				bindingId: "hud-ls",
+			});
+			assert.equal(voiceRes.enabled, true);
+			assert.equal(voiceRes.sessionId, "hud-ls");
+
+			const firstInstanceId = macManager.getStatusSnapshot().instanceId;
+			assert.ok(firstInstanceId);
+
+			// Simulate macOS TCC quit: trigger restart-intent.json + exit on real ownedPid.
+			// Health/PID monitor MUST detect dead ownedPid and respawn ONCE via /usr/bin/open!
+			writeFileSync(triggerQuitFile, "quit", "utf8");
+			const respawnDeadline = Date.now() + 5_000;
+			while (Date.now() < respawnDeadline) {
+				const curId = macManager.getStatusSnapshot().instanceId;
+				if (
+					curId &&
+					curId !== firstInstanceId &&
+					macManager.getStatusSnapshot().running
+				) {
+					break;
+				}
+				await new Promise((r) => setTimeout(r, 60));
+			}
+			assert.equal(macManager.getStatusSnapshot().running, true);
+			assert.notEqual(
+				macManager.getStatusSnapshot().instanceId,
+				firstInstanceId,
+			);
+			assert.equal(spawnCalls.length, 2);
+			assert.equal(spawnCalls[1].command, "/usr/bin/open");
+			assert.equal(spawnCalls[1].args.includes("--after-tcc-restart"), true);
+			assert.equal(observedTokens.length, 2);
+			assert.equal(observedTokens[1].mode, 0o600);
+			assert.equal(
+				observedTokens[1].token,
+				observedTokens[0].token,
+				"Respawned macOS companion must preserve private controlKey via fresh 0600 file",
+			);
+			assert.equal(
+				spawnCalls[1].args.join(" ").includes(observedTokens[1].token),
+				false,
+				"Respawn argv MUST NEVER leak private controlKey",
+			);
+
+			const bootsBeforeStop = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l))
+				.filter((e) => e.kind === "boot");
+			assert.equal(bootsBeforeStop.length, 2);
+			assert.equal(bootsBeforeStop[0].envHadControlKey, false);
+			assert.equal(bootsBeforeStop[0].managedFlag, true);
+			assert.equal(bootsBeforeStop[0].managedEnv, "1");
+			assert.equal(
+				bootsBeforeStop[1].controlKey,
+				bootsBeforeStop[0].controlKey,
+			);
+			const secondPid = bootsBeforeStop[1].pid;
+
+			// Clean stop({ force: true }) MUST SIGTERM the real ownedPid and wait for exit.
+			await macManager.stop({ force: true });
+			let aliveAfterStop = true;
+			try {
+				process.kill(secondPid, 0);
+			} catch (err) {
+				aliveAfterStop = err?.code !== "ESRCH";
+			}
+			assert.equal(
+				aliveAfterStop,
+				false,
+				"stop({ force: true }) must terminate the real LaunchServices-launched ownedPid",
+			);
+			const entriesAfterStop = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l));
+			assert.equal(
+				entriesAfterStop.some(
+					(e) => e.kind === "sigterm" && e.pid === secondPid,
+				),
+				true,
+				"stop() must deliver SIGTERM to the real ownedPid",
+			);
+
+			// Standalone mock script (non-.app path) even on platform="darwin" MUST still spawn directly!
+			const standaloneConfigDir = join(dir, "standalone-config");
+			mkdirSync(join(standaloneConfigDir, "run", "computer-use"), {
+				recursive: true,
+			});
+			const standaloneScript = join(dir, "fake-standalone-darwin.mjs");
+			writeFileSync(
+				standaloneScript,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const instanceId = "55555555-5555-4555-8555-555555555555";
+const server = createServer((req, res) => {
+  res.writeHead(200, { "content-type": "application/json" });
+  if (req.url === "/health") {
+    res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: "darwin", arch: process.arch, app_version: "0.76.14", capabilities: ["ax"] }));
+    return;
+  }
+  if (req.url === "/status") {
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: "r", ok: true, result: { platform: "darwin", arch: process.arch, app_version: "0.76.14", capabilities: ["ax"], permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" }, frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0 } }));
+    return;
+  }
+  res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: "r", ok: true, result: { events: [], latest_seq: 0 } }));
+});
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: "8".repeat(64),
+    platform: "darwin", arch: process.arch, app_version: "0.76.14",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(standaloneScript, 0o755);
+
+			const standaloneSpawns = [];
+			standaloneManager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath,
+				appVersion: "0.76.14",
+				home: homeDir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: standaloneConfigDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: standaloneScript,
+				},
+				spawnImpl: (cmd, args, opts) => {
+					standaloneSpawns.push({ cmd, args: [...args], opts });
+					return spawn(cmd, args, opts);
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await standaloneManager.start(), true);
+			assert.equal(standaloneSpawns.length, 1);
+			assert.equal(
+				standaloneSpawns[0].cmd,
+				standaloneScript,
+				"Standalone mock script must spawn directly without /usr/bin/open",
+			);
+			assert.match(
+				String(
+					standaloneSpawns[0].opts?.env?.LOCAL_OPERATOR_COMPUTER_CONTROL_KEY ??
+						"",
+				),
+				/^[0-9a-f]{64}$/,
+			);
+		});
+	} finally {
+		if (standaloneManager) await standaloneManager.stop({ force: true });
+		if (macManager) await macManager.stop({ force: true });
+		for (const child of launchedRealChildren) {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+		cleanup();
 	}
 });

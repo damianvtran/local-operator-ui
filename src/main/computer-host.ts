@@ -11,8 +11,9 @@
  *    so TCC grants survive outer Electron app updates while never mutating the
  *    signed outer `.app`.
  * 3. `controlKey` (sent via `X-Local-Operator-Computer-Control-Key`) is minted
- *    in main, passed exclusively to our spawned child via private env, and
- *    NEVER crosses IPC to any renderer or lands in `host.json`.
+ *    in main, passed exclusively to our spawned child via private env (direct
+ *    spawn) or a `0600` one-shot `--control-key-file` (macOS LaunchServices
+ *    `.app` launch), and NEVER crosses argv, IPC to any renderer, or `host.json`.
  * 4. Zero startup/spawn/mic/hotkey in headless or `--lo-launch-probe` runs.
  * 5. Direct HUD voice relay posts to `/v1/desktop/voice/utterance` preserving
  *    V7 ("voice never approves") and V13 (dashed UUID `request_id`, session
@@ -66,6 +67,10 @@ const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
 const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
 const RESTART_INTENT_FILENAME = "restart-intent.json";
 const RESTART_INTENT_MAX_AGE_S = 60;
+const MACOS_APP_EXECUTABLE_RE = /\.app[/\\]Contents[/\\]MacOS[/\\][^/\\]+$/;
+const LAUNCH_SERVICES_HEALTH_TIMEOUT_MS = 8_000;
+const DIRECT_SPAWN_HEALTH_TIMEOUT_MS = 5_000;
+const PID_WATCH_INTERVAL_MS = 500;
 const TRAILING_SLASH_RE = /\/$/;
 const DIRECT_POLL_ACTIVE_MS = 150;
 const DIRECT_POLL_IDLE_MS = 300;
@@ -249,6 +254,39 @@ function clearRestartIntent(env: NodeJS.ProcessEnv = process.env): void {
 	} catch {
 		// Best effort when no intent exists.
 	}
+}
+
+/** Check whether a numeric POSIX PID still refers to a live process via signal 0. */
+function isProcessAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		// EPERM indicates the process exists under another uid; ESRCH means it exited.
+		return code === "EPERM";
+	}
+}
+
+/**
+ * Write a `0600` one-shot control token file under `<configDir>/run/computer-use/`
+ * using `flag: "wx"` so it is atomically owner-only from creation and never
+ * leaks `controlKey` into `/usr/bin/open` argv or process listings.
+ */
+function writeOneShotControlTokenFile(
+	configDir: string,
+	controlKey: string,
+): string {
+	const runDir = join(configDir, "run", "computer-use");
+	mkdirSync(runDir, { recursive: true, mode: 0o700 });
+	const tokenPath = join(runDir, `control-token-${randomUUID()}`);
+	writeFileSync(tokenPath, controlKey, {
+		encoding: "utf8",
+		mode: 0o600,
+		flag: "wx",
+	});
+	return tokenPath;
 }
 
 /** Wrap raw 16-bit mono PCM bytes in a minimal 44-byte RIFF/WAVE header if not already WAV. */
@@ -873,6 +911,7 @@ export interface ComputerHostManagerOptions {
 	onStatusChange?: (status: ComputerCompanionStatus) => void;
 	onShortcutChange?: (state: ComputerShortcutState) => void;
 	execRunner?: ExecRunner;
+	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
 }
 
@@ -913,6 +952,7 @@ export class ComputerHostManager {
 	private readonly onStatusChange?: (status: ComputerCompanionStatus) => void;
 	private readonly onShortcutChange?: (state: ComputerShortcutState) => void;
 	private readonly execRunner: ExecRunner;
+	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
 
 	/** Process-bound private direct-control key — NEVER exposed to renderer or host.json. */
@@ -920,10 +960,14 @@ export class ComputerHostManager {
 	private child: ChildProcess | null = null;
 	private bundledPath: string | null = null;
 	private stagedPath: string | null = null;
+	private stagedBundlePath: string | null = null;
 	private executablePath: string | null = null;
 	private ownedInstanceId: string | null = null;
+	private ownedPid: number | null = null;
+	private pendingControlTokenPath: string | null = null;
 	private stopping = false;
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
+	private pidWatchTimer: ReturnType<typeof setInterval> | null = null;
 	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
 	private directPollRunning = false;
 	private lastDirectEventSeq = 0;
@@ -963,6 +1007,7 @@ export class ComputerHostManager {
 		this.onStatusChange = options.onStatusChange;
 		this.onShortcutChange = options.onShortcutChange;
 		this.execRunner = options.execRunner ?? defaultExecRunner;
+		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
 		this.controlKey = randomBytes(32).toString("hex");
@@ -1014,7 +1059,9 @@ export class ComputerHostManager {
 	}
 
 	/** Locate and (on macOS) atomically stage the companion, then spawn it. */
-	async start(options: { afterTccRestart?: boolean } = {}): Promise<boolean> {
+	async start(
+		options: { afterTccRestart?: boolean; noHotkey?: boolean } = {},
+	): Promise<boolean> {
 		this.bundledPath = resolveBundledCompanionPath({
 			platform: this.platform,
 			isPackaged: this.isPackaged,
@@ -1040,12 +1087,14 @@ export class ComputerHostManager {
 					requireSignature: this.isPackaged,
 				});
 				this.stagedPath = staged.stagedAppPath;
+				this.stagedBundlePath = staged.stagedAppPath;
 				this.executablePath = staged.executablePath;
 				this.log.info(
 					`[computer] staged macOS companion at ${staged.stagedAppPath} (updated=${staged.updated})`,
 				);
 			} else {
 				this.stagedPath = this.bundledPath;
+				this.stagedBundlePath = null;
 				this.executablePath = this.bundledPath;
 			}
 		} catch (error) {
@@ -1058,10 +1107,229 @@ export class ComputerHostManager {
 			return false;
 		}
 
-		// Spawn companion with private control key passed ONLY via child env.
-		const args: string[] = ["--config-dir", quickSendConfigDir(this.env)];
+		const launched = await this.spawnCompanion(options);
+		if (!launched.ok) {
+			return false;
+		}
+
+		let ready = false;
+		try {
+			ready = await this.waitForHealth(
+				launched.mode === "launchservices"
+					? LAUNCH_SERVICES_HEALTH_TIMEOUT_MS
+					: DIRECT_SPAWN_HEALTH_TIMEOUT_MS,
+				launched,
+			);
+		} finally {
+			// Best-effort cleanup of one-shot control token file if the companion
+			// never started or failed before consuming it.
+			this.cleanupPendingControlToken();
+		}
+
+		if (ready) {
+			this.lastDirectEventSeq = 0;
+			this.ackedDirectEventSeq = 0;
+			this.startHealthMonitor();
+			if (launched.mode === "launchservices") {
+				this.startPidWatch();
+			}
+			await this.syncShortcutToCompanion();
+			this.startDirectEventPoller();
+			await this.refreshStatus();
+		} else if (launched.mode === "launchservices") {
+			this.ownedPid = null;
+			this.ownedInstanceId = null;
+		}
+		return ready;
+	}
+
+	private cleanupPendingControlToken(): void {
+		const tokenPath = this.pendingControlTokenPath;
+		this.pendingControlTokenPath = null;
+		if (!tokenPath) return;
+		try {
+			rmSync(tokenPath, { force: true });
+		} catch {
+			// Companion normally unlinks the one-shot token file on boot.
+		}
+	}
+
+	/**
+	 * Spawn the companion process.
+	 *
+	 * On macOS, when launching a real staged `.app` bundle (`.../*.app/Contents/MacOS/...`),
+	 * launch via LaunchServices (`/usr/bin/open -g -n -a <bundlePath> --args ...`) rather
+	 * than direct `fork`/`exec` so macOS TCC attributes Accessibility, Input Monitoring,
+	 * and Screen Recording grants to `Local Operator Computer.app` as its own Responsible
+	 * Process instead of attributing them to the outer Electron process. The private
+	 * `controlKey` is passed via a `0600` one-shot `--control-key-file` (NEVER in argv).
+	 *
+	 * Standalone mock scripts (unit tests) and Windows/Linux native binaries spawn
+	 * directly with `controlKey` in private child env.
+	 */
+	private async spawnCompanion(
+		options: { afterTccRestart?: boolean; noHotkey?: boolean } = {},
+	): Promise<
+		| {
+				ok: true;
+				mode: "launchservices";
+				previousInstanceId: string | null;
+				launchStartedAtS: number;
+				tokenPath: string;
+		  }
+		| { ok: true; mode: "direct" }
+		| { ok: false }
+	> {
+		const executablePath = this.executablePath;
+		if (!executablePath) return { ok: false };
+
+		const configDir = quickSendConfigDir(this.env);
+		const useLaunchServices =
+			this.platform === "darwin" &&
+			MACOS_APP_EXECUTABLE_RE.test(executablePath) &&
+			this.stagedBundlePath !== null &&
+			existsSync(this.stagedBundlePath);
+
+		if (useLaunchServices && this.stagedBundlePath) {
+			const bundlePath = this.stagedBundlePath;
+			const previousInstanceId =
+				readHostDiscoveryRecord(this.env)?.instance_id ?? null;
+			const launchStartedAtS = Date.now() / 1000;
+			let tokenPath: string;
+			try {
+				tokenPath = writeOneShotControlTokenFile(configDir, this.controlKey);
+			} catch (error) {
+				this.log.error(
+					"[computer] failed to write one-shot control token file",
+					error,
+				);
+				this.updateStatus(
+					this.buildOfflineStatus(
+						error instanceof Error ? error.message : String(error),
+					),
+				);
+				return { ok: false };
+			}
+			this.pendingControlTokenPath = tokenPath;
+
+			const companionArgs: string[] = [
+				"--config-dir",
+				configDir,
+				"--control-key-file",
+				tokenPath,
+				"--managed",
+			];
+			if (options.afterTccRestart) {
+				companionArgs.push("--after-tcc-restart");
+			}
+			if (options.noHotkey) {
+				companionArgs.push("--no-hotkey");
+			}
+
+			// `/usr/bin/open -g -n -a <bundlePath>` launches via LaunchServices so macOS
+			// TCC attributes permissions to `Local Operator Computer.app` itself.
+			// `--env LOCAL_OPERATOR_COMPUTER_MANAGED=1` preserves managed-mode semantics
+			// alongside `--managed`; `controlKey` NEVER enters argv or `--env`.
+			const openArgs: string[] = [
+				"-g",
+				"-n",
+				"-a",
+				bundlePath,
+				"--env",
+				`${MANAGED_ENV}=1`,
+				"--args",
+				...companionArgs,
+			];
+
+			this.child = null;
+			this.ownedPid = null;
+			this.ownedInstanceId = null;
+
+			const openChild = this.spawnImpl
+				? this.spawnImpl("/usr/bin/open", openArgs, {
+						stdio: ["ignore", "pipe", "pipe"],
+					})
+				: spawn("/usr/bin/open", openArgs, {
+						stdio: ["ignore", "pipe", "pipe"],
+					});
+
+			const openOutcome = await new Promise<{ ok: boolean; error?: string }>(
+				(resolvePromise) => {
+					let settled = false;
+					const stderrChunks: Buffer[] = [];
+					openChild.stderr?.on("data", (chunk: Buffer | string) => {
+						if (stderrChunks.length < 16) {
+							stderrChunks.push(
+								typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+							);
+						}
+					});
+					const finish = (result: { ok: boolean; error?: string }) => {
+						if (settled) return;
+						settled = true;
+						clearTimeout(timer);
+						resolvePromise(result);
+					};
+					const timer = setTimeout(() => {
+						finish({
+							ok: false,
+							error: "LaunchServices /usr/bin/open timed out",
+						});
+					}, 5_000);
+					timer.unref?.();
+					openChild.once("error", (err) => {
+						finish({ ok: false, error: err.message });
+					});
+					openChild.once("exit", (code, signal) => {
+						if (code === 0) {
+							// `/usr/bin/open` exits 0 immediately once LaunchServices accepts
+							// the launch; do NOT treat this as the companion exiting.
+							finish({ ok: true });
+							return;
+						}
+						const stderrText = Buffer.concat(stderrChunks)
+							.toString("utf8")
+							.trim();
+						finish({
+							ok: false,
+							error:
+								stderrText ||
+								`/usr/bin/open exited with code=${code ?? "null"} signal=${signal ?? "null"}`,
+						});
+					});
+				},
+			);
+
+			if (!openOutcome.ok) {
+				this.cleanupPendingControlToken();
+				this.log.error(
+					`[computer] LaunchServices open failed: ${openOutcome.error ?? "unknown error"}`,
+				);
+				this.updateStatus(
+					this.buildOfflineStatus(
+						openOutcome.error ?? "LaunchServices launch failed",
+					),
+				);
+				return { ok: false };
+			}
+
+			return {
+				ok: true,
+				mode: "launchservices",
+				previousInstanceId,
+				launchStartedAtS,
+				tokenPath,
+			};
+		}
+
+		// Direct spawn (Windows/Linux native binaries and standalone dev/test mocks):
+		// pass private control key ONLY via child env.
+		const args: string[] = ["--config-dir", configDir];
 		if (options.afterTccRestart) {
 			args.push("--after-tcc-restart");
+		}
+		if (options.noHotkey) {
+			args.push("--no-hotkey");
 		}
 		const childEnv: NodeJS.ProcessEnv = {
 			...this.env,
@@ -1069,70 +1337,124 @@ export class ComputerHostManager {
 			[MANAGED_ENV]: "1",
 		};
 
-		const child = spawn(this.executablePath, args, {
-			env: childEnv,
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-		});
+		const child = this.spawnImpl
+			? this.spawnImpl(executablePath, args, {
+					env: childEnv,
+					stdio: ["ignore", "pipe", "pipe"],
+					windowsHide: true,
+				})
+			: spawn(executablePath, args, {
+					env: childEnv,
+					stdio: ["ignore", "pipe", "pipe"],
+					windowsHide: true,
+				});
 		this.child = child;
+		this.ownedPid = child.pid ?? null;
 		child.on("exit", (code, signal) => {
-			this.log.info(
-				`[computer] companion exited (code=${code ?? "null"}, signal=${signal ?? "null"})`,
-			);
 			if (this.child === child) {
 				const exitedInstanceId = this.ownedInstanceId;
-				this.child = null;
-				this.ownedInstanceId = null;
-				this.bindingSessions.clear();
-				this.pendingBinds.clear();
-				this.stopDirectEventPoller();
-				this.updateStatus(this.buildOfflineStatus());
-
-				// U4 durable OS-quit restart handoff: if macOS TCC terminated our owned
-				// companion after it persisted `restart-intent.json`, atomically claim &
-				// consume the intent once and spawn ONE replacement with preserved controlKey.
-				if (!this.stopping && !this.restartInFlight && exitedInstanceId) {
-					const intent = consumeRestartIntent(exitedInstanceId, this.env);
-					if (intent) {
-						void this.respawnFromIntent(intent).catch((error) => {
-							this.log.warn(
-								`[computer] durable restart-intent respawn failed: ${String(error)}`,
-							);
-						});
-					}
-				}
+				this.handleOwnedCompanionExit(
+					exitedInstanceId,
+					`code=${code ?? "null"}, signal=${signal ?? "null"}`,
+				);
+			} else {
+				this.log.info(
+					`[computer] companion exited (code=${code ?? "null"}, signal=${signal ?? "null"})`,
+				);
 			}
 		});
 		child.on("error", (err) => {
 			this.log.error("[computer] companion spawn error", err);
 			if (this.child === child) {
 				this.child = null;
+				this.ownedPid = null;
 				this.ownedInstanceId = null;
 				this.stopDirectEventPoller();
+				this.stopPidWatch();
 				this.updateStatus(this.buildOfflineStatus(err.message));
 			}
 		});
-
-		const ready = await this.waitForHealth(5_000);
-		if (ready) {
-			this.lastDirectEventSeq = 0;
-			this.ackedDirectEventSeq = 0;
-			this.startHealthMonitor();
-			await this.syncShortcutToCompanion();
-			this.startDirectEventPoller();
-			await this.refreshStatus();
-		}
-		return ready;
+		return { ok: true, mode: "direct" };
 	}
 
-	private async waitForHealth(timeoutMs: number): Promise<boolean> {
+	private handleOwnedCompanionExit(
+		exitedInstanceId: string | null,
+		detail: string,
+	): void {
+		this.log.info(`[computer] companion exited (${detail})`);
+		this.child = null;
+		this.ownedPid = null;
+		this.ownedInstanceId = null;
+		this.bindingSessions.clear();
+		this.pendingBinds.clear();
+		this.stopDirectEventPoller();
+		this.stopPidWatch();
+		this.updateStatus(this.buildOfflineStatus());
+
+		// U4 durable OS-quit restart handoff: if macOS TCC terminated our owned
+		// companion after it persisted `restart-intent.json`, atomically claim &
+		// consume the intent once and spawn ONE replacement with preserved controlKey.
+		if (!this.stopping && !this.restartInFlight && exitedInstanceId) {
+			const intent = consumeRestartIntent(exitedInstanceId, this.env);
+			if (intent) {
+				void this.respawnFromIntent(intent).catch((error) => {
+					this.log.warn(
+						`[computer] durable restart-intent respawn failed: ${String(error)}`,
+					);
+				});
+			}
+		}
+	}
+
+	/**
+	 * Verify liveness of a LaunchServices-launched companion via `process.kill(pid, 0)`.
+	 * Returns `false` if the companion died and exit handling was triggered.
+	 */
+	private checkOwnedPidLiveness(): boolean {
+		if (this.child !== null || this.ownedPid === null) {
+			return true;
+		}
+		if (isProcessAlive(this.ownedPid)) {
+			return true;
+		}
+		const deadPid = this.ownedPid;
+		const exitedInstanceId = this.ownedInstanceId;
+		this.handleOwnedCompanionExit(
+			exitedInstanceId,
+			`pid=${deadPid} no longer alive`,
+		);
+		return false;
+	}
+
+	private async waitForHealth(
+		timeoutMs: number,
+		launch:
+			| {
+					mode: "launchservices";
+					previousInstanceId: string | null;
+					launchStartedAtS: number;
+					tokenPath: string;
+			  }
+			| { mode: "direct" },
+	): Promise<boolean> {
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
+			if (launch.mode === "direct" && this.child === null) {
+				return false;
+			}
 			const record = readHostDiscoveryRecord(this.env);
-			if (
-				record &&
-				(this.child?.pid == null || record.pid === this.child.pid)
-			) {
+			const matchesLaunch =
+				record !== null &&
+				(launch.mode === "direct"
+					? this.child?.pid == null || record.pid === this.child.pid
+					: record.instance_id !== launch.previousInstanceId &&
+						record.started_at >= launch.launchStartedAtS - 2 &&
+						Number.isInteger(record.pid) &&
+						record.pid > 0 &&
+						isProcessAlive(record.pid) &&
+						!existsSync(launch.tokenPath));
+
+			if (record && matchesLaunch) {
 				try {
 					const res = await this.fetchImpl(
 						`http://127.0.0.1:${record.port}/health`,
@@ -1156,6 +1478,7 @@ export class ComputerHostManager {
 							body.instance_id === record.instance_id
 						) {
 							this.ownedInstanceId = record.instance_id;
+							this.ownedPid = record.pid;
 							return true;
 						}
 					}
@@ -1163,7 +1486,7 @@ export class ComputerHostManager {
 					// Companion still binding; retry until deadline.
 				}
 			}
-			await new Promise((r) => setTimeout(r, 150));
+			await new Promise((r) => setTimeout(r, 100));
 		}
 		return false;
 	}
@@ -1171,9 +1494,26 @@ export class ComputerHostManager {
 	private startHealthMonitor(): void {
 		if (this.healthTimer) return;
 		this.healthTimer = setInterval(() => {
+			if (!this.checkOwnedPidLiveness()) return;
 			void this.refreshStatus();
 		}, 15_000);
 		this.healthTimer.unref?.();
+	}
+
+	private startPidWatch(): void {
+		this.stopPidWatch();
+		if (this.child !== null || this.ownedPid === null) return;
+		this.pidWatchTimer = setInterval(() => {
+			this.checkOwnedPidLiveness();
+		}, PID_WATCH_INTERVAL_MS);
+		this.pidWatchTimer.unref?.();
+	}
+
+	private stopPidWatch(): void {
+		if (this.pidWatchTimer) {
+			clearInterval(this.pidWatchTimer);
+			this.pidWatchTimer = null;
+		}
 	}
 
 	private updateStatus(status: ComputerCompanionStatus): void {
@@ -1507,6 +1847,9 @@ export class ComputerHostManager {
 		);
 
 		if (!res.ok) {
+			if (!this.checkOwnedPidLiveness()) {
+				return this.lastStatus;
+			}
 			const offline = this.buildOfflineStatus(res.message);
 			this.updateStatus(offline);
 			return offline;
@@ -1745,6 +2088,9 @@ export class ComputerHostManager {
 				ack_seq: this.ackedDirectEventSeq,
 			});
 			if (!res.ok || !Array.isArray(res.result.events)) {
+				if (!res.ok) {
+					this.checkOwnedPidLiveness();
+				}
 				return false;
 			}
 			const events = res.result.events;
@@ -2716,11 +3062,14 @@ export class ComputerHostManager {
 				clearInterval(this.healthTimer);
 				this.healthTimer = null;
 			}
+			this.stopPidWatch();
 			this.stopDirectEventPoller();
+			this.cleanupPendingControlToken();
 			this.bindingSessions.clear();
 			this.pendingBinds.clear();
 			const child = this.child;
-			if (!child) return;
+			const ownedPid = this.ownedPid ?? child?.pid ?? null;
+			if (!child && ownedPid === null) return;
 
 			if (!options.force) {
 				const status = await this.refreshStatus().catch(() => null);
@@ -2732,32 +3081,65 @@ export class ComputerHostManager {
 						`[computer] leaving companion running for external session lease ${status.activeLeaseSessionId}`,
 					);
 					this.child = null;
+					this.ownedPid = null;
 					return;
 				}
 			}
 
 			this.child = null;
+			this.ownedPid = null;
 			this.ownedInstanceId = null;
-			try {
-				child.kill("SIGTERM");
-			} catch {
-				// Process may already have exited.
+
+			if (child) {
+				const alreadyExited =
+					child.exitCode !== null || child.signalCode !== null;
+				if (alreadyExited) return;
+				try {
+					child.kill("SIGTERM");
+				} catch {
+					// Process may already have exited.
+				}
+				await new Promise<void>((resolvePromise) => {
+					const timer = setTimeout(() => {
+						try {
+							child.kill("SIGKILL");
+						} catch {
+							// Already gone.
+						}
+						resolvePromise();
+					}, 2_000);
+					timer.unref?.();
+					child.once("exit", () => {
+						clearTimeout(timer);
+						resolvePromise();
+					});
+				});
+				return;
 			}
-			await new Promise<void>((resolvePromise) => {
-				const timer = setTimeout(() => {
+
+			if (ownedPid !== null) {
+				if (!isProcessAlive(ownedPid)) return;
+				try {
+					process.kill(ownedPid, "SIGTERM");
+				} catch {
+					// Process may already have exited.
+				}
+				const deadline = Date.now() + 2_000;
+				while (Date.now() < deadline && isProcessAlive(ownedPid)) {
+					await new Promise((r) => setTimeout(r, 50));
+				}
+				if (isProcessAlive(ownedPid)) {
 					try {
-						child.kill("SIGKILL");
+						process.kill(ownedPid, "SIGKILL");
 					} catch {
 						// Already gone.
 					}
-					resolvePromise();
-				}, 2_000);
-				timer.unref?.();
-				child.once("exit", () => {
-					clearTimeout(timer);
-					resolvePromise();
-				});
-			});
+					const killDeadline = Date.now() + 500;
+					while (Date.now() < killDeadline && isProcessAlive(ownedPid)) {
+						await new Promise((r) => setTimeout(r, 50));
+					}
+				}
+			}
 		} finally {
 			this.stopping = false;
 		}
@@ -2769,15 +3151,28 @@ export class ComputerHostManager {
 			clearInterval(this.healthTimer);
 			this.healthTimer = null;
 		}
+		this.stopPidWatch();
 		this.stopDirectEventPoller();
+		this.cleanupPendingControlToken();
 		const child = this.child;
+		const ownedPid = this.ownedPid;
 		this.child = null;
+		this.ownedPid = null;
 		this.ownedInstanceId = null;
-		if (!child) return;
-		try {
-			child.kill("SIGTERM");
-		} catch {
-			// Best effort on exit.
+		if (child) {
+			try {
+				child.kill("SIGTERM");
+			} catch {
+				// Best effort on exit.
+			}
+			return;
+		}
+		if (ownedPid !== null) {
+			try {
+				process.kill(ownedPid, "SIGTERM");
+			} catch {
+				// Best effort on exit.
+			}
 		}
 	}
 }

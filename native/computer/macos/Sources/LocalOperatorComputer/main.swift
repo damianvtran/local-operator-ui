@@ -75,7 +75,8 @@ let options = CompanionLaunchOptions(
     shortcutOverride: flagValue("--shortcut"),
     disableHotkey: args.contains("--no-hotkey") || isHeadless,
     afterTCCRestart: args.contains("--after-tcc-restart"),
-    openPermissionsWizard: args.contains("--permissions-wizard")
+    openPermissionsWizard: args.contains("--permissions-wizard"),
+    managedByHost: args.contains("--managed")
 )
 
 let delegate = CompanionAppDelegate(options: options)

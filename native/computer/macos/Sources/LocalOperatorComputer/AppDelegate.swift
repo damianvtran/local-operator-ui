@@ -13,6 +13,7 @@ public struct CompanionLaunchOptions: Sendable {
     public let disableHotkey: Bool
     public let afterTCCRestart: Bool
     public let openPermissionsWizard: Bool
+    public let managedByHost: Bool
 
     public init(
         configDirOverride: String? = nil,
@@ -21,7 +22,8 @@ public struct CompanionLaunchOptions: Sendable {
         shortcutOverride: String? = nil,
         disableHotkey: Bool = false,
         afterTCCRestart: Bool = false,
-        openPermissionsWizard: Bool = false
+        openPermissionsWizard: Bool = false,
+        managedByHost: Bool = false
     ) {
         self.configDirOverride = configDirOverride
         self.controlKeyOverride = controlKeyOverride
@@ -30,6 +32,7 @@ public struct CompanionLaunchOptions: Sendable {
         self.disableHotkey = disableHotkey
         self.afterTCCRestart = afterTCCRestart
         self.openPermissionsWizard = openPermissionsWizard
+        self.managedByHost = managedByHost
     }
 }
 
@@ -114,11 +117,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         let env = ProcessInfo.processInfo.environment
         // Resolve private direct-control token: one-shot 0600 file -> CLI flag -> private env -> generated.
+        // Support both `--managed` CLI flag (used under macOS LaunchServices `/usr/bin/open`
+        // where parent env vars may not inherit cleanly) and `LOCAL_OPERATOR_COMPUTER_MANAGED=1`.
+        let managedFromLaunch = options.managedByHost || (env["LOCAL_OPERATOR_COMPUTER_MANAGED"] == "1")
         if let tokenPath = options.controlKeyFileOverride,
            let fromFile = DiscoveryStore.consumeOneShotControlToken(atPath: tokenPath)
         {
             self.controlKey = fromFile
-            self.isManagedByHost = (env["LOCAL_OPERATOR_COMPUTER_MANAGED"] == "1")
+            self.isManagedByHost = managedFromLaunch
         } else if let provided = options.controlKeyOverride, !provided.isEmpty {
             self.controlKey = provided
             self.isManagedByHost = true
@@ -127,7 +133,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             self.isManagedByHost = true
         } else {
             self.controlKey = DiscoveryStore.generateHexKey(byteCount: 32)
-            self.isManagedByHost = (env["LOCAL_OPERATOR_COMPUTER_MANAGED"] == "1")
+            self.isManagedByHost = managedFromLaunch
         }
 
         self.appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
