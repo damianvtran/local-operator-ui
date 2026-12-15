@@ -32,6 +32,7 @@ const pageBundle = await build({
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
 			'export { fleetAskDraftKey, useFleetAskDraftCache } from "./src/renderer/src/features/chat/fleet-ask-drafts";',
+			'export { useFleetAsks } from "./src/renderer/src/features/chat/fleet-asks";',
 			'export { RightCanvas } from "./src/renderer/src/features/chat/components/canvas/right-canvas";',
 			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
@@ -2085,6 +2086,9 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	const noSubscription = () => () => {};
 	const closeCanvas = () => ui.getState().setRightCanvasOpen(false);
 	const Selector = ({ showCanvas, showTabStrip }) => {
+		// ChatPage observes the authoritative list even when Canvas replaces
+		// the drawer. Without it, gcTime: 0 evicts the row mid-presentation.
+		PAGE.useFleetAsks();
 		draftCache = PAGE.useFleetAskDraftCache();
 		const fleetOpen = ui(
 			(state) => state.isAskDrawerOpen && state.askDrawerScope === "fleet",
@@ -2339,6 +2343,12 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		};
 		await press();
 		await frame();
+		assert.equal(sessions.getState().activeSessionId, SESSION);
+		assert.deepEqual(
+			client.getQueryData(asksKey),
+			[ask],
+			"the authoritative Ask survives the drawer-to-Canvas switch",
+		);
 		assert.equal(
 			pending.length,
 			0,

@@ -427,8 +427,16 @@ export async function openAskBrowserHandoff(
 			(nativeSelection === undefined ||
 				readBrowserProjection().state?.handoffSelection === nativeSelection));
 	const stillValid = () => (!fleet || fleet.isOpen()) && isEligible();
-	const inOwnerChat = () => viewOwnsHandoff(services.view(), sessionId);
 	const source = services.view();
+	const inOwnerChat = (allowSourcePath = false) => {
+		const current = services.view();
+		return (
+			viewOwnsHandoff(current, sessionId) ||
+			(allowSourcePath &&
+				current.conversationId === sessionId &&
+				current.path === source.path)
+		);
+	};
 	const inSource = () => {
 		const current = services.view();
 		return (
@@ -464,7 +472,7 @@ export async function openAskBrowserHandoff(
 	const slot: BrowserHandoffSlot = route ? "route" : "canvas";
 	let beginFence: number | undefined;
 	let entered = false;
-	let hopping = false;
+	let committingOwner = false;
 	let previousCanvasOpen = useUiPreferencesStore.getState().isRightCanvasOpen;
 	const abortNative = () => {
 		if (beginFence !== undefined) services.cancel(attempt, slot, beginFence);
@@ -484,8 +492,7 @@ export async function openAskBrowserHandoff(
 				entered &&
 				services.view().path.split("?", 1)[0] !== "/browser" &&
 				!inSource()) ||
-			(!route &&
-				(entered ? !inOwnerChat() : !inSource() && !(hopping && inOwnerChat())))
+			(!route && (entered ? !inOwnerChat(committingOwner) : !inSource()))
 		)
 			controller.abort();
 		else if (!target && metadataReady) {
@@ -553,8 +560,14 @@ export async function openAskBrowserHandoff(
 			!signal.aborted &&
 			browserTabForHandoff(chrome, sessionId, target)
 		) {
-			hopping = true;
-			if (!(await fleet.openConversation()) || !inOwnerChat() || !stillValid())
+			// openConversation publishes the owner synchronously, then writes its
+			// hash. Only its own call stack may see the owner on the source URL.
+			entered = true;
+			committingOwner = true;
+			const opened = fleet.openConversation();
+			committingOwner = false;
+			check();
+			if (!(await opened) || signal.aborted || !inOwnerChat() || !stillValid())
 				return false;
 			if (!matchesAsk(await fleet.refreshAsk())) return false;
 		}

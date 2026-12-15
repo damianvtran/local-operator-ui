@@ -834,6 +834,59 @@ test("fleet Ask browser handoff rechecks the target Ask and viewed conversation 
 	}
 });
 
+test("fleet Ask browser handoff admits the owner on the source URL only during the synchronous switch", async (t) => {
+	const store = useCanonicalSessionsStore;
+	const { activeSessionId } = store.getState();
+	t.after(() => store.setState({ activeSessionId }));
+	for (const mode of ["ok", "wrong-owner", "wrong-path", "late", "replay"]) {
+		const { request, services, current, calls } = handoffPress();
+		const source = "/chat/other";
+		let path = source;
+		store.setState({ activeSessionId: "other" });
+		services.view = () => ({
+			path,
+			conversationId: store.getState().activeSessionId,
+		});
+		const begin = services.begin;
+		services.begin = (request) => {
+			calls.push(["begin"]);
+			return begin(request);
+		};
+		request.fleet = {
+			isOpen: () => true,
+			openConversation: async () => {
+				// Like openConversation, publish the store before writing the URL.
+				// Every case ends on the owner: a final-state-only check would pass.
+				if (mode === "wrong-owner")
+					store.setState({ activeSessionId: "third" });
+				if (mode === "wrong-path") path = "/settings";
+				store.setState({ activeSessionId: handoffOwner });
+				if (mode === "late") await Promise.resolve();
+				path = current.owner.path;
+				return true;
+			},
+			refreshAsk: async () => {
+				if (mode === "replay" && path === current.owner.path) {
+					path = source;
+					window.dispatchEvent(new window.Event("hashchange"));
+					path = current.owner.path;
+				}
+				return current.ask;
+			},
+		};
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			mode === "ok",
+			mode,
+		);
+		assert.deepEqual(
+			calls.map(([call]) => call),
+			mode === "ok" ? ["begin", "reveal"] : [],
+			mode,
+		);
+	}
+});
+
 test("Ask browser handoff surfaces failure if the staged attempt is refused or cannot complete", async () => {
 	for (const reveal of [
 		async () => false,

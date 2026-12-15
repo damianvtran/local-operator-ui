@@ -810,6 +810,11 @@ jobs:
           LOCAL_OPERATOR_UI_NATIVE_SCENE: ask-browser-handoff
           VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
           VITE_DISABLE_BACKEND_MANAGER: 'true'
+          # The control rebuild needs synthetic OAuth fixtures for Vite; step env does not carry over.
+          VITE_GOOGLE_CLIENT_ID: ci-fixture.apps.googleusercontent.com
+          VITE_GOOGLE_CLIENT_SECRET: 'ci-fixture-unused'
+          VITE_MICROSOFT_CLIENT_ID: 00000000-0000-4000-8000-000000000001
+          VITE_MICROSOFT_TENANT_ID: 00000000-0000-4000-8000-000000000002
           LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
           LOCAL_OPERATOR_UI_TELEMETRY: 'off'
           LOCAL_OPERATOR_NO_NOTIFICATIONS: '1'
