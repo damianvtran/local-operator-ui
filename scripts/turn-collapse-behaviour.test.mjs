@@ -2524,6 +2524,141 @@ const todoFades = (panel) =>
 		(node) => node.querySelector("bdi").textContent,
 	);
 
+test("inline todos: many blockers and parallel tasks stay within a six-row preview", async (t) => {
+	const items = Array.from({ length: 21 }, (_, i) => `Area ${i + 1}`);
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", items }),
+	];
+	const blocked = [
+		...records,
+		todoRecord("block", {
+			op: "block",
+			items: items.slice(0, 20),
+			reason: "Still waiting",
+		}),
+	];
+	const mounted = await mount(t, blocked, { waiting: true });
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	assert.equal(planRows(list()).length, 6);
+	assert.equal(
+		list().querySelector('[data-todo-focus="live"] bdi').textContent,
+		items[20],
+	);
+	assert.equal(
+		list().querySelectorAll('[data-todo-status="blocked"]').length,
+		5,
+	);
+	const toggle = list().querySelector("button");
+	assert.ok(toggle.textContent.includes("15"));
+	await click(toggle);
+	assert.equal(planRows(list()).length, 21);
+	await click(toggle);
+	await mounted.render(
+		[...records, todoRecord("start", { op: "start", items })],
+		{ waiting: true },
+	);
+	assert.equal(planRows(list()).length, 6);
+	assert.equal(list().querySelectorAll('[data-todo-focus="live"]').length, 6);
+});
+
+test("inline todos: individual clipped phase and task disclosures keep scroll, focus, and work independent", async (t) => {
+	// jsdom has no font layout. Give only the long descriptions overflow; the
+	// shipped renderer still measures, elects and toggles its own controls.
+	for (const [name, measure] of [
+		["clientWidth", () => 160],
+		["scrollWidth", (el) => (el.textContent.length > 75 ? 480 : 120)],
+	]) {
+		const proto = window.HTMLSpanElement.prototype;
+		const original = Object.getOwnPropertyDescriptor(proto, name);
+		Object.defineProperty(proto, name, {
+			configurable: true,
+			get() {
+				return this.hasAttribute("data-todo-copy") ? measure(this) : 0;
+			},
+		});
+		t.after(() => {
+			if (original) Object.defineProperty(proto, name, original);
+			else delete proto[name];
+		});
+	}
+	const phase =
+		"Verify regional releases and document rollout checks for all desktop environments";
+	const items = [
+		"Check deployment",
+		"Read the published build manifest and review the status of release checks before distributing to staging",
+		"Short",
+	];
+	const reason =
+		"Waiting for a new signed build.\nThe existing release cannot be used for these checks.";
+	const records = [
+		userRecord("reader"),
+		todoRecord("plan", { op: "init", phases: [{ phase, items }] }),
+		todoRecord("hold", { op: "block", items: [items[0]], reason }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const list = mounted.container.querySelector("[data-inline-todos]");
+	const [blocked, task, short] = planRows(list);
+	const line = blocked.querySelector("button");
+	assert.ok(line, "a long reason alone makes the row expandable");
+	assert.equal(short.querySelector("button"), null);
+	assert.equal(line.getAttribute("aria-expanded"), "false");
+	const heading = list.querySelector("h3 button");
+	assert.ok(heading);
+	assert.equal(list.querySelectorAll("[data-todo-copy].truncate").length, 4);
+	const region = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	const anchor = line.closest("[data-lo-layout-anchor]").dataset.loLayoutAnchor;
+	assert.notEqual(
+		anchor,
+		task.querySelector("button").closest("[data-lo-layout-anchor]").dataset
+			.loLayoutAnchor,
+	);
+	line.getBoundingClientRect = () => ({
+		top: line.getAttribute("aria-expanded") === "true" ? 120 : 240,
+	});
+	region.scrollTop = -150;
+	line.focus();
+	await click(line);
+	assert.equal(document.activeElement, line);
+	assert.equal(region.scrollTop, -270);
+	assert.equal(line.getAttribute("aria-expanded"), "true");
+	assert.ok(
+		blocked.querySelector("[data-todo-copy]").textContent.includes(reason),
+	);
+	assert.equal(blocked.querySelector(".truncate"), null);
+	assert.equal(
+		task.querySelector("button").getAttribute("aria-expanded"),
+		"false",
+	);
+	assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+	await click(heading);
+	assert.equal(heading.getAttribute("aria-expanded"), "true");
+	assert.equal(line.getAttribute("aria-expanded"), "true");
+	await mounted.render(structuredClone(records), { waiting: true });
+	assert.equal(blocked.querySelector("button"), line);
+	await click(line);
+	assert.equal(line.getAttribute("aria-expanded"), "false");
+	assert.equal(heading.getAttribute("aria-expanded"), "true");
+	await mounted.render([...records, answerRecord("note"), peerRecord("peer")], {
+		waiting: true,
+	});
+	const foot = region.querySelector(
+		"[data-lo-transcript-foot] [data-inline-todos]",
+	);
+	assert.ok(foot);
+	assert.equal(
+		foot.querySelector("h3 button").getAttribute("aria-expanded"),
+		"true",
+	);
+	assert.equal(
+		planRows(foot)[0].querySelector("button").closest("[data-lo-layout-anchor]")
+			.dataset.loLayoutAnchor,
+		anchor,
+	);
+});
+
 test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {
 	const prompt = userRecord("motion");
 	const before = [prompt, toolRecord("existing")];

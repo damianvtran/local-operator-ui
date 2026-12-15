@@ -13,6 +13,7 @@ import {
 	Pause,
 } from "lucide-react";
 import {
+	type ReactNode,
 	type RefObject,
 	createRef,
 	useId,
@@ -37,10 +38,12 @@ import type { TranscriptRecord } from "./transcript-reducer";
 type ReadyTodos = {
 	root: RefObject<HTMLElement>;
 	id: string;
+	owner: string;
+	expanded: ReadonlySet<string>;
 	plan: TodoPlan;
 	live: boolean;
 	open: boolean;
-	toggle: (button: HTMLButtonElement) => void;
+	toggle: (button: HTMLButtonElement, line?: string) => void;
 };
 
 export type InlineTodos =
@@ -159,15 +162,17 @@ export function useInlineTodos({
 			const view: ReadyTodos = {
 				root: createRef<HTMLElement>(),
 				id: `${id}-todos-${index}`,
+				owner: turn.owner,
+				expanded: expanded.keys,
 				plan: turn.plan,
 				live: running,
 				open: expanded.keys.has(key),
-				toggle: (button) => {
+				toggle: (button, line = key) => {
 					onPress(button);
 					setExpanded((prev) => {
 						const keys = new Set(prev.keys);
-						if (keys.has(key)) keys.delete(key);
-						else keys.add(key);
+						if (keys.has(line)) keys.delete(line);
+						else keys.add(line);
 						return { ...prev, keys };
 					});
 				},
@@ -284,19 +289,95 @@ export function TodoProgress({ view }: { view: InlineTodos }) {
 	);
 }
 
+// A description and its reason are a single line until the reader opens it.
+// Measure the actual ink rather than guessing by character count: the same
+// row can fit on desktop and overflow in a narrow split or a larger font.
+function TodoLine({
+	view,
+	position,
+	text,
+	detail,
+	icon,
+	children,
+}: {
+	view: ReadyTodos;
+	position: string;
+	text: string;
+	detail?: string;
+	icon?: ReactNode;
+	children: ReactNode;
+}) {
+	const copy = useRef<HTMLSpanElement>(null);
+	const id = useId();
+	const locale = useI18nLocale();
+	const anchor = `todo:${view.owner}:${position}`;
+	const key = JSON.stringify([anchor, view.live, text]);
+	const open = view.expanded.has(key);
+	const [clipped, setClipped] = useState(false);
+	useLayoutEffect(() => {
+		// Content-only updates don't necessarily resize the line's box.
+		void text;
+		void detail;
+		void locale;
+		const node = copy.current;
+		if (!node || open) return;
+		const measure = () => setClipped(node.scrollWidth > node.clientWidth);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [open, text, detail, locale]);
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return (
+		<span
+			data-lo-layout-anchor={anchor}
+			className="relative flex min-w-0 items-start gap-3 rounded-sm py-1 pe-5 has-[button:hover]:bg-row-hover"
+		>
+			{icon}
+			<span
+				ref={copy}
+				id={id}
+				data-todo-copy=""
+				aria-hidden={clipped || open || undefined}
+				className={cn(
+					"min-w-0 flex-1",
+					open ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate",
+				)}
+			>
+				{children}
+			</span>
+			{(clipped || open) && (
+				<button
+					type="button"
+					aria-labelledby={id}
+					aria-controls={id}
+					aria-expanded={open}
+					className="absolute inset-0 flex cursor-pointer justify-end rounded-sm py-1 text-ink-dim hover:text-ink-muted focus-visible:outline-2 focus-visible:outline-accent"
+					onClick={(event) => view.toggle(event.currentTarget, key)}
+				>
+					<span className="flex h-[1lh] items-center">
+						<Chevron aria-hidden="true" className="size-3.5" />
+					</span>
+				</button>
+			)}
+		</span>
+	);
+}
+
 function Task({
 	item,
 	phase,
 	index,
 	focus,
-	live,
+	view,
 }: {
 	item: TodoItemView;
 	phase: number;
 	index: number;
 	focus: boolean;
-	live: boolean;
+	view: ReadyTodos;
 }) {
+	const { live } = view;
 	const { status, reason } = item;
 	const Icon =
 		status === "done"
@@ -327,27 +408,37 @@ function Task({
 			data-todo-index={index}
 			data-todo-focus={focus ? (live ? "live" : "paused") : undefined}
 			className={cn(
-				"flex min-w-0 items-start gap-3 py-1 text-body",
+				"min-w-0 text-body",
 				status === "done" || status === "dropped" ? "text-ink-dim" : "text-ink",
 			)}
 		>
-			<span
-				aria-hidden="true"
-				className="flex h-[1lh] w-4 shrink-0 items-center justify-center text-ink-muted"
-			>
-				{focus && live ? (
-					<Spinner size="sm" className="border-2 motion-reduce:animate-none" />
-				) : (
-					<Icon
-						className={cn(
-							"size-4",
-							status === "blocked" && "text-warning",
-							status === "pending" && !focus && "text-ink-dim",
+			<TodoLine
+				view={view}
+				position={`${phase}:${index}`}
+				text={item.text}
+				detail={`${status}:${reason ?? ""}`}
+				icon={
+					<span
+						aria-hidden="true"
+						className="flex h-[1lh] w-4 shrink-0 items-center justify-center text-ink-muted"
+					>
+						{focus && live ? (
+							<Spinner
+								size="sm"
+								className="border-2 motion-reduce:animate-none"
+							/>
+						) : (
+							<Icon
+								className={cn(
+									"size-4",
+									status === "blocked" && "text-warning",
+									status === "pending" && !focus && "text-ink-dim",
+								)}
+							/>
 						)}
-					/>
-				)}
-			</span>
-			<span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+					</span>
+				}
+			>
 				{label && <span className="sr-only">{label} </span>}
 				<bdi>{item.text}</bdi>
 				{status === "blocked" && (
@@ -362,10 +453,15 @@ function Task({
 					<span>
 						{" "}
 						{t("ui.chat.run_details.todos.dropped")}
-						{reason && <bdi className="block">{reason}</bdi>}
+						{reason && (
+							<>
+								{" "}
+								<bdi>{reason}</bdi>
+							</>
+						)}
 					</span>
 				)}
-			</span>
+			</TodoLine>
 		</li>
 	);
 }
@@ -418,11 +514,14 @@ export function InlineTodoList({ view }: { view: ReadyTodos }) {
 					return (
 						<div key={`${phaseIndex}:${group.name}`}>
 							{group.name && (
-								<h3
-									dir="auto"
-									className="py-1 font-medium text-body-sm text-ink-muted [overflow-wrap:anywhere]"
-								>
-									{group.name}
+								<h3 className="font-medium text-body-sm text-ink-muted">
+									<TodoLine
+										view={view}
+										position={`${phaseIndex}:heading`}
+										text={group.name}
+									>
+										<bdi>{group.name}</bdi>
+									</TodoLine>
 								</h3>
 							)}
 							<ul>
@@ -434,7 +533,7 @@ export function InlineTodoList({ view }: { view: ReadyTodos }) {
 											index={index}
 											item={item}
 											focus={focus.has(item)}
-											live={live}
+											view={view}
 										/>
 									) : null,
 								)}

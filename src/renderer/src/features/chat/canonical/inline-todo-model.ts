@@ -307,22 +307,26 @@ export function projectTurnTodos(
 	return { plans, deferred, lastUser, owner };
 }
 
-/** Keep the entire six-step reference visible: two recent completions, two
- * parallel tasks and two next actions. Explicit parallel work and blockers are
- * never displaced by the preview budget. Expansion restores original order. */
+/** Six rows fit the reference's recent, parallel and upcoming work. Focus and
+ * blockers have priority, not an exemption: a long wait list must still leave
+ * room for the conversation. Expansion restores all items in plan order. */
 export function todoPreview(plan: TodoPlan) {
 	const all = plan.todos.flatMap((phase) => phase.items);
 	const pending = all.filter((item) => item.status === "pending");
 	const focus = new Set(pending.filter((item) => item.active));
 	if (!focus.size && pending.length) focus.add(pending[0]);
-	const keep = new Set([
-		...focus,
-		...all.filter((item) => item.status === "blocked"),
-	]);
+	const keep = new Set<TodoItemView>();
+	const blocked = all.filter((item) => item.status === "blocked");
 	const closed = all
 		.filter((item) => item.status === "done" || item.status === "dropped")
 		.reverse();
-	for (const item of [...closed.slice(0, 2), ...pending, ...closed]) {
+	for (const item of [
+		...focus,
+		...blocked,
+		...closed.slice(0, 2),
+		...pending,
+		...closed,
+	]) {
 		if (keep.size >= 6) break;
 		keep.add(item);
 	}
