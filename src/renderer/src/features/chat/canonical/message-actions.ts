@@ -176,6 +176,8 @@ export function answerActionsFor({
  */
 export function forkEntryId(record: TranscriptRecord): string | null {
 	if (record.kind !== "user" && record.kind !== "assistant") return null;
+	// A projected Ask reply is a receipt, not a forkable message entry.
+	if (record.kind === "user" && record.askReply) return null;
 	if (record.kind === "assistant" && record.streaming) return null;
 	return record.id || null;
 }

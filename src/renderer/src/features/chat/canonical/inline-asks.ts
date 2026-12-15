@@ -1,4 +1,5 @@
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
+import { typedAskAnswer } from "../ask-public-answers";
 import { type AskQueueView, askPaintableAnswers } from "../ask-queue";
 import { summaryFromArgs } from "../components/trace/tool-row-model";
 import type { TranscriptRecord } from "./transcript-reducer";
@@ -10,6 +11,10 @@ export type InlineAskTarget = {
 	askId: string;
 	createdAt?: number;
 };
+
+// Acknowledgement and journal delivery are independent. Only this pane's
+// accepted submit grants room, never a draft, a replay or another client's act.
+export type SentAsk = InlineAskTarget & { viewEpoch: number };
 
 export type InlineAskReveal = {
 	target: InlineAskTarget;
@@ -96,6 +101,64 @@ type AskJournalRow = Extract<
 >;
 
 type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
+// Keep the journal intact (including the original Ask call). Only the reader
+// sees a user row. Reuse its identity when a history refresh or another
+// action leaves the original receipt untouched.
+type ReplyRow = Extract<TranscriptRecord, { kind: "user" }>;
+const replyRows = new WeakMap<AskResponse, ReplyRow>();
+export function withAskReplies(records: TranscriptRecord[]) {
+	let shown: TranscriptRecord[] | undefined;
+	let user = -1;
+	for (const [index, row] of records.entries()) {
+		if (row.kind === "user") user = index;
+		if (
+			row.kind !== "ask_response" ||
+			row.status !== "answered" ||
+			!row.askId ||
+			row.secretLost ||
+			row.clipped ||
+			row.by?.surface === "chat"
+		)
+			continue;
+		let reply = replyRows.get(row);
+		if (!reply) {
+			const text = typedAskAnswer(row.questions, row.answers);
+			if (!text) continue;
+			reply = {
+				...row,
+				kind: "user",
+				text,
+				images: [],
+				askReply: { askId: row.askId, question: row.questions[0].question },
+			};
+			replyRows.set(row, reply);
+		}
+		// ask_withdraw(answered_in_chat) can produce this same receipt, with
+		// no attribution field. Require the exact latest message *and* its
+		// linked request before that message, not a text match in old turns.
+		const prior = records[user];
+		if (
+			prior?.kind === "user" &&
+			prior.text === reply.text &&
+			records.some(
+				(request, i) =>
+					i < user &&
+					request.kind === "tool" &&
+					request.toolName === "ask" &&
+					(!request.queuedAskId || request.queuedAskId === row.askId) &&
+					(row.toolCallId
+						? request.toolCallId === row.toolCallId
+						: request.queuedAskId === row.askId),
+			)
+		)
+			continue;
+		shown ??= records.slice();
+		shown[index] = reply;
+		user = -1;
+	}
+	return shown ?? records;
+}
+
 type Position = {
 	id: string;
 	index: number;
@@ -197,6 +260,7 @@ export function projectInlineAsks(
 	let latestTurnIndex = -1;
 	let maxRecordTs = 0;
 	const journal = new Map<string, { row: AskJournalRow; index: number }[]>();
+	const replies = new Map<string, number>();
 	type Request = Position & { askId?: string };
 	const calls = new Map<string, Request>();
 	const requests = new Map<string, Request | null>();
@@ -206,6 +270,8 @@ export function projectInlineAsks(
 	for (const [index, row] of records.entries()) {
 		if (Number.isFinite(row.ts) && row.ts > maxRecordTs) maxRecordTs = row.ts;
 		if (row.kind === "user" || isFinalResponse(row)) latestTurnIndex = index;
+		if (row.kind === "user" && row.askReply)
+			replies.set(row.askReply.askId, row.ts);
 		if (
 			row.kind === "tool" &&
 			row.toolName === "ask" &&
@@ -349,6 +415,14 @@ export function projectInlineAsks(
 	for (const [key, ask] of queue) {
 		const committed = prior.get(key);
 		const { createdAt, askId } = ask.target;
+		// The owner can publish the receipt before retiring the queue card.
+		const repliedAt = replies.get(askId);
+		if (
+			!ask.relay &&
+			repliedAt !== undefined &&
+			(createdAt === undefined || repliedAt >= createdAt)
+		)
+			continue;
 		if (ask.relay) {
 			const relayRequest = relayRequests.get(askId) ?? undefined;
 			const relayNote = relayNotes.get(askId) ?? undefined;

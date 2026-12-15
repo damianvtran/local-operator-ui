@@ -209,6 +209,7 @@ const element = (records, over = {}) =>
 			frontend: over.frontend ?? null,
 			conversationId: over.conversationId,
 			pagingSessionId: over.pagingSessionId,
+			inlineAskFeed: over.inlineAskFeed,
 			pagingNewSession: over.pagingNewSession,
 			restoredScroll: over.restoredScroll,
 			transcript: transcriptOf(records, over.hasMore, over.viewEpoch ?? 0),
@@ -382,6 +383,88 @@ test("a switch back restores the local followup's room through paint and live co
 	assert.equal(again.style.minHeight, "");
 	assert.equal(again.classList.contains("shrink-0"), false);
 });
+
+for (const receiptFirst of [false, true]) {
+	test(`typed Ask room: ${receiptFirst ? "receipt" : "acceptance"} first, then stream, revisit and supersede`, (t) => {
+		__resetPaintCache();
+		t.after(__resetPaintCache);
+		const sessionId = "ask-turn";
+		const pane = {
+			pagingSessionId: sessionId,
+			conversationId: sessionId,
+			frontend: { session_id: sessionId },
+		};
+		const question = { id: "q", question: "Next?", secret: false, options: [] };
+		const reply = {
+			kind: "ask_response",
+			id: "ask-response-later",
+			ts: 200,
+			askId: "later",
+			status: "answered",
+			questions: [question],
+			answers: { q: ["Export the result."] },
+			secretLost: false,
+		};
+		const sent = {
+			sessionId,
+			askId: reply.askId,
+			createdAt: reply.ts - 1,
+			viewEpoch: 0,
+		};
+		const feed = (target) => ({
+			inlineAskFeed: { sessionId, items: [], sent: target },
+		});
+		const first = mount(SHORT, pane);
+		const content = column(first.container);
+		const delivered = [...SHORT, reply];
+		const stream = [...delivered, { ...answerRecord("next"), streaming: true }];
+		if (receiptFirst) {
+			first.confirm({}, stream);
+			const tick = { ...stream.at(-1), text: "Working on it" };
+			first.confirm({}, [...delivered, tick]);
+			for (const mismatch of [
+				{ sessionId: "other" },
+				{ viewEpoch: 2 },
+				{ createdAt: 300 },
+				{ askId: "earlier" },
+			]) {
+				first.confirm(feed({ ...sent, ...mismatch }));
+				assert.equal(content.style.minHeight, "", "foreign or old send");
+			}
+			first.confirm(feed(sent));
+		} else {
+			first.confirm(feed(sent));
+			assert.equal(content.style.minHeight, "", "not the original request");
+			first.confirm({}, delivered);
+		}
+		assert.ok(content.style.minHeight.includes("75%"));
+		first.containerRef.current.scrollTop = -100;
+		first.confirm({}, stream);
+		const settled = [...delivered, answerRecord("next")];
+		first.confirm({}, settled);
+		assert.ok(content.style.minHeight.includes("75%"));
+		assert.equal(first.containerRef.current.scrollTop, -100);
+		first.unmount();
+		writePaint(sessionId, { transcript: transcriptOf(settled) });
+		const paint = readPaint(sessionId);
+		assert.equal(paint.scroll.sentPrompt, reply.id);
+		const returned = mount(paint.transcript.records, {
+			...pane,
+			stale: true,
+			paintComplete: paint.complete,
+			restoredScroll: paint.scroll,
+		});
+		t.after(returned.unmount);
+		assert.ok(column(returned.container).style.minHeight.includes("75%"));
+		returned.confirm({ stale: false, restoredScroll: null }, settled);
+		assert.ok(column(returned.container).style.minHeight.includes("75%"));
+		returned.confirm(feed(sent), [...settled, userRecord("another-client")]);
+		assert.equal(column(returned.container).style.minHeight, "");
+		const cold = mount(settled, pane);
+		t.after(cold.unmount);
+		assert.equal(column(cold.container).style.minHeight, "", "cold replay");
+	});
+}
 
 test("send room is not seeded by cached rows or retained on retraction or clear", (t) => {
 	const echo = { ...userRecord("echo"), local: true };

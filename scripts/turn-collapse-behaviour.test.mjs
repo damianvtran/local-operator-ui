@@ -2905,7 +2905,131 @@ test("inline todos: latest work only, independent progress disclosure, sent foll
 	assert.deepEqual(statuses(container), ["done", "done", "pending"]);
 });
 
-test("inline todos: authoritative partial write, all closed while live, no receipt-only plan", async (t) => {
+test("inline todos: a typed Ask answer follows intervening work and closes the old plan", async (t) => {
+	__resetTurnCollapseOpen();
+	const items = Array.from({ length: 26 }, (_, i) => `Check invoice ${i}`);
+	const question = "Which invoices should I export?";
+	const text = "Export the ones from last Friday instead.";
+	const before = [
+		userRecord("prompt"),
+		todoRecord("init", { op: "init", items }),
+		toolRecord("request", {
+			toolName: "ask",
+			queuedAskId: "export",
+			args: { question, options: ["All", "Late", "None"] },
+		}),
+		todoRecord("done", { op: "done", items }),
+		answerRecord("final"),
+		peerRecord("first"),
+		peerRecord("second"),
+	];
+	const sent = {
+		kind: "ask_response",
+		id: "reply",
+		ts: TS + 3000,
+		askId: "export",
+		toolCallId: "request",
+		status: "answered",
+		questions: [
+			{
+				id: "q1",
+				question,
+				secret: false,
+				options: before[2].args.options.map((label) => ({ label })),
+			},
+		],
+		answers: { q1: [text] },
+		secretLost: false,
+	};
+	const mounted = await mount(t, before);
+	const { container } = mounted;
+	const progress = () => container.querySelector("[data-todo-progress]");
+	const panel = () => container.querySelector("[data-inline-todos]");
+	await mounted.render([...before, toolRecord("unrelated")], { waiting: true });
+	assert.ok(progress()?.textContent.includes("26/26"), "pre-receipt gap");
+	assert.equal(panel(), null);
+	await click(progress());
+	assert.equal(statuses(container).length, 26);
+	await mounted.render([...before, sent], { waiting: true });
+	const users = container.querySelectorAll('[data-record-kind="user"]');
+	assert.equal(users.length, 2);
+	assert.equal(users[0].dataset.recordId, "prompt");
+	assert.equal(users[1].dataset.recordId, sent.id);
+	assert.ok(users[1].querySelector('[data-ask-reply="export"]'));
+	assert.ok(users[1].textContent.includes(text));
+	assert.ok(
+		container.textContent.indexOf(text) >
+			container.textContent.indexOf(before[4].text),
+	);
+	assert.equal(panel(), null);
+	assert.ok(progress()?.textContent.includes("26/26"));
+	assert.equal(container.querySelectorAll("[data-todo-progress]").length, 1);
+	assert.equal(progress().getAttribute("aria-expanded"), "false");
+	await click(progress());
+	assert.equal(statuses(container).length, 26);
+	await click(progress());
+	const add = todoRecord("more", {
+		op: "add",
+		items: ["Export", "Read back", "Compare"],
+	});
+	await mounted.render([...before, sent, add], { waiting: true });
+	assert.ok(panel()?.textContent.includes("Export"));
+	assert.ok(progress()?.textContent.includes("26/26"), "previous snapshot");
+	await mounted.render([...before, add], { waiting: true });
+	assert.ok(panel()?.textContent.includes("Export"), "direct update resumes");
+});
+
+test("inline todos: returning during unrelated activity keeps a completed plan at its own work", async (t) => {
+	__resetTurnCollapseOpen();
+	const items = Array.from({ length: 30 }, (_, i) => `Review item ${i}`);
+	const work = [
+		userRecord("prompt"),
+		todoRecord("init", { op: "init", items }),
+		todoRecord("done", { op: "done", items }),
+	];
+	const resumed = [
+		...work,
+		...Array.from({ length: 5 }, (_, i) => peerRecord(`peer-${i}`)),
+		{
+			kind: "ask_response",
+			id: "answered",
+			ts: TS + 3000,
+			askId: "continue",
+			status: "answered",
+			questions: [
+				{
+					id: "q",
+					question: "Continue?",
+					options: [{ label: "Yes" }, { label: "No" }],
+					secret: false,
+				},
+			],
+			answers: { q: ["Yes"] },
+			secretLost: false,
+		},
+		toolRecord("unrelated", { ts: TS + 4000 }),
+	];
+	const mounted = await mount(t, resumed, { waiting: true });
+	const { container } = mounted;
+	const progress = () => container.querySelector("[data-todo-progress]");
+	assert.equal(projectTurnTodos(resumed).plans[0].anchor, "done");
+	assert.equal(statuses(container).length, 0);
+	assert.ok(progress()?.textContent.includes("30/30"));
+	const messages = container.querySelectorAll('[data-record-kind="user"]');
+	assert.equal(messages.length, 1, "an option is not a typed reply");
+	assert.ok(container.querySelector('[data-ask-receipt="ask_response"]'));
+	assert.ok(barsOf(mounted)[0].contains(progress()));
+	await click(progress());
+	assert.equal(statuses(container).length, 30, "reader can inspect all tasks");
+	await click(progress());
+	for (const op of ["drop", "block"]) {
+		await mounted.render([...work.slice(0, 2), todoRecord(op, { op, items })]);
+		assert.equal(statuses(container).length, 0, op);
+		assert.ok(progress());
+	}
+});
+
+test("inline todos: authoritative completion folds even while live, no receipt-only plan", async (t) => {
 	const items = ["Implement", "Verify"];
 	const prompt = userRecord("request");
 	const init = todoRecord("init", { op: "init", items });
@@ -2938,6 +3062,12 @@ test("inline todos: authoritative partial write, all closed while live, no recei
 		waiting: true,
 		frontend: closed,
 	});
+	// A live session used to keep even a fully closed plan expanded. Only
+	// pending work gets that treatment now; the snapshot is still available.
+	assert.equal(container.querySelector("[data-inline-todos]"), null);
+	const receipt = container.querySelector("[data-todo-progress]");
+	assert.ok(receipt.textContent.includes("2/2"));
+	await click(receipt);
 	assert.deepEqual(statuses(container), ["done", "done"]);
 	assert.equal(container.querySelector("[data-todo-focus]"), null);
 	for (const row of [
@@ -3310,7 +3440,8 @@ test("inline todos: history snapshots keep their own phases and start selections
 			plan.totalTodos,
 		]),
 		[
-			["one", "last", 0, 1, 3],
+			// A later unrelated tool no longer moves this plan's receipt.
+			["one", "drop", 0, 1, 3],
 			["two", "new", 1, 0, 1],
 		],
 	);

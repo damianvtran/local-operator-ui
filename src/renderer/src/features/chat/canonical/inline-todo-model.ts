@@ -7,7 +7,7 @@ import {
 	todoPlan,
 } from "../components/run-details/run-detail-model";
 import type { TranscriptRecord } from "./transcript-reducer";
-import { QUIET_TURN_TOOL, isTerminalMarker } from "./turn-segments";
+import { isTerminalMarker } from "./turn-segments";
 
 type Fields = Record<string, unknown>;
 
@@ -168,6 +168,8 @@ export function projectTurnTodos(
 			};
 			turns.push(current);
 		}
+		// The last plan mutation owns its disclosure. Moving it to an arbitrary
+		// later call lets a peer or wake drag hours-old work into the live tail.
 		current.anchor = anchor;
 		current.phases = phases;
 		latestWriter = current;
@@ -182,8 +184,6 @@ export function projectTurnTodos(
 		}
 		if (isTerminalMarker(record)) owner = null;
 		if (record.kind === "collapsed_segment") {
-			if (current && owner && record.actionCount > 0)
-				current.anchor = record.id;
 			// The cold page has a histogram, not an ordered replay. It proves
 			// ownership only if at least one mutation must have succeeded even
 			// when every failure was a todo. An unknown later writer breaks the
@@ -215,9 +215,7 @@ export function projectTurnTodos(
 				turn.shape = null;
 			continue;
 		}
-		if (record.kind !== "tool" || record.toolName === QUIET_TURN_TOOL) continue;
-		if (current && owner) current.anchor = record.id;
-		if (record.toolName !== "todo") continue;
+		if (record.kind !== "tool" || record.toolName !== "todo") continue;
 		// A new list may reach frontend before the corresponding tool end.
 		// In particular a condensed previous turn has no titles to compare.
 		if (

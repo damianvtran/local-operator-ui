@@ -193,6 +193,36 @@ test("streaming the painted tail reuses the loaded partition without reading old
 	assert.deepEqual(topRunOf(initial, 60), top);
 });
 
+test("typed Ask projection reuses the entire prefix on assistant deltas", () => {
+	let reads = 0;
+	const receipt = {
+		kind: "ask_response",
+		id: "ask-response-request",
+		askId: "request",
+		ts: 200,
+		status: "answered",
+		secretLost: false,
+		get questions() {
+			reads++;
+			return [{ id: "q", question: "Which?", secret: false, options: [] }];
+		},
+		answers: { q: ["All of them"] },
+	};
+	const tail = answer("stream", { streaming: true }).record;
+	const first = projectTranscriptRows([receipt, tail], null);
+	assert.equal(first.rows[0].record.kind, "user");
+	assert.ok(reads > 0);
+	reads = 0;
+	const next = { ...tail, text: "More" };
+	const tick = projectTranscriptRows([receipt, next], first);
+	assert.equal(tick.turnPartition, first.turnPartition);
+	assert.equal(tick.shown[0], first.shown[0]);
+	assert.equal(tick.shown[1], next);
+	assert.equal(first.shown[1], tail, "the preceding view stays immutable");
+	assert.equal(tick.records[0], receipt, "the journal is not projected");
+	assert.equal(reads, 0);
+});
+
 test("late edits, hidden rows, paging and streaming boundaries take the full projection", () => {
 	const head = user("u1").record;
 	const done = answer("a1").record;

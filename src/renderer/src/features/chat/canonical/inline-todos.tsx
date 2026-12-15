@@ -159,7 +159,15 @@ export function useInlineTodos({
 				});
 			}
 		for (const [index, turn] of plans.entries()) {
-			const running = live && owner === turn.owner;
+			// Waiting belongs to the whole session, not necessarily to this plan.
+			// Count blocked steps for progress, but only pending work (including
+			// an active step) warrants opening the list without a reader's press.
+			const running =
+				live &&
+				owner === turn.owner &&
+				turn.plan.todos.some((phase) =>
+					phase.items.some((item) => item.status === "pending"),
+				);
 			const key = `${running ? "live" : "closed"}:${turn.owner}`;
 			const view: ReadyTodos = {
 				root: createRef<HTMLElement>(),
