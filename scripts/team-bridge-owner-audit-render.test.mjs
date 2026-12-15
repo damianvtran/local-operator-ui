@@ -3186,13 +3186,14 @@ const TIME_TITLE = /(<time[^>]*title=")[^"]*(")/g;
 test("channel parity golden is the pre-#2035 agent attribution, byte for byte", () => {
 	// The agent row names the agent ("Aida") and carries no session subline
 	// (pre-#2035 attribution), updated for centralized semantic type tokens
-	// (`text-meta`, `text-body-sm`, `text-body`) and removal of fixed `leading-5`.
+	// (`text-meta`, `text-body`) and removal of fixed `leading-5` (sender names
+	// match body at `text-body`).
 	const golden = readFileSync(PARITY_GOLDEN, "utf8");
 	assert.equal(golden.includes("data-sender-provenance"), false);
 	assert.equal(golden.includes('aria-label="Open profile for Aida"'), true);
 	assert.equal(
 		createHash("sha256").update(golden).digest("hex"),
-		"4ea37b77a425cd91e8d7cc639757be867164ec879fbb872238df5b55a054f88b",
+		"66488c22adecff7ce08be06761794a5fbdf5ee0e0fbd7628f21640deff48a114",
 	);
 });
 test("a channel renders byte-identically with the audit props omitted", async () => {

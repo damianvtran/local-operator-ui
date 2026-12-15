@@ -435,10 +435,11 @@ export const missingTerminalRoles = (
  * `--font-mono` is the app's own stack (Geist Mono, which ships as a Nerd Font
  * patch — §2.7), read from the token rather than restated, and `TERMINAL_FONT_SIZE`
  * is xterm's base `fontSize` in pixels at 100% scale (matching `--text-mono` at
- * 14px). `terminalFontSize()` applies the active document font scale and rounds
- * to an integer pixel size so xterm cell metrics stay crisp.
+ * 13px, which fits 80 columns inside the 640px console pane). `terminalFontSize()`
+ * applies the active document font scale and rounds to an integer pixel size so
+ * xterm cell metrics stay crisp.
  */
-export const TERMINAL_FONT_SIZE = 14;
+export const TERMINAL_FONT_SIZE = 13;
 
 /**
  * Effective xterm pixel font size for the current document font scale.

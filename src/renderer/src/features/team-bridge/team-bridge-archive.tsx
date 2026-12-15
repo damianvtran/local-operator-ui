@@ -327,7 +327,7 @@ export const TeamBridgeArchivedChannelsView: FC<{
 			data-lo-pane-edge-cues=""
 			className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-5"
 		>
-			<h2 className="font-medium text-title text-ink">
+			<h2 className="font-semibold text-heading text-ink">
 				{t("ui.teamBridge.archive.section.archived")}
 			</h2>
 			{state === "loading" ? (

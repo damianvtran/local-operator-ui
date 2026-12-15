@@ -52,6 +52,7 @@ const bundle = await build({
 				TERMINAL_FONT_SIZE,
 				terminalFontSize,
 			} from "./src/renderer/src/shared/themes/terminal-theme";
+			export { PELE_FONT_SIZE } from "./src/renderer/src/features/chat/components/pele-theme";
 			export {
 				THEME_VARIABLE_NAMES,
 				readSupplementTheme,
@@ -438,13 +439,15 @@ test("transcript DOM window, supplement model, and console mirror subscribe to f
 		readSupplementTheme,
 	} = mod;
 
-	assert.equal(TERMINAL_FONT_SIZE, 14);
+	assert.equal(TERMINAL_FONT_SIZE, 13);
 	applyFontScaleToDocument(1, document.documentElement);
-	assert.equal(terminalFontSize(document.documentElement), 14);
+	assert.equal(terminalFontSize(document.documentElement), 13);
 	applyFontScaleToDocument(1.25, document.documentElement);
+	assert.equal(terminalFontSize(document.documentElement), 16);
+	applyFontScaleToDocument(1.35, document.documentElement);
 	assert.equal(terminalFontSize(document.documentElement), 18);
 	applyFontScaleToDocument(0.85, document.documentElement);
-	assert.equal(terminalFontSize(document.documentElement), 12);
+	assert.equal(terminalFontSize(document.documentElement), 11);
 
 	assert.ok(THEME_VARIABLE_NAMES.includes("--lo-font-scale"));
 	applyFontScaleToDocument(1.15, document.documentElement);
@@ -924,4 +927,189 @@ test("D6: ThemeOptionTile constrains button and label row to its grid track for 
 		true,
 		"name row carries min-w-0 so its truncated child cannot overflow the tile",
 	);
+});
+
+/* ------------------------------------------------------------------ *
+ * 7. Calibrated default 100% typography ramp & surface alignment
+ * ------------------------------------------------------------------ */
+
+const RE_BODY_RULE_15 =
+	/body\s*\{[^}]*font-size:\s*var\(--text-body\);[^}]*line-height:\s*1\.5;/;
+const RE_TB_BODY_LINE_HEIGHT =
+	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.45;\s*\}/;
+const RE_TB_BODY_PARA_MARGIN =
+	/\.lo-markdown\.team-bridge-message-body p\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
+const RE_DESTINATION_ROW_BODY_SM =
+	/const DESTINATION_ROW =\s*"[^"]*\btext-body-sm\b[^"]*";/;
+const RE_STANDALONE_ROW_BODY_SM =
+	/const STANDALONE_ROW = cn\(\s*"[^"]*\btext-body-sm\b[^"]*",/;
+const RE_TB_SENDER_BUTTON_BODY =
+	/data-sender=\{known === null \? "unknown" : "known"\}\s*className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"/;
+const RE_TB_SENDER_SPAN_BODY =
+	/data-sender=\{known === null \? "unknown" : "known"\}\s*className=\{cn\(\s*"truncate text-body",/;
+const RE_MD_LINE_HEIGHT_15 =
+	/\.lo-markdown\s*\{[^}]*line-height:\s*var\(--md-line-height,\s*1\.5\);/;
+const RE_MD_ROW_GRID_15 =
+	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.5\)\) 0;\s*\}/;
+const RE_ROW_BODY_STYLE_15 =
+	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,\s*\};/;
+const RE_ROW_BODY_STYLE_SMALL_15 =
+	/const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.5,\s*\};/;
+const RE_MESSAGE_PAPER_LINE_HEIGHT_15 =
+	/fontSize: isSmallView \? "var\(--text-body-sm\)" : "var\(--text-body\)",\s*lineHeight: 1\.5,/;
+const RE_TB_PANE_HEADING =
+	/<h2 className="(?:text-heading font-semibold|font-semibold text-heading) text-ink">/;
+const RE_UNDEFINED_TEXT_LABEL = /(?<![\w-])text-label(?![\w-])/;
+const RE_MESH_PAIRING_TITLE =
+	/className="[^"]*\btext-title\b[^"]*"\s*data-testid="mesh-pairing-local-code"/;
+const RE_MERMAID_BASE_FONT_14 = /const MERMAID_BASE_FONT_SIZE = 14;/;
+const RE_HELD_SENDER_BODY =
+	/<span\s+className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"\s+dir="auto"\s*>\s*\{name\}/;
+const RE_MUI_SUBTITLE1_15 =
+	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,/;
+const RE_MUI_BODY1_15 =
+	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5\s*\},/;
+const RE_SCHEDULED_MARKDOWN_CLASS =
+	/<TeamBridgeMarkdown className="team-bridge-message-body text-body">/;
+const RE_CARD_CLOSE_FLOOR =
+	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+const RE_CARD_REVIEW_FLOOR =
+	/\.card-review\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+const RE_CARD_ERROR_FLOOR =
+	/\.card-error\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(11px \* var\(--lo-font-scale, 1\)\)\);/;
+
+test("calibrated 100% @theme typography ramp, sidebar alignment, TeamBridge hierarchy, and 1.5 prose leading", () => {
+	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
+	const expectedThemeTokens = [
+		"--text-display: calc(1.75rem * var(--lo-font-scale, 1));",
+		"--text-display--line-height: 1.2;",
+		"--text-title: calc(1.25rem * var(--lo-font-scale, 1));",
+		"--text-title--line-height: 1.3;",
+		"--text-heading: calc(1rem * var(--lo-font-scale, 1));",
+		"--text-heading--line-height: 1.35;",
+		"--text-body: calc(0.875rem * var(--lo-font-scale, 1));",
+		"--text-body--line-height: 1.5;",
+		"--text-body-sm: calc(0.8125rem * var(--lo-font-scale, 1));",
+		"--text-body-sm--line-height: 1.45;",
+		"--text-meta: calc(0.75rem * var(--lo-font-scale, 1));",
+		"--text-meta--line-height: 1.4;",
+		"--text-meta-sm: calc(0.6875rem * var(--lo-font-scale, 1));",
+		"--text-meta-sm--line-height: 1.35;",
+		"--text-mono: calc(0.8125rem * var(--lo-font-scale, 1));",
+		"--text-mono--line-height: 1.5;",
+		"--text-mono-sm: calc(0.75rem * var(--lo-font-scale, 1));",
+		"--text-mono-sm--line-height: 1.4;",
+	];
+	for (const token of expectedThemeTokens) {
+		assert.ok(
+			indexCss.includes(token),
+			`index.css @theme must declare calibrated token: ${token}`,
+		);
+	}
+	assert.match(indexCss, RE_BODY_RULE_15);
+	assert.match(indexCss, RE_TB_BODY_LINE_HEIGHT);
+	assert.match(indexCss, RE_TB_BODY_PARA_MARGIN);
+
+	const sidebarNav = readFileSync(
+		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
+		"utf8",
+	);
+	assert.match(sidebarNav, RE_DESTINATION_ROW_BODY_SM);
+	assert.match(sidebarNav, RE_STANDALONE_ROW_BODY_SM);
+
+	const tbMessageList = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-message-list.tsx",
+		"utf8",
+	);
+	assert.match(tbMessageList, RE_TB_SENDER_BUTTON_BODY);
+	assert.match(tbMessageList, RE_TB_SENDER_SPAN_BODY);
+
+	const markdownCss = readFileSync(
+		"src/renderer/src/features/chat/components/markdown.css",
+		"utf8",
+	);
+	assert.match(markdownCss, RE_MD_LINE_HEIGHT_15);
+	assert.match(markdownCss, RE_MD_ROW_GRID_15);
+
+	const transcript = readFileSync(
+		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
+		"utf8",
+	);
+	assert.match(transcript, RE_ROW_BODY_STYLE_15);
+	assert.match(transcript, RE_ROW_BODY_STYLE_SMALL_15);
+
+	const messagePaper = readFileSync(
+		"src/renderer/src/features/chat/components/message-item/message-paper.tsx",
+		"utf8",
+	);
+	assert.match(messagePaper, RE_MESSAGE_PAPER_LINE_HEIGHT_15);
+
+	for (const tbPane of [
+		"src/renderer/src/features/team-bridge/team-bridge-page.tsx",
+		"src/renderer/src/features/team-bridge/team-bridge-archive.tsx",
+		"src/renderer/src/features/team-bridge/team-bridge-approvals.tsx",
+		"src/renderer/src/features/team-bridge/team-bridge-invitations.tsx",
+		"src/renderer/src/features/team-bridge/team-bridge-scheduled.tsx",
+	]) {
+		assert.match(
+			readFileSync(tbPane, "utf8"),
+			RE_TB_PANE_HEADING,
+			`${tbPane} quick-view header must unify at text-heading font-semibold`,
+		);
+	}
+
+	for (const file of [
+		"src/renderer/src/features/chat/components/chat-header.tsx",
+		"src/renderer/src/features/chat/components/overview/overview-card.tsx",
+	]) {
+		assert.doesNotMatch(
+			readFileSync(file, "utf8"),
+			RE_UNDEFINED_TEXT_LABEL,
+			`${file} must not reference undefined text-label utility`,
+		);
+	}
+
+	const meshPairing = readFileSync(
+		"src/renderer/src/features/mesh/mesh-pairing-card.tsx",
+		"utf8",
+	);
+	assert.match(meshPairing, RE_MESH_PAIRING_TITLE);
+
+	// Wave 1 remediation pins: diagram bases, HeldRow sender hierarchy, MUI leading,
+	// scheduled message rhythm, and approvals-overlay 10px floor at 85% zoom.
+	assert.equal(mod.PELE_FONT_SIZE, 14);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/chat/components/mermaid-diagram.tsx",
+			"utf8",
+		),
+		RE_MERMAID_BASE_FONT_14,
+	);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-held-messages.tsx",
+			"utf8",
+		),
+		RE_HELD_SENDER_BODY,
+	);
+	const baseTheme = readFileSync(
+		"src/renderer/src/shared/themes/base-theme.ts",
+		"utf8",
+	);
+	assert.match(baseTheme, RE_MUI_SUBTITLE1_15);
+	assert.match(baseTheme, RE_MUI_BODY1_15);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-scheduled.tsx",
+			"utf8",
+		),
+		RE_SCHEDULED_MARKDOWN_CLASS,
+	);
+	const cardCss = readFileSync(
+		"src/renderer/src/approvals-overlay/card.css",
+		"utf8",
+	);
+	assert.match(cardCss, RE_CARD_CLOSE_FLOOR);
+	assert.match(cardCss, RE_CARD_REVIEW_FLOOR);
+	assert.match(cardCss, RE_CARD_ERROR_FLOOR);
 });

@@ -1617,12 +1617,12 @@ export type CodeReviewReveal = {
  * the row itself, and that bound is the same subtraction for all six.
  *
  * WHY 640 AND NOT A ROUNDER 600. It is the number the browser already shipped
- * (a page's room), and it originated as 80 terminal columns at the former 13px
- * face (`ceil(80 x 7.8) + 16 = 640`). After lifting `TERMINAL_FONT_SIZE` to 14px
- * (`--text-mono`) and adding `--lo-font-scale` proportional scaling, panel widths
- * deliberately stay anchored at 640 so typography changes never shove panels or
- * shrink the chat column; the console refits its PTY grid dynamically (74 columns
- * at 100% scale, or dragged wider up to `RIGHT_SLOT_MAX_PX`). `scripts/console-pane.test.mjs`
+ * (a page's room), and it fits 80 terminal columns at the calibrated 13px
+ * `TERMINAL_FONT_SIZE` (`--text-mono`: `ceil(80 x 7.8) + 16 = 640`). Panel widths
+ * deliberately stay anchored at 640 while `--lo-font-scale` scales text
+ * proportionally so typography changes never shove panels or shrink the chat
+ * column; the console refits its PTY grid dynamically (80 columns at 100% scale,
+ * or dragged wider up to `RIGHT_SLOT_MAX_PX`). `scripts/console-pane.test.mjs`
  * pins the 640 default and the pane's 16px `px-2` gutter against `CONSOLE_PANE_WIDTH`.
  *
  * WHAT IT DOES NOT TOUCH: the per-pane FLOORS (run 320, browser and console 480,

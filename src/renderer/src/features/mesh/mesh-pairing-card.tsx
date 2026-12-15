@@ -391,7 +391,7 @@ export const MeshPairingCard: FC<MeshPairingCardProps> = ({
 						aria-label={t("ui.mesh.pairing.code.aria", {
 							digits: sasAriaDigits(row.code),
 						})}
-						className="font-mono text-ink tracking-widest text-display leading-snug"
+						className="font-mono text-ink tracking-widest text-title leading-snug"
 						data-testid="mesh-pairing-local-code"
 					>
 						{groupPairingCode(row.code)}

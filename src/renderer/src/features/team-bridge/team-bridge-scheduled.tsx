@@ -710,7 +710,7 @@ export function TeamBridgeScheduledListView({
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.schedule.list")}
 		>
-			<h2 className="text-title font-medium text-ink">
+			<h2 className="text-heading font-semibold text-ink">
 				{t("ui.teamBridge.schedule.list")}
 			</h2>
 			{state === "ready" &&
@@ -889,7 +889,9 @@ export function TeamBridgeScheduledRow({
 					</p>
 				)}
 				{message.body.trim() !== "" && (
-					<TeamBridgeMarkdown>{message.body}</TeamBridgeMarkdown>
+					<TeamBridgeMarkdown className="team-bridge-message-body text-body">
+						{message.body}
+					</TeamBridgeMarkdown>
 				)}
 				{(message.attachments?.length ?? 0) > 0 && (
 					<TeamBridgeScheduledAttachments

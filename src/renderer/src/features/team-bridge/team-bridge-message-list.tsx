@@ -1586,7 +1586,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 								<button
 									type="button"
 									data-sender={known === null ? "unknown" : "known"}
-									className="min-w-0 truncate rounded-sm text-start font-semibold text-body-sm text-ink"
+									className="min-w-0 truncate rounded-sm text-start font-semibold text-body text-ink"
 								>
 									{label}
 								</button>
@@ -1595,7 +1595,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 							<span
 								data-sender={known === null ? "unknown" : "known"}
 								className={cn(
-									"truncate text-body-sm",
+									"truncate text-body",
 									known === null
 										? "text-ink-muted italic"
 										: "font-semibold text-ink",

@@ -214,7 +214,7 @@ export function TeamBridgeInvitationsView({
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.invitations.title")}
 		>
-			<h2 className="text-title font-medium text-ink">
+			<h2 className="text-heading font-semibold text-ink">
 				{t("ui.teamBridge.invitations.title")}
 			</h2>
 			{hasHumanInvitations && (

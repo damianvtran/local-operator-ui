@@ -663,8 +663,8 @@ test("overview card and sidebar headers use calm low-cognitive-load muted tones"
 	);
 
 	assert.ok(
-		overviewCardSrc.includes("font-medium text-ink-dim text-label"),
-		"Overview header title steps down to calm text-ink-dim",
+		overviewCardSrc.includes("font-medium text-ink-dim text-body-sm"),
+		"Overview header title steps down to calm text-ink-dim at text-body-sm",
 	);
 	assert.ok(
 		!projectsAsksSrc.includes("ProjectStatusBadge"),

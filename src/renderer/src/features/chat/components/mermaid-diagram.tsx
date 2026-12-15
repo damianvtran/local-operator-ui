@@ -312,7 +312,7 @@ const buildThemeVariables = (): Record<string, unknown> => {
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 
 /** Base diagram font size in px at 100% scale (matches `--text-body`). */
-const MERMAID_BASE_FONT_SIZE = 15;
+const MERMAID_BASE_FONT_SIZE = 14;
 
 const scaledMermaidFontSize = (scale: number): number =>
 	Math.round(MERMAID_BASE_FONT_SIZE * scale);

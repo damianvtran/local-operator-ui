@@ -27,7 +27,7 @@ const FONT_VARIABLES = {
 } as const satisfies Record<string, string>;
 
 /** Base Pele diagram font size in px at 100% scale (matches `--text-body`). */
-export const PELE_FONT_SIZE = 15;
+export const PELE_FONT_SIZE = 14;
 
 export const PELE_THEME_STYLE: CSSProperties = Object.fromEntries(
 	Object.entries({ ...THEME_ROLES, ...FONT_VARIABLES }).map(([name, role]) => [
