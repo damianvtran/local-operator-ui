@@ -8,7 +8,6 @@ import { isExtensionId } from "../../shared/browser-extensions";
 import {
 	type BrowserHandoffRequest,
 	type BrowserHandoffReservation,
-	type BrowserHandoffSlot,
 	type BrowserPresentationIdentity,
 	browserHandoffOrigin,
 	parseBrowserHandoff,
