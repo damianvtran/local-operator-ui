@@ -2018,7 +2018,11 @@ function withPendingSend(
 		entry.documents,
 		entry.busy,
 	);
-	const openingSendId = entry.opening && !entry.settled ? entry.id : undefined;
+	// A follow-up can be pressed before the opener reaches history. Only
+	// the opening request itself may claim or release its recovery hold.
+	if (!entry.opening || (entry.settled && next.openingSendId !== entry.id))
+		return next;
+	const openingSendId = entry.settled ? undefined : entry.id;
 	return next.openingSendId === openingSendId
 		? next
 		: { ...next, openingSendId };
@@ -2143,7 +2147,9 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
-		opening: send.opening,
+		// Binding changes the pane's address, not which request opened it.
+		// A same-id retry inherits that fact, never the failed attempt's settlement.
+		opening: entries.get(send.id)?.opening ?? send.opening,
 		busy: send.busy,
 		submittedAt: send.submittedAt,
 	};

@@ -2363,6 +2363,82 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 	assert.ok(!shelf().includes("first-send") && !shelf().includes("resolved"));
 });
 
+for (const scenario of ["bound retry", "pending follow-up"]) {
+	test(`the opening row survives recovery after a ${scenario}`, async (t) => {
+		const retry = scenario === "bound retry";
+		const { container, run, press, bind, receipt, posts, deliver, open } =
+			await mountOpeningSend(t, retry ? "fee123abc459" : "fee123abc460");
+		const text = "First accepted prompt";
+		const users = () => container.querySelectorAll('[data-record-kind="user"]');
+		await press(text);
+		const row = users()[0];
+		await bind();
+		await open();
+		const id = posts[0].requestId;
+		assert.equal(row.dataset.recordId, id);
+		if (retry) {
+			await receipt({
+				status: 503,
+				body: { detail: { code: "unavailable", text: "Synthetic refusal" } },
+			});
+			const again = [...row.querySelectorAll("button")].find(
+				(button) => button.textContent.trim() === "Send again",
+			);
+			assert.ok(again && !again.disabled);
+			await run(() => again.click());
+			assert.equal(posts.length, 2);
+			assert.equal(posts[1].requestId, id, "retry reuses the opening request");
+		}
+		await receipt();
+		const opening = { id, role: "user", content: [{ text }] };
+		await deliver(3, "event", { type: "message_start", message: opening });
+		await deliver(4, "event", {
+			type: "message_end",
+			message: {
+				id: "answer",
+				role: "assistant",
+				content: [{ text: "Early answer" }],
+				stop_reason: "stop",
+			},
+		});
+		assert.ok(container.textContent.includes("Early answer"));
+		assert.ok(users()[0] === row);
+		const followUp = "Follow-up before history";
+		if (!retry) {
+			await press(followUp);
+			assert.equal(posts.length, 2);
+			assert.notEqual(posts[1].requestId, id);
+			assert.equal(users().length, 2);
+		}
+		await deliver(5, "event", {
+			type: "history_delta",
+			reset: true,
+			messages: [],
+		});
+		try {
+			assert.equal(users().length, 1, "only the opening request is protected");
+			assert.ok(users()[0] === row, "the original DOM node remains mounted");
+			assert.ok(!container.querySelector("[data-lo-empty-mark]"));
+			assert.equal(
+				container.querySelector("[data-lo-transcript-content]").style.minHeight,
+				"",
+			);
+		} finally {
+			if (!retry) await receipt();
+		}
+		const messages = [{ ...opening, content: [{ text: "Owner version" }] }];
+		if (!retry)
+			messages.push({
+				id: posts[1].requestId,
+				role: "user",
+				content: [{ text: followUp }],
+			});
+		await deliver(6, "event", { type: "history_delta", reset: true, messages });
+		assert.equal(users().length, messages.length);
+		assert.ok(users()[0] === row && row.textContent.includes("Owner version"));
+	});
+}
+
 test("a late admission refusal releases the opening hold before a reset", async (t) => {
 	const { container, press, bind, posts, deliver, open } =
 		await mountOpeningSend(t, "fee123abc458");
