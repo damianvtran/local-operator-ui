@@ -3444,7 +3444,7 @@ test("the label sheds on the section-heading row the control is actually drawn i
 	}
 });
 
-test("Needs you renders above Pinned with count, keeps bulk Mark all read on Unread excluding errors and Needs you, and allows single-row error read", async () => {
+test("Needs you renders above Pinned with standard muted header styling and no count, keeps bulk Mark all read on Unread excluding errors and Needs you, and allows single-row error read", async () => {
 	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
 	const errorId = "e1e2e3e4e5e6";
 	const replyId = "f1f2f3f4f5f6";
@@ -3500,17 +3500,28 @@ test("Needs you renders above Pinned with count, keeps bulk Mark all read on Unr
 		assert.deepEqual(ids("needs_you"), [SESSION, errorId]);
 		assert.deepEqual(ids("pinned"), [pinId]);
 		assert.deepEqual(ids("unread"), [replyId]);
-		// Heading count + pluralized screen-reader aria-label.
+		// Needs you heading matches standard muted section headers with no inline count.
 		const heading = harness.container.querySelector(
 			'[data-chat-section="needs_you"] h3',
 		);
-		assert.equal(heading?.getAttribute("aria-label"), "Needs you, 2 chats");
-		assert.equal(
-			harness.container
-				.querySelector('[data-chat-section="needs_you"] [data-section-count]')
-				?.textContent?.trim(),
-			"2",
+		const unreadHeading = harness.container.querySelector(
+			'[data-chat-section="unread"] h3',
 		);
+		assert.equal(heading?.textContent?.trim(), "Needs you");
+		assert.equal(heading?.getAttribute("aria-label"), null);
+		assert.equal(
+			harness.container.querySelector(
+				'[data-chat-section="needs_you"] [data-section-count]',
+			),
+			null,
+			"Needs you heading renders no inline count",
+		);
+		assert.equal(
+			heading?.className,
+			unreadHeading?.className,
+			"Needs you heading uses the exact same muted class list as Unread",
+		);
+		assert.doesNotMatch(heading?.className ?? "", /font-medium|text-ink-muted/);
 		// Mark all read sits on Unread (NEVER Needs you), counts only calm replyId,
 		// and explains that Needs you items stay until handled.
 		const control = harness.control();
@@ -3928,5 +3939,148 @@ test("idle high-priority notification row includes High-priority notification in
 		globalThis.__agentNotices = undefined;
 		globalThis.__urgentNotices = undefined;
 		globalThis.__noticeItems = undefined;
+	}
+});
+
+test("wedged sessions stay in Running or Pinned (even with a stale unread error), keep their amber wedged mark, and still elevate on open asks", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	globalThis.__sidebarFeatures = { session_pins: 1 };
+	const wedgedStatus = {
+		code: "wedged",
+		label: "Not answering · process alive",
+	};
+	const staleDirectError = (sessionId) => ({
+		conversation_id: `session/${sessionId}`,
+		completion_token: "tok-stale-err",
+		anchor_id: "err-1",
+		kind: "error",
+		unseen: true,
+		revision: [4, 3],
+		human_unread: {
+			sequence: 4,
+			completion_token: "tok-stale-err",
+			anchor_id: "err-1",
+			kind: "error",
+			at_ms: 100,
+		},
+	});
+	const pinnedFirst = "c3d4e5f6a7b8";
+	const pinnedWedged = "d4e5f6a7b8c9";
+	const pinnedThird = "e5f6a7b8c9d0";
+	const wedgedStaleErr = "f6a7b8c9d0e1";
+	const wedgedWithAsk = "112233445566";
+	const pins = [pinnedFirst, pinnedWedged, pinnedThird];
+	setChatSidebarView({ ...view, pins });
+	const harness = await mount([
+		{
+			...PILE[0],
+			title: "Unpinned wedged",
+			status: wedgedStatus,
+			attention: undefined,
+		},
+		{
+			session_id: pinnedFirst,
+			title: "Pin one",
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+			attention: undefined,
+		},
+		{
+			session_id: pinnedWedged,
+			title: "Pinned wedged",
+			pinned: true,
+			status: wedgedStatus,
+			attention: undefined,
+		},
+		{
+			session_id: pinnedThird,
+			title: "Pin three",
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+			attention: undefined,
+		},
+		{
+			session_id: wedgedStaleErr,
+			title: "Wedged with stale error",
+			status: wedgedStatus,
+			attention: staleDirectError(wedgedStaleErr),
+		},
+		{
+			session_id: wedgedWithAsk,
+			title: "Wedged with open ask",
+			status: wedgedStatus,
+			attention: undefined,
+		},
+	]);
+	const ids = (section) =>
+		[
+			...harness.container.querySelectorAll(
+				`[data-chat-section="${section}"] [data-session-row-button]`,
+			),
+		].map((button) => button.dataset.sessionRowButton);
+	try {
+		await act(async () => {
+			harness.queryClient.setQueryData(FLEET_ASKS_QUERY_KEY, [
+				{ ask_id: "q-wedged", session_id: wedgedWithAsk, status: "open" },
+			]);
+			await new Promise((resolve) => notifyManager.schedule(resolve));
+		});
+		await settleFrames();
+
+		// Only the wedged row with an independent open queued ask elevates into Needs you.
+		assert.deepEqual(ids("needs_you"), [wedgedWithAsk]);
+		// Pinned wedged stays in Pinned in its exact manual pin slot.
+		assert.deepEqual(ids("pinned"), pins);
+		// Unpinned wedged and wedged-with-stale-error both stay in Running.
+		assert.deepEqual(
+			new Set(ids("running")),
+			new Set([SESSION, wedgedStaleErr]),
+		);
+
+		// Unpinned wedged row keeps its amber `≈` mark, no spinner, no spurious unread dot, and its tooltip + remedy.
+		const unpinnedRow = harness.container.querySelector(
+			`[data-chat-section="running"] [data-session-row-button="${SESSION}"]`,
+		);
+		assert.ok(unpinnedRow, "unpinned wedged row mounted in Running");
+		assert.ok(
+			unpinnedRow.querySelector(".lucide-equal-approximately.text-warning"),
+			"unpinned wedged row renders amber wedged mark",
+		);
+		assert.equal(
+			unpinnedRow.querySelector(".lucide-loader-circle"),
+			null,
+			"wedged row draws no spinner",
+		);
+		assert.equal(
+			unpinnedRow.querySelector("[data-unread-dot]"),
+			null,
+			"wedged row without unread reply draws no spurious unread dot",
+		);
+		const lines = await flyoutLines(unpinnedRow, "Unpinned wedged");
+		assert.ok(lines, "wedged flyout tooltip renders");
+		assert.match(
+			lines[1] ?? "",
+			/Not answering · process alive/,
+			"wedged tooltip keeps backend label",
+		);
+
+		// Pinned wedged row also keeps its amber `≈` mark in Pinned.
+		const pinnedRow = harness.container.querySelector(
+			`[data-chat-section="pinned"] [data-session-row-button="${pinnedWedged}"]`,
+		);
+		assert.ok(pinnedRow, "pinned wedged row mounted in Pinned");
+		assert.ok(
+			pinnedRow.querySelector(".lucide-equal-approximately.text-warning"),
+			"pinned wedged row renders amber wedged mark",
+		);
+		assert.equal(
+			pinnedRow.querySelector("[data-unread-dot]"),
+			null,
+			"pinned wedged row draws no spurious unread dot",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+		setChatSidebarView(view);
 	}
 });

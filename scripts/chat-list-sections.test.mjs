@@ -63,6 +63,8 @@ const bundle = await build({
 const {
 	CHAT_LIST_SECTIONS,
 	CHAT_LIST_SECTION_LABEL,
+	NEEDS_YOU_STATUS_CODES,
+	RUNNING_CODES,
 	isDirectUnreadError,
 	isNeedsYouRow,
 	isRunningRow,
@@ -890,18 +892,52 @@ test("needsYouLane assigns lanes 0..3 with strict precedence and excludes passiv
 	);
 	assert.equal(needsYouLane(queuedAsk), 1);
 	assert.equal(needsYouOrderMs(queuedAsk), NOW - 2_000);
-	// Lane 2: unread high-priority notice outranks wedged/error and applies while busy too.
+	// Lane 2: unread high-priority notice outranks unread error and applies while busy too.
 	const urgentBusy = row({
 		status: { code: "busy", label: "Working" },
 		agent_urgent_at_ms: NOW - 3_000,
 	});
 	assert.equal(needsYouLane(urgentBusy), 2);
 	assert.equal(needsYouOrderMs(urgentBusy), NOW - 3_000);
-	// Lane 3: wedged, direct unread error (when not actively working), and legacy unseen error.
-	assert.equal(
-		needsYouLane(row({ status: { code: "wedged", label: "Wedged" } })),
-		3,
-	);
+	// Wedged rows are health-check stalls, not turn errors or user gates: they
+	// stay in Running (or Pinned) rather than elevating into Needs you, even if
+	// a stale prior unread error sits on the row.
+	assert.equal(NEEDS_YOU_STATUS_CODES.has("wedged"), false);
+	assert.equal(RUNNING_CODES.has("wedged"), true);
+	const plainWedged = row({
+		status: { code: "wedged", label: "Not answering · process alive" },
+	});
+	assert.equal(needsYouLane(plainWedged), null);
+	assert.equal(isNeedsYouRow(plainWedged), false);
+	assert.equal(isRunningRow(plainWedged), true);
+	assert.equal(sectionOf(plainWedged, NOW, ACTIVE), "running");
+	const wedgedWithStaleError = row({
+		status: { code: "wedged", label: "Not answering · process alive" },
+		attention: directError,
+	});
+	assert.equal(needsYouLane(wedgedWithStaleError), null);
+	assert.equal(isNeedsYouRow(wedgedWithStaleError), false);
+	assert.equal(sectionOf(wedgedWithStaleError, NOW, ACTIVE), "running");
+	const wedgedWithLegacyError = row({
+		status: { code: "wedged", label: "Not answering · process alive" },
+		attention: { unseen: true, kind: "error" },
+	});
+	assert.equal(needsYouLane(wedgedWithLegacyError), null);
+	// An independent open queued ask or high-priority notice on a wedged row
+	// still elevates into Needs you (Lane 1 / Lane 2).
+	const wedgedWithAsk = row({
+		status: { code: "wedged", label: "Not answering · process alive" },
+		asks_open: 1,
+		ask_opened_at_ms: NOW - 4_000,
+	});
+	assert.equal(needsYouLane(wedgedWithAsk), 1);
+	assert.equal(needsYouOrderMs(wedgedWithAsk), NOW - 4_000);
+	const wedgedWithUrgent = row({
+		status: { code: "wedged", label: "Not answering · process alive" },
+		agent_urgent_at_ms: NOW - 3_500,
+	});
+	assert.equal(needsYouLane(wedgedWithUrgent), 2);
+	// Lane 3: direct unread error (when not actively working or wedged) and legacy unseen error.
 	const idleError = row({
 		status: { code: "complete", label: "Done" },
 		attention: directError,

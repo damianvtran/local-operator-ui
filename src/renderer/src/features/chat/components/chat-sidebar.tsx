@@ -2384,10 +2384,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 			),
 		[sessions, asksBySession, askOpenedAt, agentNotices, visitedCallouts],
 	);
-	// Needs-you items (gates, open asks, unvisited high-priority notices, wedged
-	// runs, unread direct errors) stay out of bulk "Mark all read". Computing the
-	// excluded IDs once and passing them to both `markAllReadCopy` and
-	// `markAllRead` keeps the visible count and the batch request identical.
+	// Needs-you items (gates, open asks, unvisited high-priority notices, unread
+	// direct errors) stay out of bulk "Mark all read". Computing the excluded
+	// IDs once and passing them to both `markAllReadCopy` and `markAllRead`
+	// keeps the visible count and the batch request identical.
 	const needsYouExcludedIds = useMemo(() => {
 		const ids = new Set<string>();
 		for (const row of projectedForReadScope) {
@@ -9567,14 +9567,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			)}
 			{needsYouShown && needsYouRows.length > 0 && (
 				<section data-chat-section="needs_you">
-					<SidebarSectionHeading
-						label={t(SIDEBAR_SECTION_LABEL.needs_you)}
-						count={needsYouRows.length}
-						countAriaLabel={t("ui.chat.sidebar_view.section.needs_you_count", {
-							count: needsYouRows.length,
-						})}
-						emphasized
-					/>
+					{sectionLabel(t(SIDEBAR_SECTION_LABEL.needs_you))}
 					{needsYouRows.map((row) =>
 						sessionRow(row, false, false, "needs_you"),
 					)}

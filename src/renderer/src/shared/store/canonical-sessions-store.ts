@@ -6252,13 +6252,13 @@ export const unreadMarkKind = sidebarUnreadKind;
  * it: sending that would only inflate the batch, and counting it would put a
  * number in the label that no click can honour.
  */
-const NEEDS_YOU_BULK_EXCLUDED_CODES = new Set(["approval", "answer", "wedged"]);
+const NEEDS_YOU_BULK_EXCLUDED_CODES = new Set(["approval", "answer"]);
 
 /**
  * Whether a row belongs to `Needs you` (blocking gate, open queued ask,
- * high-priority agent notice, wedged run, or unread error) and must therefore
- * never be swept away by bulk "Mark all read". Individual row-level "Mark as
- * read" (`markSessionRead`) intentionally remains allowed on errors.
+ * high-priority agent notice, or unread error) and must therefore never be
+ * swept away by bulk "Mark all read". Individual row-level "Mark as read"
+ * (`markSessionRead`) intentionally remains allowed on errors.
  */
 const isBulkExcludedNeedsYouRow = (
 	row: CanonicalSessionRow,
