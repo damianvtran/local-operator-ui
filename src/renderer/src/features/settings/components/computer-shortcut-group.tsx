@@ -2,9 +2,11 @@ import { Badge, Button, Input, Label, Switch } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
+	CAPTURE_KEY_NAMES,
 	MODIFIER_ONLY_KEYS,
 	NAVIGATION_KEYS,
-	chordFromEvent,
+	captureModifierTokens,
+	composeCapturedChord,
 } from "@shared/keymap/chord-capture";
 import { cn } from "@shared/lib/utils";
 import type { FC } from "react";
@@ -14,24 +16,209 @@ import {
 	type ComputerShortcutState,
 	defaultComputerShortcut,
 	formatComputerShortcutDisplay,
+	normalizeShortcutChord,
 } from "../../../../../shared/computer-use";
+import { physicalKey } from "../../../../../shared/recording-shortcut";
 import { rendererPlatform } from "../../../mini-view/renderer-platform";
 
-function normalizeCapturedToComputerChord(
-	candidate: string,
-	platform: string,
-): string {
-	const mapped = candidate
-		.split("+")
-		.map((part) => {
-			const lower = part.trim().toLowerCase();
-			if (lower === "primary") {
-				return platform === "darwin" ? "meta" : "ctrl";
+export interface ComputerShortcutKeyEvent {
+	key: string;
+	code?: string;
+	ctrlKey: boolean;
+	altKey: boolean;
+	shiftKey: boolean;
+	metaKey: boolean;
+	isComposing?: boolean;
+}
+
+export type ComputerShortcutRejectionCode =
+	| "taken"
+	| "needs_modifier"
+	| "reserved"
+	| "unbindable"
+	| "unavailable";
+
+interface ValidationIssue {
+	status: ComputerShortcutState["status"];
+	chord: string;
+	display: string;
+}
+
+const SINGLE_ALNUM_KEY_RE = /^[a-z0-9]$/i;
+const FUNCTION_KEY_RE = /^f([1-9]|1[0-9]|2[0-4])$/i;
+const CODE_LETTER_RE = /^Key[A-Z]$/;
+const CODE_DIGIT_RE = /^Digit[0-9]$/;
+const CODE_FUNCTION_RE = /^F([1-9]|1[0-9]|2[0-4])$/;
+const LOWER_SINGLE_ALNUM_RE = /^[a-z0-9]$/;
+
+const SINGLE_NAMED_KEYS = new Set([
+	"space",
+	"backspace",
+	"delete",
+	"insert",
+	"home",
+	"end",
+	"pageup",
+	"pagedown",
+	"up",
+	"down",
+	"left",
+	"right",
+]);
+
+/**
+ * Translate `rendererPlatform()` (`"mac" | "win" | "linux"`) to the Node
+ * platform vocabulary expected by `shared/computer-use.ts`.
+ */
+export function toComputerPlatform(platform: string): string {
+	if (platform === "mac" || platform === "darwin") return "darwin";
+	if (platform === "win" || platform === "win32") return "win32";
+	return "linux";
+}
+
+/**
+ * Record physical modifiers directly (`ctrl`, `alt`, `shift`, `meta`) plus
+ * physical key without collapsing `ctrlKey` into `primary` -> `meta` on macOS,
+ * so `⌃Space` records `ctrl+space` and `⌃K` records `ctrl+k` (never `⌘K`).
+ */
+export function captureComputerShortcutFromEvent(
+	event: ComputerShortcutKeyEvent,
+): string | null {
+	if (MODIFIER_ONLY_KEYS.has(event.key) || event.isComposing === true) {
+		return null;
+	}
+	const tokens = captureModifierTokens(event);
+	const rawKey = physicalKey({
+		key: event.key,
+		code: event.code,
+		alt: event.altKey,
+	});
+	let keyName = CAPTURE_KEY_NAMES[rawKey] ?? "";
+	if (!keyName) {
+		if (rawKey === "\u00a0" || event.code === "Space") {
+			keyName = "space";
+		} else if (SINGLE_ALNUM_KEY_RE.test(rawKey)) {
+			keyName = rawKey.toLowerCase();
+		} else if (FUNCTION_KEY_RE.test(rawKey)) {
+			keyName = rawKey.toLowerCase();
+		} else if (rawKey.toLowerCase() === "insert") {
+			keyName = "insert";
+		} else if (event.code) {
+			if (CODE_LETTER_RE.test(event.code)) {
+				keyName = event.code.slice(3).toLowerCase();
+			} else if (CODE_DIGIT_RE.test(event.code)) {
+				keyName = event.code.slice(5);
+			} else if (CODE_FUNCTION_RE.test(event.code)) {
+				keyName = event.code.toLowerCase();
 			}
-			return lower;
-		})
-		.filter((part) => part.length > 0);
-	return mapped.join("+");
+		}
+	}
+	if (!keyName) {
+		keyName = rawKey.trim().toLowerCase();
+	}
+	if (
+		!keyName ||
+		keyName === "dead" ||
+		keyName === "unidentified" ||
+		keyName === "process"
+	) {
+		return null;
+	}
+	return composeCapturedChord(tokens, keyName) || null;
+}
+
+/**
+ * Derive a structured rejection code from validation/registration status and
+ * chord shape so the UI never displays raw English `verdict.reason` strings.
+ */
+export function classifyComputerShortcutRejection(
+	status: ComputerShortcutState["status"],
+	rawChord: string,
+	computerPlatform: string,
+): ComputerShortcutRejectionCode | null {
+	if (status === "registered") return null;
+	if (status === "taken") return "taken";
+	if (status === "unavailable") return "unavailable";
+	const trimmed = rawChord.trim().toLowerCase();
+	if (!trimmed) return "unbindable";
+	const parsed = normalizeShortcutChord(trimmed, computerPlatform);
+	if (!("error" in parsed)) {
+		// Structurally valid chord rejected by validateComputerShortcut => OS-reserved chord.
+		return "reserved";
+	}
+	if (
+		!trimmed.includes("+") &&
+		!MODIFIER_ONLY_KEYS.has(rawChord.trim()) &&
+		(LOWER_SINGLE_ALNUM_RE.test(trimmed) || SINGLE_NAMED_KEYS.has(trimmed))
+	) {
+		return "needs_modifier";
+	}
+	return "unbindable";
+}
+
+export function localizedComputerShortcutRejection(
+	status: ComputerShortcutState["status"],
+	rawChord: string,
+	display: string,
+	computerPlatform: string,
+): string | null {
+	const code = classifyComputerShortcutRejection(
+		status,
+		rawChord,
+		computerPlatform,
+	);
+	switch (code) {
+		case "taken": {
+			const chordDisplay =
+				display ||
+				formatComputerShortcutDisplay(rawChord, computerPlatform) ||
+				rawChord;
+			return chordDisplay
+				? t("ui.miniView.registration_taken", { display: chordDisplay })
+				: t("ui.miniView.registration_invalid");
+		}
+		case "needs_modifier":
+			return t("ui.miniView.hotkey_needs_modifier");
+		case "reserved":
+			return t("ui.miniView.registration_invalid");
+		case "unbindable":
+			return t("ui.settings.shortcuts.capture.unbindable");
+		case "unavailable":
+			return t("ui.miniView.registration_unavailable");
+		default:
+			return null;
+	}
+}
+
+/**
+ * Merge a remote shortcut snapshot (from initial load, shortcut-changed push,
+ * or 15s `onStatusChanged` health poll) without clobbering an active dirty draft.
+ */
+export function mergeRemoteComputerShortcutState(
+	current: {
+		state: ComputerShortcutState;
+		optInEnabled: boolean;
+		draftChord: string;
+	},
+	next: ComputerShortcutState,
+	isDirty: boolean,
+): {
+	state: ComputerShortcutState;
+	optInEnabled: boolean;
+	draftChord: string;
+} {
+	if (isDirty) {
+		return {
+			state: next,
+			optInEnabled: current.optInEnabled,
+			draftChord: current.draftChord,
+		};
+	}
+	return {
+		state: next,
+		optInEnabled: next.enabled,
+		draftChord: next.value,
+	};
 }
 
 /**
@@ -46,13 +233,22 @@ function normalizeCapturedToComputerChord(
 export const ComputerShortcutGroup: FC = () => {
 	useI18nLocale();
 	const platform = useMemo(() => rendererPlatform(), []);
-	const suggestedDefault = useMemo(
-		() => defaultComputerShortcut(platform),
+	const computerPlatform = useMemo(
+		() => toComputerPlatform(platform),
 		[platform],
+	);
+	const suggestedDefault = useMemo(
+		() => defaultComputerShortcut(computerPlatform),
+		[computerPlatform],
 	);
 	const toggleId = useId();
 	const fieldId = useId();
 	const fieldRef = useRef<HTMLInputElement | null>(null);
+	// Tracks whether the user has an unsaved opt-in toggle or recorded chord so
+	// 15s `onStatusChanged` health refreshes update registration/delivery metadata
+	// without wiping the in-progress draft.
+	const dirtyRef = useRef(false);
+	const validationSeqRef = useRef(0);
 
 	const [state, setState] = useState<ComputerShortcutState>({
 		enabled: false,
@@ -66,9 +262,8 @@ export const ComputerShortcutGroup: FC = () => {
 	const [recording, setRecording] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [testing, setTesting] = useState(false);
-	const [validationMessage, setValidationMessage] = useState<string | null>(
-		null,
-	);
+	const [validationIssue, setValidationIssue] =
+		useState<ValidationIssue | null>(null);
 	const [testFailed, setTestFailed] = useState(false);
 
 	useEffect(() => {
@@ -78,8 +273,10 @@ export const ComputerShortcutGroup: FC = () => {
 		const applyRemote = (next: ComputerShortcutState) => {
 			if (!active) return;
 			setState(next);
-			setOptInEnabled(next.enabled);
-			setDraftChord(next.value);
+			if (!dirtyRef.current) {
+				setOptInEnabled(next.enabled);
+				setDraftChord(next.value);
+			}
 		};
 		void api
 			.getShortcut()
@@ -103,48 +300,91 @@ export const ComputerShortcutGroup: FC = () => {
 	}
 
 	const displayedDraft = draftChord
-		? formatComputerShortcutDisplay(draftChord, platform) || draftChord
+		? formatComputerShortcutDisplay(draftChord, computerPlatform) || draftChord
 		: "";
 	const hasUnsavedChanges =
 		optInEnabled !== state.enabled ||
 		(optInEnabled && draftChord !== state.value);
+	const validationMessage = validationIssue
+		? localizedComputerShortcutRejection(
+				validationIssue.status,
+				validationIssue.chord,
+				validationIssue.display,
+				computerPlatform,
+			)
+		: null;
+	const stateErrorMessage =
+		!validationMessage && state.enabled && state.status !== "registered"
+			? localizedComputerShortcutRejection(
+					state.status,
+					state.value,
+					state.display,
+					computerPlatform,
+				)
+			: null;
 
 	const handleToggle = async (checked: boolean) => {
-		setValidationMessage(null);
+		validationSeqRef.current += 1;
+		setValidationIssue(null);
 		setTestFailed(false);
 		setOptInEnabled(checked);
 		if (!checked) {
+			if (!state.enabled) {
+				// Toggling back off before ever saving discards the local draft cleanly.
+				dirtyRef.current = false;
+				setDraftChord("");
+				return;
+			}
 			setSaving(true);
 			try {
 				const saved = await api.saveShortcut("");
 				setState(saved);
-				setOptInEnabled(saved.enabled);
-				setDraftChord(saved.value);
-				if (saved.reason && saved.enabled) {
-					setValidationMessage(saved.reason);
+				if (saved.enabled) {
+					setOptInEnabled(saved.enabled);
+					setValidationIssue({
+						status: saved.status,
+						chord: saved.value,
+						display: saved.display,
+					});
+				} else {
+					dirtyRef.current = false;
+					setOptInEnabled(false);
+					setDraftChord("");
 				}
 			} finally {
 				setSaving(false);
 			}
 			return;
 		}
+		dirtyRef.current = true;
 		const candidate = draftChord || suggestedDefault;
 		setDraftChord(candidate);
+		const seq = validationSeqRef.current;
 		const verdict = await api.validateShortcut(candidate).catch(() => null);
-		if (verdict && !verdict.ok && verdict.reason) {
-			setValidationMessage(verdict.reason);
+		if (seq !== validationSeqRef.current) return;
+		if (verdict && !verdict.ok) {
+			setValidationIssue({
+				status: verdict.status,
+				chord: verdict.normalized || candidate,
+				display: verdict.display,
+			});
 		}
 		fieldRef.current?.focus();
 	};
 
 	const handleSave = async () => {
-		setValidationMessage(null);
+		validationSeqRef.current += 1;
+		setValidationIssue(null);
 		setTestFailed(false);
 		const targetChord = optInEnabled ? draftChord : "";
 		if (optInEnabled) {
 			const verdict = await api.validateShortcut(targetChord);
 			if (!verdict.ok) {
-				setValidationMessage(verdict.reason ?? null);
+				setValidationIssue({
+					status: verdict.status,
+					chord: verdict.normalized || targetChord,
+					display: verdict.display,
+				});
 				return;
 			}
 		}
@@ -153,8 +393,13 @@ export const ComputerShortcutGroup: FC = () => {
 			const saved = await api.saveShortcut(targetChord);
 			setState(saved);
 			if (optInEnabled && saved.status !== "registered") {
-				setValidationMessage(saved.reason ?? null);
+				setValidationIssue({
+					status: saved.status,
+					chord: saved.value || targetChord,
+					display: saved.display,
+				});
 			} else {
+				dirtyRef.current = false;
 				setOptInEnabled(saved.enabled);
 				setDraftChord(saved.value);
 			}
@@ -164,7 +409,7 @@ export const ComputerShortcutGroup: FC = () => {
 	};
 
 	const handleTestDelivery = async () => {
-		setValidationMessage(null);
+		setValidationIssue(null);
 		setTestFailed(false);
 		setTesting(true);
 		try {
@@ -177,28 +422,54 @@ export const ComputerShortcutGroup: FC = () => {
 	};
 
 	const handleResetDefault = async () => {
-		setValidationMessage(null);
+		validationSeqRef.current += 1;
+		setValidationIssue(null);
 		setTestFailed(false);
 		setOptInEnabled(true);
 		setDraftChord(suggestedDefault);
+		dirtyRef.current = !(state.enabled && state.value === suggestedDefault);
+		const seq = validationSeqRef.current;
 		const verdict = await api
 			.validateShortcut(suggestedDefault)
 			.catch(() => null);
-		if (verdict && !verdict.ok && verdict.reason) {
-			setValidationMessage(verdict.reason);
+		if (seq !== validationSeqRef.current) return;
+		if (verdict && !verdict.ok) {
+			setValidationIssue({
+				status: verdict.status,
+				chord: verdict.normalized || suggestedDefault,
+				display: verdict.display,
+			});
 		}
 		fieldRef.current?.focus();
 	};
 
 	const handleClear = async () => {
-		setValidationMessage(null);
+		validationSeqRef.current += 1;
+		setValidationIssue(null);
 		setTestFailed(false);
+		if (!state.enabled) {
+			dirtyRef.current = false;
+			setOptInEnabled(false);
+			setDraftChord("");
+			fieldRef.current?.focus();
+			return;
+		}
 		setSaving(true);
 		try {
 			const saved = await api.saveShortcut("");
 			setState(saved);
-			setOptInEnabled(false);
-			setDraftChord("");
+			if (saved.enabled) {
+				setOptInEnabled(saved.enabled);
+				setValidationIssue({
+					status: saved.status,
+					chord: saved.value,
+					display: saved.display,
+				});
+			} else {
+				dirtyRef.current = false;
+				setOptInEnabled(false);
+				setDraftChord("");
+			}
 		} finally {
 			setSaving(false);
 		}
@@ -289,51 +560,60 @@ export const ComputerShortcutGroup: FC = () => {
 					onKeyDown={(event) => {
 						if (!optInEnabled || saving) return;
 						if (NAVIGATION_KEYS.has(event.key)) return;
-						if (
-							event.key === "Escape" ||
-							event.key === "Esc" ||
-							(event.key === "Enter" &&
-								!event.ctrlKey &&
-								!event.metaKey &&
-								!event.altKey &&
-								!event.shiftKey)
-						) {
-							if (event.key === "Escape" || event.key === "Esc") {
-								event.stopPropagation();
+						if (event.key === "Escape" || event.key === "Esc") {
+							event.stopPropagation();
+							setRecording(false);
+							if (dirtyRef.current) {
+								validationSeqRef.current += 1;
+								dirtyRef.current = false;
+								setOptInEnabled(state.enabled);
+								setDraftChord(state.value);
+								setValidationIssue(null);
 							}
+							return;
+						}
+						if (
+							event.key === "Enter" &&
+							!event.ctrlKey &&
+							!event.metaKey &&
+							!event.altKey &&
+							!event.shiftKey
+						) {
 							setRecording(false);
 							return;
 						}
-						if (
-							MODIFIER_ONLY_KEYS.has(event.key) ||
-							event.nativeEvent.isComposing
-						) {
-							return;
-						}
-						const candidate = chordFromEvent({
+						const computerChord = captureComputerShortcutFromEvent({
 							key: event.key,
 							code: event.code,
 							metaKey: event.metaKey,
 							ctrlKey: event.ctrlKey,
 							altKey: event.altKey,
 							shiftKey: event.shiftKey,
+							isComposing: event.nativeEvent.isComposing,
 						});
-						if (!candidate) return;
+						if (!computerChord) return;
 						event.preventDefault();
-						const computerChord = normalizeCapturedToComputerChord(
-							candidate,
-							platform,
-						);
+						dirtyRef.current = true;
+						validationSeqRef.current += 1;
+						const seq = validationSeqRef.current;
 						setDraftChord(computerChord);
 						setTestFailed(false);
-						void api.validateShortcut(computerChord).then((verdict) => {
-							if (verdict.ok) {
-								setDraftChord(verdict.normalized);
-								setValidationMessage(null);
-							} else {
-								setValidationMessage(verdict.reason ?? null);
-							}
-						});
+						void api
+							.validateShortcut(computerChord)
+							.then((verdict) => {
+								if (seq !== validationSeqRef.current) return;
+								if (verdict.ok) {
+									setDraftChord(verdict.normalized);
+									setValidationIssue(null);
+								} else {
+									setValidationIssue({
+										status: verdict.status,
+										chord: verdict.normalized || computerChord,
+										display: verdict.display,
+									});
+								}
+							})
+							.catch(() => {});
 					}}
 				/>
 
@@ -429,12 +709,9 @@ export const ComputerShortcutGroup: FC = () => {
 				</output>
 			)}
 
-			{!validationMessage &&
-				state.enabled &&
-				state.reason &&
-				state.status !== "registered" && (
-					<output className="text-meta text-danger">{state.reason}</output>
-				)}
+			{stateErrorMessage && (
+				<output className="text-meta text-danger">{stateErrorMessage}</output>
+			)}
 
 			{testFailed && (
 				<output

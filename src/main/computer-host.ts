@@ -288,9 +288,9 @@ function compactHudText(raw: string): string {
 	return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
 }
 
-function extractTextFromContent(content: unknown): string {
+function extractRawTextFromContent(content: unknown): string {
 	if (typeof content === "string") {
-		return compactHudText(content);
+		return content;
 	}
 	if (Array.isArray(content)) {
 		const parts: string[] = [];
@@ -299,14 +299,69 @@ function extractTextFromContent(content: unknown): string {
 				parts.push(item);
 			} else if (item && typeof item === "object") {
 				const block = item as Record<string, unknown>;
-				if (block.type === "text" && typeof block.text === "string") {
+				// Durable rows are dumped with Pydantic `exclude_defaults=True`,
+				// omitting the default `type: "text"` discriminant (desktop-session-contract.ts).
+				if (
+					(block.type === undefined || block.type === "text") &&
+					typeof block.text === "string"
+				) {
 					parts.push(block.text);
 				}
 			}
 		}
-		return compactHudText(parts.join(" "));
+		return parts.join(" ");
 	}
 	return "";
+}
+
+export function extractTextFromContent(content: unknown): string {
+	return compactHudText(extractRawTextFromContent(content));
+}
+
+function readSnapshotStreamingFlag(
+	payload: Record<string, unknown>,
+): boolean | undefined {
+	const frontend =
+		payload.frontend && typeof payload.frontend === "object"
+			? (payload.frontend as Record<string, unknown>)
+			: null;
+	const nestedSnapshot =
+		frontend?.snapshot && typeof frontend.snapshot === "object"
+			? (frontend.snapshot as Record<string, unknown>)
+			: null;
+	if (typeof nestedSnapshot?.streaming === "boolean") {
+		return nestedSnapshot.streaming;
+	}
+	if (typeof frontend?.streaming === "boolean") {
+		return frontend.streaming;
+	}
+	if (typeof payload.streaming === "boolean") {
+		return payload.streaming;
+	}
+	return undefined;
+}
+
+function readFrontendUpdateStreamingFlag(
+	payload: Record<string, unknown>,
+): boolean | undefined {
+	const changes =
+		payload.changes && typeof payload.changes === "object"
+			? (payload.changes as Record<string, unknown>)
+			: null;
+	if (typeof changes?.streaming === "boolean") {
+		return changes.streaming;
+	}
+	const frontend =
+		payload.frontend && typeof payload.frontend === "object"
+			? (payload.frontend as Record<string, unknown>)
+			: null;
+	if (typeof frontend?.streaming === "boolean") {
+		return frontend.streaming;
+	}
+	if (typeof payload.streaming === "boolean") {
+		return payload.streaming;
+	}
+	return undefined;
 }
 
 /**
@@ -826,6 +881,8 @@ interface ActiveDirectTask {
 	requestId: string;
 	sessionId: string | null;
 	controller: AbortController;
+	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
+	submitted: boolean;
 }
 
 interface BoundSessionInfo {
@@ -876,7 +933,10 @@ export class ComputerHostManager {
 	/** Immutable binding_id -> verified real backend session_id ownership map (U3). */
 	private bindingSessions = new Map<string, string>();
 	/** Deduplicates in-flight initial bind verification per bindingId. */
-	private pendingBinds = new Map<string, Promise<BoundSessionInfo | null>>();
+	private pendingBinds = new Map<
+		string,
+		{ promise: Promise<BoundSessionInfo | null>; signal?: AbortSignal }
+	>();
 	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
 	private shortcutState: ComputerShortcutState;
 	private pendingShortcutTestResolve: ((verified: boolean) => void) | null =
@@ -1729,18 +1789,20 @@ export class ComputerHostManager {
 		bindingId: string,
 		signal?: AbortSignal,
 	): Promise<BoundSessionInfo | null> {
+		if (signal?.aborted) return null;
 		const existingSessionId = this.bindingSessions.get(bindingId);
 		if (existingSessionId) {
 			const baselineAssistantIds = await this.readBaselineAssistantIds(
 				existingSessionId,
 				signal,
 			);
+			if (signal?.aborted) return null;
 			return { sessionId: existingSessionId, baselineAssistantIds };
 		}
 
 		const inFlight = this.pendingBinds.get(bindingId);
-		if (inFlight) {
-			return await inFlight;
+		if (inFlight && !inFlight.signal?.aborted) {
+			return await inFlight.promise;
 		}
 
 		const work = (async (): Promise<BoundSessionInfo | null> => {
@@ -1753,12 +1815,16 @@ export class ComputerHostManager {
 			} else if (!isPlaceholderBindingId(bindingId)) {
 				candidate = bindingId.trim();
 			}
-			if (!candidate) {
+			if (!candidate || signal?.aborted) {
 				return null;
 			}
 
-			const verified = await this.verifySessionAndReadBaseline(candidate);
-			if (!verified.ok) {
+			// Propagate task abort signal into the initial session GET so direct_cancel aborts in 0 ms.
+			const verified = await this.verifySessionAndReadBaseline(
+				candidate,
+				signal,
+			);
+			if (!verified.ok || signal?.aborted) {
 				return null;
 			}
 
@@ -1770,11 +1836,12 @@ export class ComputerHostManager {
 			};
 		})();
 
-		this.pendingBinds.set(bindingId, work);
+		const entry = { promise: work, signal };
+		this.pendingBinds.set(bindingId, entry);
 		try {
 			return await work;
 		} finally {
-			if (this.pendingBinds.get(bindingId) === work) {
+			if (this.pendingBinds.get(bindingId) === entry) {
 				this.pendingBinds.delete(bindingId);
 			}
 		}
@@ -1784,6 +1851,9 @@ export class ComputerHostManager {
 		sessionId: string,
 		signal?: AbortSignal,
 	): Promise<{ ok: boolean; baselineAssistantIds: Set<string> }> {
+		if (signal?.aborted) {
+			return { ok: false, baselineAssistantIds: new Set() };
+		}
 		const relay = this.getBackendRelay?.();
 		if (!relay?.url || !relay.token) {
 			return { ok: false, baselineAssistantIds: new Set() };
@@ -1818,6 +1888,7 @@ export class ComputerHostManager {
 		sessionId: string,
 		signal?: AbortSignal,
 	): Promise<Set<string>> {
+		if (signal?.aborted) return new Set();
 		const relay = this.getBackendRelay?.();
 		if (!relay?.url || !relay.token) return new Set();
 		try {
@@ -1952,11 +2023,7 @@ export class ComputerHostManager {
 							: {};
 
 					if (frameType === "snapshot") {
-						const frontend =
-							payload.frontend && typeof payload.frontend === "object"
-								? (payload.frontend as Record<string, unknown>)
-								: {};
-						const isStreaming = frontend.streaming === true;
+						const isStreaming = readSnapshotStreamingFlag(payload) === true;
 						if (isStreaming) sawStreamingTrue = true;
 						const newFromSnap = acceptCandidate(
 							findNewAssistantReply(payload, baselineAssistantIds),
@@ -1975,18 +2042,19 @@ export class ComputerHostManager {
 						frameType === "frontend.update" ||
 						frameType === "frontend.replace"
 					) {
-						const frontend =
-							payload.frontend && typeof payload.frontend === "object"
-								? (payload.frontend as Record<string, unknown>)
-								: payload;
-						if (frontend.streaming === true) {
+						const streamingFlag =
+							frameType === "frontend.update"
+								? readFrontendUpdateStreamingFlag(payload)
+								: readSnapshotStreamingFlag(payload);
+						if (streamingFlag === true) {
 							sawStreamingTrue = true;
-						} else if (
-							frontend.streaming === false &&
-							(latestAssistantText || streamingText)
-						) {
-							await reader.cancel().catch(() => {});
-							return latestAssistantText || acceptCandidate(streamingText);
+						} else if (streamingFlag === false) {
+							const finalAnswer =
+								acceptCandidate(streamingText) || latestAssistantText;
+							if (finalAnswer) {
+								await reader.cancel().catch(() => {});
+								return finalAnswer;
+							}
 						}
 						continue;
 					}
@@ -1999,7 +2067,7 @@ export class ComputerHostManager {
 									? (payload.message as Record<string, unknown>)
 									: null;
 							if (msg?.role === "assistant") {
-								streamingText = extractTextFromContent(msg.content);
+								streamingText = extractRawTextFromContent(msg.content);
 							}
 						} else if (evType === "message_update" || evType === "text_delta") {
 							const msg =
@@ -2009,14 +2077,13 @@ export class ComputerHostManager {
 							const delta =
 								typeof payload.delta === "string" ? payload.delta : "";
 							if (!msg || msg.role === "assistant") {
-								const base = msg ? extractTextFromContent(msg.content) : "";
-								const combined = acceptCandidate(
-									base ? `${base}${delta}` : `${streamingText}${delta}`,
-								);
-								if (combined) {
-									streamingText = combined;
-									latestAssistantText = combined;
-								}
+								// Keep streaming delta concatenation raw/untrimmed so word
+								// boundary spaces across chunks ("Hello " + "world ") survive;
+								// compact/trim only when streaming finishes.
+								const base = msg ? extractRawTextFromContent(msg.content) : "";
+								streamingText = base
+									? `${base}${delta}`
+									: `${streamingText}${delta}`;
 							}
 						} else if (evType === "message_end") {
 							const msg =
@@ -2025,8 +2092,9 @@ export class ComputerHostManager {
 									: null;
 							if (msg?.role === "assistant") {
 								const msgText = acceptCandidate(
-									extractTextFromContent(msg.content) || streamingText,
+									extractRawTextFromContent(msg.content) || streamingText,
 								);
+								streamingText = "";
 								if (msgText) {
 									latestAssistantText = msgText;
 								}
@@ -2066,7 +2134,7 @@ export class ComputerHostManager {
 										? acceptCandidate(payload.text)
 										: "";
 							const finalAnswer =
-								direct || latestAssistantText || acceptCandidate(streamingText);
+								direct || acceptCandidate(streamingText) || latestAssistantText;
 							await reader.cancel().catch(() => {});
 							return finalAnswer;
 						}
@@ -2074,10 +2142,11 @@ export class ComputerHostManager {
 				}
 			}
 
-			if (sawStreamingTrue && (latestAssistantText || streamingText)) {
-				return latestAssistantText || acceptCandidate(streamingText);
+			const finalStreaming = acceptCandidate(streamingText);
+			if (sawStreamingTrue && (finalStreaming || latestAssistantText)) {
+				return finalStreaming || latestAssistantText;
 			}
-			return latestAssistantText;
+			return latestAssistantText || finalStreaming;
 		} catch {
 			return "";
 		} finally {
@@ -2213,6 +2282,7 @@ export class ComputerHostManager {
 			requestId,
 			sessionId: this.bindingSessions.get(bindingId) ?? null,
 			controller: new AbortController(),
+			submitted: false,
 		};
 		this.activeDirectTasks.set(bindingId, task);
 		this.scheduleDirectEventPoll(DIRECT_POLL_ACTIVE_MS);
@@ -2267,23 +2337,24 @@ export class ComputerHostManager {
 			}
 			case "direct_cancel": {
 				const existingTask = this.activeDirectTasks.get(bindingId);
+				// U3 immutable ownership: read ONLY the bound session for this bindingId
+				// (never re-query /v1/desktop/sessions or active session on cancel!).
+				const sessionId =
+					this.bindingSessions.get(bindingId) ??
+					existingTask?.sessionId ??
+					null;
+				// If an active task was cancelled BEFORE its `/messages` or voice relay
+				// POST was dispatched, abort its verification GET and silence playback
+				// without sending `/interrupt` to an unrelated turn on that session.
+				const shouldInterruptBackend = existingTask
+					? existingTask.submitted
+					: sessionId !== null;
+				// U2: Abort the in-flight task AND silence active TTS/audio playback
+				// synchronously BEFORE awaiting any network I/O.
 				if (existingTask) {
 					existingTask.controller.abort();
 					this.activeDirectTasks.delete(bindingId);
 				}
-				// U3 immutable ownership: read ONLY the bound session for this bindingId
-				// (never re-query /v1/desktop/sessions or active session on cancel!).
-				let sessionId =
-					this.bindingSessions.get(bindingId) ??
-					existingTask?.sessionId ??
-					null;
-				if (!sessionId && this.pendingBinds.has(bindingId)) {
-					const settled = await this.pendingBinds
-						.get(bindingId)
-						?.catch(() => null);
-					sessionId = settled?.sessionId ?? null;
-				}
-				// Immediately interrupt any active TTS/audio playback (U2).
 				try {
 					this.onCancelPlayback?.(sessionId);
 				} catch (error) {
@@ -2292,7 +2363,7 @@ export class ComputerHostManager {
 					);
 				}
 				const relay = this.getBackendRelay?.();
-				if (sessionId && relay?.url && relay.token) {
+				if (shouldInterruptBackend && sessionId && relay?.url && relay.token) {
 					await this.stopBoundSession(
 						{ url: relay.url, token: relay.token },
 						sessionId,
@@ -2331,7 +2402,14 @@ export class ComputerHostManager {
 					}
 					const { sessionId, baselineAssistantIds } = bound;
 					task.sessionId = sessionId;
+					if (!this.isDirectTaskActive(bindingId, task)) return;
 
+					if (
+						String(event.text ?? "").trim() ||
+						String(event.audio_b64 ?? "").trim()
+					) {
+						task.submitted = true;
+					}
 					const relayRes = await this.relayVoiceUtterance(
 						{
 							sessionId,
@@ -2420,9 +2498,11 @@ export class ComputerHostManager {
 					}
 					const { sessionId, baselineAssistantIds } = bound;
 					task.sessionId = sessionId;
+					if (!this.isDirectTaskActive(bindingId, task)) return;
 
 					try {
 						const endpoint = `${relayUrl.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/messages`;
+						task.submitted = true;
 						const res = await this.fetchImpl(endpoint, {
 							method: "POST",
 							headers: {

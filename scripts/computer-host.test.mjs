@@ -60,6 +60,48 @@ async function loadModules() {
 	};
 }
 
+async function loadShortcutGroupModule() {
+	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+	mkdirSync(cacheBase, { recursive: true });
+	const outDir = mkdtempSync(join(cacheBase, "lo-computer-shortcut-group-"));
+	const outFile = join(outDir, "shortcut-group.mjs");
+	const uiStub = join(outDir, "ui-stub.mjs");
+	const useLocaleStub = join(outDir, "use-locale-stub.mjs");
+	writeFileSync(
+		uiStub,
+		"export const Badge = () => null; export const Button = () => null; export const Input = () => null; export const Label = () => null; export const Switch = () => null;\n",
+	);
+	writeFileSync(useLocaleStub, 'export const useI18nLocale = () => "en";\n');
+
+	await esbuild.build({
+		stdin: {
+			contents: [
+				'export * from "./src/renderer/src/features/settings/components/computer-shortcut-group.tsx";',
+				'export { setLocale, t } from "@shared/i18n";',
+			].join("\n"),
+			resolveDir: REPO_ROOT,
+			loader: "ts",
+		},
+		outfile: outFile,
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		jsx: "automatic",
+		packages: "external",
+		alias: {
+			"@shared/components/ui": uiStub,
+			"@shared/i18n/use-locale": useLocaleStub,
+			"@shared": join(REPO_ROOT, "src/renderer/src/shared"),
+		},
+	});
+
+	const mod = await import(pathToFileURL(outFile).href);
+	return {
+		mod,
+		cleanup: () => rmSync(outDir, { recursive: true, force: true }),
+	};
+}
+
 function withTempDir(fn) {
 	const dir = mkdtempSync(join(tmpdir(), "lo-computer-host-test-"));
 	const run = async () => {
@@ -450,19 +492,6 @@ if (!process.argv.includes("--after-tcc-restart")) {
     binding_id: "sess-direct",
     text: "open notes",
   });
-  pushEvent({
-    kind: "voice_utterance",
-    request_id: "44444444-4444-4444-8444-444444444444",
-    binding_id: "sess-direct",
-    audio_b64: Buffer.from([0, 0, 1, 0, 2, 0, 3, 0]).toString("base64"),
-    sample_rate: 16000,
-  });
-  pushEvent({
-    kind: "direct_cancel",
-    request_id: "55555555-5555-4555-8555-555555555555",
-    binding_id: "sess-direct",
-    reason: "user_escape",
-  });
 }
 
 let shortcut = "alt+space";
@@ -531,6 +560,24 @@ const server = createServer((req, res) => {
       return;
     }
     if (req.url === "/direct/ack") {
+      if (env.params?.request_id === "33333333-3333-4333-8333-333333333333") {
+        pushEvent({
+          kind: "voice_utterance",
+          request_id: "44444444-4444-4444-8444-444444444444",
+          binding_id: "sess-direct",
+          audio_b64: Buffer.from([0, 0, 1, 0, 2, 0, 3, 0]).toString("base64"),
+          sample_rate: 16000,
+        });
+      } else if (
+        env.params?.request_id === "44444444-4444-4444-8444-444444444444"
+      ) {
+        pushEvent({
+          kind: "direct_cancel",
+          request_id: "55555555-5555-4555-8555-555555555555",
+          binding_id: "sess-direct",
+          reason: "user_escape",
+        });
+      }
       okWrap({ ok: true, request_id: env.params.request_id });
       return;
     }
@@ -720,8 +767,15 @@ server.listen(0, "127.0.0.1", () => {
 			const started = await manager.start();
 			assert.equal(started, true);
 
-			// Wait briefly for initial /direct/events poll to process direct_submit, voice_utterance, direct_cancel
-			await new Promise((r) => setTimeout(r, 450));
+			// Wait for sequential /direct/events polls to submit direct_submit -> voice_utterance -> direct_cancel
+			const pollDeadline = Date.now() + 2_000;
+			while (Date.now() < pollDeadline) {
+				const rawLog = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
+				if (rawLog.includes("55555555-5555-4555-8555-555555555555")) {
+					break;
+				}
+				await new Promise((r) => setTimeout(r, 40));
+			}
 
 			// U1: Fresh startup MUST NOT have called /shortcut/configure automatically!
 			const preSaveEntries = readFileSync(logFile, "utf8")
@@ -1465,5 +1519,876 @@ server.listen(0, "127.0.0.1", () => {
 	} finally {
 		if (manager) await manager.stop({ force: true });
 		cleanup();
+	}
+});
+
+test("R3-1 + R3-2: durable exclude_defaults text blocks, real SSE nested streaming flags, and raw delta spacing", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	let backendServer = null;
+	try {
+		// Unit checks on extractTextFromContent for durable `exclude_defaults=True` blocks (no `type` field).
+		assert.equal(
+			host.extractTextFromContent([{ text: "Final reply" }]),
+			"Final reply",
+		);
+		assert.equal(
+			host.extractTextFromContent([
+				{ attachment: "sha256-img", mime_type: "image/png" },
+				{ text: "Durable text beside attachment" },
+			]),
+			"Durable text beside attachment",
+		);
+		assert.equal(
+			host.extractTextFromContent([
+				{ type: "text", text: "Live typed block" },
+				{ type: "image", text: "must-ignore-non-text" },
+			]),
+			"Live typed block",
+		);
+
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const eventQueueFile = join(dir, "r3-events.json");
+			const logFile = join(dir, "r3-log.ndjson");
+			writeFileSync(eventQueueFile, "[]");
+			let nextSeq = 1;
+			const pushCompanionEvent = (ev) => {
+				const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
+				queue.push({ seq: nextSeq++, timestamp: Date.now() / 1000, ...ev });
+				writeFileSync(eventQueueFile, JSON.stringify(queue));
+			};
+
+			const fakeCompPath = join(dir, "fake-r3-companion.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const instanceId = "33333333-3333-4333-8333-333333333333";
+const sessionKey = "e".repeat(64);
+const eventQueueFile = ${JSON.stringify(eventQueueFile)};
+const logFile = ${JSON.stringify(logFile)};
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: process.platform, arch: process.arch, app_version: "0.76.14", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.76.14",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      const afterSeq = env.params?.after_seq ?? 0;
+      const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
+      const pending = queue.filter((e) => e.seq > afterSeq);
+      const latestSeq = queue.reduce((m, e) => Math.max(m, e.seq), 0);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: pending, latest_seq: latestSeq } }));
+      return;
+    }
+    appendFileSync(logFile, JSON.stringify({ url: req.url, params: env.params }) + "\\n");
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: process.platform, arch: process.arch, app_version: "0.76.14",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			let sseMode = "durable-snapshot";
+			let releaseStreamingDeltas = null;
+			const sseSnapshotSent = () =>
+				new Promise((resolveWait) => {
+					releaseStreamingDeltas = resolveWait;
+				});
+			let onStreamingSnapshotSent = null;
+			const waitForStreamingSnapshot = new Promise((resolveWait) => {
+				onStreamingSnapshotSent = resolveWait;
+			});
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					if (
+						req.method === "GET" &&
+						req.url === "/v1/desktop/sessions/session-r3"
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: {
+									id: "session-r3",
+									entries: [
+										{
+											id: "asst-old",
+											payload: {
+												role: "assistant",
+												content: [{ text: "Old baseline reply" }],
+											},
+										},
+									],
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/sessions/session-r3/messages"
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: {
+									status: "admitted",
+									command_id: JSON.parse(raw).request_id,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url?.startsWith("/v1/desktop/sessions/session-r3/history")
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						const entries =
+							sseMode === "durable-history"
+								? [
+										{
+											id: "asst-old",
+											payload: {
+												role: "assistant",
+												content: [{ text: "Old baseline reply" }],
+											},
+										},
+										{
+											id: "asst-durable-hist",
+											payload: {
+												role: "assistant",
+												content: [{ text: "Final reply" }],
+											},
+										},
+									]
+								: [
+										{
+											id: "asst-old",
+											payload: {
+												role: "assistant",
+												content: [{ text: "Old baseline reply" }],
+											},
+										},
+									];
+						res.end(JSON.stringify({ status: 200, result: { entries } }));
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === "/v1/desktop/sessions/session-r3/events"
+					) {
+						if (sseMode === "durable-history") {
+							res.writeHead(404, { "content-type": "application/json" });
+							res.end(JSON.stringify({ detail: "no_sse" }));
+							return;
+						}
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+							connection: "keep-alive",
+						});
+						if (sseMode === "durable-snapshot") {
+							res.write(
+								`data: ${JSON.stringify({
+									type: "snapshot",
+									payload: {
+										history: {
+											entries: [
+												{
+													id: "asst-old",
+													payload: {
+														role: "assistant",
+														content: [{ text: "Old baseline reply" }],
+													},
+												},
+												{
+													id: "asst-durable-snap",
+													payload: {
+														role: "assistant",
+														// Real exclude_defaults=True durable block: no `type` key!
+														content: [{ text: "Final reply" }],
+													},
+												},
+											],
+										},
+										frontend: { snapshot: { streaming: false } },
+									},
+								})}\n\n`,
+							);
+							res.end();
+							return;
+						}
+						if (sseMode === "streaming-deltas") {
+							// 1. Real backend schema: `frontend.snapshot.streaming: true` with an interim narration entry.
+							//    Must NOT prematurely return "Checking now...".
+							res.write(
+								`data: ${JSON.stringify({
+									type: "snapshot",
+									payload: {
+										history: {
+											entries: [
+												{
+													id: "asst-interim-narration",
+													payload: {
+														role: "assistant",
+														content: [{ text: "Checking now..." }],
+													},
+												},
+											],
+										},
+										frontend: { snapshot: { streaming: true } },
+									},
+								})}\n\n`,
+							);
+							onStreamingSnapshotSent?.();
+							void sseSnapshotSent().then(() => {
+								res.write(
+									`data: ${JSON.stringify({
+										type: "event",
+										payload: {
+											type: "message_start",
+											message: {
+												id: "asst-stream-1",
+												role: "assistant",
+												content: [],
+											},
+										},
+									})}\n\n`,
+								);
+								for (const chunk of ["Hello ", "world ", "from ", "SSE."]) {
+									res.write(
+										`data: ${JSON.stringify({
+											type: "event",
+											payload: {
+												type: "message_update",
+												message: {
+													id: "asst-stream-1",
+													role: "assistant",
+													content: [],
+												},
+												delta: chunk,
+											},
+										})}\n\n`,
+									);
+								}
+								// Real backend schema: `frontend.update` carries `payload.changes.streaming: false`.
+								res.write(
+									`data: ${JSON.stringify({
+										type: "frontend.update",
+										payload: {
+											epoch: "epoch-1",
+											sequence: 42,
+											changes: { streaming: false },
+										},
+									})}\n\n`,
+								);
+								res.end();
+							});
+							return;
+						}
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "unit-test-bearer-value",
+				}),
+				getActiveSessionId: () => "session-r3",
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await manager.start(), true);
+
+			const readDisplays = () => {
+				if (!existsSync(logFile)) return [];
+				return readFileSync(logFile, "utf8")
+					.trim()
+					.split("\n")
+					.filter(Boolean)
+					.map((l) => JSON.parse(l))
+					.filter((e) => e.url === "/hud/display");
+			};
+
+			// Case 1 (R3-1 SSE snapshot): durable block `{ text: "Final reply" }` with no `type`.
+			sseMode = "durable-snapshot";
+			pushCompanionEvent({
+				kind: "direct_submit",
+				request_id: "11111111-1111-4111-8111-111111111101",
+				binding_id: "direct-r3-1",
+				text: "Check durable snapshot",
+			});
+			await manager.pollDirectEventsOnce();
+			await new Promise((r) => setTimeout(r, 120));
+			let displays = readDisplays();
+			assert.equal(displays.length, 1);
+			assert.equal(displays[0].params.text, "Final reply");
+
+			// Case 2 (R3-1 /history fallback): durable block `{ text: "Final reply" }` with no `type`.
+			sseMode = "durable-history";
+			pushCompanionEvent({
+				kind: "direct_submit",
+				request_id: "11111111-1111-4111-8111-111111111102",
+				binding_id: "direct-r3-2",
+				text: "Check durable history",
+			});
+			await manager.pollDirectEventsOnce();
+			await new Promise((r) => setTimeout(r, 150));
+			displays = readDisplays();
+			assert.equal(displays.length, 2);
+			assert.equal(displays[1].params.text, "Final reply");
+
+			// Case 3 (R3-2): `frontend.snapshot.streaming: true` holds off narration,
+			// raw deltas preserve spaces, and `changes.streaming: false` resolves final text.
+			sseMode = "streaming-deltas";
+			pushCompanionEvent({
+				kind: "direct_submit",
+				request_id: "11111111-1111-4111-8111-111111111103",
+				binding_id: "direct-r3-3",
+				text: "Stream chunks with spaces",
+			});
+			await manager.pollDirectEventsOnce();
+			await waitForStreamingSnapshot;
+			await new Promise((r) => setTimeout(r, 60));
+			assert.equal(
+				readDisplays().length,
+				2,
+				"snapshot with frontend.snapshot.streaming=true MUST NOT prematurely display interim narration",
+			);
+			releaseStreamingDeltas();
+			await new Promise((r) => setTimeout(r, 120));
+			displays = readDisplays();
+			assert.equal(displays.length, 3);
+			assert.equal(
+				displays[2].params.text,
+				"Hello world from SSE.",
+				"message_update chunks must preserve inter-word spaces and resolve on changes.streaming=false",
+			);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		cleanup();
+	}
+});
+
+test("U2: direct_cancel during stalled initial session GET aborts in <50 ms, cancels playback immediately, and never POSTs /interrupt", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	let backendServer = null;
+	const openStalledResponses = [];
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const eventQueueFile = join(dir, "u2-events.json");
+			writeFileSync(eventQueueFile, "[]");
+			let nextSeq = 1;
+			const pushCompanionEvent = (ev) => {
+				const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
+				queue.push({ seq: nextSeq++, timestamp: Date.now() / 1000, ...ev });
+				writeFileSync(eventQueueFile, JSON.stringify(queue));
+			};
+
+			const fakeCompPath = join(dir, "fake-u2-companion.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const instanceId = "44444444-4444-4444-8444-444444444444";
+const sessionKey = "f".repeat(64);
+const eventQueueFile = ${JSON.stringify(eventQueueFile)};
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: process.platform, arch: process.arch, app_version: "0.76.14", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.76.14",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      const afterSeq = env.params?.after_seq ?? 0;
+      const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
+      const pending = queue.filter((e) => e.seq > afterSeq);
+      const latestSeq = queue.reduce((m, e) => Math.max(m, e.seq), 0);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: pending, latest_seq: latestSeq } }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: process.platform, arch: process.arch, app_version: "0.76.14",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			const seenRequests = [];
+			let resolveStalledHit = null;
+			const stalledGetHit = new Promise((r) => {
+				resolveStalledHit = r;
+			});
+			let stalledGetAbortedAt = null;
+			let playbackCancelAt = null;
+
+			backendServer = createServer((req, res) => {
+				seenRequests.push({ method: req.method, url: req.url });
+				if (
+					req.method === "GET" &&
+					req.url === "/v1/desktop/sessions/session-stalled"
+				) {
+					openStalledResponses.push(res);
+					req.on("close", () => {
+						if (stalledGetAbortedAt === null) {
+							stalledGetAbortedAt = performance.now();
+						}
+					});
+					resolveStalledHit?.();
+					// Intentionally stall beyond the 5s verification timeout.
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ status: 200, result: { ok: true } }));
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			let fetchSignalAbortedAt = null;
+			const spyFetch = (input, init) => {
+				const urlStr = typeof input === "string" ? input : String(input);
+				if (
+					urlStr.endsWith("/v1/desktop/sessions/session-stalled") &&
+					init?.signal
+				) {
+					init.signal.addEventListener(
+						"abort",
+						() => {
+							fetchSignalAbortedAt = performance.now();
+						},
+						{ once: true },
+					);
+				}
+				return fetch(input, init);
+			};
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "unit-test-bearer-value",
+				}),
+				getActiveSessionId: () => "session-stalled",
+				onCancelPlayback: () => {
+					playbackCancelAt = performance.now();
+				},
+				fetchImpl: spyFetch,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await manager.start(), true);
+
+			// 1. Launch a direct_submit that stalls inside initial session verification GET.
+			pushCompanionEvent({
+				kind: "direct_submit",
+				request_id: "22222222-2222-4222-8222-222222222201",
+				binding_id: "direct-stalled-binding",
+				text: "Will be cancelled before submit",
+			});
+			await manager.pollDirectEventsOnce();
+			await stalledGetHit;
+
+			// 2. Emit direct_cancel while initial GET is stalled and measure exact latency.
+			pushCompanionEvent({
+				kind: "direct_cancel",
+				request_id: "22222222-2222-4222-8222-222222222202",
+				binding_id: "direct-stalled-binding",
+				reason: "user_escape",
+			});
+			const cancelStart = performance.now();
+			await manager.pollDirectEventsOnce();
+			const cancelElapsedMs = performance.now() - cancelStart;
+
+			assert.notEqual(
+				playbackCancelAt,
+				null,
+				"onCancelPlayback MUST be invoked synchronously on direct_cancel",
+			);
+			assert.notEqual(
+				fetchSignalAbortedAt,
+				null,
+				"Initial session GET AbortSignal MUST abort immediately on direct_cancel",
+			);
+			const playbackLatencyMs = playbackCancelAt - cancelStart;
+			const abortLatencyMs = fetchSignalAbortedAt - cancelStart;
+			assert.ok(
+				cancelElapsedMs < 50,
+				`direct_cancel must finish in <50 ms (got ${cancelElapsedMs.toFixed(1)} ms)`,
+			);
+			assert.ok(
+				playbackLatencyMs < 50,
+				`onCancelPlayback must fire in <50 ms (got ${playbackLatencyMs.toFixed(1)} ms)`,
+			);
+			assert.ok(
+				abortLatencyMs < 50,
+				`stalled session GET must abort in <50 ms (got ${abortLatencyMs.toFixed(1)} ms)`,
+			);
+			assert.equal(
+				seenRequests.some((r) => r.url?.includes("/interrupt")),
+				false,
+				"Must NOT POST /interrupt when cancelled before turn submission",
+			);
+			assert.equal(
+				seenRequests.some((r) => r.url?.includes("/messages")),
+				false,
+				"Must NOT POST /messages after pre-submission cancel",
+			);
+		});
+	} finally {
+		for (const res of openStalledResponses) {
+			try {
+				res.end();
+			} catch {}
+		}
+		if (manager) await manager.stop({ force: true });
+		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		cleanup();
+	}
+});
+
+test("U1 + R3-4: physical Ctrl vs Cmd preservation on macOS, dirty draft isolation, and localized rejections", async () => {
+	const [{ shared, cleanup: cleanupShared }, { mod, cleanup: cleanupGroup }] =
+		await Promise.all([loadModules(), loadShortcutGroupModule()]);
+	try {
+		// 1. Platform translation from rendererPlatform() ("mac"|"win"|"linux") to Node platform.
+		assert.equal(mod.toComputerPlatform("mac"), "darwin");
+		assert.equal(mod.toComputerPlatform("win"), "win32");
+		assert.equal(mod.toComputerPlatform("linux"), "linux");
+
+		// 2. Physical Ctrl vs Cmd preservation (NO primary -> meta collapse on macOS!).
+		const ctrlSpace = mod.captureComputerShortcutFromEvent({
+			key: " ",
+			code: "Space",
+			ctrlKey: true,
+			altKey: false,
+			shiftKey: false,
+			metaKey: false,
+		});
+		assert.equal(ctrlSpace, "ctrl+space");
+		const ctrlSpaceVerdict = shared.validateComputerShortcut(ctrlSpace, {
+			platform: "darwin",
+		});
+		assert.equal(
+			ctrlSpaceVerdict.ok,
+			true,
+			"⌃Space MUST be valid on macOS (not collapsed to Spotlight ⌘Space)",
+		);
+		assert.equal(ctrlSpaceVerdict.display, "⌃Space");
+
+		const ctrlK = mod.captureComputerShortcutFromEvent({
+			key: "k",
+			code: "KeyK",
+			ctrlKey: true,
+			altKey: false,
+			shiftKey: false,
+			metaKey: false,
+		});
+		assert.equal(ctrlK, "ctrl+k");
+		assert.equal(
+			shared.formatComputerShortcutDisplay(ctrlK, "darwin"),
+			"⌃K",
+			"⌃K MUST stay ⌃K, never ⌘K",
+		);
+
+		const cmdK = mod.captureComputerShortcutFromEvent({
+			key: "k",
+			code: "KeyK",
+			ctrlKey: false,
+			altKey: false,
+			shiftKey: false,
+			metaKey: true,
+		});
+		assert.equal(cmdK, "meta+k");
+		assert.equal(shared.formatComputerShortcutDisplay(cmdK, "darwin"), "⌘K");
+
+		// macOS Option+Space produces non-breaking space (\u00a0) with code "Space".
+		const optSpace = mod.captureComputerShortcutFromEvent({
+			key: "\u00a0",
+			code: "Space",
+			ctrlKey: false,
+			altKey: true,
+			shiftKey: false,
+			metaKey: false,
+		});
+		assert.equal(optSpace, "alt+space");
+
+		// Function key capture.
+		assert.equal(
+			mod.captureComputerShortcutFromEvent({
+				key: "F8",
+				code: "F8",
+				ctrlKey: false,
+				altKey: false,
+				shiftKey: false,
+				metaKey: false,
+			}),
+			"f8",
+		);
+
+		// 3. Dirty draft isolation against 15s onStatusChanged health refreshes.
+		const initialRemote = {
+			enabled: false,
+			value: "",
+			display: "",
+			status: "unavailable",
+			deliveryVerified: false,
+		};
+		const healthRefresh = {
+			enabled: false,
+			value: "",
+			display: "",
+			status: "unavailable",
+			deliveryVerified: true,
+		};
+		const dirtyMerged = mod.mergeRemoteComputerShortcutState(
+			{
+				state: initialRemote,
+				optInEnabled: true,
+				draftChord: "ctrl+k",
+			},
+			healthRefresh,
+			true,
+		);
+		assert.equal(dirtyMerged.optInEnabled, true);
+		assert.equal(dirtyMerged.draftChord, "ctrl+k");
+		assert.equal(
+			dirtyMerged.state.deliveryVerified,
+			true,
+			"Remote registration/delivery metadata still updates while dirty",
+		);
+
+		const cleanMerged = mod.mergeRemoteComputerShortcutState(
+			{
+				state: initialRemote,
+				optInEnabled: true,
+				draftChord: "ctrl+k",
+			},
+			{
+				enabled: true,
+				value: "ctrl+space",
+				display: "⌃Space",
+				status: "registered",
+				deliveryVerified: true,
+			},
+			false,
+		);
+		assert.equal(cleanMerged.optInEnabled, true);
+		assert.equal(cleanMerged.draftChord, "ctrl+space");
+
+		// 4. Localized validation rejections (zero raw English verdict.reason strings).
+		assert.equal(
+			mod.classifyComputerShortcutRejection("taken", "alt+c", "darwin"),
+			"taken",
+		);
+		assert.equal(
+			mod.classifyComputerShortcutRejection("invalid", "space", "darwin"),
+			"needs_modifier",
+		);
+		assert.equal(
+			mod.classifyComputerShortcutRejection("invalid", "meta+space", "darwin"),
+			"reserved",
+		);
+		assert.equal(
+			mod.classifyComputerShortcutRejection("invalid", "ctrl+/", "darwin"),
+			"unbindable",
+		);
+		assert.equal(
+			mod.classifyComputerShortcutRejection("unavailable", "", "darwin"),
+			"unavailable",
+		);
+
+		try {
+			await mod.setLocale("en");
+			const enTaken = mod.localizedComputerShortcutRejection(
+				"taken",
+				"alt+c",
+				"⌥C",
+				"darwin",
+			);
+			const enNeedsMod = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"space",
+				"",
+				"darwin",
+			);
+			const enReserved = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"meta+space",
+				"⌘Space",
+				"darwin",
+			);
+			const enUnbindable = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"ctrl+/",
+				"",
+				"darwin",
+			);
+			const enUnavailable = mod.localizedComputerShortcutRejection(
+				"unavailable",
+				"",
+				"",
+				"darwin",
+			);
+			assert.ok(enTaken && !enTaken.includes("Mini View"));
+			assert.ok(enReserved && !enReserved.includes("Spotlight"));
+
+			await mod.setLocale("fr");
+			const frTaken = mod.localizedComputerShortcutRejection(
+				"taken",
+				"alt+c",
+				"⌥C",
+				"darwin",
+			);
+			const frNeedsMod = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"space",
+				"",
+				"darwin",
+			);
+			const frReserved = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"meta+space",
+				"⌘Space",
+				"darwin",
+			);
+			const frUnbindable = mod.localizedComputerShortcutRejection(
+				"invalid",
+				"ctrl+/",
+				"",
+				"darwin",
+			);
+			const frUnavailable = mod.localizedComputerShortcutRejection(
+				"unavailable",
+				"",
+				"",
+				"darwin",
+			);
+			assert.notEqual(frTaken, enTaken);
+			assert.notEqual(frNeedsMod, enNeedsMod);
+			assert.notEqual(frReserved, enReserved);
+			assert.notEqual(frUnbindable, enUnbindable);
+			assert.notEqual(frUnavailable, enUnavailable);
+		} finally {
+			await mod.setLocale("en");
+		}
+	} finally {
+		cleanupShared();
+		cleanupGroup();
 	}
 });
