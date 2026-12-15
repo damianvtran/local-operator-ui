@@ -1784,7 +1784,8 @@ test("a notice-only row opens Notifications without a dot or a completion write"
 	serve({ read: [], unknown: [], superseded: [] });
 	const harness = await mount([{ ...PILE[0], attention: undefined }]);
 	try {
-		assert.equal(harness.control(), null);
+		// Bulk can retire the sidebar promotion, but there is still no reply to acknowledge.
+		assert.equal(harness.control().textContent, "Mark all 1 read");
 		const button = harness.container.querySelector(
 			`[data-session-row-button="${SESSION}"]`,
 		);
@@ -1831,6 +1832,86 @@ test("a notice-only row opens Notifications without a dot or a completion write"
 	}
 });
 
+test("a local notice and a running peer reply clear together without a local receipt or an Inbox write", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 211 };
+	const peer = unread(OTHER, { completion_token: "wake", revision: [5, 3] });
+	const rows = [
+		{ ...PILE[0], updated_at: Date.now() / 1000, attention: undefined },
+		{ ...PILE[1], locality: "remote", status: BUSY, attention: peer },
+	];
+	const writes = [];
+	globalThis.__ack = async (request) => {
+		if (request.op === "sessions.list")
+			return {
+				sessions: rows.map((row) => ({
+					...row,
+					id: row.session_id,
+					name: row.title,
+					mtime: row.updated_at,
+					live_state: "attached",
+				})),
+			};
+		if (request.op === "asks.list") return { asks: [] };
+		writes.push(request);
+		if (request.op === "sessions.seen")
+			return { ...peer, human_unread: null, revision: [5, 4] };
+		return { read: [], superseded: [], unknown: [OTHER] };
+	};
+	const harness = await mount(rows);
+	const section = (id) =>
+		harness.container
+			.querySelector(`[data-session-row-button="${id}"]`)
+			.closest("[data-chat-section]").dataset.chatSection;
+	try {
+		assert.equal(section(SESSION), "unread");
+		assert.equal(section(OTHER), "running");
+		assert.equal(harness.control().textContent, "Mark all 2 read");
+		toastCalls.warnings.length = 0;
+		await harness.click(harness.control());
+		assert.deepEqual(writes, [
+			{
+				op: "sessions.seen",
+				sessionId: OTHER,
+				completionToken: TOKEN,
+				human: true,
+			},
+		]);
+		assert.equal(section(SESSION), "today");
+		assert.equal(section(OTHER), "running");
+		assert.equal(harness.control(), null);
+		assert.equal(harness.container.querySelector("[data-unread-dot]"), null);
+		assert.deepEqual(toastCalls.warnings, []);
+		assert.ok(store.getState().visitedCallouts.bySession.get(SESSION).has(211));
+		// An unseen revision at the same timestamp promotes the chat again.
+		globalThis.__noticeItems = [
+			{
+				source: "notify",
+				id: "update",
+				revision: 2,
+				session: { id: SESSION },
+				updated_at: 211,
+				priority: "normal",
+			},
+		];
+		await act(async () =>
+			store.setState({ sessions: [...store.getState().sessions] }),
+		);
+		assert.equal(section(SESSION), "unread");
+		assert.equal(harness.control().textContent, "Mark all 1 read");
+		await harness.click(harness.control());
+		assert.equal(section(SESSION), "today");
+		assert.equal(writes.length, 1);
+	} finally {
+		await harness.unmount();
+		store.setState({ visitedCallouts: null });
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__noticeItems = undefined;
+		globalThis.__ack = defaultAck;
+	}
+});
+
 test("the default sidebar spells out a cross-section action, not a count beside Unread", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1, session_pins: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
@@ -1860,9 +1941,9 @@ test("the default sidebar spells out a cross-section action, not a count beside 
 			5,
 		);
 		// At the 260px default, spell out the action. Below its threshold
-		// shed to the icon, never a bare 7 that could be a section count.
+		// shed to the icon, never a bare 8 that could be a section count.
 		const label = control.querySelector("span.truncate");
-		assert.equal(label.textContent, "Mark all 7 read");
+		assert.equal(label.textContent, "Mark all 8 read");
 		assert.ok(label.className.includes("@max-[200px]/chatheading:sr-only"));
 		assert.equal(control.textContent, label.textContent);
 		assert.equal(control.getAttribute("aria-label"), null);
@@ -1873,7 +1954,7 @@ test("the default sidebar spells out a cross-section action, not a count beside 
 	}
 });
 
-test("mixed replies and notices keep one localized action, explain scope and leave the notice alone", async () => {
+test("mixed replies and notices count promoted chats but leave the Inbox alone", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
 	const rows = Array.from({ length: 12 }, (_, index) => {
@@ -1893,7 +1974,7 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
 	try {
 		const control = harness.control();
-		assert.equal(control.textContent, "Mark all 12 read");
+		assert.equal(control.textContent, "Mark all 13 read");
 		assert.match(control.title, /Read agent updates in Notifications\./);
 		assert.equal(
 			control.getAttribute("aria-description"),
@@ -1913,7 +1994,7 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 		);
 		await act(async () => setLocale("ru"));
 		const label = control.querySelector("span.truncate");
-		assert.equal(label.textContent, "Отметить прочитанными: 12");
+		assert.equal(label.textContent, "Отметить прочитанными: 13");
 		assert.ok(label.className.includes("@max-[268px]/chatheading:sr-only"));
 		assert.equal(control.textContent, label.textContent);
 		assert.ok(control.className.includes("max-w-[calc(100cqi-74px)]"));
@@ -1921,11 +2002,14 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 		await harness.click(control);
 		const sent = requests.find(({ op }) => op === "attention.seen");
 		assert.equal(sent.items.length, 12);
+		assert.ok(store.getState().visitedCallouts.bySession.has(SESSION));
+		assert.ok(!harness.container.querySelector('[data-chat-section="unread"]'));
 		assert.ok(!sent.items.some(({ sessionId }) => sessionId === SESSION));
 		assert.equal(harness.control(), null);
 		assert.ok(!harness.container.querySelector("[data-unread-dot]"));
 	} finally {
 		await act(async () => setLocale("en"));
+		store.setState({ visitedCallouts: null });
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__agentNotices = undefined;
 		globalThis.__ack = defaultAck;
@@ -3115,15 +3199,7 @@ test("the receipt's own state is drawn on its own row, and the give-up arm is an
 	}
 });
 
-test("the bulk receipt splits a remote deferral out of its failure sentence", async () => {
-	/*
-	 * THE OPERATOR'S THIRD REQUIREMENT, at the bulk path (2026-10-05). A
-	 * conversation on another device has no completion in THIS root's attention
-	 * store, so its item can only answer `unknown` - and the remainder sentence
-	 * that bucket used to carry ("could not be cleared") would report a deferral
-	 * as a failure. The store carves the known-remote subset out
-	 * (`remoteOwnedIds`) and the surface says those clear when that device updates.
-	 */
+test("only an owner compatibility refusal earns the update deferral", async () => {
 	const REMOTE_ROW = "aaaa11112222";
 	const pile = [
 		{
@@ -3152,7 +3228,18 @@ test("the bulk receipt splits a remote deferral out of its failure sentence", as
 					status: 200,
 					body: { result: { sessions: pile, truncated: false } },
 				})
-			: Promise.resolve({ read: [], superseded: [], unknown: [REMOTE_ROW] });
+			: request.op === "sessions.seen"
+				? Promise.reject(
+						new DesktopControlError(
+							409,
+							"old owner",
+							undefined,
+							"session_is_remote",
+							undefined,
+							{ cause: "owner_build_behind" },
+						),
+					)
+				: Promise.resolve({ read: [], superseded: [SESSION], unknown: [] });
 	const harness = await mount(pile);
 	const toastHost = document.createElement("div");
 	document.body.append(toastHost);
