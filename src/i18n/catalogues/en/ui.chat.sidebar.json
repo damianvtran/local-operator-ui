@@ -87,6 +87,7 @@
 	"ui.chat.sidebar.mark_all_read.results_label": "{count, plural, one {Mark # result read} other {Mark # results read}}",
 	"ui.chat.sidebar.notice_read_scope": "Read agent updates in Notifications.",
 	"ui.chat.sidebar.mark_all_read.needs_you_scope": "Items in Needs you stay until handled.",
+	"ui.chat.sidebar.needs_you_jump": "{count, plural, one {Scroll up to Needs you, {count, number, ::group-off} chat} other {Scroll up to Needs you, {count, number, ::group-off} chats}}",
 	"ui.chat.sidebar.mark_all_read.scope_chats": "{count, plural, one {Mark {count, number, ::group-off} unread chat as read.} other {Mark {count, number, ::group-off} unread chats as read.}}",
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, one {Mark {count, number, ::group-off} unread chat as read} other {Mark {count, number, ::group-off} unread chats as read}}, including {elsewhere, plural, one {{elsewhere, number, ::group-off} that is not active} other {{elsewhere, number, ::group-off} that are not active}}.",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, one {{count, number, ::group-off} unread mark with no completion token cannot be cleared.} other {{count, number, ::group-off} unread marks with no completion token cannot be cleared.}}",
