@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"locale": "hi",
+	"namespace": "ui.guard",
+	"reviewed_head": "28029a8ee6f5784cf6f08c71a58615e51feee948",
+	"scope": "Round 1, independent primary audit of all 18 new ui.guard.optional_* messages, frozen working delta vs HEAD. Consent, disclosure, idiom, terms, markup, ICU, RTL and source-level fit only. No app or native frames.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0f861a9fc876",
+		"job": "f060be78ef17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": "none reported"
+	},
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "6424eaee4b04870f376cfa3bd92d26d9eb182b1d8787bc34bc251326df82e328",
+	"target_path": "src/i18n/catalogues/hi/ui.guard.json",
+	"target_sha256": "1d4e8b82a814836fee2a25fa731c3951c92049b8b657fa9be18af587724fd71f",
+	"reference_repo": "local-operator",
+	"reference_head": "428148634d699ab07735c8d6ff000d43a9963fab",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "i18n/style-guides/hi.md",
+	"style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5",
+	"instance": "70eb129a2cfa-guard-optional-r1-hi",
+	"auditor": "i18n-auditor",
+	"session": "70eb129a2cfa",
+	"model": "openai/gpt-6.3-astra",
+	"date": "2026-12-15",
+	"fallback": "none observed",
+	"validation": "check-coverage against HEAD, context-parity, check-duplicates, ICU parse and synthetic interpolation, source review of wrapping and bidi. No generation, app, live data or provider.",
+	"findings": [
+		{
+			"severity": "MAJOR",
+			"key": "ui.guard.optional_ai_summary",
+			"id": "HI-D01",
+			"detail": "सत्रों के समूहों में बाँटे गए आँकड़े reads as statistics divided into groups of sessions. It obscures what is grouped and what is disclosed before acceptance. Specify grouped counts from the sessions, as the expanded text does.",
+			"current": "Guard को नए और योग्य कार्य सत्रों के समूहों में बाँटे गए आँकड़े {model} को भेजने दें। ये आँकड़े {gateway} के ग्लोबल गेटवे से होकर जाते हैं। {provider} इस मॉडल को अमेरिका में {precision} प्रिसीज़न पर चलाता है। Guard की शर्त है कि अनुरोधों और जवाबों की सामग्री का कोई भी हिस्सा न तो सहेजकर रखा जाए, न ही मॉडल को ट्रेन करने के लिए इस्तेमाल किया जाए।",
+			"replacement": "Guard को नए और योग्य कार्य सत्रों में हुई घटनाओं की गिनती अलग-अलग दायरों में बाँटकर {model} को भेजने दें। ये आँकड़े {gateway} के ग्लोबल गेटवे से होकर जाते हैं। {provider} इस मॉडल को अमेरिका में {precision} प्रिसीज़न पर चलाता है। Guard की शर्त है कि अनुरोधों और जवाबों की सामग्री का कोई भी हिस्सा न तो सहेजकर रखा जाए, न ही मॉडल को ट्रेन करने के लिए इस्तेमाल किया जाए।",
+			"disposition": "Unresolved; translator correction and targeted recheck required."
+		}
+	],
+	"result": "changes_requested",
+	"status": "changes_requested"
+}

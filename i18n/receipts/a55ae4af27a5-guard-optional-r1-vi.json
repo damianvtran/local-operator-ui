@@ -1,0 +1,48 @@
+{
+	"schema": 1,
+	"locale": "vi",
+	"namespace": "ui.guard",
+	"reviewed_head": "28029a8ee6f5784cf6f08c71a58615e51feee948",
+	"round": 1,
+	"scope": "Second independent audit, R1: all 18 new ui.guard.optional_* values in vi against the frozen English working delta vs HEAD. No unchanged keys or rendered UI sign-off.",
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"target_path": "src/i18n/catalogues/vi/ui.guard.json",
+	"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+	"context_sha256": "6424eaee4b04870f376cfa3bd92d26d9eb182b1d8787bc34bc251326df82e328",
+	"target_sha256": "a6bac5b75c860b3f2cacabfe13fdfa97f65d09cd980f3a53fbe001f73fe77634",
+	"core_reference_head": "428148634d699ab07735c8d6ff000d43a9963fab",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "i18n/style-guides/vi.md",
+	"style_guide_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"style_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0f861a9fc876",
+		"job": "f060be78ef17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": null
+	},
+	"instance": "a55ae4af27a5-guard-optional-r1-vi",
+	"auditor": "i18n-auditor",
+	"session": "a55ae4af27a5",
+	"model": "openai/gpt-6.3-astra",
+	"date": "2026-12-15",
+	"fallback": null,
+	"validation": "English and target JSON, context, glossary and style, meaning, consent boundaries, RTL and static fit; check-coverage, context-parity and IntlMessageFormat with fixed route and synthetic workspace. No app, generated output or native frames.",
+	"findings": [
+		{
+			"severity": "MAJOR",
+			"key": "ui.guard.optional_stop",
+			"id": "VI-UI-01",
+			"detail": "“Dữ liệu mới” means new data. It leaves open whether older, unsent data can still upload. The cutoff concerns future uploads for the deselected team from this computer, regardless of when data was collected. Previously uploaded data is addressed separately.",
+			"disposition": "Open — translation change requested; verify this key in round 2.",
+			"current": "Trong phần cài đặt Guard, bạn có thể tắt một trong hai tùy chọn mà không cần tắt Guard. Khi bạn bỏ chọn một nhóm, máy tính này sẽ ngừng tải dữ liệu mới lên. Dữ liệu đã tải lên được giữ cho đến khi bạn rút lại quyền chia sẻ, xóa dữ liệu Guard hoặc hết thời hạn 14 ngày. Xóa dữ liệu Guard không xóa các bản ghi trên máy.",
+			"replacement": "Trong phần cài đặt Guard, bạn có thể tắt một trong hai tùy chọn mà không cần tắt Guard. Khi bạn bỏ chọn một nhóm, máy tính này sẽ ngừng tải lên dữ liệu về các phiên làm việc của nhóm đó. Dữ liệu đã tải lên được giữ cho đến khi bạn rút lại quyền chia sẻ, xóa dữ liệu Guard hoặc hết thời hạn 14 ngày. Xóa dữ liệu Guard không xóa các bản ghi trên máy."
+		}
+	],
+	"result": "changes_requested",
+	"status": "changes_requested"
+}

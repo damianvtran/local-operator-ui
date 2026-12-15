@@ -683,5 +683,138 @@
 		"role": "Inline warning when Keep private or Finish work session fails",
 		"tone": "plain, calm, factual",
 		"note": ""
+	},
+	"ui.guard.optional_context": {
+		"role": "Scope line on a Guard choice and its review entry",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Applies only to this workspace on this computer. Preserve the name placeholder.",
+		"placeholders": {
+			"org": "Workspace display name, isolated by the renderer."
+		}
+	},
+	"ui.guard.optional_details": {
+		"role": "Collapsed disclosure label",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short label.",
+		"note": "Expands to explain the current choice.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_stop_title": {
+		"role": "Collapsed disclosure label",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short label.",
+		"note": "Expands to reveal how to withdraw consent.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_stop": {
+		"role": "Expanded stop instructions for either choice and its receipt",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Distinguish future uploads, withdrawing a choice, erasure and the 14-day limit. Guard is a product name.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_title": {
+		"role": "Question for the optional work safety choice",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short title.",
+		"note": "Only this type of sharing is requested.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_summary": {
+		"role": "Safety signals disclosure before either button is pressed",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Share counts, not content or actual credentials. A pause waits for approval. A block stops an action.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_details": {
+		"role": "Expanded safety signals disclosure",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Keep the exception for workspace admins, the limits of detection, and the distinction from operating system isolation.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_accept": {
+		"role": "Explicit acceptance button for safety counts only",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short button, may wrap.",
+		"note": "No AI permission here.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_decline": {
+		"role": "Default non-sharing button for safety counts",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short button, may wrap.",
+		"note": "Existing permissions are unchanged.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_saved": {
+		"role": "Confirmation after the safety choice was signed and applied",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "This does not imply that data has already been sent or AI summaries are on.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_safety_skipped": {
+		"role": "Confirmation after declining the safety choice",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Do not imply a change to existing sharing.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_title": {
+		"role": "Question for the separate optional AI choice",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short title.",
+		"note": "Preserve also. This is a separate decision, not a bundled consent.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_summary": {
+		"role": "AI disclosure before either button is pressed",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Preserve all four names exactly via placeholders. Only inference is in the US, not all transit. Guard requires zero retention of request and response content and forbids training on it. Not an audit or a promise about all data.",
+		"placeholders": {
+			"model": "DeepSeek V4.1 Flash 1214, exact model and version.",
+			"gateway": "OpenRouter, global gateway.",
+			"provider": "InferenceNet, US inference provider.",
+			"precision": "FP8, numerical precision of inference."
+		}
+	},
+	"ui.guard.optional_ai_details": {
+		"role": "Expanded AI disclosure",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Keep all exclusions, Radient as payer, private prioritization or abstention, no authority to act, and no recall of sent requests.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_accept": {
+		"role": "Explicit acceptance button for AI summaries only",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short button, may wrap.",
+		"note": "Preserve also. No other sharing is granted here.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_decline": {
+		"role": "Default non-sharing button for AI summaries",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Short button, may wrap.",
+		"note": "Skip this choice only. Do not imply revocation of other sharing.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_saved": {
+		"role": "Confirmation after the AI choice was signed and applied",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Future eligibility only. No claim that summaries have already been produced.",
+		"placeholders": {}
+	},
+	"ui.guard.optional_ai_skipped": {
+		"role": "Confirmation after declining the AI choice",
+		"tone": "Calm, factual, neutral. No pressure to share.",
+		"width": "Wraps in a narrow desktop dialog.",
+		"note": "Previously accepted permissions stay in effect.",
+		"placeholders": {}
 	}
 }

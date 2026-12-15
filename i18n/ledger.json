@@ -145703,30 +145703,48 @@
 		{
 			"locale": "es",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "ae92e811ab08131a966d58853803981c7da4f4e1f167e988cac3dba678d24fb4",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "6e5f74549494c0aadfad5983a069e4aacd12482a54b376203fe4dd6adda6746b",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "dcd234380db4-ui-guard-work-es",
+					"instance": "70eb129a2cfa-guard-optional-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-es.json",
-					"receipt_sha256": "1fa215b3ea62fe7de625a8d85ccd0adbddf6e247d718a348d298ee69b02c9b13",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-es.json",
+					"receipt_sha256": "755bfa6863bd6203ae5861229592059f2dde8b0257f1d004c07d64ce7e1b77fa",
+					"scope": "Guard optional consent, es: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r1-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-es.json",
+					"receipt_sha256": "4047fcefe8a87adbe73d74fa2dcc039fac62e9637a73cd9db7e3ca67607cc40b",
+					"scope": "Guard optional consent, es: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -145816,36 +145834,78 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "ae92e811ab08131a966d58853803981c7da4f4e1f167e988cac3dba678d24fb4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "dcd234380db4-ui-guard-work-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-es.json",
+							"receipt_sha256": "1fa215b3ea62fe7de625a8d85ccd0adbddf6e247d718a348d298ee69b02c9b13",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "2eb60daecbe28e959090565a145e74a4f9d77ffadcfe9b657b7fa21ec4d0195b",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "bb55af7ac4735b547d2be996d6955f4d8983b324fa4383a34095359b12e4c269",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "dcd234380db4-ui-guard-work-fr",
+					"instance": "70eb129a2cfa-guard-optional-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-fr.json",
-					"receipt_sha256": "e9f5b6a014141b18f45197fb9c3f9378e6742fa88e7ca03f18ec7a279e5215e3",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r2-fr.json",
+					"receipt_sha256": "a6e2789d9a6b928437eb48d3522925f4a08dd737c8a1c45a1bf8151daf705c86",
+					"scope": "Guard optional consent, fr: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r2-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r2-fr.json",
+					"receipt_sha256": "d893886e68f49e48981b558e1366ddd3160615863b03690cadfc0d3eb8dd7feb",
+					"scope": "Guard optional consent, fr: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -145935,36 +145995,119 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "2eb60daecbe28e959090565a145e74a4f9d77ffadcfe9b657b7fa21ec4d0195b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "dcd234380db4-ui-guard-work-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-fr.json",
+							"receipt_sha256": "e9f5b6a014141b18f45197fb9c3f9378e6742fa88e7ca03f18ec7a279e5215e3",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+					"target_sha256": "d96709370e047e71969072c405ac3f485b3d5e6611337961ab0f2a6ebfdba7da",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean-with-findings",
+							"instance": "70eb129a2cfa-guard-optional-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-fr.json",
+							"receipt_sha256": "2247e5877b07d15fa54cdae567eafa614eae10738f06858305a22883ea190a9d",
+							"scope": "Guard optional consent, fr: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean-with-findings",
+							"instance": "a55ae4af27a5-guard-optional-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-fr.json",
+							"receipt_sha256": "f1ec2d0cb2ff3d60ec8edd3a7fd66a24b7fcce1a5898e1af545ff154449b3338",
+							"scope": "Guard optional consent, fr: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "1d44f786230de6c68ad6606e450e3da82334725b2cb3c710268e5d19578d67ae",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "88394120017f3ef2a191b9ba3d0e6670dc229aabf1d0b170ce63d6a7b97e1ca2",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "dcd234380db4-ui-guard-work-hi",
+					"instance": "70eb129a2cfa-guard-optional-r2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-hi.json",
-					"receipt_sha256": "aef65d9f5ea8298fe7d09e0d741fbbfcfe4b6072efc4a34b4e1ff996e710658a",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r2-hi.json",
+					"receipt_sha256": "42f9f13cb2e5330f192d92bbb979f3b7c763cb2afe28ac551deadb4d3a12984e",
+					"scope": "Guard optional consent, hi: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r2-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r2-hi.json",
+					"receipt_sha256": "77bc75b4d8b4ac810820cf25088951c5b106fd0fc29cc0724c3ff56e1093e7d3",
+					"scope": "Guard optional consent, hi: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -146054,36 +146197,119 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "1d44f786230de6c68ad6606e450e3da82334725b2cb3c710268e5d19578d67ae",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "dcd234380db4-ui-guard-work-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-hi.json",
+							"receipt_sha256": "aef65d9f5ea8298fe7d09e0d741fbbfcfe4b6072efc4a34b4e1ff996e710658a",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+					"target_sha256": "1d4e8b82a814836fee2a25fa731c3951c92049b8b657fa9be18af587724fd71f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "changes_requested",
+							"instance": "70eb129a2cfa-guard-optional-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-hi.json",
+							"receipt_sha256": "f46f002c3f75ecebd699a0b906953f06a194962b75bd98e9ea81bc5486a4e398",
+							"scope": "Guard optional consent, hi: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "a55ae4af27a5-guard-optional-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-hi.json",
+							"receipt_sha256": "a80acc7af6405e1593f870289ebc35885edf04a92c4a5d739b3aff6f7521fb28",
+							"scope": "Guard optional consent, hi: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "d1b524a5c1f1ddcfc5331b2d78c8cc694740c096f12577d93505006b4fe8d474",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "3cc0a6223c302924374fe86842c04a61f4d89f3f7f97f842261421392fcb75bc",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "dcd234380db4-ui-guard-work-ru",
+					"instance": "70eb129a2cfa-guard-optional-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ru.json",
-					"receipt_sha256": "bac1951764a265db4a07499b56eff70c32972591005b62c5a1c41e3178756a25",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r2-ru.json",
+					"receipt_sha256": "fae9d801d07423c8edd3620b00c554e87f43ba6ba782c62e565ac062a23fc42c",
+					"scope": "Guard optional consent, ru: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r2-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r2-ru.json",
+					"receipt_sha256": "6ccf7e66b9d9d750b7bf2103a8baf380a8ceeea5c777c8785b8eec07c3eba32e",
+					"scope": "Guard optional consent, ru: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -146179,36 +146405,119 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "d1b524a5c1f1ddcfc5331b2d78c8cc694740c096f12577d93505006b4fe8d474",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "dcd234380db4-ui-guard-work-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ru.json",
+							"receipt_sha256": "bac1951764a265db4a07499b56eff70c32972591005b62c5a1c41e3178756a25",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+					"target_sha256": "992e8e5b42fcd499eb0a1ab675a4d72e77b9d5a26150b51191b7d9e6070b90cf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "70eb129a2cfa-guard-optional-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-ru.json",
+							"receipt_sha256": "2a1e8c49212b31159ca55a0cbb3160d5214e34f68e0b5c5e6d6c18c686e55847",
+							"scope": "Guard optional consent, ru: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "changes_requested",
+							"instance": "a55ae4af27a5-guard-optional-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-ru.json",
+							"receipt_sha256": "eaa354e8d9f114d5471cec1dde8ca09ae071ee278958ada427083fe0623fb2f1",
+							"scope": "Guard optional consent, ru: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "5807b1056c4a72ec587ab0b2f304e3483afc9a33341c1de2f89b6698a5f7403d",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "7ce1051823ca68de9838248482dda4f207a21b994a949b295507ba39c0f2a3ec",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "dcd234380db4-ui-guard-work-ur",
+					"instance": "70eb129a2cfa-guard-optional-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ur.json",
-					"receipt_sha256": "00824d87c2260260ad4fb81b62a3db675ea17d7b6b6b489b4e67b2652370dd5c",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r2-ur.json",
+					"receipt_sha256": "10b5fe244ad771c054905ced28e8554d680b0b255993b50e3aea47c69713056c",
+					"scope": "Guard optional consent, ur: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r2-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r2-ur.json",
+					"receipt_sha256": "958eab5fde69ac1851390ffe88dcc93587f6cdef89708341427dd04bd450785f",
+					"scope": "Guard optional consent, ur: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -146298,36 +146607,119 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "5807b1056c4a72ec587ab0b2f304e3483afc9a33341c1de2f89b6698a5f7403d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "dcd234380db4-ui-guard-work-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ur.json",
+							"receipt_sha256": "00824d87c2260260ad4fb81b62a3db675ea17d7b6b6b489b4e67b2652370dd5c",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+					"target_sha256": "780518716cbfcc8a5b8652f3d64cf85015ba9b322ef380a148ff6135a725daed",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "changes_requested",
+							"instance": "70eb129a2cfa-guard-optional-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 2,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-ur.json",
+							"receipt_sha256": "c022da1fc78110bd91a8da16d4825c6b51d6c1f383564c55a42dc8c41588dd56",
+							"scope": "Guard optional consent, ur: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "a55ae4af27a5-guard-optional-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-ur.json",
+							"receipt_sha256": "0795c7f70f6ab083ca2a619aefd972960b10615ee21a18d9477baba448f9c4f1",
+							"scope": "Guard optional consent, ur: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "b78517a4e04cbd7df5471f67b3c8daf895458ed9cdfe550d94e0b59338bfea31",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "8f6196e071aa48be0bc8b898c6332a96e665b895afd26127ee65c621d52816a7",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
-					"result": "clean-with-findings",
-					"instance": "dcd234380db4-ui-guard-work-vi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "70eb129a2cfa-guard-optional-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-vi.json",
-					"receipt_sha256": "7e99a61e53b739355e98f437dda380f3819404c07c13c2ede60ab693b73c1bb9",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r2-vi.json",
+					"receipt_sha256": "bcbc44e1858a241ebc23b158da0cc37aaead2281b8db7d30eac7ec197e084321",
+					"scope": "Guard optional consent, vi: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r2-vi.json",
+					"receipt_sha256": "4a20f7bce47b178a39dadb776781b2c076a7ab3211249f3cfc367fdb1ac07b52",
+					"scope": "Guard optional consent, vi: 18 new ui.guard.optional_* messages (translation audit, wave 2).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -146417,36 +146809,119 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "b78517a4e04cbd7df5471f67b3c8daf895458ed9cdfe550d94e0b59338bfea31",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean-with-findings",
+							"instance": "dcd234380db4-ui-guard-work-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-vi.json",
+							"receipt_sha256": "7e99a61e53b739355e98f437dda380f3819404c07c13c2ede60ab693b73c1bb9",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+					"target_sha256": "a6bac5b75c860b3f2cacabfe13fdfa97f65d09cd980f3a53fbe001f73fe77634",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "changes_requested",
+							"instance": "70eb129a2cfa-guard-optional-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-vi.json",
+							"receipt_sha256": "b80803039725810f24ba3582d539794a3942ff9f412738d470600f4909c7884f",
+							"scope": "Guard optional consent, vi: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "changes_requested",
+							"instance": "a55ae4af27a5-guard-optional-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-vi.json",
+							"receipt_sha256": "ea291fa8f1bc70f8c75cb6d3ac3cf818d2271b3c382fe07724cfb66dfe811bd3",
+							"scope": "Guard optional consent, vi: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.guard",
-			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
-			"target_sha256": "944e05039c7c60d362d4a0b303f65f22b7d332b8530e832c8099523265aeddac",
+			"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+			"target_sha256": "a0a52446c58b002110c473f7c606d6c16104811b0321557acd164e26cd201075",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-27"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Guard optional consent; translator session 0f861a9fc876, 18 new messages, no fallback reported."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "gemini-4-neon-xhigh",
-					"date": "2026-12-01",
-					"result": "clean-with-findings",
-					"instance": "dcd234380db4-ui-guard-work-zh-CN",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "70eb129a2cfa-guard-optional-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-zh-CN.json",
-					"receipt_sha256": "9b30440ecfcab3c936884f86c84652ba47103e99c8aba227bbf25cb4cff00d49",
-					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
-					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
+					"receipt": "i18n/receipts/70eb129a2cfa-guard-optional-r1-zh-CN.json",
+					"receipt_sha256": "6104b750f475952527c51f4fe62ee7248ce0ca5cc2e6df045e329169c41416dd",
+					"scope": "Guard optional consent, zh-CN: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a55ae4af27a5-guard-optional-r1-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a55ae4af27a5-guard-optional-r1-zh-CN.json",
+					"receipt_sha256": "93730252977ddd84e2cc6c3f4e2ab1cf28795f5f06357ad170c05c125748e1f5",
+					"scope": "Guard optional consent, zh-CN: 18 new ui.guard.optional_* messages (translation audit, wave 1).",
+					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 				}
 			],
 			"status": "audited",
@@ -146533,6 +147008,30 @@
 							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-zh-cn.json",
 							"receipt_sha256": "beb45ece73bed374bbb695b530fcd1418ab18073f3934639473f37ff73202cfb",
 							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+					"target_sha256": "944e05039c7c60d362d4a0b303f65f22b7d332b8530e832c8099523265aeddac",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "gemini-4-neon-xhigh",
+							"date": "2026-12-01",
+							"result": "clean-with-findings",
+							"instance": "dcd234380db4-ui-guard-work-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-zh-CN.json",
+							"receipt_sha256": "9b30440ecfcab3c936884f86c84652ba47103e99c8aba227bbf25cb4cff00d49",
+							"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+							"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 						}
 					],
 					"status": "audited"

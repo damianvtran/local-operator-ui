@@ -24,10 +24,11 @@ import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import {
 	GUARD_CONSENT_OPERATION,
 	GUARD_SCOPE_ORDER,
-	type GuardConsentDisclosure,
+	type GuardReason,
 	type GuardScope,
 } from "../../../../shared/guard-consent";
 import type { MeshApprovalRow } from "../mesh/mesh-approvals";
+import { optionalGuardCopy } from "./guard-optional-copy";
 import { ORG_MARK } from "./guard-org-mark";
 
 /** `sha256:<64 hex>` - the exact pattern the host's closed body model accepts. */
@@ -47,11 +48,6 @@ export type GuardPromptView = {
 	 */
 	title: string;
 	reasonLine: string;
-	wouldSend: string;
-	scopeLines: GuardScopeLine[];
-	neverSent: string;
-	visibility: string;
-	background: string;
 	/** The non-sharing choice; focus starts here (RFC §5.2.3). */
 	noLabel: string;
 	laterLabel: string;
@@ -62,7 +58,17 @@ export type GuardPromptView = {
 	shareRequest: DesktopRequest | null;
 	/** Always available: a decline is the safe direction and never signs. */
 	declineRequest: DesktopRequest;
-};
+} & (
+	| {
+			optional?: undefined;
+			wouldSend: string;
+			scopeLines: GuardScopeLine[];
+			neverSent: string;
+			visibility: string;
+			background: string;
+	  }
+	| NonNullable<ReturnType<typeof optionalGuardCopy>>
+);
 
 /** The scope's short label, for the `widened` reason's "<scopes>" list. */
 function scopeLabel(scope: GuardScope): string {
@@ -104,11 +110,7 @@ function scopeLine(scope: GuardScope, org: string): string {
 	}
 }
 
-function reasonLine(
-	reason: GuardConsentDisclosure["reason"],
-	org: string,
-	scopes: string,
-): string {
+function reasonLine(reason: GuardReason, org: string, scopes: string): string {
 	switch (reason) {
 		case "new_org":
 			return t("ui.guard.prompt_reason_new_org", { org });
@@ -149,6 +151,11 @@ export function guardVisibilityLine(offered: ReadonlySet<GuardScope>): string {
  * scope field - the accept is all-or-nothing by the host's own closed model.
  */
 export function guardShareRequest(row: MeshApprovalRow): DesktopRequest | null {
+	// A typed request must not exist independently of a renderable disclosure.
+	return guardPromptView(row)?.shareRequest ?? null;
+}
+
+function boundRequest(row: MeshApprovalRow): DesktopRequest | null {
 	const typed = row.guard;
 	if (row.kind !== "guard" || row.state !== "requested" || !typed) return null;
 	const disclosure = typed.disclosure;
@@ -182,6 +189,10 @@ export function guardApplyRequest(
 ): DesktopRequest | null {
 	const accept = view.shareRequest;
 	if (!accept || accept.op !== "approvals.approveOperation") return null;
+	// An unsent signed card may outlive a language change. Never replay an
+	// action from a disclosure the current catalogue cannot present.
+	if (view.optional && optionalGuardCopy(view.optional)?.locale !== view.locale)
+		return null;
 	return { ...accept, op: "approvals.applyOperation" };
 }
 
@@ -192,15 +203,34 @@ export function guardApplyRequest(
 export function guardPromptView(row: MeshApprovalRow): GuardPromptView | null {
 	const disclosure = row.guard?.disclosure;
 	if (row.kind !== "guard" || !disclosure) return null;
-	const org = disclosure.org_display_name;
+	const common = {
+		approvalId: row.approvalId,
+		tenant: disclosure.tenant,
+		org: disclosure.org_display_name,
+		laterLabel: t("ui.guard.button_decide_later"),
+		expiresAt: [disclosure.expires_at ?? null, row.expiresAt],
+		declineRequest: {
+			op: "approvals.deny",
+			approvalId: row.approvalId,
+		} as const,
+	};
+	if (disclosure.version === 2) {
+		if (disclosure.approval_id !== row.approvalId) return null;
+		const choice = optionalGuardCopy(disclosure.item);
+		if (!choice) return null;
+		return {
+			...common,
+			...choice,
+			widening: false,
+			shareRequest: boundRequest(row),
+		};
+	}
 	const asked = new Set<GuardScope>(disclosure.asked_scopes);
 	const ordered = GUARD_SCOPE_ORDER.filter((scope) => asked.has(scope));
 	const widening = disclosure.reason === "widened";
 	const labels = ordered.map(scopeLabel).join(", ");
 	return {
-		approvalId: row.approvalId,
-		tenant: disclosure.tenant,
-		org,
+		...common,
 		widening,
 		title: t("ui.guard.prompt_title", { org: ORG_MARK }),
 		reasonLine: reasonLine(disclosure.reason, ORG_MARK, labels),
@@ -217,13 +247,10 @@ export function guardPromptView(row: MeshApprovalRow): GuardPromptView | null {
 		noLabel: widening
 			? t("ui.guard.button_keep_current")
 			: t("ui.guard.button_dont_share"),
-		laterLabel: t("ui.guard.button_decide_later"),
 		yesLabel: widening
 			? t("ui.guard.button_share_new")
 			: t("ui.guard.button_share"),
-		expiresAt: [disclosure.expires_at ?? null, row.expiresAt],
-		shareRequest: guardShareRequest(row),
-		declineRequest: { op: "approvals.deny", approvalId: row.approvalId },
+		shareRequest: boundRequest(row),
 	};
 }
 
