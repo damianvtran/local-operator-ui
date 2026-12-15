@@ -145,7 +145,7 @@ export function useInlineTodos({
 						: statuses.includes("error")
 							? "error"
 							: "idle",
-					toggle: (button) => {
+					toggle: (button: HTMLButtonElement) => {
 						if (busy) return;
 						onPress(button);
 						setExpanded((prev) => ({
