@@ -3326,7 +3326,14 @@ export function confirmDurableAdmission(requestId: string): void {
 		}
 	}
 	if (saved && !hasOtherPending) {
-		settleSendComposerRecords(saved.key, saved.sessionId);
+		// A fresh draft can already occupy a reused team key. Its unsent
+		// edits must not follow this older receipt into the previous session.
+		const occupant = current.drafts[saved.key];
+		const source =
+			occupant && occupant.admissionRequestId !== requestId
+				? saved.sessionId
+				: saved.key;
+		settleSendComposerRecords(source, saved.sessionId);
 	}
 	if (removeKey) {
 		useCanonicalSessionsStore.setState((state) => {
@@ -4143,19 +4150,31 @@ export async function admitChatDraft(
 				}
 			}
 			await adoptPendingConsole(key, id);
+			// The early acknowledgement unlocked this draft. While the console
+			// moved, switching away and back could move the request under a
+			// session key and give its team key to a brand new draft. Only the
+			// row still carrying this request can be retired, parked or selected.
+			const currentDrafts = useCanonicalSessionsStore.getState().drafts;
+			const admittedKey =
+				currentDrafts[key]?.admissionRequestId === admissionRequestId
+					? key
+					: Object.values(currentDrafts).find(
+							(row) => row.admissionRequestId === admissionRequestId,
+						)?.key;
+			if (!admittedKey) return id;
 			if (confirmedAdmissions.has(admissionRequestId)) {
 				if (bg) {
 					bg.settled = true;
 					backgroundAdmissions.delete(admissionRequestId);
 				}
-				store.finishDraft(key, id);
+				store.finishDraft(admittedKey, id);
 				useCanonicalSessionsStore.setState({ error: null });
 			} else if (bg?.settled) {
 				// Background HTTP already rejected while awaiting `adoptPendingConsole`;
 				// `noteAdmissionFailed` placed the classified error row, just flip nav if needed.
 				useCanonicalSessionsStore.setState((state) => ({
 					error: null,
-					...(state.activeDraftKey === key
+					...(state.activeDraftKey === admittedKey
 						? { activeDraftKey: null, activeSessionId: id }
 						: {}),
 				}));
@@ -4163,13 +4182,11 @@ export async function admitChatDraft(
 				// Park the unconfirmed draft under its per-request key instead of
 				// retiring it immediately so `send:<id>` is free for a follow-up send
 				// without losing duplicate-send/switch-away safety or clobbering.
-				lastAdmissionSeam.delete(key);
-				draftWarmInFlight.delete(key);
+				lastAdmissionSeam.delete(admittedKey);
+				draftWarmInFlight.delete(admittedKey);
 				useCanonicalSessionsStore.setState((state) => {
 					const drafts = { ...state.drafts };
-					if (drafts[key]?.admissionRequestId === admissionRequestId) {
-						delete drafts[key];
-					}
+					delete drafts[admittedKey];
 					drafts[earlyKey] = {
 						...baseDraft,
 						key: earlyKey,
@@ -4180,7 +4197,7 @@ export async function admitChatDraft(
 					return {
 						drafts,
 						error: null,
-						...(state.activeDraftKey === key
+						...(state.activeDraftKey === admittedKey
 							? { activeDraftKey: null, activeSessionId: id }
 							: {}),
 					};

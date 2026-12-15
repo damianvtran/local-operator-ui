@@ -2211,7 +2211,7 @@ async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 		},
 	};
 	const ok = (result) => ({ status: 200, body: { result } });
-	const create = Promise.withResolvers();
+	let create = Promise.withResolvers();
 	const posts = [];
 	let receive;
 	window.api = {
@@ -2305,12 +2305,13 @@ async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 			),
 		);
 	};
-	const bind = () =>
-		run(() =>
+	const bind = (id = sessionId) =>
+		run(() => {
 			create.resolve(
-				ok({ session_id: sessionId, binding: target ?? { kind: "none" } }),
-			),
-		);
+				ok({ session_id: id, binding: target ?? { kind: "none" } }),
+			);
+			create = Promise.withResolvers();
+		});
 	const receipt = (response = ok({})) =>
 		run(() => posts.at(-1).receipt.resolve(response));
 	const deliver = (seq, type, payload) =>
@@ -2393,6 +2394,64 @@ test("owner confirmation during first-send admission never unbinds the active pa
 	assert.equal(promoted.drafts[activeDraftKey], undefined);
 	stable();
 });
+
+for (const confirmed of [true, false]) {
+	test(`a delayed console handoff preserves a fresh team draft when HTTP finishes ${confirmed ? "first" : "last"}`, async (t) => {
+		const sessionId = confirmed ? "fee123abc461" : "fee123abc462";
+		const nextId = confirmed ? "fee123abc463" : "fee123abc464";
+		const target = { kind: "team", name: "reviewers" };
+		const { run, press, bind, posts, deliver, receipt, open } =
+			await mountOpeningSend(t, sessionId, { target });
+		const adoption = Promise.withResolvers();
+		window.api.console = { adoptPending: () => adoption.promise };
+		t.after(() => adoption.resolve());
+		const state = useCanonicalSessionsStore.getState;
+		const text = "Review a new project";
+		await press(text);
+		await bind();
+		await open();
+		const message = {
+			id: posts[0].requestId,
+			role: "user",
+			content: [{ text }],
+		};
+		await deliver(3, "event", { type: "message_start", message });
+		if (confirmed) await receipt();
+
+		// Returning to this team moves the admitted request aside. Its former
+		// key now names a fresh draft, even if the next prompt is identical.
+		await run(() => state().stageDraft({ kind: "team", name: "away" }));
+		await run(() => state().stageDraft(target));
+		const active = state().activeDraftKey;
+		const fresh = state().drafts[active];
+		assert.equal(fresh.sessionId, undefined);
+		const inputs = useConversationInputStore.getState;
+		await run(() => inputs().setComposerText(active, "Fresh edits"));
+		await run(() => adoption.resolve());
+		if (!confirmed) await receipt();
+		assert.equal(state().activeDraftKey, active);
+		assert.equal(
+			inputs().inputByConversation[active]?.currentInput,
+			"Fresh edits",
+		);
+		assert.equal(
+			state().drafts[active]?.createRequestId,
+			fresh.createRequestId,
+		);
+		assert.ok(
+			!Object.values(state().drafts).some(
+				(draft) => draft.sessionId === sessionId,
+			),
+		);
+
+		await press(text);
+		await bind(nextId);
+		assert.equal(posts.length, 2);
+		assert.equal(posts[1].sessionId, nextId);
+		assert.notEqual(posts[1].requestId, posts[0].requestId);
+		await receipt();
+	});
+}
 
 test("a team's long opening prompt stays readable across binding and a one-frame stream handoff", async (t) => {
 	const model = {
