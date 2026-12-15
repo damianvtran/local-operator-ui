@@ -470,8 +470,10 @@ function SessionPanel({
 				location.pathname !== `/chat/${sessionId}`)
 		)
 			return;
-		// A new router visit, even to the same path, invalidates queued work.
-		askView.current = Symbol();
+		// The shell's scoped useRoutes rebuilds the location object on every
+		// browser projection refresh. Only a new visit (even to the same path)
+		// should invalidate a handoff waiting on that very refresh.
+		askView.current = Symbol(location.key);
 		const invalidate = () => {
 			askView.current = Symbol();
 			recheckHandoff();
@@ -501,7 +503,7 @@ function SessionPanel({
 			window.removeEventListener("blur", invalidate);
 			document.removeEventListener("visibilitychange", hidden);
 		};
-	}, [draftKey, location, recheckHandoff, sessionId]);
+	}, [draftKey, location.key, location.pathname, recheckHandoff, sessionId]);
 	const captureLiveAsks = useCallback(() => {
 		const view = askView.current;
 		const selection = canvasSelectionRevision();
