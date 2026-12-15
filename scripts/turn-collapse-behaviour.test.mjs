@@ -438,6 +438,7 @@ const mount = async (t, records, over = {}) => {
 							viewEpoch: nextOver.viewEpoch,
 						},
 						openFrame: nextOver.openFrame,
+						onExpandSpan: nextOver.onExpandSpan,
 						gate: nextOver.gate ?? null,
 						waiting: nextOver.waiting ?? false,
 						workingLine: nextOver.workingLine,
@@ -2532,7 +2533,13 @@ test("inline todos: latest work only, independent progress disclosure, sent foll
 		null,
 		"implicit phase is headerless",
 	);
-	assert.equal(panel().querySelectorAll(".lo-todo-wave > span").length, 4);
+	const wheels = panel().querySelectorAll(
+		'[data-todo-focus="live"] .animate-spin',
+	);
+	assert.equal(wheels.length, 1);
+	assert.ok(wheels[0].classList.contains("size-4"));
+	assert.ok(wheels[0].classList.contains("motion-reduce:animate-none"));
+	assert.equal(wheels[0].getAttribute("aria-hidden"), "true");
 	assert.equal(progress(), null);
 	const records = [
 		...before,
@@ -2564,7 +2571,7 @@ test("inline todos: latest work only, independent progress disclosure, sent foll
 		panel().querySelector("[data-todo-focus]").dataset.todoFocus,
 		"paused",
 	);
-	assert.equal(panel().querySelector(".lo-todo-wave"), null);
+	assert.equal(panel().querySelector(".animate-spin"), null);
 	assert.equal(
 		document
 			.getElementById(progress().getAttribute("aria-controls"))
@@ -2673,7 +2680,10 @@ test("inline todos: parallel steps after peer update, named phases and compact e
 	const mounted = await mount(t, records, { waiting: true });
 	const panel = mounted.container.querySelector("[data-inline-todos]");
 	assert.equal(planRows(panel).length, 6);
-	assert.equal(panel.querySelectorAll(".lo-todo-wave").length, 2);
+	assert.equal(
+		panel.querySelectorAll('[data-todo-focus="live"] .animate-spin').length,
+		2,
+	);
 	assert.deepEqual(
 		[...panel.querySelectorAll("[data-todo-focus] bdi")].map(
 			(el) => el.textContent,
@@ -2687,6 +2697,281 @@ test("inline todos: parallel steps after peer update, named phases and compact e
 	assert.equal(planRows(panel).length, 10);
 	await click(expand);
 	assert.equal(planRows(panel).length, 6);
+});
+
+// Same condensed action-bucket shape as both read_condensed_page paths. No
+// tool args are available until historySpan hydration, nor should a reader
+// have to expand the work log just to see the current plan.
+const coldTodoPage = (indexed = false) => {
+	const message = (id, role, ts, text) => ({
+		id,
+		ts,
+		type: "message",
+		payload: { role, content: [{ type: "text", text }] },
+		...(indexed ? { journal_seq: ts - 1000 } : {}),
+	});
+	return {
+		entries: [
+			message("prompt", "user", 1000, "Check these tasks"),
+			message("answer", "assistant", 1007, "Checked the inputs."),
+		],
+		condensed: true,
+		condensed_state: indexed ? "indexed" : "streaming",
+		has_more: false,
+		cursor_missing: false,
+		collapsed_segments: [
+			{
+				id: "seg-span:call-0",
+				run_key: "answer",
+				segment_key: "seg:answer",
+				first_id: "tool:test-0",
+				span_start_id: "call-0",
+				span_end_id: "receipt-2",
+				first_ts: 1002,
+				last_ts: 1006,
+				...(indexed ? { first_seq: 1, last_seq: 6 } : {}),
+				row_count: 6,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				action_count: 3,
+				failed_count: 0,
+				complete: true,
+				partial: false,
+				action_buckets: ["init", "done", "start"].map((op) => ({
+					name: "todo",
+					op,
+					count: 1,
+				})),
+				media: [],
+				media_count: 0,
+				stamp_ts: 1007,
+				carries_turn_head: true,
+			},
+		],
+	};
+};
+const coldTodos = [
+	{
+		name: "Todos",
+		items: ["Read", "Audit", "Build", "Style", "Test", "Ship"].map(
+			(text, i) => ({
+				text,
+				status: i < 2 ? "done" : "pending",
+				active: i === 2 || i === 3,
+			}),
+		),
+	},
+];
+for (const indexed of [false, true]) {
+	test(`inline todos: ${indexed ? "indexed" : "streaming"} cold reopen and unrelated follow-up`, async (t) => {
+		__resetTurnCollapseOpen();
+		const { records } = applyHistoryPage(
+			EMPTY_TRANSCRIPT,
+			coldTodoPage(indexed),
+		);
+		assert.deepEqual(
+			records.map((r) => r.kind),
+			["user", "collapsed_segment", "assistant"],
+		);
+		const frontend = { todos: coldTodos };
+		const mounted = await mount(t, records, { frontend });
+		assert.equal(barsOf(mounted).length, 1);
+		const progress = () =>
+			mounted.container.querySelector("[data-todo-progress]");
+		assert.ok(
+			progress()?.textContent.includes("2/6"),
+			"a cold work summary carries the same progress as raw history",
+		);
+		// jsdom has no layout. Simulate the same upward drift in the reversed
+		// scrollport that the existing work-disclosure anchor test exercises.
+		const region = mounted.container.querySelector(
+			"[data-lo-canonical-transcript]",
+		);
+		const button = progress();
+		const rect = button.getBoundingClientRect;
+		button.getBoundingClientRect = () => ({
+			top: button.getAttribute("aria-expanded") === "true" ? 120 : 300,
+		});
+		region.scrollTop = 0;
+		await click(button);
+		assert.equal(
+			region.scrollTop,
+			-180,
+			"only the actual transcript scrollport compensates the press",
+		);
+		assert.equal(mounted.container.scrollTop, 0);
+		button.getBoundingClientRect = rect;
+		assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+		assert.deepEqual(statuses(mounted.container), [
+			"done",
+			"done",
+			"pending",
+			"pending",
+			"pending",
+			"pending",
+		]);
+		assert.equal(
+			mounted.container.querySelectorAll('[data-todo-focus="paused"]').length,
+			2,
+		);
+		assert.equal(
+			mounted.container.querySelector("[data-inline-todos] .animate-spin"),
+			null,
+		);
+		await mounted.render(
+			[...records, userRecord("another"), toolRecord("unrelated")],
+			{ frontend, waiting: true },
+		);
+		assert.equal(mounted.container.querySelector("[data-inline-todos]"), null);
+		assert.equal(
+			mounted.container.querySelectorAll("[data-todo-progress]").length,
+			1,
+		);
+		assert.ok(bar(mounted).contains(progress()));
+	});
+}
+
+test("inline todos: older compact plan hydrates only its own span on demand, without opening work", async (t) => {
+	__resetTurnCollapseOpen();
+	const { records } = applyHistoryPage(EMPTY_TRANSCRIPT, coldTodoPage());
+	const second = [
+		userRecord("later"),
+		todoRecord("fresh", { op: "init", items: ["New task"] }),
+		answerRecord("later-answer"),
+	];
+	const requests = [];
+	const opts = {
+		frontend: {
+			todos: [
+				{ name: "Todos", items: [{ text: "New task", status: "pending" }] },
+			],
+		},
+		onExpandSpan: async (...args) => {
+			requests.push(args.slice(0, 2));
+			return { has_more_in_span: false };
+		},
+	};
+	const mounted = await mount(t, [...records, ...second], opts);
+	assert.equal(requests.length, 0);
+	const history = bar(mounted).querySelector("[data-todo-load]");
+	assert.ok(
+		history,
+		"a second init must not erase access to the older compact plan",
+	);
+	await click(history);
+	assert.deepEqual(requests, [["call-0", "receipt-2"]]);
+	assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+	await mounted.render(
+		[
+			records[0],
+			todoRecord("old-init", { op: "init", items: ["Original task"] }),
+			records[2],
+			...second,
+		],
+		opts,
+	);
+	assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+	assert.equal(
+		mounted.container.querySelector("[data-inline-todos] bdi")?.textContent,
+		"Original task",
+	);
+});
+
+test("inline todos: read-only, failed and unknown newer spans never borrow the session's plan", () => {
+	const { records } = applyHistoryPage(EMPTY_TRANSCRIPT, coldTodoPage());
+	const [prompt, segment, answer] = records;
+	const view = {
+		...segment,
+		actionBuckets: [{ name: "todo", op: "view", count: 1 }],
+	};
+	const failed = {
+		...segment,
+		actionBuckets: [{ name: "todo", op: "init", count: 1 }],
+		failedCount: 1,
+	};
+	const unknown = {
+		...segment,
+		id: "another-span",
+		actionBuckets: [{ name: "todo", count: 1 }],
+	};
+	for (const span of [view, failed, unknown])
+		assert.equal(
+			projectTurnTodos([prompt, span, answer], coldTodos).plans.length,
+			0,
+		);
+	for (const writer of [unknown, todoRecord("unknown", null)]) {
+		assert.equal(
+			projectTurnTodos([...records, userRecord("next"), writer], coldTodos)
+				.plans.length,
+			0,
+			"missing operation metadata cannot assign newer state to an older writer",
+		);
+	}
+	assert.deepEqual(
+		projectTurnTodos(
+			[...records, userRecord("next"), view],
+			coldTodos,
+		).plans.map((turn) => turn.owner),
+		[prompt.id],
+	);
+});
+
+const earlierPlan = [
+	userRecord("old"),
+	todoRecord("init", { op: "init", items: ["First", "Verify"] }),
+	todoRecord("done", { op: "done", items: ["Verify"] }),
+	answerRecord("answer"),
+	userRecord("new"),
+];
+const planSnapshot = (items, name = "Todos") => [
+	{
+		name,
+		items: items.map((text) => ({
+			text,
+			status: text === "Verify" ? "done" : "pending",
+		})),
+	},
+];
+test("inline todos: new frontend arrives before its init receipt without rewriting older work", () => {
+	const next = todoRecord(
+		"next",
+		{ op: "init", items: ["New task", "Verify"] },
+		{ phase: "running" },
+	);
+	const wire = planSnapshot(["New task", "Verify"]);
+	wire[0].items[1].status = "pending";
+	const { plans } = projectTurnTodos([...earlierPlan, next], wire);
+	assert.equal(plans.length, 1);
+	assert.deepEqual(
+		plans[0].plan.todos[0].items.map(({ text, status }) => [text, status]),
+		[
+			["First", "pending"],
+			["Verify", "done"],
+		],
+	);
+});
+test("inline todos: new init receipt rejects stale wire with overlapping, reordered, duplicated or regrouped tasks", () => {
+	for (const items of [
+		["Verify"],
+		["Verify", "First"],
+		["Verify", "Verify"],
+		["First", "Verify"],
+	]) {
+		const next = todoRecord("next", { op: "init", items });
+		const stale = planSnapshot(
+			["First", "Verify"],
+			items[0] === "First" ? "Earlier" : "Todos",
+		);
+		const { plans } = projectTurnTodos([...earlierPlan, next], stale);
+		const current = plans[1].plan;
+		assert.deepEqual(
+			current.todos[0].items.map((item) => item.text),
+			items,
+		);
+		assert.equal(current.doneTodos, 0);
+		assert.equal(current.todos[0].name, null);
+	}
 });
 
 test("inline todos: history snapshots keep their own phases and start selections across re-init", () => {

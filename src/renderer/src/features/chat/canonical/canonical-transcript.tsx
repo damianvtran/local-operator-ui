@@ -265,6 +265,7 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import type { TodoSpan } from "./inline-todo-model";
 import {
 	InlineTodoList,
 	type InlineTodos,
@@ -9069,6 +9070,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 	}
+	const loadTodoSpan = useCallback(
+		(span: TodoSpan) => {
+			requestSpanExpand(
+				span.firstId,
+				span.spanStartId,
+				span.spanEndId,
+				span.continuationAfterId,
+				span.continuationAfterId ? "more" : "retry",
+			);
+		},
+		[requestSpanExpand],
+	);
 	const todos = useInlineTodos({
 		records: shownRecords,
 		wire: frontend?.todos,
@@ -9076,6 +9089,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		live: paneActiveTurn && !stopping && !starting,
 		session: `${foldKey}:${transcript.viewEpoch}`,
 		onPress: rememberTodoPress,
+		loadSpan: onExpandSpan ? loadTodoSpan : undefined,
+		spanStatus,
 	});
 	// Decorate the existing measured slot. The live list follows the working
 	// line; a receipt stays with the last tool of its own user turn. Neither

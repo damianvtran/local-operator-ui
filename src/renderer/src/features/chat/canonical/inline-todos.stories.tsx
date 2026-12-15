@@ -289,7 +289,7 @@ function Frame({
 					))}
 				</div>
 			)}
-			<div ref={pane} className="flex min-h-0 flex-1 flex-col">
+			<div className="flex min-h-0 flex-1 flex-col">
 				<CanonicalTranscript
 					{...view}
 					gate={null}

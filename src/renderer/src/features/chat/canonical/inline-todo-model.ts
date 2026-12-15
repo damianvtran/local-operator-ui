@@ -115,8 +115,25 @@ function replay(
 	return previous;
 }
 
+export type TodoSpan = Extract<TranscriptRecord, { kind: "collapsed_segment" }>;
 export type TurnTodos = { owner: string; anchor: string; plan: TodoPlan };
 const mutations = new Set(["init", "add", "done", "block", "drop", "start"]);
+
+// The snapshot and the receipts travel independently. One shared title is
+// not identity: phases, position and repeated titles all survive a status edit.
+function sameTasks(left: TodoPhaseView[], right: TodoPhaseView[]): boolean {
+	return (
+		left.length === right.length &&
+		left.every((group, index) => {
+			const other = right[index];
+			return (
+				group.name === other.name &&
+				group.items.length === other.items.length &&
+				group.items.every((item, i) => item.text === other.items[i].text)
+			);
+		})
+	);
+}
 
 /** Work runs can span a sent follow-up; plans cannot. The last successful
  * writer owns frontend.todos, even when a newer prompt only reads the list.
@@ -132,11 +149,30 @@ export function projectTurnTodos(
 		owner: string;
 		anchor: string;
 		phases: TodoPhaseView[] | null;
+		shape: TodoPhaseView[] | null;
+		spans: TodoSpan[];
 		witness: string[];
 	};
 	let current: Snapshot | undefined;
 	let latestWriter: Snapshot | undefined;
 	const turns: Snapshot[] = [];
+	const write = (user: string, anchor: string) => {
+		if (!current) {
+			current = {
+				owner: user,
+				anchor,
+				phases,
+				shape: phases,
+				spans: [],
+				witness: [],
+			};
+			turns.push(current);
+		}
+		current.anchor = anchor;
+		current.phases = phases;
+		latestWriter = current;
+		return current;
+	};
 	for (const record of records) {
 		if (record.kind === "user") {
 			lastUser = record.id;
@@ -145,10 +181,52 @@ export function projectTurnTodos(
 			continue;
 		}
 		if (isTerminalMarker(record)) owner = null;
+		if (record.kind === "collapsed_segment") {
+			if (current && owner && record.actionCount > 0)
+				current.anchor = record.id;
+			// The cold page has a histogram, not an ordered replay. It proves
+			// ownership only if at least one mutation must have succeeded even
+			// when every failure was a todo. An unknown later writer breaks the
+			// link back to the old turn. A view doesn't write anything.
+			const buckets = record.actionBuckets.filter(
+				(bucket) =>
+					bucket.name === "todo" && bucket.op !== "view" && bucket.count > 0,
+			);
+			if (!buckets.length) continue;
+			const writes = buckets.reduce(
+				(n, bucket) => n + (mutations.has(bucket.op ?? "") ? bucket.count : 0),
+				0,
+			);
+			phases = null;
+			if (
+				!owner ||
+				writes <= record.failedCount ||
+				!record.complete ||
+				record.partial
+			) {
+				latestWriter = undefined;
+				continue;
+			}
+			const turn = write(owner, record.id);
+			if (buckets.some(({ op }) => op === "init") && record.failedCount === 0)
+				turn.spans = [];
+			turn.spans.push(record);
+			if (buckets.some(({ op }) => op === "init" || op === "add"))
+				turn.shape = null;
+			continue;
+		}
 		if (record.kind !== "tool" || record.toolName === QUIET_TURN_TOOL) continue;
 		if (current && owner) current.anchor = record.id;
+		if (record.toolName !== "todo") continue;
+		// A new list may reach frontend before the corresponding tool end.
+		// In particular a condensed previous turn has no titles to compare.
 		if (
-			record.toolName !== "todo" ||
+			record.phase !== "done" &&
+			record.args?.op === "init" &&
+			current !== latestWriter
+		)
+			latestWriter = undefined;
+		if (
 			record.phase !== "done" ||
 			record.stopped ||
 			record.neverSent ||
@@ -157,7 +235,14 @@ export function projectTurnTodos(
 			continue;
 		const { args, details } = record;
 		const op = args?.op ?? details?.op;
-		if (typeof op !== "string" || !mutations.has(op)) continue;
+		if (op === "view") continue;
+		if (typeof op !== "string" || !mutations.has(op)) {
+			// A stripped row can be a mutation. Until the arguments arrive,
+			// neither the next replay nor the last known owner can assume it wasn't.
+			phases = null;
+			latestWriter = undefined;
+			continue;
+		}
 		if (record.isError) {
 			// A mixed miss can apply *some* tasks. Only the authoritative snapshot
 			// knows which; do not invent a new owner or replay the whole batch.
@@ -182,41 +267,44 @@ export function projectTurnTodos(
 			}));
 		}
 		phases = replay(phases, op, args ?? {}, details);
-		if (!current) {
-			current = { owner, anchor: record.id, phases, witness: [] };
-			turns.push(current);
-		} else current.phases = phases;
-		latestWriter = current;
-		// The mutation and frontend snapshot travel on different channels. A
-		// new init can precede its receipt (or vice versa); never assign the
-		// previous turn's titles to this one, or this one's to the previous.
-		const titles = strings(details?.resolved ?? args?.items);
-		if (op === "init" && phases)
-			current.witness = phases.flatMap((group) =>
-				group.items.map((item) => item.text),
-			);
-		else if (titles.length) current.witness = titles;
+		const turn = write(owner, record.id);
+		// A mixed miss invalidates the replayed statuses, not the shape. Only
+		// an init/add can change which titles the snapshot should contain.
+		if (phases || op === "init" || op === "add") turn.shape = phases;
+		if (op === "init") turn.spans = [];
+		turn.witness = strings(details?.resolved ?? args?.items);
 	}
 	const plans: TurnTodos[] = [];
+	const deferred: Pick<Snapshot, "owner" | "anchor" | "spans">[] = [];
 	const canonical =
 		latestWriter && wire?.length ? wire.map(deriveTodoPhase) : null;
-	const titles = new Set(
-		canonical?.flatMap((group) => group.items.map((item) => item.text)),
-	);
+	// Only use title witnesses for partial histories with no replayable init.
+	const matches = (turn: Snapshot, wire: TodoPhaseView[]) => {
+		if (turn.shape) return sameTasks(turn.shape, wire);
+		if (turn.spans.length) return true;
+		const titles = new Set(
+			wire.flatMap((group) => group.items.map((item) => item.text)),
+		);
+		return (
+			turn.witness.length > 0 && turn.witness.every((text) => titles.has(text))
+		);
+	};
 	for (const turn of turns) {
 		const snapshot =
-			turn === latestWriter &&
-			canonical &&
-			turn.witness.length &&
-			turn.witness.every((text) => titles.has(text))
+			turn === latestWriter && canonical && matches(turn, canonical)
 				? canonical
 				: turn.phases;
-		if (!snapshot) continue;
+		if (!snapshot) {
+			// A newer plan superseded the only session snapshot. The histogram
+			// has no task totals. Offer the scoped load, never a guessed count.
+			if (turn.spans.length) deferred.push(turn);
+			continue;
+		}
 		const plan = todoPlan(snapshot);
 		if (plan.totalTodos)
 			plans.push({ owner: turn.owner, anchor: turn.anchor, plan });
 	}
-	return { plans, lastUser, owner };
+	return { plans, deferred, lastUser, owner };
 }
 
 /** Keep the entire six-step reference visible: two recent completions, two

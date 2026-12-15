@@ -1,3 +1,4 @@
+import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -18,16 +19,29 @@ import {
 	closedTodos,
 	todoTally,
 } from "../components/run-details/run-detail-model";
-import { projectTurnTodos, todoPreview } from "./inline-todo-model";
+import {
+	type TodoSpan,
+	projectTurnTodos,
+	todoPreview,
+} from "./inline-todo-model";
 import type { TranscriptRecord } from "./transcript-reducer";
 
-export type InlineTodos = {
+type ReadyTodos = {
 	id: string;
 	plan: TodoPlan;
 	live: boolean;
 	open: boolean;
 	toggle: (button: HTMLButtonElement) => void;
 };
+
+export type InlineTodos =
+	| ReadyTodos
+	| {
+			live: false;
+			open: false;
+			load: "idle" | "loading" | "error";
+			toggle: (button: HTMLButtonElement) => void;
+	  };
 
 /** Expansion belongs to the pane, not a virtualized bar, and never to the
  * work disclosure. A new send tucks away even a manually inspected plan. */
@@ -38,6 +52,8 @@ export function useInlineTodos({
 	live,
 	session,
 	onPress,
+	loadSpan,
+	spanStatus,
 }: {
 	records: readonly TranscriptRecord[];
 	wire?: readonly Record<string, unknown>[];
@@ -45,6 +61,8 @@ export function useInlineTodos({
 	live: boolean;
 	session: string;
 	onPress: (button: HTMLButtonElement) => void;
+	loadSpan?: (span: TodoSpan) => void;
+	spanStatus: Readonly<Record<string, string>>;
 }) {
 	const id = useId();
 	const prior = useRef<{
@@ -60,25 +78,50 @@ export function useInlineTodos({
 		prior.current = { wire, projection: next };
 		return next;
 	}, [records, wire, proseOnly]);
-	const { lastUser, plans, owner } = projection;
+	const { lastUser, plans, deferred, owner } = projection;
 	const [expanded, setExpanded] = useState(() => ({
 		session,
 		lastUser,
 		keys: new Set<string>(),
 	}));
 	if (
-		(plans.length || expanded.keys.size) &&
+		(plans.length || deferred.length || expanded.keys.size) &&
 		(session !== expanded.session || lastUser !== expanded.lastUser)
 	) {
 		setExpanded({ session, lastUser, keys: new Set() });
 	}
 	return useMemo(() => {
 		const receipts = new Map<string, InlineTodos>();
-		let current: InlineTodos | undefined;
+		let current: ReadyTodos | undefined;
+		// Reuse the same lazy span reader as the audit, without toggling it or
+		// fetching a page until the reader asks for this particular plan.
+		if (loadSpan)
+			for (const turn of deferred) {
+				const statuses = turn.spans.map((span) => spanStatus[span.spanStartId]);
+				const busy = statuses.some((status) => status && status !== "error");
+				receipts.set(turn.anchor, {
+					live: false,
+					open: false,
+					load: busy
+						? "loading"
+						: statuses.includes("error")
+							? "error"
+							: "idle",
+					toggle: (button) => {
+						if (busy) return;
+						onPress(button);
+						setExpanded((prev) => ({
+							...prev,
+							keys: new Set(prev.keys).add(`closed:${turn.owner}`),
+						}));
+						for (const span of turn.spans) loadSpan(span);
+					},
+				});
+			}
 		for (const [index, turn] of plans.entries()) {
 			const running = live && owner === turn.owner;
 			const key = `${running ? "live" : "closed"}:${turn.owner}`;
-			const view: InlineTodos = {
+			const view: ReadyTodos = {
 				id: `${id}-todos-${index}`,
 				plan: turn.plan,
 				live: running,
@@ -97,12 +140,42 @@ export function useInlineTodos({
 			else receipts.set(turn.anchor, view);
 		}
 		return { receipts, current };
-	}, [expanded, id, live, onPress, owner, plans]);
+	}, [
+		deferred,
+		expanded,
+		id,
+		live,
+		loadSpan,
+		onPress,
+		owner,
+		plans,
+		spanStatus,
+	]);
 }
 
 /** A sibling of the work button, never a second action inside its hit area. */
 export function TodoProgress({ view }: { view: InlineTodos }) {
 	useI18nLocale();
+	if ("load" in view)
+		return (
+			<Button
+				type="button"
+				variant="ghost"
+				className={cn(
+					"-mx-2 max-w-full whitespace-normal px-2 font-normal text-ink-dim",
+				)}
+				data-todo-load=""
+				aria-busy={view.load === "loading"}
+				aria-disabled={view.load === "loading"}
+				onClick={(event) => view.toggle(event.currentTarget)}
+			>
+				{view.load === "loading" && <Spinner size="sm" />}
+				{t("ui.chat.run_details.todos.title")}
+				{view.load === "error" && (
+					<span>{t("ui.chat.condensed_span.retry")}</span>
+				)}
+			</Button>
+		);
 	const closed = closedTodos(view.plan);
 	const total = view.plan.totalTodos;
 	const tally = todoTally(view.plan);
@@ -187,12 +260,7 @@ function Task({
 				className="flex h-[1lh] w-4 shrink-0 items-center justify-center text-ink-muted"
 			>
 				{focus && live ? (
-					<span className="lo-todo-wave grid size-4 grid-cols-[4px_4px] grid-rows-[4px_4px] place-content-center gap-0.5">
-						<span />
-						<span />
-						<span />
-						<span />
-					</span>
+					<Spinner size="sm" className="border-2 motion-reduce:animate-none" />
 				) : (
 					<Icon
 						className={cn(
@@ -226,7 +294,7 @@ function Task({
 	);
 }
 
-export function InlineTodoList({ view }: { view: InlineTodos }) {
+export function InlineTodoList({ view }: { view: ReadyTodos }) {
 	useI18nLocale();
 	const { plan, live, open } = view;
 	const { focus, keep, hidden } = useMemo(() => todoPreview(plan), [plan]);
