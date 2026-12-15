@@ -385,6 +385,82 @@ test("a switch back restores the local followup's room through paint and live co
 });
 
 for (const receiptFirst of [false, true]) {
+	test(`same-text Other: ${receiptFirst ? "receipt" : "acceptance"} first projects a separate send once`, (t) => {
+		const sessionId = "same-text";
+		const question = { id: "q", question: "Next?", secret: false, options: [] };
+		const request = {
+			...heavyToolRecord("tool:ask", 0),
+			toolName: "ask",
+			queuedAskId: "repeat",
+			args: { questions: [question] },
+		};
+		const actual = { ...userRecord("actual"), ts: TS + 2 };
+		const prior = [...SHORT, request, actual];
+		const receipt = {
+			kind: "ask_response",
+			id: "ask-response-repeat",
+			ts: TS + 3,
+			askId: request.queuedAskId,
+			status: "answered",
+			questions: [question],
+			answers: { q: [actual.text] },
+			secretLost: false,
+		};
+		const sent = {
+			sessionId,
+			askId: receipt.askId,
+			createdAt: TS + 1,
+			viewEpoch: 0,
+		};
+		const feed = (target) => ({
+			inlineAskFeed: { sessionId, items: [], sent: target },
+		});
+		const { container, confirm, unmount } = mount(prior, {
+			pagingSessionId: sessionId,
+			conversationId: sessionId,
+			frontend: { session_id: sessionId },
+		});
+		t.after(unmount);
+		const stream = [
+			...prior,
+			receipt,
+			{ ...answerRecord("next"), streaming: true },
+		];
+		const replies = () => container.querySelectorAll("[data-ask-reply]");
+		const room = () => column(container).style.minHeight;
+		if (receiptFirst) {
+			confirm({}, stream);
+			for (const mismatch of [
+				{ sessionId: "other" },
+				{ viewEpoch: 2 },
+				{ createdAt: TS + 4 },
+				{ askId: "earlier" },
+			]) {
+				confirm(feed({ ...sent, ...mismatch }));
+				assert.equal(replies().length, 0);
+				assert.equal(room(), "");
+			}
+			confirm(feed(sent));
+		} else {
+			confirm(feed(sent));
+			assert.equal(replies().length, 0);
+			assert.equal(room(), "");
+			confirm({}, stream);
+		}
+		for (const records of [stream, [...stream]]) {
+			confirm({}, records);
+			assert.equal(replies().length, 1);
+			assert.ok(room().includes("75%"));
+			assert.ok(container.querySelector('[data-record-id="actual"]'));
+		}
+		confirm({}, [...stream, userRecord("newer")]);
+		assert.equal(replies().length, 1);
+		assert.equal(room(), "");
+		confirm({}, prior);
+		assert.equal(replies().length, 0);
+		assert.equal(room(), "");
+	});
+
 	test(`typed Ask room: ${receiptFirst ? "receipt" : "acceptance"} first, then stream, revisit and supersede`, (t) => {
 		__resetPaintCache();
 		t.after(__resetPaintCache);

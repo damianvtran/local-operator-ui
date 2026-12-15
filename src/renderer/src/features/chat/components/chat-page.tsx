@@ -167,7 +167,7 @@ import {
 	askRefusalSentence,
 	effectiveGate,
 } from "../ask-queue";
-import type { SentAsk } from "../canonical/inline-asks";
+import { type SentAsk, rememberSentAsk } from "../canonical/inline-asks";
 import { activityFingerprint } from "../canonical/new-activity";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
@@ -3626,7 +3626,8 @@ function SessionPanel({
 			return;
 		const { viewEpoch } = canonical.transcript;
 		if (streamRef.current.transcript.viewEpoch !== viewEpoch) return;
-		setSentAsk({ sessionId, askId, createdAt: ask.created_at, viewEpoch });
+		const sent = { sessionId, askId, createdAt: ask.created_at, viewEpoch };
+		setSentAsk((previous) => rememberSentAsk(previous, sent));
 		scrollToBottom("echo");
 	};
 	const answerAsk = async (

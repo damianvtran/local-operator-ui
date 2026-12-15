@@ -5710,19 +5710,29 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
+	// Scope the acknowledgement before projecting: it may distinguish a
+	// real Other submission from a chat settlement even on an unchanged page.
+	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const accepted = inlineAskFeed?.sent;
+	const sentAsk =
+		accepted &&
+		accepted.sessionId === askSession &&
+		accepted.sessionId === conversation &&
+		accepted.viewEpoch === transcript.viewEpoch
+			? accepted
+			: undefined;
 	const previousRows = useRef<TranscriptRows | null>(null);
 	const { projection, previous } = useMemo(() => {
 		const previous = previousRows.current;
-		const projection = projectTranscriptRows(visibleJournal, previous);
+		const projection = projectTranscriptRows(visibleJournal, previous, sentAsk);
 		previousRows.current = projection;
 		return { projection, previous };
-	}, [visibleJournal]);
+	}, [visibleJournal, sentAsk]);
 	const { rows, shown: shownRecords } = projection;
 	// Use the full loaded history, before paging or relocating a live Ask card:
 	// its durable receipt still belongs to the original exchange.
 	const selectResponseStamps = useMemo(createResponseStampSelector, []);
 	const responseStamps = selectResponseStamps(visibleJournal, painted.records);
-	const askSession = inlineAskFeed?.sessionId ?? sessionId;
 	const askRoute = conversationId ?? askSession;
 	const committedAsks = useRef<{
 		route: string | null;
@@ -9754,12 +9764,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// The journal can win the race with sessions.answer. Match the newest
 	// painted prompt even when the ledger already knows its id. Never promote
 	// a historical reply over a subsequent user message.
-	const sentAsk = inlineAskFeed?.sent;
 	if (
 		sentAsk &&
-		sentAsk.sessionId === askSession &&
-		sentAsk.sessionId === conversation &&
-		sentAsk.viewEpoch === transcript.viewEpoch &&
 		(!rowsArePureAssistantDelta || sentAsk !== ledger.checkedAsk)
 	) {
 		for (let i = rows.length - 1; i > 0; i--) {

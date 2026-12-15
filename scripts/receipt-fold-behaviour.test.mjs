@@ -781,6 +781,65 @@ test("typed Ask: replay preserves the request and paints the public answer once 
 	assert.equal(cardFor(container, actual.id).dataset.recordKind, "user");
 	const kind = () => cardFor(container, chatReceipt.id).dataset.recordKind;
 	assert.equal(kind(), "ask_response", "answered_in_chat is already visible");
+	// The model may settle from an earlier message. Neither the latest words
+	// nor the tool's display text identify which Ask it successfully settled.
+	const after = userEntry();
+	const withdrawal = { ask_id: ask.ask_id, reason: "answered_in_chat" };
+	for (const [label, fields, failed, expected] of [
+		["arguments only", withdrawal, false, "ask_response"],
+		["result only", withdrawal, false, "ask_response"],
+		["failed", withdrawal, true, "user"],
+		["unrelated", { ...withdrawal, ask_id: askId("other") }, false, "user"],
+		["moot", { ...withdrawal, reason: "moot" }, false, "user"],
+	]) {
+		const withdraw = entry({
+			kind: "message",
+			role: "assistant",
+			tool_calls: [
+				{
+					id: "settle",
+					name: "ask_withdraw",
+					arguments: { ...fields, answers: answered.answers },
+				},
+			],
+			stop_reason: "toolUse",
+		});
+		const verdict = entry({
+			kind: "message",
+			role: "tool",
+			tool_call_id: "settle",
+			tool_name: "ask_withdraw",
+			content: [{ text: "Tool result" }],
+			is_error: failed,
+			provider_payload: {
+				details:
+					failed || label === "arguments only"
+						? {}
+						: { ...fields, unrelated: "not retained" },
+			},
+		});
+		const receipt = durableAsk(answered, { tool_call_id: "export" });
+		const { records } = replay([
+			...prior,
+			actual,
+			after,
+			...(label === "result only" ? [] : [withdraw]),
+			verdict,
+			receipt,
+		]);
+		if (label === "result only") {
+			const result = records.find((row) => row.toolName === "ask_withdraw");
+			assert.deepEqual(result.details, withdrawal);
+			assert.equal(result.args, null);
+		}
+		await render(records, { mountKey: label });
+		assert.equal(kind(), expected, label);
+		assert.equal(
+			container.querySelectorAll("[data-ask-reply]").length,
+			expected === "user" ? 1 : 0,
+			label,
+		);
+	}
 	const earlier = replay([
 		{ ...actual, ts: user.ts },
 		call,

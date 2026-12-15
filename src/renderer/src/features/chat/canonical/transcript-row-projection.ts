@@ -1,10 +1,12 @@
-import { withAskReplies } from "./inline-asks";
+import { type SentAsk, withAskReplies } from "./inline-asks";
 import type { TranscriptRecord } from "./transcript-reducer";
 import { type Row, type TurnRun, buildRows } from "./transcript-rows";
 import { windowTopRun } from "./turn-collapse-model";
 
 export type TranscriptRows = {
 	records: TranscriptRecord[];
+	/** Acceptance can reclassify a receipt without a single journal change. */
+	sent?: SentAsk;
 	/** Reader-only rows; raw identity above still proves a streaming prefix. */
 	shown: TranscriptRecord[];
 	rows: Row[];
@@ -23,11 +25,13 @@ export type TranscriptRows = {
 export function projectTranscriptRows(
 	records: TranscriptRecord[],
 	previous: TranscriptRows | null,
+	sent?: SentAsk,
 ): TranscriptRows {
 	const tail = records.at(-1);
 	const prior = previous?.rows.at(-1);
 	if (
 		previous &&
+		previous.sent === sent &&
 		previous.records.length === records.length &&
 		tail?.kind === "assistant" &&
 		tail.streaming &&
@@ -50,12 +54,19 @@ export function projectTranscriptRows(
 				shown = previous.shown.slice();
 				shown[shown.length - 1] = tail;
 			}
-			return { records, shown, rows, turnPartition: previous.turnPartition };
+			return {
+				records,
+				sent,
+				shown,
+				rows,
+				turnPartition: previous.turnPartition,
+			};
 		}
 	}
-	const shown = withAskReplies(records);
+	const shown = withAskReplies(records, sent);
 	return {
 		records,
+		sent,
 		shown,
 		rows: buildRows(shown, previous?.rows ?? []),
 		turnPartition: {},

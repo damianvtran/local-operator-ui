@@ -14,7 +14,24 @@ export type InlineAskTarget = {
 
 // Acknowledgement and journal delivery are independent. Only this pane's
 // accepted submit grants room, never a draft, a replay or another client's act.
-export type SentAsk = InlineAskTarget & { viewEpoch: number };
+export type SentAsk = InlineAskTarget & {
+	viewEpoch: number;
+	/** Only the newest send owns room, but answering another Ask must not
+	 * demote an earlier same-text reply back to a receipt. No drafts here. */
+	earlier?: ReadonlyMap<string, number>;
+};
+
+export function rememberSentAsk(previous: SentAsk | undefined, next: SentAsk) {
+	if (
+		!previous ||
+		previous.sessionId !== next.sessionId ||
+		previous.viewEpoch !== next.viewEpoch
+	)
+		return next;
+	const earlier = new Map(previous.earlier);
+	earlier.set(previous.askId, previous.createdAt ?? 0);
+	return { ...next, earlier };
+}
 
 export type InlineAskReveal = {
 	target: InlineAskTarget;
@@ -106,13 +123,41 @@ type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
 // action leaves the original receipt untouched.
 type ReplyRow = Extract<TranscriptRecord, { kind: "user" }>;
 const replyRows = new WeakMap<AskResponse, ReplyRow>();
-export function withAskReplies(records: TranscriptRecord[]) {
+export function withAskReplies(records: TranscriptRecord[], sent?: SentAsk) {
 	let shown: TranscriptRecord[] | undefined;
 	let user = -1;
+	const settledInChat = new Set<string>();
 	for (const [index, row] of records.entries()) {
 		if (row.kind === "user") user = index;
+		// A withdrawal can cite an earlier message, not just the last one.
+		// Its result can survive without arguments on a condensed page. Scope
+		// this evidence to one Ask lifecycle, never to the words it recorded.
+		if (row.kind === "tool") {
+			if (row.toolName === "ask" && row.queuedAskId)
+				settledInChat.delete(row.queuedAskId);
+			if (
+				row.toolName === "ask_withdraw" &&
+				row.phase === "done" &&
+				!row.isError &&
+				!row.stopped &&
+				!row.neverSent &&
+				row.notRunReason == null &&
+				row.notRunKind == null
+			) {
+				const fields = row.details?.ask_id ? row.details : row.args;
+				if (
+					fields?.reason === "answered_in_chat" &&
+					typeof fields.ask_id === "string" &&
+					fields.ask_id
+				)
+					settledInChat.add(fields.ask_id);
+			}
+			continue;
+		}
+		if (row.kind === "ask_timeout") settledInChat.delete(row.askId);
 		if (
 			row.kind !== "ask_response" ||
+			settledInChat.delete(row.askId) ||
 			row.status !== "answered" ||
 			!row.askId ||
 			row.secretLost ||
@@ -133,11 +178,16 @@ export function withAskReplies(records: TranscriptRecord[]) {
 			};
 			replyRows.set(row, reply);
 		}
-		// ask_withdraw(answered_in_chat) can produce this same receipt, with
-		// no attribution field. Require the exact latest message *and* its
-		// linked request before that message, not a text match in old turns.
+		// Legacy receipts can lack both attribution and the withdrawal. Only
+		// fall back to the latest exact chat match when we have no positive
+		// acknowledgement of a separate Other submission for this request.
+		const acceptedFrom =
+			sent?.askId === row.askId
+				? (sent.createdAt ?? 0)
+				: sent?.earlier?.get(row.askId);
 		const prior = records[user];
 		if (
+			(acceptedFrom === undefined || row.ts < acceptedFrom) &&
 			prior?.kind === "user" &&
 			prior.text === reply.text &&
 			records.some(

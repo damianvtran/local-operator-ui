@@ -31,6 +31,7 @@ const bundle = await build({
 			'export * from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { runsOf, closingAnswerIds, buildRows, ledgerName } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { projectTranscriptRows, topRunOf } from "./src/renderer/src/features/chat/canonical/transcript-row-projection";',
+			'export { rememberSentAsk } from "./src/renderer/src/features/chat/canonical/inline-asks";',
 			'export { foldRuns } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { isQuietTurnCall, isQuietTurnClose } from "./src/renderer/src/features/chat/canonical/turn-segments";',
 			'export { applyEvent, applyHistoryPage, applyHistorySpan, applyLiveSeed, appendPendingUser, transcriptForPaint, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
@@ -81,6 +82,7 @@ const {
 	closingAnswerIds,
 	buildRows,
 	projectTranscriptRows,
+	rememberSentAsk,
 	topRunOf,
 	applyHistoryPage,
 	applyHistorySpan,
@@ -221,6 +223,91 @@ test("typed Ask projection reuses the entire prefix on assistant deltas", () => 
 	assert.equal(first.shown[1], tail, "the preceding view stays immutable");
 	assert.equal(tick.records[0], receipt, "the journal is not projected");
 	assert.equal(reads, 0);
+});
+
+test("a late Ask acceptance invalidates a streaming prefix without changing the journal", () => {
+	const askId = "repeat";
+	const request = tool("ask", {
+		toolName: "ask",
+		phase: "done",
+		queuedAskId: askId,
+	}).record;
+	const receipt = {
+		kind: "ask_response",
+		id: "ask-response-repeat",
+		askId,
+		ts: TS + 2,
+		status: "answered",
+		secretLost: false,
+		questions: [{ id: "q", question: "Which?", secret: false, options: [] }],
+		answers: { q: ["hi"] },
+	};
+	const tail = answer("stream", { streaming: true }).record;
+	const journal = [request, user("actual").record, receipt, tail];
+	const cold = projectTranscriptRows(journal, null);
+	assert.equal(cold.shown[2], receipt);
+	const sent = { askId, sessionId: "here", viewEpoch: 0, createdAt: TS };
+	const accepted = projectTranscriptRows(journal, cold, sent);
+	assert.notEqual(accepted.turnPartition, cold.turnPartition);
+	assert.equal(accepted.shown[2].kind, "user");
+	assert.equal(accepted.shown[2].askReply.askId, askId);
+	assert.equal(journal[2], receipt);
+	const tick = projectTranscriptRows(
+		[...journal.slice(0, -1), { ...tail, text: "More" }],
+		accepted,
+		sent,
+	);
+	assert.equal(tick.turnPartition, accepted.turnPartition);
+	assert.equal(tick.shown[2], accepted.shown[2]);
+	assert.equal(projectTranscriptRows(journal, tick).shown[2], receipt);
+	const later = rememberSentAsk(sent, { ...sent, askId: "another" });
+	assert.equal(
+		projectTranscriptRows(journal, tick, later).shown[2].kind,
+		"user",
+	);
+	for (const changed of [{ sessionId: "there" }, { viewEpoch: 1 }]) {
+		const reset = rememberSentAsk(later, {
+			...sent,
+			askId: "next",
+			...changed,
+		});
+		assert.equal(projectTranscriptRows(journal, tick, reset).shown[2], receipt);
+	}
+});
+
+test("only a completed chat withdrawal in the current Ask lifecycle suppresses a reply", () => {
+	const askId = "request";
+	const withdraw = tool("withdraw", {
+		toolName: "ask_withdraw",
+		phase: "done",
+		args: { ask_id: askId, reason: "answered_in_chat" },
+	}).record;
+	const receipt = {
+		kind: "ask_response",
+		id: "ask-response-request",
+		askId,
+		ts: TS + 1,
+		status: "answered",
+		questions: [{ id: "q", question: "Which?", secret: false, options: [] }],
+		answers: { q: ["Friday"] },
+	};
+	const kind = (...rows) =>
+		projectTranscriptRows([...rows, receipt], null).shown.at(-1).kind;
+	assert.equal(kind(withdraw), "ask_response");
+	for (const change of [
+		{ phase: "running" },
+		{ stopped: true },
+		{ neverSent: true },
+		{ notRunKind: "skipped" },
+		{ isError: true },
+	])
+		assert.equal(kind({ ...withdraw, ...change }), "user");
+	const next = tool("next", {
+		toolName: "ask",
+		phase: "done",
+		queuedAskId: askId,
+	}).record;
+	assert.equal(kind(withdraw, next), "user");
 });
 
 test("late edits, hidden rows, paging and streaming boundaries take the full projection", () => {
