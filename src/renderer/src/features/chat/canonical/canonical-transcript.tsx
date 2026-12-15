@@ -9084,6 +9084,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	);
 	const todos = useInlineTodos({
 		records: shownRecords,
+		motionReady: motionFeedReady,
 		wire: frontend?.todos,
 		proseOnly: rowsArePureAssistantDelta,
 		live: paneActiveTurn && !stopping && !starting,

@@ -12,7 +12,15 @@ import {
 	CirclePause,
 	Pause,
 } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	createRef,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	type TodoItemView,
 	type TodoPlan,
@@ -27,6 +35,7 @@ import {
 import type { TranscriptRecord } from "./transcript-reducer";
 
 type ReadyTodos = {
+	root: RefObject<HTMLElement>;
 	id: string;
 	plan: TodoPlan;
 	live: boolean;
@@ -43,12 +52,36 @@ export type InlineTodos =
 			toggle: (button: HTMLButtonElement) => void;
 	  };
 
+// Compare the complete plan, not the visible slice: opening the preview or
+// shifting its window does not make a previously hidden item new. The indices
+// are the wire coordinates (add appends; only init can replace the plan).
+function fadeChanges(root: HTMLElement, before: TodoPlan, after: TodoPlan) {
+	for (const row of root.querySelectorAll<HTMLElement>("[data-todo-status]")) {
+		const phase = Number(row.dataset.todoPhase);
+		const index = Number(row.dataset.todoIndex);
+		const previous = before.todos[phase];
+		const old = previous?.items[index];
+		const group = after.todos[phase];
+		const task = group.items[index];
+		if (
+			previous?.name !== group.name ||
+			old?.text !== task.text ||
+			old.status !== task.status ||
+			old.reason !== task.reason ||
+			Boolean(old.active) !== Boolean(task.active)
+		) {
+			row.classList.add("lo-tool-state-fade");
+		}
+	}
+}
+
 /** Expansion belongs to the pane, not a virtualized bar, and never to the
  * work disclosure. A new send tucks away even a manually inspected plan. */
 export function useInlineTodos({
 	records,
 	wire,
 	proseOnly,
+	motionReady,
 	live,
 	session,
 	onPress,
@@ -58,6 +91,7 @@ export function useInlineTodos({
 	records: readonly TranscriptRecord[];
 	wire?: readonly Record<string, unknown>[];
 	proseOnly: boolean;
+	motionReady: boolean;
 	live: boolean;
 	session: string;
 	onPress: (button: HTMLButtonElement) => void;
@@ -90,7 +124,8 @@ export function useInlineTodos({
 	) {
 		setExpanded({ session, lastUser, keys: new Set() });
 	}
-	return useMemo(() => {
+	const views = useMemo(() => {
+		const shown = new Map<string, ReadyTodos>();
 		const receipts = new Map<string, InlineTodos>();
 		let current: ReadyTodos | undefined;
 		// Reuse the same lazy span reader as the audit, without toggling it or
@@ -122,6 +157,7 @@ export function useInlineTodos({
 			const running = live && owner === turn.owner;
 			const key = `${running ? "live" : "closed"}:${turn.owner}`;
 			const view: ReadyTodos = {
+				root: createRef<HTMLElement>(),
 				id: `${id}-todos-${index}`,
 				plan: turn.plan,
 				live: running,
@@ -136,10 +172,11 @@ export function useInlineTodos({
 					});
 				},
 			};
+			if (running || view.open) shown.set(key, view);
 			if (running) current = view;
 			else receipts.set(turn.anchor, view);
 		}
-		return { receipts, current };
+		return { receipts, current, shown };
 	}, [
 		deferred,
 		expanded,
@@ -151,6 +188,35 @@ export function useInlineTodos({
 		plans,
 		spanStatus,
 	]);
+	// A live list moves between the working line and a measured work slot.
+	// Track committed turns here, not mounts there: a handoff, rehydration or
+	// virtual remount must not replay a fade. No layout reads or timers.
+	const last = useRef<{
+		session: string;
+		ready: boolean;
+		shown: Map<string, ReadyTodos>;
+	}>();
+	useLayoutEffect(() => {
+		const prior = last.current;
+		last.current = { session, ready: motionReady, shown: views.shown };
+		if (
+			!views.shown.size ||
+			!motionReady ||
+			!prior?.ready ||
+			prior.session !== session ||
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches
+		)
+			return;
+		for (const [key, view] of views.shown) {
+			const root = view.root.current;
+			if (!root) continue;
+			const before = prior.shown.get(key);
+			if (!before) root.classList.add("lo-transcript-arrival");
+			else if (view.live && before.plan !== view.plan)
+				fadeChanges(root, before.plan, view.plan);
+		}
+	}, [motionReady, session, views.shown]);
+	return views;
 }
 
 /** A sibling of the work button, never a second action inside its hit area. */
@@ -220,9 +286,17 @@ export function TodoProgress({ view }: { view: InlineTodos }) {
 
 function Task({
 	item,
+	phase,
+	index,
 	focus,
 	live,
-}: { item: TodoItemView; focus: boolean; live: boolean }) {
+}: {
+	item: TodoItemView;
+	phase: number;
+	index: number;
+	focus: boolean;
+	live: boolean;
+}) {
 	const { status, reason } = item;
 	const Icon =
 		status === "done"
@@ -249,6 +323,8 @@ function Task({
 	return (
 		<li
 			data-todo-status={status}
+			data-todo-phase={phase}
+			data-todo-index={index}
 			data-todo-focus={focus ? (live ? "live" : "paused") : undefined}
 			className={cn(
 				"flex min-w-0 items-start gap-3 py-1 text-body",
@@ -302,6 +378,14 @@ export function InlineTodoList({ view }: { view: ReadyTodos }) {
 	const Chevron = open ? ChevronDown : ChevronRight;
 	return (
 		<section
+			ref={view.root}
+			onAnimationEnd={({ target }) => {
+				if (target instanceof HTMLElement)
+					target.classList.remove(
+						"lo-transcript-arrival",
+						"lo-tool-state-fade",
+					);
+			}}
 			data-inline-todos={live ? "live" : "paused"}
 			aria-label={t("ui.chat.run_details.todos.title")}
 			className={cn(
@@ -346,6 +430,8 @@ export function InlineTodoList({ view }: { view: ReadyTodos }) {
 									!preview || keep.has(item) ? (
 										<Task
 											key={`${index}:${item.text}`}
+											phase={phaseIndex}
+											index={index}
 											item={item}
 											focus={focus.has(item)}
 											live={live}

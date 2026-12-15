@@ -17,6 +17,10 @@ export default meta;
 type Story = StoryObj;
 
 type Stage =
+	| "Before"
+	| "Add"
+	| "Change"
+	| "Same"
 	| "Live"
 	| "Update"
 	| "Settled"
@@ -95,7 +99,8 @@ function scenario(stage: Stage, start: number) {
 	};
 	const grouped = stage === "Sections";
 	const parallel = stage === "Parallel";
-	const tasks = parallel ? [...steps, "Document the interaction"] : steps;
+	const extra = "Document the interaction";
+	const tasks = parallel ? [...steps, extra] : steps;
 	const paused = stage === "Paused";
 	const finished = stage === "Settled" || stage === "Next" || paused;
 	const updated = stage === "Update" || finished || parallel;
@@ -104,6 +109,7 @@ function scenario(stage: Stage, start: number) {
 		"request",
 		"Can you keep the current sidebar heading visible as I scroll? I’d also like a subtle hint when a conversation above me needs attention.",
 	);
+	if (stage === "Before") return { transcript, waiting: true };
 	tool(
 		"plan",
 		"todo",
@@ -146,6 +152,28 @@ function scenario(stage: Stage, start: number) {
 			"Keeping the native scroll track",
 			`Dropped: ${dropped}`,
 		);
+	}
+	// Keep the same work slot and pending spinner. Same rebuilds the complete
+	// Change payload with fresh object identities, just like a fresh snapshot.
+	const added = stage === "Add" || stage === "Change" || stage === "Same";
+	if (added) {
+		tool(
+			"add",
+			"todo",
+			{ op: "add", items: [extra] },
+			"Updating the checklist",
+			`Added: ${extra}`,
+		);
+		if (stage !== "Add") {
+			done.push(extra);
+			tool(
+				"documented",
+				"todo",
+				{ op: "done", items: [extra] },
+				"Recording the interaction",
+				`Marked done: ${extra}`,
+			);
+		}
 	}
 	tool(
 		"edit",
@@ -229,18 +257,20 @@ function scenario(stage: Stage, start: number) {
 			"follow-up",
 			"Does that work with keyboard navigation too?",
 		);
-	const todos = (grouped ? sections : [{ phase: "Todos", items: tasks }]).map(
-		({ phase, items }) => ({
-			name: phase,
-			items: items.map((text) => {
-				if (parallel && tasks.slice(2, 4).includes(text))
-					return { text, status: "pending", active: true };
-				if (text === blocked) return { text, status: "blocked", reason };
-				if (text === dropped) return { text, status: "dropped" };
-				return { text, status: done.includes(text) ? "done" : "pending" };
-			}),
+	const todos = (
+		grouped
+			? sections
+			: [{ phase: "Todos", items: added ? [...tasks, extra] : tasks }]
+	).map(({ phase, items }) => ({
+		name: phase,
+		items: items.map((text) => {
+			if (parallel && tasks.slice(2, 4).includes(text))
+				return { text, status: "pending", active: true };
+			if (text === blocked) return { text, status: "blocked", reason };
+			if (text === dropped) return { text, status: "dropped" };
+			return { text, status: done.includes(text) ? "done" : "pending" };
 		}),
-	);
+	}));
 	const waiting = stage !== "Settled" && !paused;
 	const frontend: Partial<CanonicalFrontendState> = {
 		todos,
@@ -268,7 +298,11 @@ function Frame({
 				<div className="flex flex-wrap gap-2 p-2">
 					{(
 						[
+							"Before",
 							"Live",
+							"Add",
+							"Change",
+							"Same",
 							"Update",
 							"Settled",
 							"Next",
@@ -320,3 +354,6 @@ export const PausedNarrow: Story = {
 };
 export const Parallel: Story = { render: () => <Frame initial="Parallel" /> };
 export const Lifecycle: Story = { render: () => <Frame controls /> };
+export const Motion: Story = {
+	render: () => <Frame initial="Before" controls />,
+};

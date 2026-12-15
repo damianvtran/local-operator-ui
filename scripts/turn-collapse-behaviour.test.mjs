@@ -2515,6 +2515,101 @@ const todoRecord = (id, args, overrides) =>
 const planRows = (root) => [...root.querySelectorAll("[data-todo-status]")];
 const statuses = (root) => planRows(root).map((row) => row.dataset.todoStatus);
 
+// Advance a CSS entrance explicitly. An equivalent repaint must not start
+// another one, even after the original animation has already ended.
+const finishTodoFade = (node) =>
+	node.dispatchEvent(new window.Event("animationend", { bubbles: true }));
+const todoFades = (panel) =>
+	[...panel.querySelectorAll("li.lo-tool-state-fade")].map(
+		(node) => node.querySelector("bdi").textContent,
+	);
+
+test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {
+	const prompt = userRecord("motion");
+	const before = [prompt, toolRecord("existing")];
+	const live = { waiting: true };
+	const mounted = await mount(t, before, live);
+	const records = [
+		...before,
+		todoRecord("init", { op: "init", items: ["Focus", "Test", "Ship"] }),
+	];
+	await mounted.render(records, live);
+	const panel = mounted.container.querySelector("[data-inline-todos]");
+	assert.ok(
+		panel.classList.contains("lo-transcript-arrival"),
+		"the new list fades as one unit",
+	);
+	assert.deepEqual(todoFades(panel), []);
+	const spinner = panel.querySelector(".animate-spin");
+	finishTodoFade(panel);
+	const added = [
+		...records,
+		todoRecord("add", { op: "add", items: ["Review"] }),
+	];
+	await mounted.render(added, live);
+	assert.deepEqual(todoFades(panel), ["Review"]);
+	finishTodoFade(planRows(panel)[3]);
+	const changed = [
+		...added,
+		todoRecord("done", { op: "done", items: ["Test"] }),
+	];
+	await mounted.render(changed, live);
+	assert.deepEqual(todoFades(panel), ["Test"]);
+	finishTodoFade(planRows(panel)[1]);
+	await mounted.render(structuredClone(changed), live);
+	assert.deepEqual(todoFades(panel), []);
+	assert.equal(panel.classList.contains("lo-transcript-arrival"), false);
+	assert.equal(mounted.container.querySelector("[data-inline-todos]"), panel);
+	assert.equal(panel.querySelector(".animate-spin"), spinner);
+});
+
+test("inline todos: cold history and preview toggles stay still; a deliberate paused reveal fades", async (t) => {
+	const tasks = Array.from({ length: 8 }, (_, i) => `Item ${i}`);
+	const records = [
+		userRecord("motion"),
+		todoRecord("init", { op: "init", items: tasks }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	const initial = list();
+	assert.equal(initial.classList.contains("lo-transcript-arrival"), false);
+	const toggle = initial.querySelector("button");
+	const spinner = initial.querySelector(".animate-spin");
+	toggle.focus();
+	await click(toggle);
+	assert.deepEqual(todoFades(initial), []);
+	assert.equal(initial.querySelector(".animate-spin"), spinner);
+	assert.equal(document.activeElement, toggle);
+	await mounted.render([...records, answerRecord("answer")], {});
+	await click(mounted.container.querySelector("[data-todo-progress]"));
+	assert.ok(list().classList.contains("lo-transcript-arrival"));
+	assert.deepEqual(todoFades(list()), []);
+});
+
+test("inline todos: reduced motion suppresses list, row and paused reveal fades", async (t) => {
+	reduceMotion = true;
+	t.after(() => {
+		reduceMotion = false;
+	});
+	const base = [userRecord("motion"), toolRecord("existing")];
+	const mounted = await mount(t, base, { waiting: true });
+	const records = [
+		...base,
+		todoRecord("init", { op: "init", items: ["First", "Second"] }),
+	];
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	await mounted.render(records, { waiting: true });
+	assert.equal(list().classList.contains("lo-transcript-arrival"), false);
+	await mounted.render(
+		[...records, todoRecord("add", { op: "add", items: ["More"] })],
+		{ waiting: true },
+	);
+	assert.deepEqual(todoFades(list()), []);
+	await mounted.render([...records, answerRecord("answer")], {});
+	await click(mounted.container.querySelector("[data-todo-progress]"));
+	assert.equal(list().classList.contains("lo-transcript-arrival"), false);
+});
+
 test("inline todos: latest work only, independent progress disclosure, sent follow-up", async (t) => {
 	__resetTurnCollapseOpen();
 	const items = ["Group rows", "Keep headings", "Check keyboard"];
