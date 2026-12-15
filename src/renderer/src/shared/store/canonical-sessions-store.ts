@@ -5298,6 +5298,12 @@ type CanonicalSessionsState = {
 	 * with no skew to reason about.
 	 */
 	loading: boolean;
+	/**
+	 * The unscoped first page's failure until the next fetchSessions starts.
+	 * New Chat can clear the pane's `error` without requesting a page, and
+	 * `head.error` belongs to the tail extension, not this read.
+	 */
+	catalogueError: string | null;
 	truncated: boolean;
 	/**
 	 * The unscoped catalogue's own paging state (see `CatalogueHeadState`).
@@ -7590,6 +7596,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			// "nothing to say" rather than as a state they should draw.
 			readAckNotice: null,
 			loading: false,
+			catalogueError: null,
 			truncated: false,
 			// No page has been read yet, so there is no window, no cursor and nothing
 			// to extend. `complete: false` rather than true: a catalogue whose head has
@@ -7713,13 +7720,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * the archive's (`archiveFacts`).
 				 */
 				const answerAt = currentState.answerSeq + 1;
-				// Fold answerSeq and loading/error into a single transition (skipping
-				// redundant loading/error writes when already loading with no error).
-				set(
-					currentState.loading && currentState.error === null
-						? { answerSeq: answerAt }
-						: { answerSeq: answerAt, loading: true, error: null },
-				);
+				// Retire the failure in the same transition that starts its retry.
+				set({
+					answerSeq: answerAt,
+					loading: true,
+					catalogueError: null,
+					error: null,
+				});
 				try {
 					const result = await coalesceSessionCatalogueRequest(
 						read,
@@ -8128,22 +8135,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						};
 					});
 				} catch (error) {
-					if (generation === refreshGeneration)
-						set({
-							loading: false,
-							/*
-							 * THROUGH THE APP'S OWN SENTENCE, not the transport's. This stored
-							 * `error.message` raw, so a daemon-authored refusal - the 503 whose
-							 * prose the operator photographed - reached the sidebar and the pane
-							 * as this app's diagnosis for the whole window a re-pair takes
-							 * (measured at 18.3 s; UX round 2, U1). The send path already
-							 * composed ours; this is the store's error value doing the same.
-							 */
-							error: storeErrorMessage(
-								error,
-								t("ui.common.errors.chats_refresh"),
-							),
-						});
+					if (generation !== refreshGeneration) return;
+					// The pane and sidebar share the app's localized refusal, not the
+					// daemon's raw message, but each owns its dismissal independently.
+					const message = storeErrorMessage(
+						error,
+						t("ui.common.errors.chats_refresh"),
+					);
+					set({ loading: false, catalogueError: message, error: message });
 				}
 			},
 			/*

@@ -106,7 +106,7 @@ export type CatalogueGateInput = {
 	wasReady: boolean;
 	/** Rows the canonical store holds RIGHT NOW. */
 	rows: number;
-	/** `sessions.error` is set: the store's own read failed. */
+	/** `catalogueError` is set: the store's own read failed. */
 	storeFailed: boolean;
 	/**
 	 * Whether the answer advertises the desktop plane at all (`desktop_available`).

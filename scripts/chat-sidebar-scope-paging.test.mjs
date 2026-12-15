@@ -62,7 +62,7 @@ globalThis.__canonicalEcho = () => {};
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
+			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {cataloguePlaceholder} from "./src/renderer/src/features/chat/sidebar-catalogue-gate"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -158,6 +158,7 @@ const {
 	desktopRequestSchema,
 	desktopEndpoint,
 	t,
+	cataloguePlaceholder,
 	scopePageChanges,
 	groupChatsView,
 	groupBadgeCount,
@@ -184,6 +185,9 @@ function reset() {
 	answer = async () => ({ sessions: [], truncated: false });
 	store.setState({
 		sessions: [],
+		activeDraftKey: null,
+		drafts: {},
+		catalogueError: null,
 		scopes: {},
 		counts: null,
 		head: { ...EMPTY_HEAD },
@@ -258,6 +262,52 @@ test("cold-start readers share the original counted head and its request stamp",
 	assert.deepEqual(store.getState().counts, counts);
 });
 
+test("New Chat keeps a failed first page retryable until a real list read starts", async () => {
+	reset();
+	const { fetchSessions, stageDraft } = store.getState();
+	const placeholder = () => {
+		const { catalogueError, head, sessions } = store.getState();
+		return cataloguePlaceholder({
+			negotiating: false,
+			ready: true,
+			failed: Boolean(catalogueError),
+			headAt: head.at,
+			hasRows: sessions.length > 0,
+			searching: false,
+		});
+	};
+	assert.equal(placeholder(), "loading");
+	answer = async () => {
+		throw new Error("list unavailable");
+	};
+	await fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const failure = store.getState().error;
+	assert.ok(failure);
+	assert.equal(placeholder(), null);
+
+	stageDraft(undefined, true);
+	assert.equal(calls.length, 1);
+	assert.equal(store.getState().loading, false);
+	assert.equal(store.getState().error, null);
+	assert.equal(store.getState().head.error, null);
+	assert.equal(store.getState().catalogueError, failure);
+	assert.equal(placeholder(), null);
+
+	const page = Promise.withResolvers();
+	answer = () => page.promise;
+	const retry = fetchSessions(CATALOGUE_HEAD_PAGE, true);
+	assert.equal(calls.length, 2);
+	assert.equal(store.getState().loading, true);
+	assert.equal(store.getState().catalogueError, null);
+	assert.equal(placeholder(), "loading");
+	page.resolve({ sessions: [wire("recovered")] });
+	await retry;
+	assert.deepEqual(ids(), ["recovered"]);
+	assert.equal(store.getState().loading, false);
+	assert.equal(store.getState().catalogueError, null);
+	assert.equal(placeholder(), null);
+});
+
 test("a real change while the head is loading invalidates the answer but retains its census request", async () => {
 	reset();
 	store.setState({ cataloguePageable: true });
@@ -312,12 +362,12 @@ test("restored groups wait for the first answer or error, while a manual expansi
 	};
 	const openedHere = new Set();
 	const plan = () => {
-		const { scopes, head, error } = store.getState();
+		const { scopes, head, catalogueError } = store.getState();
 		return scopePageChanges({
 			expanded,
 			scopes,
 			headAt: head.at,
-			headError: error,
+			headError: catalogueError,
 			openedHere,
 		});
 	};

@@ -1227,7 +1227,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * conditional, so the order is a readability choice rather than a hooks rule.
 	 */
 	const sessions = useCanonicalSessionsStore((s) => s.sessions);
-	const error = useCanonicalSessionsStore((s) => s.error);
+	// The placeholder, restored scopes and Retry must all follow the same read,
+	// even when staging a draft dismisses the pane's own error.
+	const error = useCanonicalSessionsStore((s) => s.catalogueError);
 	/*
 	 * The TRI-STATE, because the gate owes two different sentences and can only pick
 	 * between them if it is told which half closed: an unavailable plane is a pairing
