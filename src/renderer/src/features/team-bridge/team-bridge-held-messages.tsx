@@ -717,7 +717,7 @@ function HeldRow({
 						<Spinner size="sm" label={t("ui.teamBridge.holds.loading")} />
 					) : (
 						<span
-							className="min-w-0 break-words font-semibold text-body"
+							className="min-w-0 break-words font-semibold text-body-sm"
 							dir="auto"
 						>
 							{name}
@@ -748,7 +748,7 @@ function HeldRow({
 					<div dir="auto" className="min-w-0">
 						<TeamBridgeMarkdown
 							showDestinations={Boolean(proofBody)}
-							className="team-bridge-message-body text-body"
+							className="team-bridge-message-body text-body-sm"
 						>
 							{message.body}
 						</TeamBridgeMarkdown>

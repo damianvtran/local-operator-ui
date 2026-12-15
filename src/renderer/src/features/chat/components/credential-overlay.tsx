@@ -109,7 +109,7 @@ export const composerTextBox = (isSmallView: boolean): string =>
 		// `whitespace-pre-wrap` + `break-words`: the textarea's own wrapping model,
 		// restated for an element that is not a text control.
 		"w-full whitespace-pre-wrap break-words",
-		isSmallView ? "px-1.5 py-1 text-body-sm" : "px-2 py-1.5 text-body",
+		isSmallView ? "px-1.5 py-1 text-body-sm" : "px-2 py-1.5 text-body-sm",
 	);
 
 type CredentialOverlayProps = {

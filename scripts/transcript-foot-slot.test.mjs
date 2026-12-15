@@ -290,7 +290,7 @@ test("the idle pane reserves the working line's row", () => {
 	 */
 	assert.ok(hasBottomPadding(container));
 	const tokens = new Set(slot.className.split(WHITESPACE));
-	for (const token of ["mt-3", "min-h-8", "text-meta"])
+	for (const token of ["mt-3", "min-h-8", "text-body-sm"])
 		assert.ok(
 			tokens.has(token),
 			`the reserve fits a summary row on the item tier: expected \`${token}\` on the slot, got \`${slot.className}\``,

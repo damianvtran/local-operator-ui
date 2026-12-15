@@ -1367,7 +1367,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(message.attachments?.length ?? 0) === 0 &&
 			!hasVaultItems &&
 			decoration.attachments === undefined) ? (
-			<p className="text-body text-ink-dim italic">
+			<p className="text-body-sm text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
 		) : message.body.trim() === "" &&
@@ -1404,7 +1404,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 						   TRANSITION (only its `color` is unlayered). Design round 3 measured the
 						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
 						   not read as motion, which is what a 150 ms colour fade gives. */
-						className="team-bridge-message-body text-body transition-colors duration-fast"
+						className="team-bridge-message-body text-body-sm transition-colors duration-fast"
 						style={{
 							...(delivery?.status === "pending"
 								? { "--md-ink": "var(--lo-ink-muted)" }
@@ -1586,7 +1586,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 								<button
 									type="button"
 									data-sender={known === null ? "unknown" : "known"}
-									className="min-w-0 truncate rounded-sm text-start font-semibold text-body text-ink"
+									className="min-w-0 truncate rounded-sm text-start font-semibold text-body-sm text-ink"
 								>
 									{label}
 								</button>
@@ -1595,7 +1595,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 							<span
 								data-sender={known === null ? "unknown" : "known"}
 								className={cn(
-									"truncate text-body",
+									"truncate text-body-sm",
 									known === null
 										? "text-ink-muted italic"
 										: "font-semibold text-ink",

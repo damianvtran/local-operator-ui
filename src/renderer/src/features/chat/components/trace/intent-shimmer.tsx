@@ -174,7 +174,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	return (
 		<span
 			className={cn(
-				"lo-intent-shimmer font-sans font-normal text-meta",
+				"lo-intent-shimmer font-sans font-normal text-body-sm",
 				className,
 			)}
 			data-active={active ? "true" : undefined}
