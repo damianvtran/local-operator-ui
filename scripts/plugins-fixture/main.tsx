@@ -9,6 +9,7 @@ import { SettingsPanel } from "../../src/renderer/src/features/settings/componen
 import { SettingsSidebar } from "../../src/renderer/src/features/settings/components/settings-sidebar";
 import { useSettingsDialogStore } from "../../src/renderer/src/features/settings/settings-dialog-store";
 import { settingsPanel } from "../../src/renderer/src/features/settings/settings-panels";
+import { ThemedToastContainer } from "../../src/renderer/src/shared/components/common/themed-toast-container";
 import { WorkspaceFrame } from "../../src/renderer/src/shared/components/common/workspace-frame";
 import { useSettingsUrlBridge } from "../../src/renderer/src/shared/hooks/use-settings-route";
 import { LocaleDirectionProvider } from "../../src/renderer/src/shared/i18n/locale-direction";
@@ -17,6 +18,7 @@ import { useCanonicalSessionsStore } from "../../src/renderer/src/shared/store/c
 import { useConversationInputStore } from "../../src/renderer/src/shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "../../src/renderer/src/shared/store/ui-preferences-store";
 import {
+	OUTAGE_SESSION,
 	PROJECT,
 	SESSION,
 	expandedCatalogue,
@@ -64,13 +66,51 @@ const connected = (
 		actions: ["test", "reauth", "sign_out", "remove"],
 		...patch,
 	});
-const { bridge } = makeBridge({
+const outage = mode === "outage";
+const demoProvider = mcpRow("demo-provider", {
+	status: "error",
+	status_basis: "live",
+	actions: ["connect", "test", "remove"],
+});
+const { bridge, replaceManaged } = makeBridge({
 	rows,
 	aida: { name: params.get("chief") ?? undefined },
 	features:
 		mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : { aida: 1 },
-	servers:
-		mode === "empty"
+	connectOutcome: outage
+		? (name) => {
+				const connection_failure = {
+					kind: "provider" as const,
+					http_status: 502,
+				};
+				const startup_failure = "the server returned no token";
+				replaceManaged(name, {
+					...demoProvider,
+					connection_failure,
+					status_reason: startup_failure,
+				});
+				return {
+					servers: [
+						{
+							name,
+							transport: "http",
+							source: null,
+							owned_scope: "global",
+							status: "disconnected",
+							startup_failure,
+							connection_failure,
+						},
+					],
+					operations: [],
+				};
+			}
+		: undefined,
+	testOutcome: outage
+		? () => ({ status: "failed", connection_failure: { kind: "network" } })
+		: undefined,
+	servers: outage
+		? [demoProvider]
+		: mode === "empty"
 			? []
 			: [
 					mcpRow("google-workspace", {
@@ -213,9 +253,11 @@ function SettingsFixturePanel() {
 		<SettingsPanel id="integrations" active={panel === "integrations"}>
 			<McpManagementSection
 				sessionId={
-					mode === "legacy" || mode === "project"
-						? SESSION
-						: (active ?? undefined)
+					outage
+						? OUTAGE_SESSION
+						: mode === "legacy" || mode === "project"
+							? SESSION
+							: (active ?? undefined)
 				}
 				highlightServer={request?.mcp}
 				requestNonce={request?.nonce}
@@ -267,6 +309,9 @@ function Fixture() {
 		<LocaleDirectionProvider>
 			<HashRouter>
 				<SettingsFixture />
+				<ThemedToastContainer
+					duration={outage ? Number.POSITIVE_INFINITY : undefined}
+				/>
 			</HashRouter>
 		</LocaleDirectionProvider>
 	);

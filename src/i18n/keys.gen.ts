@@ -9662,6 +9662,9 @@ export type MessageParams = {
 		detail: string;
 	};
 	"ui.common.connection.floating_alert.dismiss": undefined;
+	"ui.common.connection.mcp_check_status": undefined;
+	"ui.common.connection.mcp_failed": { server: string };
+	"ui.common.connection.mcp_provider_http": { status: number };
 	"ui.common.connection.provider.requires": { provider: string };
 	"ui.common.connection.session_loss.frame_too_large": undefined;
 	"ui.common.connection.session_loss.history_unreadable": undefined;
