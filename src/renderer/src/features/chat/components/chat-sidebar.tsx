@@ -367,7 +367,7 @@ import {
 	unreadMarkKind,
 } from "../mark-all-read";
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
-import { catalogueGate } from "../sidebar-catalogue-gate";
+import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
 import {
 	catalogueTailView,
 	catalogueTotalSentence,
@@ -375,6 +375,7 @@ import {
 	groupBadgeLabel,
 	groupChatsView,
 	scopeCensusTotal,
+	scopePageChanges,
 	tailArrivalAnnouncement,
 	tailExtendDue,
 } from "../sidebar-scope-paging";
@@ -399,6 +400,7 @@ import {
 	HubRowNote,
 	HubSectionLines,
 } from "./hub-update-mark";
+import { SidebarChatSkeleton } from "./sidebar-chat-skeleton";
 import { SidebarSectionHeading } from "./sidebar-section-heading";
 import { SidebarTemporaryGroup } from "./sidebar-temporary-group";
 import { TeamAvatarBubble } from "./team-avatar-bubble";
@@ -1230,7 +1232,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * conditional, so the order is a readability choice rather than a hooks rule.
 	 */
 	const sessions = useCanonicalSessionsStore((s) => s.sessions);
-	const error = useCanonicalSessionsStore((s) => s.error);
+	// The placeholder, restored scopes and Retry must all follow the same read,
+	// even when staging a draft dismisses the pane's own error.
+	const error = useCanonicalSessionsStore((s) => s.catalogueError);
 	/*
 	 * The TRI-STATE, because the gate owes two different sentences and can only pick
 	 * between them if it is told which half closed: an unavailable plane is a pairing
@@ -1403,6 +1407,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 	useEffect(() => {
 		setCatalogueActivityHead(activityHead);
 	}, [activityHead, setCatalogueActivityHead]);
+	// Start the negotiated page before subscribing to the roster queries.
+	// The page size and census are one decision; legacy daemons get neither
+	// the narrower window nor any paging parameters.
+	const fetchSessions = useCanonicalSessionsStore((s) => s.fetchSessions);
+	const refreshCatalogue = useCallback(
+		(intent: "refresh" | "ensure" = "refresh") =>
+			fetchSessions(
+				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
+				pageable,
+				intent,
+			),
+		[fetchSessions, pageable],
+	);
+	useEffect(() => {
+		if (ready) void refreshCatalogue("ensure");
+	}, [ready, refreshCatalogue]);
 	/*
 	 * The paged catalogue's own state, subscribed HERE rather than in the group
 	 * renderer because a subscription is a hook and the group is a plain function
@@ -1760,8 +1780,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const hubTracked =
 		(hubUpdates.data?.items.length ?? 0) > 0 ||
 		Object.values(hubUpdates.data?.counts ?? {}).some((count) => count > 0);
-	const fetchSessions = useCanonicalSessionsStore((s) => s.fetchSessions);
-	const loading = useCanonicalSessionsStore((s) => s.loading);
 	const truncated = useCanonicalSessionsStore((s) => s.truncated);
 	// The daemon's own marker for reads it could not answer. Empty for any daemon
 	// that predates it, which is what keeps this additive.
@@ -2430,39 +2448,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 	useEffect(() => {
 		localStorage.setItem("chat-sidebar-disclosures", JSON.stringify(expanded));
 	}, [expanded]);
-	/*
-	 * THE HEAD REFRESH, and the ONE place this panel's page size is decided.
-	 *
-	 * ONE PLACE, because the page size and the census flag are the same decision: a
-	 * daemon that cannot page is asked for the whole catalogue in one unscoped
-	 * `limit=500` read - the request this app has always made - and a daemon that
-	 * can page is asked for 50 rows and the census. Two call sites deciding that
-	 * separately is how one of them would keep asking for 500 against a paged
-	 * backend, and the amplification this change exists to remove would survive in
-	 * exactly one of the four triggers, which is the hardest kind to notice.
-	 *
-	 * A `useCallback` rather than a bare function so the effect below can depend on
-	 * it without re-running on every render: `fetchSessions` is a store action and
-	 * `pageable` is a capability answer, so this identity changes only when the
-	 * answer does.
-	 */
-	const refreshCatalogue = useCallback(
-		() =>
-			fetchSessions(
-				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
-				pageable,
-			),
-		[fetchSessions, pageable],
-	);
 	const activityRefreshTimerRef = useRef<number | null>(null);
 	const lastCatalogueRevRef = useRef(feed.catalogueRevision);
 	const lastActivityRevRef = useRef(feed.activityRevision);
 
-	// Decouple mount fetch, safety poll, and focus listener from revision edges
-	// so every frame does not tear down and recreate the interval and listener.
+	// The feed becoming available changes the poll strategy, not the page
+	// already on its way. Only an actual revision is an invalidation.
 	useEffect(() => {
 		if (!ready) return;
-		void refreshCatalogue();
 		if (!feed.available) {
 			/*
 			 * No feed: an older backend, or a browser-dev renderer with no relay.
@@ -2471,7 +2464,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * identical rather than merely similar.
 			 */
 			const timer = window.setInterval(() => {
-				if (document.visibilityState === "visible") void refreshCatalogue();
+				if (document.visibilityState === "visible")
+					void refreshCatalogue("ensure");
 			}, LEGACY_CATALOGUE_POLL_MS);
 			return () => window.clearInterval(timer);
 		}
@@ -2491,9 +2485,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 *   about to be looked at.
 		 */
 		const timer = window.setInterval(() => {
-			void refreshCatalogue();
+			void refreshCatalogue("ensure");
 		}, CATALOGUE_SAFETY_POLL_MS);
-		const onFocus = () => void refreshCatalogue();
+		const onFocus = () => void refreshCatalogue("ensure");
 		window.addEventListener("focus", onFocus);
 		return () => {
 			window.clearInterval(timer);
@@ -2558,34 +2552,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * keystroke happens to match. `expanded` holds only the disclosures the reader
 	 * opened by hand, which is the intent this fetches on.
 	 */
+	const openedWhileStarting = useRef(new Set<string>());
 	useEffect(() => {
 		if (!ready || !groupPaging) return;
-		for (const [key, open] of Object.entries(expanded)) {
-			const kind = key.startsWith("team:")
-				? "team"
-				: key.startsWith("agent:")
-					? "agent"
-					: null;
-			if (kind === null) continue;
-			/*
-			 * `slice`, never `split(":")`: a display name is whatever the operator
-			 * called the team, and `team:op:dev` is a legal one - splitting would read
-			 * the scope's name as `op` and fetch a team that does not exist.
-			 */
-			const name = key.slice(kind.length + 1);
-			if (name.length === 0) continue;
-			if (open) {
-				if (catalogueScopes[key] === undefined)
-					void fetchScopePage(kind, name, null);
-				continue;
-			}
-			if (catalogueScopes[key] !== undefined) clearCatalogueScope(kind, name);
+		const changes = scopePageChanges({
+			expanded,
+			scopes: catalogueScopes,
+			headAt: catalogueHead.at,
+			headError: error,
+			openedHere: openedWhileStarting.current,
+		});
+		for (const { kind, name, open } of changes) {
+			if (open) void fetchScopePage(kind, name, null);
+			else clearCatalogueScope(kind, name);
 		}
 	}, [
 		expanded,
 		ready,
 		groupPaging,
 		catalogueScopes,
+		catalogueHead.at,
+		error,
 		fetchScopePage,
 		clearCatalogueScope,
 	]);
@@ -6798,6 +6785,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			searching: Boolean(query.trim()),
 		});
 	const toggleEntityDisclosure = (key: string, open: boolean) => {
+		if (!open && !catalogueHead.at) openedWhileStarting.current.add(key);
 		/*
 		 * Closing an entity group spends its ladder rung so reopening always starts
 		 * at the top of the group rather than restoring a deeply paged view.
@@ -8368,6 +8356,25 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * ENTITY rows mounted and renders no list content at all.
 	 */
 	const listShown = showList;
+	const placeholder = cataloguePlaceholder({
+		negotiating: capabilities.isLoading,
+		ready,
+		failed: Boolean(capabilities.error || error),
+		headAt: catalogueHead.at,
+		hasRows: sessions.length + timeline.length + matching.length > 0,
+		searching: searchActive,
+	});
+	const skeleton = (placeholder === "connecting" ||
+		placeholder === "loading") && (
+		<SidebarChatSkeleton
+			flat={groupBy === "flat"}
+			label={
+				placeholder === "connecting"
+					? t("ui.chat.sidebar.list.connecting")
+					: t("ui.chat.sidebar.groups.loading")
+			}
+		/>
+	);
 
 	const entityRegion = (
 		/*
@@ -8412,11 +8419,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 */
 			className="relative sidebar-section-stack"
 		>
-			{capabilities.isLoading && (
-				<p aria-live="polite" className="text-meta text-ink-dim">
-					{t("ui.chat.sidebar.list.connecting")}
-				</p>
-			)}
 			{/*
 			 * THE LIST-PANE PARAGRAPH STANDS DOWN WHILE THE SERVER IS UNREACHABLE (§F2).
 			 *
@@ -9699,6 +9701,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 						</section>
 					);
 				})}
+			{/* Keep real drafts, first sends and manually opened groups above the
+			    placeholder; none is an answer for the rest of the catalogue. */}
+			{skeleton}
 			{/*
 			 * THE PAGE'S FOOT (`data-sidebar-page-more`), and it is the operator's
 			 * contract: "show the latest 10 ... and then have a 'Load 10 more', starts
@@ -9759,18 +9764,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				</span>
 			)}
 			{tagFooter && tagCategories.length > 0 && tagFooter}
-			{/* A COLD-START sentence, not an empty-list one: it says the store
-		    holds no chats at all, so it must not appear beside rows. The
-		    catalogue being empty while `matching` is not is reachable now
-		    that a search hit for a session beyond this client's page is
-		    rendered as a row of its own (review round 2, R13 — this gate
-		    asked only about `sessions`, and a query was the other half of
-		    the claim). */}
-			{!sessions.length &&
-				!timeline.length &&
-				!matching.length &&
-				!loading &&
-				!query.trim() &&
+			{placeholder === "empty" &&
 				// AND THE CENSUS, where one arrived (design §5.5): a cold-start
 				// sentence must not appear beside a store the daemon has just counted.
 				// A head page that stopped short of the rows leaves `sessions` empty
@@ -10437,7 +10431,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							onSelect={onSelectConversation}
 						/>
 					)}
-					{listShown && listRegion}
+					{listShown ? listRegion : skeleton}
 				</div>
 				{/*
 				 * THE FOOT LINE STANDS DOWN WHILE THE SERVER IS UNREACHABLE (§F2).
