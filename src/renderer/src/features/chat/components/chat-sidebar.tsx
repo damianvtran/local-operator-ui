@@ -10116,6 +10116,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<Button
 								variant="ghost"
 								size="icon-sm"
+								className="text-ink-dim"
 								data-sidebar-search
 								aria-label={t("ui.chat.sidebar.header.search")}
 								onClick={() => {
@@ -10153,8 +10154,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 										 * unchanged.
 										 */
 										className={cn(
+											"text-ink-dim",
 											viewIsCustom &&
-												"bg-row-selected text-ink hover:bg-row-selected",
+												"bg-row-selected text-ink-muted hover:bg-row-selected",
 										)}
 									>
 										<SlidersHorizontal aria-hidden="true" />
@@ -10215,6 +10217,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									<Button
 										variant="ghost"
 										size="icon-sm"
+										className="text-ink-dim"
 										data-sidebar-create
 										aria-label={t("ui.chat.sidebar.header.create")}
 										aria-expanded={createOpen}
@@ -10307,6 +10310,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<Button
 								variant="ghost"
 								size="icon-sm"
+								className="text-ink-dim"
 								data-sidebar-open-agent
 								aria-label={t("ui.chat.sidebar.header.open_agent")}
 								onClick={() => {
