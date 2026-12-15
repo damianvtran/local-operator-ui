@@ -34,11 +34,7 @@ import { rowTimeMs } from "@features/chat/chat-list-sections";
 // Copy-bearing projections are intentionally recomputed after the locale hook
 // repaints; caching formatted strings would retain the prior language. Network
 // and structural-data caches remain in place.
-import {
-	SESSION_RANK_LABEL,
-	matchesLabel,
-	searchChats,
-} from "@features/chat/chat-search";
+import { searchChats } from "@features/chat/chat-search";
 import type { ArchiveView } from "@features/chat/chat-search";
 import { partition as partitionTemporary } from "@features/chat/chat-temporary";
 import { useMeshMembership } from "@features/mesh/mesh-store";
@@ -323,11 +319,8 @@ export function usePaletteItems({
 	/*
 	 * The archive capability, the same gate the sidebar's own list reads
 	 * (`chat-sidebar.tsx`'s `archiveEnabled`), so the palette's chat rows carry the
-	 * SAME archive fact the sidebar's membership filter uses. `use-palette-sources`
-	 * derives the fact for the Recents pin only (`chatRecentsOfRow`, below, over the
-	 * answered `archiveFacts` as well as the row); the
-	 * palette's browse pool keeps offering archived rows, which is pre-existing and
-	 * out of this change's scope.
+	 * SAME archive fact the sidebar's membership filter uses. Search and the
+	 * Recents pin use the answered fact; the browse pool remains unfiltered.
 	 */
 	const archiveEnabled = desktopFeatureEnabled(
 		capabilities.data,
@@ -511,8 +504,11 @@ export function usePaletteItems({
 	 * not return.
 	 */
 	const hits: SessionSearchHit[] | null =
-		search.data && search.data.query === terms ? search.data.sessions : null;
+		chatSearchSupported && search.data?.query === terms
+			? search.data.sessions
+			: null;
 
+	const archiveFacts = useCanonicalSessionsStore((state) => state.archiveFacts);
 	const archiveView = useMemo<ArchiveView>(
 		() => ({
 			/*
@@ -540,14 +536,20 @@ export function usePaletteItems({
 			 * inheriting the sidebar's, and that the BROWSE arm inherits nothing.
 			 */
 			include: false,
-			facts: {},
+			// A cached hit outside the catalogue can predate an archive or
+			// restore. As in the sidebar, only a settled press changes membership.
+			facts: Object.fromEntries(
+				Object.entries(archiveFacts)
+					.filter(([, fact]) => fact.answered)
+					.map(([id, fact]) => [id, fact.archived]),
+			),
 			/*
 			 * And the tombstones, which are the half this call site was missing: the
 			 * set of ids this window must not draw, from a row OR from a cached hit.
 			 */
 			forgotten: new Set(Object.keys(forgotten)),
 		}),
-		[forgotten],
+		[forgotten, archiveFacts],
 	);
 	/*
 	 * THE VISITED RING and the conversation on screen, the two facts the Recents
@@ -570,23 +572,16 @@ export function usePaletteItems({
 			state.activeSessionId,
 		);
 	});
-	/*
-	 * THE ARCHIVE FACTS, read for the Recents pin's membership only. An accepted
-	 * archive press settles `archiveFacts[sessionId]` and patches no catalogue row
-	 * (D27), so the row's own `archived` goes stale until the next catalogue read;
-	 * the sidebar overlays these facts first (`answeredArchiveRows`), and the pin
-	 * must too or it keeps claiming a conversation the reader just archived (agent
-	 * review round 2, R2-1). Being a memo input is the whole point: without it the
-	 * memo would not rebuild when the fact settles.
-	 */
-	const archiveFacts = useCanonicalSessionsStore((state) => state.archiveFacts);
+	// A keystroke first renders with the previous deferred terms. Reuse that
+	// structural join (not its translated copy) until the question changes.
+	const joined = useMemo(
+		() =>
+			wantsChats ? searchChats(sessions, terms, hits, {}, archiveView) : null,
+		[wantsChats, sessions, terms, hits, archiveView],
+	);
 	const chatItems = (() => {
-		if (!wantsChats) return [];
-		const { rows } = searchChats(sessions, terms, hits, {}, archiveView);
-		const byId = new Map((hits ?? []).map((hit) => [hit.id, hit]));
-		return rows.map((row, index) => {
-			const hit = byId.get(row.session_id);
-			const labelMatch = matchesLabel(row, terms);
+		if (!joined) return [];
+		const items = joined.rows.map((row, index) => {
 			const item = buildChatItem(row, teamLabels);
 			const recents = chatRecentsOfRow(
 				row,
@@ -601,38 +596,13 @@ export function usePaletteItems({
 			 * gets no marker — the same rule `searchChats` applies before it sets
 			 * `body_match`, and the same one the sidebar renders.
 			 */
-			const marked = Boolean(hit?.body_match) && !labelMatch;
+			const marked = joined.conversationMatches.has(row.session_id);
 			return {
 				...item,
 				hint: marked
 					? t("ui.command_palette.use_palette_sources.in_conversation")
 					: item.hint,
-				/*
-				 * The backend's tier, which is what makes the store's answer ORDER
-				 * the list: a conversation the store knows by content outranks one
-				 * whose title merely contains the letters.
-				 *
-				 * `Math.min` and not `??`, because the two readings are PEERS and the
-				 * better one is the row's: a local label hit is the same tier as a
-				 * backend name hit, so a row the backend placed at tier 3 whose title
-				 * matches exactly keeps tier 1 here - exactly what the sidebar's own
-				 * join does (`chat-search.ts`). Preferring the backend's number dimmed
-				 * a row in the palette that the sidebar highlighted, for the same
-				 * query and the same conversation (round 1, R-2).
-				 */
-				/*
-				 * No name tier at all when neither reading matched, rather than the
-				 * label tier by default: the join never admits such a row, so this only
-				 * keeps the claim honest for a browse-state row that is scored on nothing
-				 * (round 2, R2-2).
-				 */
-				tier:
-					labelMatch || hit
-						? Math.min(
-								hit?.rank ?? SESSION_RANK_LABEL,
-								labelMatch ? SESSION_RANK_LABEL : Number.POSITIVE_INFINITY,
-							)
-						: undefined,
+				tier: joined.ranks.get(row.session_id),
 				/*
 				 * The catalogue's own preview is context, not a name: a row that matched
 				 * only inside it belongs in the list, at the bottom of its group, which is
@@ -679,6 +649,9 @@ export function usePaletteItems({
 				archived: recents.archived,
 			} satisfies PaletteItem;
 		});
+		// Local name matches use the same answered archive state as Recents.
+		// Browse has no query and retains its existing catalogue membership.
+		return terms ? items.filter((item) => !item.archived) : items;
 	})();
 
 	/* -------------------------------- agents -------------------------------- */

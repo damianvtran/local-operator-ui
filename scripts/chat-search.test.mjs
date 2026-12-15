@@ -253,30 +253,59 @@ test("rows of equal relevance keep the catalogue's order", () => {
 	);
 });
 
-test("a tie is broken by recency, including for a row the client cannot place", () => {
-	// `(tier, recency)` is the documented order, and a synthesized hit has no
-	// position in the input array to inherit — appending it made "newest first"
-	// false for exactly the rows the search added (review round 2, R12).
+test("the backend orders deep hits across held and synthesized rows, not the catalogue clock", () => {
+	// Only the backend knows why the old conversation is a better match than
+	// a recent passing mention. The two can even share the same coarse tier.
 	const rows = [
 		{ session_id: "aaaaaaaaaaaa", title: "Local, older", updated_at: 100 },
 	];
-	const withTime = (id, mtime) => ({ ...hit(id, SESSION_RANK_SOFT), mtime });
+	const withTime = (id, mtime, rank) => ({ ...hit(id, rank, true), mtime });
 	const outcome = searchChats(rows, "release-pod", [
-		withTime("dddddddddddd", 300),
-		withTime("aaaaaaaaaaaa", 100),
-		withTime("bbbbbbbbbbbb", 200),
+		withTime("dddddddddddd", 50, SESSION_RANK_SOFT),
+		withTime("aaaaaaaaaaaa", 100, SESSION_RANK_BODY),
+		withTime("bbbbbbbbbbbb", 200, SESSION_RANK_BODY),
 	]);
 
-	// The local row's own recency (100) sorts it below the two wire rows, whose
-	// mtimes come from the catalogue the backend read.
 	assert.deepEqual(
 		outcome.rows.map((entry) => entry.session_id),
-		["dddddddddddd", "bbbbbbbbbbbb", "aaaaaaaaaaaa"],
+		["dddddddddddd", "aaaaaaaaaaaa", "bbbbbbbbbbbb"],
 	);
 	assert.deepEqual([...outcome.synthesized].sort(), [
 		"bbbbbbbbbbbb",
 		"dddddddddddd",
 	]);
+});
+
+test("visible ties use recency across held and synthesized names", () => {
+	const rows = [{ ...row("local", "Icon notes"), updated_at: 20 }];
+	const result = searchChats(rows, "icon", [
+		{ ...hit("old", SESSION_RANK_NAME, false, "App icon"), mtime: 10 },
+		{ ...hit("new", SESSION_RANK_NAME, false, "Icon grid"), mtime: 30 },
+	]);
+	assert.deepEqual(
+		result.rows.map((entry) => entry.session_id),
+		["new", "local", "old"],
+	);
+});
+
+test("local title words match regular plurals and reordering, not loose letters or partial stems", () => {
+	const rows = [
+		row("match", "Icon and menu settings"),
+		row("partial", "Iconography menu"),
+		row("suffix", "Silicon menu"),
+		row("loose", "Incident control notes"),
+		row("binding", "Menu", { agent: "icon" }),
+	];
+	for (const query of ["icons", "MENU icons", "settings icon"]) {
+		const result = searchChats(rows, query, null);
+		assert.deepEqual(
+			result.rows.map((entry) => entry.session_id),
+			["match"],
+		);
+		assert.equal(result.ranks.get("match"), SESSION_RANK_NAME);
+	}
+	assert.equal(searchChats(rows, "menu + icons", null).rows.length, 0);
+	assert.equal(matchesLabel(row("a", "class statu analysi"), "status"), false);
 });
 
 test("a search is case-insensitive and ignores surrounding space", () => {

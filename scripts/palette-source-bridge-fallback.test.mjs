@@ -34,20 +34,19 @@ const data = { total: 2, agents: [
 ] };
 export const useAgents = () => ({ data });`,
 	"@shared/api/local-operator/desktop-hooks": `
-export const fixture = { bridge: true };
+export const fixture = { bridge: true, search: false };
 export const useDesktopCapabilities = () => ({ data: { features: {
  team_bridge_conversations: fixture.bridge ? 1 : 0, session_catalogue: 2,
+ session_search: fixture.search ? 1 : 0, session_archive: 1,
 } } });
 export const desktopFeatureEnabled = (data, key, version = 1) => (data?.features?.[key] ?? 0) >= version;`,
 	"@shared/api/local-operator/profile-hooks":
 		"export const useTeams = () => ({ data: [] });",
-	"@shared/api/local-operator/session-search": `
-export const CHAT_SEARCH_DEBOUNCE_MS = 0;
-export const useChatSearch = () => ({});`,
+	"./desktop-api": `
+export const requests = [];
+export const desktopResult = (request) => new Promise(resolve => requests.push({ request, resolve }));`,
 	"@shared/hooks/use-connectivity-status":
 		"export const useServerHealth = () => ({});",
-	"@shared/hooks/use-debounced-value":
-		"export const useDebouncedValue = (value) => value;",
 	"@features/mesh/mesh-store":
 		"export const useMeshMembership = () => 'unknown';",
 	"@features/settings/components/settings-sidebar":
@@ -55,8 +54,9 @@ export const useChatSearch = () => ({});`,
 	"@features/settings/backend-setting-copy":
 		"export const presentSetting = (value) => value;",
 	"@shared/store/canonical-sessions-store": `
-const state = { sessions: [], forgotten: {}, loading: false, drafts: {}, archiveFacts: {}, fetchSessions: () => {} };
+export const state = { sessions: [], forgotten: {}, loading: false, drafts: {}, archiveFacts: {}, fetchSessions: () => {}, beginAnswer: () => 1, applySearchAnswer: () => {} };
 export const useCanonicalSessionsStore = (select) => select(state);
+useCanonicalSessionsStore.getState = () => state;
 export const LEGACY_CATALOGUE_PAGE = 50;
 export const panelSessionIdOfView = () => undefined;
 export const unreadMarkKind = () => null;`,
@@ -73,6 +73,9 @@ const bundle = await build({
 export { usePaletteItems } from './src/renderer/src/features/command-palette/use-palette-sources';
 export { searchPalette } from './src/renderer/src/features/command-palette/palette-search';
 export { fixture } from '@shared/api/local-operator/desktop-hooks';
+export { state } from '@shared/store/canonical-sessions-store';
+export { requests } from './desktop-api';
+export { CHAT_SEARCH_DEBOUNCE_MS, chatSearchKey } from '@shared/api/local-operator/session-search';
 export { QueryClient, QueryClientProvider } from '@tanstack/react-query';`,
 		resolveDir: process.cwd(),
 	},
@@ -113,11 +116,15 @@ const {
 	usePaletteItems,
 	searchPalette,
 	fixture,
+	state,
+	requests,
+	CHAT_SEARCH_DEBOUNCE_MS,
+	chatSearchKey,
 	QueryClient,
 	QueryClientProvider,
 } = compiled.exports;
 
-test("Q1: real source hook plus search finds tb-helper with bridge capability on and off", async () => {
+function mountPalette(t) {
 	const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", {
 		url: "http://localhost/",
 	});
@@ -130,10 +137,10 @@ test("Q1: real source hook plus search finds tb-helper with bridge capability on
 	});
 	const root = createRoot(document.getElementById("root"));
 	let result;
-	function Probe() {
+	function Probe({ query, sort, open }) {
 		const sources = usePaletteItems({
-			open: true,
-			query: "tb helper",
+			open,
+			query,
 			isOnChatPage: false,
 			hasConversation: false,
 			isCanvasOpen: false,
@@ -142,51 +149,178 @@ test("Q1: real source hook plus search finds tb-helper with bridge capability on
 			sources,
 			search: searchPalette({
 				items: sources.items,
-				raw: "tb helper",
+				raw: query,
+				sort,
 				bridgeScope: sources.bridgeScope,
 				chatsAwaiting: sources.chats.awaiting,
 			}),
 		};
 		return null;
 	}
-	try {
-		for (const enabled of [true, false]) {
-			fixture.bridge = enabled;
-			await act(async () =>
-				root.render(
-					React.createElement(
-						QueryClientProvider,
-						{ client },
-						React.createElement(Probe),
-					),
-				),
-			);
-			assert.equal(result.sources.bridgeScope, enabled);
-			assert.equal(result.search.scope, enabled ? "bridge" : null);
-			assert.ok(
-				result.sources.items.some((item) => item.id === "agent-chat-tb-helper"),
-				`capability ${enabled}: source retained the raw roster's tb-helper`,
-			);
-			const ids = result.search.sections.flatMap((section) =>
-				section.items.map(({ item }) => item.id),
-			);
-			assert.ok(
-				ids.includes("agent-chat-tb-helper"),
-				`capability ${enabled}: chat row found`,
-			);
-			assert.ok(
-				ids.includes("agent-settings-tb-helper"),
-				`capability ${enabled}: settings row found`,
-			);
-			assert.ok(
-				!ids.includes("agent-chat-helper"),
-				"an agent sharing only the scoped term stays out",
-			);
-		}
-	} finally {
+	t.after(async () => {
 		await act(async () => root.unmount());
 		client.clear();
+		requests.length = 0;
+		Object.assign(fixture, { search: false, bridge: true });
+		Object.assign(state, { sessions: [], forgotten: {}, archiveFacts: {} });
 		dom.window.close();
 		Object.assign(globalThis, previous);
+	});
+	const render = async (query, sort = "best", open = true) => {
+		await act(async () =>
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(Probe, { query, sort, open }),
+				),
+			),
+		);
+		return result;
+	};
+	return { render, client };
+}
+
+test("Q1: real source hook plus search finds tb-helper with bridge capability on and off", async (t) => {
+	const { render } = mountPalette(t);
+	for (const enabled of [true, false]) {
+		fixture.bridge = enabled;
+		const result = await render("tb helper");
+		assert.equal(result.sources.bridgeScope, enabled);
+		assert.equal(result.search.scope, enabled ? "bridge" : null);
+		assert.ok(
+			result.sources.items.some((item) => item.id === "agent-chat-tb-helper"),
+			`capability ${enabled}: source retained the raw roster's tb-helper`,
+		);
+		const ids = result.search.sections.flatMap((section) =>
+			section.items.map(({ item }) => item.id),
+		);
+		assert.ok(
+			ids.includes("agent-chat-tb-helper"),
+			`capability ${enabled}: chat row found`,
+		);
+		assert.ok(
+			ids.includes("agent-settings-tb-helper"),
+			`capability ${enabled}: settings row found`,
+		);
+		assert.ok(
+			!ids.includes("agent-chat-helper"),
+			"an agent sharing only the scoped term stays out",
+		);
 	}
+});
+
+const ids = (result) =>
+	result.search.sections.flatMap((section) =>
+		section.items.map(({ item }) => item.target.sessionId),
+	);
+
+test("# uses local titles and exact cached answers immediately, then the store's order, not request timing", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	fixture.search = true;
+	state.sessions = [
+		{ session_id: "new", title: "Incident control notes", updated_at: 900 },
+		{ session_id: "name", title: "Icon", updated_at: 50 },
+		{ session_id: "word", title: "App icon variants", updated_at: 40 },
+		{ session_id: "arch", title: "Icon archive", archived: true },
+		{ session_id: "deleted", title: "Icon removed" },
+	];
+	state.forgotten = { deleted: 1 };
+	state.archiveFacts = { stale: { archived: true, answered: true } };
+	const { render, client } = mountPalette(t);
+	const hit = (id, rank, mtime) => ({
+		id,
+		name: "Notes",
+		mtime,
+		rank,
+		body_match: true,
+	});
+	const answer = {
+		query: "icon",
+		sessions: [
+			hit("deep", 3, 10),
+			hit("topic", 2, 90),
+			hit("new", 2, 900),
+			hit("deleted", 2, 40),
+			hit("stale", 2, 50),
+			{ ...hit("remote-archive", 2, 30), archived: true },
+		],
+	};
+	client.setQueryData(chatSearchKey("icon", true), {
+		query: "icon",
+		sessions: [hit("wrong-scope", 2, 1)],
+	});
+	await render("#");
+	await render("#i");
+	await render("#ic");
+	const waiting = await render("#icon");
+	assert.equal(waiting.sources.chats.awaiting, true);
+	assert.deepEqual(ids(waiting), ["name", "word"]);
+	assert.equal(requests.length, 0);
+	await act(async () => t.mock.timers.tick(CHAT_SEARCH_DEBOUNCE_MS));
+	assert.deepEqual(
+		requests.map(({ request }) => request.q),
+		["icon"],
+	);
+	await render("#icons");
+	await act(async () => requests[0].resolve(answer));
+	const plural = await render("#icons");
+	assert.equal(plural.sources.chats.awaiting, true);
+	assert.deepEqual(
+		ids(plural),
+		["name", "word"],
+		"the late singular answer cannot fill the plural list",
+	);
+	await act(async () => t.mock.timers.tick(CHAT_SEARCH_DEBOUNCE_MS));
+	assert.deepEqual(
+		requests.map(({ request }) => request.q),
+		["icon", "icons"],
+	);
+	const cached = await render("#icon");
+	assert.equal(cached.sources.chats.awaiting, false);
+	assert.deepEqual(ids(cached), ["name", "word", "deep", "topic", "new"]);
+	assert.deepEqual(ids(await render("#icon", "recent")), [
+		"new",
+		"topic",
+		"name",
+		"word",
+		"deep",
+	]);
+	await act(async () =>
+		requests[1].resolve({ query: "icons", sessions: [hit("late", 2, 5)] }),
+	);
+	await act(async () => t.mock.timers.tick(CHAT_SEARCH_DEBOUNCE_MS));
+	assert.deepEqual(ids(await render("#icon")), ids(cached));
+	assert.equal(requests.length, 2);
+});
+
+test("a miss is checked once on reopen, not polled, and can't unblock the # fallback during refresh", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	fixture.search = true;
+	const { render } = mountPalette(t);
+	await render("#lag");
+	assert.equal(requests.length, 1);
+	await act(async () => requests[0].resolve({ query: "lag", sessions: [] }));
+	await act(async () => t.mock.timers.tick(CHAT_SEARCH_DEBOUNCE_MS));
+	assert.equal((await render("#lag")).sources.chats.awaiting, false);
+	assert.equal(requests.length, 1);
+	await render("#lag", "best", false);
+	assert.equal((await render("#lag")).sources.chats.awaiting, true);
+	assert.equal(requests.length, 2);
+	await act(async () =>
+		requests[1].resolve({
+			query: "lag",
+			sessions: [
+				{
+					id: "indexed",
+					name: "Deployment",
+					rank: 2,
+					body_match: true,
+					mtime: 22,
+				},
+			],
+		}),
+	);
+	assert.deepEqual(ids(await render("#lag")), ["indexed"]);
+	assert.equal(requests.length, 2);
 });

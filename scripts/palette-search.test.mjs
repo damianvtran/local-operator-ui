@@ -1712,6 +1712,42 @@ test("an honourific and a longer name do not move a row: same tier and same age,
 	);
 });
 
+test("Best keeps topic evidence ahead of passing mentions, incidental hints, and loose letters", () => {
+	const items = [
+		{
+			...datedChat("alias", "Recent mention", 1, 3),
+			hint: "In conversation",
+			tier: 2,
+		},
+		{ ...datedChat("loose", "Incident control notes", 2, 4) },
+		{ ...datedChat("word", "App icon", 50, 0), tier: 0 },
+		{ ...datedChat("deep", "Long discussion", 40, 1), tier: 3 },
+		{ ...datedChat("body", "Brief mention", 30, 2), tier: 2 },
+	];
+	for (const raw of ["#icon", "icon"]) {
+		assert.deepEqual(names(searchPalette({ items, raw })), [
+			"App icon",
+			"Long discussion",
+			"Brief mention",
+			"Recent mention",
+			"Incident control notes",
+		]);
+		assert.deepEqual(names(searchPalette({ items, raw, sort: "recent" })), [
+			"Recent mention",
+			"Incident control notes",
+			"Brief mention",
+			"Long discussion",
+			"App icon",
+		]);
+	}
+	// A generated explanation is not evidence. Even when it literally
+	// contains the query it must not override the better-ranked body hit.
+	assert.deepEqual(
+		names(searchPalette({ items: [items[0], items[4]], raw: "#conversation" })),
+		["Brief mention", "Recent mention"],
+	);
+});
+
 test("the Recent order is recency first among the same matches, and the query still filters", () => {
 	const rows = [
 		datedChat("exact", "Robot", 100, 0),

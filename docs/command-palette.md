@@ -294,23 +294,22 @@ pane is its only presenter.
 
 ## How matches are ranked
 
-- **Tiers, then the clock**: the row's whole name IS the query beats a word of
+- **Visible names first**: the row's whole name IS the query beats a word of
   the name beginning with it — the FIRST word or a later one, the same — which
   beats the name containing it, which beats a keyword/alias/hint match, which
-  beats a body preview or a loose subsequence (`rta` → "Retention analysis"; the
-  loose tier is refused below three characters, because a one- or two-letter
-  subsequence matches nearly every row). INSIDE a tier the newest conversation
-  wins (`PaletteItem.updatedAt`), then the visited ring, then the group's own
-  order. Which word of a title the query starts at is not a fact about the
+  beats conversation evidence, then a preview or loose subsequence (`rta` →
+  "Retention analysis"; the loose tier is refused below three characters).
+  Ties on visible names go to the newest conversation (`PaletteItem.updatedAt`),
+  then the visited ring, then the group's own order. Which word of a title
+  the query starts at is not a fact about the
   answer, so an honourific, a longer name or a leading `Dr.` moves nothing.
 - **Every token must match**, so a second word narrows rather than broadens.
 - **Field weights** decide the SCORE a row is admitted with and the order the
   GROUPS appear in (name > keywords/aliases > hint > group > help text); they do
   not decide the order of rows inside a group, which is the tier's job above.
-- **A conversation the store knows only by CONTENT** (no local field matched it)
-  is admitted at the bottom tier, with the body matches: "the store knows this
-  word is inside it" is a real answer and a weaker one than the query naming the
-  row.
+- **Conversation matches keep the store's order**, including hits outside the
+  loaded catalogue. Only the store can distinguish a discussion of a topic
+  from a recent passing mention; a loose local subsequence cannot override it.
 - **Groups are ordered by their best row, then capped**: the answer to the
   question leads the list, and no one source can bury the others. The group's
   best row is read off the fine-grained score, not off the tier above, so a
@@ -337,8 +336,7 @@ pane is its only presenter.
   ("In conversation") — a row whose name shares nothing visible with the query
   reads as a bug unless it is marked.
 - **Every chat row carries its age** (`now`, `5m`, `2h`, `3d`, then the locale's
-  date): the fact the order's second key reads, so the order is legible rather
-  than merely obeyed.
+  date): the clock used by Most recent and to break visible-name ties in Best.
 
 ## Performance contract
 
@@ -350,7 +348,10 @@ a network round trip:
 - **one request per source, not per keystroke** — the agent roster is fetched
   once and matched locally; the settings registry is one cached query shared with
   the settings page; the conversation search is debounced by the module that owns
-  it (150 ms) and is skipped entirely when the scope excludes chats;
+  it (150 ms) and is skipped entirely when the scope excludes chats. Local
+  labels, whole title words in any order and regular plurals (`icons` → `Icon`)
+  can answer immediately. So can a fresh positive cache hit for the exact
+  query and archive scope. A prior miss is rechecked on a new settled visit;
 - the rendered list is capped (6 per group, 24 for a scoped group, 48 total) and
   the footer's count line says when a TYPED search's answer was clipped — a
   browse is clipped silently (the count renders only beside the key legend).

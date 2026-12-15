@@ -232,7 +232,7 @@ export type PaletteItem = {
 	 */
 	verb?: string;
 	target: PaletteTarget;
-	/** Order within a group when two rows score identically. */
+	/** Joined search order for chats; definition order for static groups. */
 	order?: number;
 	/**
 	 * When the conversation last moved, in epoch MILLISECONDS.
@@ -244,7 +244,7 @@ export type PaletteItem = {
 	 * the source for the same import-free reason as `unread`/`recentRank`: this
 	 * module is the ranking's one home and must stay renderable in Node.
 	 *
-	 * It is the second sort key, and the only one a reader can see on the row: the
+	 * It is the first key in Recent and breaks title ties in Best. The
 	 * age column is drawn from this field (`paletteAgeLabel`).
 	 */
 	updatedAt?: number;
@@ -311,12 +311,9 @@ export type PaletteMatch = {
 	item: PaletteItem;
 	score: number;
 	/**
-	 * The row's COARSE tier (`PALETTE_RANK`), which is what orders the list before
-	 * any recency: an exact name beats a word-start, which beats a substring, which
-	 * beats a keyword/hint match, which beats a body or loose match. A number
-	 * rather than the score because the score is continuous and fine-grained; a
-	 * reader's question ("why is this row above that one?") has five answers, not
-	 * a floating-point ordering. */
+	 * The coarse tier (`PALETTE_RANK`) used by Best: visible name strength,
+	 * then labels, indexed evidence and finally local guesses. The separate
+	 * floating-point score compares groups, not rows within a group. */
 	rank: number;
 	/**
 	 * True when the row was admitted by the loosest tier (a subsequence, or the
@@ -994,21 +991,26 @@ export const SOFT_TIER = 3;
  * reader wants; HOW WELL the query names the row is, and so is how recently the
  * row moved.
  *
- * So the ordering question is asked in five steps instead of one continuous
- * number: is the row's whole name the query (0); does a word of the name begin
- * with it, wherever in the name that word sits (1); does the name contain it
- * (2); did only a keyword, alias or hint match (3); or did nothing better than a
- * body preview or a loose subsequence match (4). Inside a tier recency decides
- * (`compareMatches`), which is why an honourific, a longer name or a leading
- * `Dr.` can no longer move a row.
+ * Visible names and labels come first. A match from the conversation index
+ * is stronger than a local preview or loose subsequence: the search answer
+ * carries the relevance order even when no part of the title answers.
  */
 export const PALETTE_RANK = {
 	exactName: 0,
 	nameWordStart: 1,
 	nameSubstring: 2,
 	keywordOrHint: 3,
-	bodyOrSoft: 4,
+	conversation: 4,
+	bodyOrSoft: 5,
 } as const;
+
+/** A name/label or id hit is still meaningful when the literal token was
+ * absent (e.g. `icons` → `Icon`). Conversely a generic hint like “In
+ * conversation” must not promote a passing mention above a better hit. */
+function withChatEvidence(rank: number, tier: number | undefined): number {
+	if (tier === undefined || rank <= PALETTE_RANK.nameSubstring) return rank;
+	return tier <= 1 ? PALETTE_RANK.keywordOrHint : PALETTE_RANK.conversation;
+}
 
 /**
  * A row's rank: the WORST of its tokens' best tiers.
@@ -1084,18 +1086,10 @@ function byRecentRank(a: PaletteItem, b: PaletteItem): number {
 /**
  * The list's order, under one of the two preferences.
  *
- * `best` reads: tier, then recency (`updatedAt`, newest first), then the visited
- * ring, then the group's own definition order, then the id so the result cannot
- * depend on the input array's order. `recent` reads the same keys with the last
- * two swapped — recency first, then the tier — because a reader who chose
- * recency is asking for the newest matching conversation, not the best-named one.
- *
- * WHY `order` SURVIVES BESIDE THE ID. For a conversation `order` is its index in
- * the store's own newest-first answer (`searchChats`), so it agrees with
- * `updatedAt` and only decides exact ties; for a STATIC row it is the definition
- * order the group was built in (the settings rail's, the actions list's). Sorting
- * those by id would alphabetise the palette's own vocabulary — a change to the
- * browse order and to every static search result that nothing asked for.
+ * In Best, a visible title tie still goes to the newest chat, but only
+ * the backend can rank conversation evidence. `order` is its order after
+ * joining the catalogue, not a proxy clock. In Recent the clock always
+ * comes first. Static groups still use their own definition order.
  */
 export function compareMatches(
 	a: PaletteMatch,
@@ -1110,9 +1104,9 @@ export function compareMatches(
 	 * the host's locale, or the same two rows could order differently on two
 	 * machines running the same query (agent review round 1, minor). */
 	const id = a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0;
-	return sort === "recent"
-		? recency || rank || ring || order || id
-		: rank || recency || ring || order || id;
+	if (sort === "recent") return recency || rank || ring || order || id;
+	const evidence = a.rank === PALETTE_RANK.conversation ? order : 0;
+	return rank || evidence || recency || ring || order || id;
 }
 
 export function scoreItem(
@@ -1125,13 +1119,12 @@ export function scoreItem(
 	const query = tokens.join(" ");
 	if (!matched) {
 		// No local field matched. The only thing that can still admit this row is a
-		// source outside the renderer saying it did — the store's own tier, which is
-		// weaker evidence than any local field and ranks with the body matches.
+		// source outside the renderer saying it did — the store's own tier.
 		if (item.tier === undefined) return null;
 		return {
 			item,
 			score: TIER_ONLY_BASE + tierBonus,
-			rank: PALETTE_RANK.bodyOrSoft,
+			rank: withChatEvidence(PALETTE_RANK.bodyOrSoft, item.tier),
 			soft: item.tier === SOFT_TIER,
 		};
 	}
@@ -1152,8 +1145,8 @@ export function scoreItem(
 	return {
 		item,
 		score: matched.score + tierBonus + bonus,
-		rank,
-		soft: matched.soft || item.tier === SOFT_TIER,
+		rank: withChatEvidence(rank, item.tier),
+		soft: item.tier === undefined ? matched.soft : item.tier === SOFT_TIER,
 	};
 }
 
@@ -1662,7 +1655,7 @@ export function searchPalette({
 /**
  * Whether the `Ctrl S` order can move a row in THIS answer.
  *
- * The order is recency inside a match tier, so it needs two things: a typed
+ * Choosing recency over relevance needs two things: a typed
  * question (a browse list is the store's own order) and at least one
  * conversation on screen (static rows have no clock, and `recent`/`best` order
  * them identically). Both the field's chip, the footer's key legend and the
