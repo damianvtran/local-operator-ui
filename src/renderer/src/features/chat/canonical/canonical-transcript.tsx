@@ -7264,7 +7264,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		(transcript.hasMore ||
 			hidden > 0 ||
 			(showOlderHistory && !hydrationProven && paintComplete === null));
-	const topAnchor = !partialHistory && paintKeepsTopAnchor(paintComplete);
+	// A new team's first page can be only hidden setup context. A cursor still
+	// needs its pager, but it doesn't turn the prompt we just painted into a
+	// partial tail. Remember the committed opener across owner adoption (which
+	// clears openingSendId), only while it's still this pane's first visible row.
+	const openingAnchor = useRef<{ session: string; id: string } | null>(null);
+	const firstRow = visible[0]?.record;
+	const openerId =
+		pagingNewSession &&
+		hidden === 0 &&
+		firstRow?.kind === "user" &&
+		(firstRow.id === transcript.openingSendId ||
+			(openingAnchor.current?.session === foldKey &&
+				openingAnchor.current.id === firstRow.id))
+			? firstRow.id
+			: null;
+	useLayoutEffect(() => {
+		openingAnchor.current = openerId
+			? { session: foldKey, id: openerId }
+			: null;
+	}, [foldKey, openerId]);
+	const topAnchor =
+		paintKeepsTopAnchor(paintComplete) &&
+		(!partialHistory ||
+			(openerId !== null && restoredScroll?.pinned !== false));
 	const transportDown = olderTransportDown ?? status !== "live";
 	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
 	// pager to the selected pane, and let only its own authoritative rows start

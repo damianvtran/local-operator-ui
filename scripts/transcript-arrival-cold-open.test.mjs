@@ -2110,8 +2110,8 @@ test("a new chat's echo keeps its node and its arrival through the id being lear
 	);
 });
 
-test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
-	const { container, render } = await mount(t);
+async function mountOpeningTranscript(t) {
+	const pane = await mount(t);
 	window.api = {
 		desktop: {
 			request: async (req) => ({
@@ -2126,6 +2126,11 @@ test("the first send stays mounted when create replaces a warm draft bridge", as
 		},
 	};
 	t.after(() => Reflect.deleteProperty(window, "api"));
+	return pane;
+}
+
+test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
+	const { container, render } = await mountOpeningTranscript(t);
 	const warm = { ...FRONTEND, session_id: "aa1234567890" };
 	const draft = { pagingNewSession: true, pagingSessionId: null };
 	const bound = { ...draft, pagingSessionId: FRONTEND.session_id };
@@ -2150,6 +2155,48 @@ test("the first send stays mounted when create replaces a warm draft bridge", as
 	// A different, selected conversation still owns a new tree, even with a shared id.
 	await render({ ...props(warm, [echo]), pagingSessionId: warm.session_id });
 	assert.equal(row.isConnected, false);
+});
+
+test("only the known local opener can anchor a partial page", async (t) => {
+	const { container, render } = await mountOpeningTranscript(t);
+	const [earlier, first, reply] = recordsOf([
+		user("Earlier"),
+		user("Local"),
+		answer("Reply"),
+	]);
+	const page = async (list, expected, options = {}) => {
+		await render({
+			...props(FRONTEND, list),
+			pagingNewSession: true,
+			pagingSessionId: FRONTEND.session_id,
+			transcript: { ...transcriptOf(list), hasMore: true },
+			...options,
+		});
+		assert.equal(
+			container
+				.querySelector("[data-lo-transcript-content]")
+				.classList.contains("mb-auto"),
+			expected,
+		);
+		assert.ok(container.querySelector("[data-lo-older-history-slot] button"));
+	};
+	await page([first], false);
+	const pending = [{ ...first, local: true, provisional: true }];
+	await page(pending, true, {
+		transcript: {
+			...transcriptOf(pending),
+			openingSendId: first.id,
+			hasMore: true,
+		},
+	});
+	await page([first], true);
+	await page([first, reply], true);
+	await page([first, reply], false, { paintComplete: false });
+	await page([first, reply], false, {
+		restoredScroll: { pinned: false, id: first.id, offset: 0 },
+	});
+	await page([earlier, first, reply], false);
+	await page([first, reply], false);
 });
 
 async function mountOpeningSend(t, sessionId, { model, target } = {}) {
@@ -2279,7 +2326,9 @@ async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 				}),
 			}),
 		);
-	const open = async () => {
+	const open = async (
+		history = { entries: [], has_more: false, cursor_missing: false },
+	) => {
 		await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
 		await deliver(2, "snapshot", {
 			frontend: {
@@ -2296,7 +2345,7 @@ async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 					live_events: [],
 				},
 			},
-			history: { entries: [], has_more: false, cursor_missing: false },
+			history,
 		});
 	};
 	return { container, run, press, bind, receipt, posts, deliver, open };
@@ -2357,8 +2406,25 @@ test("a team's long opening prompt stays readable across binding and a one-frame
 		await deliver(3, "gap", {});
 		assert.ok(strip());
 		stable();
-		await open();
+		// A reconnect can page just the team context, invisible above the local
+		// prompt. History is still owed while the owner adopts the user's row.
+		const partial = {
+			entries: [
+				entry({
+					id: "test-context",
+					kind: "custom",
+					custom_type: "team_rederivation_notice",
+					role: "user",
+					content: [{ type: "text", text: "Internal context" }],
+				}),
+			],
+			has_more: true,
+			cursor_missing: false,
+		};
+		await open(partial);
 		assert.ok(!strip());
+		stable();
+		assert.ok(log().querySelector("[data-lo-older-history-slot] button"));
 		await run(() => t.mock.timers.tick(200));
 		stable();
 		await deliver(4, "gap", {});
@@ -2366,7 +2432,7 @@ test("a team's long opening prompt stays readable across binding and a one-frame
 		await run(() => t.mock.timers.tick(200));
 		assert.ok(log().textContent.includes("Reconnecting"));
 		assert.ok(strip().textContent.includes("Last reading"));
-		await open();
+		await open(partial);
 		stable();
 	} finally {
 		t.mock.timers.reset();
@@ -2389,6 +2455,7 @@ test("a team's long opening prompt stays readable across binding and a one-frame
 	});
 	assert.ok(foot().textContent.includes("Thinking"));
 	stable();
+	assert.ok(log().querySelector("[data-lo-older-history-slot] button"));
 	await deliver(7, "event", {
 		type: "history_delta",
 		reset: true,
@@ -2414,6 +2481,7 @@ test("a team's long opening prompt stays readable across binding and a one-frame
 			stop_reason: "stop",
 		},
 	});
+	stable();
 	await deliver(9, "gap", {});
 	assert.ok(
 		log().textContent.includes("Reconnecting"),
