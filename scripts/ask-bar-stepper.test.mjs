@@ -121,6 +121,7 @@ const bundle = await build({
 			export { ASK_ANSWER_MAX_CHARS } from "./src/renderer/src/features/chat/ask-queue";
 			export { eligibility } from "ask-speech-fixture";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
+			export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
 			export {
 				askBarMinimized,
 				createAskBarMinimizedMemory,
@@ -830,9 +831,13 @@ test("buildAskSteps flattens multi-ask queue in FIFO order and ignores non-answe
 
 /* ------------------------------------------- Multi-ask stepper & secrets ---- */
 
-// Use the real Ask Bar, projection subscription, reservation path and Canvas
-// store. Only the browser host and its layout acknowledgement are synthetic.
-function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
+// Use the real queue resolution, Ask Bar, projection subscription, reservation
+// path and Canvas store. Model the owner's index separately from the painted
+// canonical queue: a paused session can keep the latter indefinitely.
+function mountBrowserAsks(
+	t,
+	{ metadata = true, projected = true, cold = false } = {},
+) {
 	const owner = "aaaaaaaaaaa1";
 	const sessions = mod.useCanonicalSessionsStore;
 	const canvas = mod.useCanvasStore;
@@ -880,6 +885,12 @@ function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
 			},
 		);
 	let rows = [makeRow(7), makeRow(8), makeRow(9)];
+	let painted = rows;
+	let aggregate;
+	const ownerRows = () =>
+		aggregate ??
+		rows.map((row) => ({ ...row, session_id: row.session_id ?? owner }));
+	const reads = [];
 	let outcomes = {};
 	let chrome = {
 		tabs: projected ? [tab(8), tab(7)] : [tab(8)],
@@ -891,6 +902,16 @@ function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
 	const answers = [];
 	const watchers = new Set();
 	window.api = {
+		desktop: {
+			request: async (request) => {
+				reads.push(request);
+				if (request.op !== "asks.list") throw new Error(request.op);
+				return {
+					status: 200,
+					body: { result: { asks: structuredClone(ownerRows()) } },
+				};
+			},
+		},
 		browser: {
 			state: async () => chrome,
 			onStateChanged: (fn) => {
@@ -926,7 +947,7 @@ function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
 				sessionId: owner,
 				ask,
 				automatic,
-				readAsk: () => rows.find((row) => row.ask_id === ask.ask_id),
+				readAsk: () => painted.find((row) => row.ask_id === ask.ask_id),
 			}),
 	};
 	function Harness() {
@@ -935,9 +956,15 @@ function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
 		const expanded = ui(
 			(state) => state.askBarModeBySession[owner] !== "minimized",
 		);
+		const frame = mod.resolveSessionAskFrame(
+			owner,
+			cold ? null : { asks: rows },
+			{ rows: ownerRows(), capability: "live" },
+		);
+		painted = frame?.asks ?? [];
 		return createElement(AskBar, {
 			sessionId: owner,
-			openRows: makeOpenRows(rows),
+			openRows: makeOpenRows(painted),
 			expanded,
 			drafts,
 			outcomes,
@@ -1019,6 +1046,12 @@ function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
 		acknowledge,
 		owner,
 		proof,
+		reads,
+		ownerRows,
+		publish: (next) => {
+			aggregate = next;
+			view.rerender(createElement(Harness));
+		},
 		remount: () => {
 			view.unmount();
 			view = mount(createElement(Harness));
@@ -1043,6 +1076,7 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 	rig.update({ user_messages_since: 2 });
 	await rig.flush();
 	assert.equal(calls.length, 0, "default expansion and refresh are passive");
+	assert.deepEqual(rig.reads, [], "passive paint did not start a validation");
 	press("minimize");
 	press("expand");
 	await acknowledge(7);
@@ -1088,6 +1122,90 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 	await acknowledge(7);
 	assert.equal(calls.length, 8);
 	assert.equal(calls.at(-1).automatic, false, "manual cue remains independent");
+	assert.deepEqual(
+		rig.reads,
+		calls.map(() => ({ op: "asks.list" })),
+	);
+});
+
+for (const source of ["Other", "free text", "checked radio", "bar"]) {
+	test(`Enter from ${source} selects only the next pending Ask's exact tab`, async (t) => {
+		const rig = mountBrowserAsks(t);
+		if (source === "free text") rig.update({ questions: [note] });
+		await rig.flush();
+		let target = rig.get("[data-lo-ask-bar]");
+		if (source === "Other" || source === "free text") {
+			if (source === "Other") clickEl(rig.get("[data-ask-option-other]"));
+			target = rig.get("textarea[data-ask-other]");
+			setInputValue(target, "Please review");
+		} else if (source === "checked radio") {
+			clickEl(rig.get("[data-ask-option]"));
+			target = rig.get('[data-ask-option][aria-checked="true"]');
+		}
+		assert.equal(keyDown(target, "Enter").defaultPrevented, true);
+		await rig.acknowledge(8);
+		assert.equal(rig.calls.length, 1);
+		assert.equal(rig.calls[0].automatic, true);
+		assert.deepEqual(rig.answers, []);
+	});
+}
+
+test("a cold aggregate-only pending Ask can still be deliberately expanded", async (t) => {
+	const rig = mountBrowserAsks(t, { cold: true });
+	await rig.flush();
+	assert.deepEqual(rig.reads, []);
+	rig.press("minimize");
+	rig.press("expand");
+	await rig.acknowledge(7);
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }]);
+});
+
+test("a retained canonical Ask cannot overrule withdrawal, replacement or a foreign aggregate row", async (t) => {
+	const rig = mountBrowserAsks(t);
+	const [row] = rig.ownerRows();
+	for (const next of [
+		[],
+		[{ ...row, session_id: "other" }],
+		[{ ...row, session_id: undefined }],
+		[{ ...row, ask_id: "replacement" }],
+		[{ ...row, created_at: row.created_at + 1 }],
+		[{ ...row, browser_handoff: rig.proof(8) }],
+		[{ ...row, status: "answered" }],
+		[{ ...row, expires_at: 1 }],
+		[row, { ...row, status: "dismissed" }],
+	]) {
+		rig.publish(next);
+		const before = rig.reads.length;
+		rig.press("minimize");
+		rig.press("expand");
+		await rig.flush();
+		assert.deepEqual(rig.reads.slice(before), [{ op: "asks.list" }]);
+		assert.ok(
+			rig.get("[data-lo-ask-browser-handoff]"),
+			"old row still painted",
+		);
+		assert.equal(rig.calls.length, 0);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	}
+	rig.publish([row]);
+	await rig.flush();
+	assert.equal(rig.calls.length, 0, "recovery does not replay a refused press");
+	rig.focus(row.ask_id);
+	await rig.acknowledge(7);
+});
+
+test("withdrawal while the exact browser tab is late invalidates an otherwise unchanged selection", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	rig.focus("a-7");
+	await rig.flush();
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }]);
+	rig.publish([]);
+	await rig.project();
+	await rig.flush();
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }, { op: "asks.list" }]);
+	assert.ok(rig.get("[data-lo-ask-browser-handoff]"));
+	assert.deepEqual(rig.calls, []);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
 });
 
 test("late Ask metadata then projection leave an edited Other focused; retry expansion does not reopen", async (t) => {

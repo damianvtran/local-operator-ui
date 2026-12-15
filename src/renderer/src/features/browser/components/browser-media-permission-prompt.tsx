@@ -47,8 +47,8 @@ export interface BrowserMediaPermissionPromptProps {
 		decision: MediaPermissionDecision,
 		trusted: boolean,
 	) => Promise<boolean> | undefined;
-	/** The system-blocked notice's "Open System Settings". */
-	onOpenSystemSettings?: (view: MediaPermissionView) => void;
+	/** Only a positive host receipt can return focus to the page. */
+	onOpenSystemSettings?: (view: MediaPermissionView) => Promise<boolean>;
 	/** Return the keyboard to the page view after a keyboard answer. */
 	onReturnFocus?: () => void;
 }
@@ -211,9 +211,11 @@ export const BrowserMediaPermissionPrompt: FC<
 					<Button
 						variant="outline"
 						size="sm"
-						onClick={(event) => {
-							onOpenSystemSettings(view);
+						onClick={async (event) => {
 							event.stopPropagation();
+							const keyboard = event.detail === 0;
+							const opened = await onOpenSystemSettings(view);
+							if (keyboard && opened === true) onReturnFocus?.();
 						}}
 						data-tour-tag="browser-media-permission-settings"
 					>

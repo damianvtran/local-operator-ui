@@ -3533,7 +3533,7 @@ async function initializeBrowserHost(
 				options.window.webContents.send("browser-state-changed");
 			};
 			contents.on("did-start-loading", () => {
-				if (contents.isLoadingMainFrame()) host.invalidateBrowserHandoff(tabId);
+				if (contents.isLoadingMainFrame()) host.browserNavigationStarted(tabId);
 				// A navigation is under way, so the last refusal is stale — otherwise the
 				// failure panel would outlive the retry the user just pressed.
 				host.clearLoadFailure(tabId);

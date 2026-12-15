@@ -554,10 +554,11 @@ export class TabRegistry {
 		// created first — on a session with no user tab that is the agent's own, so the
 		// agent's background tab silently became the presented one and every other tab
 		// kept zero layout. The layout pass below reads this to decide presentation.
-		if (record.owner === "user" && options.activate !== false)
+		if (record.owner === "user" && options.activate !== false) {
 			this.beforeSelection?.();
-		this.activeTabId = tabId;
-		this.selectionRevision += 1;
+			this.activeTabId = tabId;
+			this.selectionRevision += 1;
+		}
 		this.applyLayout();
 		this.onChanged();
 		return record;

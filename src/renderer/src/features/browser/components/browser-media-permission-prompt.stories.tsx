@@ -92,7 +92,7 @@ export const BlockedSite: Story = {
 /** The macOS notice with its one-click way to the Privacy pane (U6/D3). */
 export const SystemBlockedWithSettings: Story = {
 	args: {
-		onOpenSystemSettings: () => {},
+		onOpenSystemSettings: async () => true,
 		view: {
 			kind: "system-blocked",
 			tabId: 7,

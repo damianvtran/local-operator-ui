@@ -576,8 +576,12 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 		handle = await startBrowserHost(options(f));
 		const setFocus = f.handlers.get("browser-set-chord-focus");
 		const sender = { sender: contents, senderFrame: contents.mainFrame };
-		const reportFocus = (value) => setFocus(sender, value);
+		const fence = () =>
+			f.handlers.get("browser-state")(sender).handoffLayoutFence;
+		const reportFocus = (value, stamp = fence()) =>
+			setFocus(sender, value, stamp);
 		const ignoring = () => contents.ignoringMenu;
+		const first = fence();
 		reportFocus(true);
 		assert.equal(
 			handle.host.chordFocus,
@@ -622,6 +626,11 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 			"reload cannot authorize a menu",
 		);
 		assert.equal(ignoring(), false);
+		reportFocus(true, first);
+		assert.equal(handle.host.chordFocus, false, "stale pre-reload report");
+		setFocus(sender, true);
+		assert.equal(handle.host.chordFocus, false, "missing post-reload fence");
+		const reloaded = fence();
 		reportFocus(true);
 		assert.equal(
 			handle.host.chordFocus,
@@ -638,6 +647,16 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 			handle.chords.menu("close-tab"),
 			false,
 			"crash cannot authorize a menu",
+		);
+		reportFocus(true, reloaded);
+		assert.equal(handle.host.chordFocus, false, "stale pre-crash report");
+		reportFocus(true);
+		assert.equal(handle.host.chordFocus, true, "fresh report after crash");
+		f.window.emit("closed");
+		assert.equal(
+			handle.host.chordFocus,
+			false,
+			"window close dropped ownership",
 		);
 		assert.equal(contents.listenerCount("did-start-navigation") >= 1, true);
 	} finally {

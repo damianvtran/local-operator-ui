@@ -155,9 +155,17 @@ export function createBrowserChordRouter(options: {
 				intent === "zoom-in" ? "in" : intent === "zoom-out" ? "out" : "reset",
 			);
 		} else {
-			// Moving DOM focus never shows or activates a window. The helper refuses
-			// an unfocused/hidden launch; the renderer still receives the intent.
-			options.focusChrome();
+			// Leave a page's tab commands on the page until the selection lands.
+			// Moving to the shell now would route the next rapid press to whatever
+			// DOM node last had focus (possibly chat), even if this press fails.
+			const pageSelection =
+				presentation &&
+				origin === "page" &&
+				(intent === "close-tab" ||
+					intent === "next-tab" ||
+					intent === "prev-tab" ||
+					intent.startsWith("tab-"));
+			if (!pageSelection) options.focusChrome();
 			options.send({ intent, origin, ...(presentation && { presentation }) });
 		}
 	}

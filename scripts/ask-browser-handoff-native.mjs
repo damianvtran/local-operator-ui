@@ -38,7 +38,12 @@ const OTHER = `${ASK} [data-ask-option-other]`;
 const FIELD = `${ASK} textarea[data-ask-other]`;
 const SUBMIT = `${ASK} [data-lo-ask-bar-primary]`;
 const PAGE_TITLE = "Demo sign-in check";
-const CUE_TAB = /#(\d+)/;
+const selected = (tab) =>
+	`[data-right-canvas-tab="browser:${tab.tab}"] [role="tab"]`;
+const browserTab = (tab) => `[data-tab-id="${tab.tab}"] [role="tab"]`;
+// The selected tab may ellipsize its page title; its number must survive.
+const marker = (selector) =>
+	`${selector}[aria-selected="true"] > bdi[dir="ltr"]`;
 const LONG_QUESTION =
 	"Two demo tabs have the same title. Can you check whether the page marked B is ready after sign-in? Choose Other if we should pause at this step.";
 const questionText = (name) =>
@@ -376,7 +381,11 @@ async function runLeg(config) {
 		});
 		pages.push(await ownedPage("A"));
 		pages.push(await ownedPage("B"));
+		// Hold both UX legs at the actual compact viewport of run 49502386103,
+		// even when a hosted display can fit the driver's wider default.
 		process.argv.push(
+			"--window-size",
+			"1024x677",
 			"--out",
 			dir,
 			"--backend",
@@ -424,10 +433,11 @@ async function runLeg(config) {
 		// exactly. Never exempt the route itself, even on an unsuccessful POST.
 		assert.deepEqual(
 			fixture.requests.filter(
-				({ path, method, authenticated }) =>
+				({ method, authenticated, acceptedHandoffRead }) =>
 					method !== "GET" &&
 					(!authenticated ||
-						(!path.endsWith("/watch") && path !== "/v1/desktop/radient")),
+						method !== "POST" ||
+						!["watch", "quota.notice"].includes(acceptedHandoffRead)),
 			),
 			[
 				{
@@ -666,7 +676,7 @@ function measureControls(selectors, views, zoom) {
 			issues.push("Other text clipped");
 		checkHit(key, el, r);
 		const lines = [];
-		if (key === "question" || key === "cue") {
+		if (key === "question" || key === "cue" || key === "marker") {
 			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 				if (!node.textContent.trim()) continue;
@@ -681,6 +691,23 @@ function measureControls(selectors, views, zoom) {
 						line.bottom > r.bottom
 					)
 						issues.push(`${key}: text overflows control`);
+					// A descendant can truncate its own text even when the button
+					// fits in the viewport. Check the glyph run, not just its wrapper.
+					if (key === "cue") {
+						for (let p = node.parentElement; p !== el; p = p.parentElement) {
+							const css = getComputedStyle(p);
+							const b = p.getBoundingClientRect();
+							if (
+								css.visibility !== "visible" ||
+								Number(css.opacity) !== 1 ||
+								(css.overflowX !== "visible" &&
+									(line.left < b.left || line.right > b.right)) ||
+								(css.overflowY !== "visible" &&
+									(line.top < b.top || line.bottom > b.bottom))
+							)
+								issues.push(`cue: hidden or clipped by ${p.tagName}`);
+						}
+					}
 					checkHit(key, el, line);
 					lines.push(line.toJSON());
 				}
@@ -691,7 +718,11 @@ function measureControls(selectors, views, zoom) {
 			rect: r.toJSON(),
 			lines,
 			focused: document.activeElement === el,
-			text: ["question", "cue", "submit", "other"].includes(key)
+			identity:
+				key === "cue"
+					? [...el.querySelectorAll("bdi")].map((part) => part.innerText.trim())
+					: undefined,
+			text: ["question", "cue", "marker", "submit", "other"].includes(key)
 				? el.innerText.trim()
 				: undefined,
 		};
@@ -745,6 +776,8 @@ async function connectScene({
 		return {hash:location.hash,hasFocus:document.hasFocus(),composerFocus:document.activeElement?.matches(${q(COMPOSER)}),composer:document.querySelector(${q(COMPOSER)})?.value??null,
 		ask:has(${q(ASK)}),answer:!!document.querySelector('[data-lo-ask-bar-primary]:not(:disabled)'),
 		canvas:has(${q(CANVAS)}),selectedCanvas:has(${q(CANVAS)})?(document.querySelector('[data-right-canvas-tab][data-active="true"]')?.getAttribute('data-right-canvas-tab')??null):null,
+		besideAsk:has('[data-tour-tag="chat-column"][data-beside-ask]'),inert:has('[data-tour-tag="chat-column"][inert]'),scrim:has('[data-right-canvas-scrim]'),
+		strip:document.querySelector('[data-right-canvas-strip]')?.dataset.rightCanvasStripSurface??null,
 		media:has(${q(MEDIA)}),row:has('[data-notification-row]'),browser:has('[data-browser-route-shell]')};
 	})()`);
 	const navigate = (route) => ui(`location.hash=${q(`#${route}`)}`);
@@ -770,6 +803,27 @@ async function connectScene({
 				...target,
 			});
 		}
+	};
+	// All/Unread is persisted across visits. Select the actual All segment,
+	// not the unrelated kind filter, and verify the read row before either door.
+	const showWaiting = async (row) => {
+		await navigate("/notifications");
+		const all =
+			'[role="radiogroup"][aria-label="Read state"] [role="radio"]:last-child';
+		await until(() => painted(all), "Notifications read filter is absent");
+		assert.equal(
+			await ui(`document.querySelector(${q(all)}).innerText.trim()`),
+			"All",
+		);
+		const readAction = `${row}:not([data-notification-unread]) [data-row-action="read"][aria-label="Mark unread"]`;
+		if (!(await painted(`${all}[aria-checked="true"]`))) await click(all);
+		await until(
+			async () =>
+				(await painted(`${all}[aria-checked="true"]`)) &&
+				(await painted(row)) &&
+				(await ui(`!!document.querySelector(${q(readAction)})`)),
+			"All did not show the previously read waiting Ask",
+		);
 	};
 	const frame = async (label, tab = null) => {
 		const result = await cdp.send("Page.captureScreenshot", {
@@ -824,7 +878,7 @@ async function connectScene({
 		measurements.rows[name] = data;
 		report();
 	};
-	const geometry = async (label, selectors) => {
+	const geometry = async (label, selectors, tab) => {
 		const zoom = await mainEval(`${w}return w.webContents.getZoomFactor();`);
 		let sample;
 		try {
@@ -835,7 +889,16 @@ async function connectScene({
 					`(${measureControls.toString()})(${q(selectors)},${q(children)},${zoom})`,
 				);
 				sample = { ...reading, native };
-				return !reading.issues.length && sample;
+				if (reading.issues.length) return false;
+				if (selectors.cue) {
+					const host = new URL(tab.url).host;
+					assert.deepEqual(reading.boxes.cue.identity, [host, `#${tab.tab}`]);
+					assert(reading.boxes.cue.text.includes(host));
+					assert(reading.boxes.cue.text.includes(`#${tab.tab}`));
+				}
+				if (selectors.marker)
+					assert.equal(reading.boxes.marker.text, `#${tab.tab}`);
+				return sample;
 			}, `${label}: interactive controls did not settle fully in view`);
 		} finally {
 			record(`${label}-geometry`, sample);
@@ -1017,6 +1080,7 @@ async function connectScene({
 				state,
 				dom,
 				navigate,
+				showWaiting,
 				click,
 				frame,
 				record,
@@ -1053,9 +1117,8 @@ async function connectScene({
 				assert.equal((await dom()).canvas, false);
 				assert((await dom()).composerFocus);
 				await frame("ux-control-chat-live-ask");
-				await navigate("/notifications");
 				const row = `[data-notification-row=${q(`ask:${SESSION}:${before.ask_id}`)}]`;
-				await until(() => painted(row), "control Ask notification is absent");
+				await showWaiting(row);
 				assert.equal(await painted(`${row} ${OPEN}`), false);
 				await frame("ux-control-notifications-ask");
 				await click(`${row} [data-notification-title]`);
@@ -1192,14 +1255,19 @@ async function drivePending({ A, B, setup }, proof) {
 				`${label}: wrong Canvas tab or native page`,
 			);
 		}
-		const sample = await geometry(label, {
-			ask: `${ASK}[data-lo-ask-bar="expanded"]`,
-			question: `${ASK} [data-lo-ask-question] > :first-child`,
-			other: OTHER,
-			...(proof && { cue: `${ASK} ${OPEN}` }),
-			...(draft && { field: FIELD, submit: SUBMIT }),
-			...controls,
-		});
+		const sample = await geometry(
+			label,
+			{
+				ask: `${ASK}[data-lo-ask-bar="expanded"]`,
+				question: `${ASK} [data-lo-ask-question] > :first-child`,
+				other: OTHER,
+				...(proof && { cue: `${ASK} ${OPEN}` }),
+				...(side && { marker: marker(selected(target)) }),
+				...(draft && { field: FIELD, submit: SUBMIT }),
+				...controls,
+			},
+			target,
+		);
 		const { boxes, native, canvas, zoom } = sample;
 		assert.equal(boxes.question.text, row.questions[0].question);
 		assert(boxes.other.text.includes("Other"));
@@ -1208,14 +1276,7 @@ async function drivePending({ A, B, setup }, proof) {
 				new Set(boxes.question.lines.map((line) => line.y)).size > 1,
 				"long question did not wrap",
 			);
-		if (proof) {
-			assert(boxes.cue.text.includes(new URL(target.url).hostname));
-			assert.equal(
-				boxes.cue.text.match(CUE_TAB)?.[1],
-				String(target.tab),
-				"cue identifies the wrong tab",
-			);
-		} else assert.equal(await painted(`${ASK} ${OPEN}`), false);
+		if (!proof) assert.equal(await painted(`${ASK} ${OPEN}`), false);
 		assert(
 			sample.focus && native.ownerFocused && native.foreground,
 			`${label}: keyboard left owner`,
@@ -1234,6 +1295,10 @@ async function drivePending({ A, B, setup }, proof) {
 		const current = await dom();
 		assert.equal(current.hash, `#/chat/${SESSION}`);
 		if (side) {
+			assert(
+				current.besideAsk && !current.inert && !current.scrim,
+				`${label}: expected a compact side-by-side Ask`,
+			);
 			const child = native.views.find((v) => v.shown && v.id === target.id);
 			assert(
 				child &&
@@ -1376,17 +1441,25 @@ async function drivePending({ A, B, setup }, proof) {
 			!(await dom()).ask,
 		"normal Submit did not settle the exact synthetic Other answer",
 	);
+	await paint();
 	await unchanged();
+	const submitted = await dom();
 	record(`${prefix}-submitted`, {
 		askId: pending.ask_id,
-		dom: await dom(),
+		dom: submitted,
 		native: await see(),
 	});
-	if (proof && (await dom()).canvas) await click(proof.canvasClose);
+	// The reason to split the compact row can end with the Ask; record the
+	// resulting layout before closing via the Canvas's own, non-inert strip.
+	await frame(`${prefix}-after-submit`, proof && submitted.canvas ? B : null);
+	if (proof && submitted.canvas) await click(proof.canvasClose);
 	await until(
 		async () => !(await dom()).canvas,
 		"Canvas stayed open before stack case",
 	);
+
+	await geometry(`${prefix}-after-submit-closed`, { composer: COMPOSER });
+	await unchanged();
 
 	// Temporarily prepare A through the same product hand-over as B. Restore
 	// user ownership before Notifications and the independent R4 proof.
@@ -1484,6 +1557,7 @@ async function drivePending({ A, B, setup }, proof) {
 	if (proof) {
 		await click(proof.canvasClose);
 		await until(async () => !(await dom()).canvas, "late Canvas did not close");
+		await passive("stack-late-closed");
 	}
 	await browser("revokeHandOver", A.tab);
 	expectedA = undefined;
@@ -1517,10 +1591,9 @@ async function driveCandidate({ A, B, setup }) {
 		painted,
 		fixture,
 	} = setup;
-	const selected = (tab) =>
-		`[data-right-canvas-tab="browser:${tab.tab}"] [role="tab"]`;
-	const browserTab = (tab) => `[data-tab-id="${tab.tab}"] [role="tab"]`;
-	const canvasClose = '[data-workspace-canvas-trigger="open"]';
+	// The ordinary dock moves the strip into the header and removes the
+	// workspace trigger. This is the actual pane close in both strip positions.
+	const canvasClose = "[data-right-canvas-close]";
 	const trace = () => mainEval("return __askNative.events;");
 	const beginCount = async () =>
 		(await trace()).filter((e) => e.stage === "before-begin").length;
@@ -1575,6 +1648,7 @@ async function driveCandidate({ A, B, setup }) {
 				frame.sequence === sequence && frame.type === "frontend.update",
 		).length;
 	const currentCounters = async () => ({
+		ownerZoom: await mainEval(`${w}return w.webContents.getZoomFactor();`),
 		u: await mainEval(
 			`return ${q([A.id, B.id])}.map(id=>{const c=E.webContents.fromId(id);return {id,url:c.getURL(),zoom:c.getZoomLevel(),...__askNative.runs[id]};});`,
 		),
@@ -1601,7 +1675,18 @@ async function driveCandidate({ A, B, setup }) {
 			}
 		}
 		await click(selected(A));
-		await until(() => exact(A), "ordinary Canvas selection did not present A");
+		await until(async () => {
+			const d = await dom();
+			return (
+				d.strip === "header" &&
+				!d.besideAsk &&
+				!d.inert &&
+				!d.scrim &&
+				d.selectedCanvas === `browser:${A.tab}` &&
+				(await painted(selected(B))) &&
+				(await exact(A))
+			);
+		}, "ordinary dock did not present A with both session tabs in the strip");
 	};
 
 	// Seed *before* entry, not just a replacement after mount. Confirm actual
@@ -1638,7 +1723,8 @@ async function driveCandidate({ A, B, setup }) {
 	);
 	const noNavigation = await revs();
 	const foreground = makeAsk("foreground");
-	await ui(`window.__askComposer=document.querySelector(${q(COMPOSER)})`);
+	// Keep the React-owned node in its own realm; CDP returns by value.
+	await ui(`window.__askComposer=document.querySelector(${q(COMPOSER)});true`);
 	const live = post(foreground, "live");
 	assert(live.delivered > 0);
 	await until(
@@ -1687,6 +1773,12 @@ async function driveCandidate({ A, B, setup }) {
 		await revs(),
 		noNavigation,
 		"chat handoff created or navigated a tab",
+	);
+	assert((await dom()).besideAsk, "fresh Ask was not in compact split mode");
+	await setup.geometry(
+		"candidate-chat-live-ask-canvas-b",
+		{ cue: `${ASK} ${OPEN}`, marker: marker(selected(B)), submit: SUBMIT },
+		B,
 	);
 	await frame("candidate-chat-live-ask-canvas-b", B);
 	record("fresh-chat", await receipt());
@@ -1756,14 +1848,16 @@ async function driveCandidate({ A, B, setup }) {
 	const notificationId = `ask:${SESSION}:${notif.ask_id}`;
 	const row = `[data-notification-row=${q(notificationId)}]`;
 	await selectRouteA();
-	await navigate("/notifications");
+	await setup.showWaiting(row);
 	await until(
 		() => painted(`${row} ${OPEN}`),
 		"notification row handoff door not actionable",
 	);
-	await setup.geometry("candidate-notifications-row-before", {
-		cue: `${row} ${OPEN}`,
-	});
+	await setup.geometry(
+		"candidate-notifications-row-before",
+		{ cue: `${row} ${OPEN}` },
+		B,
+	);
 	await frame("candidate-notifications-row-before");
 	let network = await revs();
 	await click(`${row} ${OPEN}`);
@@ -1780,22 +1874,29 @@ async function driveCandidate({ A, B, setup }) {
 		network,
 		"notification handoff created or navigated a tab",
 	);
+	await setup.geometry(
+		"candidate-notifications-row-browser-b",
+		{ marker: marker(browserTab(B)) },
+		B,
+	);
 	await frame("candidate-notifications-row-browser-b", B);
 	record("notifications-row", {
 		...(await receipt()),
 		target: await setup.documentIdentity(B),
 	});
 	await selectRouteA();
-	await navigate("/notifications");
+	await setup.showWaiting(row);
 	await click(`${row} [data-notification-title]`);
 	const detailOpen = `[data-notification-detail=${q(notificationId)}] [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
 	await until(
 		() => painted(detailOpen),
 		"notification detail handoff door not actionable",
 	);
-	await setup.geometry("candidate-notifications-detail-before", {
-		cue: detailOpen,
-	});
+	await setup.geometry(
+		"candidate-notifications-detail-before",
+		{ cue: detailOpen },
+		B,
+	);
 	await frame("candidate-notifications-detail-before");
 	network = await revs();
 	await click(detailOpen);
@@ -1811,6 +1912,11 @@ async function driveCandidate({ A, B, setup }) {
 		await revs(),
 		network,
 		"notification handoff created or navigated a tab",
+	);
+	await setup.geometry(
+		"candidate-notifications-detail-browser-b",
+		{ marker: marker(browserTab(B)) },
+		B,
 	);
 	await frame("candidate-notifications-detail-browser-b", B);
 	record("notifications-detail", {
@@ -1848,6 +1954,19 @@ async function driveCandidate({ A, B, setup }) {
 			tab,
 			"history.pushState(null,'',location.pathname+'?history=second');true",
 		);
+	const zoomUserA = async (before) => {
+		assert.equal((await state()).pageControls.zoomAllowed, true);
+		assert.equal((await chord("=")).id, A.id);
+		const after = await until(async () => {
+			const now = await currentCounters();
+			return now.u[0].zoom > before.u[0].zoom && now;
+		}, "normal Cmd+= did not zoom the focused user page");
+		assert.deepEqual(after, {
+			...before,
+			u: [{ ...before.u[0], zoom: after.u[0].zoom }, before.u[1]],
+		});
+		return after;
+	};
 	const normalShortcuts = async (
 		tab,
 		index,
@@ -1881,18 +2000,33 @@ async function driveCandidate({ A, B, setup }) {
 				now
 			);
 		}, "normal Cmd+R did not load the focused native page once");
-		assert.equal((await chord("=")).id, tab.id);
-		const after = await until(async () => {
-			const now = await currentCounters();
-			return now.u[index].zoom > afterReload.u[index].zoom && now;
-		}, "normal Cmd+= did not zoom the focused native page");
+		let after;
+		let zoomRefusal;
+		if (tab === A) after = await zoomUserA(afterReload);
+		else {
+			// PageControls.zoom intentionally refuses agent-owned pages. Prove
+			// delivery by a *fresh* refusal, not just the absence of movement.
+			const { pageControls } = await state();
+			assert.equal(pageControls.zoomAllowed, false);
+			assert.equal(pageControls.notice, null);
+			assert.equal((await chord("=")).id, B.id);
+			zoomRefusal = await until(async () => {
+				const s = await state();
+				return s.presentation?.tabId === B.tab && s.pageControls.notice;
+			}, "acknowledged B did not receive the native zoom command");
+			assert.equal(zoomRefusal, "Zoom is off for tabs an agent is driving");
+			after = await currentCounters();
+			assert.deepEqual(after, afterReload);
+		}
 		assert.deepEqual(after.u[other], before.u[other]);
 		assert.equal(after.requests[other], before.requests[other]);
+		assert.equal(after.ownerZoom, before.ownerZoom);
 		record(label, {
 			before,
 			afterBack,
 			afterReload,
 			after,
+			zoomRefusal,
 			native: await see(),
 		});
 	};
@@ -1900,7 +2034,33 @@ async function driveCandidate({ A, B, setup }) {
 	await selectRouteA();
 	await normalShortcuts(A, 0, "actionable-a-os-keys-before");
 	await chat();
+	// Keep the original compact window for all the UX cases. R4 instead
+	// needs ordinary A AND B's Ask actionable together: an unrelated compact
+	// sheet must inert chat. Fit the real 1280 CSS-px desktop layout to the
+	// runner's work area (1024 in run 49502386103) using only shell zoom;
+	// browser/index.ts creates each native page in isolated zoom mode.
+	const compact = await currentCounters();
+	const layout = await mainEval(`${w}
+		const bounds = w.getBounds();
+		const area = E.screen.getDisplayMatching(bounds).workArea;
+		const width = Math.min(area.width, 1280);
+		w.setBounds({...bounds, x:area.x, width});
+		w.webContents.setZoomFactor(width / 1280);
+		return {area, bounds:w.getBounds(), zoom:w.webContents.getZoomFactor()};`);
+	await paint();
+	assert.deepEqual(await currentCounters(), {
+		...compact,
+		ownerZoom: layout.zoom,
+	});
+	const { tabs } = await state();
+	for (const tab of [A, B]) {
+		const current = tabs.find((t) => t.tabId === tab.tab);
+		assert.equal(current?.sessionId, SESSION);
+		assert.equal(current.owner, tab === A ? "user" : "agent");
+		assert.equal(current.handedOver, tab === B);
+	}
 	await openCanvasA();
+	record("r4-docked", { layout, dom: await dom(), native: await see() });
 	// A no-op history command would be a false negative with a one-entry page.
 	// Give BOTH competing tabs a real back item before opening the permission UI.
 	await prepareHistory(A);
@@ -1932,6 +2092,11 @@ async function driveCandidate({ A, B, setup }) {
 	}, "real A permission carrier not actionable (cannot prove this phase)");
 	assert.equal(await mediaState(A), "pending");
 	assert.equal(await mediaState(B), "not-requested");
+	await setup.geometry(
+		"r4-a-permission-actionable-before",
+		{ block: BLOCK, cue: `${ASK} ${OPEN}` },
+		B,
+	);
 	await frame("r4-a-permission-actionable-before", A);
 	record("r4-permission-before", {
 		tab: staleA.mediaPermission.tabId,
@@ -2025,6 +2190,11 @@ async function driveCandidate({ A, B, setup }) {
 			(await painted(BLOCK)),
 		"ordinary B prompt did not reappear after acknowledgment",
 	);
+	await setup.geometry(
+		"r4-b-permission-actionable-after",
+		{ block: BLOCK, marker: marker(selected(B)) },
+		B,
+	);
 	await frame("r4-b-permission-actionable-after", B);
 	for (const decision of ["allow", "block"]) {
 		assert.equal(
@@ -2063,6 +2233,17 @@ async function driveCandidate({ A, B, setup }) {
 	});
 	await frame("r4-b-block-rejected", B);
 	await normalShortcuts(B, 1, "actionable-b-os-keys-after", true);
+	// Bracket the suppressed Cmd+= with a positive user-owned zoom on each
+	// side. Do not revoke B or reload A (its media request must survive).
+	await openCanvasA();
+	await pageFocus(A);
+	const beforeZoom = await currentCounters();
+	record("actionable-a-zoom-after", {
+		before: beforeZoom,
+		after: await zoomUserA(beforeZoom),
+		native: await see(),
+	});
+	assert.equal(await mediaState(A), "pending");
 
 	// Now force genuine late replies across two deliberate user cancellations;
 	// the original channel still returns its untouched value when released.
@@ -2106,11 +2287,19 @@ async function driveCandidate({ A, B, setup }) {
 		await arm(scenario.hold);
 		begin = await beginCount();
 		if (scenario.automatic) {
+			await setup.geometry(`r4-before-${scenario.name}`, {
+				composer: COMPOSER,
+			});
 			await click(COMPOSER);
 			assert(post(makeAsk(scenario.name), "live").delivered > 0);
 		} else {
 			post(makeAsk(scenario.name), "replace");
 			await showAsk(scenario.name);
+			await setup.geometry(
+				`r4-before-${scenario.name}`,
+				{ cue: `${ASK} ${OPEN}` },
+				B,
+			);
 			await click(`${ASK} ${OPEN}`);
 		}
 		seq = await nextBegin(begin);
@@ -2169,6 +2358,7 @@ async function driveCandidate({ A, B, setup }) {
 	await openCanvasA();
 	post(makeAsk("target-close"), "replace");
 	await showAsk("target-close");
+	await setup.geometry("r4-before-target-close", { cue: `${ASK} ${OPEN}` }, B);
 	await arm("confirm");
 	begin = await beginCount();
 	await click(`${ASK} ${OPEN}`);

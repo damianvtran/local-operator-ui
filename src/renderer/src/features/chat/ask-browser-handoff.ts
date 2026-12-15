@@ -5,6 +5,7 @@ import {
 	refreshBrowserProjection,
 	subscribeBrowserProjection,
 } from "@features/browser/model/browser-projection-store";
+import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	panelIdentityOfView,
 	useCanonicalSessionsStore,
@@ -27,6 +28,7 @@ import {
 } from "../../../../shared/browser-handoff";
 import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import { readAskAgentPlacement } from "./ask-command-actions";
+import { fleetAskRows } from "./fleet-asks";
 
 /** Lifetime of one accepted live frame or one deliberate Ask Bar gesture.
  * Both go through the focus-preserving native path, never ordinary navigation. */
@@ -334,6 +336,22 @@ const deps = {
 	placement: readAskAgentPlacement,
 	refresh: refreshBrowserProjection,
 	wait: waitForProjectedHandoff,
+	refreshChatAsk: async (
+		sessionId: string,
+		askId: string,
+		signal: AbortSignal,
+	) => {
+		// The painted queue can retain a paused canonical array even after a
+		// newer aggregate has withdrawn it. Read the owner directly, not either
+		// cache. An absent or ambiguous address is not a pending Ask.
+		const rows = fleetAskRows(
+			await desktopResult({ op: "asks.list" }, { signal }),
+		);
+		const owned = rows.filter(
+			(row) => row.session_id === sessionId && row.ask_id === askId,
+		);
+		return owned.length === 1 ? owned[0] : undefined;
+	},
 	begin: (request: BrowserHandoffRequest) => {
 		const api = browserBridge();
 		return browserHandoffAvailable() && api?.beginHandoff
@@ -348,9 +366,9 @@ const deps = {
 	reveal,
 };
 
-/** The two Ask mounts provide their own authoritative rows, but share the exact
- * same compare/open/compare. A fleet click may switch conversations; no other
- * state is queued to run on a later canvas mount or a different tab. */
+/** A live frame, a chat gesture, Fleet and Notifications each have their own
+ * source of truth, but share the same compare/open/compare. Only a Fleet click
+ * may switch conversations; nothing is queued for a later visit. */
 export async function openAskBrowserHandoff(
 	request: {
 		sessionId: string;
@@ -386,7 +404,11 @@ export async function openAskBrowserHandoff(
 	const stamp = ask.created_at;
 	const hasStamp =
 		typeof stamp === "number" && Number.isFinite(stamp) && stamp > 0;
-	if (!target && !hasStamp) return false;
+	// A received live frame has a generation- and connection-fenced reader.
+	// Neither an explicit step selection nor the manual shortcut has that
+	// authority; both need a stamped match across an independent read.
+	const chatGesture = !route && !fleet && (!automatic || automatic.selection);
+	if ((!target || chatGesture) && !hasStamp) return false;
 	const matchesAsk = (current: PendingAsk | undefined) => {
 		// An unstamped legacy row cannot prove it is the same Ask across a read.
 		if (
@@ -543,17 +565,24 @@ export async function openAskBrowserHandoff(
 		}
 		let [chrome, fresh] = await Promise.all([
 			services.refresh(),
-			route
-				? route.refreshAsk()
-				: fleet
-					? fleet.refreshAsk()
-					: Promise.resolve(automatic?.selection ? readAsk() : ask),
+			route?.refreshAsk() ?? fleet?.refreshAsk(),
 		]);
 		check();
-		if (signal.aborted || !inSource() || !stillValid() || !matchesAsk(fresh))
+		if (
+			signal.aborted ||
+			!inSource() ||
+			!stillValid() ||
+			((route || fleet) && !matchesAsk(fresh))
+		)
 			return false;
-		if (automatic && !browserTabForHandoff(chrome, sessionId, target))
+		const confirmChatAsk = async () =>
+			matchesAsk(await services.refreshChatAsk(sessionId, ask.ask_id, signal));
+		if (automatic && !browserTabForHandoff(chrome, sessionId, target)) {
+			// Don't park a known-withdrawn gesture on the projection subscription.
+			if (chatGesture && (!(await confirmChatAsk()) || signal.aborted))
+				return false;
 			chrome = await services.wait(sessionId, target, signal);
+		}
 		if (
 			fleet &&
 			!inOwnerChat() &&
@@ -585,6 +614,10 @@ export async function openAskBrowserHandoff(
 			expectedFence === undefined ||
 			!eligibleForBegin()
 		)
+			return false;
+		// Either the initial projection read or its subscription can arrive late.
+		// Only an owner read *after* the exact tab arrives can authorize begin.
+		if (chatGesture && (!(await confirmChatAsk()) || !eligibleForBegin()))
 			return false;
 		const proof = {
 			surface: target.surface,

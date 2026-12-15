@@ -5,7 +5,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { chordCaption } from "@shared/keymap/keymap-chord";
 import { cn } from "@shared/lib/utils";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { BrowserChrome } from "../hooks/use-browser-chrome";
 
 /** In flow ABOVE browser-content: native WebContentsView paints above all DOM,
@@ -29,8 +29,13 @@ export function BrowserFindRow({
 	useI18nLocale();
 	const find = chrome.state?.pageControls?.find;
 	const tabId = find?.tabId;
-	const active = useRef(chrome.state?.activeTabId);
-	active.current = chrome.state?.activeTabId;
+	const active = useRef(chrome.state);
+	useLayoutEffect(() => {
+		active.current = chrome.state;
+		return () => {
+			active.current = null;
+		};
+	}, [chrome.state]);
 	const platform = navigator.platform.toUpperCase().includes("MAC")
 		? "mac"
 		: "linux";
@@ -65,7 +70,13 @@ export function BrowserFindRow({
 			false,
 			presentation,
 		);
-		if (active.current !== find.tabId) return;
+		// A close can finish after unmount or a new presentation of the same
+		// tab. Native focus checks the receipt too, but DOM focus has no IPC.
+		if (
+			active.current?.activeTabId !== find.tabId ||
+			active.current.presentation?.generation !== presentation?.generation
+		)
+			return;
 		// A native-page Cmd+F must return to that page, not the app document's
 		// stale activeElement (which can still be an old composer/address input).
 		if (returnToPage?.current)
@@ -131,7 +142,14 @@ export function BrowserFindRow({
 						surfaceGround === "surface" ? "bg-elevated" : "bg-surface",
 					)}
 					onChange={(event) =>
-						void chrome.pageControl(find.tabId, "search", event.target.value)
+						void chrome.pageControl(
+							find.tabId,
+							"search",
+							event.target.value,
+							true,
+							false,
+							presentation,
+						)
 					}
 					onKeyDown={(event) => {
 						if (event.nativeEvent.isComposing) return;

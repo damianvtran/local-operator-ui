@@ -842,6 +842,90 @@ test("real loopback fixture refuses credentials and writes and serves canonical 
 		await fixture.close();
 	}
 });
+test("handoff notifications stay read but answerable without admitting a mark-read or an unarmed answer", async () => {
+	const root = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-handoff-"),
+	);
+	const token = "synthetic-handoff-token";
+	const headers = { Authorization: `Bearer ${token}` };
+	const fixture = await startAsksAppFixture({
+		root,
+		port: 0,
+		token,
+		handoff: true,
+	});
+	try {
+		const ask = askFixture();
+		fixture.publishHandoff(ask, "live");
+		const base = `${fixture.url}/v1/desktop`;
+		const session = `${base}/sessions/${ask.session_id}`;
+		const url = `${base}/notifications`;
+		const get = async (path) => {
+			const res = await fetch(path, { headers });
+			assert.equal(res.status, 200);
+			return (await res.json()).result;
+		};
+		const history = (await get(session)).payload.history;
+		assert.equal(history.entries.length, 1);
+		const [prior] = history.entries;
+		assert.equal(prior.type, "message");
+		assert.equal(prior.payload.role, "user");
+		assert.equal(prior.payload.content[0].type, "text");
+		assert(prior.payload.content[0].text.trim());
+		assert.deepEqual(
+			(await get(`${session}/history`)).entries,
+			history.entries,
+		);
+		const list = await get(`${url}?state=all`);
+		const counts = await get(`${url}/count`);
+		const id = `ask:${ask.session_id}:${ask.ask_id}`;
+		assert.equal(list.waiting.length, 1);
+		const [row] = list.waiting;
+		assert.equal(row.id, id);
+		assert.equal(row.ask.status, "open");
+		assert.equal(row.actions.answer, true);
+		assert.equal(row.read, true);
+		assert.equal(row.read_via, "explicit");
+		assert.deepEqual(list.observed, [{ id, revision: row.revision }]);
+		for (const snapshot of [list, counts]) {
+			assert.equal(snapshot.waiting_count, 1);
+			assert.equal(snapshot.waiting_unread_count, 0);
+			assert.equal(snapshot.unread_count, 0);
+			assert.equal(snapshot.high_water, row.seq);
+		}
+		const detail = await get(`${url}/${encodeURIComponent(id)}`);
+		assert.deepEqual(detail.item, row);
+		assert.deepEqual(detail.asks, [ask]);
+		for (const op of ["read", "read", "unread"]) {
+			const res = await fetch(url, {
+				method: "PATCH",
+				headers,
+				body: JSON.stringify({ op, ids: list.observed }),
+			});
+			assert.equal(res.status, 405);
+		}
+		for (const path of [
+			`${session}/answers`,
+			`${url}/watch`,
+			`${base}/radient`,
+		]) {
+			const res = await fetch(path, { method: "POST", headers, body: "{}" });
+			assert.equal(res.status, 405);
+		}
+		assert(
+			!fixture.requests.some(
+				(r) => r.acceptedHandoffRead || r.acceptedHandoffAnswer,
+			),
+		);
+		assert.deepEqual(await get(`${url}?state=all`), list);
+		fixture.publishHandoff(null, "replace");
+		assert.equal((await get(`${url}/count`)).waiting_count, 0);
+		assert.deepEqual((await get(`${url}?state=all`)).waiting, []);
+	} finally {
+		await fixture.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 test("real loopback fixture holds authenticated /v1/desktop/asks in loading, flushes on transition, suppresses loading SSE snapshots, and closes cleanly", async () => {
 	const root = mkdtempSync(
 		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-loading-"),

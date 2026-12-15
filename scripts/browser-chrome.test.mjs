@@ -2812,7 +2812,10 @@ test("both hosts render the page area under the same spinner, so one selector ho
 		},
 	};
 	try {
-		const route = render(el(BrowserPage));
+		const route = render(
+			el(MemoryRouter, { initialEntries: ["/browser"] }, el(BrowserPage)),
+		);
+		const standalone = render(el(BrowserPage));
 		const pane = render(
 			el(BrowserPane, { sessionId: "session:alice", onClose: () => {} }),
 		);
@@ -2820,6 +2823,12 @@ test("both hosts render the page area under the same spinner, so one selector ho
 		const routeSpinner = route.match(spinner)?.[0] ?? null;
 		const paneSpinner = pane.match(spinner)?.[0] ?? null;
 		assert.ok(routeSpinner, `the route has no spinner: ${route.slice(0, 400)}`);
+		assert.equal(
+			standalone.match(spinner)?.[0],
+			routeSpinner,
+			"standalone previews show the same loading state without a router visit",
+		);
+		assert.ok(standalone.includes('data-tour-tag="browser-route"'));
 		assert.equal(
 			paneSpinner,
 			routeSpinner,
@@ -2887,7 +2896,9 @@ test("the pane's scope switch is the pane's own, and the conversation side needs
 			draft.includes("This conversation") && draft.includes("All tabs"),
 			"and the switch still states both scopes rather than disappearing",
 		);
-		const route = render(el(BrowserPage));
+		const route = render(
+			el(MemoryRouter, { initialEntries: ["/browser"] }, el(BrowserPage)),
+		);
 		assert.ok(
 			route.includes("This conversation") === false,
 			"the route has no second scope to offer, so it has no switch",
@@ -4269,8 +4280,8 @@ test("the unavailable sentence is announced and does not name implementation sta
 	);
 	assert.match(
 		surfaceSource,
-		/const onStartPage = browserOwnStateFor\(activeTab, chrome\.pendingUrl\)/,
-		"the surface derives own-state from pendingUrl, not the loading flag",
+		/const onStartPage =\s*!handoff && browserOwnStateFor\(activeTab, chrome\.pendingUrl\);/,
+		"outside a staged handoff, pendingUrl (not loading) decides the start state",
 	);
 	assert.match(
 		surfaceSource,
@@ -4329,7 +4340,8 @@ test("the start/failure page stays non-controllable while an overlay is open (Q3
 	);
 	assert.match(
 		surface,
-		/setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && browserOwnState,\s*\)/,
+		/if \(handoff\) return;[^\n]*\s*chrome\.setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && browserOwnState,\s*layoutFence,\s*\)/,
+		"ordinary visibility carries the layout fence and preserves own-state under overlays; a handoff owns its own visibility",
 	);
 	assert.match(
 		surface,

@@ -1126,9 +1126,13 @@ const CHAT_URL_BUILDERS = {
 		count: 1,
 		why: "the explicit browser attention row click selects and reveals the owning session's browser pane; a stale tab refuses before the switch, not after it",
 	},
-	"src/renderer/src/features/chat/components/chat-page.tsx": {
+	"src/renderer/src/features/chat/ask-browser-handoff.ts": {
 		count: 1,
-		why: "the send path re-pointing the URL once a staged draft's session has materialised - guarded by `activeSessionId === id` in the same expression",
+		why: "read-only route check: the viewed conversation must still own the browser handoff, never a navigation to it",
+	},
+	"src/renderer/src/features/chat/components/chat-page.tsx": {
+		count: 2,
+		why: "the send path re-pointing the URL once a staged draft's session has materialised (guarded by `activeSessionId === id`), and a read-only route comparison restricting live Ask capture to the current chat visit",
 	},
 	"src/renderer/src/features/chat/open-conversation.ts": {
 		count: 2,

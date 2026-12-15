@@ -1010,9 +1010,11 @@ test("the press's report is routed by the LIVE card's identity, at the call site
 	// moved-on sentence for a question still on screen (agent review round 2,
 	// MINOR-3). The effect is what keeps the liveness — it runs inside the commit,
 	// after DOM mutation and before paint — without that hazard.
-	assert.match(
-		code,
+	const effectBody = code.match(
 		/useLayoutEffect\(\(\) => \{\s*\n\s*liveGateKey\.current = gateKey;\s*\n\s*liveOwnerEpoch\.current = canonical\.ownerEpoch;\s*\n\s*\}\);/,
+	)?.[0];
+	assert.ok(
+		effectBody,
 		"both live facts must be written together, inside the commit and not during a render React can discard",
 	);
 	/*
@@ -1022,16 +1024,9 @@ test("the press's report is routed by the LIVE card's identity, at the call site
 	 * assertion is about what is left: any assignment to either ref outside the
 	 * commit is the hazard the layout effect replaces, whatever it looks like.
 	 */
-	const effectBody = code.match(
-		/useLayoutEffect\(\(\) => \{[\s\S]*?\}\);/,
-	)?.[0];
-	assert.ok(
-		effectBody,
-		"the live-fact effect must be findable for this pin to mean anything",
-	);
 	assert.doesNotMatch(
 		code.replace(effectBody, ""),
-		/liveGateKey\.current =|liveOwnerEpoch\.current =/,
+		/\b(?:liveGateKey|liveOwnerEpoch)\s*\.\s*current\s*=(?!=)/,
 		"the live facts must be written inside the commit and nowhere else - a render-body write lands even when React discards the render",
 	);
 	// The frame: the DOM read, the live key against the press's own key, and the

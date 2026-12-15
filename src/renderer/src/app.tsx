@@ -644,6 +644,9 @@ const App: FC = () => {
 	 * and remount the current view under the settings dialog.
 	 */
 	const routeContent = useRoutes(routes, backgroundLocation);
+	// Observe visits only to retract an outstanding handoff, even while the
+	// Browser route is lazy. A Settings visit must dismiss it before the shim
+	// replaces the URL; the view underneath still renders from the background.
 	const actualLocation = useLocation();
 	useLayoutEffect(() => {
 		observeBrowserHandoffRoute(actualLocation.pathname, actualLocation.state);

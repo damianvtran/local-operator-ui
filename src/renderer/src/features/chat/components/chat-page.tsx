@@ -470,10 +470,10 @@ function SessionPanel({
 				location.pathname !== `/chat/${sessionId}`)
 		)
 			return;
-		const visitLabel = `chat Ask visit ${location.key} (${sessionId})`;
-		askView.current = Symbol(visitLabel);
+		// A new router visit, even to the same path, invalidates queued work.
+		askView.current = Symbol();
 		const invalidate = () => {
-			askView.current = Symbol(visitLabel);
+			askView.current = Symbol();
 			recheckHandoff();
 		};
 		const hidden = () => {
@@ -501,7 +501,7 @@ function SessionPanel({
 			window.removeEventListener("blur", invalidate);
 			document.removeEventListener("visibilitychange", hidden);
 		};
-	}, [draftKey, location.key, location.pathname, recheckHandoff, sessionId]);
+	}, [draftKey, location, recheckHandoff, sessionId]);
 	const captureLiveAsks = useCallback(() => {
 		const view = askView.current;
 		const selection = canvasSelectionRevision();

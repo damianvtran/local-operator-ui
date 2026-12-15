@@ -1,4 +1,5 @@
 import { useBrowserProjectionStore } from "@features/browser/model/browser-projection-store";
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
@@ -89,9 +90,9 @@ function LiveHandoffButton({
 		return null;
 
 	// Keep the cue behind the exact same eligibility checks as the action. The
-	// parsed origin is canonical. Never show arbitrary page text, the URL or
-	// the allocation proof. A tab number distinguishes even same-host twins.
-	const hostname = new URL(target.origin).hostname;
+	// parsed origin preserves non-default ports without exposing page text,
+	// credentials, paths or the proof. Match the number on both tab strips.
+	const host = new URL(target.origin).host;
 	const inCanvas = action.presentation !== "route";
 	const Icon = inCanvas ? PanelRightOpen : AppWindow;
 
@@ -162,6 +163,7 @@ function LiveHandoffButton({
 					className={cn(
 						"block min-w-0 font-normal",
 						!isDisabled && "text-ink-muted",
+						USER_CONTENT_CLASS,
 					)}
 				>
 					{inCanvas && (
@@ -175,13 +177,11 @@ function LiveHandoffButton({
 						dir="ltr"
 						className={inBar ? "font-mono text-mono-sm" : undefined}
 					>
-						{hostname}
+						{host}
+					</bdi>{" "}
+					<bdi dir="ltr" className="whitespace-nowrap font-mono text-mono-sm">
+						#{target.tabId}
 					</bdi>
-					{inBar && (
-						<bdi dir="ltr" className="ms-1 font-mono text-mono-sm">
-							#{target.tabId}
-						</bdi>
-					)}
 				</span>
 			</span>
 		</Button>

@@ -1992,17 +1992,26 @@ for (const surface of ["pane", "fleet"]) {
 	);
 }
 
-function assertBrowserHandoffCue(button, hostname, presentation) {
+function assertBrowserHandoffCue(button, host, tab, presentation) {
 	assert.equal(button?.tagName, "BUTTON");
 	assert.equal(button.tabIndex, 0);
+	assert.equal(button.disabled, false);
 	assert.equal(button.getAttribute("aria-label"), null);
 	assert.equal(button.title, "");
-	assert.equal(button.querySelector('bdi[dir="ltr"]')?.textContent, hostname);
+	assert.deepEqual(
+		Array.from(
+			button.querySelectorAll('bdi[dir="ltr"]'),
+			(run) => run.textContent,
+		),
+		[host, `#${tab.tabId}`],
+	);
 	const canvas = presentation === "canvas";
 	assert.equal(
 		button.textContent,
-		`Open in browser ${canvas ? "Canvas · " : ""}${hostname}`,
+		`Open in browser ${canvas ? "Canvas · " : ""}${host} #${tab.tabId}`,
 	);
+	for (const privateValue of [tab.browserHandoff.key, tab.title, tab.url])
+		assert.ok(!button.outerHTML.includes(privateValue));
 	const icon = canvas ? "panel-right-open" : "app-window";
 	assert.equal(
 		button.querySelector(`svg.lucide-${icon}`)?.getAttribute("aria-hidden"),
@@ -2010,26 +2019,42 @@ function assertBrowserHandoffCue(button, hostname, presentation) {
 	);
 }
 
+function assertHandoffTab(button, tab) {
+	assert.equal(button?.getAttribute("role"), "tab");
+	const label = button.querySelector(
+		"[data-right-canvas-tab-label], [data-browser-tab-label]",
+	);
+	const number = button.querySelector('bdi[dir="ltr"]');
+	assert.equal(number?.textContent, `#${tab.tabId}`);
+	assert.equal(number.closest('[aria-hidden="true"]'), null);
+	assert.equal(label?.textContent, tab.title, "only the title is ellipsized");
+	assert.equal(label.dir, "auto");
+	const name = button.getAttribute("aria-label") ?? button.textContent;
+	assert.ok(name.includes(`#${tab.tabId}`) && name.includes(tab.title));
+	assert.ok(!button.outerHTML.includes(tab.browserHandoff.key));
+}
+
 test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follow only the authoritative Ask instance", async (t) => {
 	const other = "bbbbbbbbbbb2";
-	const hostname = "fixture.test";
+	const host = "fixture.test:8443";
 	const target = {
 		surface: "ui:7",
-		origin: `https://${hostname}`,
+		origin: `https://${host}`,
 		key: "a".repeat(64),
 	};
 	const tab = {
 		tabId: 7,
 		sessionId: SESSION,
+		owner: "agent",
 		title: "Synthetic tab",
 		url: `${target.origin}/sign-in`,
 		browserHandoff: { origin: target.origin, key: target.key },
 	};
 	const otherTab = {
+		...tab,
 		tabId: 8,
-		sessionId: SESSION,
-		title: "Decoy",
 		url: `${target.origin}/previous`,
+		browserHandoff: { origin: target.origin, key: "e".repeat(64) },
 	};
 	const decoyProjection = {
 		tabs: [tab, otherTab],
@@ -2064,7 +2089,12 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	let readBrowserState = currentBrowserState;
 	let onRect = () => {};
 	const requests = new Map();
-	let rows = [ask];
+	const twin = {
+		...ask,
+		ask_id: "a-twin",
+		browser_handoff: { surface: "ui:8", ...otherTab.browserHandoff },
+	};
+	let rows = [ask, twin];
 	let draftCache;
 	let width = 0;
 	const rect = { x: 20, y: 60, width: 500, height: 400 };
@@ -2319,13 +2349,20 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 			},
 		};
 		await render();
-		await see(() => handoff() && field());
-		assertBrowserHandoffCue(handoff(), hostname, "canvas");
+		const cueFor = (row) =>
+			shell.querySelector(
+				`[data-lo-ask-row="${row.ask_id}"] [data-lo-ask-browser-handoff]`,
+			);
+		await see(() => cueFor(ask) && cueFor(twin) && field());
+		assertBrowserHandoffCue(cueFor(ask), host, tab, "canvas");
+		assertBrowserHandoffCue(cueFor(twin), host, otherTab, "canvas");
+		await setRows([ask]);
+		await see(() => cueFor(ask) && !cueFor(twin));
 		await act(async () =>
 			publishBrowserState({ ...decoyProjection, tabs: [otherTab] }),
 		);
 		await see(() => field() && !handoff());
-		assert.ok(!shell.textContent.includes(hostname));
+		assert.ok(!shell.textContent.includes("fixture.test"));
 		await act(async () => publishBrowserState(decoyProjection));
 		await see(handoff);
 		assert.deepEqual(traffic, [], "rendering the fleet card is not a press");
@@ -2598,6 +2635,12 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 				const start = await stageWithNeighbor(true);
 				await frame();
 				assert.equal(pending.length, start.requests + 1);
+				for (const row of [tab, otherTab]) {
+					const button = shell.querySelector(
+						`[data-right-canvas-tab="browser:${row.tabId}"] [role="tab"]`,
+					);
+					assertHandoffTab(button, row);
+				}
 				await act(async () => {
 					browserState = { ...browserState, activeTabId: tab.tabId };
 					for (const observer of stateObservers) observer();
@@ -2706,8 +2749,13 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		await t.test(
 			"a native menu opened before the receipt cannot close the guarded native tab",
 			async () => {
-				const left = { ...otherTab, tabId: 6, title: "Left" };
-				const right = { ...otherTab, tabId: 9, title: "Right", failed: true };
+				const ordinary = {
+					...otherTab,
+					browserHandoff: undefined,
+					owner: "user",
+				};
+				const left = { ...ordinary, tabId: 6, title: "Left" };
+				const right = { ...ordinary, tabId: 9, title: "Right", failed: true };
 				const browserTabs = [left, otherTab, { ...tab, failed: true }, right];
 				const cases = [
 					["close-others", [6, 9], [8]],
@@ -2823,24 +2871,31 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 });
 
 test("dashboard Ask row and detail independently open the same existing tab in the full Browser route", async (t) => {
-	const hostname = "handoff.example.test";
+	const host = "handoff.example.test:8443";
 	const proof = {
 		surface: "ui:12",
-		origin: `https://${hostname}:8443`,
+		origin: `https://${host}`,
 		key: "c".repeat(64),
 	};
 	const tab = {
 		tabId: 12,
 		sessionId: SESSION,
+		owner: "agent",
 		title: "Exact synthetic browser page",
-		url: `https://fixture-user@${hostname}:8443/read?fixture=query#fragment`,
+		url: `https://fixture-user@${host}/read?fixture=query#fragment`,
 		browserHandoff: { key: proof.key, origin: proof.origin },
 	};
 	const neighbor = {
+		...tab,
 		tabId: 13,
-		sessionId: SESSION,
-		title: "Neighbor",
-		url: "https://decoy.example.test/",
+		url: `${proof.origin}/neighbor`,
+		browserHandoff: { origin: proof.origin, key: "f".repeat(64) },
+	};
+	const ordinary = {
+		...tab,
+		tabId: 14,
+		owner: "user",
+		browserHandoff: undefined,
 	};
 	const previousBounds = window.HTMLElement.prototype.getBoundingClientRect;
 	const previousApi = window.api;
@@ -2863,7 +2918,7 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 				const listeners = new Set();
 				let request;
 				let chrome = {
-					tabs: [tab, neighbor],
+					tabs: [neighbor, tab, ordinary],
 					activeTabId: neighbor.tabId,
 					url: neighbor.url,
 					canGoBack: false,
@@ -2927,19 +2982,53 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 					browser,
 					seed: (rows) => {
 						rows[0].browser_handoff = proof;
+						rows[1].browser_handoff = {
+							surface: "ui:13",
+							...neighbor.browserHandoff,
+						};
 					},
 				});
 				try {
-					const source = () =>
+					const source = (askId = "a-1111") =>
 						surface === "detail"
-							? view.card("a-1111")
+							? view.card(askId)
 							: view.container.querySelector(
-									`[data-notification-row="${itemId}"]`,
+									`[data-notification-row="ask:${SESSION}:${askId}"]`,
 								);
-					const action = () =>
-						source()?.querySelector("[data-lo-ask-browser-handoff]");
-					assert.equal(await view.settle(action), true);
-					assertBrowserHandoffCue(action(), hostname, "route");
+					const action = (askId) =>
+						source(askId)?.querySelector("[data-lo-ask-browser-handoff]");
+					assert.equal(
+						await view.settle(() => action() && action("a-2222")),
+						true,
+					);
+					assertBrowserHandoffCue(action(), host, tab, "route");
+					assertBrowserHandoffCue(action("a-2222"), host, neighbor, "route");
+					const keyOnFocus = async (key) => {
+						const event = new window.KeyboardEvent("keydown", {
+							key,
+							bubbles: true,
+							cancelable: true,
+						});
+						await act(async () => document.activeElement.dispatchEvent(event));
+						return event;
+					};
+					if (surface === "row") {
+						const shortcuts = view.container.querySelectorAll(
+							"[data-notification-row] [data-lo-ask-browser-handoff]",
+						);
+						assert.equal(shortcuts.length, 2);
+						// Flush the roving focus effect before sending the key. Dispatching
+						// directly on a button would mask the row stealing its focus.
+						await act(async () => shortcuts[1].focus());
+						assert.ok(document.activeElement === shortcuts[1]);
+						assert.equal(shortcuts[1].closest('[role="row"]').tabIndex, 0);
+						assert.ok((await keyOnFocus("ArrowUp")).defaultPrevented);
+						assert.ok(
+							document.activeElement === shortcuts[0].closest('[role="row"]'),
+						);
+					}
+					await act(async () => action().focus());
+					assert.ok(document.activeElement === action());
 					const publishTabs = (tabs) =>
 						act(async () => {
 							chrome = { ...chrome, tabs };
@@ -2957,34 +3046,36 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 						true,
 						"a changed tab identity removes the shortcut without hiding the Ask",
 					);
-					assert.ok(!source().textContent.includes(hostname));
-					await publishTabs([tab, neighbor]);
+					assert.ok(!source().textContent.includes("handoff.example.test"));
+					assertBrowserHandoffCue(action("a-2222"), host, neighbor, "route");
+					await publishTabs([neighbor, tab, ordinary]);
 					assert.equal(await view.settle(action), true);
 					assert.deepEqual(
 						calls,
 						[],
 						"rendering an outstanding item is not an open",
 					);
+					await act(async () => action().focus());
+					assert.ok(document.activeElement === action());
+					assertBrowserHandoffCue(document.activeElement, host, tab, "route");
 					if (surface === "row") {
-						action().focus();
-						const enter = new window.KeyboardEvent("keydown", {
-							key: "Enter",
-							bubbles: true,
-							cancelable: true,
-						});
-						await act(async () => action().dispatchEvent(enter));
-						assert.equal(
-							enter.defaultPrevented,
-							false,
-							"grid did not intercept the button's Enter",
-						);
-						assert.equal(
-							view.pane(),
-							null,
-							"Enter did not also open the detail row",
-						);
+						for (const key of [" ", "Enter"]) {
+							const event = await keyOnFocus(key);
+							assert.equal(
+								event.defaultPrevented,
+								false,
+								"grid did not intercept activation",
+							);
+							assert.equal(
+								view.pane(),
+								null,
+								"activation did not also open detail",
+							);
+							assert.equal(source().getAttribute("aria-selected"), "false");
+						}
 					}
-					await view.press(action()); // jsdom does not synthesize native keyboard clicks.
+					assert.ok(document.activeElement === action());
+					await view.press(document.activeElement); // jsdom does not synthesize native keyboard clicks.
 					assert.equal(
 						await view.settle(() => calls.some(([kind]) => kind === "confirm")),
 						true,
@@ -2994,6 +3085,18 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 					);
 					assert.equal(view.pane(), null);
 					assert.equal(chrome.activeTabId, tab.tabId);
+					const stripTab = (row) =>
+						view.container.querySelector(
+							`[data-tab-id="${row.tabId}"] [role="tab"]`,
+						);
+					assert.ok(
+						await view.settle(
+							() => stripTab(tab)?.getAttribute("aria-selected") === "true",
+						),
+					);
+					assertHandoffTab(stripTab(tab), tab);
+					assertHandoffTab(stripTab(neighbor), neighbor);
+					assert.equal(stripTab(ordinary)?.textContent, ordinary.title);
 					assert.deepEqual(calls, [
 						["begin", "route", SESSION, proof],
 						["present", true, "route", true],

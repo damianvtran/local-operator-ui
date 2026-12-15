@@ -740,7 +740,11 @@ test("the key comparison is length-safe and exact", () => {
 
 test("an agent tab never becomes the active tab, and a user tab does", () => {
 	const { registry, views } = makeRegistry();
+	let selections = 0;
+	registry.beforeSelection = () => selections++;
 	const user = registry.create({ owner: "user" });
+	assert.equal(registry.selectionRevision, 1);
+	assert.equal(selections, 1);
 	assert.equal(
 		registry.activeTab?.tabId,
 		user.tabId,
@@ -752,11 +756,17 @@ test("an agent tab never becomes the active tab, and a user tab does", () => {
 		user.tabId,
 		"an agent open must not steal the active tab (design 11.4)",
 	);
+	assert.equal(registry.selectionRevision, 1);
+	const background = registry.create({ owner: "user", activate: false });
+	assert.equal(registry.activeTab?.tabId, user.tabId);
+	assert.equal(registry.selectionRevision, 1);
+	assert.equal(selections, 1, "neither background open announces a selection");
 	// Only the ACTIVE tab is visible; the background one keeps its own bounds but
 	// paints nothing, which is what stops an agent's page covering the app's UI.
 	registry.setContentRect({ x: 0, y: 0, width: 800, height: 600 });
 	assert.equal(views.get(user.tabId)?.visibility.at(-1), true);
 	assert.equal(views.get(agent.tabId)?.visibility.at(-1), false);
+	assert.equal(views.get(background.tabId)?.visibility.at(-1), false);
 	assert.equal(views.get(user.tabId)?.bounds.at(-1)?.width, 800);
 	registry.setViewVisible(false);
 	assert.equal(
@@ -2262,6 +2272,7 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 	const clearedActivations = [];
 	const clearedArms = [];
 	registry.ownerChanged = replay(changed[1], {
+		invalidateHandoff: (tabId) => host.invalidateBrowserHandoff(tabId),
 		engagement: { clear: () => {} },
 		// What the tab's page opened was the departing driver's news
 		// (`opened_tabs`): the wiring drops it on every change of owner.
@@ -3319,6 +3330,7 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 		{ mediaPermission: (id) => permissions.get(id) },
 		presentView,
 	);
+	registry.beforeSelection = () => host.invalidateBrowserHandoff();
 	const sessionId = "synthetic-ask-owner";
 	const target = registry.create({ owner: "agent", sessionId });
 	const prior = registry.create({ owner: "user" });
@@ -3369,6 +3381,7 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 		headless: true,
 		host: () => host,
 		onTrustedTabSelection: (id) => performed.push(["selected", id]),
+		focusPage: () => performed.push(["focus", registry.activeTab?.tabId]),
 		clearData: async () => {},
 		log: () => {},
 		mediaPermission: {
@@ -3476,6 +3489,16 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 		const started = request();
 		const ticket = invoke("begin-handoff", started);
 		assert.ok(ticket);
+		for (const options of [
+			{ owner: "agent", sessionId },
+			{ owner: "user", activate: false },
+		]) {
+			const background = registry.create(options);
+			assert.equal(background.presented, false);
+			assert.equal(registry.activeTab.tabId, prior.tabId);
+			assert.equal(registry.selectionRevision, started.expectedSelection);
+			assert.equal(host.browserHandoffPending, true);
+		}
 		assert.deepEqual(
 			[...attached],
 			[],
@@ -3611,6 +3634,42 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 			[prior.view],
 			"ordinary acknowledged geometry remains usable",
 		);
+
+		// The receipt on the invoke itself must be usable once, but never
+		// after navigation or even a deliberate reselection of that same row.
+		const next = registry.create({ owner: "user", activate: false });
+		const initial = host.browserPresentation();
+		assert.equal(
+			invoke("close-tab", next.tabId, initial),
+			false,
+			"a valid page stamp cannot close a different tab",
+		);
+		const selected = invoke("activate-tab", next.tabId, true, initial);
+		assert.equal(selected.presentation.tabId, next.tabId);
+		assert.equal(invoke("close-tab", next.tabId, initial), false);
+		const closed = invoke("close-tab", next.tabId, selected.presentation);
+		assert.equal(closed.handoffSelection, selected.handoffSelection + 1);
+		const successor = closed.presentation;
+		assert.equal(successor.tabId, registry.activeTab.tabId);
+		invoke("focus-page", successor);
+		assert.deepEqual(performed.splice(0), [
+			["selected", next.tabId],
+			["focus", successor.tabId],
+		]);
+		for (const interrupt of [
+			() => host.browserNavigationStarted(successor.tabId),
+			() => registry.bumpEpoch(successor.tabId, false),
+			() => registry.bumpEpoch(successor.tabId),
+			() => host.activateTab(successor.tabId),
+		]) {
+			const old = host.browserPresentation();
+			interrupt();
+			invoke("focus-page", old);
+			assert.equal(invoke("close-tab", successor.tabId, old), false);
+			assert.equal(invoke("activate-tab", prior.tabId, true, old), false);
+			assert.equal(registry.activeTab.tabId, successor.tabId);
+			assert.deepEqual(performed, []);
+		}
 	} finally {
 		unregisterBrowserIpc();
 	}

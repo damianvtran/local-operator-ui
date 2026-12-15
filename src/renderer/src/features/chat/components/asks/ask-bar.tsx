@@ -589,12 +589,14 @@ export const AskBar: FC<AskBarProps> = memo(
 			],
 		);
 
+		// Only explicit navigation (including Enter) uses this path. A timed
+		// advance or retry moves the cursor without selecting a browser target.
 		const goToStep = useCallback(
-			(nextIndex: number, deliberate = false) => {
+			(nextIndex: number) => {
 				cancelAutoAdvance();
 				if (steps.length === 0) return;
 				const clamped = Math.max(0, Math.min(nextIndex, steps.length - 1));
-				if (deliberate) activateStep(steps[clamped]);
+				activateStep(steps[clamped]);
 				setStepCursor({
 					index: clamped,
 					stepKey: steps[clamped].stepKey,
@@ -604,11 +606,11 @@ export const AskBar: FC<AskBarProps> = memo(
 		);
 
 		const handlePrev = useCallback(() => {
-			goToStep(safeStepIndex - 1, true);
+			goToStep(safeStepIndex - 1);
 		}, [goToStep, safeStepIndex]);
 
 		const handleNext = useCallback(() => {
-			goToStep(safeStepIndex + 1, true);
+			goToStep(safeStepIndex + 1);
 		}, [goToStep, safeStepIndex]);
 
 		/*
@@ -906,10 +908,9 @@ export const AskBar: FC<AskBarProps> = memo(
 						? event.key === "ArrowLeft"
 						: event.key === "ArrowRight";
 					if (forward) {
-						if (safeStepIndex < steps.length - 1)
-							goToStep(safeStepIndex + 1, true);
+						if (safeStepIndex < steps.length - 1) goToStep(safeStepIndex + 1);
 					} else if (safeStepIndex > 0) {
-						goToStep(safeStepIndex - 1, true);
+						goToStep(safeStepIndex - 1);
 					}
 					return;
 				}

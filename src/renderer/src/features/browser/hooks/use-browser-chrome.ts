@@ -373,6 +373,11 @@ export function lastDeliveredContentRect(): ContentRect | null {
 	return lastDeliveredRect === null ? null : { ...lastDeliveredRect };
 }
 
+/** A stamped tab command needs main's synchronous post-mutation snapshot,
+ * not a later refresh that might already describe someone else's selection.
+ * Unstamped strip/legacy callers keep the ordinary acceptance boolean. */
+export type BrowserSelectionReply = boolean | BrowserChromeState;
+
 export interface BrowserChrome {
 	/** The projection main publishes: the tab strip, the URL bar and the pending
 	 * requests all render from this ONE read (see `useBrowserProjection`). */
@@ -468,7 +473,7 @@ export interface BrowserChrome {
 	closeTab: (
 		tabId: number,
 		presentation?: BrowserPresentationIdentity,
-	) => Promise<boolean>;
+	) => Promise<BrowserSelectionReply>;
 	/**
 	 * Close several tabs as ONE intent (design R5).
 	 *
@@ -491,7 +496,7 @@ export interface BrowserChrome {
 		tabId: number,
 		trusted?: boolean,
 		presentation?: BrowserPresentationIdentity,
-	) => Promise<void>;
+	) => Promise<BrowserSelectionReply>;
 	/** `expectedTabId` is the tab the address draft belongs to. Main refuses the
 	 * navigation when that is no longer the active tab, so a commit that raced a
 	 * tab switch cannot load the new tab with the old draft. */
@@ -608,7 +613,7 @@ export interface BrowserChrome {
 		tabId: number,
 		id: string,
 		presentation: BrowserPresentationIdentity,
-	) => Promise<void>;
+	) => Promise<boolean>;
 }
 
 export interface BrowserProjection {
@@ -819,6 +824,25 @@ export function useBrowserChrome(): BrowserChrome {
 		[run],
 	);
 
+	const runSelection = useCallback(
+		async (
+			action: () => Promise<unknown> | undefined,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<BrowserSelectionReply> => {
+			let reply: unknown;
+			const ran = await run(async () => {
+				reply = await action();
+			});
+			if (!ran || reply === false) return false;
+			if (!presentation) return true;
+			// As with browser-state, IPC returns chromeState(). A missing or
+			// legacy reply cannot authorize focus or the next queued key.
+			const state = reply as BrowserChromeState | null;
+			return state?.presentation && Array.isArray(state.tabs) ? state : false;
+		},
+		[run],
+	);
+
 	/** Clear the band's error. The one explicit dismissal, so a refusal the user
 	 * has read does not sit there until something else happens to succeed. */
 	const dismissError = useCallback((): void => {
@@ -959,17 +983,16 @@ export function useBrowserChrome(): BrowserChrome {
 					return null;
 				}
 			},
-			closeTab: async (tabId, presentation) => {
-				if (!api) return false;
-				let accepted = false;
-				const ran = await run(async () => {
-					accepted = (await api.closeTab(tabId, presentation)) !== false;
-				});
-				return ran && accepted;
-			},
+			closeTab: (tabId, presentation) =>
+				api
+					? runSelection(() => api.closeTab(tabId, presentation), presentation)
+					: Promise.resolve(false),
 			closeTabs: (intent) => run(() => api?.closeTabs(intent)),
 			activateTab: (tabId, trusted, presentation) =>
-				runVoid(() => api?.activateTab(tabId, trusted, presentation)),
+				runSelection(
+					() => api?.activateTab(tabId, trusted, presentation),
+					presentation,
+				),
 			navigate: (url, expectedTabId) => {
 				// Recorded before the intent is sent, KEYED TO THE ACTIVE TAB (F3): the reply
 				// may take a while (the tab has to load), the point of the note is to cover
@@ -1093,8 +1116,15 @@ export function useBrowserChrome(): BrowserChrome {
 				});
 				return accepted;
 			},
-			openMediaSystemSettings: (tabId, id, presentation) =>
-				runVoid(() => api?.openMediaSystemSettings(tabId, id, presentation)),
+			openMediaSystemSettings: async (tabId, id, presentation) => {
+				let accepted = false;
+				await runVoid(async () => {
+					accepted =
+						(await api?.openMediaSystemSettings(tabId, id, presentation)) ===
+						true;
+				});
+				return accepted;
+			},
 			openPasskeyNotice: (tabId, at) =>
 				runVoid(async () => {
 					const answer = await api?.openPasskeyNotice(tabId, at);
@@ -1154,6 +1184,7 @@ export function useBrowserChrome(): BrowserChrome {
 			refresh,
 			run,
 			runVoid,
+			runSelection,
 			setContentRect,
 			setViewVisible,
 			api,

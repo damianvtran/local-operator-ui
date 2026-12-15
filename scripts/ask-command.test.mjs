@@ -602,6 +602,7 @@ const handoffAsk = (changes = {}) => ({
 	ask_id: "a-browser",
 	session_id: handoffOwner,
 	status: "open",
+	created_at: 1_760_000_000_000,
 	expires_at: Date.now() + 60000,
 	questions: [{ id: "done", question: "Synthetic browser step" }],
 	browser_handoff: handoff,
@@ -631,6 +632,7 @@ function handoffPress() {
 	const services = {
 		view: () => current.view,
 		placement: () => current.placement,
+		refreshChatAsk: async () => ({ ...ask }),
 		refresh: async () => ({
 			activeTabId: current.activeTabId,
 			handoffSelection: 0,
@@ -751,7 +753,7 @@ test("Ask browser handoff refuses unknown/remote owners, replaced tabs, and stal
 			current.ask = handoffAsk({ created_at: 10 });
 		},
 		(current) => {
-			current.ask = { ...current.ask }; // No stamp to correlate this new row.
+			current.ask = { ...current.ask, created_at: undefined };
 		},
 		(current) => {
 			current.view = { path: "/browser", conversationId: handoffOwner };
@@ -787,6 +789,61 @@ test("Ask browser handoff refuses unknown/remote owners, replaced tabs, and stal
 			compile.toString(),
 		);
 		assert.deepEqual(calls, []);
+	}
+});
+
+test("manual chat shortcut validates the painted Ask after projection and before native begin", async () => {
+	for (const mode of [
+		"withdrawn",
+		"unstamped",
+		"superseded",
+		"rebound",
+		"owner offline",
+		"left during read",
+		"settled during read",
+		"current",
+	]) {
+		const { request, services, current, calls } = handoffPress();
+		if (mode === "unstamped") request.ask.created_at = undefined;
+		const refresh = services.refresh;
+		services.refresh = async () => {
+			const projection = await refresh();
+			calls.push("projected");
+			return projection;
+		};
+		services.refreshChatAsk = async (owner, id) => {
+			calls.push([owner, id]);
+			const fresh = { ...request.ask };
+			if (mode === "withdrawn") return undefined;
+			if (mode === "superseded") fresh.created_at += 1;
+			if (mode === "rebound")
+				fresh.browser_handoff = { ...handoff, key: "b".repeat(64) };
+			if (mode === "owner offline") throw new Error("unavailable");
+			if (mode === "left during read")
+				current.view = { path: "/chat/other", conversationId: "other" };
+			if (mode === "settled during read") current.ask = undefined;
+			return fresh;
+		};
+		const begin = services.begin;
+		services.begin = (reservation) => {
+			calls.push("begin");
+			return begin(reservation);
+		};
+		services.reveal = async () => {
+			calls.push("reveal");
+			return true;
+		};
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			mode === "current",
+			mode,
+		);
+		const expected =
+			mode === "unstamped"
+				? []
+				: ["projected", [handoffOwner, request.ask.ask_id]];
+		if (mode === "current") expected.push("begin", "reveal");
+		assert.deepEqual(calls, expected, mode);
 	}
 });
 
@@ -1638,6 +1695,12 @@ test("fresh automatic Ask and browser proof may arrive in either order; later ch
 					invalidate = fn;
 					return () => {};
 				},
+			};
+			// A fresh frame is already fenced by its live reader. A delayed
+			// aggregate must not prevent it from revealing the exact tab.
+			services.refreshChatAsk = async () => {
+				calls.push(["unexpected aggregate read"]);
+				return undefined;
 			};
 			services.cancel = (...args) => cancels.push(args);
 			if (mode === "ask-first" || mode === "later-selection") {

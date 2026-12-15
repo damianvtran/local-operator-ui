@@ -93,7 +93,7 @@ async function mounted(fn) {
 		const { createRoot } = await import("react-dom/client");
 		root = createRoot(document.getElementById("mount"));
 		const calls = { decide: [], settings: [], focus: 0 };
-		const render = (view) =>
+		const render = (view, openSettings = async () => true) =>
 			act(async () =>
 				root.render(
 					React.createElement(mod.exports.BrowserMediaPermissionPrompt, {
@@ -102,7 +102,10 @@ async function mounted(fn) {
 							calls.decide.push([v.kind, decision, trusted]);
 							return undefined;
 						},
-						onOpenSystemSettings: (v) => calls.settings.push(v.id),
+						onOpenSystemSettings: (v) => {
+							calls.settings.push(v.id);
+							return openSettings(v);
+						},
 						onReturnFocus: () => calls.focus++,
 					}),
 				),
@@ -203,7 +206,23 @@ test("U6/D3: the system-blocked state offers Open System Settings and says a res
 		assert.deepEqual(calls.settings, ["s-1"]);
 		assert.equal(calls.focus, 0, "a pointer click keeps its own focus");
 		await click(dom, button("Open System Settings"), 0);
+		assert.deepEqual(calls.settings, ["s-1", "s-1"]);
 		assert.equal(calls.focus, 1, "a keyboard activation returns focus");
+	});
+});
+
+test("a stale System Settings notice never returns focus while waiting or after refusal", async () => {
+	await mounted(async ({ dom, render, calls }) => {
+		const receipt = Promise.withResolvers();
+		const view = promptView(["video"], { kind: "system-blocked", id: "s-2" });
+		await render(view, () => receipt.promise);
+		await click(dom, button("Open System Settings"), 0);
+		assert.deepEqual(calls.settings, ["s-2"]);
+		assert.equal(calls.focus, 0, "a click is not the host's acknowledgement");
+		await render(null);
+		await act(async () => receipt.resolve(false));
+		assert.equal(calls.focus, 0, "the stale request was refused");
+		assert.deepEqual(calls.decide, [], "opening settings is never a grant");
 	});
 });
 

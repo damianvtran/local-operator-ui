@@ -336,6 +336,33 @@ export async function startAsksAppFixture({
 			: handoff
 				? handoffAsks
 				: [mode === "long" ? longAsk : ask];
+	// A handoff happens in an existing conversation. An empty journal instead
+	// mounts the New Chat greeting below the Ask, pushing the composer off the
+	// compact viewport. Serve the same prior message on snapshot and reconcile.
+	const entriesFor = (id) =>
+		handoff && id === ASK_SESSION_IDS[0]
+			? [
+					{
+						id: "ci-handoff-request",
+						ts: now / 1000,
+						type: "message",
+						payload: {
+							role: "user",
+							content: [{ type: "text", text: "Check the demo sign-in page." }],
+						},
+					},
+				]
+			: [];
+	const snapshotFor = (id) => {
+		const frame = sessionSnapshot(
+			id,
+			currentAsks(),
+			sequence,
+			CLAIMLESS_MODES.has(mode),
+		);
+		frame.payload.history.entries = entriesFor(id);
+		return frame;
+	};
 	const notificationFor = (row) => ({
 		id: `ask:${row.session_id}:${row.ask_id}`,
 		source: "ask",
@@ -344,10 +371,12 @@ export async function startAsksAppFixture({
 		excerpt: row.questions[0].question,
 		created_at: row.created_at,
 		updated_at: row.created_at,
-		seq: 1,
+		seq: sequence,
 		revision: 1,
-		read: false,
-		read_via: null,
+		// Detail explicitly marks an unread item read. Start with a previously
+		// read, still-open Ask so even that PATCH is forbidden in the proof.
+		read: true,
+		read_via: "explicit",
 		dismissed: false,
 		repeat_count: 1,
 		session: { id: row.session_id, title: sessions[0].name, live: true },
@@ -370,7 +399,7 @@ export async function startAsksAppFixture({
 		const rows = currentAsks();
 		const frame = stream.snapshotted
 			? sessionFrontendReplace(stream.id, rows, sequence, claimless)
-			: sessionSnapshot(stream.id, rows, sequence, claimless);
+			: snapshotFor(stream.id);
 		stream.res.write(`data: ${JSON.stringify(frame)}\n\n`);
 		if (handoff && !stream.snapshotted && stream.id === ASK_SESSION_IDS[0]) {
 			handoffFrames.push({
@@ -516,7 +545,15 @@ export async function startAsksAppFixture({
 			applyMode(next);
 			return json(envelope({ mode }));
 		}
-		if (req.method === "POST" && path.endsWith("/watch"))
+		if (
+			req.method === "POST" &&
+			path.endsWith("/watch") &&
+			(!handoff ||
+				ASK_SESSION_IDS.some(
+					(id) => path === `/v1/desktop/sessions/${id}/watch`,
+				))
+		) {
+			if (handoff) request.acceptedHandoffRead = "watch";
 			return json(
 				envelope({
 					ok: true,
@@ -524,6 +561,7 @@ export async function startAsksAppFixture({
 					watch_ttl_seconds: 60,
 				}),
 			);
+		}
 		/*
 		 * The Radient proxy the renderer actually calls (`POST /v1/desktop/radient`,
 		 * the control plane's narrow door to account/credits/usage/agents). It is a
@@ -539,7 +577,8 @@ export async function startAsksAppFixture({
 			for await (const chunk of req) chunks.push(chunk);
 			const operation = JSON.parse(Buffer.concat(chunks).toString() || "{}")
 				?.control?.operation;
-			if (READ_RADIENT_OPERATIONS.has(operation))
+			if (READ_RADIENT_OPERATIONS.has(operation)) {
+				if (handoff) request.acceptedHandoffRead = operation;
 				return json(
 					envelope({
 						data: {
@@ -548,6 +587,7 @@ export async function startAsksAppFixture({
 						},
 					}),
 				);
+			}
 			return json(
 				{
 					detail: `Fixture models no radient operation ${String(operation)}; turns, answers and provider writes stay forbidden`,
@@ -607,10 +647,10 @@ export async function startAsksAppFixture({
 		) {
 			const waiting = currentAsks().map(notificationFor);
 			const counts = {
-				unread_count: waiting.length,
+				unread_count: 0,
 				waiting_count: waiting.length,
-				waiting_unread_count: waiting.length,
-				high_water: waiting.length,
+				waiting_unread_count: 0,
+				high_water: sequence,
 			};
 			if (path === `${notificationsBase}/count`) return json(envelope(counts));
 			if (path === notificationsBase)
@@ -618,7 +658,7 @@ export async function startAsksAppFixture({
 					envelope({
 						...counts,
 						items: [],
-						observed: [],
+						observed: waiting.map(({ id, revision }) => ({ id, revision })),
 						waiting,
 						next_cursor: null,
 					}),
@@ -671,19 +711,14 @@ export async function startAsksAppFixture({
 			}
 			if (match[2] === "history")
 				return json(
-					envelope({ entries: [], has_more: false, cursor_missing: false }),
+					envelope({
+						entries: entriesFor(match[1]),
+						has_more: false,
+						cursor_missing: false,
+					}),
 				);
 			if (match[2] === "children") return json(envelope({ children: [] }));
-			return json(
-				envelope(
-					sessionSnapshot(
-						match[1],
-						currentAsks(),
-						sequence,
-						CLAIMLESS_MODES.has(mode),
-					),
-				),
-			);
+			return json(envelope(snapshotFor(match[1])));
 		}
 		if (path.endsWith("/profiles")) return json(envelope({ profiles: [] }));
 		if (path.endsWith("/teams")) return json(envelope({ teams: [] }));

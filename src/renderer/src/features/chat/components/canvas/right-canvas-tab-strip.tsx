@@ -15,7 +15,10 @@
  */
 
 import { physicalScrollEdges } from "@features/browser/components/browser-tab-direction";
-import { TabMark } from "@features/browser/components/browser-tab-strip";
+import {
+	TabMark,
+	browserTabIdentity,
+} from "@features/browser/components/browser-tab-strip";
 import {
 	type BrowserTabView,
 	useBrowserChrome,
@@ -923,6 +926,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 							liveBrowserTab,
 							liveSubagent,
 						);
+						const identity = browserTabIdentity(
+							liveBrowserTab?.sessionId === sessionId ? liveBrowserTab : null,
+							label,
+						);
 						const lockedWidth = lockedWidths?.[tab.id];
 						const useNativeBrowserMenu =
 							tab.kind === "browser" &&
@@ -984,7 +991,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									aria-selected={isActive}
 									aria-controls={rightCanvasPanelId(tab.id)}
 									tabIndex={isActive ? 0 : -1}
-									title={label}
+									title={identity.title}
 									onClick={() => handleSelectTab(tab)}
 									onMouseDown={(event) => {
 										if (event.button === 1) event.preventDefault();
@@ -1007,10 +1014,13 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 										liveSubagent,
 										waitingCount,
 									)}
+									{identity.number}
 									<span
 										data-right-canvas-tab-label=""
+										dir={identity.number ? "auto" : undefined}
 										className={cn(
 											"min-w-0 flex-1 truncate",
+											identity.number && "rtl:text-right",
 											USER_CONTENT_CLASS,
 										)}
 									>
@@ -1037,7 +1047,9 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									type="button"
 									tabIndex={-1}
 									data-right-canvas-tab-close={tab.id}
-									aria-label={t("ui.canvas.tabs.close", { value: label })}
+									aria-label={t("ui.canvas.tabs.close", {
+										value: identity.title,
+									})}
 									onPointerDown={handleClosePointerDown}
 									onClick={(event) => {
 										event.stopPropagation();

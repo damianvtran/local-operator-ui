@@ -686,6 +686,13 @@ export class BrowserHost implements BrowserActionContext {
 		return this.handoff !== null;
 	}
 
+	/** A provisional navigation can still report the old committed URL. Retire
+	 * that presentation as soon as the load starts, even if it later fails. */
+	browserNavigationStarted(tabId: number): void {
+		if (this.registry.activeTab?.tabId === tabId) this.presentationStamp = "";
+		this.invalidateBrowserHandoff(tabId);
+	}
+
 	/** Shared by native input, projected permission UI and permission IPC. */
 	browserPresentation(): BrowserPresentationIdentity | null {
 		if (this.browserHandoffPending || !this.registry.chromeVisible) return null;
@@ -699,7 +706,9 @@ export class BrowserHost implements BrowserActionContext {
 		const origin = active
 			? browserHandoffOrigin(active.view.webContents.getURL())
 			: null;
-		const stamp = `${this.registry.presentationRevision}:${this.registry.selectionRevision}:${this.handoffLayoutFence}:${active?.documentEpoch ?? 0}:${origin ?? ""}`;
+		// A queued key must not follow a navigation (including a same-document
+		// route change), even if the active tab and its origin are unchanged.
+		const stamp = `${this.registry.presentationRevision}:${this.registry.selectionRevision}:${this.handoffLayoutFence}:${active?.epoch ?? 0}:${origin ?? ""}`;
 		if (stamp !== this.presentationStamp) {
 			this.presentationStamp = stamp;
 			this.presentationGeneration += 1;

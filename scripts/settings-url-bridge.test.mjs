@@ -100,10 +100,20 @@ test("the shell always passes a location to useRoutes and routes no dialog URL",
 	assert.deepEqual(calls, ["routes, backgroundLocation"]);
 	assert.match(app, /const backgroundLocation = useSettingsUrlBridge\(\);/);
 	assert.match(app, /const \{ pathname, search \} = backgroundLocation;/);
-	assert.doesNotMatch(
-		app,
-		/useLocation\(\)/,
-		"every route reading uses the background",
+	// The shell also observes real visits before the Settings shim replaces
+	// the URL. That location is for cancellation only, never a render input.
+	const visitReads = app
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => /\b(?:useLocation\(|actualLocation\b)/.test(line));
+	assert.deepEqual(
+		visitReads,
+		[
+			"const actualLocation = useLocation();",
+			"observeBrowserHandoffRoute(actualLocation.pathname, actualLocation.state);",
+			"}, [actualLocation]);",
+		],
+		"only the handoff dismissal effect can read the real location",
 	);
 	assert.doesNotMatch(
 		app,

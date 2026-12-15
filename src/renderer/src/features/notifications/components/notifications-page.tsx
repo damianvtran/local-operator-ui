@@ -1842,7 +1842,14 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		const node = listRef.current?.querySelector<HTMLElement>(
 			`[data-notification-row="${CSS.escape(focusId)}"]`,
 		);
-		if (node && listRef.current?.contains(document.activeElement))
+		// Focus bubbles from the handoff button. Track its row for grid keys,
+		// but don't take Enter away from the button. Arrow moves to a different
+		// row still focus that row because it doesn't contain this control.
+		const active = document.activeElement;
+		const onHandoff =
+			node?.contains(active) &&
+			active?.matches("[data-lo-ask-browser-handoff]");
+		if (node && listRef.current?.contains(active) && !onHandoff)
 			node.focus({ preventScroll: keyboardFocusId.current !== focusId });
 		keyboardFocusId.current = null;
 	}, [focusId]);

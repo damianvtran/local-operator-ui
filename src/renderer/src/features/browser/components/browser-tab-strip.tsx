@@ -322,6 +322,23 @@ export const TabMark: FC<{
 		</span>
 	);
 };
+
+/** Match Ask's stable number, not the reorderable strip position. Only the live
+ * native binding earns a mark. Keep it outside the title's ellipsis/close mask
+ * and include it in names that override the tab's visible text. */
+export function browserTabIdentity(tab: BrowserTabView | null, title: string) {
+	if (!tab?.browserHandoff) return { title, number: null };
+	const number = `#${tab.tabId}`;
+	return {
+		title: `${isolateLtr(number)} ${title}`,
+		number: (
+			<bdi dir="ltr" className="shrink-0 font-mono font-normal text-meta-sm">
+				{number}
+			</bdi>
+		),
+	};
+}
+
 /** A tab's name for a button label: short enough to sit in a row of actions
  * without wrapping, long enough to identify the tab when two of them are alike
  * (design round 2, D4 — "Watch 'Reports'", not "Watch this tab"). */
@@ -480,9 +497,9 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 			}),
 		[sourceTabs, copy.error],
 	);
-	const accessibleName = (tab: BrowserTabView) =>
+	const accessibleName = (tab: BrowserTabView, title: string) =>
 		t("ui.browser.chrome.accessible_tab", {
-			title: tab.title,
+			title,
 			waiting:
 				waiting[tab.tabId] === undefined ? "none" : String(waiting[tab.tabId]),
 			restored: tab.restored ? "yes" : "no",
@@ -1157,6 +1174,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 				>
 					{ordered.map((tab) => {
 						const active = tab.tabId === activeTabId;
+						const identity = browserTabIdentity(tab, tab.title);
 						const waitingOrdinal = waiting[tab.tabId];
 						const lockedWidth = lockedWidths?.[tab.tabId];
 						// One identity/menu slot + title + overlaid close. Status text does not
@@ -1372,7 +1390,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 												? 0
 												: -1
 										}
-										aria-label={accessibleName(tab)}
+										aria-label={accessibleName(tab, identity.title)}
 										onKeyDown={(event) => {
 											if (
 												event.metaKey ||
@@ -1427,15 +1445,16 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											onActivate(tab.tabId, event.nativeEvent.isTrusted)
 										}
 										className={cn(
-											"flex h-full min-w-0 grow items-center overflow-hidden rounded-full text-start focus-visible:-outline-offset-2!",
+											"flex h-full min-w-0 grow items-center gap-1 overflow-hidden rounded-full text-start focus-visible:-outline-offset-2!",
 											active ? "pe-7" : "pe-2.5",
 										)}
 										data-tour-tag="browser-tab"
 									>
+										{identity.number}
 										<span
 											data-browser-tab-label=""
 											className="min-w-0 grow truncate rtl:text-right"
-											title={tab.title}
+											title={identity.title}
 											/*
 											 * A TAB TITLE IS THE PAGE'S OWN TEXT, not the tab's chrome: a
 											 * Latin title inside the RTL tab row put its ellipsis at the
@@ -1454,7 +1473,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										variant="ghost"
 										size="icon-sm"
 										aria-label={t("ui.browser.browser_tab_strip.tab_actions", {
-											title: tab.title,
+											title: identity.title,
 										})}
 										aria-haspopup="menu"
 										aria-expanded={
@@ -1495,7 +1514,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											size="icon-sm"
 											aria-label={t(
 												"ui.browser.browser_tab_strip.close_named_tab",
-												{ title: tab.title },
+												{ title: identity.title },
 											)}
 											aria-keyshortcuts={active ? closeChord.aria : undefined}
 											onPointerDown={handleClosePointerDown}
@@ -1669,6 +1688,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											)}
 										/>
 										<TabMark tab={tab} />
+										{browserTabIdentity(tab, tab.title).number}
 										<span
 											className="min-w-0 grow truncate rtl:text-right"
 											dir="auto"

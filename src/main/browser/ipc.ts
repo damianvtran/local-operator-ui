@@ -444,7 +444,12 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		(event, tabId: unknown, presentation: unknown) => {
 			const host = authorize(event);
 			if (!host.acceptsBrowserAction(presentation)) return false;
-			return host.closeTab(numberOrThrow(tabId, "tabId"));
+			const id = numberOrThrow(tabId, "tabId");
+			// A keyboard close names only the presented tab. Strip buttons can
+			// still close a specific background row without a chord receipt.
+			if (presentation !== undefined && host.registry.activeTab?.tabId !== id)
+				return false;
+			return host.closeTab(id);
 		},
 	);
 

@@ -1649,18 +1649,27 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						receipt,
 					);
 				}}
-				onOpenSystemSettings={(view) => {
+				onOpenSystemSettings={async (view) => {
 					const receipt = state?.presentation;
 					if (!receipt || controlsBlocked() || receipt.tabId !== view.tabId)
-						return;
-					void chrome.openMediaSystemSettings(view.tabId, view.id, receipt);
+						return false;
+					return chrome.openMediaSystemSettings(view.tabId, view.id, receipt);
 				}}
 				onReturnFocus={() => {
+					// The answer may outlive this host or even a second visit to
+					// the same tab. Never redirect its focus to the new presentation.
 					const receipt = state?.presentation;
-					if (receipt && !controlsBlocked())
-						void browserBridge()
-							?.focusPage(receipt)
-							.catch(() => {});
+					if (
+						!receipt ||
+						!surfaceMounted.current ||
+						controlsBlocked() ||
+						readBrowserProjection().state?.presentation?.generation !==
+							receipt.generation
+					)
+						return;
+					void browserBridge()
+						?.focusPage(receipt)
+						.catch(() => {});
 				}}
 			/>
 			<PasskeyNoticeHost

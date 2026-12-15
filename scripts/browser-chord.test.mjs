@@ -523,11 +523,8 @@ test("logical BODY/header ownership is never native authorization without real f
 		BLUR_RESETS_SUPPRESSION_ONLY,
 		"OS blur clears shortcut suppression, not logical DOM ownership",
 	);
-	for (const lifetime of ["render-process-gone", "closed"])
-		assert.ok(
-			source.includes(`"${lifetime}", resetChordFocus`),
-			"renderer/window destruction still forgets ownership",
-		);
+	// browser-startup.test.mjs emits both render-process-gone and closed on
+	// the wired host and asserts ownership is actually revoked on each event.
 });
 
 test("one platform-strict decision table covers every browser column and leaves chat to app", () => {
