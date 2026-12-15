@@ -1272,9 +1272,9 @@ Those need a human and a screenshot.
 | `text-display` | 28px (`1.75rem`) | 1.2 | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
 | `text-title` | 20px (`1.25rem`) | 1.3 | Section and dialog titles |
 | `text-heading` | 16px (`1rem`) | 1.35 | Group headings, card titles, pane headers |
-| `text-body` | 15px (`0.9375rem`) | 1.47 | Default prose and conversation reading body |
-| `text-body-sm` | 14px (`0.875rem`) | 1.42 | Sidebar navigation, chat rows, buttons, inputs, tabs, trace summaries, descriptions |
-| `text-meta` | 13px (`0.8125rem`) | 1.38 | Captions, timestamps, counts |
+| `text-body` | 15px (`0.9375rem`) | 1.5 (UI) / 1.6 (reading prose) | Default UI body (`1.5`) and conversation reading prose (`1.6`, `markdown.css` / transcript / aside) |
+| `text-body-sm` | 14px (`0.875rem`) | 1.42 | Sidebar navigation, chat rows, buttons, inputs, tabs, descriptions |
+| `text-meta` | 13px (`0.8125rem`) | 1.38 | Captions, timestamps, counts, quiet activity and trace bars (`TurnSummary`, `CalmReceiptDisclosure`, `TodoProgress`) |
 | `text-meta-sm` | 11px (`0.6875rem`) | 1.35 | Compact counted marks |
 | `text-mono` / `-sm` | 14px (`0.875rem`) / 13px (`0.8125rem`) | 1.5 / 1.4 | Machine voice only |
 
@@ -1962,9 +1962,20 @@ equally important**, and the interface must not present them as though they are.
 1. **A question for the user.** The agent is blocked and waiting. This is the
    only thing on screen that needs a decision, and it must be unmissable —
    its own affordance, not a paragraph that happens to end in a question mark.
-2. **The answer.** Prose addressed to the user, at full reading weight.
-3. **What the agent did.** One line per action. Quiet, sans-serif, subdued ink.
-   Enough to answer "what is it doing?" at a glance and to audit afterwards.
+2. **The answer.** Final prose addressed to the user, at full reading weight
+   (`text-ink`, `1.6` leading). Settled interim mid-turn commentary before tool
+   calls (`!streaming && callsTools && !refused`) steps down quietly to
+   `text-ink-dim` (transitioning smoothly in place without layout shift while
+   keeping real `<a href>` links in `accent`, `$skill` tokens in `tokenCommand`,
+   and refusals/errors at full `text-ink`) so final answers stand out clearly
+   from narration between tool calls.
+3. **What the agent did.** One line per action. Quiet `text-meta` (13px)
+   sans-serif in `--lo-activity-ink` (OKLab canvas-mixed `ink-dim` — 95% light /
+   85% dark — clearing WCAG AA ≥ 4.5:1 on canvas, surface, and sunken across all
+   59 palettes, with Window Glass keeping full `--lo-ink-dim`), with an
+   `ink-disabled` inline chevron that lifts to `ink-dim` (and label to
+   `ink-muted`) on hover/focus. Enough to answer "what is it doing?" at a glance
+   and to audit afterwards.
 4. **How it did it** — code, stdout, logs, diffs. Behind a disclosure. Available
    in one click, never shown by default.
 5. **Internal reasoning** — the `thinking` field, plus `reflection` and `plan`
@@ -1978,10 +1989,12 @@ equally important**, and the interface must not present them as though they are.
 - **Above one line per action there is one unified condensed tool-group bar
   (`TurnSummary`).** Rather than competing `<TraceFold>` and `<TurnSummary>`
   tiers, every contiguous work span condenses immediately from row #1 into a
-  single quiet, borderless `text-body-sm` full-width `min-h-8` (32px) interactive
-  row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5 rounded-md hover:bg-row-hover`)
-  with an inline trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside
-  the label/elapsed time, never pinned to the far edge) and no bottom hairline
+  single quiet, borderless `text-meta` (13px) full-width `min-h-8` (32px) interactive
+  row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5 rounded-md hover:bg-row-hover-surface`)
+  with quiet `--lo-activity-ink` resting text (lifting to `ink-muted` on
+  hover/focus) and an `ink-disabled` inline trailing chevron (`ChevronRight` ⇄
+  `ChevronDown` right beside the label/elapsed time, lifting to `ink-dim` on
+  hover/focus, never pinned to the far edge) and no bottom hairline
   rule, leading icon, or wall-clock timestamp. While active, the bar displays the
   current tool's intent or a concise running / composing / waiting phrase.
   Between tools it keeps the latest real intent from that span; `Thinking`

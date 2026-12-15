@@ -5,8 +5,9 @@
  * - One persistent outer `<span>` (`lo-intent-shimmer`) containing two
  *   `grid-area: 1 / 1` stacked layers:
  *   1. `.lo-intent-shimmer-base` — accessible real text node (`text-ink` while
- *      active as the reduced-motion / forced-colors fallback; `text-ink-dim`
- *      with hover/focus step to `text-ink` once settled).
+ *      active as the reduced-motion / forced-colors fallback;
+ *      `text-[var(--lo-activity-ink)]` with hover/focus step to `text-ink-muted`
+ *      once settled).
  *   2. `.lo-intent-shimmer-wave` — one full-width sweep clipped to the text
  *      and trailing mark. The generated glyphs are aria-hidden and don't
  *      duplicate the DOM text, selection, or Find-in-page matches.
@@ -173,7 +174,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	return (
 		<span
 			className={cn(
-				"lo-intent-shimmer font-sans font-normal text-body-sm",
+				"lo-intent-shimmer font-sans font-normal text-meta",
 				className,
 			)}
 			data-active={active ? "true" : undefined}
@@ -187,7 +188,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 							"lo-intent-shimmer-base min-w-0 truncate",
 							active
 								? "text-ink"
-								: "text-ink-dim group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
+								: "text-[var(--lo-activity-ink)] group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 						)}
 					>
 						{displayedText}
@@ -196,7 +197,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 						<>
 							{" "}
 							<span
-								className="lo-intent-shimmer-base shrink-0 text-ink-dim tabular-nums"
+								className="lo-intent-shimmer-base shrink-0 text-[var(--lo-activity-ink)] tabular-nums"
 								aria-hidden={inLiveRegion || undefined}
 								data-working-elapsed={inLiveRegion ? "" : undefined}
 								data-segment-elapsed={inLiveRegion ? undefined : ""}
