@@ -246,6 +246,12 @@ import type {
 	CanonicalModel,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
+import {
+	attachTextareaFontLoadRefit,
+	fitGatedBox,
+	measureTextareaAutosize,
+	syncGatedPlaceholderFit,
+} from "./textarea-autosize";
 
 /**
  * The capture's words, in the shape the planner takes them.
@@ -7994,7 +8000,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 		const fontScale = useUiPreferencesStore((state) => state.fontScale);
+		const gatedEmpty = Boolean(hostNotice?.blocksInput) && newMessage === "";
+		const emptyIdle =
+			newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
 		const hasMeasuredNonEmpty = useRef(false);
+		const autosizeStateRef = useRef({ emptyIdle, gatedEmpty });
+		autosizeStateRef.current = { emptyIdle, gatedEmpty };
 		const prevAutosizeRef = useRef<{
 			conversationId: string | undefined;
 			text: string;
@@ -8022,8 +8033,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			// while still measuring once the field becomes non-empty or clears back.
 			// Host-gated empty boxes (`hostNotice?.blocksInput`) are measured by the
 			// dedicated `gatedEmpty` layout effect below.
-			const emptyIdle =
-				newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
 			const prev = prevAutosizeRef.current;
 			if (emptyIdle && !hasMeasuredNonEmpty.current) {
 				prevAutosizeRef.current = {
@@ -8070,10 +8079,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			) {
 				return;
 			}
-			el.style.height = "auto";
-			el.style.height = `${el.scrollHeight}px`;
+			measureTextareaAutosize(el);
 		}, [
 			conversationId,
+			emptyIdle,
 			newMessage,
 			textareaRef,
 			isRecording,
@@ -8082,6 +8091,22 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			fontFamily,
 			fontScale,
 		]);
+		useEffect(
+			() =>
+				// Cold bundled WOFF2 faces decode asynchronously after the initial
+				// autosize pass; re-measure once `loadingdone` fires so wrapped drafts
+				// are never left clipped at fallback OS glyph height while still
+				// preserving zero-reflow empty idle mounts.
+				attachTextareaFontLoadRefit({
+					getTextarea: () => textareaRef.current,
+					shouldMeasure: () =>
+						!autosizeStateRef.current.gatedEmpty &&
+						(!autosizeStateRef.current.emptyIdle ||
+							hasMeasuredNonEmpty.current),
+					measure: measureTextareaAutosize,
+				}),
+			[textareaRef],
+		);
 
 		/*
 		 * A HOST-GATED EMPTY BOX FITS ITS SENTENCE (#1458 design r1 D3 / UX U9).
@@ -8092,35 +8117,44 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * one-line height: at 800 px the Skills gate read "Update Local Operator /
 		 * to change skills by", with a scrollbar thumb in a read-only box.
 		 * Chromium counts an overflowing placeholder in `scrollHeight` (that thumb
-		 * is the proof), so the same measure is re-run whenever the placeholder or
+		 * is the proof), so the same measure is re-run whenever the placeholder,
+		 * active typography (`fontFamily` / `fontScale` / async `loadingdone`), or
 		 * the box's width changes, up to the same `max-h`. Chat passes no
 		 * `hostNotice`, so its box is untouched.
 		 */
-		const gatedEmpty = Boolean(hostNotice?.blocksInput) && newMessage === "";
 		const fittedPlaceholder = useRef<string | null>(null);
 		useLayoutEffect(() => {
-			const el = textareaRef.current;
-			if (!el || !gatedEmpty) {
-				if (el && fittedPlaceholder.current !== null) el.style.overflowY = "";
-				fittedPlaceholder.current = null;
-				return;
-			}
-			if (fittedPlaceholder.current === el.placeholder) return;
-			fittedPlaceholder.current = el.placeholder;
-			fitGatedBox(el);
+			syncGatedPlaceholderFit(
+				textareaRef.current,
+				gatedEmpty,
+				fontFamily,
+				fontScale,
+				fittedPlaceholder,
+			);
 		});
 		useEffect(() => {
 			const el = textareaRef.current;
-			if (!el || !gatedEmpty || typeof ResizeObserver === "undefined") return;
-			let width = el.clientWidth;
-			const observer = new ResizeObserver(() => {
-				// Width only: the height this sets is itself a resize.
-				if (el.clientWidth === width) return;
-				width = el.clientWidth;
-				fitGatedBox(el);
+			if (!el || !gatedEmpty) return;
+			let observer: ResizeObserver | null = null;
+			if (typeof ResizeObserver !== "undefined") {
+				let width = el.clientWidth;
+				observer = new ResizeObserver(() => {
+					// Width only: the height this sets is itself a resize.
+					if (el.clientWidth === width) return;
+					width = el.clientWidth;
+					fitGatedBox(el);
+				});
+				observer.observe(el);
+			}
+			const detachFonts = attachTextareaFontLoadRefit({
+				getTextarea: () => textareaRef.current,
+				shouldMeasure: () => true,
+				measure: fitGatedBox,
 			});
-			observer.observe(el);
-			return () => observer.disconnect();
+			return () => {
+				observer?.disconnect();
+				detachFonts();
+			};
 		}, [gatedEmpty, textareaRef]);
 
 		/**
@@ -13147,18 +13181,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		);
 	},
 );
-
-/*
- * `scrollHeight` is an integer and the laid-out content is not: at 800 px the
- * fitted box still scrolled by 0.5 px and kept an overlay thumb painted
- * (QA r2 Q12). The fitted box is read-only and sized to its content, so it
- * hides overflow; a box at its `max-h` cap still scrolls.
- */
-function fitGatedBox(el: HTMLTextAreaElement) {
-	el.style.height = "auto";
-	el.style.height = `${Math.ceil(el.scrollHeight)}px`;
-	el.style.overflowY = el.scrollHeight <= el.clientHeight + 1 ? "hidden" : "";
-}
 
 /*
  * THE MEMO BOUNDARY (C1). This component sits under the chat pane, which

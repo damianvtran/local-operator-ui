@@ -45,7 +45,7 @@ export const renderPeleSvg = async (
 	fontFamily: FontFamilyId = readFontFamilyFromDocument(),
 ): Promise<string> => {
 	const pele = await getPele();
-	await ensureFontFamilyLoaded(fontFamily);
+	await ensureFontFamilyLoaded(fontFamily, chart);
 	await document.fonts?.ready;
 	const { svg } = await pele.renderAsync(chart, {
 		fontFamily: resolveRole("--font-sans"),

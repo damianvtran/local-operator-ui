@@ -52,9 +52,21 @@ const bundle = await build({
 			} from "./src/renderer/src/features/chat/canonical/supplement-model";
 			export { FontFamilySetting } from "./src/renderer/src/features/settings/components/font-family-setting";
 			export {
+				captureScrollAnchor,
+				scheduleScrollAnchorRestore,
+			} from "./src/renderer/src/features/settings/components/scroll-anchor";
+			export {
+				attachTextareaFontLoadRefit,
+				fitGatedBox,
+				gatedPlaceholderFitKey,
+				measureTextareaAutosize,
+				syncGatedPlaceholderFit,
+			} from "./src/renderer/src/shared/components/composer/textarea-autosize";
+			export {
 				rowLabel,
 				buildRenderedEntries,
 			} from "./src/renderer/src/features/settings/search/settings-search-index";
+			export { searchSettings } from "./src/renderer/src/features/settings/search/settings-search-match";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -290,24 +302,42 @@ test("applyFontFamilyToDocument publishes --font-sans and data-font-family withi
 	assert.equal(applyFontFamilyToDocument("bogus", root), "system");
 	assert.equal(root.dataset.fontFamily, "system");
 
-	// ensureFontFamilyLoaded: no-op for system, calls document.fonts.load for bundled faces.
-	const loadedQueries = [];
+	// ensureFontFamilyLoaded: no-op for system, forwards deduplicated sampleText
+	// for non-Latin subsets, and omits empty/whitespace samples so Chromium uses
+	// its spec default (" ").
+	const loadCalls = [];
 	const originalFonts = document.fonts;
 	Object.defineProperty(document, "fonts", {
 		configurable: true,
 		value: {
-			load: async (query) => {
-				loadedQueries.push(query);
+			load: async (...args) => {
+				loadCalls.push(args);
 				return [];
 			},
 			ready: Promise.resolve(),
 		},
 	});
 	try {
-		await ensureFontFamilyLoaded("system");
-		assert.deepEqual(loadedQueries, []);
+		await ensureFontFamilyLoaded("system", "Привет");
+		assert.deepEqual(loadCalls, []);
 		await ensureFontFamilyLoaded("inter");
-		assert.deepEqual(loadedQueries, ['400 1em "Inter Variable"']);
+		assert.deepEqual(loadCalls, [['400 1em "Inter Variable"']]);
+		await ensureFontFamilyLoaded("inter", "   \n\t ");
+		assert.deepEqual(loadCalls.at(-1), ['400 1em "Inter Variable"']);
+		await ensureFontFamilyLoaded(
+			"inter",
+			"A[Привет] --> B[Xin chào] A[Привет]",
+		);
+		const sampleCall = loadCalls.at(-1);
+		assert.equal(sampleCall.length, 2);
+		assert.equal(sampleCall[0], '400 1em "Inter Variable"');
+		assert.ok(sampleCall[1].includes("П"), "preserves Cyrillic code points");
+		assert.ok(sampleCall[1].includes("à"), "preserves Vietnamese code points");
+		assert.equal(
+			sampleCall[1].length,
+			new Set(sampleCall[1]).size,
+			"deduplicates repeated diagram code points",
+		);
 	} finally {
 		Object.defineProperty(document, "fonts", {
 			configurable: true,
@@ -515,11 +545,15 @@ test("reactive consumers subscribe to font-family changes and async font loads",
 		],
 		[
 			"src/renderer/src/features/chat/components/mermaid-diagram.tsx",
-			["state.fontFamily", "ensureFontFamilyLoaded", "@${fontFamily}"],
+			[
+				"state.fontFamily",
+				"ensureFontFamilyLoaded(fontFamily, chart)",
+				"@${fontFamily}",
+			],
 		],
 		[
 			"src/renderer/src/features/chat/components/pele-diagram.tsx",
-			["state.fontFamily", "ensureFontFamilyLoaded"],
+			["state.fontFamily", "ensureFontFamilyLoaded(fontFamily, chart)"],
 		],
 		[
 			"src/renderer/src/features/chat/components/at-mention-overlay.tsx",
@@ -535,7 +569,16 @@ test("reactive consumers subscribe to font-family changes and async font loads",
 		],
 		[
 			"src/renderer/src/shared/components/composer/message-input.tsx",
-			["state.fontFamily", "prev.fontFamily === next.fontFamily"],
+			[
+				"state.fontFamily",
+				"prev.fontFamily === next.fontFamily",
+				"attachTextareaFontLoadRefit",
+				"syncGatedPlaceholderFit",
+			],
+		],
+		[
+			"src/renderer/src/shared/components/composer/textarea-autosize.ts",
+			['"loadingdone"'],
 		],
 		[
 			"src/renderer/src/features/team-bridge/mentions/mention-highlight-overlay.tsx",
@@ -787,9 +830,14 @@ test("FontFamilySetting supports WAI-ARIA radiogroup arrow keys (LTR and RTL), H
 	);
 });
 
-test("Settings search resolves FontFamilySetting row label and active radio control cleanly", async (t) => {
-	const { createElement, FontFamilySetting, rowLabel, buildRenderedEntries } =
-		mod;
+test("Settings search resolves FontFamilySetting row label, whole-word synonyms, card contrast/grid classes, and active radio control", async (t) => {
+	const {
+		createElement,
+		FontFamilySetting,
+		rowLabel,
+		buildRenderedEntries,
+		searchSettings,
+	} = mod;
 	for (const value of ["system", "literata"]) {
 		const section = document.createElement("section");
 		section.setAttribute("data-search-section", "appearance");
@@ -822,9 +870,454 @@ test("Settings search resolves FontFamilySetting row label and active radio cont
 			"exactly the active radio button carries data-search-control",
 		);
 		assert.equal(controls[0].getAttribute("data-font-option"), value);
+
+		// D3: radiogroup enforces equal row heights across cards.
+		const radioGroup = row.querySelector("[role='radiogroup']");
+		assert.ok(
+			radioGroup?.className.includes("auto-rows-fr"),
+			"radiogroup must apply auto-rows-fr for equal row heights",
+		);
+
+		// D1: selected card descriptor steps up to text-ink-muted; unselected keeps text-ink-dim.
+		const selectedBtn = row.querySelector(`[data-font-option='${value}']`);
+		const otherValue = value === "system" ? "literata" : "system";
+		const unselectedBtn = row.querySelector(
+			`[data-font-option='${otherValue}']`,
+		);
+		assert.ok(
+			selectedBtn?.querySelector(".text-ink-muted"),
+			`selected ${value} card descriptor must use text-ink-muted`,
+		);
+		assert.equal(
+			selectedBtn?.querySelector(".text-ink-dim"),
+			null,
+			`selected ${value} card must not use text-ink-dim`,
+		);
+		assert.ok(
+			unselectedBtn?.querySelector(".text-ink-dim"),
+			`unselected ${otherValue} card descriptor keeps text-ink-dim`,
+		);
+
 		const entries = buildRenderedEntries(section);
 		assert.equal(entries.length, 1);
 		assert.equal(entries[0].id, "page:appearance.font-family");
 		assert.equal(entries[0].label, "Font");
+
+		// Bundled font names and serif/sans-serif must match as whole-word `synonym` hits.
+		for (const query of [
+			"Inter",
+			"Geist",
+			"IBM Plex Sans",
+			"Atkinson",
+			"Literata",
+			"serif",
+			"sans-serif",
+		]) {
+			const { results } = searchSettings(entries, query);
+			assert.equal(results.length, 1, `query "${query}" finds Font row`);
+			assert.equal(results[0].entry.id, "page:appearance.font-family");
+			assert.equal(
+				results[0].reason,
+				"synonym",
+				`query "${query}" must match via synonym (data-search-terms), not description substring`,
+			);
+		}
+	}
+});
+
+/* ------------------------------------------------------------------ *
+ * 8. Composer autosize & gated placeholder refit on async font decode
+ * ------------------------------------------------------------------ */
+
+test("composer autosize re-measures on document.fonts loadingdone, skips fresh empty idle, and detaches cleanly", () => {
+	const { attachTextareaFontLoadRefit, measureTextareaAutosize } = mod;
+	const textarea = document.createElement("textarea");
+	document.body.append(textarea);
+	let simulatedScrollHeight = 28;
+	Object.defineProperty(textarea, "scrollHeight", {
+		configurable: true,
+		get: () => simulatedScrollHeight,
+	});
+
+	const listeners = new Map();
+	const fakeFonts = {
+		addEventListener(type, fn) {
+			if (!listeners.has(type)) listeners.set(type, new Set());
+			listeners.get(type).add(fn);
+		},
+		removeEventListener(type, fn) {
+			listeners.get(type)?.delete(fn);
+		},
+		dispatch(type) {
+			for (const fn of [...(listeners.get(type) ?? [])]) fn();
+		},
+	};
+
+	const state = { emptyIdle: true, gatedEmpty: false, hasMeasured: false };
+	const detach = attachTextareaFontLoadRefit({
+		getTextarea: () => textarea,
+		shouldMeasure: () =>
+			!state.gatedEmpty && (!state.emptyIdle || state.hasMeasured),
+		measure: measureTextareaAutosize,
+		fonts: fakeFonts,
+	});
+
+	try {
+		assert.equal(listeners.get("loadingdone")?.size, 1);
+
+		// Fresh empty idle composer: loadingdone must not force a reflow/write.
+		fakeFonts.dispatch("loadingdone");
+		assert.equal(textarea.style.height, "");
+
+		// Non-empty draft initially measured at fallback 28px; cold WOFF2 decode
+		// increases wrapped height to 49px and fires loadingdone.
+		state.emptyIdle = false;
+		state.hasMeasured = true;
+		measureTextareaAutosize(textarea);
+		assert.equal(textarea.style.height, "28px");
+
+		simulatedScrollHeight = 49;
+		fakeFonts.dispatch("loadingdone");
+		assert.equal(
+			textarea.style.height,
+			"49px",
+			"loadingdone re-measures wrapped draft from 28px to 49px",
+		);
+
+		// Host-gated empty box is owned by fitGatedBox, not plain autosize.
+		state.gatedEmpty = true;
+		simulatedScrollHeight = 72;
+		fakeFonts.dispatch("loadingdone");
+		assert.equal(textarea.style.height, "49px");
+
+		// Cleanup removes listener and prevents post-unmount writes.
+		state.gatedEmpty = false;
+		detach();
+		assert.equal(listeners.get("loadingdone")?.size, 0);
+		simulatedScrollHeight = 96;
+		fakeFonts.dispatch("loadingdone");
+		assert.equal(textarea.style.height, "49px");
+	} finally {
+		detach();
+		textarea.remove();
+	}
+});
+
+test("gated empty composer placeholder refits on fontFamily, fontScale, and loadingdone changes", () => {
+	const { attachTextareaFontLoadRefit, fitGatedBox, syncGatedPlaceholderFit } =
+		mod;
+	const textarea = document.createElement("textarea");
+	textarea.placeholder = "Update Local Operator to change skills";
+	document.body.append(textarea);
+	let simulatedScrollHeight = 28;
+	let simulatedClientHeight = 28;
+	Object.defineProperty(textarea, "scrollHeight", {
+		configurable: true,
+		get: () => simulatedScrollHeight,
+	});
+	Object.defineProperty(textarea, "clientHeight", {
+		configurable: true,
+		get: () => simulatedClientHeight,
+	});
+
+	const listeners = new Set();
+	const fakeFonts = {
+		addEventListener(type, fn) {
+			if (type === "loadingdone") listeners.add(fn);
+		},
+		removeEventListener(type, fn) {
+			if (type === "loadingdone") listeners.delete(fn);
+		},
+	};
+
+	const fittedKeyRef = { current: null };
+	const detach = attachTextareaFontLoadRefit({
+		getTextarea: () => textarea,
+		shouldMeasure: () => true,
+		measure: fitGatedBox,
+		fonts: fakeFonts,
+	});
+
+	try {
+		assert.equal(
+			syncGatedPlaceholderFit(textarea, true, "system", 1, fittedKeyRef),
+			true,
+		);
+		assert.equal(textarea.style.height, "28px");
+		assert.equal(textarea.style.overflowY, "hidden");
+
+		// Unchanged placeholder + fontFamily + fontScale skips redundant refit.
+		assert.equal(
+			syncGatedPlaceholderFit(textarea, true, "system", 1, fittedKeyRef),
+			false,
+		);
+
+		// Switching fontFamily with identical placeholder string refits.
+		simulatedScrollHeight = 44;
+		simulatedClientHeight = 44;
+		assert.equal(
+			syncGatedPlaceholderFit(textarea, true, "literata", 1, fittedKeyRef),
+			true,
+		);
+		assert.equal(textarea.style.height, "44px");
+
+		// Changing fontScale with identical placeholder string refits.
+		simulatedScrollHeight = 56;
+		simulatedClientHeight = 56;
+		assert.equal(
+			syncGatedPlaceholderFit(textarea, true, "literata", 1.35, fittedKeyRef),
+			true,
+		);
+		assert.equal(textarea.style.height, "56px");
+
+		// Async webfont decode (loadingdone) refits gated placeholder box.
+		simulatedScrollHeight = 64;
+		simulatedClientHeight = 64;
+		for (const fn of [...listeners]) fn();
+		assert.equal(textarea.style.height, "64px");
+
+		// Leaving gatedEmpty clears overflowY override and cache key.
+		assert.equal(
+			syncGatedPlaceholderFit(textarea, false, "literata", 1.35, fittedKeyRef),
+			false,
+		);
+		assert.equal(textarea.style.overflowY, "");
+		assert.equal(fittedKeyRef.current, null);
+	} finally {
+		detach();
+		assert.equal(listeners.size, 0);
+		textarea.remove();
+	}
+});
+
+/* ------------------------------------------------------------------ *
+ * 9. Guarded post-document.fonts.ready scroll-anchor restore
+ * ------------------------------------------------------------------ */
+
+function createDeferred() {
+	let resolve;
+	let reject;
+	const promise = new Promise((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+test("scheduleScrollAnchorRestore compensates cold decode drift after document.fonts.ready and cancels on user scroll, staleness, or unmount", async (t) => {
+	const {
+		createElement,
+		FontFamilySetting,
+		captureScrollAnchor,
+		scheduleScrollAnchorRestore,
+	} = mod;
+
+	function makeScrollerFixture() {
+		const scroller = document.createElement("div");
+		scroller.style.overflowY = "auto";
+		Object.defineProperty(scroller, "scrollHeight", {
+			value: 1200,
+			configurable: true,
+		});
+		Object.defineProperty(scroller, "clientHeight", {
+			value: 400,
+			configurable: true,
+		});
+		scroller.scrollTop = 180;
+		const target = document.createElement("button");
+		scroller.append(target);
+		document.body.append(scroller);
+		t.after(() => scroller.remove());
+
+		let contentTop = 440; // rect.top = 440 - 180 = 260
+		target.getBoundingClientRect = () => ({
+			top: contentTop - scroller.scrollTop,
+			left: 0,
+			right: 200,
+			bottom: contentTop - scroller.scrollTop + 56,
+			width: 200,
+			height: 56,
+			x: 0,
+			y: contentTop - scroller.scrollTop,
+			toJSON: () => {},
+		});
+
+		let activeScrollListeners = 0;
+		const nativeAdd = scroller.addEventListener.bind(scroller);
+		const nativeRemove = scroller.removeEventListener.bind(scroller);
+		scroller.addEventListener = (type, fn, opts) => {
+			if (type === "scroll") activeScrollListeners += 1;
+			return nativeAdd(type, fn, opts);
+		};
+		scroller.removeEventListener = (type, fn, opts) => {
+			if (type === "scroll") activeScrollListeners -= 1;
+			return nativeRemove(type, fn, opts);
+		};
+
+		return {
+			scroller,
+			target,
+			setContentTop: (next) => {
+				contentTop = next;
+			},
+			activeScrollListeners: () => activeScrollListeners,
+		};
+	}
+
+	// Case A: microtask pass (+16px), our own resulting scroll event does NOT
+	// cancel, then cold WOFF2 decode (+2.7px) is compensated when fonts.ready resolves.
+	{
+		const fx = makeScrollerFixture();
+		const deferred = createDeferred();
+		const snapshot = captureScrollAnchor(fx.target);
+		scheduleScrollAnchorRestore(snapshot, {
+			fonts: { ready: deferred.promise },
+		});
+
+		// Simulate React flushing ThemeProvider before microtask.
+		fx.setContentTop(456);
+		await Promise.resolve();
+		assert.equal(fx.scroller.scrollTop, 196);
+		assert.equal(fx.activeScrollListeners(), 1);
+
+		// Browser dispatches async scroll event for our own Pass 1 write.
+		fx.scroller.dispatchEvent(new dom.window.Event("scroll"));
+		assert.equal(fx.activeScrollListeners(), 1);
+
+		// Cold WOFF2 finishes decoding and shifts content by +2.7px.
+		fx.setContentTop(458.7);
+		deferred.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.ok(
+			Math.abs(fx.scroller.scrollTop - 198.7) < 0.001,
+			`expected scrollTop ~198.7 after font decode, got ${fx.scroller.scrollTop}`,
+		);
+		assert.ok(
+			Math.abs(fx.target.getBoundingClientRect().top - 260) < 0.001,
+			"anchored element returns to exact pre-switch viewport top",
+		);
+		assert.equal(fx.activeScrollListeners(), 0, "scroll listener cleaned up");
+	}
+
+	// Case B: manual user scroll cancels the post-fonts.ready restore even if
+	// the user scrolls back to the original scrollTop before decode finishes.
+	{
+		const fx = makeScrollerFixture();
+		const deferred = createDeferred();
+		const snapshot = captureScrollAnchor(fx.target);
+		scheduleScrollAnchorRestore(snapshot, {
+			fonts: { ready: deferred.promise },
+		});
+		fx.setContentTop(456);
+		await Promise.resolve();
+		assert.equal(fx.scroller.scrollTop, 196);
+
+		fx.scroller.scrollTop = 260;
+		fx.scroller.dispatchEvent(new dom.window.Event("scroll"));
+		assert.equal(fx.activeScrollListeners(), 0);
+		fx.scroller.scrollTop = 196;
+
+		fx.setContentTop(458.7);
+		deferred.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(
+			fx.scroller.scrollTop,
+			196,
+			"manual scroll cancels late font-ready adjustment",
+		);
+	}
+
+	// Case C: newer selection (isStale) cancels the first restore pass cleanly.
+	{
+		const fx = makeScrollerFixture();
+		const deferred = createDeferred();
+		let generation = 1;
+		const snapshot = captureScrollAnchor(fx.target);
+		scheduleScrollAnchorRestore(snapshot, {
+			fonts: { ready: deferred.promise },
+			isStale: () => generation !== 1,
+		});
+		fx.setContentTop(456);
+		await Promise.resolve();
+		assert.equal(fx.scroller.scrollTop, 196);
+
+		generation = 2;
+		fx.setContentTop(462);
+		deferred.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(fx.scroller.scrollTop, 196);
+		assert.equal(fx.activeScrollListeners(), 0);
+	}
+
+	// Case D: unmounting FontFamilySetting before document.fonts.ready resolves
+	// cancels the pending restore and leaves no scroll listener behind.
+	{
+		const fx = makeScrollerFixture();
+		const deferred = createDeferred();
+		const originalFonts = document.fonts;
+		Object.defineProperty(document, "fonts", {
+			configurable: true,
+			value: { ready: deferred.promise },
+		});
+		try {
+			const container = document.createElement("div");
+			fx.scroller.append(container);
+			const root = createRoot(container);
+			let contentTop = 440;
+			await act(async () => {
+				root.render(
+					createElement(FontFamilySetting, {
+						value: "system",
+						searchRow: "appearance.font-family",
+						onChange: () => {
+							contentTop = 456;
+						},
+					}),
+				);
+			});
+			const literataBtn = container.querySelector(
+				"[data-font-option='literata']",
+			);
+			literataBtn.getBoundingClientRect = () => ({
+				top: contentTop - fx.scroller.scrollTop,
+				left: 0,
+				right: 200,
+				bottom: contentTop - fx.scroller.scrollTop + 56,
+				width: 200,
+				height: 56,
+				x: 0,
+				y: contentTop - fx.scroller.scrollTop,
+				toJSON: () => {},
+			});
+
+			await act(async () => {
+				literataBtn.click();
+			});
+			assert.equal(fx.scroller.scrollTop, 196);
+			assert.equal(fx.activeScrollListeners(), 1);
+
+			await act(async () => {
+				root.unmount();
+			});
+			assert.equal(
+				fx.activeScrollListeners(),
+				0,
+				"unmounting FontFamilySetting removes scroll listener immediately",
+			);
+
+			contentTop = 460;
+			deferred.resolve();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			assert.equal(
+				fx.scroller.scrollTop,
+				196,
+				"unmounted FontFamilySetting never adjusts scrollTop after fonts.ready",
+			);
+		} finally {
+			Object.defineProperty(document, "fonts", {
+				configurable: true,
+				value: originalFonts,
+			});
+		}
 	}
 });

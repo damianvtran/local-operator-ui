@@ -78,6 +78,112 @@ export function restoreScrollAnchor(
 	return true;
 }
 
+export type ScrollAnchorFonts = {
+	readonly ready?: Promise<unknown>;
+};
+
+export type ScheduleScrollAnchorOptions = {
+	/** Optional override for `document.fonts` (used in unit tests). */
+	fonts?: ScrollAnchorFonts | null;
+	/** Return `true` when a newer selection or unmount supersedes this pass. */
+	isStale?: () => boolean;
+};
+
+/**
+ * Restore `snapshot` across both synchronous/microtask layout and an async
+ * bundled webfont decode (`document.fonts.ready`).
+ *
+ * Cold `.woff2` faces finish decoding after the initial `queueMicrotask` flush
+ * and can shift text above the picker by a few pixels. A guarded second pass
+ * compensates that late drift while cancelling immediately if the user scrolls
+ * manually, another selection supersedes this one, or the caller unmounts.
+ *
+ * Returns an idempotent cancel function that tears down the `scroll` listener.
+ */
+export function scheduleScrollAnchorRestore(
+	snapshot: ScrollAnchorSnapshot | null,
+	options?: ScheduleScrollAnchorOptions,
+): () => void {
+	if (!snapshot) return () => {};
+	const { element, scroller, beforeTop } = snapshot;
+	let cancelled = false;
+	let expectedScrollTop = snapshot.startScrollTop;
+
+	const cancel = () => {
+		if (cancelled) return;
+		cancelled = true;
+		scroller.removeEventListener?.("scroll", onScroll);
+	};
+
+	const isActive = () =>
+		!cancelled &&
+		!options?.isStale?.() &&
+		element.isConnected &&
+		scroller.isConnected &&
+		scroller.scrollTop === expectedScrollTop;
+
+	const onScroll = () => {
+		if (scroller.scrollTop !== expectedScrollTop) {
+			cancel();
+		}
+	};
+
+	const applyRestore = (): boolean => {
+		if (!isActive()) {
+			cancel();
+			return false;
+		}
+		if (scroller.scrollHeight <= scroller.clientHeight) return false;
+		const afterTop = element.getBoundingClientRect().top;
+		const delta = afterTop - beforeTop;
+		if (delta === 0) return false;
+		scroller.scrollTop += delta;
+		// Read back the clamped/rounded position the browser applied so the async
+		// `scroll` event caused by our own write never cancels the font-ready pass.
+		expectedScrollTop = scroller.scrollTop;
+		return true;
+	};
+
+	scroller.addEventListener?.("scroll", onScroll, { passive: true });
+	const restoredSync = applyRestore();
+
+	queueMicrotask(() => {
+		if (!isActive()) {
+			cancel();
+			return;
+		}
+		if (!restoredSync) {
+			applyRestore();
+		}
+		// Read `fonts.ready` AFTER layout has observed the updated `--font-sans`
+		// so Chromium hands back the pending promise for any cold WOFF2 decode.
+		const fonts =
+			options?.fonts !== undefined
+				? options.fonts
+				: typeof document !== "undefined"
+					? document.fonts
+					: null;
+		const ready = fonts?.ready;
+		if (!ready) {
+			cancel();
+			return;
+		}
+		void ready.then(
+			() => {
+				if (isActive()) {
+					applyRestore();
+				}
+				cancel();
+			},
+			() => {
+				cancel();
+			},
+		);
+	});
+
+	return cancel;
+}
+
 /**
  * Run `mutate` while pinning `element`'s vertical viewport offset inside its
  * nearest scrollable ancestor. Returns `true` if a shift was compensated

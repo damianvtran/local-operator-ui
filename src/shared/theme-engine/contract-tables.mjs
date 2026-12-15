@@ -2832,7 +2832,7 @@ export const CONTROLS = [
 		on: ["canvas"],
 		fill: "accentWash",
 		border: null,
-		ink: "inkDim",
+		ink: "inkMuted",
 		edge: false,
 	},
 	{

@@ -18,9 +18,22 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { captureScrollAnchor, restoreScrollAnchor } from "./scroll-anchor";
+import {
+	captureScrollAnchor,
+	scheduleScrollAnchorRestore,
+} from "./scroll-anchor";
 
 const FONT_SPECIMEN_GLYPHS = "Aa"; // i18n: ignore typographic glyph specimen
+// Space-separated font names and classification keywords for Settings Search
+// (`data-search-terms`). Derived from `FONT_FAMILIES` so bundled typefaces
+// match as whole-word `synonym` hits instead of concatenated card-text substrings.
+const FONT_FAMILY_SEARCH_TERMS = [
+	...FONT_FAMILIES.map((option) => option.label).filter(
+		(label): label is string => Boolean(label),
+	),
+	"serif",
+	"sans-serif",
+].join(" ");
 
 function optionDisplayLabel(option: FontFamilyOption): string {
 	return option.label ?? t("ui.settings.appearance.font_family.system_label");
@@ -65,11 +78,14 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 	const groupRef = useRef<HTMLDivElement | null>(null);
 	const buttonRefs = useRef(new Map<FontFamilyId, HTMLButtonElement | null>());
 	const anchorGenerationRef = useRef(0);
+	const cancelAnchorRef = useRef<(() => void) | null>(null);
 	const [announcement, setAnnouncement] = useState("");
 
 	useEffect(
 		() => () => {
 			anchorGenerationRef.current += 1;
+			cancelAnchorRef.current?.();
+			cancelAnchorRef.current = null;
 		},
 		[],
 	);
@@ -83,6 +99,8 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 		const targetOption = FONT_FAMILIES.find((item) => item.id === safe);
 		const snapshot = captureScrollAnchor(anchorTarget ?? groupRef.current);
 		const generation = ++anchorGenerationRef.current;
+		cancelAnchorRef.current?.();
+		cancelAnchorRef.current = null;
 
 		if (options?.focusTarget) {
 			buttonRefs.current.get(safe)?.focus({ preventScroll: true });
@@ -97,15 +115,12 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 					}),
 				);
 			}
-			// If `onChange` mutated typography synchronously (e.g. direct preview or
-			// unit harness), compensate immediately; otherwise compensate once React
-			// flushes `ThemeProvider`'s layout effect before paint.
-			if (snapshot && !restoreScrollAnchor(snapshot)) {
-				queueMicrotask(() => {
-					if (anchorGenerationRef.current !== generation) return;
-					restoreScrollAnchor(snapshot);
-				});
-			}
+			// Compensate immediately when `onChange` mutates synchronously, after
+			// React's microtask commit for `ThemeProvider`, and again once any cold
+			// bundled `.woff2` finishes decoding (`document.fonts.ready`).
+			cancelAnchorRef.current = scheduleScrollAnchorRestore(snapshot, {
+				isStale: () => anchorGenerationRef.current !== generation,
+			});
 		}
 	};
 
@@ -151,6 +166,7 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 	return (
 		<div
 			data-search-row={searchRow}
+			data-search-terms={searchRow ? FONT_FAMILY_SEARCH_TERMS : undefined}
 			data-font-family-setting=""
 			className="flex flex-col"
 		>
@@ -188,7 +204,7 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 					aria-labelledby={labelId}
 					aria-describedby={descriptionId}
 					onKeyDown={handleRadioKeyDown}
-					className="grid grid-cols-1 gap-2 @[400px]:grid-cols-2 @[640px]:grid-cols-3"
+					className="grid auto-rows-fr grid-cols-1 gap-2 @[400px]:grid-cols-2 @[640px]:grid-cols-3"
 				>
 					{FONT_FAMILIES.map((option) => {
 						const isSelected = option.id === selected;
@@ -247,7 +263,10 @@ export const FontFamilySetting: FC<FontFamilySettingProps> = ({
 										{displayLabel}
 									</span>
 									<span
-										className={cn("text-meta leading-snug", "text-ink-dim")}
+										className={cn(
+											"text-meta leading-snug",
+											isSelected ? "text-ink-muted" : "text-ink-dim",
+										)}
 									>
 										{t(option.descriptionKey)}
 									</span>

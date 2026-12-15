@@ -372,7 +372,7 @@ export const renderMermaidSvg = async (
 	fontFamily: FontFamilyId = readFontFamilyFromDocument(),
 ): Promise<string> => {
 	const mermaid = await getMermaid(themeName, fontSize, fontFamily);
-	await ensureFontFamilyLoaded(fontFamily);
+	await ensureFontFamilyLoaded(fontFamily, chart);
 	const diagramId =
 		id || `mermaid-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
 	const { svg } = await mermaid.render(diagramId, chart);
