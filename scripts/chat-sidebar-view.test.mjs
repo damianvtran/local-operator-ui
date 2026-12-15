@@ -2815,7 +2815,10 @@ test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all
 		...row("wedged", SECONDS(1), "wedged"),
 		last_user_at: SECONDS(50),
 	};
-	const busyRow = row("busy", SECONDS(0.5), "busy");
+	const busyRow = {
+		...row("busy", SECONDS(0.5), "busy"),
+		last_user_at: SECONDS(0.5),
+	};
 	const fillers = Array.from({ length: 12 }, (_, idx) =>
 		row(`quiet-${idx}`, SECONDS(0.1 * (idx + 1)), "idle"),
 	);
@@ -2837,10 +2840,11 @@ test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all
 	);
 	assert.deepEqual(
 		ordered.slice(0, 7).map((entry) => entry.session_id),
-		["gate-new", "gate-old", "ask", "urgent", "err", "wedged", "busy"],
+		["gate-new", "gate-old", "ask", "urgent", "err", "busy", "wedged"],
 	);
 	// Even under `recent` ordering where 12 newer quiet rows sit ahead of older Needs-you rows,
-	// `pageRows` keeps every Needs-you row (all 4 lanes) visible past the 10-row page cut.
+	// `pageRows` keeps every Needs-you row (all 4 lanes) and active running rows (including wedged)
+	// visible past the 10-row page cut.
 	const olderAsk = { ...askRow, ask_opened_at_ms: NOW - 20 * 3_600_000 };
 	const olderUrgent = {
 		...urgentRow,
@@ -2866,7 +2870,7 @@ test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all
 	assert.deepEqual(
 		recentOrdered.slice(0, 12).map((entry) => entry.session_id),
 		fillers.map((entry) => entry.session_id),
-		"all 12 quiet fillers sort ahead of the 5 older Needs-you rows under recent order",
+		"all 12 quiet fillers sort ahead of the 4 older Needs-you rows and wedged running row under recent order",
 	);
 	const visible = pageRows(recentOrdered, { limit: 10, needsYouFirst: true });
 	const visibleIds = new Set(visible.rows.map((entry) => entry.session_id));
@@ -2878,8 +2882,12 @@ test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all
 		2,
 		"remaining counts only the 2 hidden quiet fillers past the 10-row cut",
 	);
-	// Folded tag group live cue surfaces idle Needs-you rows in lane priority order.
+	// Folded tag group live cue surfaces idle Needs-you rows in lane priority order,
+	// and still represents wedged rows as live running rows when no Needs-you row outranks them.
 	const cue = foldedLiveCue([busyRow, errorRow, urgentRow, askRow], true);
 	assert.equal(cue?.row.session_id, "ask");
 	assert.equal(cue?.count, 4);
+	const wedgedCue = foldedLiveCue([fillers[0], wedgedRow], true);
+	assert.equal(wedgedCue?.row.session_id, "wedged");
+	assert.equal(wedgedCue?.count, 1);
 });

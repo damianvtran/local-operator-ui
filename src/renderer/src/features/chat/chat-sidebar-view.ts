@@ -791,7 +791,7 @@ export function pageReveal(
  * the one place a Needs-you or running chat can vanish with no trace; in Time
  * section those sections stay above any fold. Needs-you rows outrank routine
  * running rows in lane order (`0` gate > `1` ask > `2` urgent notice > `3`
- * wedged/error > running). Null when the group is open or holds nothing live/urgent.
+ * unread error > running). Null when the group is open or holds nothing live/urgent.
  */
 export function foldedLiveCue<T extends CanonicalSessionRow>(
 	rows: readonly T[],

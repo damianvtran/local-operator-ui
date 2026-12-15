@@ -120,8 +120,9 @@ export const CHAT_LIST_SECTION_LABEL: Record<ChatListSection, WithoutParams> = {
  *
  * `busy`, `waiting`, and `delegating` are active work. `approval` and `answer`
  * are turns stopped on the reader (Needs you Lane 0; fall back to Running when
- * Needs you is hidden). `wedged` is a turn that went silent (Needs you Lane 3;
- * falls back to Running when Needs you is hidden).
+ * Needs you is hidden). `wedged` is a runtime failing its health check, not a
+ * turn error or user gate, so it stays in Running (or Pinned when pinned)
+ * rather than elevating into Needs you.
  *
  * NOT `active`: the catalogue's `active` flag is its own partition, and in the
  * AFTER frames it held ten rows with completion ticks - "active" there means
@@ -130,7 +131,6 @@ export const CHAT_LIST_SECTION_LABEL: Record<ChatListSection, WithoutParams> = {
 export const NEEDS_YOU_STATUS_CODES: ReadonlySet<string> = new Set([
 	"approval",
 	"answer",
-	"wedged",
 ]);
 
 export const ACTIVE_WORK_CODES: ReadonlySet<string> = new Set([
@@ -343,15 +343,19 @@ export type NeedsYouLane = 0 | 1 | 2 | 3;
  *   - Lane 0: blocking gate (`approval` / `answer`, after queued-ask derivation)
  *   - Lane 1: open queued ask (`asks_open > 0`)
  *   - Lane 2: unread high-priority agent notice (`agent_urgent_at_ms > 0`)
- *   - Lane 3: `wedged`, OR direct unread error while not actively working
+ *   - Lane 3: direct unread error while not actively working or wedged
  */
 export function needsYouLane(row: SidebarRow): NeedsYouLane | null {
 	if (isStoppedOnReader(row)) return 0;
 	if (hasQueuedAsk(row)) return 1;
 	if ((row.agent_urgent_at_ms ?? 0) > 0) return 2;
+	// A wedged runtime is failing its health check rather than reporting a turn
+	// error; keep it in Running/Pinned even if a stale prior unread error sits
+	// on the row (matching TUI `and not sidebar_entry.running`).
 	if (
-		row.status?.code === "wedged" ||
-		(!isBusyWork(row) && isDirectUnreadError(row))
+		!isBusyWork(row) &&
+		row.status?.code !== "wedged" &&
+		isDirectUnreadError(row)
 	) {
 		return 3;
 	}
@@ -375,7 +379,6 @@ export function needsYouOrderMs(row: SidebarRow): number | null {
 		return at > 0 ? at : runningOrderMs(row);
 	}
 	if (lane === 3) {
-		if (row.status?.code === "wedged") return runningOrderMs(row);
 		const at = row.attention?.human_unread?.at_ms ?? 0;
 		return at > 0 ? at : runningOrderMs(row);
 	}

@@ -107,8 +107,8 @@ export const markAllReadCopy = (
 					tokenless: staysUnread(unsupported),
 				})
 			: chats;
-	// Needs you rows (gates, asks, high-priority notices, wedged runs, unread
-	// errors) stay untouched until handled.
+	// Needs you rows (gates, asks, high-priority notices, unread errors) stay
+	// untouched until handled.
 	const withNeedsYou = hasNeedsYou
 		? t("ui.chat.sidebar.mark_all_read.scope_joined", {
 				chats: receiptScope,
