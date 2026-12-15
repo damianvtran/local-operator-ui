@@ -226,10 +226,12 @@
 	margin-top: 0;
 }
 
-/* Prevent paragraph/list top margin (0.75rem) from collapsing over a heading's
+/* Prevent block top margins (0.75rem) from collapsing over a heading's
    tighter bottom margin (0.25rem-0.5rem) so headings stay bound to the block
    they introduce (above >= 2x below). */
-.lo-markdown :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol) {
+.lo-markdown
+	:is(h1, h2, h3, h4, h5, h6)
+	+ :is(p, ul, ol, pre, blockquote, .lo-md-table-scroll, .katex-display) {
 	margin-top: 0;
 }
 

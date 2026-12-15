@@ -1967,15 +1967,17 @@ equally important**, and the interface must not present them as though they are.
    calls (`!streaming && callsTools && !refused`) steps down quietly to
    `text-ink-dim` (transitioning smoothly in place without layout shift while
    keeping real `<a href>` links in `accent`, `$skill` tokens in `tokenCommand`,
-   and refusals/errors at full `text-ink`) so final answers stand out clearly
-   from narration between tool calls.
+   and refusals/errors unmuted — `--lo-danger` for refusals and
+   `<TranscriptNotice level="error" />` for settled errors) so final answers
+   stand out clearly from narration between tool calls.
 3. **What the agent did.** One line per action. Quiet `text-meta` (13px)
    sans-serif in `--lo-activity-ink` (OKLab canvas-mixed `ink-dim` — 95% light /
    85% dark — clearing WCAG AA ≥ 4.5:1 on canvas, surface, and sunken across all
-   59 palettes, with Window Glass keeping full `--lo-ink-dim`), with an
-   `ink-disabled` inline chevron that lifts to `ink-dim` (and label to
-   `ink-muted`) on hover/focus. Enough to answer "what is it doing?" at a glance
-   and to audit afterwards.
+   59 palettes at Standard/Strong/High contrast presets and on canvas/sunken
+   across all five presets, with Window Glass keeping full `--lo-ink-dim`), with
+   an `ink-disabled` inline chevron that lifts to `ink-dim` (and label/elapsed/
+   media clause to `ink-muted`) on hover/focus. Enough to answer "what is it
+   doing?" at a glance and to audit afterwards.
 4. **How it did it** — code, stdout, logs, diffs. Behind a disclosure. Available
    in one click, never shown by default.
 5. **Internal reasoning** — the `thinking` field, plus `reflection` and `plan`

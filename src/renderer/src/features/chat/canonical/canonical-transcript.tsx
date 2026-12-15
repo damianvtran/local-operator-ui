@@ -2316,11 +2316,20 @@ const AssistantRow = memo(function AssistantRow({
 	const gutterActions = quotable && !hasMetaLine;
 	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
 	// Withhold `data-assistant-kind` while streaming so live prose stays at full
-	// reading ink with zero flash; once settled, mid-turn tool commentary steps
-	// down cleanly to `text-ink-dim` (excluding refusals/errors, which keep full ink).
-	const settledKind = record.streaming ? undefined : kind;
+	// reading ink with zero flash. Key `callsTools` BEFORE `closesTurn` so a
+	// tool-calling message that settles before its tool rows arrive (when
+	// `closesTurn` can momentarily be `true`) already carries
+	// `data-assistant-kind="commentary"` in lockstep with `isMutedCommentary`,
+	// transitioning smoothly to `text-ink-dim` without snapping once tools land.
 	const isMutedCommentary =
 		!record.streaming && record.callsTools === true && !refused;
+	const settledKind = record.streaming
+		? undefined
+		: record.callsTools === true
+			? "commentary"
+			: closesTurn
+				? "answer"
+				: "response";
 	const entryId = forkEntryId(record) ?? undefined;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>

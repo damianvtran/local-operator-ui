@@ -946,7 +946,7 @@ const RE_COMMENTARY_PILL_HOVER_RULE =
 const RE_TB_BODY_LINE_HEIGHT =
 	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.45;\s*\}/;
 const RE_TB_BODY_PARA_MARGIN =
-	/\.lo-markdown\.team-bridge-message-body p\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
+	/\.lo-markdown\.team-bridge-message-body :is\(p, ul, ol\)\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
 const RE_DESTINATION_ROW_BODY_SM =
 	/const DESTINATION_ROW =\s*"[^"]*\btext-body-sm\b[^"]*";/;
 const RE_STANDALONE_ROW_BODY_SM =
@@ -960,7 +960,7 @@ const RE_MD_LINE_HEIGHT_16 =
 const RE_MD_ROW_GRID_16 =
 	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.6\)\) 0;\s*\}/;
 const RE_MD_HEADING_COLLAPSE_GUARD =
-	/\.lo-markdown :is\(h1, h2, h3, h4, h5, h6\) \+ :is\(p, ul, ol\)\s*\{\s*margin-top:\s*0;\s*\}/;
+	/\.lo-markdown\s+:is\(h1, h2, h3, h4, h5, h6\)\s+\+ :is\(p, ul, ol, pre, blockquote, \.lo-md-table-scroll, \.katex-display\)\s*\{\s*margin-top:\s*0;\s*\}/;
 const RE_ROW_BODY_STYLE_16 =
 	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.6,\s*\};/;
 const RE_ROW_BODY_STYLE_SMALL_16 =

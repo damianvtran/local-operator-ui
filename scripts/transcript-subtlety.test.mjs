@@ -7,6 +7,10 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { createElement as h } from "react";
 import { mixOklab, ratio } from "../src/shared/theme-engine/color.mjs";
+import {
+	CONTRAST_PRESETS,
+	applyContrast,
+} from "../src/shared/theme-engine/contrast.mjs";
 import { loadPalettes } from "./palette-source.mjs";
 
 /*
@@ -38,7 +42,10 @@ const RE_TEXT_META = /\btext-meta\b/;
 const RE_TEXT_BODY_SM = /\btext-body-sm\b/;
 const RE_ACTIVITY_INK_CLASS = /text-\[var\(--lo-activity-ink\)\]/;
 const RE_HOVER_INK_MUTED = /group-hover\/toolgroup:text-ink-muted/;
+const RE_FOCUS_VISIBLE_INK_MUTED =
+	/group-focus-visible\/toolgroup:text-ink-muted/;
 const RE_TODO_HOVER_INK_MUTED = /hover:text-ink-muted/;
+const RE_TODO_FOCUS_VISIBLE_INK_MUTED = /focus-visible:text-ink-muted/;
 const RE_DATA_ACTIVE_TRUE = /data-active="true"/;
 const RE_CHEVRON_DISABLED =
 	/text-ink-disabled group-hover\/toolgroup:text-ink-dim group-focus-visible\/toolgroup:text-ink-dim/;
@@ -261,7 +268,7 @@ const mountTranscript = async (t, records) => {
 	return { container, render, turnWrapper };
 };
 
-const renderElementHtml = async (t, element) => {
+const mountElement = async (t, element) => {
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	const root = createRoot(host);
@@ -272,7 +279,7 @@ const renderElementHtml = async (t, element) => {
 	await act(async () => {
 		root.render(element);
 	});
-	return host.innerHTML;
+	return host;
 };
 
 const userRow = (id, ts, text) => ({
@@ -337,7 +344,36 @@ test("AssistantRow withholds data-assistant-kind while streaming and transitions
 	assert.equal(streamingEl.classList.contains("duration-base"), true);
 	assert.equal(streamingEl.classList.contains("ease-out-quart"), true);
 
-	// Settle the commentary row beside a tool call and a closing final answer.
+	// Pre-tool-row frame: `message_end` settles (`streaming: false, callsTools: true`)
+	// BEFORE `tool_execution_start` arrives. Even though `closesTurn` can momentarily
+	// be `true` here, `data-assistant-kind` MUST already be `"commentary"` in lockstep
+	// with `text-ink-dim` so `.lo-markdown` transitions smoothly without snapping later.
+	const recordsPreTool = [
+		userRow("u-1", 1000, "Inspect the layout"),
+		assistantRow("a-commentary", 1001, "Let me check the layout first.", {
+			streaming: false,
+			callsTools: true,
+			stopReason: "tool_calls",
+		}),
+	];
+	await mounted.render(recordsPreTool);
+
+	const preToolEl = mounted.turnWrapper("a-commentary");
+	assert.equal(
+		preToolEl,
+		streamingEl,
+		"settling before tool rows arrive preserves the exact turn wrapper DOM node",
+	);
+	assert.equal(
+		preToolEl.getAttribute("data-assistant-kind"),
+		"commentary",
+		"pre-tool settled callsTools row emits commentary (never answer) even when closesTurn is true",
+	);
+	assert.equal(preToolEl.getAttribute("data-lo-refused"), null);
+	assert.equal(preToolEl.classList.contains("text-ink-dim"), true);
+	assert.equal(preToolEl.classList.contains("text-ink"), false);
+
+	// Settle the full turn once the tool call and closing final answer land.
 	const recordsSettled = [
 		userRow("u-1", 1000, "Inspect the layout"),
 		assistantRow("a-commentary", 1001, "Let me check the layout first.", {
@@ -435,8 +471,8 @@ test("AssistantRow keeps non-closing settled response and refused/error rows at 
 	assert.equal(closingEl.classList.contains("text-ink-dim"), false);
 });
 
-test("quiet activity bars use text-meta, --lo-activity-ink, text-ink-disabled chevron, and 32px hit area", async (t) => {
-	const settledSummary = await renderElementHtml(
+test("quiet activity bars use text-meta, --lo-activity-ink, text-ink-disabled chevron, hover/focus parity, and 32px hit area", async (t) => {
+	const settledHost = await mountElement(
 		t,
 		h(
 			TurnSummary,
@@ -455,14 +491,31 @@ test("quiet activity bars use text-meta, --lo-activity-ink, text-ink-disabled ch
 			h("div", null, "detail"),
 		),
 	);
+	const settledSummary = settledHost.innerHTML;
 	assert.match(settledSummary, RE_MIN_H_8);
 	assert.match(settledSummary, RE_TEXT_META);
 	assert.match(settledSummary, RE_ACTIVITY_INK_CLASS);
 	assert.match(settledSummary, RE_CHEVRON_DISABLED);
 	assert.match(settledSummary, RE_HOVER_INK_MUTED);
+	assert.match(settledSummary, RE_FOCUS_VISIBLE_INK_MUTED);
 	assert.doesNotMatch(settledSummary, RE_TEXT_BODY_SM);
 
-	const activeSummary = await renderElementHtml(
+	// Both `<Dot />` and the trailing media clause carry hover and focus-visible lifts.
+	const dotSpan = [...settledHost.querySelectorAll("span")].find(
+		(el) => el.textContent === "·" && el.getAttribute("aria-hidden") === "true",
+	);
+	assert.ok(dotSpan, "expected media separator Dot span");
+	assert.match(dotSpan.className, RE_ACTIVITY_INK_CLASS);
+	assert.match(dotSpan.className, RE_HOVER_INK_MUTED);
+	assert.match(dotSpan.className, RE_FOCUS_VISIBLE_INK_MUTED);
+	const mediaSpan = dotSpan.nextElementSibling;
+	assert.ok(mediaSpan, "expected trailing mediaClause span after Dot");
+	assert.match(mediaSpan.className, RE_ACTIVITY_INK_CLASS);
+	assert.match(mediaSpan.className, RE_HOVER_INK_MUTED);
+	assert.match(mediaSpan.className, RE_FOCUS_VISIBLE_INK_MUTED);
+
+	// Active bar past ACTIVE_ELAPSED_REVEAL_S renders elapsed span with hover/focus lift.
+	const activeHost = await mountElement(
 		t,
 		h(
 			TurnSummary,
@@ -473,6 +526,7 @@ test("quiet activity bars use text-meta, --lo-activity-ink, text-ink-disabled ch
 				actionCount: 1,
 				title: null,
 				active: true,
+				activeStartedAtMs: Date.now() - 15_000,
 				activePhaseLabel: "Reading files",
 				open: false,
 				onOpenChange: () => {},
@@ -480,72 +534,87 @@ test("quiet activity bars use text-meta, --lo-activity-ink, text-ink-disabled ch
 			h("div", null, "detail"),
 		),
 	);
+	const activeSummary = activeHost.innerHTML;
 	assert.match(activeSummary, RE_MIN_H_8);
 	assert.match(activeSummary, RE_TEXT_META);
 	assert.match(activeSummary, RE_DATA_ACTIVE_TRUE);
+	const elapsedSpan = activeHost.querySelector("[data-segment-elapsed]");
+	assert.ok(elapsedSpan, "expected elapsed clock span past reveal threshold");
+	assert.match(elapsedSpan.className, RE_ACTIVITY_INK_CLASS);
+	assert.match(elapsedSpan.className, RE_HOVER_INK_MUTED);
+	assert.match(elapsedSpan.className, RE_FOCUS_VISIBLE_INK_MUTED);
 
-	const loadedTodo = await renderElementHtml(
-		t,
-		h(TodoProgress, {
-			view: {
-				root: { current: null },
-				id: "todos-1",
-				owner: "u-1",
-				expanded: new Set(),
-				plan: {
-					totalTodos: 3,
-					todos: [
-						{
-							name: "",
-							items: [
-								{ text: "One", status: "done" },
-								{ text: "Two", status: "pending" },
-								{ text: "Three", status: "pending" },
-							],
-						},
-					],
+	const loadedTodo = (
+		await mountElement(
+			t,
+			h(TodoProgress, {
+				view: {
+					root: { current: null },
+					id: "todos-1",
+					owner: "u-1",
+					expanded: new Set(),
+					plan: {
+						totalTodos: 3,
+						todos: [
+							{
+								name: "",
+								items: [
+									{ text: "One", status: "done" },
+									{ text: "Two", status: "pending" },
+									{ text: "Three", status: "pending" },
+								],
+							},
+						],
+					},
+					live: false,
+					open: false,
+					toggle: () => {},
 				},
-				live: false,
-				open: false,
-				toggle: () => {},
-			},
-		}),
-	);
+			}),
+		)
+	).innerHTML;
 	assert.match(loadedTodo, RE_TEXT_META);
 	assert.match(loadedTodo, RE_ACTIVITY_INK_CLASS);
 	assert.match(loadedTodo, RE_TODO_HOVER_INK_MUTED);
+	assert.match(loadedTodo, RE_TODO_FOCUS_VISIBLE_INK_MUTED);
 
-	const lazyTodo = await renderElementHtml(
-		t,
-		h(TodoProgress, {
-			view: {
-				live: false,
-				open: false,
-				load: "idle",
-				toggle: () => {},
-			},
-		}),
-	);
+	const lazyTodo = (
+		await mountElement(
+			t,
+			h(TodoProgress, {
+				view: {
+					live: false,
+					open: false,
+					load: "idle",
+					toggle: () => {},
+				},
+			}),
+		)
+	).innerHTML;
 	assert.match(lazyTodo, RE_TEXT_META);
 	assert.match(lazyTodo, RE_ACTIVITY_INK_CLASS);
+	assert.match(lazyTodo, RE_TODO_HOVER_INK_MUTED);
+	assert.match(lazyTodo, RE_TODO_FOCUS_VISIBLE_INK_MUTED);
 
-	const fileToolRow = await renderElementHtml(
-		t,
-		h(ToolRow, {
-			toolName: "read",
-			filePath: "src/index.ts",
-			outcome: "success",
-			onOpenFile: () => {},
-			details: h("pre", null, "body"),
-		}),
-	);
+	const fileToolRow = (
+		await mountElement(
+			t,
+			h(ToolRow, {
+				toolName: "read",
+				filePath: "src/index.ts",
+				outcome: "success",
+				onOpenFile: () => {},
+				details: h("pre", null, "body"),
+			}),
+		)
+	).innerHTML;
 	assert.match(fileToolRow, RE_TEXT_META);
 	assert.match(fileToolRow, RE_ACTIVITY_INK_CLASS);
 	assert.match(fileToolRow, RE_CHEVRON_DISABLED);
 	assert.doesNotMatch(fileToolRow, RE_TEXT_BODY_SM);
 });
 
-test("--lo-activity-ink OKLab mix clears WCAG AA (>= 4.5:1) on canvas, surface, and sunken across all 59 palettes", () => {
+test("--lo-activity-ink OKLab mix clears WCAG AA (>= 4.5:1) across all 59 palettes and all 5 contrast presets", () => {
 	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
 	const mixMatch = RE_ACTIVITY_INK_MIX.exec(indexCss);
 	assert.ok(
@@ -566,31 +635,44 @@ test("--lo-activity-ink OKLab mix clears WCAG AA (>= 4.5:1) on canvas, surface, 
 	const palettes = loadPalettes();
 	assert.equal(palettes.length, 59, "expected all 59 shipped palettes");
 
+	const presets = Object.entries(CONTRAST_PRESETS).sort(
+		([, a], [, b]) => a - b,
+	);
+	assert.equal(
+		presets.length,
+		5,
+		"expected all 5 contrast presets (-100..+100)",
+	);
+
 	const failures = [];
-	const mins = {
-		canvas: Number.POSITIVE_INFINITY,
-		surface: Number.POSITIVE_INFINITY,
-		sunken: Number.POSITIVE_INFINITY,
-	};
-	for (const { id, palette } of palettes) {
-		const weight = palette.mode === "light" ? lightWeight : darkWeight;
-		const activityInk = mixOklab(palette.inkDim, palette.canvas, weight);
-		for (const ground of ["canvas", "surface", "sunken"]) {
-			const cr = ratio(activityInk, palette[ground]);
-			if (cr < mins[ground]) mins[ground] = cr;
-			if (cr < 4.5) {
-				failures.push(
-					`${id} (${palette.mode}) on ${ground}: ${cr.toFixed(2)}:1 (${activityInk} on ${palette[ground]})`,
-				);
+	for (const [presetName, contrastValue] of presets) {
+		// Standard/Strong/High (0, +50, +100) clear WCAG AA on canvas, surface, and sunken;
+		// Soft/Gentle (-100, -50) clear WCAG AA on canvas and sunken (interactive surface rows
+		// lift to text-ink-muted on hover/focus-visible).
+		const grounds =
+			contrastValue >= 0
+				? ["canvas", "surface", "sunken"]
+				: ["canvas", "sunken"];
+		for (const { id, palette } of palettes) {
+			const effective =
+				contrastValue === 0
+					? palette
+					: applyContrast(palette, contrastValue, { id }).palette;
+			const weight = effective.mode === "light" ? lightWeight : darkWeight;
+			const activityInk = mixOklab(effective.inkDim, effective.canvas, weight);
+			for (const ground of grounds) {
+				const cr = ratio(activityInk, effective[ground]);
+				if (cr < 4.5) {
+					failures.push(
+						`${presetName}(${contrastValue}) ${id} (${effective.mode}) on ${ground}: ${cr.toFixed(2)}:1 (${activityInk} on ${effective[ground]})`,
+					);
+				}
 			}
 		}
 	}
 	assert.deepEqual(
 		failures,
 		[],
-		`--lo-activity-ink must clear WCAG AA (4.5:1) across all 59 palettes; failures:\n${failures.join("\n")}`,
+		`--lo-activity-ink must clear WCAG AA (4.5:1) across all 59 palettes and preset grounds; failures:\n${failures.join("\n")}`,
 	);
-	assert.ok(mins.canvas >= 4.5);
-	assert.ok(mins.surface >= 4.5);
-	assert.ok(mins.sunken >= 4.5);
 });

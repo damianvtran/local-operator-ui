@@ -172,7 +172,9 @@ export type TurnSummaryProps = {
 const Dot: FC = () => (
 	<span
 		aria-hidden={true}
-		className={cn("text-[var(--lo-activity-ink)] text-meta")}
+		className={cn(
+			"text-[var(--lo-activity-ink)] text-meta transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+		)}
 	>
 		·
 	</span>
@@ -589,7 +591,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 									header.text !== header.mediaClause && (
 										<>
 											<Dot />
-											<span className="shrink-0 text-[var(--lo-activity-ink)] group-hover/toolgroup:text-ink-muted">
+											<span className="shrink-0 text-[var(--lo-activity-ink)] transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted">
 												{header.mediaClause}
 											</span>
 										</>

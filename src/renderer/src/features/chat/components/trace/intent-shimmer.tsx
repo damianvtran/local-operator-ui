@@ -197,7 +197,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 						<>
 							{" "}
 							<span
-								className="lo-intent-shimmer-base shrink-0 text-[var(--lo-activity-ink)] tabular-nums"
+								className="lo-intent-shimmer-base shrink-0 text-[var(--lo-activity-ink)] tabular-nums transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted"
 								aria-hidden={inLiveRegion || undefined}
 								data-working-elapsed={inLiveRegion ? "" : undefined}
 								data-segment-elapsed={inLiveRegion ? undefined : ""}
