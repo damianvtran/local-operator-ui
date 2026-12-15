@@ -84,6 +84,7 @@ import { paintMissReason, readPaint } from "@shared/store/paint-cache";
 import {
 	PINNED_SCROLL,
 	type PaintedScroll,
+	retainedSentPrompt,
 	writePaintScroll,
 } from "@shared/store/paint-cache";
 import {
@@ -7296,7 +7297,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const region = containerRef.current;
 		if (region) restorePending.current = measuredScroll(region, true);
 	}, [containerRef]);
-	useLayoutEffect(() => {
+	const restoreReader = () => {
 		const anchor = restorePending.current;
 		if (!anchor || anchor.pinned) return;
 		const region = containerRef.current;
@@ -7321,7 +7322,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		} finally {
 			release();
 		}
-	});
+	};
 	/*
 	 * REMEMBER THE READER'S PLACE ON THE WAY OUT.
 	 *
@@ -7344,11 +7345,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * the honest one; recording it also tells `writePaint` that this visit's
 			 * answer is known rather than absent.
 			 */
-			if (!region?.isConnected || region.clientHeight === 0) {
-				writePaintScroll(conversationId, PINNED_SCROLL);
-				return;
-			}
-			writePaintScroll(conversationId, measuredScroll(region));
+			const place =
+				region?.isConnected && region.clientHeight > 0
+					? measuredScroll(region)
+					: PINNED_SCROLL;
+			const sentPrompt = arrivalLedger.current?.sentPrompt;
+			writePaintScroll(
+				conversationId,
+				sentPrompt ? { ...place, sentPrompt } : place,
+			);
 		};
 	}, [conversationId, containerRef]);
 	/*
@@ -9523,7 +9528,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			epoch: transcript.viewEpoch,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 			feedReady: motionFeedReady,
-			sentPrompt: null,
+			// Only the initial, session-scoped paint may seed geometry. A later
+			// clear or switch invalidates it even if the old prop is still present.
+			sentPrompt:
+				arrivalLedger.current === null
+					? (restoredScroll?.sentPrompt ?? null)
+					: null,
 		};
 		slotExtents.current.clear();
 		previousSlotPlan.current = {
@@ -9544,20 +9554,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * snapshot lands - and that snapshot carries the whole history in the
 		 * same commit as the id, so on a live turn every history user row would
 		 * rise. History is not an arrival: every row this commit brings is
-		 * seeded as known. Rows painted BEFORE the id (a new chat's own echo) are
-		 * left out so they keep their arrival standing; their class is latched at
-		 * mount, and slot extents and the previous slot plan are untouched, so
-		 * nothing already on screen remounts or re-measures.
+		 * seeded as known. Keep cached rows known too: revisiting an acknowledged
+		 * user row as a new, non-local arrival would cancel its restored room.
+		 * A new chat's already rising echo keeps its node and its class (latched
+		 * at mount); neither the slot plan nor the extents are reset here.
 		 */
-		const painted = arrivalLedger.current.ids;
 		arrivalLedger.current = {
 			...arrivalLedger.current,
 			stated: foldIdentity.current.session,
-			ids: new Set(
-				rows
-					.map((row) => mountKeyOf(row.record))
-					.filter((key) => !painted.has(key)),
-			),
+			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 		};
 	}
 	const ledger = arrivalLedger.current;
@@ -9569,7 +9574,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// with `EMPTY_STRING_SET`, keeping downstream memo inputs stable.
 	let arriving: ReadonlySet<string> = EMPTY_STRING_SET;
 	let sentPrompt = ledger.sentPrompt;
-	if (sentPrompt && !transcript.index.has(sentPrompt)) sentPrompt = null;
+	// Validate even when the snapshot was seeded as known. A prose delta
+	// cannot change which user is newest; don't walk a long turn per token.
+	if (sentPrompt && !rowsArePureAssistantDelta)
+		sentPrompt = retainedSentPrompt(transcript.records, sentPrompt);
 	if (rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
@@ -9689,6 +9697,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	useLayoutEffect(() => {
 		const column = contentRef.current;
 		const entries = entriesRef.current;
+		if (missing || holdPlaceholder || holdFiltering) return;
 		if (!column || !entries || !sentPrompt) return;
 		let prefix: number | undefined;
 		const sync = () => {
@@ -9717,7 +9726,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			observer.disconnect();
 			column.style.minHeight = "";
 		};
-	}, [sentPrompt]);
+	}, [sentPrompt, missing, holdPlaceholder, holdFiltering]);
+	// In reverse flow the floor below the reader contributes to the row's
+	// offset. Measure the saved anchor only after that floor is in place.
+	useLayoutEffect(restoreReader);
 
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;

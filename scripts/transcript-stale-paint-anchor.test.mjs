@@ -207,6 +207,7 @@ const element = (records, over = {}) =>
 		{ client: queryClient },
 		h(CanonicalTranscript, {
 			frontend: over.frontend ?? null,
+			conversationId: over.conversationId,
 			pagingSessionId: over.pagingSessionId,
 			pagingNewSession: over.pagingNewSession,
 			restoredScroll: over.restoredScroll,
@@ -335,14 +336,61 @@ test("only the latest local followup gets room, including across promotion and s
 	);
 });
 
-test("send room is pane-local, not seeded by cached rows or retained on retraction or clear", (t) => {
+test("a switch back restores the local followup's room through paint and live confirmation", (t) => {
+	__resetPaintCache();
+	t.after(__resetPaintCache);
+	const pagingSessionId = "local-followup";
+	const pane = { pagingSessionId, conversationId: pagingSessionId };
+	const live = { ...pane, frontend: { session_id: pagingSessionId } };
+	const mine = userRecord("mine");
+	const settled = [...SHORT, mine, answerRecord("short-reply")];
+	const first = mount(SHORT, live);
+	first.confirm({}, [...SHORT, { ...mine, local: true }]);
+	first.confirm({}, settled);
+	const minimum = column(first.container).style.minHeight;
+	assert.ok(minimum.includes("75%"));
+	// As in the session hook, save the paint after the pane's layout cleanup.
+	first.unmount();
+	writePaint(pagingSessionId, { transcript: transcriptOf(settled) });
+	const paint = readPaint(pagingSessionId);
+	const revisit = () =>
+		mount(paint.transcript.records, {
+			...pane,
+			stale: true,
+			paintComplete: paint.complete,
+			restoredScroll: paint.scroll,
+		});
+	const returned = revisit();
+	const content = column(returned.container);
+	assert.equal(content.style.minHeight, minimum, "restore on the cached frame");
+	assert.ok(content.classList.contains("shrink-0"));
+	returned.confirm({ ...live, stale: false, restoredScroll: null }, settled);
+	assert.equal(content.style.minHeight, minimum, "keep it on confirmation");
+	assert.equal(content.querySelector(".lo-transcript-arrival-rise"), null);
+	returned.unmount();
+
+	// The snapshot can name the session and deliver another client's turn
+	// together. Those rows are seeded as known, not normal tail arrivals.
+	const superseded = revisit();
+	t.after(superseded.unmount);
+	const again = column(superseded.container);
+	assert.equal(again.style.minHeight, minimum);
+	superseded.confirm({ ...live, stale: false, restoredScroll: null }, [
+		...settled,
+		userRecord("elsewhere"),
+	]);
+	assert.equal(again.style.minHeight, "");
+	assert.equal(again.classList.contains("shrink-0"), false);
+});
+
+test("send room is not seeded by cached rows or retained on retraction or clear", (t) => {
 	const echo = { ...userRecord("echo"), local: true };
 	const cached = [...SHORT, echo];
 	const { container, confirm, unmount } = mount(cached, { stale: true });
 	t.after(unmount);
 	const room = () => column(container)?.style.minHeight;
 	assert.equal(room(), "");
-	confirm({ stale: false }, cached);
+	confirm({ stale: false, frontend: { session_id: "history" } }, cached);
 	assert.equal(room(), "");
 	const sent = [...cached, { ...echo, id: "new" }];
 	confirm({}, sent);
