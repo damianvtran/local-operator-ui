@@ -8093,30 +8093,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "0e178122c83f31137e682ac9cfea9f8cbc9895e0365b7dd8643a724fc3699213",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "f90b1b5f802c1c99c4197ad3fccc32629e534550c37f979b7d7fa64ded505a04",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-es.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "8bbe685ce56d",
+					"instance": "f6fc5073bd70-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8bbe685ce56d.json",
-					"receipt_sha256": "ae29c068108f4283eed63edd201ef7fec65ff90763c5fd70f2b04b9f94623baa",
-					"scope": "wave B delta 0559f7f7d8..a5356ce91c: all 62 wave-B keys re-read for es; 56 values byte-identical to the audited bytes, 6 es values + 1 en value changed and audited in full",
-					"note": "wave-B delta audit; 62-key scope; record i18n/audits/evidence/es/ui.common.connection/wave-b-delta-8bbe685ce56d/record.json; receipt sha ae29c068108f"
+					"receipt": "i18n/receipts/f6fc5073bd70-es.json",
+					"receipt_sha256": "5c6c6032cf31566dc2ad003885929f21b0c77e1e2e0fd386d423694f08c34a1a",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -8162,6 +8163,30 @@
 							},
 							"receipt": "i18n/receipts/9a6273e11154.json",
 							"receipt_sha256": "8a3c92eaaa3444b1fbb51d621f3299e4874474cc300fc4d4a3407b0d247c9522"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "0e178122c83f31137e682ac9cfea9f8cbc9895e0365b7dd8643a724fc3699213",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "8bbe685ce56d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8bbe685ce56d.json",
+							"receipt_sha256": "ae29c068108f4283eed63edd201ef7fec65ff90763c5fd70f2b04b9f94623baa",
+							"scope": "wave B delta 0559f7f7d8..a5356ce91c: all 62 wave-B keys re-read for es; 56 values byte-identical to the audited bytes, 6 es values + 1 en value changed and audited in full",
+							"note": "wave-B delta audit; 62-key scope; record i18n/audits/evidence/es/ui.common.connection/wave-b-delta-8bbe685ce56d/record.json; receipt sha ae29c068108f"
 						}
 					],
 					"status": "audited"
@@ -24007,30 +24032,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "33de6a26e72133786f9cab668c16341262cece961ca130e95ca2c6e733c6d51b",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "5cef7a89eca3ef3c8cae33cef16e6892a1576ada0c2515239106c601bc3bd792",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-fr.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "c3a8965266e3",
+					"instance": "f6fc5073bd70-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c3a8965266e3.json",
-					"receipt_sha256": "4fb616ed186079246990ab445ec5da24cfa8abddda1937cb7310ac0cb373792c",
-					"scope": "Wave-B delta, fr: the changed fr values of this namespace were read in full against the English source, its context sidecar, the call sites, the glossary and the fr style guide; every other wave-B value in the namespace is byte-identical to the previously audited bytes (see the record's delta proof). Catalogue-level audit only.",
-					"note": "See i18n/audits/evidence/fr/ui.common.connection/waveb-fr-delta-20261027/record.json — 9 changed fr values re-read, 53 carried byte-identical, 0 blocker/major. Receipt and input hashes in the record."
+					"receipt": "i18n/receipts/f6fc5073bd70-fr.json",
+					"receipt_sha256": "4375730fe900316853709ea1fa4494eb68b968e62e1de1ad548536cf328f29e8",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -24077,6 +24103,30 @@
 							},
 							"receipt": "i18n/receipts/d94011de0dc0-surfaces.json",
 							"receipt_sha256": "cdab18d3bc3b8c91215c07a178c64af0c5a1b44bf181c0b6d31e4bad14be3e8f"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "33de6a26e72133786f9cab668c16341262cece961ca130e95ca2c6e733c6d51b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "c3a8965266e3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c3a8965266e3.json",
+							"receipt_sha256": "4fb616ed186079246990ab445ec5da24cfa8abddda1937cb7310ac0cb373792c",
+							"scope": "Wave-B delta, fr: the changed fr values of this namespace were read in full against the English source, its context sidecar, the call sites, the glossary and the fr style guide; every other wave-B value in the namespace is byte-identical to the previously audited bytes (see the record's delta proof). Catalogue-level audit only.",
+							"note": "See i18n/audits/evidence/fr/ui.common.connection/waveb-fr-delta-20261027/record.json — 9 changed fr values re-read, 53 carried byte-identical, 0 blocker/major. Receipt and input hashes in the record."
 						}
 					],
 					"status": "audited"
@@ -40034,30 +40084,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "53570762dc08ed06e1e67dd72ba686627d38215b81702d899af630e0e499f145",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "4e861454006825bf742a0a21952c780647137af40f04c6a907b051c6bd302b45",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-hi.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "8f4aa3fba6ed",
+					"instance": "f6fc5073bd70-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8f4aa3fba6ed.json",
-					"receipt_sha256": "6f7340ba4885ef68f2bf75f04b4cc9e90cc3a3ea2b4e73b32ecfeabd173b5425",
-					"scope": "Wave B delta at a5356ce91c: the wave-B keys of ui.common.connection; two amended values re-audited, every other value byte-identical to 0559f7f7d8",
-					"note": "Delta audit at a5356ce91c; record: i18n/audits/evidence/hi/ui.common.connection/wave-b-delta-20261027/. 62-key wave-B scope, amended values re-audited, unchanged bytes proven identical to 0559f7f7d8."
+					"receipt": "i18n/receipts/f6fc5073bd70-hi.json",
+					"receipt_sha256": "b5a9023f509181543b77f853c11f69cf5ee6a9d0889818736c1d2ee72a455243",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -40104,6 +40155,30 @@
 							},
 							"receipt": "i18n/receipts/dab47dfc690a-surfaces.json",
 							"receipt_sha256": "ef467c191feb9a91c8e4ada0c2814ec7a710506dcfd5fe0a8a4d964dc5738290"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "53570762dc08ed06e1e67dd72ba686627d38215b81702d899af630e0e499f145",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "8f4aa3fba6ed",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8f4aa3fba6ed.json",
+							"receipt_sha256": "6f7340ba4885ef68f2bf75f04b4cc9e90cc3a3ea2b4e73b32ecfeabd173b5425",
+							"scope": "Wave B delta at a5356ce91c: the wave-B keys of ui.common.connection; two amended values re-audited, every other value byte-identical to 0559f7f7d8",
+							"note": "Delta audit at a5356ce91c; record: i18n/audits/evidence/hi/ui.common.connection/wave-b-delta-20261027/. 62-key wave-B scope, amended values re-audited, unchanged bytes proven identical to 0559f7f7d8."
 						}
 					],
 					"status": "audited"
@@ -55709,30 +55784,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "b9afb4e95e90b6fff71b968baaadcaffb77e640fc4d94e7b098527153f6c0004",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "831346f403680d9d1446246c4834bbf0a3edc350c42e8eee8da5cb39ee01dc83",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-ru.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "99a6b1da62c4",
+					"instance": "f6fc5073bd70-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/99a6b1da62c4.json",
-					"receipt_sha256": "cd29f991e8bb41ef60c5b233bcbdcd6e67d6bba96bd2bcda189e27364683d67b",
-					"scope": "wave B delta at a5356ce91c: every changed ru value audited; unchanged wave-B values proved byte-identical to the audited bytes at 0559f7f7d8",
-					"note": "0 blocker/major. See i18n/audits/evidence/ru/ui.common.connection/wave-b-delta-20261027/record.json"
+					"receipt": "i18n/receipts/f6fc5073bd70-ru.json",
+					"receipt_sha256": "0b54d949c1a08a784bb9ef5ac8ba55b38c8290748bd3d9becf6043ef7501c29c",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -55779,6 +55855,30 @@
 							"receipt": "i18n/receipts/23463a773a32-surfaces.json",
 							"receipt_sha256": "ffb00483f5a5b874782f3512f5de45836a54200b23fad9579f69d5803171188b",
 							"scope": "Remediation delta only: every ru value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical English/context hashes and the per-namespace target hashes recor"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "b9afb4e95e90b6fff71b968baaadcaffb77e640fc4d94e7b098527153f6c0004",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "99a6b1da62c4",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/99a6b1da62c4.json",
+							"receipt_sha256": "cd29f991e8bb41ef60c5b233bcbdcd6e67d6bba96bd2bcda189e27364683d67b",
+							"scope": "wave B delta at a5356ce91c: every changed ru value audited; unchanged wave-B values proved byte-identical to the audited bytes at 0559f7f7d8",
+							"note": "0 blocker/major. See i18n/audits/evidence/ru/ui.common.connection/wave-b-delta-20261027/record.json"
 						}
 					],
 					"status": "audited"
@@ -71470,30 +71570,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "455e6f80179c80af412138d3edcd3780b610a10273a2cbcdb7e631cb2fa353ae",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "62abfdf38b4fe2dad7e7a4109dd1a0609cd5b7bfc57e48b5d0dcc2b035f37603",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-ur.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "c89cee263ac2-waveb-delta-ur",
+					"instance": "f6fc5073bd70-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c89cee263ac2-waveb-delta-ur.json",
-					"receipt_sha256": "c46bfc1a6847d8fe54c85f7df5b8bb6116d6d9c543c4aa71665c209c72904cd8",
-					"scope": "wave-B delta at a5356ce91c: the namespace wave-B values, changed ones audited in full and the rest proved byte-identical to the audited bytes at 0559f7f7d8; ICU/placeholder parity, real formatter and FriBidi; catalogue-level, no rendered frame.",
-					"note": "No finding: 5 wave-B values, 1 changed (server_down), 4 byte-identical. Record i18n/audits/evidence/ur/ui.common.connection/waveb-delta-20261027/record.json"
+					"receipt": "i18n/receipts/f6fc5073bd70-ur.json",
+					"receipt_sha256": "3ae7776b70d297c494f0da898e1373ec9c95fb2afb1959641b0ca7d4f1c43cc7",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -71565,6 +71666,30 @@
 							"receipt": "i18n/receipts/21fe6c635cf3-surfaces.json",
 							"receipt_sha256": "c8a545503607c32407442b73c7b61ccb33fd68447cdf9c01d3a3415fcb578086",
 							"scope": "Remediation delta only: every value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical hashes recorded below."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "455e6f80179c80af412138d3edcd3780b610a10273a2cbcdb7e631cb2fa353ae",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "c89cee263ac2-waveb-delta-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c89cee263ac2-waveb-delta-ur.json",
+							"receipt_sha256": "c46bfc1a6847d8fe54c85f7df5b8bb6116d6d9c543c4aa71665c209c72904cd8",
+							"scope": "wave-B delta at a5356ce91c: the namespace wave-B values, changed ones audited in full and the rest proved byte-identical to the audited bytes at 0559f7f7d8; ICU/placeholder parity, real formatter and FriBidi; catalogue-level, no rendered frame.",
+							"note": "No finding: 5 wave-B values, 1 changed (server_down), 4 byte-identical. Record i18n/audits/evidence/ur/ui.common.connection/waveb-delta-20261027/record.json"
 						}
 					],
 					"status": "audited"
@@ -87240,30 +87365,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "0a2d635126d7c5f78171f4bb8ab5c03a12cb8d499d073839307f563ec2772db4",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "d211a1304af8f3ca41fef469384685924fe6f3a7e18602a6088196a7eb84a234",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-vi.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "70d334e903c9",
+					"instance": "f6fc5073bd70-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/70d334e903c9.json",
-					"receipt_sha256": "d5147b5b277ea002b2e4051da96c6a0eb1ab1edb20b0b4b00dc96dc0fdf6cce1",
-					"scope": "wave B delta: all 62 wave-B keys at a5356ce91c (7 changed vi values audited, 55 proved byte-identical to 0559f7f7d8)",
-					"note": "Delta audit record: i18n/audits/evidence/vi/ui.common.connection/wave-b-delta-20261027/record.json. Changed values audited against EN+context+call site; unchanged bytes identical. Prior VI-WB findings resolved; no blocker/major."
+					"receipt": "i18n/receipts/f6fc5073bd70-vi.json",
+					"receipt_sha256": "bb60ff939080bec616050c0c0e225de1e1fa51522c91bcc6026d3dd0da941651",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -87334,6 +87460,30 @@
 							},
 							"receipt": "i18n/receipts/b928c7f0c96d-surfaces.json",
 							"receipt_sha256": "3f79234f1f321130c46e9a6532ee7b90826101c21da47314852c169711c070fe"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "0a2d635126d7c5f78171f4bb8ab5c03a12cb8d499d073839307f563ec2772db4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "70d334e903c9",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70d334e903c9.json",
+							"receipt_sha256": "d5147b5b277ea002b2e4051da96c6a0eb1ab1edb20b0b4b00dc96dc0fdf6cce1",
+							"scope": "wave B delta: all 62 wave-B keys at a5356ce91c (7 changed vi values audited, 55 proved byte-identical to 0559f7f7d8)",
+							"note": "Delta audit record: i18n/audits/evidence/vi/ui.common.connection/wave-b-delta-20261027/record.json. Changed values audited against EN+context+call site; unchanged bytes identical. Prior VI-WB findings resolved; no blocker/major."
 						}
 					],
 					"status": "audited"
@@ -103660,31 +103810,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.common.connection",
-			"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
-			"target_sha256": "b0a06d159014c977b4c6a58295564bd26eb70781fe512d39a1c6dbdbcb3ebf72",
+			"source_sha256": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+			"target_sha256": "3a36bcb9eb0ef8e5ba74f1e91bfcc9a75be7f9c2ca7c39a9be6eb2ff8443fa76",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18",
-				"note": "Reworded by the implementing coder (deepseek/deepseek-flash) on 2026-10-18 for the 您→你 register correction, PR #1205, not a translator: 2 strings, 2 您 occurrences. Register-only audit 4c6c213dd0d8 covers the new bytes; prior full audits stay in superseded."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "ebc56765d117: three MCP toast additions only. Prior translator metadata retained in i18n/receipts/f6fc5073bd70-zh-CN.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-27",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "wb-zh-cn-delta-20261027-9b3e2c165c87",
+					"instance": "f6fc5073bd70-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/wb-zh-cn-delta-20261027-9b3e2c165c87.json",
-					"receipt_sha256": "c043021afcaf1512150ba2247483ac248f3fcc26983ae012750bbb29f10e3f1d",
-					"scope": "Wave B delta R2: 5 wave-B keys re-read; file byte-identical to the 0559f7f7d8 bytes the earlier audit passed.",
-					"note": "Wave B delta R2 re-audit: 6 changed values re-audited, 56 proven byte-identical. Record: i18n/audits/evidence/zh-CN/ui.common.connection/wb-d2-9b3e2c165c87/record.json"
+					"receipt": "i18n/receipts/f6fc5073bd70-zh-CN.json",
+					"receipt_sha256": "13af01ecdd28985601b17df045184c6201da87c30d11720498fff39f4cf84153",
+					"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+					"note": "Independent translation pass: all six HTTP arms, no-code guidance and typed ICU verified. EN-1 is a source-only typography nit, deferred; no target findings."
 				}
 			],
 			"status": "audited",
@@ -103755,6 +103905,30 @@
 							},
 							"receipt": "i18n/receipts/5e4bc8838c01-surfaces-zh-cn-r1.json",
 							"receipt_sha256": "11f672f8fa16f25cea4e723052c6f80dadc42be4d9fc458158b32f208d42194a"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0e69a319b56d967cc012d15c6480ae1cf2084092ac0c98d130a9412047fcc681",
+					"target_sha256": "b0a06d159014c977b4c6a58295564bd26eb70781fe512d39a1c6dbdbcb3ebf72",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-27",
+							"result": "clean",
+							"instance": "wb-zh-cn-delta-20261027-9b3e2c165c87",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/wb-zh-cn-delta-20261027-9b3e2c165c87.json",
+							"receipt_sha256": "c043021afcaf1512150ba2247483ac248f3fcc26983ae012750bbb29f10e3f1d",
+							"scope": "Wave B delta R2: 5 wave-B keys re-read; file byte-identical to the 0559f7f7d8 bytes the earlier audit passed.",
+							"note": "Wave B delta R2 re-audit: 6 changed values re-audited, 56 proven byte-identical. Record: i18n/audits/evidence/zh-CN/ui.common.connection/wb-d2-9b3e2c165c87/record.json"
 						}
 					],
 					"status": "audited"

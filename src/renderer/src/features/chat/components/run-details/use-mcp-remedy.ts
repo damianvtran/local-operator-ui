@@ -50,6 +50,7 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import { fetchMcpProbe, mcpKeys } from "@shared/api/local-operator/mcp-list";
 import { t } from "@shared/i18n";
+import { reportMcpConnections } from "@shared/utils/mcp-connection-warning";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import type { DesktopMcpState } from "../../../../../../shared/desktop-control-contract";
@@ -281,6 +282,12 @@ export function useMcpRemedy({
 						// moved (code review round 1, nit 6).
 						if (envelope?.data) {
 							queryClient.setQueryData(key, envelope.data);
+							reportMcpConnections(
+								queryClient,
+								sessionId,
+								envelope.data,
+								row.name,
+							);
 						} else {
 							void queryClient.invalidateQueries({ queryKey: key });
 						}
@@ -431,6 +438,7 @@ export function useMcpRemedy({
 				});
 				if (envelope?.data) {
 					queryClient.setQueryData(key, envelope.data);
+					reportMcpConnections(queryClient, sessionId, envelope.data, row.name);
 					const updated = envelope.data.servers?.find(
 						(server) => server.name === row.name,
 					);

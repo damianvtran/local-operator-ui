@@ -134,6 +134,11 @@ export type DesktopMcpOperation = {
 	message?: string;
 	credential_removed: boolean;
 };
+/** Bounded evidence of a remote attempt, never a raw provider diagnostic. */
+export type McpConnectionFailure = {
+	kind: "provider" | "network";
+	http_status?: number;
+};
 export type DesktopMcpState = {
 	servers: {
 		name: string;
@@ -141,6 +146,8 @@ export type DesktopMcpState = {
 		owned_scope: "global" | "project" | null;
 		status: string;
 		transport?: "stdio" | "http";
+		startup_failure?: string | null;
+		connection_failure?: McpConnectionFailure;
 		transport_oauth_supported?: boolean | null;
 		/** MCP transport health does not establish downstream Workspace consent. */
 		downstream_authorization?: "unknown";
@@ -186,6 +193,7 @@ export type McpCatalogOperation = Omit<
 	"action" | "message"
 > & {
 	action: "login" | "logout" | "reauth" | "test";
+	connection_failure?: McpConnectionFailure;
 	/** `true` once the backend's browser launcher reported success. */
 	browser_opened?: boolean | null;
 	/** The URL the user can open by hand when the launcher could not. */
@@ -243,6 +251,7 @@ export type McpCatalogRow = {
 		| "error";
 	/** Sanitized, one line; set for `error` and for `needs_sign_in` when known. */
 	status_reason: string | null;
+	connection_failure?: McpConnectionFailure;
 	status_observed_at: number | null;
 	/**
 	 * How this row's status is known.

@@ -46,6 +46,10 @@ import {
 	LEGACY_CATALOGUE_PAGE,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import {
+	reportMcpConnections,
+	reportMcpTest,
+} from "@shared/utils/mcp-connection-warning";
 import { type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopRequest } from "../../../../../../shared/desktop-contract";
@@ -879,6 +883,19 @@ export function useIntegrations({
 		[startSettling],
 	);
 
+	// The catalog retains old operations and polls while a Test runs. Only a
+	// Test started here earns feedback, once, when its own operation settles.
+	const pendingTests = useRef(new Set<string>());
+	useEffect(() => {
+		const catalog = catalogQuery.data;
+		if (!catalog || !pendingTests.current.size) return;
+		for (const op of catalog.operations) {
+			if (op.status === "running" || !pendingTests.current.delete(op.id))
+				continue;
+			reportMcpTest(catalog, op.name, op);
+		}
+	}, [catalogQuery.data]);
+
 	const control = useCallback(
 		async (request: IntegrationControl): Promise<string | null> => {
 			if (route === "catalog") {
@@ -887,6 +904,11 @@ export function useIntegrations({
 				if (!body) return null;
 				try {
 					const next = await controlMcpCatalog(cwd, body);
+					if (request.action === "test") {
+						if (next.operation?.status === "running")
+							pendingTests.current.add(next.operation.id);
+						else reportMcpTest(next, request.name, next.operation);
+					}
 					queryClient.setQueryData(catalogKey, next);
 					markControlMemory(request);
 					return next.operation?.id ?? null;
@@ -919,6 +941,13 @@ export function useIntegrations({
 				const data = envelope?.data;
 				if (data && "servers" in data && Array.isArray(data.servers)) {
 					queryClient.setQueryData(key, data);
+					if (request.action === "connect" || request.action === "test")
+						reportMcpConnections(
+							queryClient,
+							readSessionId,
+							data,
+							request.name,
+						);
 					return null;
 				}
 				void queryClient.invalidateQueries({ queryKey: key });
@@ -945,8 +974,9 @@ export function useIntegrations({
 					request.action === "disconnect" ||
 					request.action === "reload")
 			) {
+				let answered = false;
 				try {
-					await desktopResult({
+					const envelope = await desktopResult<{ data: DesktopMcpState }>({
 						op: "mcp.control",
 						sessionId: overlay,
 						control: {
@@ -955,6 +985,13 @@ export function useIntegrations({
 							...(request.action === "disconnect" ? { confirmed: true } : {}),
 						},
 					});
+					if (request.action === "connect")
+						answered = reportMcpConnections(
+							queryClient,
+							overlay,
+							envelope?.data,
+							request.name,
+						);
 				} catch (cause) {
 					/*
 					 * EVERY refusal, not only the 409s `control` recognises: the row's
@@ -975,7 +1012,20 @@ export function useIntegrations({
 				 * user their Disconnect had done nothing (Q2).
 				 */
 				markControlMemory(request);
+				const before = queryClient.getQueryState(catalogKey)?.dataUpdateCount;
 				await queryClient.invalidateQueries({ queryKey: catalogKey });
+				// Older hosts can report the reason only on the live overlay. A
+				// failed or skipped re-read must not replay a cached outage.
+				if (!answered && request.action === "connect") {
+					const after = queryClient.getQueryState<McpCatalog>(catalogKey);
+					if (after?.status === "success" && after.dataUpdateCount !== before)
+						reportMcpConnections(
+							queryClient,
+							overlay,
+							after.data,
+							request.name,
+						);
+				}
 				return null;
 			}
 			return control(request);

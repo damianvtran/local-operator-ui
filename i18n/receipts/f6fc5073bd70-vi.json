@@ -1,0 +1,84 @@
+{
+	"schema": 1,
+	"kind": "independent_i18n_audit",
+	"date": "2026-12-15",
+	"round": 1,
+	"locale": "vi",
+	"namespace": "ui.common.connection",
+	"comparison_base": "4892851afea35ba7f85b551d9246ec6deaf8faf6",
+	"scope": "Round 1: mcp_failed, mcp_check_status and mcp_provider_http only; working-tree additions over 4892851afea.",
+	"keys_audited": [
+		"ui.common.connection.mcp_failed",
+		"ui.common.connection.mcp_check_status",
+		"ui.common.connection.mcp_provider_http"
+	],
+	"unchanged_keys": 42,
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "f6fc5073bd70",
+		"instance": "f6fc5073bd70-vi",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": false,
+		"independence": "Separate session from the translator. Consolidated seven-locale delta audit, no translation edits or MT."
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "ebc56765d117",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": false,
+		"date": "2026-12-15",
+		"provenance": "Identity, model, date, no fallback and no MT as supplied in the delegation."
+	},
+	"prior_translator": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.1-sol",
+		"date": "2026-10-18"
+	},
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.common.connection.json",
+		"vi": "src/i18n/catalogues/vi/ui.common.connection.json",
+		"context": "src/i18n/catalogues/en/ui.common.connection.context.json"
+	},
+	"sha256": {
+		"en": "b3504cdf888740a806bda42f849bc3343973eaeec2b902ff0eccecda242f7e45",
+		"vi": "d211a1304af8f3ca41fef469384685924fe6f3a7e18602a6088196a7eb84a234"
+	},
+	"context_sha256": "4329b91026509ee516d40aa22a5294ae632d85d8a8ad8d32ccef5b9e7088b46a",
+	"references": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"source_guide": {
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		"target_guide": {
+			"path": "i18n/style-guides/vi.md",
+			"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+		}
+	},
+	"checks": {
+		"meaning": "Last connection failed, no assumption of an ongoing outage or automatic retry. 408 timeout, 429 rate limit, 502 invalid gateway response, 503 unavailable service, 504 gateway timeout and other server error; matching provider-status and retry advice.",
+		"language": "Direct pronoun-free guidance. NFC text; 502 describes an invalid response, 504 a late one, and Lúc đó limits unavailability to the prior attempt.",
+		"mechanical": "45 keys match English. Three additions only, context present. ICU AST: server is a plain argument, guidance has none, status is an ungrouped number before the six-way select. No plural. NFC, no manual bidi controls.",
+		"types": "Fresh generated types. tsc 7.0.2 accepted three valid calls and rejected five invalid calls (wrong server/status types, missing server/status, unexpected guidance argument).",
+		"runtime": "Bundled t() and translateRaw() checked with three server identifiers and all 102 eligible numeric codes (408, 429, 500–599). reportMcpTest with a captured toast sink selected the expected body for each code and the no-code body for seven network, absent or invalid status cases.",
+		"probe_source": {
+			"path": "src/renderer/src/shared/utils/mcp-connection-warning.ts",
+			"sha256": "64d57bd4c2c6f709bee5f3681d0044ca4419e95bb0766acb3104ee4b9756c92b"
+		},
+		"samples": [
+			"Không thể kết nối với mcp-status.demo:7_qa.",
+			"Kiểm tra trạng thái dịch vụ của nhà cung cấp rồi thử lại sau.",
+			"HTTP 503: Lúc đó dịch vụ không khả dụng. Kiểm tra trạng thái dịch vụ của nhà cung cấp rồi thử lại sau."
+		],
+		"fit": "No numeric width budget in context. English pseudo-expansion exercised all six branches. Formatter checks only, not rendered layout sign-off."
+	},
+	"source_note": "EN-1 (NIT, source only, deferred): en.md prefers straight apostrophes. Couldn’t and provider’s in the three English messages use U+2019; prefer U+0027 on the next source edit. No effect on ICU or target copy.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

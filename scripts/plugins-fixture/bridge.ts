@@ -16,6 +16,8 @@ import type {
 const HOME = "/home/plugin-fixture";
 export const GLOBAL_FILE = `${HOME}/.local-operator/mcp.json`;
 export const PROJECT = `${HOME}/workspace`;
+// Unlike the older navigation fixture, a live overlay needs a wire-valid id.
+export const OUTAGE_SESSION = "f41c981ddf90";
 export const SESSION = "f54e4c55-b127-4db5-9103-763847a7f9d1";
 export const AIDA_SESSION = "f54e4c55b127";
 
@@ -472,6 +474,8 @@ export function makeBridge({
 	listFailures = 0,
 	servers = [],
 	operations: initialOperations = [],
+	connectOutcome,
+	testOutcome,
 	signInOutcome,
 	projectServers,
 	legacySession,
@@ -489,6 +493,8 @@ export function makeBridge({
 	listFailures?: number;
 	servers?: McpCatalogRow[];
 	operations?: McpCatalogOperation[];
+	connectOutcome?: (name: string) => DesktopMcpState;
+	testOutcome?: (name: string) => Partial<McpCatalogOperation>;
 	/** Optional response behaviour for `login`/`reauth` catalog controls. */
 	signInOutcome?: (
 		name: string,
@@ -685,8 +691,24 @@ export function makeBridge({
 						);
 						return ok({ data: { items: listFor(request.cwd) } });
 					}
-					case "mcp.catalog":
-						return ok({ data: catalogFor(request.cwd) });
+					case "mcp.control":
+						if (
+							request.control.action === "connect" &&
+							request.control.name &&
+							connectOutcome
+						)
+							return ok({ data: connectOutcome(request.control.name) });
+						throw new Error(
+							`Unexpected session control: ${request.control.action}`,
+						);
+					case "mcp.catalog": {
+						const data = catalogFor(request.cwd);
+						if (connectOutcome && request.sessionId) {
+							data.status_source = "live";
+							data.session_id = request.sessionId;
+						}
+						return ok({ data });
+					}
 					case "mcp.catalog.control": {
 						const { action, name, scope, url, command, operation_id } =
 							request.control;
@@ -697,8 +719,15 @@ export function makeBridge({
 							return ok({ data: catalogFor(request.cwd) });
 						}
 						if (!name) throw new Error(`Missing fixture target for ${action}`);
-						if (action === "login" || action === "reauth") {
-							const outcome = signInOutcome?.(name, action);
+						if (
+							action === "login" ||
+							action === "reauth" ||
+							(action === "test" && testOutcome)
+						) {
+							const outcome =
+								action === "test"
+									? testOutcome?.(name)
+									: signInOutcome?.(name, action);
 							if (outcome && "code" in outcome && outcome.status === 409) {
 								return {
 									status: 409,
@@ -717,8 +746,12 @@ export function makeBridge({
 								status: "running",
 								created_at: Date.now() / 1000,
 								credential_removed: false,
-								browser_opened: true,
-								authorization_url: `https://auth.test.invalid/${name}`,
+								...(action === "test"
+									? {}
+									: {
+											browser_opened: true,
+											authorization_url: `https://auth.test.invalid/${name}`,
+										}),
 								...(outcome && !("code" in outcome) ? outcome : {}),
 							};
 							currentOperations = [
@@ -788,7 +821,9 @@ export function makeBridge({
 					}
 					case "mcp.list":
 						return ok({
-							data: legacySession ?? { servers: [], operations: [] },
+							data: structuredClone(
+								legacySession ?? { servers: [], operations: [] },
+							),
 						});
 					case "sessions.list":
 						return ok({ sessions: [], truncated: false });

@@ -41,9 +41,10 @@ const { outputFiles } = await build({
 			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
 			export { flushComposerDraftPersist, useConversationInputStore } from './src/renderer/src/shared/store/conversation-input-store';
 			export { openSettings, useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
-			export { AIDA_SESSION, PROJECT, SESSION, catalogue, expandedCatalogue, makeBridge, managedRow, mcpRow, newCuratedCatalogue, useFixtureChatValidation } from './scripts/plugins-fixture/bridge';
+			export { AIDA_SESSION, OUTAGE_SESSION, PROJECT, SESSION, catalogue, expandedCatalogue, makeBridge, managedRow, mcpRow, newCuratedCatalogue, useFixtureChatValidation } from './scripts/plugins-fixture/bridge';
 			export { RunDetailMcp } from './src/renderer/src/features/chat/components/run-details/run-detail-mcp';
 			export { useMcpRemedy } from './src/renderer/src/features/chat/components/run-details/use-mcp-remedy';
+			export { useRunPanelMcpServers } from './src/renderer/src/features/chat/components/run-details/use-mcp-servers';
 			export { mcpKeys } from './src/renderer/src/shared/api/local-operator/mcp-list';
 		`,
 		resolveDir: process.cwd(),
@@ -76,6 +77,7 @@ const {
 	bundledCatalogues,
 	expandedCatalogue,
 	McpManagementSection,
+	OUTAGE_SESSION,
 	PROJECT,
 	RunDetailMcp,
 	SESSION,
@@ -94,6 +96,7 @@ const {
 	pluginDocsUrl,
 	pluginsQueryKey,
 	useMcpRemedy,
+	useRunPanelMcpServers,
 	useSettingsDialogStore,
 	useSettingsUrlBridge,
 	useUiPreferencesStore,
@@ -249,6 +252,7 @@ async function mount(t, opts) {
 				h(
 					HashRouter,
 					null,
+					opts?.withRun && h(LiveInventory),
 					h(PluginsSettingsRoute, {
 						sessionId: opts?.sessionId,
 						validateChat: opts?.validateChat,
@@ -1634,6 +1638,268 @@ test("an observable endpoint change still dismisses the neutral OAuth dialog", a
 	assert.ok(!configured("linear"));
 	await enterQuery("linear");
 	assert.ok(configured("linear"));
+});
+
+// Observe actual Sonner publications, not just the visible count: a shared
+// toast id would otherwise hide a warning republished on every poll.
+function warningCalls(t) {
+	const { toast } = require("sonner");
+	const warning = t.mock.method(toast, "warning");
+	t.after(() => toast.dismiss());
+	return () =>
+		warning.mock.calls.map(({ arguments: [title, options] }) => ({
+			title,
+			description: options.description.props.children,
+		}));
+}
+
+const checkStatus = "Check the provider’s status and try again later.";
+const badGateway = { kind: "provider", http_status: 502 };
+const liveServer = (name, patch = {}) => ({
+	name,
+	source: null,
+	owned_scope: "global",
+	transport: "http",
+	status: "disconnected",
+	...patch,
+});
+const snapshot = (...servers) => ({ servers, operations: [] });
+const actionFor = (name, action) =>
+	configured(name)?.querySelector(`[data-integration-action="${action}"]`);
+
+test("Plugins Reconnect uses its own failed overlay envelope, keeps focus and allows fresh attempts", async (t) => {
+	const calls = warningCalls(t);
+	const name = "new-provider";
+	const { requests } = await mount(t, {
+		sessionId: OUTAGE_SESSION,
+		servers: [
+			mcpRow(name, {
+				status: "error",
+				status_basis: "live",
+				actions: ["connect", "test"],
+			}),
+		],
+		connectOutcome: () =>
+			snapshot(
+				liveServer("unrelated", { connection_failure: { kind: "network" } }),
+				liveServer(name, {
+					status: "auth-required",
+					connection_failure: badGateway,
+					startup_failure:
+						"refresh unconfirmed https://untrusted.invalid/private",
+				}),
+			),
+	});
+	const connect = () => actionFor(name, "connect");
+	await settle(connect);
+	assert.equal(calls().length, 0);
+	await click(connect());
+	await settle(() => document.activeElement === connect());
+	assert.equal(calls().length, 1);
+	assert.equal(calls()[0].title, "Couldn’t connect to new-provider.");
+	assert.ok(calls()[0].description.startsWith("HTTP 502:"));
+	assert.ok(calls()[0].description.endsWith(checkStatus));
+	assert.ok(!JSON.stringify(calls()).includes("untrusted"));
+	await click(connect());
+	await settle(() => calls().length === 2);
+	assert.deepEqual(
+		requests.filter((r) => r.op === "mcp.control").map((r) => r.control),
+		[
+			{ action: "connect", name },
+			{ action: "connect", name },
+		],
+	);
+});
+
+test("Plugins only falls back to an exact legacy reason on a fresh live remote overlay", async (t) => {
+	const calls = warningCalls(t);
+	const name = "legacy-provider";
+	const server = mcpRow(name, {
+		status: "error",
+		status_basis: "live",
+		actions: ["connect"],
+		status_reason: "the server returned no token",
+	});
+	const { replaceManaged } = await mount(t, {
+		sessionId: OUTAGE_SESSION,
+		servers: [server],
+		connectOutcome: () => snapshot(liveServer(name)),
+	});
+	const connect = () => actionFor(name, "connect");
+	await settle(connect);
+	assert.equal(
+		calls().length,
+		0,
+		"opening Plugins must not replay old failures",
+	);
+	await click(connect());
+	await settle(() => calls().length === 1);
+	assert.equal(calls()[0].description, checkStatus);
+	replaceManaged(name, {
+		...server,
+		status_reason: "the server returned no token, HTTP 502",
+	});
+	await click(connect());
+	await settle(() => configured(name).textContent.includes("HTTP 502"));
+	assert.equal(calls().length, 1);
+});
+
+test("session-route Connect supports legacy startup failures and never infers outages from auth, config or stdio", async (t) => {
+	const calls = warningCalls(t);
+	const name = "direct-provider";
+	const legacy = "the server returned no token";
+	let result;
+	const { requests } = await mount(t, {
+		features: { plugins: 0, mcp_catalog: 0, mcp: 1 },
+		sessionId: OUTAGE_SESSION,
+		legacySession: snapshot(liveServer(name)),
+		connectOutcome: () => snapshot(liveServer(name, result)),
+	});
+	const connect = () => actionFor(name, "connect");
+	for (result of [
+		{ startup_failure: "refresh unconfirmed" },
+		{ startup_failure: "cannot read config HTTP 503" },
+		{
+			transport: "stdio",
+			startup_failure: legacy,
+			connection_failure: badGateway,
+		},
+		{ startup_failure: legacy },
+	]) {
+		await settle(connect);
+		await click(connect());
+	}
+	assert.equal(requests.filter((r) => r.op === "mcp.control").length, 4);
+	assert.equal(calls().length, 1);
+	assert.equal(calls()[0].description, checkStatus);
+});
+
+test("catalog Retry tracks only its own asynchronous Test, including cancellations and immediate failures", async (t) => {
+	const calls = warningCalls(t);
+	const name = "probe-provider";
+	const old = {
+		action: "test",
+		name,
+		id: "previous",
+		status: "failed",
+		created_at: 1,
+		credential_removed: false,
+		connection_failure: badGateway,
+	};
+	let outcome = { status: "running" };
+	const { client, setOperations } = await mount(t, {
+		servers: [
+			mcpRow(name, {
+				status: "error",
+				status_basis: "probe",
+				actions: ["test"],
+			}),
+		],
+		operations: [old],
+		testOutcome: () => outcome,
+	});
+	const retry = () => actionFor(name, "test");
+	const refresh = () =>
+		act(async () => client.invalidateQueries({ queryKey: mcpCatalogKeys.all }));
+	const pending = () =>
+		client
+			.getQueryData(mcpCatalogKeys.catalog(null, null))
+			.operations.find((op) => op.status === "running");
+	await settle(retry);
+	await click(retry());
+	await settle(pending);
+	assert.equal(calls().length, 0);
+	setOperations([
+		old,
+		{
+			...pending(),
+			status: "failed",
+			connection_failure: { kind: "network" },
+			message: "HTTP 503 https://untrusted.invalid/private",
+		},
+	]);
+	await refresh();
+	await settle(() => calls().length === 1);
+	assert.equal(calls()[0].description, checkStatus);
+	await refresh();
+	await settle(retry);
+	await click(retry());
+	await settle(pending);
+	setOperations([
+		{ ...pending(), status: "cancelled", connection_failure: badGateway },
+	]);
+	await refresh();
+	await settle(retry);
+	assert.equal(calls().length, 1);
+	outcome = {
+		status: "failed",
+		connection_failure: { kind: "provider", http_status: 429 },
+	};
+	await click(retry());
+	await settle(() => calls().length === 2);
+	assert.ok(calls()[1].description.startsWith("HTTP 429:"));
+});
+
+function LiveInventory() {
+	const inventory = useRunPanelMcpServers({
+		sessionId: OUTAGE_SESSION,
+		accelerator: "startup",
+	});
+	const remedy = useMcpRemedy({ sessionId: OUTAGE_SESSION });
+	return h(RunDetailMcp, { ...inventory, paneWidth: 360, remedy });
+}
+
+test("active inventory warns once per outage, including startup, and Run Reconnect reuses the same inventory", async (t) => {
+	const calls = warningCalls(t);
+	const name = "session-provider";
+	const failed = liveServer(name, { connection_failure: badGateway });
+	const inventory = snapshot(
+		failed,
+		liveServer("auth", { status: "auth-required" }),
+		liveServer("local", { transport: "stdio", connection_failure: badGateway }),
+	);
+	const { client, requests } = await mount(t, {
+		features: { mcp: 1, mcp_auth: 1 },
+		path: "/chat",
+		withRun: true,
+		legacySession: inventory,
+		connectOutcome: () => snapshot({ ...failed, status: "connecting" }),
+	});
+	const poll = async (row) => {
+		inventory.servers = [row];
+		await act(async () =>
+			client.invalidateQueries({ queryKey: mcpKeys.list(OUTAGE_SESSION) }),
+		);
+	};
+	await settle(() => calls().length === 1);
+	assert.ok(calls()[0].title.includes(name));
+	await poll({ ...failed, tool_count: 2 });
+	const reconnect = '[data-mcp-remedy="reconnect"]';
+	await settle(() => document.querySelectorAll(reconnect).length === 1);
+	assert.equal(calls().length, 1);
+	await click(document.querySelector(reconnect));
+	await settle(() => calls().length === 2);
+	assert.equal(
+		requests.find((r) => r.op === "mcp.control")?.control.name,
+		name,
+	);
+	await poll(failed);
+	await poll({ ...failed, status: "connected" });
+	await settle(
+		() =>
+			document.body.textContent.includes("connected") &&
+			!document.querySelector(reconnect),
+	);
+	assert.equal(calls().length, 2);
+	await poll({
+		...failed,
+		connection_failure: {
+			kind: "provider",
+			http_status: "502 https://untrusted.invalid",
+		},
+	});
+	await settle(() => calls().length === 3);
+	assert.equal(calls()[2].description, checkStatus);
 });
 
 test("a capability-less shelf retains session-route MCP management", async (t) => {
