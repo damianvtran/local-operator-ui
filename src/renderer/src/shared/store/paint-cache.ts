@@ -751,6 +751,70 @@ function trimRecords(records: TranscriptState["records"]): {
 }
 
 /**
+ * A suffix of a disclosure is useful paint (and may hold the reader's anchor),
+ * not proof that the whole span was read. Only mark owners on BOTH sides of
+ * the actual cut. The temporary index is bounded by the retained window, even
+ * when the dropped prefix is huge. Never advance a continuation past a hole.
+ */
+function markInterruptedSpans(
+	rows: TranscriptState["records"],
+	kept: TranscriptState["records"],
+	generation: string,
+): TranscriptState["records"] {
+	const owners = new Map<string, string>();
+	for (const row of kept) {
+		if (
+			row.spanOrigin?.[0] === generation &&
+			row.journalGeneration === generation
+		) {
+			owners.set(row.spanOrigin[1], row.spanOrigin[2]);
+		} else if (
+			row.kind === "collapsed_segment" &&
+			row.continuationAfterId &&
+			row.journalGeneration === generation
+		) {
+			owners.set(row.spanStartId, row.spanEndId);
+		}
+	}
+	if (!owners.size) return kept;
+	const cut = new Map<string, NonNullable<TranscriptRecord["spanOrigin"]>>();
+	for (
+		let i = rows.length - kept.length - 1;
+		i >= 0 && cut.size < owners.size;
+		i--
+	) {
+		const origin = rows[i].spanOrigin;
+		if (!origin || rows[i].journalGeneration !== generation) continue;
+		const [source, start, end] = origin;
+		if (source === generation && owners.get(start) === end && !cut.has(start)) {
+			cut.set(start, [generation, start, end, 1]);
+		}
+	}
+	if (!cut.size) return kept;
+	const survivors: TranscriptRecord[] = [];
+	for (const row of kept) {
+		if (
+			row.kind === "collapsed_segment" &&
+			row.continuationAfterId &&
+			row.journalGeneration === generation &&
+			cut.get(row.spanStartId)?.[2] === row.spanEndId
+		)
+			continue;
+		const origin = row.spanOrigin;
+		if (origin && row.journalGeneration === generation) {
+			const [source, start, end, interrupted] = origin;
+			const spanOrigin = cut.get(start);
+			if (!interrupted && source === generation && spanOrigin?.[2] === end) {
+				survivors.push(freezeRecordDeep({ ...row, spanOrigin }));
+				continue;
+			}
+		}
+		survivors.push(row);
+	}
+	return survivors;
+}
+
+/**
  * Whether the pane's rows covered the WHOLE conversation when the paint was
  * taken.
  *
@@ -888,11 +952,19 @@ export function writePaint(
 	const withoutEphemeralNested = durable.records.some(shouldStripNested)
 		? durable.records.filter((record) => !shouldStripNested(record))
 		: durable.records;
-	const {
-		records: trimmedRecords,
-		bytes: trimmedBytes,
-		trimmed,
-	} = trimRecords(withoutEphemeralNested);
+	const tail = trimRecords(withoutEphemeralNested);
+	const generation = input.transcript.journalGeneration;
+	const trimmedRecords =
+		tail.trimmed && generation
+			? markInterruptedSpans(withoutEphemeralNested, tail.records, generation)
+			: tail.records;
+	// A rapid switch before the owner page arrives must not promote the
+	// already-trimmed seed to a resumable paint on its second write.
+	const trimmed =
+		tail.trimmed ||
+		trimmedRecords.some(
+			(row) => row.spanOrigin?.[3] === 1 && row.spanOrigin[0] === generation,
+		);
 	if (trimmedRecords.length === 0) {
 		noteMiss(sessionId, "empty-after-trim");
 		cache.delete(sessionId);
@@ -904,7 +976,6 @@ export function writePaint(
 	const survivingIndex = new Map(
 		trimmedRecords.map((record, position) => [record.id, position]),
 	);
-	const generation = input.transcript.journalGeneration;
 	const needsDanglingAnchorStrip =
 		typeof generation === "string" &&
 		generation.length > 0 &&
@@ -935,13 +1006,14 @@ export function writePaint(
 				return record;
 			})
 		: trimmedRecords;
-	const bytes = needsDanglingAnchorStrip
-		? records.reduce(
-				(total, record, index) =>
-					total + (index === 0 ? 2 : 1) + measureRecord(record),
-				0,
-			)
-		: trimmedBytes;
+	const bytes =
+		needsDanglingAnchorStrip || records.length !== tail.records.length
+			? records.reduce(
+					(total, record, index) =>
+						total + (index === 0 ? 2 : 1) + measureRecord(record),
+					0,
+				)
+			: tail.bytes;
 	// `index` is rebuilt here rather than stored: it is a Map, so it cannot be
 	// measured or serialised, and a stale index beside trimmed rows would be an
 	// index into the old array — `removeRecord` would then delete the wrong row.

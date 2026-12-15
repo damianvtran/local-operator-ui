@@ -3311,6 +3311,122 @@ test("D1-1/D1-2/D1-3/U1-2/U1-4/B1: TurnSummary spanExpansion uses shared Button/
 	);
 });
 
+for (const reading of ["answer", "retained tool", "pinned tail"]) {
+	test(`remembered disclosure preserves the ${reading} at reply, not the unpressed bar`, async (t) => {
+		const env = createDomEnv();
+		__resetTurnCollapseOpen();
+		writeRunExpanded(SID, "seg:a", true);
+		const { createRoot } = await import("react-dom/client");
+		const host = document.body.appendChild(document.createElement("div"));
+		const root = createRoot(host);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		});
+		t.after(async () => {
+			await act(async () => root.unmount());
+			client.clear();
+			__resetTurnCollapseOpen();
+			env.teardown();
+		});
+		const initial = applyHistoryPage(withOpeningUser(sparseAnswer()), {
+			entries: [toolResultEntry("held", 3, 3.5, "held", "read")],
+			has_more: false,
+			cursor_missing: false,
+		});
+		const wait = Promise.withResolvers();
+		const ref = { current: null };
+		let requests = 0;
+		function Pane() {
+			const [transcript, setTranscript] = useState(initial);
+			return h(CanonicalTranscript, {
+				conversationId: SID,
+				pagingSessionId: SID,
+				transcript,
+				containerRef: ref,
+				frontend: null,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+				onExpandSpan: async (start, _end, _after, beforeCommit) => {
+					requests++;
+					const chunk = await wait.promise;
+					beforeCommit?.();
+					setTranscript((state) => applyHistorySpan(state, start, chunk));
+					return chunk;
+				},
+			});
+		}
+		await act(async () =>
+			root.render(h(QueryClientProvider, { client }, h(Pane))),
+		);
+		assert.equal(requests, 1);
+		// Reverse flow: new children grow the wrapper upward. The new More
+		// control also shifts the retained read above it, but not the answer.
+		const region = ref.current;
+		const summary = () => region.querySelector("[data-turn-summary]");
+		const tool = () =>
+			region.querySelector(
+				'[data-record-id="tool:held"]:not([data-turn-summary])',
+			);
+		const answer = () => region.querySelector('[data-record-id="a"]');
+		const rect = (top, height) => ({
+			top,
+			bottom: top + height,
+			height,
+			width: 420,
+		});
+		const proto = env.window.HTMLElement.prototype;
+		const original = proto.getBoundingClientRect;
+		t.mock.method(proto, "getBoundingClientRect", function () {
+			if (this === region) return rect(0, 483);
+			const bottom = -254 - region.scrollTop;
+			const more = region.querySelector("[data-condensed-span-more]") ? 34 : 0;
+			const height =
+				32 +
+				region.querySelectorAll(
+					'[data-record-id^="tool:"]:not([data-turn-summary])',
+				).length *
+					24 +
+				more;
+			if (this === summary()) return rect(bottom - height, height);
+			if (this.matches("button[aria-expanded]"))
+				return rect(bottom - height, 32);
+			if (this === answer()) return rect(bottom, 737);
+			if (this === tool()) return rect(bottom - 24 - more, 24);
+			return original.call(this);
+		});
+		region.scrollTop = reading === "pinned tail" ? 0 : -247;
+		// Move one row while the automatic request is outstanding.
+		if (reading === "retained tool") region.scrollTop -= 24;
+		const target = reading === "answer" ? answer : tool;
+		const position = () =>
+			reading === "pinned tail"
+				? region.scrollTop
+				: target().getBoundingClientRect().top;
+		const atReply = position();
+		assert.equal(atReply, reading === "pinned tail" ? 0 : -7);
+		const barTop = summary().getBoundingClientRect().top;
+		await act(async () =>
+			wait.resolve({
+				entries: [toolResultEntry("m", 1, 2, "c", "read")],
+				has_more_in_span: true,
+				next_after_id: "m",
+				remaining_rows: 1,
+			}),
+		);
+		assert.ok(region.querySelector("[data-condensed-span-more]"));
+		assert.equal(position(), atReply);
+		assert.ok(summary().getBoundingClientRect().top < barTop);
+		assert.equal(requests, 1);
+	});
+}
+
 test("U1-3: pre-opened condensed bar auto-hydrates on mount and Find/Jump expand failure records error + Retry", async (t) => {
 	const env = createDomEnv();
 	__resetTurnCollapseOpen();

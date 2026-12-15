@@ -4759,11 +4759,20 @@ function checkpointJumpMissCopy(): string {
  * (`PaintedScroll`) rather than the paging hook's. `Math.abs(scrollTop) <= 1` is
  * the tail: this scroller's origin is the bottom, so a pinned reader is at 0.
  */
-function measuredScroll(region: HTMLElement): PaintedScroll {
+function measuredScroll(
+	region: HTMLElement,
+	recovering = false,
+): PaintedScroll {
 	if (Math.abs(region.scrollTop) <= 1) return PINNED_SCROLL;
 	const top = region.getBoundingClientRect().top;
 	for (const row of region.querySelectorAll<HTMLElement>("[data-record-id]")) {
-		const rect = row.getBoundingClientRect();
+		// An open summary wraps all its children. During recovery only the
+		// trigger represents the bar; sample a visible child in its own right.
+		const point =
+			recovering && row.hasAttribute("data-turn-summary")
+				? (row.querySelector("button[aria-expanded]") ?? row)
+				: row;
+		const rect = point.getBoundingClientRect();
 		if (rect.bottom <= top) continue;
 		const id = row.dataset.recordId;
 		if (!id) continue;
@@ -6232,6 +6241,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			spanEndId: string,
 			afterId?: string,
 			trigger: "open" | "retry" | "more" = "open",
+			beforeAutoCommit?: () => void,
 		) => {
 			if (!onExpandSpan) return;
 			spanAutoRequestedRef.current.add(spanStartId);
@@ -6274,7 +6284,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				spanLoadingTimersRef.current.set(spanStartId, timer);
 			}
 
-			const captureBarAnchor = () => {
+			const captureAnchor = () => {
+				// A deliberate reopen can join an outstanding automatic flight.
+				// Only the latest trigger gets to choose its anchor.
+				if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+				if (beforeAutoCommit) return beforeAutoCommit();
 				const bar = barFor(firstId);
 				if (bar) {
 					pressedBar.current = {
@@ -6283,7 +6297,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					};
 				}
 			};
-			void onExpandSpan(spanStartId, spanEndId, afterId, captureBarAnchor)
+			void onExpandSpan(spanStartId, spanEndId, afterId, captureAnchor)
 				.then(() => {
 					const pending = spanLoadingTimersRef.current.get(spanStartId);
 					if (pending !== undefined) {
@@ -7276,6 +7290,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the page no longer holds it, keep the tail; never guess a neighbour.
 	 */
 	const restorePending = useRef<PaintedScroll | null>(restoredScroll);
+	// A remembered-open reply isn't a press. Sample at the owned splice,
+	// not dispatch or mount: the reader may have scrolled while waiting.
+	const beforeAutoCommit = useCallback(() => {
+		const region = containerRef.current;
+		if (region) restorePending.current = measuredScroll(region, true);
+	}, [containerRef]);
 	useLayoutEffect(() => {
 		const anchor = restorePending.current;
 		if (!anchor || anchor.pinned) return;
@@ -7301,7 +7321,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		} finally {
 			release();
 		}
-	}, [acknowledgeOwnWrite, containerRef, scrollLayout]);
+	});
 	/*
 	 * REMEMBER THE READER'S PLACE ON THE WAY OUT.
 	 *
@@ -8271,11 +8291,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						span.spanEndId,
 						undefined,
 						"open",
+						beforeAutoCommit,
 					);
 				}
 			}
 		}
-	}, [collapse.runs, onExpandSpan, openRuns, requestSpanExpand]);
+	}, [
+		beforeAutoCommit,
+		collapse.runs,
+		onExpandSpan,
+		openRuns,
+		requestSpanExpand,
+	]);
 	/*
 	 * THE SETTLE LATCH'S WRITE (operator report, 2026-10-16; the model's
 	 * `watchedRunId` option). While the pane reads live, the newest run on screen
