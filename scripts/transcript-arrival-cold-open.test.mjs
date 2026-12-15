@@ -2150,18 +2150,15 @@ test("the first send stays mounted when create replaces a warm draft bridge", as
 	assert.equal(row.isConnected, false);
 });
 
-test("a new chat keeps its prompt and directory from receipt through owner recovery", async (t) => {
-	const sessionId = "fee123abc456";
+async function mountOpeningSend(t, sessionId) {
 	const cwd = "/work/first-send";
-	const text = "Plan the next milestone";
 	const caps = {
 		desktop_available: true,
 		features: { session_catalogue: 2, session_stream: 1, session_interrupt: 1 },
 	};
 	const ok = (result) => ({ status: 200, body: { result } });
 	const create = Promise.withResolvers();
-	const receipt = Promise.withResolvers();
-	let posted;
+	const posts = [];
 	let receive;
 	window.api = {
 		desktop: {
@@ -2172,7 +2169,8 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 					return ok({ index: { state: "ready" }, checkpoints: [] });
 				if (req.op === "sessions.create") return create.promise;
 				if (req.op === "sessions.message") {
-					posted = req;
+					const receipt = Promise.withResolvers();
+					posts.push({ ...req, receipt });
 					return receipt.promise;
 				}
 				if (req.op === "sessions.history")
@@ -2212,7 +2210,7 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 	const { container, client, render } = await mount(t, Surface);
 	t.after(() => {
 		create.resolve(ok({ session_id: sessionId }));
-		receipt.resolve(ok({}));
+		for (const post of posts) post.receipt.resolve(ok({}));
 		Reflect.deleteProperty(window, "api");
 		stores.forEach((store, i) => store.setState(initial[i], true));
 	});
@@ -2227,27 +2225,74 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 		});
 		await flush();
 	};
-	const field = container.querySelector('textarea[role="combobox"]');
+	const press = async (text) => {
+		const field = container.querySelector('textarea[role="combobox"]');
+		await run(() => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, text);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await run(() =>
+			field.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			),
+		);
+	};
+	const bind = () =>
+		run(() =>
+			create.resolve(ok({ session_id: sessionId, binding: { kind: "none" } })),
+		);
+	const receipt = (response = ok({})) =>
+		run(() => posts.at(-1).receipt.resolve(response));
+	const deliver = (seq, type, payload) =>
+		run(() =>
+			receive({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: sessionId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			}),
+		);
+	const open = async () => {
+		await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
+		await deliver(2, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: 2,
+				snapshot: {
+					session_id: sessionId,
+					epoch: "owner",
+					sequence: 2,
+					cwd: "/work/resolved",
+					conversation_title: "Milestones",
+					live_events: [],
+				},
+			},
+			history: { entries: [], has_more: false, cursor_missing: false },
+		});
+	};
+	return { container, run, press, bind, receipt, posts, deliver, open };
+}
+
+test("a new chat keeps its prompt and directory from receipt through owner recovery", async (t) => {
+	const { container, run, press, bind, receipt, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc456");
+	const text = "Plan the next milestone";
 	const shelf = () =>
 		container.querySelector("[data-lo-composer-shelf]").textContent;
 	const splash = () => container.querySelector("[data-lo-empty-mark]");
 	assert.ok(splash());
-	await run(() => {
-		Object.getOwnPropertyDescriptor(
-			window.HTMLTextAreaElement.prototype,
-			"value",
-		).set.call(field, text);
-		field.dispatchEvent(new window.Event("input", { bubbles: true }));
-	});
-	await run(() =>
-		field.dispatchEvent(
-			new window.KeyboardEvent("keydown", {
-				key: "Enter",
-				bubbles: true,
-				cancelable: true,
-			}),
-		),
-	);
+	await press(text);
 	const row = container.querySelector('[data-record-kind="user"]');
 	assert.ok(row?.textContent.includes(text));
 	const check = () => {
@@ -2262,46 +2307,17 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 		);
 	};
 	check();
-	await run(() =>
-		create.resolve(ok({ session_id: sessionId, binding: { kind: "none" } })),
-	);
+	await bind();
+	const [posted] = posts;
 	assert.equal(posted.requestId, row.dataset.recordId);
 	check();
 	await run(() =>
 		useCanonicalSessionsStore.setState({ cwd: "/work/unrelated" }),
 	);
-	await run(() => receipt.resolve(ok({})));
+	await receipt();
 	check();
 	assert.ok(shelf().includes("first-send"));
-	const deliver = (seq, type, payload) =>
-		run(() =>
-			receive({
-				kind: "data",
-				data: JSON.stringify({
-					session_id: sessionId,
-					epoch: "bridge",
-					seq,
-					type,
-					payload,
-				}),
-			}),
-		);
-	await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
-	await deliver(2, "snapshot", {
-		frontend: {
-			epoch: "owner",
-			sequence: 2,
-			snapshot: {
-				session_id: sessionId,
-				epoch: "owner",
-				sequence: 2,
-				cwd: "/work/resolved",
-				conversation_title: "Milestones",
-				live_events: [],
-			},
-		},
-		history: { entries: [], has_more: false, cursor_missing: false },
-	});
+	await open();
 	check();
 	assert.ok(shelf().includes("resolved"));
 	await deliver(3, "event", {
@@ -2345,6 +2361,59 @@ test("a new chat keeps its prompt and directory from receipt through owner recov
 	);
 	assert.equal(row.isConnected, false);
 	assert.ok(!shelf().includes("first-send") && !shelf().includes("resolved"));
+});
+
+test("a late admission refusal releases the opening hold before a reset", async (t) => {
+	const { container, press, bind, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc458");
+	await press("Not admitted");
+	await bind();
+	await open();
+	const request = { request_id: posts[0].requestId };
+	await deliver(3, "admission.accepted", request);
+	await deliver(4, "admission.failed", {
+		...request,
+		code: "runtime_refused",
+		detail: "Late refusal",
+	});
+	assert.ok(container.textContent.includes("Late refusal"));
+	await deliver(5, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	assert.equal(container.querySelector('[data-record-kind="user"]'), null);
+});
+
+test("an owner reset drops a refused first prompt after a different send", async (t) => {
+	const { container, press, bind, receipt, posts, deliver, open } =
+		await mountOpeningSend(t, "fee123abc457");
+	await press("Old refused prompt");
+	await bind();
+	await open();
+	await receipt({
+		status: 422,
+		body: { detail: { code: "invalid_input", text: "Synthetic refusal" } },
+	});
+	assert.ok(container.textContent.includes("Synthetic refusal"));
+	// Type a new payload directly: Edit would remove the old echo itself.
+	const text = "Different prompt";
+	await press(text);
+	assert.equal(posts.length, 2);
+	assert.notEqual(posts[0].requestId, posts[1].requestId);
+	await receipt();
+	const message = { id: posts[1].requestId, role: "user", content: [{ text }] };
+	await deliver(3, "event", { type: "message_start", message });
+	await deliver(4, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [message],
+	});
+	const users = container.querySelectorAll('[data-record-kind="user"]');
+	assert.equal(users.length, 1);
+	assert.equal(users[0].dataset.recordId, message.id);
+	assert.ok(users[0].textContent.includes(text));
+	assert.ok(!container.textContent.includes("Old refused prompt"));
 });
 
 test("a genuinely new row after the id is learned still arrives", async (t) => {

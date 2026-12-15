@@ -1276,6 +1276,9 @@ export type TranscriptState = {
 	 * next send compacts it, so settled sends do not accumulate across turns.
 	 */
 	echoCandidates?: readonly string[];
+	/** The new-chat press, not an inference from an empty or partial viewport.
+	 * As with echoCandidates, only a still-painted, non-durable row qualifies. */
+	openingSendId?: string;
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
 	/** Owner generation is scoped separately from the bridge's receipt cursor. */
@@ -6330,10 +6333,15 @@ export function applyHistoryPage(
 	 * half-applied (a flag written without its debt clear, or the reverse).
 	 */
 	const finish = (result: TranscriptState): TranscriptState => {
-		const normalized =
+		let normalized =
 			options.replace || options.authoritative
 				? clearPendingInvocationStart(result)
 				: result;
+		if (result.openingSendId) {
+			const row = result.records[result.index.get(result.openingSendId) ?? -1];
+			if (row?.kind !== "user" || isDurableOwnerRow(row))
+				normalized = { ...normalized, openingSendId: undefined };
+		}
 		const next = finalizePeerLane(
 			clearPeerAdmissions(
 				normalized.profileHistoryPending === pendingProfiles
@@ -6655,21 +6663,24 @@ export function applyHistoryPage(
 		: state.records;
 
 	/*
-	 * A reset replaces the owner's history, not this viewer's outstanding
-	 * sends. The owner can reconnect with an empty window between the press
-	 * and its durable row, even after message_start. As soon as the reset
-	 * names the request, only the incoming version may win.
+	 * A peer reset must not erase unrelated held/local rows: the owner's
+	 * replaced viewport says nothing about them. A local replacement starts
+	 * empty unless the caller identifies rows outside its scope. On either
+	 * lane the incoming version of a named row always wins.
 	 */
 	const incomingIds = new Set(page.entries.map((entry) => entry.id));
 	const preserveOnReplace = options.preserveOnReplace;
-	const preservedRows = options.replace
-		? state.records.filter(
-				(record) =>
-					!incomingIds.has(record.id) &&
-					((record.kind === "user" && !isDurableOwnerRow(record)) ||
-						preserveOnReplace?.(record)),
-			)
-		: [];
+	const preservedRows =
+		options.replace && (options.peerSource || preserveOnReplace)
+			? state.records.filter(
+					(record) =>
+						!incomingIds.has(record.id) &&
+						((options.peerSource === true &&
+							record.kind === "user" &&
+							(record.provisional === true || record.local === true)) ||
+							preserveOnReplace?.(record)),
+				)
+			: [];
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
 	const canReconcileSpans =
@@ -9294,6 +9305,14 @@ export function applyEvent(
 				replace,
 				statedByOwner: replace,
 				peerSource: peerLane,
+				// An opening send can outlive both the draft and the wait line.
+				// message_start acknowledges it, but only history replaces its echo.
+				preserveOnReplace: state.openingSendId
+					? (record) =>
+							record.id === state.openingSendId &&
+							record.kind === "user" &&
+							!isDurableOwnerRow(record)
+					: undefined,
 			});
 			if (!replace && next.records.length > 0) {
 				let liveIds = next.liveRecordIds;

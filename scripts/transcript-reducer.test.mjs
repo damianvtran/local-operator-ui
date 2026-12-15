@@ -5426,11 +5426,10 @@ test("a page read before a live write cannot rewrite the row, and a later read c
 test("an owner reset replaces history, not an opening send awaiting its durable row", () => {
 	const reset = (state, messages = []) =>
 		applyEvent(state, { type: "history_delta", reset: true, messages }, 5000);
-	const old = applyHistoryPage(
-		EMPTY_TRANSCRIPT,
-		pageOf([messageEntry("old", 1, user("old", "old prompt"))]),
-	);
-	const pending = appendPendingUser(old, "opening", "Sent here", [], 2000);
+	const pending = {
+		...appendPendingUser(EMPTY_TRANSCRIPT, "opening", "Sent here", [], 2000),
+		openingSendId: "opening",
+	};
 	const acknowledged = applyEvent(
 		pending,
 		{
@@ -5441,8 +5440,14 @@ test("an owner reset replaces history, not an opening send awaiting its durable 
 	);
 	for (const state of [pending, acknowledged]) {
 		const recovering = reset(state);
-		assert.deepEqual(recovering.records, [state.records[1]]);
+		assert.deepEqual(recovering.records, [state.records[0]]);
 		assert.equal(recovering.index.get("opening"), 0);
+		assert.deepEqual(reset(clearTranscript(state)).records, []);
+		assert.deepEqual(
+			reset(appendPendingUser(state, "other", "Other echo", [], 4000)).records,
+			[state.records[0]],
+			"an unrelated provisional row does not share the opening hold",
+		);
 		assert.equal(
 			recovering.viewEpoch,
 			state.viewEpoch + 1,
@@ -5451,12 +5456,34 @@ test("an owner reset replaces history, not an opening send awaiting its durable 
 		const durable = reset(recovering, [user("opening", "Owner text")]);
 		assert.equal(durable.records.length, 1);
 		assert.equal(durable.records[0].text, "Owner text");
+		assert.equal(durable.openingSendId, undefined);
 		assert.deepEqual(
 			reset(durable).records,
 			[],
 			"a real history reset can remove the durable row",
 		);
 	}
+});
+
+test("a local echo alone is not evidence that a new chat is opening", () => {
+	const local = appendPendingUser(EMPTY_TRANSCRIPT, "held", "Held", [], 2000);
+	assert.deepEqual(
+		applyEvent(local, { type: "history_delta", reset: true, messages: [] })
+			.records,
+		[],
+	);
+	const retained = applyHistoryPage(local, pageOf([]), {
+		replace: true,
+		preserveOnReplace: (record) => record.id === "held",
+	});
+	assert.deepEqual(retained.records, local.records);
+	const replaced = applyHistoryPage(
+		retained,
+		pageOf([messageEntry("held", 3, user("held", "Owner text"))]),
+		{ replace: true, preserveOnReplace: () => true },
+	);
+	assert.equal(replaced.records.length, 1);
+	assert.equal(replaced.records[0].text, "Owner text");
 });
 
 test("a history_delta that states reset replaces the viewport it cannot extend", () => {
