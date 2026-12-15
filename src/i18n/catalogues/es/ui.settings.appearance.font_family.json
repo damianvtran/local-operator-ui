@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Fuente",
+	"ui.settings.appearance.font_family.description": "Define la fuente de lectura y de la interfaz en toda la app. El código y la salida de la terminal mantienen la fuente monoespaciada.",
+	"ui.settings.appearance.font_family.reset": "Volver a la predeterminada",
+	"ui.settings.appearance.font_family.system_label": "Sistema",
+	"ui.settings.appearance.font_family.system_description": "Por defecto del dispositivo",
+	"ui.settings.appearance.font_family.inter_description": "Sans equilibrada para pantalla",
+	"ui.settings.appearance.font_family.geist_description": "Combina con la de código",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Sans técnica y cálida",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Letras bien diferenciadas",
+	"ui.settings.appearance.font_family.literata_description": "Serif de lectura",
+	"ui.settings.appearance.font_family.announced": "Fuente {font} seleccionada"
+}

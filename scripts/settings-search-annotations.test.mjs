@@ -72,12 +72,13 @@ const bundle = await build({
 			import { ToggleSetting } from "./src/renderer/src/shared/components/common/toggle-setting";
 			import { TranscriptDisplayModeSetting } from "./src/renderer/src/features/settings/components/transcript-display-mode-setting";
 			import { AgentAvatarSizeSetting } from "./src/renderer/src/features/settings/components/agent-avatar-size-setting";
+			import { FontFamilySetting } from "./src/renderer/src/features/settings/components/font-family-setting";
 			import { FontSizeSetting } from "./src/renderer/src/features/settings/components/font-size-setting";
 			import { WindowGlassSetting } from "./src/renderer/src/features/settings/components/window-glass-setting";
 			import { EditableField } from "./src/renderer/src/shared/components/common/editable-field";
 			export {
 				createElement, KeyboardShortcutsSection, ToggleSetting,
-				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, FontSizeSetting, WindowGlassSetting, EditableField,
+				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, FontFamilySetting, FontSizeSetting, WindowGlassSetting, EditableField,
 			};
 		`,
 		resolveDir: process.cwd(),
@@ -285,6 +286,27 @@ test("a shared row component's searchRow prop is what paints the markers", async
 		}),
 	);
 	assertEveryControlCovered(field);
+
+	const fontFamily = await mount(
+		t,
+		components.createElement(components.FontFamilySetting, {
+			searchRow: "appearance.font-family",
+			value: "inter",
+			onChange: () => {},
+		}),
+	);
+	assertEveryControlCovered(fontFamily);
+	assert.equal(
+		fontFamily.querySelector("[data-search-row='appearance.font-family']") !==
+			null,
+		true,
+	);
+	assert.equal(
+		fontFamily.querySelector(
+			"button[role='radio'][data-font-option='inter'][data-search-control]",
+		) !== null,
+		true,
+	);
 
 	const fontSize = await mount(
 		t,

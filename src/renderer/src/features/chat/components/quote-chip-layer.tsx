@@ -247,9 +247,20 @@ export const QuoteChipLayer = ({
 		field.addEventListener("scroll", onScroll);
 		const observer = new ResizeObserver(onScroll);
 		observer.observe(field);
+		const rootObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(onScroll)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		document.fonts?.addEventListener?.("loadingdone", onScroll);
 		return () => {
 			field.removeEventListener("scroll", onScroll);
 			observer.disconnect();
+			rootObserver?.disconnect();
+			document.fonts?.removeEventListener?.("loadingdone", onScroll);
 			syncPlaneRef.current = null;
 		};
 	}, [fieldRef, mirrorRef, hasSpans, text, spans, small]);

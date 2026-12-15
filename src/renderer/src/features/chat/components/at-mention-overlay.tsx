@@ -380,9 +380,20 @@ export const AtMentionOverlay = ({
 		 */
 		const observer = new ResizeObserver(onUpdate);
 		observer.observe(field);
+		const rootObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(onUpdate)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		document.fonts?.addEventListener?.("loadingdone", onUpdate);
 		return () => {
 			field.removeEventListener("scroll", onUpdate);
 			observer.disconnect();
+			rootObserver?.disconnect();
+			document.fonts?.removeEventListener?.("loadingdone", onUpdate);
 		};
 	}, [fieldRef, hasSpans]);
 

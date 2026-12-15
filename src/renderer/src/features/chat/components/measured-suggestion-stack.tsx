@@ -132,11 +132,22 @@ const MeasuredSuggestionStackBase = ({
 		const observer = new ResizeObserver(measure);
 		observer.observe(splash);
 		if (foot) observer.observe(foot);
+		const rootObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(measure)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		document.fonts?.addEventListener?.("loadingdone", measure);
 		void document.fonts?.ready.then(measure).catch(() => undefined);
 		return () => {
 			disposed = true;
 			window.removeEventListener("resize", measure);
 			observer.disconnect();
+			rootObserver?.disconnect();
+			document.fonts?.removeEventListener?.("loadingdone", measure);
 		};
 	}, [band, splash, foot, suggestions]);
 

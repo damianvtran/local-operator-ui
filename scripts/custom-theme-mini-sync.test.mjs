@@ -35,6 +35,7 @@ test("20 adopted appearance writes keep one custom-library listener, removed on 
 		contrast: { dark: 0, light: 0 },
 		accent: { dark: { kind: "theme" }, light: { kind: "theme" } },
 		fontScale: 1,
+		fontFamily: "system",
 	};
 	const store = {
 		getState: () => state,
@@ -58,6 +59,7 @@ test("20 adopted appearance writes keep one custom-library listener, removed on 
 			publishes++;
 		},
 		applyFontScaleToDocument: () => 1,
+		applyFontFamilyToDocument: () => "system",
 		resolveAppearance: () => ({}),
 		syncGlassScheme: () => {},
 		subscribeCustomThemes: (callback) => {

@@ -30,15 +30,31 @@ export const MentionHighlightOverlay: FC<{
 		const field = fieldRef.current;
 		const node = overlay.current;
 		if (!field || !node) return;
-		copyTextMetrics(field, node);
-		node.style.left = `${field.offsetLeft}px`;
-		node.style.top = `${field.offsetTop}px`;
-		node.scrollTop = field.scrollTop;
+		const syncMetrics = () => {
+			copyTextMetrics(field, node);
+			node.style.left = `${field.offsetLeft}px`;
+			node.style.top = `${field.offsetTop}px`;
+			node.scrollTop = field.scrollTop;
+		};
+		syncMetrics();
 		const sync = () => {
 			node.scrollTop = field.scrollTop;
 		};
 		field.addEventListener("scroll", sync);
-		return () => field.removeEventListener("scroll", sync);
+		const rootObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(syncMetrics)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		document.fonts?.addEventListener?.("loadingdone", syncMetrics);
+		return () => {
+			field.removeEventListener("scroll", sync);
+			rootObserver?.disconnect();
+			document.fonts?.removeEventListener?.("loadingdone", syncMetrics);
+		};
 	}, [fieldRef, text, tokens]);
 	if (tokens.length === 0) return null;
 	return (

@@ -39,6 +39,7 @@ import {
 	applyAppearance,
 	resolveAppearance,
 } from "@shared/themes/appearance";
+import { applyFontFamilyToDocument } from "@shared/themes/font-family";
 import { applyFontScaleToDocument } from "@shared/themes/font-scale";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -73,6 +74,7 @@ const publishAppearance = () => {
 		resolveAppearance(a, savedPalette, savedBase),
 	);
 	applyFontScaleToDocument(state.fontScale);
+	applyFontFamilyToDocument(state.fontFamily);
 	syncGlassScheme();
 };
 publishAppearance();
@@ -128,6 +130,7 @@ window.addEventListener("storage", (event) => {
 			appearanceOf(useUiPreferencesStore.getState()),
 		),
 		currentFontScale: useUiPreferencesStore.getState().fontScale,
+		currentFontFamily: useUiPreferencesStore.getState().fontFamily,
 		rehydrate: () => useUiPreferencesStore.persist?.rehydrate?.(),
 		publish: publishAppearance,
 	});

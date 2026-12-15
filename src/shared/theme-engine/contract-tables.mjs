@@ -2810,6 +2810,47 @@ export const CONTROLS = [
 		ink: "inkDim",
 		edge: false,
 	},
+	/*
+	 * THE APPEARANCE FONT PICKER (`font-family-setting.tsx`): six radio option
+	 * cards carrying a live `Aa` specimen and short descriptor. The selected card
+	 * uses the same `accentWash` selection surface as `ContrastControl` chips; the
+	 * specimen sits in a `surface` box (`hairline` border) at rest and steps to
+	 * `canvas` with an `accent` border when selected. `edge: false` on the tile
+	 * and specimen rows because the cards separate by fill step and carry an
+	 * accent check mark + forced-colors `Highlight` border.
+	 */
+	{
+		name: "font option tile (selected)",
+		on: ["canvas"],
+		fill: "accentWash",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "font option tile (selected, muted)",
+		on: ["canvas"],
+		fill: "accentWash",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "font option specimen",
+		on: ["canvas", "surface"],
+		fill: "surface",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "font option specimen (selected)",
+		on: ["accentWash"],
+		fill: "canvas",
+		border: "accent",
+		ink: "ink",
+		edge: false,
+	},
 ];
 
 /**

@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Police",
+	"ui.settings.appearance.font_family.description": "Définit la police de lecture et d’interface dans toute l’application. Le code et la sortie du terminal restent à chasse fixe.",
+	"ui.settings.appearance.font_family.reset": "Rétablir par défaut",
+	"ui.settings.appearance.font_family.system_label": "Système",
+	"ui.settings.appearance.font_family.system_description": "Par défaut sur l’appareil",
+	"ui.settings.appearance.font_family.inter_description": "Sans-serif d’écran équilibrée",
+	"ui.settings.appearance.font_family.geist_description": "Assortie au code",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Sans-serif technique chaleureuse",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Lettres bien distinctes",
+	"ui.settings.appearance.font_family.literata_description": "Serif de lecture",
+	"ui.settings.appearance.font_family.announced": "Police {font} sélectionnée"
+}

@@ -12,6 +12,11 @@
  * document, and the root's `data-theme` selects the app's palette; there is no
  * hex, no rgb and no second palette in this file.
  *
+ * TYPE DEVIATION (deliberate CSP boundary): this isolated permission overlay
+ * loads under `font-src 'none'` (same rationale as `address-overlay-list/list.css`),
+ * so it deliberately keeps the OS sans stack rather than fetching the main
+ * window's selectable webfonts.
+ *
  * THE CARD IS A NON-MODAL DIALOG: it owns focus while focused, but the page is
  * not inert and Escape/Close always work. The body scrolls between a sticky
  * header and a sticky footer, so the native view's clamped height never cuts a

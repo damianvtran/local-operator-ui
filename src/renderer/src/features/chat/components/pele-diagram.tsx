@@ -1,4 +1,9 @@
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	type FontFamilyId,
+	ensureFontFamilyLoaded,
+	readFontFamilyFromDocument,
+} from "@shared/themes/font-family";
 import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import type { FC } from "react";
 import { memo, useCallback } from "react";
@@ -37,8 +42,10 @@ export const renderPeleSvg = async (
 	chart: string,
 	id?: string,
 	fontScale: number = readFontScaleFromDocument(),
+	fontFamily: FontFamilyId = readFontFamilyFromDocument(),
 ): Promise<string> => {
 	const pele = await getPele();
+	await ensureFontFamilyLoaded(fontFamily);
 	await document.fonts?.ready;
 	const { svg } = await pele.renderAsync(chart, {
 		fontFamily: resolveRole("--font-sans"),
@@ -59,10 +66,11 @@ type PeleDiagramProps = {
 
 const PeleDiagramCore: FC<PeleDiagramProps> = memo(({ chart, id }) => {
 	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 	const renderSvg = useCallback(
 		(source: string, diagramId?: string) =>
-			renderPeleSvg(source, diagramId, fontScale),
-		[fontScale],
+			renderPeleSvg(source, diagramId, fontScale, fontFamily),
+		[fontScale, fontFamily],
 	);
 
 	return (

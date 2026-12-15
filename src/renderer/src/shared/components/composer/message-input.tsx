@@ -7992,6 +7992,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * column, where the placeholder swap to "Recording" wraps differently), so
 		 * one press cost two height changes (design round 3, D14).
 		 */
+		const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
+		const fontScale = useUiPreferencesStore((state) => state.fontScale);
 		const hasMeasuredNonEmpty = useRef(false);
 		const prevAutosizeRef = useRef<{
 			conversationId: string | undefined;
@@ -8000,6 +8002,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			recording: boolean;
 			transcribing: boolean;
 			preparing: boolean;
+			fontFamily: string;
+			fontScale: number;
 		}>({
 			conversationId,
 			text: "",
@@ -8007,6 +8011,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			recording: false,
 			transcribing: false,
 			preparing: false,
+			fontFamily,
+			fontScale,
 		});
 		useEffect(() => {
 			const el = textareaRef.current;
@@ -8027,6 +8033,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					recording: isRecording,
 					transcribing: isTranscribing,
 					preparing: isPreparing,
+					fontFamily,
+					fontScale,
 				};
 				return;
 			}
@@ -8037,19 +8045,23 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				recording: isRecording,
 				transcribing: isTranscribing,
 				preparing: isPreparing,
+				fontFamily,
+				fontScale,
 			};
 			prevAutosizeRef.current = next;
 			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
 			// Only skip the synchronous `height = "auto"` collapse reflow for pure
-			// appends at the same textarea width (and same conversation/voice state)
-			// that fit within the current box. Width changes, replacements (e.g.
-			// wide -> narrow glyphs of identical length), deletes, and clears always
-			// reset and shrink to exact content height.
+			// appends at the same textarea width (and same conversation/voice/font
+			// state) that fit within the current box. Width changes, font switches,
+			// replacements (e.g. wide -> narrow glyphs of identical length), deletes,
+			// and clears always reset and shrink to exact content height.
 			if (
 				prev.conversationId === next.conversationId &&
 				prev.recording === next.recording &&
 				prev.transcribing === next.transcribing &&
 				prev.preparing === next.preparing &&
+				prev.fontFamily === next.fontFamily &&
+				prev.fontScale === next.fontScale &&
 				next.clientWidth === prev.clientWidth &&
 				next.text.length >= prev.text.length &&
 				next.text.startsWith(prev.text) &&
@@ -8067,6 +8079,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			isRecording,
 			isTranscribing,
 			isPreparing,
+			fontFamily,
+			fontScale,
 		]);
 
 		/*

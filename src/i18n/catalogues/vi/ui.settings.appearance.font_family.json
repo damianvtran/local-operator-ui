@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Phông chữ",
+	"ui.settings.appearance.font_family.description": "Đặt phông chữ đọc và giao diện trên toàn ứng dụng. Mã và đầu ra terminal vẫn dùng phông đơn cách.",
+	"ui.settings.appearance.font_family.reset": "Khôi phục mặc định",
+	"ui.settings.appearance.font_family.system_label": "Hệ thống",
+	"ui.settings.appearance.font_family.system_description": "Mặc định của thiết bị",
+	"ui.settings.appearance.font_family.inter_description": "Không chân cân đối cho màn hình",
+	"ui.settings.appearance.font_family.geist_description": "Khớp với phông mã",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Không chân kỹ thuật, ấm áp",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Nét chữ dễ phân biệt",
+	"ui.settings.appearance.font_family.literata_description": "Có chân để đọc",
+	"ui.settings.appearance.font_family.announced": "Đã chọn phông chữ {font}"
+}

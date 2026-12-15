@@ -184,6 +184,7 @@ import enUiSchedules from "./catalogues/en/ui.schedules.json";
 import enUiSchedulesMonitors from "./catalogues/en/ui.schedules.monitors.json";
 import enUiSettingsAccount from "./catalogues/en/ui.settings.account.json";
 import enUiSettingsAppearanceEditor from "./catalogues/en/ui.settings.appearance.editor.json";
+import enUiSettingsAppearanceFontFamily from "./catalogues/en/ui.settings.appearance.font_family.json";
 import enUiSettingsAppearanceFontSize from "./catalogues/en/ui.settings.appearance.font_size.json";
 import enUiSettingsAppearance from "./catalogues/en/ui.settings.appearance.json";
 import enUiSettingsAppearanceWindowGlass from "./catalogues/en/ui.settings.appearance.window_glass.json";
@@ -388,6 +389,7 @@ import esUiSchedules from "./catalogues/es/ui.schedules.json";
 import esUiSchedulesMonitors from "./catalogues/es/ui.schedules.monitors.json";
 import esUiSettingsAccount from "./catalogues/es/ui.settings.account.json";
 import esUiSettingsAppearanceEditor from "./catalogues/es/ui.settings.appearance.editor.json";
+import esUiSettingsAppearanceFontFamily from "./catalogues/es/ui.settings.appearance.font_family.json";
 import esUiSettingsAppearanceFontSize from "./catalogues/es/ui.settings.appearance.font_size.json";
 import esUiSettingsAppearance from "./catalogues/es/ui.settings.appearance.json";
 import esUiSettingsAppearanceWindowGlass from "./catalogues/es/ui.settings.appearance.window_glass.json";
@@ -592,6 +594,7 @@ import frUiSchedules from "./catalogues/fr/ui.schedules.json";
 import frUiSchedulesMonitors from "./catalogues/fr/ui.schedules.monitors.json";
 import frUiSettingsAccount from "./catalogues/fr/ui.settings.account.json";
 import frUiSettingsAppearanceEditor from "./catalogues/fr/ui.settings.appearance.editor.json";
+import frUiSettingsAppearanceFontFamily from "./catalogues/fr/ui.settings.appearance.font_family.json";
 import frUiSettingsAppearanceFontSize from "./catalogues/fr/ui.settings.appearance.font_size.json";
 import frUiSettingsAppearance from "./catalogues/fr/ui.settings.appearance.json";
 import frUiSettingsAppearanceWindowGlass from "./catalogues/fr/ui.settings.appearance.window_glass.json";
@@ -796,6 +799,7 @@ import hiUiSchedules from "./catalogues/hi/ui.schedules.json";
 import hiUiSchedulesMonitors from "./catalogues/hi/ui.schedules.monitors.json";
 import hiUiSettingsAccount from "./catalogues/hi/ui.settings.account.json";
 import hiUiSettingsAppearanceEditor from "./catalogues/hi/ui.settings.appearance.editor.json";
+import hiUiSettingsAppearanceFontFamily from "./catalogues/hi/ui.settings.appearance.font_family.json";
 import hiUiSettingsAppearanceFontSize from "./catalogues/hi/ui.settings.appearance.font_size.json";
 import hiUiSettingsAppearance from "./catalogues/hi/ui.settings.appearance.json";
 import hiUiSettingsAppearanceWindowGlass from "./catalogues/hi/ui.settings.appearance.window_glass.json";
@@ -1000,6 +1004,7 @@ import ruUiSchedules from "./catalogues/ru/ui.schedules.json";
 import ruUiSchedulesMonitors from "./catalogues/ru/ui.schedules.monitors.json";
 import ruUiSettingsAccount from "./catalogues/ru/ui.settings.account.json";
 import ruUiSettingsAppearanceEditor from "./catalogues/ru/ui.settings.appearance.editor.json";
+import ruUiSettingsAppearanceFontFamily from "./catalogues/ru/ui.settings.appearance.font_family.json";
 import ruUiSettingsAppearanceFontSize from "./catalogues/ru/ui.settings.appearance.font_size.json";
 import ruUiSettingsAppearance from "./catalogues/ru/ui.settings.appearance.json";
 import ruUiSettingsAppearanceWindowGlass from "./catalogues/ru/ui.settings.appearance.window_glass.json";
@@ -1204,6 +1209,7 @@ import urUiSchedules from "./catalogues/ur/ui.schedules.json";
 import urUiSchedulesMonitors from "./catalogues/ur/ui.schedules.monitors.json";
 import urUiSettingsAccount from "./catalogues/ur/ui.settings.account.json";
 import urUiSettingsAppearanceEditor from "./catalogues/ur/ui.settings.appearance.editor.json";
+import urUiSettingsAppearanceFontFamily from "./catalogues/ur/ui.settings.appearance.font_family.json";
 import urUiSettingsAppearanceFontSize from "./catalogues/ur/ui.settings.appearance.font_size.json";
 import urUiSettingsAppearance from "./catalogues/ur/ui.settings.appearance.json";
 import urUiSettingsAppearanceWindowGlass from "./catalogues/ur/ui.settings.appearance.window_glass.json";
@@ -1408,6 +1414,7 @@ import viUiSchedules from "./catalogues/vi/ui.schedules.json";
 import viUiSchedulesMonitors from "./catalogues/vi/ui.schedules.monitors.json";
 import viUiSettingsAccount from "./catalogues/vi/ui.settings.account.json";
 import viUiSettingsAppearanceEditor from "./catalogues/vi/ui.settings.appearance.editor.json";
+import viUiSettingsAppearanceFontFamily from "./catalogues/vi/ui.settings.appearance.font_family.json";
 import viUiSettingsAppearanceFontSize from "./catalogues/vi/ui.settings.appearance.font_size.json";
 import viUiSettingsAppearance from "./catalogues/vi/ui.settings.appearance.json";
 import viUiSettingsAppearanceWindowGlass from "./catalogues/vi/ui.settings.appearance.window_glass.json";
@@ -1612,6 +1619,7 @@ import zhCNUiSchedules from "./catalogues/zh-CN/ui.schedules.json";
 import zhCNUiSchedulesMonitors from "./catalogues/zh-CN/ui.schedules.monitors.json";
 import zhCNUiSettingsAccount from "./catalogues/zh-CN/ui.settings.account.json";
 import zhCNUiSettingsAppearanceEditor from "./catalogues/zh-CN/ui.settings.appearance.editor.json";
+import zhCNUiSettingsAppearanceFontFamily from "./catalogues/zh-CN/ui.settings.appearance.font_family.json";
 import zhCNUiSettingsAppearanceFontSize from "./catalogues/zh-CN/ui.settings.appearance.font_size.json";
 import zhCNUiSettingsAppearance from "./catalogues/zh-CN/ui.settings.appearance.json";
 import zhCNUiSettingsAppearanceWindowGlass from "./catalogues/zh-CN/ui.settings.appearance.window_glass.json";
@@ -1819,6 +1827,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSchedulesMonitors,
 	...enUiSettingsAccount,
 	...enUiSettingsAppearanceEditor,
+	...enUiSettingsAppearanceFontFamily,
 	...enUiSettingsAppearanceFontSize,
 	...enUiSettingsAppearance,
 	...enUiSettingsAppearanceWindowGlass,
@@ -2031,6 +2040,7 @@ export const bundledCatalogues: Readonly<
 		...esUiSchedulesMonitors,
 		...esUiSettingsAccount,
 		...esUiSettingsAppearanceEditor,
+		...esUiSettingsAppearanceFontFamily,
 		...esUiSettingsAppearanceFontSize,
 		...esUiSettingsAppearance,
 		...esUiSettingsAppearanceWindowGlass,
@@ -2237,6 +2247,7 @@ export const bundledCatalogues: Readonly<
 		...frUiSchedulesMonitors,
 		...frUiSettingsAccount,
 		...frUiSettingsAppearanceEditor,
+		...frUiSettingsAppearanceFontFamily,
 		...frUiSettingsAppearanceFontSize,
 		...frUiSettingsAppearance,
 		...frUiSettingsAppearanceWindowGlass,
@@ -2443,6 +2454,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiSchedulesMonitors,
 		...hiUiSettingsAccount,
 		...hiUiSettingsAppearanceEditor,
+		...hiUiSettingsAppearanceFontFamily,
 		...hiUiSettingsAppearanceFontSize,
 		...hiUiSettingsAppearance,
 		...hiUiSettingsAppearanceWindowGlass,
@@ -2649,6 +2661,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiSchedulesMonitors,
 		...ruUiSettingsAccount,
 		...ruUiSettingsAppearanceEditor,
+		...ruUiSettingsAppearanceFontFamily,
 		...ruUiSettingsAppearanceFontSize,
 		...ruUiSettingsAppearance,
 		...ruUiSettingsAppearanceWindowGlass,
@@ -2855,6 +2868,7 @@ export const bundledCatalogues: Readonly<
 		...urUiSchedulesMonitors,
 		...urUiSettingsAccount,
 		...urUiSettingsAppearanceEditor,
+		...urUiSettingsAppearanceFontFamily,
 		...urUiSettingsAppearanceFontSize,
 		...urUiSettingsAppearance,
 		...urUiSettingsAppearanceWindowGlass,
@@ -3061,6 +3075,7 @@ export const bundledCatalogues: Readonly<
 		...viUiSchedulesMonitors,
 		...viUiSettingsAccount,
 		...viUiSettingsAppearanceEditor,
+		...viUiSettingsAppearanceFontFamily,
 		...viUiSettingsAppearanceFontSize,
 		...viUiSettingsAppearance,
 		...viUiSettingsAppearanceWindowGlass,
@@ -3267,6 +3282,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiSchedulesMonitors,
 		...zhCNUiSettingsAccount,
 		...zhCNUiSettingsAppearanceEditor,
+		...zhCNUiSettingsAppearanceFontFamily,
 		...zhCNUiSettingsAppearanceFontSize,
 		...zhCNUiSettingsAppearance,
 		...zhCNUiSettingsAppearanceWindowGlass,
@@ -14016,6 +14032,17 @@ export type MessageParams = {
 	"ui.settings.appearance.editor.saved": undefined;
 	"ui.settings.appearance.editor.validation_pass": undefined;
 	"ui.settings.appearance.editor.validation_summary": { count: number };
+	"ui.settings.appearance.font_family.announced": { font: string };
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": undefined;
+	"ui.settings.appearance.font_family.description": undefined;
+	"ui.settings.appearance.font_family.geist_description": undefined;
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": undefined;
+	"ui.settings.appearance.font_family.inter_description": undefined;
+	"ui.settings.appearance.font_family.label": undefined;
+	"ui.settings.appearance.font_family.literata_description": undefined;
+	"ui.settings.appearance.font_family.reset": undefined;
+	"ui.settings.appearance.font_family.system_description": undefined;
+	"ui.settings.appearance.font_family.system_label": undefined;
 	"ui.settings.appearance.font_size.aria_value": { value: string };
 	"ui.settings.appearance.font_size.aria_value_default": { value: string };
 	"ui.settings.appearance.font_size.description": undefined;

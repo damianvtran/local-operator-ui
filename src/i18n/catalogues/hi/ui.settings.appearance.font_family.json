@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "फ़ॉन्ट",
+	"ui.settings.appearance.font_family.description": "पूरे ऐप में पढ़ने और इंटरफ़ेस का फ़ॉन्ट सेट करता है। कोड और टर्मिनल आउटपुट मोनोस्पेस ही रहते हैं।",
+	"ui.settings.appearance.font_family.reset": "डिफ़ॉल्ट पर रीसेट करें",
+	"ui.settings.appearance.font_family.system_label": "सिस्टम",
+	"ui.settings.appearance.font_family.system_description": "डिवाइस का डिफ़ॉल्ट",
+	"ui.settings.appearance.font_family.inter_description": "संतुलित स्क्रीन सैंस",
+	"ui.settings.appearance.font_family.geist_description": "कोड फ़ॉन्ट से मेल खाता",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "सौम्य तकनीकी सैंस",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "अक्षरों की अलग बनावट",
+	"ui.settings.appearance.font_family.literata_description": "पढ़ने के लिए सेरिफ़",
+	"ui.settings.appearance.font_family.announced": "{font} फ़ॉन्ट चुना गया"
+}
