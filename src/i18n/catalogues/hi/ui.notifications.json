@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "विवरण बंद करें",
 	"ui.notifications.detail.back": "सभी सूचनाएँ",
 	"ui.notifications.detail.open_conversation": "बातचीत खोलें",
+	"ui.notifications.start_chat": "नई चैट शुरू करें",
 	"ui.notifications.detail.kind.ask": "सवाल",
 	"ui.notifications.detail.kind.update": "अपडेट",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, one {{time} से # अपडेट} other {{time} से # अपडेट}}",

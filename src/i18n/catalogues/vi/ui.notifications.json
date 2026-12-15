@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "Đóng chi tiết",
 	"ui.notifications.detail.back": "Tất cả thông báo",
 	"ui.notifications.detail.open_conversation": "Mở cuộc trò chuyện",
+	"ui.notifications.start_chat": "Tạo cuộc trò chuyện mới",
 	"ui.notifications.detail.kind.ask": "Câu hỏi",
 	"ui.notifications.detail.kind.update": "Cập nhật",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, other {# cập nhật kể từ {time}}}",

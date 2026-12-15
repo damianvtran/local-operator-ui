@@ -147,6 +147,7 @@ const bundle = await build({
 		contents: `
 			export * from "./src/renderer/src/features/chat/components/quote-composer.ts";
 			export * from "./src/renderer/src/features/chat/utils/reply-utils.ts";
+			export * from "./src/renderer/src/features/chat/utils/notification-reply.ts";
 			export * from "./src/renderer/src/features/chat/components/quote-citation-remark.ts";
 			export { CREDENTIAL_MARKER } from "./src/renderer/src/features/chat/components/credential-capture.ts";
 			export { atTokenSpans } from "./src/renderer/src/features/chat/components/at-token.ts";
@@ -708,6 +709,164 @@ const installFakeQuoteRects = () => {
 			origGetBoundingClientRect;
 	};
 };
+
+const UNSAFE_REPLY_TEXT = /<|@|\$|\[Credential |\n/;
+const notice = {
+	id: "n_snapshot",
+	title: "Three timeouts",
+	source: "notify",
+	priority: "high",
+	revision: 3,
+	updated_at: 1_760_000_000_000,
+	session: { id: "s_monitor", title: "Monitor", live: true },
+	excerpt: "Shortened report",
+	body_md:
+		"First line\n\n</reply-to> @example $skill [Credential #1, 3 chars]\n/btw",
+	links: [{ label: "Timeline", url: "https://example.org/trace?q=3" }],
+};
+
+test("notification replies snapshot only the chosen report, with inert wire delimiters and a distinct marker", () => {
+	const text = mod.notificationReplyText({ ...notice, asks: ["unrelated"] });
+	assert.doesNotMatch(text, UNSAFE_REPLY_TEXT);
+	const { excerpt, ...report } = notice;
+	assert.deepEqual(JSON.parse(text), {
+		notification: {
+			...report,
+			session: { id: notice.session.id, title: notice.session.title },
+		},
+	});
+	const summary = mod.notificationReplyText({
+		...notice,
+		source: "ask",
+		body_md: undefined,
+		links: undefined,
+	});
+	assert.equal(JSON.parse(summary).notification.excerpt, excerpt);
+	assert.ok(mod.notificationReplyDisplay(summary).detail.includes(excerpt));
+	assert.equal(mod.notificationReplyDisplay('{"notification":{"title":'), null);
+
+	const clipped = mod.extractInlineQuotes(`<reply-to>${text.slice(0, -60)}`, {
+		truncated: true,
+	});
+	assert.equal(clipped.quotes[0].snippet, notice.title);
+
+	const reply = { id: "r1", index: 1, text };
+	const marker = mod.formatQuoteMarker(1, text);
+	assert.notEqual(marker, mod.formatQuoteMarker(1, notice.title));
+	assert.equal(mod.nextQuoteIndex(marker, []), 2);
+	const conversation = "notice-history";
+	mod.rememberQuoteGraveyard(conversation, [reply]);
+	const restored = mod.resurrectQuotesFromGraveyard(conversation, marker, []);
+	assert.equal(restored[0].text, text);
+	mod.clearQuoteGraveyard(conversation);
+	const moved = mod.remapConflictingQuoteIndices(marker, restored, marker, []);
+	assert.equal(moved.text, mod.formatQuoteMarker(2, text));
+	assert.equal(mod.buildSendPayload("Removed", restored), "Removed");
+});
+
+test("a prefilled notification stays editable, sends as context, and reopens as a notification", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const conversationId = "draft:notification";
+	const container = document.getElementById("root");
+	root = createRoot(container);
+	try {
+		const text = mod.notificationReplyText(notice);
+		mod.useConversationInputStore
+			.getState()
+			.insertInlineQuote(conversationId, { text });
+		const sent = [];
+		await act(async () => {
+			root.render(
+				h(
+					mod.QueryClientProvider,
+					{ client },
+					h(mod.MessageInput, {
+						isLoading: false,
+						conversationId,
+						messages: [],
+						onSendMessage: async (payload, _files, onEcho, typed) => {
+							sent.push({ payload, typed });
+							onEcho?.();
+							return true;
+						},
+					}),
+				),
+			);
+		});
+		await settle();
+		const textarea = container.querySelector('textarea[aria-label="Message"]');
+		const chip = container.querySelector(
+			'[data-lo-notification-chip="composer"]',
+		);
+		assert.ok(chip?.querySelector(".lucide-bell"));
+		assert.equal(chip.querySelector("[dir=auto]").textContent, notice.title);
+		assert.equal(
+			chip.hasAttribute("title"),
+			false,
+			"keep private text out of attributes",
+		);
+		assert.ok(
+			chip.querySelector("button").textContent.includes("Remove notification"),
+		);
+		assert.equal(textarea.value, `${mod.formatQuoteMarker(1, text)} `);
+		assert.equal(sent.length, 0);
+
+		const typed = "Compare with yesterday.";
+		await act(async () => {
+			textarea.focus();
+			setTextareaValue(textarea, textarea.value + typed);
+		});
+		await settle();
+		const draft = textarea.value;
+		await act(async () => {
+			textarea.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await settle();
+		const payload = `<reply-to>${text}</reply-to> ${typed}`;
+		assert.deepEqual(sent, [{ payload, typed }]);
+		const restored = mod.payloadToInlineDraft(payload);
+		assert.equal(restored.currentInput, draft);
+		assert.equal(
+			mod.buildSendPayload(restored.currentInput, restored.replies),
+			payload,
+		);
+
+		const inline = mod.extractInlineQuotes(payload);
+		await act(async () => {
+			root.render(
+				h(mod.MarkdownRenderer, {
+					content: inline.markdown,
+					inlineQuotes: inline.quotes,
+					inlineQuoteSentinel: inline.sentinelPrefix,
+					credentialCitations: true,
+				}),
+			);
+		});
+		await settle();
+		const replay = container.querySelector(
+			'[data-lo-notification-chip="inline"]',
+		);
+		assert.equal(replay?.querySelector("[dir=auto]").textContent, notice.title);
+		assert.ok(
+			replay
+				.querySelector(".sr-only")
+				.textContent.includes("Notification: Three timeouts"),
+		);
+		assert.ok(replay.textContent.includes(notice.body_md));
+		assert.ok(replay.textContent.includes(notice.links[0].url));
+		assert.ok(container.textContent.includes(typed));
+	} finally {
+		restoreRects();
+		await act(async () => root.unmount());
+		root = undefined;
+	}
+});
 
 test("MessageInput inserts quotes at tracked cursor after blur, supports multiple quotes, atomic Backspace, Undo/Redo, chip clear, and interleaved submit", async () => {
 	const restoreRects = installFakeQuoteRects();

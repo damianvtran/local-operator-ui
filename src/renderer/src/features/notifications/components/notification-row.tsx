@@ -26,6 +26,7 @@ import {
 	Circle,
 	Eye,
 	MessageCircleQuestion,
+	MessageSquarePlus,
 	Reply,
 	X,
 } from "lucide-react";
@@ -98,6 +99,7 @@ export type NotificationRowProps = {
 	/** Row writes are paused (refresh failed with data held, design § 5). */
 	writesPaused: boolean;
 	onOpen: (item: DesktopNotificationItem) => void;
+	onStartChat: (item: DesktopNotificationItem) => void;
 	onToggleSelect: (item: DesktopNotificationItem, shift: boolean) => void;
 	onToggleRead: (item: DesktopNotificationItem) => void;
 	onDismiss: (item: DesktopNotificationItem) => void;
@@ -122,6 +124,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 	focused,
 	writesPaused,
 	onOpen,
+	onStartChat,
 	onToggleSelect,
 	onToggleRead,
 	onDismiss,
@@ -335,7 +338,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				<div className="flex min-w-0 items-center gap-1 text-ink-dim text-meta">
 					{!hideSource && (
 						<>
-							<span className="shrink-0 text-ink-muted">{source}</span>
+							<span className="truncate text-ink-muted">{source}</span>
 							<span aria-hidden="true">·</span>
 						</>
 					)}
@@ -371,7 +374,8 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				 * (flex centring), so they too centre on the title line.
 				 */
 				className={cn(
-					"relative flex w-16 shrink-0 justify-end",
+					// Reserve three 28px buttons and two 2px gaps even at rest.
+					"relative flex w-22 shrink-0 justify-end",
 					FIRST_LINE_CELL,
 				)}
 			>
@@ -389,6 +393,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 						"invisible group-hover/row:visible group-focus-within/row:visible",
 					)}
 				>
+					<StartChatRowAction onPress={() => onStartChat(item)} />
 					<RowAction
 						label={
 							pausedTip ??
@@ -472,4 +477,16 @@ export const RowAction: FC<{
 			{children}
 		</button>
 	</Tooltip>
+);
+
+export const StartChatRowAction: FC<{ onPress: () => void }> = ({
+	onPress,
+}) => (
+	<RowAction
+		label={t("ui.notifications.start_chat")}
+		onPress={onPress}
+		data-row-action="start-chat"
+	>
+		<MessageSquarePlus size={14} aria-hidden="true" />
+	</RowAction>
 );

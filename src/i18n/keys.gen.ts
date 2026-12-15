@@ -6961,8 +6961,10 @@ export type MessageParams = {
 	"ui.chat.quota_notice.dismiss": undefined;
 	"ui.chat.region.composer": undefined;
 	"ui.chat.region.conversation": undefined;
+	"ui.chat.reply.notification_text": { text: string };
 	"ui.chat.reply.quoted_text": { text: string };
 	"ui.chat.reply.remove": undefined;
+	"ui.chat.reply.remove_notification": { snippet: string };
 	"ui.chat.reply.remove_quote": { snippet: string };
 	"ui.chat.reply.replying_to": undefined;
 	"ui.chat.scroll_to_bottom.label": undefined;
@@ -12339,6 +12341,7 @@ export type MessageParams = {
 	"ui.notifications.select.mark_read": undefined;
 	"ui.notifications.select.mark_unread": undefined;
 	"ui.notifications.source.conversation_deleted": undefined;
+	"ui.notifications.start_chat": undefined;
 	"ui.notifications.time.hours": { count: string };
 	"ui.notifications.time.minutes": { count: string };
 	"ui.notifications.time.now": undefined;

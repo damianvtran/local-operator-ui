@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "تفصیلات بند کریں",
 	"ui.notifications.detail.back": "تمام اطلاعات",
 	"ui.notifications.detail.open_conversation": "گفتگو کھولیں",
+	"ui.notifications.start_chat": "نئی چیٹ شروع کریں",
 	"ui.notifications.detail.kind.ask": "سوال",
 	"ui.notifications.detail.kind.update": "اپ ڈیٹ",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, one {{time} سے # اپ ڈیٹ} other {{time} سے # اپ ڈیٹس}}",
