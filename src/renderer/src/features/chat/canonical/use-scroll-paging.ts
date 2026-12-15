@@ -30,6 +30,7 @@ import {
 	noteSettled,
 	slotClaimsLoad,
 } from "./scroll-paging";
+import { layoutTransactionDrift } from "./transcript-dom-window";
 import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
 
 /**
@@ -115,6 +116,29 @@ import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
  * same constant the hold is bounded by rather than a copy.
  */
 export const ANCHOR_HOLD_MS = 1200;
+
+type ScrollPosition = { fromTail: number; range: number };
+
+// Only a held reader can claim layout motion. Shrink must make the previous
+// position impossible AND leave us at the new limit. Even one pixel back
+// inside the range belongs to the reader. Growth can re-pin a history wall
+// much later than its reveal; only the range (not scrollTop) is rounded.
+function rangeShift(previous: ScrollPosition, range: number, fromTail: number) {
+	const growth = range - previous.range;
+	if (growth < 0 && previous.fromTail > range && fromTail === range)
+		return "clamp";
+	if (!growth || Math.abs(growth - (fromTail - previous.fromTail)) > 1)
+		return null;
+	if (
+		growth > 0 &&
+		Math.abs(previous.range - previous.fromTail) <= HARD_TOP_PX &&
+		Math.abs(range - fromTail) <= HARD_TOP_PX
+	)
+		return "wall";
+	// Matching deltas alone are ambiguous. Only the same row at the same
+	// screen position can confirm a translation away from the history wall.
+	return "translation";
+}
 
 /** How long a scrollbar drag's attribution window outlives its `pointerup`. */
 const DRAG_TAIL_MS = 120;
@@ -950,57 +974,22 @@ export function useScrollPaging({
 		};
 	}, [containerRef, sampleAnchor, watchOffset]);
 
-	const hasWallHold = useCallback((range: number, fromTail: number) => {
-		// History may arrive well after the finite reveal became a standing
-		// hold. A matching re-clamp at both ends of that update is still layout.
-		return (
-			anchor.current.sample !== null &&
-			Math.abs(range - fromTail) <= HARD_TOP_PX
+	// The compositor can advance scrollTop before dispatching scroll, even
+	// after an idle gap. Never rebase during render or trust an uncommitted row.
+	const pendingTravel = useCallback(() => {
+		const motion = nativeScroll.current;
+		const el = containerRef.current;
+		if (!motion || !el) return false;
+		const fromTail = Math.abs(el.scrollTop);
+		if (fromTail === motion.fromTail) return false;
+		if (!anchor.current.sample || motion.pendingStep) return true;
+		const shift = rangeShift(
+			motion,
+			el.scrollHeight - el.clientHeight,
+			fromTail,
 		);
-	}, []);
-
-	// The compositor can advance scrollTop *before* dispatching scroll. A
-	// transaction opened since the last wheel event is then already stale, as
-	// is a reveal's finite hold if the reader left the old history wall.
-	const pendingTravel = useCallback(
-		(committed = false) => {
-			const motion = nativeScroll.current;
-			const el = containerRef.current;
-			// A gesture timeout ends input attribution, not our knowledge of the
-			// last delivered offset. The next composited step can be much later.
-			if (!motion || !el) return false;
-			const fromTail = Math.abs(el.scrollTop);
-			if (fromTail === motion.fromTail) return false;
-			const wall = hasWallHold(motion.range, motion.fromTail);
-			if (!wall && !committed) return true;
-			const range = el.scrollHeight - el.clientHeight;
-			if (
-				range === motion.range ||
-				Math.abs(range - motion.range - (fromTail - motion.fromTail)) > 1
-			)
-				return true;
-			// A committed, stationary row proves the browser translated the origin.
-			// A second reflow may beat scroll delivery. Never rebase during render.
-			const held = anchor.current.sample;
-			if (committed && held && !motion.pendingStep) {
-				const after = measureHeld(held.id);
-				if (after?.viewportOffset === held.viewportOffset) {
-					motion.range = range;
-					motion.fromTail = fromTail;
-					anchor.current.sample = after;
-					return false;
-				}
-			}
-			// A reveal can move the hard clamp itself. Only discount the matching
-			// range change at BOTH walls; partial travel is still real.
-			return !(
-				wall &&
-				range > motion.range &&
-				Math.abs(range - fromTail) <= HARD_TOP_PX
-			);
-		},
-		[containerRef, hasWallHold, measureHeld],
-	);
+		return shift !== "clamp" && shift !== "wall";
+	}, [containerRef]);
 
 	const navigating = useRef(false);
 	const layoutNoop = useRef<{
@@ -1062,10 +1051,16 @@ export function useScrollPaging({
 		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
 		// so token-stream commits while no anchor is held force zero layout reads.
 		const held = anchor.current.sample;
-		if (!held || navigating.current || flying.current || pendingTravel(true))
-			return;
+		if (!held || navigating.current || flying.current) return;
 		const el = containerRef.current;
 		if (!el) return;
+		const fromTail = Math.abs(el.scrollTop);
+		const motion = nativeScroll.current;
+		const changed = motion !== null && fromTail !== motion.fromTail;
+		const shift =
+			changed &&
+			rangeShift(motion, el.scrollHeight - el.clientHeight, fromTail);
+		if (changed && (!shift || motion.pendingStep)) return;
 		/*
 		 * THE TAIL GATE. At the tail the reader is following, not holding: the
 		 * newest content must stay pinned, and a correction fired out there would
@@ -1073,16 +1068,28 @@ export function useScrollPaging({
 		 * reader who scrolls back down re-enters the following state rather than
 		 * staying held at a position they left.
 		 */
-		if (Math.abs(el.scrollTop) <= TAIL_EPS_PX) {
+		if (fromTail <= TAIL_EPS_PX) {
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
 			return;
 		}
-		const drift = anchorDriftForCurrentInput(
-			held,
-			measureHeld(held.id),
-			anchor.current.inputRevision,
-			travel.current.revision,
-		);
+		const after = measureHeld(held.id);
+		if (
+			shift === "translation" &&
+			after?.viewportOffset !== held.viewportOffset
+		)
+			return;
+		// A range-only commit is a new baseline too: that growth can't also
+		// explain the next step. Reuse the row measurement and offset above.
+		if (motion && !motion.pendingStep && after) {
+			motion.range = after.extent - el.clientHeight;
+			motion.fromTail = fromTail;
+			if (after.viewportOffset === held.viewportOffset)
+				anchor.current.sample = after;
+		}
+		// A viewport-only clamp is proven layout even at equal scrollHeight.
+		const drift = (
+			shift === "clamp" ? layoutTransactionDrift : anchorDriftForCurrentInput
+		)(held, after, anchor.current.inputRevision, travel.current.revision);
 		if (drift === null) {
 			anchor.current.sample = null;
 			return;
@@ -1125,13 +1132,7 @@ export function useScrollPaging({
 		// invariant being defended, and re-reading it would let each correction
 		// ratify whatever the previous one failed to fix.
 		anchor.current.sample = { ...held, extent: el.scrollHeight };
-	}, [
-		containerRef,
-		measureHeld,
-		pendingTravel,
-		refreshReaderHold,
-		writeLayout,
-	]);
+	}, [containerRef, measureHeld, refreshReaderHold, writeLayout]);
 
 	const followingLayout = useCallback(() => {
 		const region = containerRef.current;
@@ -2314,11 +2315,13 @@ export function useScrollPaging({
 			const fromTail = Math.abs(el.scrollTop);
 			const step = motion?.pendingStep ?? 0;
 			if (motion) motion.pendingStep = 0;
-			const previous = lastFromTail;
-			const moved =
-				step && motion
-					? fromTail - motion.fromTail + step
-					: fromTail - previous;
+			// A correction and the next real step can share one scroll event.
+			// The latest acknowledged position (including a committed translation)
+			// supersedes the last event for drag attribution as well as travel.
+			const previous =
+				motion?.fromTail ?? Math.abs(ownWritePosition.current ?? lastFromTail);
+			const moved = fromTail - previous + step;
+			let dragDelta = moved;
 			lastFromTail = fromTail;
 			if (ownWritePosition.current !== null) {
 				// Both are read back from scrollTop; even a one-pixel step is real.
@@ -2358,28 +2361,37 @@ export function useScrollPaging({
 				// by -22px without moving the reader. Require travel in the key's
 				// direction relative to *both* ends. Only the range is rounded.
 				const range = el.scrollHeight - el.clientHeight;
-				const travelDelta = fromTail - motion.fromTail + step;
-				const direction = motion.direction || Math.sign(travelDelta);
-				const delta = direction * travelDelta;
+				const direction = motion.direction || Math.sign(moved);
+				const delta = direction * moved;
 				const growth = direction * (range - motion.range);
 				// After revealing history at the old wall, a key can advance into
 				// the new space by LESS than the growth. Only following the new
 				// clamp exactly is passive; don't restore the old hold on repaint.
-				const reveal = growth > 0 && hasWallHold(motion.range, motion.fromTail);
-				const matchedGrowth = growth !== 0 && Math.abs(delta - growth) <= 1;
-				// Equal travel and growth away from a wall are ambiguous: a real
-				// step may just happen to match one line. Check the held row.
 				const held = anchor.current.sample;
-				const stationary =
-					matchedGrowth &&
+				const reveal =
+					growth > 0 &&
 					held &&
-					((reveal && Math.abs(range - fromTail) <= HARD_TOP_PX) ||
-						measureHeld(held.id)?.viewportOffset === held.viewportOffset);
+					Math.abs(motion.range - motion.fromTail) <= HARD_TOP_PX;
+				const matchedGrowth = growth !== 0 && Math.abs(delta - growth) <= 1;
+				const shift = held && !step && rangeShift(motion, range, fromTail);
+				let stationary = shift === "clamp" || shift === "wall";
+				if (shift === "translation" && held) {
+					const after = measureHeld(held.id);
+					if (after) {
+						// With rounded growth the visible residual can even point
+						// the other way. Don't infer a drag against the row's travel.
+						const residual = after.viewportOffset - held.viewportOffset;
+						stationary = residual === 0;
+						if (residual * moved < 0) dragDelta = 0;
+					}
+				}
+				if (stationary) dragDelta = 0;
 				const progressed =
-					motion.source === "key" && !reveal
-						? growth === 0 || delta > growth + 1
-						: !stationary;
-				if (delta > 0 && progressed) {
+					motion.source !== "key" ||
+					reveal ||
+					growth === 0 ||
+					delta > growth + 1;
+				if (!stationary && delta > 0 && progressed) {
 					const firstTouch =
 						motion.source === "touch" && motion.phase === "waiting";
 					if (firstTouch && !matchedGrowth) {
@@ -2401,8 +2413,12 @@ export function useScrollPaging({
 					// Wait for fresh travel, or settle normally if the reader stopped.
 					motion.phase = "waiting";
 				}
-				motion.fromTail = fromTail;
-				motion.range = range;
+				// A forced clamp can dispatch before ResizeObserver. Keep the old
+				// range as proof until the held row has actually been reconciled.
+				if (shift !== "clamp") {
+					motion.fromTail = fromTail;
+					motion.range = range;
+				}
 			}
 			const pending = startVisit.current;
 			if (
@@ -2438,8 +2454,8 @@ export function useScrollPaging({
 				)
 			)
 				armReaderSettle();
-			if (moved !== 0 && performance.now() <= dragUntil) {
-				input(moved > 0 ? "up" : "down", true);
+			if (dragDelta !== 0 && performance.now() <= dragUntil) {
+				input(dragDelta > 0 ? "up" : "down", true);
 				beginGesture("drag");
 				return;
 			}
@@ -2487,7 +2503,6 @@ export function useScrollPaging({
 	}, [
 		armReaderSettle,
 		containerRef,
-		hasWallHold,
 		input,
 		layout,
 		measureHeld,

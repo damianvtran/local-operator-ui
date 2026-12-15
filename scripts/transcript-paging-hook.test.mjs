@@ -735,6 +735,169 @@ test("one more pixel after an acknowledged correction is still reader travel", (
 	assert.deepEqual(hook.writes, [-316, -293]);
 });
 
+// The row starts 120px into normal-flow content; the viewport starts at Y=100.
+// Both native offsets and our own writes must move its measured rect.
+function mountReverseReader(t, scrollHeight, scrollTop, hasMore = false) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		hasMore,
+		scrollHeight,
+		scrollTop,
+	});
+	t.after(hook.close);
+	const { scroller } = hook;
+	let above = 0;
+	const top = () =>
+		220 +
+		above -
+		(scroller.scrollHeight - scroller.clientHeight + hook.scrollTop);
+	scroller.querySelector("[data-record-id]").getBoundingClientRect = () => ({
+		top: top(),
+		bottom: top() + 120,
+	});
+	return {
+		hook,
+		top,
+		async settle() {
+			hook.flushFrames();
+			now += SETTLE_MS;
+			t.mock.timers.tick(SETTLE_MS);
+			await act(async () => hook.flushFrames());
+		},
+		growAbove(px) {
+			above += px;
+			hook.setScrollHeight(scroller.scrollHeight + px);
+		},
+	};
+}
+
+test("committed growth above a held reader cannot absorb a later step to the new wall", async (t) => {
+	for (const dispatchFirst of [false, true]) {
+		await t.test(`scroll first: ${dispatchFirst}`, (t) => {
+			const { hook, top, growAbove } = mountReverseReader(t, 6000, -5100);
+			hook.readerInput(-100);
+			reach(hook, -5200);
+			hook.emitInput("scrollend");
+			hook.flushFrames();
+			hook.layout.begin();
+			growAbove(22);
+			hook.bumpRowCount(0);
+			hook.layout.commit();
+			hook.triggerResize();
+			assert.equal(top(), 220);
+			hook.setScrollTop(-5222);
+			if (dispatchFirst) hook.scrollEvent();
+			hook.layout.begin();
+			hook.bumpRowCount(0);
+			hook.layout.commit();
+			if (!dispatchFirst) hook.scrollEvent();
+			hook.emitInput("scrollend");
+			assert.deepEqual(hook.writes, []);
+			assert.equal(top(), 242);
+		});
+	}
+});
+
+test("a passive touch translation after range-only growth cannot request history", async (t) => {
+	for (const resizeFirst of [false, true]) {
+		await t.test(`resize first: ${resizeFirst}`, async (t) => {
+			const { hook, top, growAbove, settle } = mountReverseReader(
+				t,
+				2200,
+				-1300,
+				true,
+			);
+			hook.layout.retainNavigation()();
+			growAbove(24);
+			hook.bumpRowCount(0);
+			hook.triggerResize();
+			hook.emitInput("touchmove");
+			hook.setScrollHeight(2246);
+			hook.setScrollTop(-1322);
+			if (resizeFirst) hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			if (!resizeFirst) hook.triggerResize();
+			await settle();
+			assert.equal(top(), 120);
+			assert.equal(hook.asked, 0);
+		});
+	}
+});
+
+test("a shrinking range can force a stationary reader to the wall but not into the interior", async (t) => {
+	for (const [viewport, dispatchFirst, travel] of [
+		[false, false, 0],
+		[false, true, 0],
+		[true, false, 0],
+		[true, true, 0],
+		[false, false, 1],
+		[true, true, 1],
+		[false, false, 21],
+	]) {
+		await t.test(
+			`viewport: ${viewport}, scroll first: ${dispatchFirst}, travel: ${travel}`,
+			(t) => {
+				const { hook, top } = mountReverseReader(t, 6000, -5100);
+				hook.layout.retainNavigation()();
+				assert.equal(top(), 120);
+				hook.layout.begin();
+				if (viewport) hook.setClientHeight(1040);
+				else hook.setScrollHeight(5760);
+				hook.setScrollTop(-4960);
+				if (travel === 21) hook.readerInput(travel);
+				hook.setScrollTop(-4960 + travel);
+				if (dispatchFirst) hook.scrollEvent();
+				hook.bumpRowCount(0);
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.deepEqual(hook.writes, travel ? [] : [-4860], "before paint");
+				if (!dispatchFirst) hook.scrollEvent();
+				hook.emitInput("scrollend");
+				assert.equal(top(), travel ? 220 - travel : 120);
+			},
+		);
+	}
+});
+
+test("pointer grace credits only residual travel after an acknowledged write", async (t) => {
+	for (const writer of ["hold", "navigation", "disclosure"]) {
+		for (const [change, step, growth] of [
+			["older", 1, 0],
+			["newer", -1, 0],
+			["translation", 1, 1],
+			["resize first", 1, 1],
+			["rounded growth", 0.5, 1],
+		]) {
+			await t.test(`${writer}: ${change}`, async (t) => {
+				const { hook, top, settle } = mountReverseReader(t, 2200, -1300, true);
+				hook.layout.retainNavigation()();
+				hook.pointerDown();
+				hook.pointerUp();
+				const release =
+					writer === "navigation" ? hook.layout.retainNavigation() : null;
+				hook.setScrollHeight(2299);
+				if (writer === "hold") hook.triggerResize();
+				else hook.ownWrite(-99);
+				release?.();
+				assert.deepEqual(hook.writes, [-1399]);
+				assert.equal(top(), 120);
+				hook.setScrollHeight(2299 + growth);
+				hook.setScrollTop(-1399 - step);
+				if (change === "resize first") hook.triggerResize();
+				hook.scrollEvent();
+				hook.emitInput("scrollend");
+				await settle();
+				assert.equal(top(), 120 + step - growth);
+				assert.equal(hook.asked, change === "older" ? 1 : 0);
+			});
+		}
+	}
+});
+
 test("a witnessed browser translation cannot hide a second layout before scroll delivery", async (t) => {
 	for (const [source, shift, dispatchFirst] of [
 		["wheel", 43, false],
