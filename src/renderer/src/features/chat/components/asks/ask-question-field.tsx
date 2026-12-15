@@ -165,7 +165,7 @@ export type AskQuestionFieldProps = {
 	/**
 	 * Suggested-command row inputs. Omit when the host renders `<AskCommandRow>`
 	 * outside its own scroll container (as `<AskBar>` does so `Insert`/`Run`
-	 * never clip inside `max-h-[28vh]`).
+	 * never clip inside the bounded question body).
 	 */
 	command?: {
 		hint: AskCommandHint;
@@ -176,7 +176,7 @@ export type AskQuestionFieldProps = {
 	/**
 	 * When true, skip nested viewport-capped scrollers (`AskScrollBody` and
 	 * `ASK_OPTIONS_MAX_H`) because the host (`<AskBar>`) already owns one
-	 * bounded `max-h-[28vh] overflow-y-auto overscroll-contain` scroll body.
+	 * bounded scroll body (28vh, or 40vh beside an Ask's browser tab).
 	 */
 	compactScrollBody?: boolean;
 };

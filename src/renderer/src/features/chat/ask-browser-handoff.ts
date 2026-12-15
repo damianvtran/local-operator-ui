@@ -11,6 +11,7 @@ import {
 } from "@shared/store/canonical-sessions-store";
 import {
 	type CanvasBrowserHandoff,
+	type RightCanvasTab,
 	createBrowserCanvasTab,
 	subscribeCanvasSelection,
 	useCanvasStore,
@@ -27,21 +28,33 @@ import {
 import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import { readAskAgentPlacement } from "./ask-command-actions";
 
+/** Lifetime of one accepted live frame or one deliberate Ask Bar gesture.
+ * Both go through the focus-preserving native path, never ordinary navigation. */
+export type AskBrowserActivation = {
+	selection?: boolean;
+	isCurrent: () => boolean;
+	subscribe: (check: () => void) => () => void;
+};
+
 export type AskBrowserHandoffAction = {
 	/** Display only: Canvas by default; `open` still owns the actual presentation. */
 	presentation?: BrowserHandoffSlot;
 	sessionIdOf: (ask: PendingAsk) => string | null | undefined;
-	open: (ask: PendingAsk) => Promise<boolean>;
+	open: (
+		ask: PendingAsk,
+		activation?: AskBrowserActivation,
+	) => Promise<boolean>;
 };
 
-export function askBrowserHandoffOf(
+function eligibleAsk(
 	ask: PendingAsk | undefined,
 	sessionId: string,
-	now = Date.now(),
-) {
+	now: number,
+): ask is PendingAsk {
 	if (
 		!ask ||
 		ask.status !== "open" ||
+		ask.delivered === true ||
 		typeof ask.ask_id !== "string" ||
 		!ask.ask_id ||
 		(ask.session_id != null && ask.session_id !== sessionId) ||
@@ -52,9 +65,19 @@ export function askBrowserHandoffOf(
 		(ask.expires_at !== undefined &&
 			(!Number.isFinite(ask.expires_at) || ask.expires_at <= now))
 	) {
-		return null;
+		return false;
 	}
-	return parseBrowserHandoff(ask.browser_handoff);
+	return true;
+}
+
+export function askBrowserHandoffOf(
+	ask: PendingAsk | undefined,
+	sessionId: string,
+	now = Date.now(),
+) {
+	return eligibleAsk(ask, sessionId, now)
+		? parseBrowserHandoff(ask.browser_handoff)
+		: null;
 }
 
 export function browserTabForHandoff(
@@ -68,6 +91,32 @@ export function browserTabForHandoff(
 			tab.sessionId === sessionId &&
 			tab.browserHandoff?.origin === target.origin &&
 			tab.browserHandoff.key === target.key,
+	);
+}
+
+/** The one compact-layout exception: the active Canvas tab belongs to a live
+ * Ask. The pending receipt is consumed on acknowledgement; from then on require
+ * the same allocation and owner in the live projection, not just the tab ID. */
+export function isAskBrowserCanvas(
+	sessionId: string,
+	ask: PendingAsk,
+	tab: RightCanvasTab | null | undefined,
+	state: BrowserChromeState | null,
+) {
+	const target = askBrowserHandoffOf(ask, sessionId);
+	if (!target || tab?.kind !== "browser" || tab.browserTabId !== target.tabId)
+		return false;
+	const pending = tab.browserHandoff;
+	if (pending)
+		return (
+			!pending.controller.signal.aborted &&
+			pending.proof.surface === target.surface &&
+			pending.proof.origin === target.origin &&
+			pending.proof.key === target.key
+		);
+	return (
+		state?.activeTabId === target.tabId &&
+		!!browserTabForHandoff(state, sessionId, target)
 	);
 }
 
@@ -173,8 +222,18 @@ export function askWindowForeground() {
 
 let sequence = 0;
 let currentAttempt:
-	| { controller: AbortController; automatic: boolean }
+	| { controller: AbortController; automatic: boolean; canvasOwner?: string }
 	| undefined;
+
+// The live fold may be queued before a click and delivered after it. Invalidate
+// both halves, even when the newer choice has no browser tab of its own.
+let askSelection = 0;
+export const askSelectionRevision = () => askSelection;
+export function selectAskInChat(sessionId: string) {
+	askSelection += 1;
+	if (currentAttempt?.canvasOwner === sessionId)
+		currentAttempt.controller.abort();
+}
 
 export type BrowserRouteHandoff = {
 	sessionId: string;
@@ -297,11 +356,7 @@ export async function openAskBrowserHandoff(
 		sessionId: string;
 		ask: PendingAsk;
 		readAsk: () => PendingAsk | undefined;
-		/** Captured at accepted live-frame ingress by the actual chat pane only. */
-		automatic?: {
-			isCurrent: () => boolean;
-			subscribe: (check: () => void) => () => void;
-		};
+		automatic?: AskBrowserActivation;
 		route?: {
 			isSourceCurrent: () => boolean;
 			refreshAsk: () => Promise<PendingAsk | undefined>;
@@ -316,11 +371,22 @@ export async function openAskBrowserHandoff(
 	services = deps,
 ): Promise<boolean> {
 	const { sessionId, ask, readAsk, fleet, route, automatic } = request;
-	const target = askBrowserHandoffOf(ask, sessionId);
-	if (!target) return false;
+	let target = askBrowserHandoffOf(ask, sessionId);
+	// A rendered question may precede its metadata. Only a positive gesture can
+	// wait on that same Ask; invalid, paired or foreign hints are terminal.
+	if (
+		!target &&
+		!(
+			automatic?.selection &&
+			ask.browser_handoff === undefined &&
+			eligibleAsk(ask, sessionId, Date.now())
+		)
+	)
+		return false;
 	const stamp = ask.created_at;
 	const hasStamp =
 		typeof stamp === "number" && Number.isFinite(stamp) && stamp > 0;
+	if (!target && !hasStamp) return false;
 	const matchesAsk = (current: PendingAsk | undefined) => {
 		// An unstamped legacy row cannot prove it is the same Ask across a read.
 		if (
@@ -330,6 +396,12 @@ export async function openAskBrowserHandoff(
 		)
 			return false;
 		const currentTarget = askBrowserHandoffOf(current, sessionId);
+		if (!target)
+			return (
+				!!currentTarget ||
+				(current.browser_handoff === undefined &&
+					eligibleAsk(current, sessionId, Date.now()))
+			);
 		return (
 			currentTarget?.surface === target.surface &&
 			currentTarget.origin === target.origin &&
@@ -345,6 +417,15 @@ export async function openAskBrowserHandoff(
 			return false;
 		}
 	};
+	const nativeSelection = automatic?.selection
+		? readBrowserProjection().state?.handoffSelection
+		: undefined;
+	const inForeground = () =>
+		!automatic ||
+		(automatic.isCurrent() &&
+			askWindowForeground() &&
+			(nativeSelection === undefined ||
+				readBrowserProjection().state?.handoffSelection === nativeSelection));
 	const stillValid = () => (!fleet || fleet.isOpen()) && isEligible();
 	const inOwnerChat = () => viewOwnsHandoff(services.view(), sessionId);
 	const source = services.view();
@@ -358,15 +439,27 @@ export async function openAskBrowserHandoff(
 	if (
 		!stillValid() ||
 		(route ? !route.isSourceCurrent() : !fleet && !inOwnerChat()) ||
-		(automatic && (!automatic.isCurrent() || !askWindowForeground()))
+		!inForeground()
 	)
 		return false;
 
-	if (automatic && currentAttempt && !currentAttempt.automatic) return false;
+	if (
+		automatic &&
+		currentAttempt &&
+		!currentAttempt.automatic &&
+		!currentAttempt.controller.signal.aborted
+	)
+		return false;
+	// A manual cue also outranks a live frame captured before the click.
+	if (!automatic && !route) askSelection += 1;
 	currentAttempt?.controller.abort();
 	const controller = new AbortController();
 	const { signal } = controller;
-	currentAttempt = { controller, automatic: Boolean(automatic) };
+	currentAttempt = {
+		controller,
+		automatic: Boolean(automatic),
+		canvasOwner: route ? undefined : sessionId,
+	};
 	const attempt = ++sequence;
 	const slot: BrowserHandoffSlot = route ? "route" : "canvas";
 	let beginFence: number | undefined;
@@ -377,6 +470,7 @@ export async function openAskBrowserHandoff(
 		if (beginFence !== undefined) services.cancel(attempt, slot, beginFence);
 	};
 	signal.addEventListener("abort", abortNative, { once: true });
+	let metadataReady: (() => void) | undefined;
 	const check = () => {
 		const open = useUiPreferencesStore.getState().isRightCanvasOpen;
 		const canvasClosed = !route && previousCanvasOpen && !open;
@@ -384,7 +478,7 @@ export async function openAskBrowserHandoff(
 		if (
 			canvasClosed ||
 			!isEligible() ||
-			(automatic && (!automatic.isCurrent() || !askWindowForeground())) ||
+			!inForeground() ||
 			(route && !entered && !route.isSourceCurrent()) ||
 			(route &&
 				entered &&
@@ -394,6 +488,12 @@ export async function openAskBrowserHandoff(
 				(entered ? !inOwnerChat() : !inSource() && !(hopping && inOwnerChat())))
 		)
 			controller.abort();
+		else if (!target && metadataReady) {
+			// Pin the first valid hint synchronously. A second update before the
+			// awaiting continuation runs must be checked against it, not replace it.
+			target = askBrowserHandoffOf(readAsk(), sessionId);
+			if (target) metadataReady();
+		}
 	};
 	const unsubscribe = [
 		useCanonicalSessionsStore.subscribe(check),
@@ -404,7 +504,10 @@ export async function openAskBrowserHandoff(
 		automatic?.subscribe(check),
 	];
 	window.addEventListener("hashchange", check);
-	window.addEventListener("blur", check);
+	// The blur event itself revokes a gesture, even if hasFocus() has not
+	// caught up yet (or focus returns before a pending projection resolves).
+	const blur = () => (automatic ? controller.abort() : check());
+	window.addEventListener("blur", blur);
 	document.addEventListener("visibilitychange", check);
 	// Use the Ask's own deadline, not a speculative browser-start timer.
 	let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -417,13 +520,27 @@ export async function openAskBrowserHandoff(
 	armExpiry();
 	let presented = false;
 	try {
+		if (!target) {
+			target = await new Promise<ReturnType<typeof askBrowserHandoffOf>>(
+				(resolve) => {
+					metadataReady = () => resolve(target);
+					if (signal.aborted) resolve(null);
+					else {
+						signal.addEventListener("abort", metadataReady, { once: true });
+						check();
+					}
+				},
+			);
+			if (metadataReady) signal.removeEventListener("abort", metadataReady);
+			if (signal.aborted || !target || !stillValid()) return false;
+		}
 		let [chrome, fresh] = await Promise.all([
 			services.refresh(),
 			route
 				? route.refreshAsk()
 				: fleet
 					? fleet.refreshAsk()
-					: Promise.resolve(ask),
+					: Promise.resolve(automatic?.selection ? readAsk() : ask),
 		]);
 		check();
 		if (signal.aborted || !inSource() || !stillValid() || !matchesAsk(fresh))
@@ -445,7 +562,7 @@ export async function openAskBrowserHandoff(
 			!signal.aborted &&
 			stillValid() &&
 			(route ? route.isSourceCurrent() : inOwnerChat()) &&
-			(!automatic || (automatic.isCurrent() && askWindowForeground()));
+			inForeground();
 		const tab = browserTabForHandoff(chrome, sessionId, target);
 		const expectedSelection = chrome?.handoffSelection;
 		const expectedFence = chrome?.handoffLayoutFence;
@@ -486,10 +603,7 @@ export async function openAskBrowserHandoff(
 			proof,
 			reservation,
 			cancel: abortNative,
-			isEligible: () =>
-				!signal.aborted &&
-				isEligible() &&
-				(!automatic || (automatic.isCurrent() && askWindowForeground())),
+			isEligible: () => !signal.aborted && isEligible() && inForeground(),
 			controller,
 		};
 		presented = route
@@ -506,7 +620,7 @@ export async function openAskBrowserHandoff(
 		signal.removeEventListener("abort", abortNative);
 		for (const stop of unsubscribe) stop?.();
 		window.removeEventListener("hashchange", check);
-		window.removeEventListener("blur", check);
+		window.removeEventListener("blur", blur);
 		document.removeEventListener("visibilitychange", check);
 	}
 }

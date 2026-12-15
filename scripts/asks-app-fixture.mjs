@@ -7,8 +7,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
  */
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export const ASK_SESSION_IDS = ["fa1107000001", "fa1107000002"];
+const SESSION_ROUTE =
+	/^\/v1\/desktop\/sessions\/(fa110700000[12])(?:\/(events|history|children))?$/;
 /*
  * THE FIXTURE'S MODES.
  *
@@ -112,9 +115,13 @@ export function longAskFixture(now = Date.now()) {
 		questions,
 	};
 }
+// Legacy cases pass one row. A handoff stack must survive hydration, aggregate
+// reads, replacement and live deltas in the same order, including withdrawal.
+const askRows = (ask) => (Array.isArray(ask) ? ask : ask ? [ask] : []);
 export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 	const index = ASK_SESSION_IDS.indexOf(id);
-	const askless = index !== 0 || !ask;
+	const rows = askRows(ask);
+	const askless = index !== 0 || rows.length === 0;
 	/*
 	 * THE WIRE SHAPE, NOT THE STORED ONE (review R1-5). The checkpoint stores
 	 * None, but the serializer POPS the null ask fields
@@ -132,7 +139,7 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 		? { asks: [], asks_open: 0, asks_truncated: false }
 		: claimless
 			? {}
-			: { asks: [ask], asks_open: 1, asks_truncated: false };
+			: { asks: rows, asks_open: rows.length, asks_truncated: false };
 	const frontend = {
 		state_version: 1,
 		session_id: id,
@@ -227,7 +234,7 @@ export function sessionFrontendReplace(
 	};
 }
 // Unlike frontend.replace, a verified live delta is allowed to cause a handoff.
-function sessionLiveAskUpdate(id, ask, sequence) {
+function sessionLiveAskUpdate(id, rows, sequence) {
 	return {
 		session_id: id,
 		epoch: "ci-asks",
@@ -236,7 +243,7 @@ function sessionLiveAskUpdate(id, ask, sequence) {
 		payload: {
 			epoch: "ci-asks",
 			sequence,
-			changes: { asks: ask ? [ask] : [], asks_open: ask ? 1 : 0 },
+			changes: { asks: rows, asks_open: rows.length },
 		},
 	};
 }
@@ -260,8 +267,9 @@ export async function startAsksAppFixture({
 	const longAsk = longAskFixture(now);
 	// Only the explicit hosted handoff case can publish fresh owner deltas or
 	// render a notification. Legacy cases retain their existing wire behavior.
-	let handoffAsk = null;
+	let handoffAsks = [];
 	let handoffLive = null;
+	let expectedAnswer = null;
 	const handoffFrames = [];
 	let mode = "populated";
 	let sequence = 1;
@@ -322,12 +330,12 @@ export async function startAsksAppFixture({
 	 * modern Ask Bar reading from either source never sees the short `ci-ask`
 	 * while running the long-ask scroll scenario.
 	 */
-	const servedAsk = () =>
-		handoff ? handoffAsk : mode === "long" ? longAsk : ask;
-	const currentAsks = () => {
-		const current = mode === "empty" ? null : servedAsk();
-		return current ? [current] : [];
-	};
+	const currentAsks = () =>
+		mode === "empty"
+			? []
+			: handoff
+				? handoffAsks
+				: [mode === "long" ? longAsk : ask];
 	const notificationFor = (row) => ({
 		id: `ask:${row.session_id}:${row.ask_id}`,
 		source: "ask",
@@ -359,11 +367,18 @@ export async function startAsksAppFixture({
 	function publishStreamFrame(stream) {
 		if (stream.res.writableEnded || stream.res.destroyed) return;
 		const claimless = CLAIMLESS_MODES.has(mode);
-		const currentAsk = mode === "empty" ? null : servedAsk();
+		const rows = currentAsks();
 		const frame = stream.snapshotted
-			? sessionFrontendReplace(stream.id, currentAsk, sequence, claimless)
-			: sessionSnapshot(stream.id, currentAsk, sequence, claimless);
+			? sessionFrontendReplace(stream.id, rows, sequence, claimless)
+			: sessionSnapshot(stream.id, rows, sequence, claimless);
 		stream.res.write(`data: ${JSON.stringify(frame)}\n\n`);
+		if (handoff && !stream.snapshotted && stream.id === ASK_SESSION_IDS[0]) {
+			handoffFrames.push({
+				delivery: "snapshot",
+				sequence,
+				askIds: rows.map((row) => row.ask_id),
+			});
+		}
 		stream.snapshotted = true;
 	}
 	/*
@@ -461,11 +476,12 @@ export async function startAsksAppFixture({
 	const server = createServer(async (req, res) => {
 		const url = new URL(req.url, "http://127.0.0.1");
 		const path = url.pathname;
-		requests.push({
+		const request = {
 			method: req.method,
 			path,
 			authenticated: req.headers.authorization === `Bearer ${token}`,
-		});
+		};
+		requests.push(request);
 		const json = (body, status = 200) => sendJson(res, body, status);
 		if (path === "/health") return json(envelope(identity));
 		if (path === "/qa-native-page") {
@@ -539,6 +555,42 @@ export async function startAsksAppFixture({
 				405,
 			);
 		}
+		// No HTTP operation can arm this door. Only the hosted driver's explicit
+		// Submit may settle its one synthetic, non-secret row; any extra field,
+		// different answer, second POST or earlier attempt still fails the leg.
+		if (
+			handoff &&
+			expectedAnswer &&
+			req.method === "POST" &&
+			path === `/v1/desktop/sessions/${ASK_SESSION_IDS[0]}/answers`
+		) {
+			const expected = expectedAnswer;
+			expectedAnswer = null;
+			const chunks = [];
+			for await (const chunk of req) chunks.push(chunk);
+			let body;
+			try {
+				body = JSON.parse(Buffer.concat(chunks).toString());
+			} catch {
+				return json({ detail: "Invalid synthetic answer" }, 422);
+			}
+			if (
+				currentAsks().length !== 1 ||
+				currentAsks()[0] !== expected.row ||
+				!isDeepStrictEqual(body, expected.body)
+			)
+				return json({ detail: "Unexpected synthetic answer" }, 422);
+			request.acceptedHandoffAnswer = true;
+			handoffAsks = [];
+			sessions[0].asks_open = 0;
+			applyMode(mode);
+			handoffFrames.push({
+				delivery: "answered",
+				sequence,
+				askId: expected.row.ask_id,
+			});
+			return json(envelope({ detail: "answered" }));
+		}
 		if (req.method !== "GET")
 			return json(
 				{ detail: "Fixture forbids turns, answers and provider writes" },
@@ -571,11 +623,10 @@ export async function startAsksAppFixture({
 						next_cursor: null,
 					}),
 				);
-			const item = waiting[0];
-			if (
-				item &&
-				path === `${notificationsBase}/${encodeURIComponent(item.id)}`
-			)
+			const item = waiting.find(
+				(row) => path === `${notificationsBase}/${encodeURIComponent(row.id)}`,
+			);
+			if (item)
 				return json(
 					envelope({
 						item,
@@ -597,10 +648,7 @@ export async function startAsksAppFixture({
 					total: 2,
 				}),
 			);
-		const match =
-			/^\/v1\/desktop\/sessions\/(fa110700000[12])(?:\/(events|history|children))?$/.exec(
-				path,
-			);
+		const match = SESSION_ROUTE.exec(path);
 		if (match) {
 			if (match[2] === "events") {
 				if (mode === "error")
@@ -630,7 +678,7 @@ export async function startAsksAppFixture({
 				envelope(
 					sessionSnapshot(
 						match[1],
-						mode === "empty" ? null : servedAsk(),
+						currentAsks(),
 						sequence,
 						CLAIMLESS_MODES.has(mode),
 					),
@@ -685,6 +733,29 @@ export async function startAsksAppFixture({
 		...(handoff
 			? {
 					handoffFrames,
+					expectHandoffAnswer(row, text) {
+						if (
+							currentAsks().length !== 1 ||
+							currentAsks()[0] !== row ||
+							row.status !== "open" ||
+							row.questions.length !== 1 ||
+							row.questions[0].secret ||
+							!row.questions[0].allow_other ||
+							!text.trim() ||
+							expectedAnswer ||
+							requests.some((r) => r.path.endsWith("/answers"))
+						)
+							throw new Error(
+								"Expected one unanswered synthetic Other question",
+							);
+						expectedAnswer = {
+							row,
+							body: {
+								ask_id: row.ask_id,
+								answers: { [row.questions[0].id]: [text] },
+							},
+						};
+					},
 					handoffStreams: () =>
 						primaryStreams().filter((s) => s.snapshotted).length,
 					replayHandoff() {
@@ -702,8 +773,9 @@ export async function startAsksAppFixture({
 						handoffFrames.push(receipt);
 						return receipt;
 					},
-					publishHandoff(row, delivery) {
-						if (row && row.session_id !== ASK_SESSION_IDS[0])
+					publishHandoff(ask, delivery) {
+						const rows = askRows(ask);
+						if (rows.some((row) => row.session_id !== ASK_SESSION_IDS[0]))
 							throw new Error(
 								"Handoff fixture only issues Asks for its primary session",
 							);
@@ -711,13 +783,13 @@ export async function startAsksAppFixture({
 							throw new Error(
 								"Handoff fixture requires explicit replace or live delivery",
 							);
-						handoffAsk = row;
-						sessions[0].asks_open = row ? 1 : 0;
+						handoffAsks = rows;
+						sessions[0].asks_open = rows.length;
 						sequence++;
 						if (delivery === "live") {
 							handoffLive = sessionLiveAskUpdate(
 								ASK_SESSION_IDS[0],
-								row,
+								rows,
 								sequence,
 							);
 						}
@@ -731,7 +803,8 @@ export async function startAsksAppFixture({
 							delivery,
 							sequence,
 							delivered: targets.length,
-							askId: row?.ask_id ?? null,
+							askId: rows[0]?.ask_id ?? null,
+							askIds: rows.map((row) => row.ask_id),
 						};
 						handoffFrames.push(receipt);
 						return receipt;

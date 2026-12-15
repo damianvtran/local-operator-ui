@@ -108,6 +108,10 @@ const bundle = await build({
 				nextUnansweredStepIndex,
 			} from "./src/renderer/src/features/chat/components/asks/ask-bar-model";
 			export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";
+			export { isAskBrowserCanvas, openAskBrowserHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";
+			export { useCanvasStore } from "@shared/store/canvas-store";
+			export { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+			export { setDiscoveredBackendUrl } from "@shared/config/api-config";
 			export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";
 			export { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -195,6 +199,8 @@ const {
 // Register real English catalogues used by AskBar and ask policy.
 for (const file of [
 	"src/i18n/catalogues/en/ui.chat.ask_bar.json",
+	"src/i18n/catalogues/en/ui.chat.canonical.json",
+	"src/i18n/catalogues/en/ui.canvas.json",
 	"src/i18n/catalogues/en/ui.chat.composer.json",
 	"src/i18n/catalogues/en/ui.chat.composer_media.json",
 	"src/i18n/catalogues/en/ui.chat.ask_panel.json",
@@ -823,6 +829,349 @@ test("buildAskSteps flattens multi-ask queue in FIFO order and ignores non-answe
 });
 
 /* ------------------------------------------- Multi-ask stepper & secrets ---- */
+
+// Use the real Ask Bar, projection subscription, reservation path and Canvas
+// store. Only the browser host and its layout acknowledgement are synthetic.
+function mountBrowserAsks(t, { metadata = true, projected = true } = {}) {
+	const owner = "aaaaaaaaaaa1";
+	const sessions = mod.useCanonicalSessionsStore;
+	const canvas = mod.useCanvasStore;
+	const savedSessions = sessions.getState();
+	const savedCanvas = canvas.getState().conversations;
+	const savedApi = window.api;
+	const savedVisibility = Object.getOwnPropertyDescriptor(
+		document,
+		"visibilityState",
+	);
+	const hasFocus = document.hasFocus;
+	let foreground = true;
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		get: () => (foreground ? "visible" : "hidden"),
+	});
+	document.hasFocus = () => foreground;
+	mod.setDiscoveredBackendUrl("http://127.0.0.1:1");
+	sessions.setState({
+		sessions: [{ session_id: owner, locality: "local" }],
+		activeSessionId: owner,
+		activeDraftKey: null,
+		placementFacts: {},
+	});
+	canvas.setState({ conversations: {} });
+	const proof = (id) => ({
+		surface: `ui:${id}`,
+		origin: "https://fixture.test",
+		key: String(id).repeat(64),
+	});
+	const tab = (id) => ({
+		tabId: id,
+		title: "Review",
+		sessionId: owner,
+		browserHandoff: { origin: proof(id).origin, key: proof(id).key },
+	});
+	const makeRow = (id) =>
+		makeAsk(
+			`a-${id}`,
+			[{ ...other, question: "Which review should continue? ".repeat(16) }],
+			{
+				created_at: TS + id,
+				expires_at: undefined,
+				browser_handoff: id === 9 || !metadata ? undefined : proof(id),
+			},
+		);
+	let rows = [makeRow(7), makeRow(8), makeRow(9)];
+	let outcomes = {};
+	let chrome = {
+		tabs: projected ? [tab(8), tab(7)] : [tab(8)],
+		activeTabId: 8,
+		handoffSelection: 1,
+		handoffLayoutFence: 1,
+	};
+	const calls = [];
+	const answers = [];
+	const watchers = new Set();
+	window.api = {
+		browser: {
+			state: async () => chrome,
+			onStateChanged: (fn) => {
+				watchers.add(fn);
+				return () => watchers.delete(fn);
+			},
+			onConsentChanged: () => () => {},
+			beginHandoff: async (request) => {
+				calls.push(request);
+				return {
+					sequence: request.sequence,
+					slot: request.slot,
+					nonce: "fixture",
+				};
+			},
+			presentHandoff: async () => true,
+			confirmHandoff: async () => true,
+			cancelHandoff: async () => {},
+		},
+	};
+	const ui = useUiPreferencesStore;
+	ui.setState({
+		rightSlotRoute: {
+			mounted: true,
+			session: true,
+			sessionOpenAsks: rows.length,
+		},
+	});
+	const action = {
+		sessionIdOf: () => owner,
+		open: (ask, automatic) =>
+			mod.openAskBrowserHandoff({
+				sessionId: owner,
+				ask,
+				automatic,
+				readAsk: () => rows.find((row) => row.ask_id === ask.ask_id),
+			}),
+	};
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		const intent = ui((state) => state.askBarFocusIntent);
+		const expanded = ui(
+			(state) => state.askBarModeBySession[owner] !== "minimized",
+		);
+		return createElement(AskBar, {
+			sessionId: owner,
+			openRows: makeOpenRows(rows),
+			expanded,
+			drafts,
+			outcomes,
+			browserHandoff: action,
+			focusIntent: intent,
+			onConsumeFocusIntent: ui.getState().clearAskBarFocusIntent,
+			onSetExpanded: (next) =>
+				ui.getState().setAskBarMode(owner, next ? "expanded" : "minimized"),
+			onDraftChange: (id, draft) =>
+				setDrafts((previous) => ({ ...previous, [id]: draft })),
+			onAnswer: async (id, values) => {
+				answers.push([id, values]);
+				return { status: "failed" };
+			},
+		});
+	}
+	let view = mount(createElement(Harness));
+	const get = (selector) => view.host.querySelector(selector);
+	const press = (name) => clickEl(get(`[data-lo-ask-bar-${name}]`));
+	const focus = (askId, extra) =>
+		act(() =>
+			ui
+				.getState()
+				.requestAskBarFocus({ sessionId: owner, askId, focus: true, ...extra }),
+		);
+	const update = (change, outcome) => {
+		rows = [{ ...rows[0], ...change }, ...rows.slice(1)];
+		outcomes = outcome ? { "a-7": outcome } : {};
+		view.rerender(createElement(Harness));
+	};
+	const flush = () => act(async () => {});
+	const acknowledge = async (id) => {
+		await flush();
+		const state = canvas.getState().conversations[owner];
+		assert.equal(state?.activeTabId, `browser:${id}`);
+		const staged = state.tabs.find((entry) => entry.id === state.activeTabId);
+		const guard = staged.browserHandoff;
+		assert.equal(guard.isEligible(), true);
+		assert.deepEqual(guard.proof, proof(id));
+		const ask = rows.find((row) => row.ask_id === `a-${id}`);
+		assert.equal(mod.isAskBrowserCanvas(owner, ask, staged, null), true);
+		await act(async () => {
+			chrome = { ...chrome, activeTabId: id };
+			canvas.getState().settleBrowserHandoff(owner, staged.id, guard, true);
+		});
+		const settled = canvas
+			.getState()
+			.conversations[owner].tabs.find((entry) => entry.id === staged.id);
+		assert.equal(settled.browserHandoff, undefined);
+		assert.equal(mod.isAskBrowserCanvas(owner, ask, settled, chrome), true);
+		assert.equal(
+			mod.isAskBrowserCanvas(owner, ask, settled, {
+				...chrome,
+				tabs: [tab(9)],
+			}),
+			false,
+		);
+		assert.equal(mod.isAskBrowserCanvas("other", ask, settled, chrome), false);
+	};
+	t.after(() => {
+		view.unmount();
+		window.api = savedApi;
+		document.hasFocus = hasFocus;
+		if (savedVisibility)
+			Object.defineProperty(document, "visibilityState", savedVisibility);
+		else Reflect.deleteProperty(document, "visibilityState");
+		mod.setDiscoveredBackendUrl(null);
+		sessions.setState(savedSessions);
+		canvas.setState({ conversations: savedCanvas });
+	});
+	return {
+		get,
+		press,
+		focus,
+		calls,
+		answers,
+		flush,
+		update,
+		acknowledge,
+		owner,
+		proof,
+		remount: () => {
+			view.unmount();
+			view = mount(createElement(Harness));
+		},
+		foreground: (value) => {
+			foreground = value;
+			document.dispatchEvent(new Event("visibilitychange"));
+		},
+		project: () =>
+			act(async () => {
+				chrome = { ...chrome, tabs: [tab(8), tab(7)] };
+				for (const fn of watchers) fn();
+			}),
+	};
+}
+
+test("pending Ask: deliberate expansion, addressed focus and stack navigation each select the exact same-title tab once", async (t) => {
+	const rig = mountBrowserAsks(t);
+	const { press, get, focus, calls, acknowledge } = rig;
+	await rig.flush();
+	rig.remount();
+	rig.update({ user_messages_since: 2 });
+	await rig.flush();
+	assert.equal(calls.length, 0, "default expansion and refresh are passive");
+	press("minimize");
+	press("expand");
+	await acknowledge(7);
+	const cue = get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue.tabIndex, 0);
+	assert.equal(cue.querySelector("bdi").textContent, "fixture.test");
+	assert.ok(cue.textContent.includes("#7"));
+	assert.ok(!cue.textContent.includes(rig.proof(7).key));
+	press("next");
+	await acknowledge(8);
+	keyDown(get("[data-lo-ask-bar]"), "ArrowLeft");
+	await acknowledge(7);
+	focus("a-8");
+	await acknowledge(8);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	focus("a-8");
+	await acknowledge(8);
+	press("prev");
+	await acknowledge(7);
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await acknowledge(7);
+	assert.deepEqual(
+		calls.map((request) => request.proof.surface),
+		["ui:7", "ui:8", "ui:7", "ui:8", "ui:8", "ui:7", "ui:7"],
+	);
+	assert.ok(
+		calls.every((request) => request.automatic && request.slot === "canvas"),
+	);
+	act(() => useUiPreferencesStore.getState().setRightCanvasOpen(false));
+	focus("missing");
+	focus("a-7", { focus: false, secret: true });
+	rig.update({ user_messages_since: 3 });
+	await rig.flush();
+	assert.equal(calls.length, 7);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	clickEl(get("[data-lo-ask-browser-handoff]"));
+	await acknowledge(7);
+	assert.equal(calls.length, 8);
+	assert.equal(calls.at(-1).automatic, false, "manual cue remains independent");
+});
+
+test("late Ask metadata then projection leave an edited Other focused; retry expansion does not reopen", async (t) => {
+	const rig = mountBrowserAsks(t, { metadata: false, projected: false });
+	rig.focus("a-7");
+	clickEl(rig.get("[data-ask-option-other]"));
+	const field = rig.get("textarea[data-ask-other]");
+	setInputValue(field, "Review separately");
+	rig.update({ browser_handoff: rig.proof(7) });
+	await rig.flush();
+	assert.equal(rig.calls.length, 0);
+	await rig.project();
+	await rig.acknowledge(7);
+	assert.equal(document.activeElement, field);
+	assert.equal(field.value, "Review separately");
+	rig.focus("a-9");
+	await act(async () => rig.get("[data-lo-ask-bar-primary]").click());
+	assert.deepEqual(rig.answers, [["a-7", { note: ["Review separately"] }]]);
+	assert.equal(
+		rig.calls.length,
+		1,
+		"failed submission jumped back without a new gesture",
+	);
+	assert.equal(rig.get("textarea[data-ask-other]").value, "Review separately");
+});
+
+test("unavailable, hidden, superseded, dismissed or locally settled Ask gestures never spend a late hint", async (t) => {
+	const rig = mountBrowserAsks(t, { metadata: false });
+	const enriched = { browser_handoff: rig.proof(7) };
+	for (const cancel of [
+		() => rig.focus("a-9"),
+		() => rig.focus("missing"),
+		() => rig.press("minimize"),
+		() => rig.remount(),
+		() => window.dispatchEvent(new Event("blur")),
+		() => {
+			rig.foreground(false);
+			rig.foreground(true);
+		},
+		() => rig.update({}, { settled: { status: "dismissed", at: TS + 100 } }),
+		() => rig.update({ created_at: TS + 100 }),
+		() => rig.update({ session_id: "other" }),
+		() =>
+			rig.update({ browser_handoff: { ...rig.proof(7), surface: "paired:7" } }),
+		() =>
+			act(() => {
+				useUiPreferencesStore.getState().setRightCanvasOpen(true);
+				useUiPreferencesStore.getState().setRightCanvasOpen(false);
+			}),
+	]) {
+		act(() =>
+			useUiPreferencesStore.getState().setAskBarMode(rig.owner, "expanded"),
+		);
+		rig.update({
+			created_at: TS + 7,
+			session_id: undefined,
+			browser_handoff: undefined,
+		});
+		rig.focus("a-7");
+		cancel();
+		rig.update({ ...enriched, created_at: TS + 7, session_id: undefined });
+		await rig.flush();
+		assert.equal(rig.calls.length, 0);
+	}
+	rig.foreground(false);
+	rig.focus("a-7");
+	rig.foreground(true);
+	await rig.flush();
+	assert.equal(rig.calls.length, 0);
+});
+
+test("an answer-driven auto-advance and a cancelled projection wait cannot select their own tab", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	rig.focus("a-7");
+	await rig.flush();
+	clickEl(rig.get("[data-ask-option]"));
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 60));
+	assert.equal(
+		rig.get("[data-lo-ask-bar-counter]").textContent.startsWith("2 / 3"),
+		true,
+	);
+	await rig.project();
+	assert.equal(rig.calls.length, 0);
+});
 
 test("AskBar navigates across 2+ asks preserving drafts and keeping secrets strictly ephemeral", () => {
 	const openRows = makeOpenRows([

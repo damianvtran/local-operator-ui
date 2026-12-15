@@ -1,4 +1,8 @@
 import type { AidaWakeStatusProps } from "@features/aida/aida-wake-status";
+import {
+	readBrowserProjection,
+	subscribeBrowserProjection,
+} from "@features/browser/model/browser-projection-store";
 import { ConversationCodeRequestsProvider } from "@features/code-review/conversation-code-requests-provider";
 import {
 	summarizeCodeRequests,
@@ -78,6 +82,7 @@ import React, {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import {
 	DRAFT_CONSOLE_OWNER,
@@ -100,6 +105,7 @@ import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
 	type AskBrowserHandoffAction,
+	isAskBrowserCanvas,
 	openAskBrowserHandoff,
 } from "../ask-browser-handoff";
 import {
@@ -159,6 +165,7 @@ import {
 	CHAT_MEASURE,
 } from "../chat-measure";
 import {
+	CANVAS_PANE_MIN_PX,
 	CHAT_PANE_MIN_PX,
 	CHAT_SEAM_INSET_PX,
 	RIGHT_SLOT_MAX_PX,
@@ -238,6 +245,7 @@ import { QuestionDock } from "./trace/question-dock";
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
 const EMPTY_ASK_DRAFTS: Readonly<Record<string, AskDraft>> = {};
 const EMPTY_CANVAS_TABS: readonly RightCanvasTab[] = [];
+const noBrowserSubscription = () => () => {};
 const NOOP_ASK_DRAFT_CHANGE = (): void => {};
 
 /**
@@ -2396,11 +2404,53 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			overlayPreferredWidth,
 		);
 
+		// A normal compact sheet inerts the chat. For an Ask's exact tab only,
+		// share the available row in the existing floor ratio instead. The native
+		// view still measures the actual slot; no divider or saved-width write.
+		const compactBrowser =
+			!canvasDocked &&
+			isRightCanvasOpen &&
+			activeCanvasTab?.kind === "browser" &&
+			Boolean(sessionId && sessionId === conversationId && openAskRows.length);
+		const besideAsk = useSyncExternalStore(
+			compactBrowser ? subscribeBrowserProjection : noBrowserSubscription,
+			() => {
+				if (
+					!compactBrowser ||
+					!sessionId ||
+					readAskAgentPlacement(sessionId).kind !== "here"
+				)
+					return false;
+				const { state, readError } = readBrowserProjection();
+				return openAskRows.some(({ ask }) =>
+					isAskBrowserCanvas(
+						sessionId,
+						askWithLocalSettle(
+							ask,
+							canonical.askOutcomes?.[ask.ask_id],
+							sessionId,
+						),
+						activeCanvasTab,
+						readError ? null : state,
+					),
+				);
+			},
+			() => false,
+		);
+		const overlayCanvas = !canvasDocked && !besideAsk;
+		const presentedCanvasWidth = besideAsk
+			? Math.round(
+					(paneRowWidth * CANVAS_PANE_MIN_PX) /
+						(CHAT_PANE_MIN_PX + CANVAS_PANE_MIN_PX),
+				)
+			: canvasDocked
+				? canvasWidth
+				: rightCanvasOverlay.width;
 		useLayoutEffect(() => {
 			const column = chatColumnRef.current;
 			if (!column) return;
-			column.inert = isRightCanvasOpen && !canvasDocked;
-		}, [isRightCanvasOpen, canvasDocked]);
+			column.inert = isRightCanvasOpen && overlayCanvas;
+		}, [isRightCanvasOpen, overlayCanvas]);
 		const canvasSlotCapacity =
 			paneRowWidth > 0 ? canvasDockWidth(paneRowWidth) : canvasWidth;
 		const canvasDivider = rightSlotDividerContract({
@@ -2659,22 +2709,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				sessionId
 					? {
 							sessionIdOf: () => sessionId,
-							open: (ask) =>
+							open: (ask, automatic) =>
 								openAskBrowserHandoff({
 									sessionId,
 									ask,
+									automatic,
 									readAsk: () => {
 										const current = sessionAsksViewRef.current.rows.find(
-											(row) => row.ask.ask_id === ask.ask_id,
+											(row) => row.canAnswer && row.ask.ask_id === ask.ask_id,
 										)?.ask;
-										return (
-											current &&
-											askWithLocalSettle(
-												current,
-												askOutcomesRef.current?.[ask.ask_id],
-												sessionId,
-											)
-										);
+										const outcome = askOutcomesRef.current?.[ask.ask_id];
+										return current && !outcome?.sending
+											? askWithLocalSettle(current, outcome, sessionId)
+											: undefined;
 									},
 								}),
 						}
@@ -2874,7 +2921,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				<div
 					ref={chatColumnRef}
 					data-tour-tag="chat-column"
-					className="relative h-full w-0 min-w-[480px] flex-1"
+					data-beside-ask={besideAsk ? "" : undefined}
+					className="relative h-full w-0 min-w-[480px] flex-1 data-[beside-ask]:min-w-0"
 				>
 					{/*
 					 * The working surface takes the PAGE ground, `canvas`, not the panel
@@ -3777,7 +3825,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				/>
 				{isRightCanvasOpen && (
 					<>
-						{!canvasDocked && rightCanvasOverlay.scrimmed && (
+						{overlayCanvas && rightCanvasOverlay.scrimmed && (
 							<div
 								aria-hidden="true"
 								data-right-canvas-scrim=""
@@ -3800,15 +3848,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						)}
 						<PaneSlot
 							ref={canvasContainerRef}
-							width={canvasDocked ? canvasWidth : rightCanvasOverlay.width}
-							data-lo-floating={canvasDocked ? undefined : ""}
+							width={presentedCanvasWidth}
+							data-lo-floating={overlayCanvas ? "" : undefined}
 							className={
-								canvasDocked
-									? undefined
-									: "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
+								overlayCanvas
+									? "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
+									: undefined
 							}
 							tourTag="canvas-dock"
-							data-canvas-mode={canvasDocked ? "docked" : "overlay"}
+							data-canvas-mode={overlayCanvas ? "overlay" : "docked"}
 						>
 							<RightCanvas
 								conversationId={conversationId}
@@ -3821,9 +3869,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								draft={consoleDraftProp}
 								consoleOwner={consoleOwner}
 								ground={canvasDocked ? "glass" : "solid"}
-								paneWidth={
-									canvasDocked ? canvasWidth : rightCanvasOverlay.width
-								}
+								paneWidth={presentedCanvasWidth}
 								isSmallView={isSmallView}
 								documents={canvasDocuments}
 								fileCount={canvasFileCount}

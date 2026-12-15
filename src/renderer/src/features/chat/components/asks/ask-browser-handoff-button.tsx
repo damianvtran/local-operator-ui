@@ -22,8 +22,10 @@ export function AskBrowserHandoffButton({
 	disabled,
 	className,
 	isolateRowActivation,
+	inBar,
 }: {
 	ask: PendingAsk;
+	inBar?: boolean;
 	action?: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
@@ -34,7 +36,15 @@ export function AskBrowserHandoffButton({
 		return null;
 	return (
 		<LiveHandoffButton
-			{...{ ask, action, disabled, className, sessionId, isolateRowActivation }}
+			{...{
+				ask,
+				action,
+				disabled,
+				className,
+				sessionId,
+				isolateRowActivation,
+				inBar,
+			}}
 		/>
 	);
 }
@@ -46,8 +56,10 @@ function LiveHandoffButton({
 	className,
 	sessionId,
 	isolateRowActivation,
+	inBar,
 }: {
 	ask: PendingAsk;
+	inBar?: boolean;
 	action: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
@@ -77,7 +89,8 @@ function LiveHandoffButton({
 		return null;
 
 	// Keep the cue behind the exact same eligibility checks as the action. The
-	// parsed origin is canonical; only its hostname belongs in the button.
+	// parsed origin is canonical. Never show arbitrary page text, the URL or
+	// the allocation proof. A tab number distinguishes even same-host twins.
 	const hostname = new URL(target.origin).hostname;
 	const inCanvas = action.presentation !== "route";
 	const Icon = inCanvas ? PanelRightOpen : AppWindow;
@@ -100,10 +113,12 @@ function LiveHandoffButton({
 	return (
 		<Button
 			type="button"
-			variant="outline"
+			variant={inBar ? "ghost" : "outline"}
 			size="sm"
 			className={cn(
 				"my-1 h-auto min-h-8 max-w-full whitespace-normal py-1 text-start",
+				inBar &&
+					"w-full min-w-0 flex-wrap justify-start gap-x-2 gap-y-1 rounded-md border border-hairline bg-sunken px-2 py-1.5",
 				className,
 			)}
 			disabled={isDisabled}
@@ -127,12 +142,27 @@ function LiveHandoffButton({
 				aria-hidden="true"
 				className={inCanvas ? "rtl:-scale-x-100" : undefined}
 			/>
-			<span className="min-w-0 [overflow-wrap:anywhere]">
-				<span className="block">
+			<span
+				className={cn(
+					"min-w-0 [overflow-wrap:anywhere]",
+					inBar &&
+						"flex flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1",
+				)}
+			>
+				<span
+					className={cn(
+						"block",
+						inBar && "order-last ms-auto",
+						inBar && !isDisabled && "text-accent",
+					)}
+				>
 					{t("ui.chat.canonical.link_actions.open_in_browser")}
 				</span>{" "}
 				<span
-					className={cn("block font-normal", !isDisabled && "text-ink-muted")}
+					className={cn(
+						"block min-w-0 font-normal",
+						!isDisabled && "text-ink-muted",
+					)}
 				>
 					{inCanvas && (
 						<>
@@ -141,7 +171,17 @@ function LiveHandoffButton({
 							</span>{" "}
 						</>
 					)}
-					<bdi dir="ltr">{hostname}</bdi>
+					<bdi
+						dir="ltr"
+						className={inBar ? "font-mono text-mono-sm" : undefined}
+					>
+						{hostname}
+					</bdi>
+					{inBar && (
+						<bdi dir="ltr" className="ms-1 font-mono text-mono-sm">
+							#{target.tabId}
+						</bdi>
+					)}
 				</span>
 			</span>
 		</Button>

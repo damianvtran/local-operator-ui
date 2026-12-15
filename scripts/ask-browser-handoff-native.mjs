@@ -31,6 +31,18 @@ const SESSION = ASK_SESSION_IDS[0];
 const COMPOSER = '[data-tour-tag="chat-column"] textarea[aria-label="Message"]';
 const ASK = "[data-lo-ask-bar]";
 const OPEN = "[data-lo-ask-browser-handoff]";
+const EXPAND = `${ASK} [data-lo-ask-bar-expand]`;
+const NEXT = `${ASK} [data-lo-ask-bar-next]`;
+const PREV = `${ASK} [data-lo-ask-bar-prev]`;
+const OTHER = `${ASK} [data-ask-option-other]`;
+const FIELD = `${ASK} textarea[data-ask-other]`;
+const SUBMIT = `${ASK} [data-lo-ask-bar-primary]`;
+const PAGE_TITLE = "Demo sign-in check";
+const CUE_TAB = /#(\d+)/;
+const LONG_QUESTION =
+	"Two demo tabs have the same title. Can you check whether the page marked B is ready after sign-in? Choose Other if we should pause at this step.";
+const questionText = (name) =>
+	name === "other-session" ? LONG_QUESTION : `Synthetic handoff ${name}`;
 const CANVAS = '[data-right-canvas-body="browser"]';
 const BLOCK = '[data-tour-tag="browser-media-permission-block"]';
 const MEDIA = '[data-media-permission-kind="prompt"]';
@@ -295,8 +307,10 @@ async function ownedPage(name) {
 			"Content-Security-Policy":
 				"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
 		});
-		res.end(`<!doctype html><title>Synthetic tab ${name}</title>
-			<body style="background:${name === "A" ? "#d2e6fd" : "#f4ded5"};padding:12px"><h1>Synthetic tab ${name}</h1>
+		// Identical chrome titles on purpose. Only the committed document and
+		// allocation identify the page; the heading makes the native frame legible.
+		res.end(`<!doctype html><title>${PAGE_TITLE}</title>
+			<body style="background:${name === "A" ? "#d2e6fd" : "#f4ded5"};padding:12px"><h1 data-demo-page="${name}">Demo sign-in - Page ${name}</h1>
 			<label>Native input <input id="field"></label>
 			<script>window.mediaState='not-requested';window.requestSyntheticCamera=()=>{window.mediaState='pending';navigator.mediaDevices.getUserMedia({video:true}).then(stream=>{for(const track of stream.getTracks())track.stop();window.mediaState='UNEXPECTED-ALLOW';},error=>{window.mediaState=error.name;});return true;};</script>`);
 	});
@@ -406,14 +420,24 @@ async function runLeg(config) {
 		assert.equal(measurements.frames.length > 0, true, "no frames captured");
 		await close();
 		assert.deepEqual(measurements.cleanup, { stopped: 1, clean: true });
-		assert(
-			!fixture.requests.some(
+		// The one allowed answer must have matched the armed synthetic body
+		// exactly. Never exempt the route itself, even on an unsuccessful POST.
+		assert.deepEqual(
+			fixture.requests.filter(
 				({ path, method, authenticated }) =>
 					method !== "GET" &&
 					(!authenticated ||
 						(!path.endsWith("/watch") && path !== "/v1/desktop/radient")),
 			),
-			"proof attempted to write to the synthetic backend",
+			[
+				{
+					method: "POST",
+					path: `/v1/desktop/sessions/${SESSION}/answers`,
+					authenticated: true,
+					acceptedHandoffAnswer: true,
+				},
+			],
+			"expected only the explicit synthetic Other answer",
 		);
 		measurements.verdict = "PASS";
 	} catch (error) {
@@ -569,6 +593,122 @@ function armMediaTripwire() {
 	return { cameraStatus, syntheticDevice: true, fakePermissionUi: false };
 }
 
+// Run in the owner renderer, without scrolling anything for the shutter. A
+// renderer screenshot cannot see a WebContentsView over the Ask, so intersect
+// the actual native bounds as well as checking every clipping ancestor and hit.
+function measureControls(selectors, views, zoom) {
+	const issues = [];
+	const boxes = {};
+	const scrim = document
+		.querySelector("[data-right-canvas-scrim]")
+		?.getBoundingClientRect();
+	if (scrim?.width && scrim.height) issues.push("Canvas scrim covers the chat");
+	const checkHit = (key, el, rect) => {
+		const hit = document.elementFromPoint(
+			rect.x + rect.width / 2,
+			rect.y + rect.height / 2,
+		);
+		if (!hit || !el.contains(hit))
+			issues.push(`${key}: covered by ${hit?.tagName ?? "nothing"}`);
+	};
+	for (const [key, selector] of Object.entries(selectors)) {
+		const el = document.querySelector(selector);
+		if (!el) {
+			issues.push(`${key}: absent`);
+			continue;
+		}
+		const r = el.getBoundingClientRect();
+		if (
+			!r.width ||
+			!r.height ||
+			r.left < 0 ||
+			r.top < 0 ||
+			r.right > innerWidth ||
+			r.bottom > innerHeight
+		)
+			issues.push(`${key}: outside viewport`);
+		if (
+			el.matches(":disabled") ||
+			el.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"]')
+		)
+			issues.push(`${key}: inert or disabled`);
+		for (let p = el; p; p = p.parentElement) {
+			const css = getComputedStyle(p);
+			if (
+				css.visibility !== "visible" ||
+				Number(css.opacity) !== 1 ||
+				css.display === "none"
+			)
+				issues.push(`${key}: hidden or dimmed at ${p.tagName}`);
+			if (p === el) continue;
+			const b = p.getBoundingClientRect();
+			if (
+				(css.overflowX !== "visible" &&
+					(r.left < b.left || r.right > b.right)) ||
+				(css.overflowY !== "visible" && (r.top < b.top || r.bottom > b.bottom))
+			)
+				issues.push(`${key}: clipped by ${p.tagName}`);
+		}
+		for (const { id, bounds: b, shown } of views) {
+			if (
+				shown &&
+				r.left * zoom < b.x + b.width &&
+				r.right * zoom > b.x &&
+				r.top * zoom < b.y + b.height &&
+				r.bottom * zoom > b.y
+			)
+				issues.push(`${key}: obscured by native view ${id}`);
+		}
+		if (
+			key === "field" &&
+			(el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+		)
+			issues.push("Other text clipped");
+		checkHit(key, el, r);
+		const lines = [];
+		if (key === "question" || key === "cue") {
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+				if (!node.textContent.trim()) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				for (const line of range.getClientRects()) {
+					if (!line.width) continue;
+					if (
+						line.left < r.left ||
+						line.top < r.top ||
+						line.right > r.right ||
+						line.bottom > r.bottom
+					)
+						issues.push(`${key}: text overflows control`);
+					checkHit(key, el, line);
+					lines.push(line.toJSON());
+				}
+			}
+			if (!lines.length) issues.push(`${key}: no visible text`);
+		}
+		boxes[key] = {
+			rect: r.toJSON(),
+			lines,
+			focused: document.activeElement === el,
+			text: ["question", "cue", "submit", "other"].includes(key)
+				? el.innerText.trim()
+				: undefined,
+		};
+	}
+	return {
+		issues,
+		boxes,
+		zoom,
+		viewport: [innerWidth, innerHeight],
+		focus: document.hasFocus(),
+		canvas: document
+			.querySelector('[data-right-canvas-body="browser"]')
+			?.getBoundingClientRect()
+			.toJSON(),
+	};
+}
+
 async function connectScene({
 	cdp,
 	main,
@@ -684,6 +824,23 @@ async function connectScene({
 		measurements.rows[name] = data;
 		report();
 	};
+	const geometry = async (label, selectors) => {
+		const zoom = await mainEval(`${w}return w.webContents.getZoomFactor();`);
+		let sample;
+		try {
+			return await until(async () => {
+				const native = await see();
+				const children = native.views.filter((v) => v.id !== native.owner);
+				const reading = await ui(
+					`(${measureControls.toString()})(${q(selectors)},${q(children)},${zoom})`,
+				);
+				sample = { ...reading, native };
+				return !reading.issues.length && sample;
+			}, `${label}: interactive controls did not settle fully in view`);
+		} finally {
+			record(`${label}-geometry`, sample);
+		}
+	};
 	const frontPid = () =>
 		Number(
 			os("get unix id of first application process whose frontmost is true"),
@@ -735,6 +892,18 @@ async function connectScene({
 		mainEval(
 			`const c=E.webContents.fromId(${tab.id});if(!c||!c.getURL().startsWith(${q(tab.url)}))throw Error('wrong fixture page');return c.executeJavaScript(${q(code)});`,
 		);
+	const documentIdentity = async (tab) => {
+		const page = await pageJs(
+			tab,
+			`({title:document.title,marker:document.querySelector('h1[data-demo-page]')?.dataset.demoPage,url:location.href})`,
+		);
+		assert.deepEqual(page, {
+			title: PAGE_TITLE,
+			marker: tab.name,
+			url: tab.url,
+		});
+		return { tabId: tab.tab, webContentsId: tab.id, ...page };
+	};
 	const exact = async (tab) => {
 		const s = await state();
 		const n = await see();
@@ -785,7 +954,20 @@ async function connectScene({
 		const B = await setupTab(pages[1], true);
 		const A = await setupTab(pages[0], false);
 		await until(() => exact(A), "A is not the visible native tab");
-		record("tab-identities", { A, B, owner });
+		assert.notEqual(A.id, B.id);
+		assert.notEqual(A.tab, B.tab);
+		await until(async () => {
+			const s = await state();
+			return [A, B].every(
+				(tab) => s.tabs.find((t) => t.tabId === tab.tab)?.title === PAGE_TITLE,
+			);
+		}, "the competing tabs did not publish identical chrome titles");
+		record("tab-identities", {
+			A,
+			B,
+			owner,
+			pages: await Promise.all([A, B].map(documentIdentity)),
+		});
 		return { A, B };
 	};
 	return {
@@ -799,30 +981,62 @@ async function connectScene({
 					proofOfB?.origin === new URL(B.url).origin &&
 						BROWSER_HANDOFF_KEY.test(proofOfB.key),
 				);
-			const makeAsk = (name) => ({
+			const makeAsk = (name, tab = B, identity = proofOfB) => ({
 				...askFixture(),
 				ask_id: `handoff-${name}`,
 				questions: [
 					{
 						...askFixture().questions[0],
-						question: `Synthetic handoff ${name}`,
+						question: questionText(name),
+						...(name === "other-session" && {
+							id: "ready",
+							options: [{ label: "Ready" }],
+						}),
 					},
 				],
 				browser_handoff: {
-					surface: `ui:${B.tab}`,
-					origin: new URL(B.url).origin,
-					key: proofOfB?.key ?? "0".repeat(64),
+					surface: `ui:${tab.tab}`,
+					origin: new URL(tab.url).origin,
+					key: identity?.key ?? "0".repeat(64),
 				},
 			});
 			const showAsk = (name) =>
 				until(
 					() =>
 						ui(
-							`document.querySelector(${q(ASK)})?.textContent.includes(${q(`Synthetic handoff ${name}`)})`,
+							`document.querySelector(${q(ASK)})?.textContent.includes(${q(questionText(name))})`,
 						),
 					`Ask ${name} was not rendered`,
 				);
 			const post = (row, delivery) => fixture.publishHandoff(row, delivery);
+			const setup = {
+				mainEval,
+				ui,
+				w,
+				browser,
+				state,
+				dom,
+				navigate,
+				click,
+				frame,
+				record,
+				osKey,
+				paint,
+				aim,
+				chat,
+				pageJs,
+				documentIdentity,
+				exact,
+				makeAsk,
+				showAsk,
+				post,
+				see,
+				pages,
+				painted,
+				fixture,
+				geometry,
+			};
+			await frame(`${leg}-same-title-tabs-a`, A);
 			if (leg === "control") {
 				assert.equal(
 					proofOfB,
@@ -852,6 +1066,7 @@ async function connectScene({
 				);
 				assert.equal(await painted(`${detail} ${OPEN}`), false);
 				await frame("ux-control-notifications-detail");
+				await drivePending({ A, B, setup });
 				record(
 					"ux-control",
 					"No handoff button; no historical R4 behavioral claim",
@@ -864,37 +1079,416 @@ async function connectScene({
 				),
 				true,
 			);
-			await driveCandidate({
-				A,
-				B,
-				setup: {
-					mainEval,
-					ui,
-					w,
-					browser,
-					state,
-					dom,
-					navigate,
-					click,
-					frame,
-					record,
-					osKey,
-					paint,
-					aim,
-					chat,
-					pageJs,
-					exact,
-					makeAsk,
-					showAsk,
-					post,
-					see,
-					pages,
-					painted,
-					fixture,
-				},
-			});
+			await driveCandidate({ A, B, setup });
 		},
 	};
+}
+
+// Run the same user gestures in the same-lock control and candidate. Only the
+// latter has presentation IPC. A restored question is not itself an instruction
+// to open a tab; the expand / question-navigation gestures below are.
+async function drivePending({ A, B, setup }, proof) {
+	const {
+		ui,
+		state,
+		browser,
+		dom,
+		click,
+		frame,
+		record,
+		osKey,
+		paint,
+		aim,
+		chat,
+		documentIdentity,
+		exact,
+		makeAsk,
+		showAsk,
+		post,
+		see,
+		pages,
+		painted,
+		fixture,
+		geometry,
+	} = setup;
+	const prefix = proof ? "candidate" : "ux-control";
+	let attempts = proof?.afterFresh;
+	const baseline = await proof?.revs();
+	const requests = pages.map((page) => page.requests());
+	const authority = async () =>
+		(await state()).tabs
+			.map(({ tabId, owner, sessionId, handedOver }) => ({
+				tabId,
+				owner,
+				sessionId,
+				handedOver,
+			}))
+			.sort((a, b) => a.tabId - b.tabId);
+	// A same-session re-grant also rotates the allocation while leaving owner
+	// labels unchanged. Compare in memory; the evidence never needs its key.
+	const allocation = async (tab) =>
+		(await state()).tabs.find((t) => t.tabId === tab.tab)?.browserHandoff;
+	const originalB = await allocation(B);
+	let expectedA;
+	const original = await authority();
+	let owners = original;
+	const unchanged = async () => {
+		assert.deepEqual(
+			await authority(),
+			owners,
+			"Ask interaction changed tab ownership",
+		);
+		assert.deepEqual(
+			pages.map((page) => page.requests()),
+			requests,
+		);
+		if (proof) {
+			assert(
+				(await allocation(A))?.key === expectedA?.key &&
+					(await allocation(B))?.key === originalB.key,
+				"Ask interaction altered the existing browser allocation",
+			);
+			assert.deepEqual(
+				await proof.revs(),
+				baseline,
+				"pending Ask changed either existing page",
+			);
+			assert.equal(
+				await proof.beginCount(),
+				attempts,
+				"unexpected handoff attempt",
+			);
+			assert.equal((await state()).mediaPermission, null);
+		}
+	};
+	const passive = async (label) => {
+		if (proof) await proof.noBegin(label, attempts, null);
+		await paint();
+		assert.equal((await dom()).canvas, false);
+		assert(
+			!(await see()).views.some((v) => v.shown && [A.id, B.id].includes(v.id)),
+		);
+		await unchanged();
+	};
+	const inspect = async (
+		phase,
+		row,
+		target,
+		{ reveal = false, draft, controls = {} } = {},
+	) => {
+		const label = `${prefix}-${phase}`;
+		const side = proof && reveal;
+		if (side) {
+			const sequence = await proof.nextBegin(attempts++);
+			assert.equal(
+				(await proof.stage(sequence, "deliver-confirm")).outcome,
+				true,
+			);
+			await until(
+				async () =>
+					(await dom()).selectedCanvas === `browser:${target.tab}` &&
+					(await exact(target)) &&
+					!(await state()).handoffPending,
+				`${label}: wrong Canvas tab or native page`,
+			);
+		}
+		const sample = await geometry(label, {
+			ask: `${ASK}[data-lo-ask-bar="expanded"]`,
+			question: `${ASK} [data-lo-ask-question] > :first-child`,
+			other: OTHER,
+			...(proof && { cue: `${ASK} ${OPEN}` }),
+			...(draft && { field: FIELD, submit: SUBMIT }),
+			...controls,
+		});
+		const { boxes, native, canvas, zoom } = sample;
+		assert.equal(boxes.question.text, row.questions[0].question);
+		assert(boxes.other.text.includes("Other"));
+		if (row.questions[0].question === LONG_QUESTION)
+			assert(
+				new Set(boxes.question.lines.map((line) => line.y)).size > 1,
+				"long question did not wrap",
+			);
+		if (proof) {
+			assert(boxes.cue.text.includes(new URL(target.url).hostname));
+			assert.equal(
+				boxes.cue.text.match(CUE_TAB)?.[1],
+				String(target.tab),
+				"cue identifies the wrong tab",
+			);
+		} else assert.equal(await painted(`${ASK} ${OPEN}`), false);
+		assert(
+			sample.focus && native.ownerFocused && native.foreground,
+			`${label}: keyboard left owner`,
+		);
+		if (draft) {
+			assert(
+				boxes.field.focused &&
+					(await ui(
+						`window.__askOther===document.activeElement && document.activeElement.value===${q(draft)}`,
+					)),
+				`${label}: Other lost its node, focus or typed text`,
+			);
+			assert.equal(boxes.submit.text, "Submit");
+			assert(boxes.submit.rect.top >= boxes.field.rect.bottom);
+		}
+		const current = await dom();
+		assert.equal(current.hash, `#/chat/${SESSION}`);
+		if (side) {
+			const child = native.views.find((v) => v.shown && v.id === target.id);
+			assert(
+				child &&
+					!child.focused &&
+					child.bounds.width > 0 &&
+					child.bounds.height > 0,
+			);
+			const r = child.bounds;
+			assert(
+				canvas &&
+					r.x >= Math.floor(canvas.left * zoom) &&
+					r.y >= Math.floor(canvas.top * zoom) &&
+					r.x + r.width <= Math.ceil(canvas.right * zoom) &&
+					r.y + r.height <= Math.ceil(canvas.bottom * zoom),
+				`${label}: native child outside Canvas`,
+			);
+			assert.equal((await state()).presentation?.tabId, target.tab);
+			assert.equal(current.selectedCanvas, `browser:${target.tab}`);
+		} else {
+			assert.equal(current.canvas, false);
+			assert(!native.views.some((v) => v.shown && [A.id, B.id].includes(v.id)));
+		}
+		await unchanged();
+		record(label, {
+			askId: row.ask_id,
+			target: await documentIdentity(target),
+			attempts,
+			dom: current,
+		});
+		await frame(label, side ? target : null);
+	};
+
+	await chat(ASK_SESSION_IDS[1], Boolean(proof));
+	const pending = makeAsk("other-session");
+	const delivery = post(pending, "live");
+	await passive("while-other-session-selected");
+	assert.equal(
+		(await dom()).ask,
+		false,
+		"off-conversation Ask painted in the selected conversation",
+	);
+	await chat();
+	await showAsk("other-session");
+	if (proof) {
+		// A maintained subscription can receive the delta while away. A cold
+		// return instead hydrates this same Ask from the new stream's snapshot.
+		await until(
+			async () =>
+				(await proof.stream()).some(
+					(f) =>
+						f.sequence === delivery.sequence &&
+						(f.type === "snapshot" || f.type === "frontend.update"),
+				),
+			"off-conversation Ask never reached the owner",
+		);
+	}
+	await passive("other-session-then-revisit");
+	await inspect("pending-long", pending, B);
+	if (proof) {
+		// Check the manual cue independently from the expansion that must work
+		// without it, and only reopen after another deliberate gesture.
+		await click(`${ASK} ${OPEN}`);
+		await inspect("pending-cue-b", pending, B, { reveal: true });
+		await click(proof.canvasClose);
+		await until(
+			async () => !(await dom()).canvas,
+			"manual reveal did not close",
+		);
+		await passive("pending-cue-dismissed");
+	}
+	await click(`${ASK} [data-lo-ask-bar-minimize]`);
+	await until(
+		() =>
+			ui(
+				`document.querySelector(${q(ASK)})?.querySelector('[data-lo-ask-bar-collapse]')?.getBoundingClientRect().height===0`,
+			),
+		"minimized Ask transition did not finish",
+	);
+	await geometry(`${prefix}-pending-minimized`, { expand: EXPAND });
+	await passive("pending-minimized");
+	await frame(`${prefix}-pending-minimized`);
+
+	// Hold only the real begin reply. Require the expansion alone to start it
+	// before typing, then send physical input to the very same field across it.
+	if (proof) await proof.arm("begin");
+	await click(EXPAND);
+	if (proof) await proof.nextBegin(attempts);
+	await click(OTHER);
+	await until(
+		() => ui(`document.activeElement===document.querySelector(${q(FIELD)})`),
+		"Other did not receive focus",
+	);
+	await ui("window.__askOther=document.activeElement;true");
+	const type = async (text, expected) => {
+		assert(
+			(await see()).ownerFocused &&
+				(await ui(
+					"document.hasFocus() && window.__askOther===document.activeElement",
+				)),
+		);
+		await osKey(`keystroke ${q(text)}`);
+		await until(
+			() =>
+				ui(
+					`window.__askOther===document.activeElement && window.__askOther.value===${q(expected)}`,
+				),
+			"physical typing did not reach Other",
+		);
+	};
+	await type("pause", "pause");
+	assert.equal((await dom()).canvas, false);
+	await geometry(`${prefix}-pending-typing`, {
+		ask: ASK,
+		field: FIELD,
+		submit: SUBMIT,
+	});
+	await frame(`${prefix}-pending-typing`);
+	if (proof) {
+		await proof.release("begin");
+		await until(
+			async () => (await exact(B)) && !(await state()).handoffPending,
+			"explicit expansion did not reveal existing B",
+		);
+	}
+	const answer = "pause here";
+	await type(" here", answer);
+	await inspect("pending-other-submit", pending, B, {
+		reveal: true,
+		draft: answer,
+	});
+	assert(
+		!fixture.requests.some((r) => r.path.endsWith("/answers")),
+		"answer before Submit",
+	);
+	fixture.expectHandoffAnswer(pending, answer);
+	await click(SUBMIT);
+	await until(
+		async () =>
+			fixture.requests.some((r) => r.acceptedHandoffAnswer) &&
+			!(await dom()).ask,
+		"normal Submit did not settle the exact synthetic Other answer",
+	);
+	await unchanged();
+	record(`${prefix}-submitted`, {
+		askId: pending.ask_id,
+		dom: await dom(),
+		native: await see(),
+	});
+	if (proof && (await dom()).canvas) await click(proof.canvasClose);
+	await until(
+		async () => !(await dom()).canvas,
+		"Canvas stayed open before stack case",
+	);
+
+	// Temporarily prepare A through the same product hand-over as B. Restore
+	// user ownership before Notifications and the independent R4 proof.
+	await browser("handOver", A.tab, SESSION);
+	owners = await authority();
+	expectedA = await allocation(A);
+	if (proof)
+		assert(
+			expectedA?.origin === new URL(A.url).origin &&
+				BROWSER_HANDOFF_KEY.test(expectedA.key) &&
+				expectedA.key !== originalB.key,
+		);
+	const first = makeAsk("stack-1", B);
+	const second = makeAsk("stack-2", A, expectedA);
+	const stack = [first, second];
+	assert(post(stack, "replace").delivered > 0);
+	await showAsk("stack-1");
+	await passive("stack-replacement");
+	await inspect("stack-before", first, B, { controls: { next: NEXT } });
+	const step = async (label, selector, key, ask, target, other) => {
+		if (key) {
+			await aim(selector);
+			assert((await see()).ownerFocused);
+			await osKey(`key code ${key}`);
+		} else await click(selector);
+		await showAsk(ask === first ? "stack-1" : "stack-2");
+		await inspect(label, ask, target, {
+			reveal: true,
+			controls: { returnStep: other },
+		});
+	};
+	await step("stack-next-a", NEXT, null, second, A, PREV);
+	await step("stack-left-b", PREV, 123, first, B, NEXT);
+	await step("stack-right-a", NEXT, 124, second, A, PREV);
+	await step("stack-prev-b", PREV, null, first, B, NEXT);
+	if (proof) {
+		await click(proof.canvasClose);
+		await until(
+			async () => !(await dom()).canvas,
+			"stack Canvas did not close",
+		);
+		const replay = post(stack, "replace");
+		await until(
+			async () =>
+				(await proof.stream()).some(
+					(f) =>
+						f.type === "frontend.replace" && f.sequence === replay.sequence,
+				),
+			"stack replacement not observed",
+		);
+		await passive("stack-dismissal-and-replace");
+		await inspect("stack-dismissed", first, B, { controls: { next: NEXT } });
+
+		// The selected Ask disappears while its successful reservation is in
+		// flight. Neither the stale A nor the passively restored B may surface.
+		await proof.arm("begin");
+		await click(NEXT);
+		await showAsk("stack-2");
+		const sequence = await proof.nextBegin(attempts++);
+		const cut = (await proof.attachments()).length;
+		post(first, "replace");
+		await showAsk("stack-1");
+		await proof.stage(sequence, "cancel");
+		await proof.release("begin");
+		assert.equal((await proof.stage(sequence, "deliver-begin")).outcome, true);
+		await passive("stack-stale-cancelled");
+		assert.equal((await state()).handoffPending, false);
+		assert(
+			!(await proof.attachments())
+				.slice(cut)
+				.some((event) => event.name === "addChildView"),
+		);
+		await inspect("stack-withdrawn", first, B);
+	}
+	// The selected step can precede its metadata. Preserve the id and stamp,
+	// and introduce only the missing hint after the explicit selection.
+	if (!proof) post(first, "replace");
+	await until(
+		() => ui(`document.querySelector(${q(NEXT)})?.disabled`),
+		"old second step remained selectable",
+	);
+	const late = makeAsk("stack-late", A, expectedA);
+	post([first, { ...late, browser_handoff: undefined }], "replace");
+	await showAsk("stack-1");
+	await click(NEXT);
+	await showAsk("stack-late");
+	await passive("stack-awaiting-metadata");
+	assert.equal(await painted(`${ASK} ${OPEN}`), false);
+	await frame(`${prefix}-stack-awaiting-metadata`);
+	assert(post([first, late], "replace").delivered > 0);
+	await inspect("stack-late-a", late, A, {
+		reveal: true,
+		controls: { prev: PREV },
+	});
+	if (proof) {
+		await click(proof.canvasClose);
+		await until(async () => !(await dom()).canvas, "late Canvas did not close");
+	}
+	await browser("revokeHandOver", A.tab);
+	expectedA = undefined;
+	owners = original;
+	await unchanged();
 }
 
 async function driveCandidate({ A, B, setup }) {
@@ -1010,10 +1604,22 @@ async function driveCandidate({ A, B, setup }) {
 		await until(() => exact(A), "ordinary Canvas selection did not present A");
 	};
 
-	// A replay/full replacement renders answer UI but is not a live side effect.
-	await chat();
-	await click(COMPOSER);
+	// Seed *before* entry, not just a replacement after mount. Confirm actual
+	// hydration on the wire as well as the visible Ask and absence of IPC.
 	const initial = await beginCount();
+	const hydration = post(makeAsk("mount"), "replace");
+	await chat();
+	await showAsk("mount");
+	await until(
+		async () =>
+			(await stream()).some(
+				(f) => f.sequence === hydration.sequence && f.type === "snapshot",
+			),
+		"primary stream did not hydrate the already-pending Ask",
+	);
+	await noBegin("mount-hydration", initial, null);
+	await frame("candidate-chat-hydrated");
+	await click(COMPOSER);
 	post(makeAsk("snapshot"), "replace");
 	await showAsk("snapshot");
 	await noBegin("snapshot-replace", initial, null);
@@ -1126,17 +1732,22 @@ async function driveCandidate({ A, B, setup }) {
 		"foreground restoration not observed",
 	);
 	await noBegin("background-live-ask", afterFresh, null);
-	await chat(ASK_SESSION_IDS[1], true);
-	post(makeAsk("other-session"), "live");
-	await noBegin("while-other-session-selected", afterFresh, null);
-	assert.equal(
-		(await dom()).ask,
-		false,
-		"off-conversation Ask painted in the selected conversation",
+	await drivePending(
+		{ A, B, setup },
+		{
+			afterFresh,
+			revs,
+			beginCount,
+			noBegin,
+			nextBegin,
+			stage,
+			arm,
+			release,
+			stream,
+			attachments,
+			canvasClose,
+		},
 	);
-	await chat();
-	await showAsk("other-session");
-	await noBegin("other-session-then-revisit", afterFresh, null);
 
 	// Exercise each button separately with A selected first. Compare the same
 	// native child id and both servers' counters, not merely the /browser hash.
@@ -1150,6 +1761,9 @@ async function driveCandidate({ A, B, setup }) {
 		() => painted(`${row} ${OPEN}`),
 		"notification row handoff door not actionable",
 	);
+	await setup.geometry("candidate-notifications-row-before", {
+		cue: `${row} ${OPEN}`,
+	});
 	await frame("candidate-notifications-row-before");
 	let network = await revs();
 	await click(`${row} ${OPEN}`);
@@ -1167,7 +1781,10 @@ async function driveCandidate({ A, B, setup }) {
 		"notification handoff created or navigated a tab",
 	);
 	await frame("candidate-notifications-row-browser-b", B);
-	record("notifications-row", await receipt());
+	record("notifications-row", {
+		...(await receipt()),
+		target: await setup.documentIdentity(B),
+	});
 	await selectRouteA();
 	await navigate("/notifications");
 	await click(`${row} [data-notification-title]`);
@@ -1176,6 +1793,9 @@ async function driveCandidate({ A, B, setup }) {
 		() => painted(detailOpen),
 		"notification detail handoff door not actionable",
 	);
+	await setup.geometry("candidate-notifications-detail-before", {
+		cue: detailOpen,
+	});
 	await frame("candidate-notifications-detail-before");
 	network = await revs();
 	await click(detailOpen);
@@ -1193,7 +1813,10 @@ async function driveCandidate({ A, B, setup }) {
 		"notification handoff created or navigated a tab",
 	);
 	await frame("candidate-notifications-detail-browser-b", B);
-	record("notifications-detail", await receipt());
+	record("notifications-detail", {
+		...(await receipt()),
+		target: await setup.documentIdentity(B),
+	});
 
 	// Require actual native input observations; no synthetic before-input-event.
 

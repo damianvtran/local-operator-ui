@@ -162,6 +162,7 @@ import {
 } from "../ask-answer";
 import {
 	askBrowserHandoffOf,
+	askSelectionRevision,
 	askWindowForeground,
 	openAskBrowserHandoff,
 } from "../ask-browser-handoff";
@@ -504,12 +505,14 @@ function SessionPanel({
 	const captureLiveAsks = useCallback(() => {
 		const view = askView.current;
 		const selection = canvasSelectionRevision();
+		const askSelection = askSelectionRevision();
 		const nativeSelection = readBrowserProjection().state?.handoffSelection;
 		const isCurrent = () =>
 			Boolean(
 				view &&
 					view === askView.current &&
 					canvasSelectionRevision() === selection &&
+					askSelectionRevision() === askSelection &&
 					askWindowForeground() &&
 					(nativeSelection === undefined ||
 						readBrowserProjection().state?.handoffSelection ===
@@ -928,6 +931,12 @@ function SessionPanel({
 			openAskIds(askQueueView(sessionAskFrame, askOutcomes, sessionId).rows),
 		[sessionAskFrame, askOutcomes, sessionId],
 	);
+	// The live fold delivers before paint. Once an Ask has been rendered (even
+	// from a snapshot or fleet fallback), enriching it with a tab is an update,
+	// not a second arrival. Only a still-live user gesture may spend that hint.
+	useLayoutEffect(() => {
+		for (const id of sessionOpenAskIds) autoAttempts.current.add(id);
+	}, [sessionOpenAskIds]);
 	const askBarMode = useUiPreferencesStore((s) =>
 		sessionId ? s.askBarModeBySession[sessionId] : undefined,
 	);
@@ -3939,6 +3948,10 @@ function SessionPanel({
 			if (next) {
 				askBarMinimized.forget(sessionId);
 				setAskBarMode(sessionId, "expanded");
+				if (sessionOpenAskIds.length)
+					useUiPreferencesStore
+						.getState()
+						.requestAskBarFocus({ sessionId, focus: true });
 				return;
 			}
 			if (sessionOpenAskIds.length > 0) {
