@@ -1038,13 +1038,6 @@ public enum LeaseMode: String, Codable, Equatable, Sendable {
     case stream
 }
 
-public enum LeaseState: String, Codable, Equatable, Sendable {
-    case active
-    case released
-    case expired
-    case interrupted = "user_interrupted"
-}
-
 public struct LeaseInfo: Codable, Equatable, Sendable {
     public let leaseId: String
     public let mode: LeaseMode
@@ -1054,8 +1047,12 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
     public let target: Target
     public let acquiredAt: Double
     public let expiresAt: Double
-    public let ttlSeconds: Int
-    public let state: LeaseState
+    public let interrupted: Bool
+
+    /// Convenience computed TTL (not encoded on the wire — `proto: 1` `LeaseInfo` forbids extra fields).
+    public var ttlSeconds: Int {
+        max(0, Int((expiresAt - acquiredAt).rounded()))
+    }
 
     enum CodingKeys: String, CodingKey {
         case leaseId = "lease_id"
@@ -1066,8 +1063,7 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
         case target
         case acquiredAt = "acquired_at"
         case expiresAt = "expires_at"
-        case ttlSeconds = "ttl_s"
-        case state
+        case interrupted
     }
 
     public init(
@@ -1079,8 +1075,7 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
         target: Target,
         acquiredAt: Double,
         expiresAt: Double,
-        ttlSeconds: Int,
-        state: LeaseState = .active
+        interrupted: Bool = false
     ) {
         self.leaseId = leaseId
         self.mode = mode
@@ -1090,8 +1085,20 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
         self.target = target
         self.acquiredAt = acquiredAt
         self.expiresAt = expiresAt
-        self.ttlSeconds = ttlSeconds
-        self.state = state
+        self.interrupted = interrupted
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(leaseId, forKey: .leaseId)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(sessionId, forKey: .sessionId)
+        try c.encode(turnId, forKey: .turnId)
+        try c.encode(workerId, forKey: .workerId)
+        try c.encode(target, forKey: .target)
+        try c.encode(acquiredAt, forKey: .acquiredAt)
+        try c.encode(expiresAt, forKey: .expiresAt)
+        try c.encode(interrupted, forKey: .interrupted)
     }
 }
 
@@ -1436,10 +1443,19 @@ public struct StatusParams: Codable, Equatable, Sendable {
 public struct ActParams: Decodable, Equatable, Sendable {
     public let action: ComputerAction
     public let settle: SettleMode?
+    public let target: Target?
+    public let returnDiff: Bool?
 
-    public init(action: ComputerAction, settle: SettleMode? = nil) {
+    public init(
+        action: ComputerAction,
+        settle: SettleMode? = nil,
+        target: Target? = nil,
+        returnDiff: Bool? = nil
+    ) {
         self.action = action
         self.settle = settle
+        self.target = target
+        self.returnDiff = returnDiff
     }
 
     public init(from decoder: Decoder) throws {
@@ -1447,7 +1463,8 @@ public struct ActParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/act params must be a JSON object.")
         }
-        for key in dict.keys where key != "action" && key != "settle" {
+        let allowed: Set<String> = ["action", "settle", "target", "return_diff"]
+        for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
         guard let actionVal = dict["action"] else {
@@ -1462,16 +1479,38 @@ public struct ActParams: Decodable, Equatable, Sendable {
         } else {
             self.settle = nil
         }
+        if let targetVal = dict["target"], targetVal != .null {
+            self.target = try targetVal.decode(as: Target.self)
+        } else {
+            self.target = nil
+        }
+        if let diffVal = dict["return_diff"], diffVal != .null {
+            guard case let .bool(flag) = diffVal else {
+                throw RequestValidationError.invalidParams("/act 'return_diff' must be a boolean.")
+            }
+            self.returnDiff = flag
+        } else {
+            self.returnDiff = nil
+        }
     }
 }
 
 public struct BatchParams: Decodable, Equatable, Sendable {
     public let actions: [ComputerAction]
     public let settle: SettleMode?
+    public let target: Target?
+    public let returnDiff: Bool?
 
-    public init(actions: [ComputerAction], settle: SettleMode? = nil) {
+    public init(
+        actions: [ComputerAction],
+        settle: SettleMode? = nil,
+        target: Target? = nil,
+        returnDiff: Bool? = nil
+    ) {
         self.actions = actions
         self.settle = settle
+        self.target = target
+        self.returnDiff = returnDiff
     }
 
     public init(from decoder: Decoder) throws {
@@ -1479,7 +1518,8 @@ public struct BatchParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/batch params must be a JSON object.")
         }
-        for key in dict.keys where key != "actions" && key != "settle" {
+        let allowed: Set<String> = ["actions", "settle", "target", "return_diff"]
+        for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
         guard case let .array(items) = dict["actions"],
@@ -1498,6 +1538,19 @@ public struct BatchParams: Decodable, Equatable, Sendable {
             self.settle = mode
         } else {
             self.settle = nil
+        }
+        if let targetVal = dict["target"], targetVal != .null {
+            self.target = try targetVal.decode(as: Target.self)
+        } else {
+            self.target = nil
+        }
+        if let diffVal = dict["return_diff"], diffVal != .null {
+            guard case let .bool(flag) = diffVal else {
+                throw RequestValidationError.invalidParams("/batch 'return_diff' must be a boolean.")
+            }
+            self.returnDiff = flag
+        } else {
+            self.returnDiff = nil
         }
     }
 }
@@ -1646,184 +1699,193 @@ public struct ObserveParams: Codable, Equatable, Sendable {
 
 public struct FramePayload: Codable, Equatable, Sendable {
     public let frameId: String
-    public let mediaType: String
+    public let mimeType: String
+    public let dataB64: String?
+    public let artifactPath: String?
+    public let sha256: String?
     public let geometry: FrameGeometry
-    public let windowBounds: Rect
-    public let sha256: String
-    public let byteCount: Int
-    public let dataBase64: String
 
     enum CodingKeys: String, CodingKey {
         case frameId = "frame_id"
-        case mediaType = "media_type"
-        case geometry
-        case windowBounds = "window_bounds"
+        case mimeType = "mime_type"
+        case dataB64 = "data_b64"
+        case artifactPath = "artifact_path"
         case sha256
-        case byteCount = "byte_count"
-        case dataBase64 = "data_base64"
+        case geometry
     }
 
     public init(
         frameId: String,
-        mediaType: String = "image/png",
-        geometry: FrameGeometry,
-        windowBounds: Rect,
-        sha256: String,
-        byteCount: Int,
-        dataBase64: String
+        mimeType: String = "image/png",
+        dataB64: String? = nil,
+        artifactPath: String? = nil,
+        sha256: String? = nil,
+        geometry: FrameGeometry
     ) {
         self.frameId = frameId
-        self.mediaType = mediaType
-        self.geometry = geometry
-        self.windowBounds = windowBounds
+        self.mimeType = mimeType
+        self.dataB64 = dataB64
+        self.artifactPath = artifactPath
         self.sha256 = sha256
-        self.byteCount = byteCount
-        self.dataBase64 = dataBase64
+        self.geometry = geometry
     }
 
-    public init(
-        frameId: String,
-        geometry: FrameGeometry,
-        bounds: Rect,
-        mediaType: String = "image/png",
-        sha256: String,
-        byteCount: Int,
-        pngBase64: String
-    ) {
-        self.frameId = frameId
-        self.mediaType = mediaType
-        self.geometry = geometry
-        self.windowBounds = bounds
-        self.sha256 = sha256
-        self.byteCount = byteCount
-        self.dataBase64 = pngBase64
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(frameId, forKey: .frameId)
+        try c.encode(mimeType, forKey: .mimeType)
+        try c.encodeIfPresent(dataB64, forKey: .dataB64)
+        try c.encodeIfPresent(artifactPath, forKey: .artifactPath)
+        try c.encodeIfPresent(sha256, forKey: .sha256)
+        try c.encode(geometry, forKey: .geometry)
     }
 }
 
 public struct ObservationResult: Codable, Equatable, Sendable {
     public let observationId: String
-    public let timestamp: Double
-    public let target: Target
+    public let target: Target?
+    public let capturedAt: Double
     public let mode: ObserveMode
-    public let captureTier: Int
-    public let windowBounds: Rect?
     public let tree: AXTree?
     public let frame: FramePayload?
+    public let windowTitle: String?
+    public let secureInput: Bool
 
     enum CodingKeys: String, CodingKey {
         case observationId = "observation_id"
-        case timestamp
         case target
+        case capturedAt = "captured_at"
         case mode
-        case captureTier = "capture_tier"
-        case windowBounds = "window_bounds"
         case tree
         case frame
+        case windowTitle = "window_title"
+        case secureInput = "secure_input"
     }
 
     public init(
         observationId: String,
-        timestamp: Double,
-        target: Target,
-        mode: ObserveMode,
-        captureTier: Int,
-        windowBounds: Rect? = nil,
-        tree: AXTree?,
-        frame: FramePayload?
-    ) {
-        self.observationId = observationId
-        self.timestamp = timestamp
-        self.target = target
-        self.mode = mode
-        self.captureTier = captureTier
-        self.windowBounds = windowBounds
-        self.tree = tree
-        self.frame = frame
-    }
-
-    public init(
-        observationId: String,
-        target: Target,
-        mode: ObserveMode,
+        target: Target?,
         capturedAt: Double,
-        captureTier: Int,
-        windowBounds: Rect? = nil,
+        mode: ObserveMode,
         tree: AXTree?,
-        frame: FramePayload?
+        frame: FramePayload?,
+        windowTitle: String? = nil,
+        secureInput: Bool = false
     ) {
         self.observationId = observationId
-        self.timestamp = capturedAt
         self.target = target
+        self.capturedAt = capturedAt
         self.mode = mode
-        self.captureTier = captureTier
-        self.windowBounds = windowBounds
         self.tree = tree
         self.frame = frame
+        self.windowTitle = windowTitle
+        self.secureInput = secureInput
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(observationId, forKey: .observationId)
+        try c.encode(target, forKey: .target)
+        try c.encode(capturedAt, forKey: .capturedAt)
+        try c.encode(mode, forKey: .mode)
+        try c.encodeIfPresent(tree, forKey: .tree)
+        try c.encodeIfPresent(frame, forKey: .frame)
+        try c.encodeIfPresent(windowTitle, forKey: .windowTitle)
+        try c.encode(secureInput, forKey: .secureInput)
     }
 }
 
 public struct Receipt: Codable, Equatable, Sendable {
-    public let kind: String
+    public let actionKind: String
     public let observationId: String
     public let ok: Bool
-    public let elapsedMs: Int
-    public let mappedPoint: PixelPoint?
+    public let elapsedMs: Double
     public let settled: Bool
+    public let newObservationId: String?
     public let details: [String: JSONValue]
+    public let postObservation: ObservationResult?
 
     enum CodingKeys: String, CodingKey {
-        case kind
+        case actionKind = "action_kind"
         case observationId = "observation_id"
         case ok
         case elapsedMs = "elapsed_ms"
-        case mappedPoint = "mapped_point"
         case settled
+        case newObservationId = "new_observation_id"
         case details
-    }
-
-    public init(
-        kind: String,
-        observationId: String,
-        ok: Bool = true,
-        elapsedMs: Int = 0,
-        mappedPoint: PixelPoint? = nil,
-        settled: Bool = true,
-        details: [String: JSONValue] = [:]
-    ) {
-        self.kind = kind
-        self.observationId = observationId
-        self.ok = ok
-        self.elapsedMs = elapsedMs
-        self.mappedPoint = mappedPoint
-        self.settled = settled
-        self.details = details
+        case postObservation = "post_observation"
     }
 
     public init(
         actionKind: String,
         observationId: String,
         ok: Bool = true,
-        elapsedMs: Int = 0,
+        elapsedMs: Double = 0.0,
+        settled: Bool = false,
+        newObservationId: String? = nil,
+        details: [String: JSONValue] = [:],
+        postObservation: ObservationResult? = nil
+    ) {
+        self.actionKind = actionKind
+        self.observationId = observationId
+        self.ok = ok
+        self.elapsedMs = elapsedMs
+        self.settled = settled
+        self.newObservationId = newObservationId
+        self.details = details
+        self.postObservation = postObservation
+    }
+
+    public init(
+        actionKind: String,
+        observationId: String,
+        ok: Bool = true,
+        elapsedMs: Double = 0.0,
         executedAt: Double? = nil,
         resolvedPoint: PixelPoint? = nil,
         targetRef: String? = nil,
-        settled: String = "none"
+        settled: Bool = false,
+        settleMode: String? = nil,
+        newObservationId: String? = nil,
+        postObservation: ObservationResult? = nil
     ) {
         var extra: [String: JSONValue] = [:]
         if let executedAt {
             extra["executed_at"] = .double(executedAt)
         }
+        if let resolvedPoint {
+            extra["mapped_point"] = .object([
+                "x": .integer(resolvedPoint.x),
+                "y": .integer(resolvedPoint.y),
+            ])
+        }
         if let targetRef {
             extra["ref"] = .string(targetRef)
         }
-        extra["settle"] = .string(settled)
-        self.kind = actionKind
+        if let settleMode {
+            extra["settle"] = .string(settleMode)
+        }
+        self.actionKind = actionKind
         self.observationId = observationId
         self.ok = ok
         self.elapsedMs = elapsedMs
-        self.mappedPoint = resolvedPoint
-        self.settled = true
+        self.settled = settled
+        self.newObservationId = newObservationId
         self.details = extra
+        self.postObservation = postObservation
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(actionKind, forKey: .actionKind)
+        try c.encode(observationId, forKey: .observationId)
+        try c.encode(ok, forKey: .ok)
+        try c.encode(elapsedMs, forKey: .elapsedMs)
+        try c.encode(settled, forKey: .settled)
+        try c.encodeIfPresent(newObservationId, forKey: .newObservationId)
+        try c.encode(details, forKey: .details)
+        // Only emit `post_observation` when explicitly requested via `return_diff: true`.
+        try c.encodeIfPresent(postObservation, forKey: .postObservation)
     }
 }
 
@@ -1832,19 +1894,28 @@ public struct BatchResult: Codable, Equatable, Sendable {
     public let completed: Int
     public let failedIndex: Int?
     public let remaining: Int
+    public let postObservation: ObservationResult?
 
     enum CodingKeys: String, CodingKey {
         case receipts
         case completed
         case failedIndex = "failed_index"
         case remaining
+        case postObservation = "post_observation"
     }
 
-    public init(receipts: [Receipt], completed: Int, failedIndex: Int?, remaining: Int) {
+    public init(
+        receipts: [Receipt],
+        completed: Int,
+        failedIndex: Int?,
+        remaining: Int,
+        postObservation: ObservationResult? = nil
+    ) {
         self.receipts = receipts
         self.completed = completed
         self.failedIndex = failedIndex
         self.remaining = remaining
+        self.postObservation = postObservation
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1853,6 +1924,7 @@ public struct BatchResult: Codable, Equatable, Sendable {
         try c.encode(completed, forKey: .completed)
         try c.encode(failedIndex, forKey: .failedIndex)
         try c.encode(remaining, forKey: .remaining)
+        try c.encodeIfPresent(postObservation, forKey: .postObservation)
     }
 }
 
@@ -1971,6 +2043,7 @@ public struct HUDHideParams: Codable, Equatable, Sendable {
 public struct HUDDisplayParams: Codable, Equatable, Sendable {
     public let bindingId: String
     public let messageId: String
+    public let requestId: String?
     public let text: String
     public let step: String?
     public let speaking: Bool?
@@ -1979,6 +2052,7 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case bindingId = "binding_id"
         case messageId = "message_id"
+        case requestId = "request_id"
         case text
         case step
         case speaking
@@ -1988,6 +2062,7 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     public init(
         bindingId: String,
         messageId: String,
+        requestId: String? = nil,
         text: String,
         step: String? = nil,
         speaking: Bool? = nil,
@@ -1995,6 +2070,7 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     ) {
         self.bindingId = bindingId
         self.messageId = messageId
+        self.requestId = requestId
         self.text = text
         self.step = step
         self.speaking = speaking
@@ -2048,11 +2124,35 @@ public struct VoiceToggleResult: Codable, Equatable, Sendable {
     }
 }
 
-public struct RestartParams: Codable, Equatable, Sendable {
+public struct RestartParams: Decodable, Equatable, Sendable {
     public let reason: String
+    public let respawnSelf: Bool
 
-    public init(reason: String) {
+    public init(reason: String, respawnSelf: Bool = false) {
         self.reason = reason
+        self.respawnSelf = respawnSelf
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/restart params must be a JSON object.")
+        }
+        for key in dict.keys where key != "reason" && key != "respawn_self" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(reason) = dict["reason"], !reason.isEmpty else {
+            throw RequestValidationError.invalidParams("/restart requires non-empty 'reason'.")
+        }
+        self.reason = reason
+        if let respawnVal = dict["respawn_self"], respawnVal != .null {
+            guard case let .bool(flag) = respawnVal else {
+                throw RequestValidationError.invalidParams("/restart 'respawn_self' must be a boolean.")
+            }
+            self.respawnSelf = flag
+        } else {
+            self.respawnSelf = false
+        }
     }
 }
 
@@ -2068,5 +2168,337 @@ public struct RestartResult: Codable, Equatable, Sendable {
     public init(accepted: Bool, oldInstanceId: String) {
         self.accepted = accepted
         self.oldInstanceId = oldInstanceId
+    }
+}
+
+// MARK: - Locked Direct-UI Shortcut & Authenticated Event Channel Contracts
+
+public struct ShortcutConfigureParams: Decodable, Equatable, Sendable {
+    public let shortcut: String
+    public let enabled: Bool
+
+    public init(shortcut: String, enabled: Bool) {
+        self.shortcut = shortcut
+        self.enabled = enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/shortcut/configure params must be a JSON object.")
+        }
+        for key in dict.keys where key != "shortcut" && key != "enabled" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(shortcut) = dict["shortcut"] else {
+            throw RequestValidationError.invalidParams("/shortcut/configure requires 'shortcut' string.")
+        }
+        guard case let .bool(enabled) = dict["enabled"] else {
+            throw RequestValidationError.invalidParams("/shortcut/configure requires 'enabled' boolean.")
+        }
+        self.shortcut = shortcut
+        self.enabled = enabled
+    }
+}
+
+public struct ShortcutConfigureResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let registered: Bool
+    public let shortcut: String
+    public let enabled: Bool
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case registered
+        case shortcut
+        case enabled
+        case error
+    }
+
+    public init(ok: Bool = true, registered: Bool, shortcut: String, enabled: Bool, error: String? = nil) {
+        self.ok = ok
+        self.registered = registered
+        self.shortcut = shortcut
+        self.enabled = enabled
+        self.error = error
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ok, forKey: .ok)
+        try c.encode(registered, forKey: .registered)
+        try c.encode(shortcut, forKey: .shortcut)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(error, forKey: .error)
+    }
+}
+
+public enum ShortcutTestMode: String, Codable, Equatable, Sendable {
+    case arm
+    case status
+    case cancel
+}
+
+public struct ShortcutTestParams: Decodable, Equatable, Sendable {
+    public let mode: ShortcutTestMode
+
+    public init(mode: ShortcutTestMode) {
+        self.mode = mode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/shortcut/test params must be a JSON object.")
+        }
+        for key in dict.keys where key != "mode" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(raw) = dict["mode"], let mode = ShortcutTestMode(rawValue: raw) else {
+            throw RequestValidationError.invalidParams("/shortcut/test 'mode' must be 'arm', 'status', or 'cancel'.")
+        }
+        self.mode = mode
+    }
+}
+
+public struct ShortcutTestResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let armed: Bool
+    public let registered: Bool
+    public let shortcut: String
+    public let deliveryCount: Int
+    public let lastDeliveredAt: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case armed
+        case registered
+        case shortcut
+        case deliveryCount = "delivery_count"
+        case lastDeliveredAt = "last_delivered_at"
+    }
+
+    public init(
+        ok: Bool = true,
+        armed: Bool,
+        registered: Bool,
+        shortcut: String,
+        deliveryCount: Int,
+        lastDeliveredAt: Double?
+    ) {
+        self.ok = ok
+        self.armed = armed
+        self.registered = registered
+        self.shortcut = shortcut
+        self.deliveryCount = deliveryCount
+        self.lastDeliveredAt = lastDeliveredAt
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ok, forKey: .ok)
+        try c.encode(armed, forKey: .armed)
+        try c.encode(registered, forKey: .registered)
+        try c.encode(shortcut, forKey: .shortcut)
+        try c.encode(deliveryCount, forKey: .deliveryCount)
+        try c.encode(lastDeliveredAt, forKey: .lastDeliveredAt)
+    }
+}
+
+public struct DirectEventsParams: Decodable, Equatable, Sendable {
+    public let afterSeq: Int
+    public let ackSeq: Int
+
+    public init(afterSeq: Int = 0, ackSeq: Int = 0) {
+        self.afterSeq = afterSeq
+        self.ackSeq = ackSeq
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/direct/events params must be a JSON object.")
+        }
+        for key in dict.keys where key != "after_seq" && key != "ack_seq" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        if let afterVal = dict["after_seq"], afterVal != .null {
+            guard case let .int(v) = afterVal, v >= 0 else {
+                throw RequestValidationError.invalidParams("/direct/events 'after_seq' must be a non-negative integer.")
+            }
+            self.afterSeq = Int(v)
+        } else {
+            self.afterSeq = 0
+        }
+        if let ackVal = dict["ack_seq"], ackVal != .null {
+            guard case let .int(v) = ackVal, v >= 0 else {
+                throw RequestValidationError.invalidParams("/direct/events 'ack_seq' must be a non-negative integer.")
+            }
+            self.ackSeq = Int(v)
+        } else {
+            self.ackSeq = 0
+        }
+    }
+}
+
+public enum DirectEventKind: String, Codable, Equatable, Sendable {
+    case directSubmit = "direct_submit"
+    case voiceUtterance = "voice_utterance"
+    case directCancel = "direct_cancel"
+    case shortcutDelivered = "shortcut_delivered"
+    case restartRequested = "restart_requested"
+}
+
+public struct DirectEvent: Codable, Equatable, Sendable {
+    public let seq: Int
+    public let kind: DirectEventKind
+    public let requestId: String?
+    public let bindingId: String?
+    public let text: String?
+    public let audioB64: String?
+    public let sampleRate: Int?
+    public let reason: String?
+    public let shortcut: String?
+    public let deliveryCount: Int?
+    public let timestamp: Double
+
+    enum CodingKeys: String, CodingKey {
+        case seq
+        case kind
+        case requestId = "request_id"
+        case bindingId = "binding_id"
+        case text
+        case audioB64 = "audio_b64"
+        case sampleRate = "sample_rate"
+        case reason
+        case shortcut
+        case deliveryCount = "delivery_count"
+        case timestamp
+    }
+
+    public init(
+        seq: Int,
+        kind: DirectEventKind,
+        requestId: String? = nil,
+        bindingId: String? = nil,
+        text: String? = nil,
+        audioB64: String? = nil,
+        sampleRate: Int? = nil,
+        reason: String? = nil,
+        shortcut: String? = nil,
+        deliveryCount: Int? = nil,
+        timestamp: Double = Date().timeIntervalSince1970
+    ) {
+        self.seq = seq
+        self.kind = kind
+        self.requestId = requestId
+        self.bindingId = bindingId
+        self.text = text
+        self.audioB64 = audioB64
+        self.sampleRate = sampleRate
+        self.reason = reason
+        self.shortcut = shortcut
+        self.deliveryCount = deliveryCount
+        self.timestamp = timestamp
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(seq, forKey: .seq)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(requestId, forKey: .requestId)
+        try c.encode(bindingId, forKey: .bindingId)
+        try c.encode(text, forKey: .text)
+        try c.encode(audioB64, forKey: .audioB64)
+        try c.encode(sampleRate, forKey: .sampleRate)
+        try c.encode(reason, forKey: .reason)
+        try c.encode(shortcut, forKey: .shortcut)
+        try c.encode(deliveryCount, forKey: .deliveryCount)
+        try c.encode(timestamp, forKey: .timestamp)
+    }
+}
+
+public struct DirectEventsResult: Codable, Equatable, Sendable {
+    public let events: [DirectEvent]
+    public let latestSeq: Int
+
+    enum CodingKeys: String, CodingKey {
+        case events
+        case latestSeq = "latest_seq"
+    }
+
+    public init(events: [DirectEvent], latestSeq: Int) {
+        self.events = events
+        self.latestSeq = latestSeq
+    }
+}
+
+public struct DirectAckParams: Decodable, Equatable, Sendable {
+    public let requestId: String
+    public let accepted: Bool
+    public let error: String?
+    public let partialTranscript: String?
+
+    public init(
+        requestId: String,
+        accepted: Bool,
+        error: String? = nil,
+        partialTranscript: String? = nil
+    ) {
+        self.requestId = requestId
+        self.accepted = accepted
+        self.error = error
+        self.partialTranscript = partialTranscript
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/direct/ack params must be a JSON object.")
+        }
+        let allowed: Set<String> = ["request_id", "accepted", "error", "partial_transcript"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(requestId) = dict["request_id"], !requestId.isEmpty else {
+            throw RequestValidationError.invalidParams("/direct/ack requires non-empty 'request_id'.")
+        }
+        guard case let .bool(accepted) = dict["accepted"] else {
+            throw RequestValidationError.invalidParams("/direct/ack requires 'accepted' boolean.")
+        }
+        self.requestId = requestId
+        self.accepted = accepted
+        if let errVal = dict["error"], errVal != .null {
+            guard case let .string(errStr) = errVal else {
+                throw RequestValidationError.invalidParams("/direct/ack 'error' must be a string or null.")
+            }
+            self.error = errStr
+        } else {
+            self.error = nil
+        }
+        if let partialVal = dict["partial_transcript"], partialVal != .null {
+            guard case let .string(partialStr) = partialVal else {
+                throw RequestValidationError.invalidParams("/direct/ack 'partial_transcript' must be a string or null.")
+            }
+            self.partialTranscript = partialStr
+        } else {
+            self.partialTranscript = nil
+        }
+    }
+}
+
+public struct DirectAckResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let requestId: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case requestId = "request_id"
+    }
+
+    public init(ok: Bool = true, requestId: String) {
+        self.ok = ok
+        self.requestId = requestId
     }
 }

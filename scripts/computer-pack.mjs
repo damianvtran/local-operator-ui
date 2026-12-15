@@ -160,12 +160,12 @@ function validateMacCompanionBundle(bundlePath) {
 	}
 	chmodSync(execPath, 0o755);
 
-	// Preserve execute bit on bundled LaunchAgent hotkey helper if present.
+	// Preserve execute bit on bundled LaunchAgent hotkey helper if present
+	// (`build-app.sh` places it under `Contents/SharedSupport/`).
 	const helperExec = join(
 		bundlePath,
 		"Contents",
-		"Library",
-		"LoginItems",
+		"SharedSupport",
 		`${COMPUTER_MACOS_HOTKEY_HELPER}.app`,
 		"Contents",
 		"MacOS",

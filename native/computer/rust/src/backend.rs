@@ -1,5 +1,7 @@
 //! Platform backend trait and PNG frame encoding helpers.
 
+use std::sync::Arc;
+
 use base64::Engine;
 use serde_json::Value;
 
@@ -224,6 +226,31 @@ pub trait ComputerBackend: Send + Sync {
     fn voice_toggle(&self, enabled: bool, binding_id: &str) -> Result<(bool, Option<String>), BackendError>;
 
     fn request_restart(&self, reason: &str) -> Result<(), BackendError>;
+
+    /// Configure (or disable) the native OS global shortcut chord (strictly `direct_ui`-only).
+    /// Returns `Ok(true)` when registered with the OS, `Ok(false)` when disabled cleanly,
+    /// or `Err(...)` when registration fails or the chord is taken/invalid.
+    fn configure_shortcut(&self, _shortcut: &str, enabled: bool) -> Result<bool, BackendError> {
+        Ok(enabled)
+    }
+
+    /// Install a callback invoked when the registered global shortcut fires natively.
+    fn set_shortcut_callback(&self, _callback: Arc<dyn Fn() + Send + Sync>) {}
+
+    /// Receive an acknowledgement from the direct UI host (Electron) for a direct submit/voice turn.
+    fn direct_ack(
+        &self,
+        _request_id: &str,
+        _accepted: bool,
+        _error: Option<&str>,
+        _partial_transcript: Option<&str>,
+    ) {
+    }
+
+    /// Invoked immediately after an input/stream lease is acquired so platform
+    /// physical-interruption detectors reset their baseline and never falsely
+    /// trip on pre-lease user input.
+    fn on_lease_acquired(&self) {}
 
     /// Returns true if physical mouse/keyboard input occurred since the last check
     /// while an input lease was active.

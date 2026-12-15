@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (Russian (ru)) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "Ввод инструкции";
+"pill.placeholder.idle" = "Спросите или дайте инструкцию…";
+"pill.placeholder.listening" = "Слушаю…";
+"pill.placeholder.steer" = "Скорректируйте задачу…";
+"pill.placeholder.sending" = "Отправка…";
+"pill.stop.task" = "Остановить задачу";
+"pill.stop.speaking" = "Остановить озвучивание";
+"pill.mic.a11y_label" = "Непрерывное прослушивание";
+"pill.mic.a11y_off" = "выключено";
+"pill.mic.a11y_listening" = "включено, идёт прослушивание";
+"pill.mic.a11y_speech" = "включено, обнаружена речь";
+
+/* Direct Response Card */
+"card.a11y_label" = "Ответ ассистента";
+"card.a11y_speaking" = "Говорит";
+"card.status.sending" = "Отправка инструкции…";
+"card.status.paused" = "На паузе. Введите новую инструкцию для продолжения.";
+"card.error.send_failed" = "Не удалось отправить инструкцию. Измените её и нажмите Enter для повтора.";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "Универсальный доступ";
+"perm.title.screen_recording" = "Запись экрана и системного звука";
+"perm.title.microphone" = "Микрофон";
+
+"perm.body.accessibility" = "Управление приложениями без снимков экрана.";
+"perm.body.screen_recording" = "Необязательно. Разрешает снимки экрана при необходимости. Запись не начнётся.";
+"perm.body.microphone" = "Необязательно. Голосовой ввод активен, только пока включён микрофон.";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "Перетащите значок в список.";
+"perm.drag.a11y_label" = "Local Operator Computer. Перетащите этот значок в список или нажмите Enter, чтобы показать в Finder.";
+
+/* Permission Status Lines */
+"perm.status.granted" = "Доступ предоставлен";
+"perm.status.granted_announcement" = "%@: Доступ предоставлен";
+"perm.status.a11y_granted" = "Предоставлен";
+"perm.status.pending_app" = "Затем включите Local Operator Computer.";
+"perm.status.pending_mic" = "Голос остаётся выключенным, пока вы его не включите.";
+"perm.status.denied_mic" = "Доступ к микрофону запрещён.";
+"perm.status.drop_rejected" = "Нажмите + под списком, чтобы добавить приложение.";
+"perm.status.restarting_tcc" = "Перезапуск только Local Operator Computer — основное приложение не закроется";
+"perm.status.open_pane_hint" = "Конфиденциальность и безопасность → %@.";
+"perm.status.still_off_after_restart" = "В настройках всё ещё выключено. Откройте их снова или завершите без снимков.";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "Разрешить микрофон";
+"perm.btn.mic_enabled" = "Микрофон включён";
+"perm.btn.open_mic_settings" = "Открыть настройки микрофона";
+"perm.btn.show_in_finder" = "Показать в Finder";
+"perm.btn.not_now" = "Не сейчас";
+"perm.btn.use_typing" = "Вводить текстом";
+"perm.btn.enable_screenshots" = "Включить снимки";
+"perm.btn.finish_setup" = "Завершить";
+"perm.btn.restart_companion" = "Перезапуск Local Operator Computer";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "Доступ предоставлен.";
+"perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Универсальный доступ», перетащите Local Operator Computer в список (или нажмите +) и включите его.";
+"perm.guide.screen_recording" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Запись экрана и системного звука», перетащите Local Operator Computer в список, включите его и разрешите перезапуск только для Local Operator Computer.";
+"perm.guide.microphone" = "Разрешите доступ к микрофону при запросе или включите Local Operator Computer в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Микрофон».";

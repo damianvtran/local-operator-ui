@@ -29,8 +29,8 @@ if args.contains("--lo-computer-probe") {
     exit(0)
 }
 
-// 2. `--render-qa-snapshots <dir>`: deterministic offscreen PNG generation for Wave 1 visual QA.
-//    Never orders any window on screen or steals focus!
+// 2. `--render-qa-snapshots <dir>`: deterministic offscreen PNG generation for visual QA.
+//    Runs strictly with `.prohibited` activation policy — NEVER orders any window on screen or steals focus!
 if let outDirPath = flagValue("--render-qa-snapshots") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -50,16 +50,41 @@ if let outDirPath = flagValue("--render-qa-snapshots") {
     }
 }
 
-// 3. Standard LSUIElement background companion daemon mode.
+// 3. `--verify-pill-editing`: 100% HEADLESS offscreen AppKit verification of D1 (PillTextField
+//    typing, field editor attachment, IME marked text, Enter submit, draft preservation/restore),
+//    D2 (1280x900 non-overlapping detached placement), D4 (ResponseCard NSAccessibility semantics),
+//    and D5 (RTL layout mirroring). NEVER orders any window on screen or steals focus!
+if args.contains("--verify-pill-editing") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let passed = MainActor.assumeIsolated {
+        QASnapshotRenderer.runHeadlessAppKitVerification()
+    }
+    exit(passed ? 0 : 1)
+}
+
+// 4. Standard LSUIElement background companion daemon mode.
+//    Starts on pure CoreFoundation `CFRunLoopRun()` WITHOUT initializing `NSApplication.shared`
+//    so idle/agent_tool daemons stay < 20 MB RSS; transparently transitions into `NSApplication.shared.run()`
+//    on the first authorized `direct_ui` HUD, global hotkey, or onboarding request.
+let isHeadless = args.contains("--headless")
 let options = CompanionLaunchOptions(
     configDirOverride: flagValue("--config-dir"),
     controlKeyOverride: flagValue("--control-key"),
+    controlKeyFileOverride: flagValue("--control-key-file"),
+    shortcutOverride: flagValue("--shortcut"),
+    disableHotkey: args.contains("--no-hotkey") || isHeadless,
     afterTCCRestart: args.contains("--after-tcc-restart"),
     openPermissionsWizard: args.contains("--permissions-wizard")
 )
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
 let delegate = CompanionAppDelegate(options: options)
-app.delegate = delegate
-app.run()
+if delegate.needsImmediateAppKit {
+    delegate.bootAppKitAndRun(headless: isHeadless)
+} else {
+    delegate.startDaemonServicesIfNeeded()
+    CFRunLoopRun()
+    if delegate.shouldTransitionToAppKit {
+        delegate.bootAppKitAndRun(headless: isHeadless)
+    }
+}

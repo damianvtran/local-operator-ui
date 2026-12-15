@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (Hindi (hi)) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "निर्देश इनपुट";
+"pill.placeholder.idle" = "पूछें या कोई निर्देश दें…";
+"pill.placeholder.listening" = "सुन रहा है…";
+"pill.placeholder.steer" = "इस काम को दिशा दें…";
+"pill.placeholder.sending" = "भेजा जा रहा है…";
+"pill.stop.task" = "काम रोकें";
+"pill.stop.speaking" = "बोलना रोकें";
+"pill.mic.a11y_label" = "लगातार सुनना";
+"pill.mic.a11y_off" = "बंद";
+"pill.mic.a11y_listening" = "चालू, सुन रहा है";
+"pill.mic.a11y_speech" = "चालू, बोलने की आवाज़ मिली";
+
+/* Direct Response Card */
+"card.a11y_label" = "सहायक का जवाब";
+"card.a11y_speaking" = "बोल रहा है";
+"card.status.sending" = "निर्देश भेजा जा रहा है…";
+"card.status.paused" = "रुका हुआ है। जारी रखने के लिए नया निर्देश दर्ज करें।";
+"card.error.send_failed" = "निर्देश भेजा नहीं जा सका। बदलाव करके फिर कोशिश करने के लिए Enter दबाएँ।";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "ऐक्सेसिबिलिटी";
+"perm.title.screen_recording" = "स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग";
+"perm.title.microphone" = "माइक्रोफ़ोन";
+
+"perm.body.accessibility" = "स्क्रीनशॉट लिए बिना ऐप्स नियंत्रित करें।";
+"perm.body.screen_recording" = "वैकल्पिक। ज़रूरत होने पर स्क्रीनशॉट की अनुमति दें। इससे रिकॉर्डिंग शुरू नहीं होगी।";
+"perm.body.microphone" = "वैकल्पिक। माइक्रोफ़ोन चालू करने पर ही आवाज़ सुनना चालू करें।";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "इस आइकन को सूची में खींचें।";
+"perm.drag.a11y_label" = "Local Operator Computer। इस आइकन को सूची में खींचें, या Finder में दिखाने के लिए Enter दबाएँ।";
+
+/* Permission Status Lines */
+"perm.status.granted" = "ऐक्सेस मिल गया";
+"perm.status.granted_announcement" = "%@: ऐक्सेस मिल गया";
+"perm.status.a11y_granted" = "अनुमति मिली";
+"perm.status.pending_app" = "फिर Local Operator Computer चालू करें।";
+"perm.status.pending_mic" = "जब तक आप चालू न करें, आवाज़ बंद रहती है।";
+"perm.status.denied_mic" = "माइक्रोफ़ोन ऐक्सेस अस्वीकार कर दिया गया।";
+"perm.status.drop_rejected" = "ऐप जोड़ने के लिए सूची के नीचे + इस्तेमाल करें।";
+"perm.status.restarting_tcc" = "केवल Local Operator Computer फिर से शुरू हो रहा है — आपका मुख्य ऐप खुला रहेगा";
+"perm.status.open_pane_hint" = "गोपनीयता और सुरक्षा → %@ खोलें।";
+"perm.status.still_off_after_restart" = "सिस्टम सेटिंग में अब भी बंद है। सेटिंग फिर खोलें या केवल ऐक्सेसिबिलिटी से पूरा करें।";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "माइक्रोफ़ोन की अनुमति दें";
+"perm.btn.mic_enabled" = "माइक्रोफ़ोन चालू है";
+"perm.btn.open_mic_settings" = "माइक्रोफ़ोन सेटिंग खोलें";
+"perm.btn.show_in_finder" = "Finder में दिखाएँ";
+"perm.btn.not_now" = "अभी नहीं";
+"perm.btn.use_typing" = "टाइपिंग इस्तेमाल करें";
+"perm.btn.enable_screenshots" = "स्क्रीनशॉट चालू करें";
+"perm.btn.finish_setup" = "सेटअप पूरा करें";
+"perm.btn.restart_companion" = "Local Operator Computer फिर से शुरू करें";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "ऐक्सेस मिल गया।";
+"perm.guide.accessibility" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → ऐक्सेसिबिलिटी खोलें, Local Operator Computer को सूची में खींचकर डालें (या + इस्तेमाल करें) और उसे चालू करें।";
+"perm.guide.screen_recording" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग खोलें, Local Operator Computer को सूची में खींचकर डालें, उसे चालू करें और केवल Local Operator Computer को फिर से शुरू होने की अनुमति दें।";
+"perm.guide.microphone" = "पूछे जाने पर माइक्रोफ़ोन ऐक्सेस की अनुमति दें, या सिस्टम सेटिंग → गोपनीयता और सुरक्षा → माइक्रोफ़ोन में Local Operator Computer चालू करें।";

@@ -15,7 +15,168 @@ public enum OnboardingStepDisplayState: Equatable, Sendable {
     case denied
 }
 
-/// Floating nonactivating `NSPanel` (`304 × 244`, radius `16`, padding `16`) docked beside System Settings.
+/// High-contrast primary button whose darkened teal gradient (`#00526B` → `#003E52`)
+/// guarantees `>= 8.5:1` white-text contrast even at the top edge (far above WCAG AA `4.5:1`
+/// and the `>= 5.5:1` remediation target), avoiding AppKit's bright accent upper highlight.
+public final class OnboardingActionButton: NSButton {
+    public enum Style {
+        case primary
+        case secondary
+    }
+
+    public var visualStyle: Style = .secondary {
+        didSet { needsDisplay = true }
+    }
+
+    private var isHovered = false
+    private var isPressedState = false
+    private var trackingAreaRef: NSTrackingArea?
+
+    public override var isFlipped: Bool { true }
+    public override var focusRingType: NSFocusRingType {
+        get { .none }
+        set {}
+    }
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        commonInit()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
+        isBordered = false
+        bezelStyle = .regularSquare
+        wantsLayer = true
+        font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressedState = false
+        needsDisplay = true
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isPressedState = true
+        needsDisplay = true
+        super.mouseDown(with: event)
+        isPressedState = false
+        needsDisplay = true
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        guard NSGraphicsContext.current != nil else { return }
+        let tokens = HUDPalette.tokens(for: effectiveAppearance)
+        let radius: CGFloat = 8
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+        let textColor: NSColor
+        switch visualStyle {
+        case .primary:
+            // Darkened upper/lower gradient: `#00526B` (top) -> `#003E52` (bottom).
+            // Luminance of `#00526B` is ~0.071 -> white text contrast ratio ~8.6:1 (>= 5.5:1).
+            let topHex: UInt32
+            let botHex: UInt32
+            if !isEnabled {
+                topHex = 0x2A3D45
+                botHex = 0x22323A
+            } else if isPressedState {
+                topHex = 0x004156
+                botHex = 0x003040
+            } else if isHovered {
+                topHex = 0x005C78
+                botHex = 0x00465C
+            } else {
+                topHex = 0x00526B
+                botHex = 0x003E52
+            }
+            if let gradient = NSGradient(starting: HUDPalette.hex(topHex), ending: HUDPalette.hex(botHex)) {
+                gradient.draw(in: path, angle: 90)
+            } else {
+                HUDPalette.hex(topHex).setFill()
+                path.fill()
+            }
+            HUDPalette.hex(0xFFFFFF, alpha: 0.14).setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
+            textColor = HUDPalette.hex(0xFFFFFF, alpha: isEnabled ? 1.0 : 0.65)
+
+        case .secondary:
+            let fill: NSColor
+            if !isEnabled {
+                fill = tokens.primaryInk.withAlphaComponent(0.05)
+            } else if isPressedState {
+                fill = tokens.primaryInk.withAlphaComponent(0.16)
+            } else if isHovered {
+                fill = tokens.primaryInk.withAlphaComponent(0.12)
+            } else {
+                fill = tokens.primaryInk.withAlphaComponent(0.08)
+            }
+            fill.setFill()
+            path.fill()
+            tokens.primaryInk.withAlphaComponent(tokens.isDark ? 0.14 : 0.12).setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
+            textColor = tokens.primaryInk.withAlphaComponent(isEnabled ? 1.0 : 0.55)
+        }
+
+        // Focus ring when focused via keyboard Tab.
+        if window?.firstResponder === self {
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: radius, yRadius: radius)
+            ring.lineWidth = 2.0
+            tokens.liveInk.setStroke()
+            ring.stroke()
+        }
+
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byTruncatingTail
+        let labelFont = NSFont.systemFont(ofSize: 13, weight: visualStyle == .primary ? .semibold : .medium)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: labelFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: para,
+        ]
+        let textH: CGFloat = 17
+        let drawRect = NSRect(
+            x: 8,
+            y: round((bounds.height - textH) / 2.0),
+            width: max(20, bounds.width - 16),
+            height: textH
+        )
+        (title as NSString).draw(in: drawRect, withAttributes: attrs)
+    }
+}
+
+/// Floating nonactivating `NSPanel` (`304 × 244`, radius `16`, padding `16`) docked beside System Settings
+/// or shown as a movable standalone/detached setup card (`isMovableByWindowBackground = true` when detached).
 public final class SystemSettingsAccessoryPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
@@ -33,9 +194,15 @@ public final class SystemSettingsAccessoryPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         level = .floating
-        isMovable = false
+        isMovable = true
+        isMovableByWindowBackground = true
         hidesOnDeactivate = false
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+    }
+
+    public func setDetachedMovable(_ movable: Bool) {
+        isMovable = movable
+        isMovableByWindowBackground = movable
     }
 
     public override func cancelOperation(_ sender: Any?) {
@@ -43,13 +210,9 @@ public final class SystemSettingsAccessoryPanel: NSPanel {
     }
 }
 
-/// Content stack view for `SystemSettingsAccessoryWindow` matching Native UX Spec §3 verbatim:
-/// - Width `304`, height `244` (grows vertically if wrapped text requires more height), padding `16`, inner width `272`:
-///   - `y: 16, h: 24`: Full-width 15 semibold title (`Accessibility`, `Screen & System Audio Recording`, `Microphone`)
-///   - `y: 48, h: 36`: 13 regular / 18 line height, two lines explaining why
-///   - `y: 96, h: 64`: `DraggableApplicationView` (`272 × 64`, radius `12`) or Microphone native request button
-///   - `y: 168, h: 16`: 12 regular guidance or checkmark + `Access granted` (or TCC restart message)
-///   - `y: 196, h: 32`: Action buttons (`Show in Finder` + `Not now`, or post-grant next action)
+/// Content stack view for `SystemSettingsAccessoryWindow` matching Native UX Spec §3 verbatim,
+/// built with Auto Layout (`leadingAnchor`/`trailingAnchor`) for full RTL (`ur`) mirroring,
+/// localized strings (`L10n`), and WCAG AA/AAA high-contrast primary button (`OnboardingActionButton`).
 public final class SystemSettingsAccessoryContentView: NSView {
     public static let nominalWidth: CGFloat = 304
     public static let nominalHeight: CGFloat = 244
@@ -62,16 +225,25 @@ public final class SystemSettingsAccessoryContentView: NSView {
     public var onShowInFinder: (() -> Void)?
     public var onSecondaryAction: (() -> Void)?
     public var onPrimaryAction: (() -> Void)?
+    public var onRestartCompanion: (() -> Void)?
     public var onDropRejected: (() -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let bodyLabel = NSTextField(wrappingLabelWithString: "")
-    public let dragTile = DraggableApplicationView(frame: NSRect(x: 16, y: 96, width: 272, height: 64))
-    private let micRequestButton = NSButton(title: "Allow Microphone", target: nil, action: nil)
+    public let dragTile = DraggableApplicationView(frame: .zero)
+    private let micRequestButton = OnboardingActionButton(frame: .zero)
     private let statusIconView = NSImageView(frame: .zero)
-    private let statusLabel = NSTextField(labelWithString: "")
-    private let leadingButton = NSButton(title: "", target: nil, action: nil)
-    private let trailingButton = NSButton(title: "", target: nil, action: nil)
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    public let leadingButton = OnboardingActionButton(frame: .zero)
+    public let trailingButton = OnboardingActionButton(frame: .zero)
+
+    private var bodyHeightConstraint: NSLayoutConstraint?
+    private var statusHeightConstraint: NSLayoutConstraint?
+    private var statusLabelLeadingWithIcon: NSLayoutConstraint?
+    private var statusLabelLeadingNoIcon: NSLayoutConstraint?
+    private var trailingFullWidthLeading: NSLayoutConstraint?
+    private var trailingSplitLeading: NSLayoutConstraint?
+    private var leadingWidthConstraint: NSLayoutConstraint?
 
     private var currentStep: OnboardingStep = .accessibility
     private var currentState: OnboardingStepDisplayState = .pending(statusHint: nil)
@@ -90,16 +262,21 @@ public final class SystemSettingsAccessoryContentView: NSView {
     }
 
     private func setupViews() {
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
+        titleLabel.alignment = .natural
         addSubview(titleLabel)
 
+        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         bodyLabel.maximumNumberOfLines = 3
         bodyLabel.lineBreakMode = .byWordWrapping
+        bodyLabel.alignment = .natural
         addSubview(bodyLabel)
 
+        dragTile.translatesAutoresizingMaskIntoConstraints = false
         dragTile.onDropRejected = { [weak self] in
             self?.onDropRejected?()
         }
@@ -108,33 +285,99 @@ public final class SystemSettingsAccessoryContentView: NSView {
         }
         addSubview(dragTile)
 
-        micRequestButton.bezelStyle = .rounded
-        micRequestButton.controlSize = .large
+        micRequestButton.translatesAutoresizingMaskIntoConstraints = false
+        micRequestButton.visualStyle = .primary
         micRequestButton.target = self
         micRequestButton.action = #selector(handlePrimaryButton)
         micRequestButton.isHidden = true
         addSubview(micRequestButton)
 
+        statusIconView.translatesAutoresizingMaskIntoConstraints = false
         statusIconView.imageScaling = .scaleProportionallyDown
         statusIconView.isHidden = true
         addSubview(statusIconView)
 
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.maximumNumberOfLines = 2
+        statusLabel.alignment = .natural
         addSubview(statusLabel)
 
-        leadingButton.bezelStyle = .rounded
-        leadingButton.controlSize = .regular
+        leadingButton.translatesAutoresizingMaskIntoConstraints = false
+        leadingButton.visualStyle = .secondary
         leadingButton.target = self
         leadingButton.action = #selector(handleLeadingButton)
         addSubview(leadingButton)
 
-        trailingButton.bezelStyle = .rounded
-        trailingButton.controlSize = .regular
+        trailingButton.translatesAutoresizingMaskIntoConstraints = false
+        trailingButton.visualStyle = .secondary
         trailingButton.target = self
         trailingButton.action = #selector(handleTrailingButton)
         addSubview(trailingButton)
+
+        let bodyH = bodyLabel.heightAnchor.constraint(equalToConstant: 36)
+        let statusH = statusLabel.heightAnchor.constraint(equalToConstant: 16)
+        let statusWithIcon = statusLabel.leadingAnchor.constraint(equalTo: statusIconView.trailingAnchor, constant: 4)
+        let statusNoIcon = statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding)
+        let trailingFull = trailingButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding)
+        let trailingSplit = trailingButton.leadingAnchor.constraint(equalTo: leadingButton.trailingAnchor, constant: 8)
+        let leadingW = leadingButton.widthAnchor.constraint(equalToConstant: 148)
+
+        bodyHeightConstraint = bodyH
+        statusHeightConstraint = statusH
+        statusLabelLeadingWithIcon = statusWithIcon
+        statusLabelLeadingNoIcon = statusNoIcon
+        trailingFullWidthLeading = trailingFull
+        trailingSplitLeading = trailingSplit
+        leadingWidthConstraint = leadingW
+
+        NSLayoutConstraint.activate([
+            // 1. Title: y = 16, h = 24
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            titleLabel.heightAnchor.constraint(equalToConstant: 24),
+
+            // 2. Body: y = 48 (8 pt below title), h >= 36
+            bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            bodyH,
+
+            // 3. Center interactive slot: 12 pt below body, h = 64
+            dragTile.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            dragTile.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            dragTile.topAnchor.constraint(equalTo: bodyLabel.bottomAnchor, constant: 12),
+            dragTile.heightAnchor.constraint(equalToConstant: 64),
+
+            micRequestButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            micRequestButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            micRequestButton.centerYAnchor.constraint(equalTo: dragTile.centerYAnchor),
+            micRequestButton.heightAnchor.constraint(equalToConstant: 36),
+
+            // 4. Status row: 8 pt below dragTile, h >= 16
+            statusIconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            statusIconView.topAnchor.constraint(equalTo: dragTile.bottomAnchor, constant: 9),
+            statusIconView.widthAnchor.constraint(equalToConstant: 14),
+            statusIconView.heightAnchor.constraint(equalToConstant: 14),
+
+            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            statusLabel.topAnchor.constraint(equalTo: dragTile.bottomAnchor, constant: 8),
+            statusH,
+            statusNoIcon,
+
+            // 5. Action row: 12 pt below status row, h = 32
+            leadingButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            leadingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            leadingButton.heightAnchor.constraint(equalToConstant: 32),
+            leadingW,
+
+            trailingButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            trailingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            trailingButton.heightAnchor.constraint(equalToConstant: 32),
+            trailingSplit,
+        ])
 
         applyLayoutAndCopy()
     }
@@ -157,17 +400,12 @@ public final class SystemSettingsAccessoryContentView: NSView {
                 element: self,
                 notification: .announcementRequested,
                 userInfo: [
-                    .announcement: "\(Self.title(for: step)): Access granted",
+                    .announcement: L10n.f("perm.status.granted_announcement", Self.title(for: step)),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,
                 ]
             )
         }
         return requiredHeight
-    }
-
-    public override func layout() {
-        super.layout()
-        _ = applyLayoutAndCopy()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -178,18 +416,22 @@ public final class SystemSettingsAccessoryContentView: NSView {
     @discardableResult
     private func applyLayoutAndCopy() -> CGFloat {
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
+        let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
+        let textAlignment: NSTextAlignment = isRTL ? .right : .left
 
-        // 1. Title: y = 16, h = 24, full width 272 (no competing badge).
+        // 1. Title: y = 16, h = 24
         titleLabel.stringValue = Self.title(for: currentStep)
         titleLabel.textColor = tokens.primaryInk
-        titleLabel.frame = NSRect(x: Self.padding, y: 16, width: Self.contentWidth, height: 24)
+        titleLabel.alignment = textAlignment
 
-        // 2. Body: y = 48, h >= 36 (13 regular / 18 line height).
+        // 2. Body: y = 48, h >= 36
         let bodyStr = Self.explanation(for: currentStep)
         let para = NSMutableParagraphStyle()
         para.minimumLineHeight = 18
         para.maximumLineHeight = 18
         para.lineBreakMode = .byWordWrapping
+        para.alignment = textAlignment
+        para.baseWritingDirection = isRTL ? .rightToLeft : .leftToRight
         bodyLabel.attributedStringValue = NSAttributedString(
             string: bodyStr,
             attributes: [
@@ -198,131 +440,146 @@ public final class SystemSettingsAccessoryContentView: NSView {
                 .paragraphStyle: para,
             ]
         )
+        statusLabel.alignment = textAlignment
         let bodyMeasured = bodyLabel.attributedStringValue.boundingRect(
             with: NSSize(width: Self.contentWidth, height: 72),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         ).height
         let bodyHeight = max(36, ceil(bodyMeasured))
-        bodyLabel.frame = NSRect(x: Self.padding, y: 48, width: Self.contentWidth, height: bodyHeight)
+        bodyHeightConstraint?.constant = bodyHeight
 
-        let extraY = bodyHeight - 36
-
-        // 3. Center interactive slot: y = 96 + extraY, h = 64.
-        let slotY = 96 + extraY
+        // 3. Center interactive slot
         if currentStep == .microphone {
             dragTile.isHidden = true
             micRequestButton.isHidden = false
-            micRequestButton.frame = NSRect(x: Self.padding, y: slotY + 14, width: Self.contentWidth, height: 36)
             switch currentState {
             case .granted:
-                micRequestButton.title = "Microphone enabled"
+                micRequestButton.title = L10n.t("perm.btn.mic_enabled")
+                micRequestButton.visualStyle = .secondary
                 micRequestButton.isEnabled = false
             case .denied:
-                micRequestButton.title = "Open Microphone Settings"
+                micRequestButton.title = L10n.t("perm.btn.open_mic_settings")
+                micRequestButton.visualStyle = .primary
                 micRequestButton.isEnabled = true
             case .pending, .restartingForTCC:
-                micRequestButton.title = "Allow Microphone"
+                micRequestButton.title = L10n.t("perm.btn.allow_mic")
+                micRequestButton.visualStyle = .primary
                 micRequestButton.isEnabled = true
             }
         } else {
             dragTile.isHidden = false
             micRequestButton.isHidden = true
-            dragTile.frame = NSRect(x: Self.padding, y: slotY, width: Self.contentWidth, height: 64)
             dragTile.isEnabled = (currentState != .granted && currentState != .restartingForTCC)
         }
 
-        // 4. Status line: y = 168 + extraY, h >= 16.
-        let statusY = 168 + extraY
+        // 4. Status line
         var statusHeight: CGFloat = 16
         switch currentState {
         case .granted:
             statusIconView.isHidden = false
             let symCfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-            let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Granted")?
+            let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: L10n.t("perm.status.a11y_granted"))?
                 .withSymbolConfiguration(symCfg)
             statusIconView.image = check
             statusIconView.contentTintColor = tokens.liveInk
-            statusIconView.frame = NSRect(x: Self.padding, y: statusY + 1, width: 14, height: 14)
+            statusLabelLeadingNoIcon?.isActive = false
+            statusLabelLeadingWithIcon?.isActive = true
 
-            statusLabel.stringValue = "Access granted"
+            statusLabel.stringValue = L10n.t("perm.status.granted")
             statusLabel.textColor = tokens.liveInk
-            statusLabel.frame = NSRect(x: Self.padding + 18, y: statusY, width: Self.contentWidth - 18, height: 16)
 
         case .restartingForTCC:
             statusIconView.isHidden = true
-            // Exact required copy per Native UX Spec §3:
-            statusLabel.stringValue = "Restarting Local Operator Computer only — your main app stays open"
+            statusLabelLeadingWithIcon?.isActive = false
+            statusLabelLeadingNoIcon?.isActive = true
+            statusLabel.stringValue = L10n.t("perm.status.restarting_tcc")
             statusLabel.textColor = tokens.primaryInk
-            let h = ceil((statusLabel.stringValue as NSString).boundingRect(
-                with: NSSize(width: Self.contentWidth, height: 40),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .regular)]
-            ).height)
-            statusHeight = max(16, h)
-            statusLabel.frame = NSRect(x: Self.padding, y: statusY, width: Self.contentWidth, height: statusHeight)
+            statusHeight = measureStatusHeight(statusLabel.stringValue)
 
         case .denied:
             statusIconView.isHidden = true
+            statusLabelLeadingWithIcon?.isActive = false
+            statusLabelLeadingNoIcon?.isActive = true
             statusLabel.stringValue = currentStep == .microphone
-                ? "Microphone access was denied."
-                : "Use + below the list to add the app."
+                ? L10n.t("perm.status.denied_mic")
+                : L10n.t("perm.status.drop_rejected")
             statusLabel.textColor = tokens.hintInk
-            statusLabel.frame = NSRect(x: Self.padding, y: statusY, width: Self.contentWidth, height: 16)
+            statusHeight = measureStatusHeight(statusLabel.stringValue)
 
         case let .pending(hint):
             statusIconView.isHidden = true
+            statusLabelLeadingWithIcon?.isActive = false
+            statusLabelLeadingNoIcon?.isActive = true
             let defaultHint = currentStep == .microphone
-                ? "Voice stays off unless you turn it on."
-                : "Then turn on Local Operator Computer."
+                ? L10n.t("perm.status.pending_mic")
+                : L10n.t("perm.status.pending_app")
             statusLabel.stringValue = hint ?? defaultHint
             statusLabel.textColor = tokens.hintInk
-            let h = ceil((statusLabel.stringValue as NSString).boundingRect(
-                with: NSSize(width: Self.contentWidth, height: 40),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .regular)]
-            ).height)
-            statusHeight = max(16, h)
-            statusLabel.frame = NSRect(x: Self.padding, y: statusY, width: Self.contentWidth, height: statusHeight)
+            statusHeight = measureStatusHeight(statusLabel.stringValue)
         }
+        statusHeightConstraint?.constant = statusHeight
 
-        // 5. Action row: y = 196 + extraY + max(0, statusHeight - 16), h = 32.
-        let actionsY = 196 + extraY + max(0, statusHeight - 16)
-        configureActionButtons(y: actionsY)
+        // 5. Action row
+        configureActionButtons()
 
-        return max(Self.nominalHeight, actionsY + 32 + Self.padding)
+        // 16 top + 24 title + 8 gap + bodyHeight + 12 gap + 64 slot + 8 gap + statusHeight + 12 gap + 32 buttons + 16 bottom
+        let total = 16 + 24 + 8 + bodyHeight + 12 + 64 + 8 + statusHeight + 12 + 32 + 16
+        return max(Self.nominalHeight, total)
     }
 
-    private func configureActionButtons(y: CGFloat) {
-        let gap: CGFloat = 8
-        let halfW = (Self.contentWidth - gap) / 2.0
+    private func measureStatusHeight(_ text: String) -> CGFloat {
+        let h = ceil((text as NSString).boundingRect(
+            with: NSSize(width: Self.contentWidth, height: 40),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .regular)]
+        ).height)
+        return max(16, h)
+    }
 
+    private func configureActionButtons() {
         switch (currentStep, currentState) {
         case (.accessibility, .granted):
             leadingButton.isHidden = false
             trailingButton.isHidden = false
-            leadingButton.title = "Enable screenshots"
+            leadingButton.title = L10n.t("perm.btn.enable_screenshots")
+            leadingButton.visualStyle = .secondary
             leadingButton.keyEquivalent = ""
-            trailingButton.title = "Finish setup"
+            trailingButton.title = L10n.t("perm.btn.finish_setup")
+            trailingButton.visualStyle = .primary
             trailingButton.keyEquivalent = "\r"
-            leadingButton.frame = NSRect(x: Self.padding, y: y, width: 152, height: 32)
-            trailingButton.frame = NSRect(x: Self.padding + 160, y: y, width: 112, height: 32)
+            leadingWidthConstraint?.constant = 152
+            trailingFullWidthLeading?.isActive = false
+            trailingSplitLeading?.isActive = true
 
         case (.screenRecording, .granted), (.microphone, .granted):
             leadingButton.isHidden = true
             trailingButton.isHidden = false
-            trailingButton.title = "Finish setup"
+            trailingButton.title = L10n.t("perm.btn.finish_setup")
+            trailingButton.visualStyle = .primary
             trailingButton.keyEquivalent = "\r"
-            trailingButton.frame = NSRect(x: Self.padding, y: y, width: Self.contentWidth, height: 32)
+            trailingSplitLeading?.isActive = false
+            trailingFullWidthLeading?.isActive = true
 
         case (.microphone, .denied):
-            leadingButton.isHidden = false
+            // Single primary CTA lives in `micRequestButton` ("Open Microphone Settings");
+            // bottom row offers ONLY the secondary "Use typing" action (no duplicate Settings button!).
+            leadingButton.isHidden = true
             trailingButton.isHidden = false
-            leadingButton.title = "Open Microphone Settings"
-            leadingButton.keyEquivalent = ""
-            trailingButton.title = "Use typing"
+            trailingButton.title = L10n.t("perm.btn.use_typing")
+            trailingButton.visualStyle = .secondary
             trailingButton.keyEquivalent = ""
-            leadingButton.frame = NSRect(x: Self.padding, y: y, width: 176, height: 32)
-            trailingButton.frame = NSRect(x: Self.padding + 184, y: y, width: 88, height: 32)
+            trailingSplitLeading?.isActive = false
+            trailingFullWidthLeading?.isActive = true
+
+        case (.microphone, .pending):
+            // Primary "Allow Microphone" button lives in the center slot; bottom row offers ONLY "Not now".
+            leadingButton.isHidden = true
+            trailingButton.isHidden = false
+            trailingButton.title = L10n.t("perm.btn.not_now")
+            trailingButton.visualStyle = .secondary
+            trailingButton.keyEquivalent = ""
+            trailingSplitLeading?.isActive = false
+            trailingFullWidthLeading?.isActive = true
 
         case (_, .restartingForTCC):
             leadingButton.isHidden = true
@@ -331,20 +588,21 @@ public final class SystemSettingsAccessoryContentView: NSView {
         default:
             leadingButton.isHidden = false
             trailingButton.isHidden = false
-            leadingButton.title = (currentStep == .microphone) ? "Open Settings" : "Show in Finder"
+            leadingButton.title = L10n.t("perm.btn.show_in_finder")
+            leadingButton.visualStyle = .secondary
             leadingButton.keyEquivalent = ""
-            trailingButton.title = "Not now"
+            trailingButton.title = L10n.t("perm.btn.not_now")
+            trailingButton.visualStyle = .secondary
             trailingButton.keyEquivalent = ""
-            leadingButton.frame = NSRect(x: Self.padding, y: y, width: halfW + 16, height: 32)
-            trailingButton.frame = NSRect(x: Self.padding + halfW + 16 + gap, y: y, width: halfW - 16, height: 32)
+            leadingWidthConstraint?.constant = 148
+            trailingFullWidthLeading?.isActive = false
+            trailingSplitLeading?.isActive = true
         }
     }
 
     @objc private func handleLeadingButton() {
         switch (currentStep, currentState) {
         case (.accessibility, .granted):
-            onPrimaryAction?()
-        case (.microphone, .denied):
             onPrimaryAction?()
         default:
             onShowInFinder?()
@@ -361,20 +619,17 @@ public final class SystemSettingsAccessoryContentView: NSView {
 
     public static func title(for step: OnboardingStep) -> String {
         switch step {
-        case .accessibility: return "Accessibility"
-        case .screenRecording: return "Screen & System Audio Recording"
-        case .microphone: return "Microphone"
+        case .accessibility: return L10n.t("perm.title.accessibility")
+        case .screenRecording: return L10n.t("perm.title.screen_recording")
+        case .microphone: return L10n.t("perm.title.microphone")
         }
     }
 
     public static func explanation(for step: OnboardingStep) -> String {
         switch step {
-        case .accessibility:
-            return "Control apps without taking screenshots."
-        case .screenRecording:
-            return "Optional. Allow screenshots when needed. This won’t start a recording."
-        case .microphone:
-            return "Optional. Enable voice listening only when you turn on the mic."
+        case .accessibility: return L10n.t("perm.body.accessibility")
+        case .screenRecording: return L10n.t("perm.body.screen_recording")
+        case .microphone: return L10n.t("perm.body.microphone")
         }
     }
 }

@@ -44,6 +44,7 @@ public final class PillWindowController {
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
+    public var onFrameChanged: ((NSRect) -> Void)?
 
     private var panel: PillPanel?
     private var glassSurface: NativeGlassSurfaceView?
@@ -60,6 +61,10 @@ public final class PillWindowController {
 
     public var currentFrame: NSRect? {
         panel?.frame
+    }
+
+    public var inputField: PillTextField? {
+        rowView?.inputField
     }
 
     public init() {
@@ -96,6 +101,7 @@ public final class PillWindowController {
         } else {
             panel?.setFrame(frame, display: true)
         }
+        onFrameChanged?(frame)
 
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
 
@@ -130,8 +136,19 @@ public final class PillWindowController {
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
     }
 
+    public func setSendingDraft(_ sending: Bool) {
+        rowView?.setSendingDraft(sending)
+    }
+
     public func clearDraft() {
         rowView?.clearDraftAfterAcceptance()
+    }
+
+    public func restoreDraft(_ draft: String, focusField: Bool = true) {
+        rowView?.restoreDraftAfterRejection(draft)
+        if focusField, let field = rowView?.inputField {
+            panel?.makeFirstResponder(field)
+        }
     }
 
     /// Pure geometry helper computing exact AppKit frame per Native UX Spec §1:
@@ -152,6 +169,7 @@ public final class PillWindowController {
     }
 
     private func buildPanel(frame: NSRect) {
+        Self.ensureStandardEditMenuInstalled()
         let p = PillPanel(contentRect: frame)
         let surface = NativeGlassSurfaceView(
             frame: NSRect(origin: .zero, size: frame.size),
@@ -174,6 +192,27 @@ public final class PillWindowController {
         self.rowView = row
     }
 
+    /// Installs a minimal Edit menu once so AppKit's field editor natively supports
+    /// `⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`, and `⇧⌘Z` in this `LSUIElement` `.accessory` app.
+    private static func ensureStandardEditMenuInstalled() {
+        guard NSApp.mainMenu == nil else { return }
+        let mainMenu = NSMenu()
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
+
     private func selectSummonScreen() -> NSScreen {
         let mouse = NSEvent.mouseLocation
         if let underMouse = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
@@ -183,7 +222,7 @@ public final class PillWindowController {
     }
 
     @objc private func handleScreenParametersChanged() {
-        guard let panel, panel.isVisible else { return }
+        guard let panel else { return }
         let targetScreen: NSScreen
         if let pinnedID = pinnedScreenID,
            let matched = NSScreen.screens.first(where: { Self.displayID(for: $0) == pinnedID })
@@ -193,7 +232,11 @@ public final class PillWindowController {
             targetScreen = NSScreen.main ?? NSScreen.screens.first!
             pinnedScreenID = Self.displayID(for: targetScreen)
         }
-        panel.setFrame(Self.computePillFrame(for: targetScreen), display: true)
+        let updatedFrame = Self.computePillFrame(for: targetScreen)
+        panel.setFrame(updatedFrame, display: panel.isVisible)
+        if panel.isVisible {
+            onFrameChanged?(updatedFrame)
+        }
     }
 
     @objc private func handleAccessibilityDisplayChanged() {

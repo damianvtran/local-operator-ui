@@ -41,7 +41,10 @@ import {
 	BACKEND_STATUS_CHANNEL,
 	BACKEND_STATUS_EVENT,
 } from "../shared/backend-status";
-import { COMPUTER_IPC_CHANNELS } from "../shared/computer-use";
+import {
+	COMPUTER_IPC_CHANNELS,
+	COMPUTER_PRODUCT_NAME,
+} from "../shared/computer-use";
 import {
 	type DirectoryListing,
 	EXTERNAL_OPEN_REFUSED_CHANNEL,
@@ -908,6 +911,62 @@ function createApplicationMenu(): void {
 							target.webContents.getZoomFactor() - 0.1,
 						);
 					},
+				},
+				{ type: "separator" as const },
+				{
+					id: "app-computer",
+					label: COMPUTER_PRODUCT_NAME,
+					submenu: [
+						{
+							id: "app-computer-open",
+							label: t("ui.command_palette.command_palette.open"),
+							click: () => {
+								if (hotkeysAllowed(windowLaunch.mode)) {
+									void computerHost?.showHud("desktop-ui").catch(() => {});
+								}
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"open-pill",
+									);
+								}
+							},
+						},
+						{
+							id: "app-computer-permissions",
+							label: t("ui.browser.extensions.details_permissions"),
+							click: () => {
+								if (hotkeysAllowed(windowLaunch.mode)) {
+									void computerHost
+										?.openPermissionsGuide({
+											permission: "accessibility",
+											open: true,
+										})
+										.catch(() => {});
+								}
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"permissions",
+									);
+								}
+							},
+						},
+						{
+							id: "app-computer-shortcuts",
+							label: t(
+								"ui.settings.navigation.settings_sidebar.keyboard_shortcuts",
+							),
+							click: () => {
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"shortcuts",
+									);
+								}
+							},
+						},
+					],
 				},
 				{ type: "separator" as const },
 				{ role: "togglefullscreen" },
@@ -4338,15 +4397,19 @@ app
 				error: (line, err) => logger.error(line, LogFileType.BACKEND, err),
 			},
 			onStatusChange: (status) => {
-				for (const window of BrowserWindow.getAllWindows()) {
-					if (window.isDestroyed()) continue;
-					window.webContents.send(COMPUTER_IPC_CHANNELS.statusChanged, status);
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.statusChanged,
+						status,
+					);
 				}
 			},
 			onShortcutChange: (state) => {
-				for (const window of BrowserWindow.getAllWindows()) {
-					if (window.isDestroyed()) continue;
-					window.webContents.send(COMPUTER_IPC_CHANNELS.shortcutChanged, state);
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.shortcutChanged,
+						state,
+					);
 				}
 			},
 		});

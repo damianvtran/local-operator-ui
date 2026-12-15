@@ -141,10 +141,18 @@ public final class InputEngine: @unchecked Sendable {
     public func execute(
         context: AuthenticatedRequestContext,
         action: ComputerAction,
-        settle: SettleMode
+        settle: SettleMode,
+        requestedTarget: Target? = nil,
+        returnDiff: Bool = false
     ) async throws -> ActionReceipt {
-        let lease = try validateLeaseAndSafety(context: context, action: action)
-        return try await executeSingleValidated(lease: lease, action: action, settle: settle)
+        let lease = try validateLeaseAndSafety(context: context, action: action, requestedTarget: requestedTarget)
+        return try await executeSingleValidated(
+            lease: lease,
+            action: action,
+            settle: settle,
+            requestedTarget: requestedTarget,
+            returnDiff: returnDiff
+        )
     }
 
     /// Executes an ordered batch, stopping immediately on the first error and re-checking
@@ -153,16 +161,31 @@ public final class InputEngine: @unchecked Sendable {
     public func executeBatch(
         context: AuthenticatedRequestContext,
         actions: [ComputerAction],
-        settle: SettleMode
+        settle: SettleMode,
+        requestedTarget: Target? = nil,
+        returnDiff: Bool = false
     ) async throws -> BatchResult {
         var receipts: [ActionReceipt] = []
         receipts.reserveCapacity(actions.count)
+        var lastLease: LeaseInfo?
 
         for (index, action) in actions.enumerated() {
             do {
-                let lease = try validateLeaseAndSafety(context: context, action: action)
-                let stepSettle: SettleMode = (index == actions.count - 1) ? settle : .none
-                let receipt = try await executeSingleValidated(lease: lease, action: action, settle: stepSettle)
+                let lease = try validateLeaseAndSafety(
+                    context: context,
+                    action: action,
+                    requestedTarget: requestedTarget
+                )
+                lastLease = lease
+                let isLast = (index == actions.count - 1)
+                let stepSettle: SettleMode = isLast ? settle : .none
+                let receipt = try await executeSingleValidated(
+                    lease: lease,
+                    action: action,
+                    settle: stepSettle,
+                    requestedTarget: requestedTarget,
+                    returnDiff: false
+                )
                 receipts.append(receipt)
             } catch let apiErr as ComputerAPIError {
                 throw wrapBatchFailure(
@@ -198,11 +221,19 @@ public final class InputEngine: @unchecked Sendable {
             }
         }
 
+        let postObs: ObservationResult?
+        if returnDiff, let lease = lastLease, let lastAction = actions.last {
+            postObs = buildPostDiffObservation(target: lease.target, baseObservationId: lastAction.observationId)
+        } else {
+            postObs = nil
+        }
+
         return BatchResult(
             receipts: receipts,
             completed: receipts.count,
             failedIndex: nil,
-            remaining: 0
+            remaining: 0,
+            postObservation: postObs
         )
     }
 
@@ -210,13 +241,28 @@ public final class InputEngine: @unchecked Sendable {
 
     private func validateLeaseAndSafety(
         context: AuthenticatedRequestContext,
-        action: ComputerAction
+        action: ComputerAction,
+        requestedTarget: Target?
     ) throws -> LeaseInfo {
         let lease = try leaseManager.validateLease(
             leaseId: context.leaseId,
             sessionId: context.sessionId,
             requiredMode: .input
         )
+
+        // Cross-check optional explicit `target` against the active lease target.
+        if let requestedTarget {
+            let appMatches = (requestedTarget.appId == lease.target.appId)
+            let windowMatches = (requestedTarget.windowId == nil || lease.target.windowId == nil || requestedTarget.windowId == lease.target.windowId)
+            guard appMatches && windowMatches else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: "Requested target '\(requestedTarget.appId)' does not match active lease target '\(lease.target.appId)'.",
+                    retryable: false
+                )
+            }
+        }
 
         guard AXIsProcessTrusted() else {
             throw ComputerAPIError(
@@ -230,7 +276,7 @@ public final class InputEngine: @unchecked Sendable {
         let target = lease.target
         let isKeyboardAction: Bool
         switch action {
-        case .type, .key, .pasteText:
+        case .type, .key, .pasteText, .axAction(_, _, .setValue, _):
             isKeyboardAction = true
         default:
             isKeyboardAction = false
@@ -270,7 +316,9 @@ public final class InputEngine: @unchecked Sendable {
     private func executeSingleValidated(
         lease: LeaseInfo,
         action: ComputerAction,
-        settle: SettleMode
+        settle: SettleMode,
+        requestedTarget: Target?,
+        returnDiff: Bool
     ) async throws -> ActionReceipt {
         let startTime = Date()
         let beforeSig = (settle != .none) ? axEngine.currentTreeSignature(for: lease.target) : nil
@@ -284,7 +332,8 @@ public final class InputEngine: @unchecked Sendable {
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
-                y: y
+                y: y,
+                expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
             try performClick(at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
@@ -294,7 +343,8 @@ public final class InputEngine: @unchecked Sendable {
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
-                y: y
+                y: y,
+                expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
             try performClick(at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
@@ -304,13 +354,15 @@ public final class InputEngine: @unchecked Sendable {
                 observationId: observationId,
                 frameId: frameId,
                 x: startX,
-                y: startY
+                y: startY,
+                expectedTarget: requestedTarget ?? lease.target
             )
             let (endNative, endDesktop) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: endX,
-                y: endY
+                y: endY,
+                expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = endNative
             try await performDrag(
@@ -327,7 +379,8 @@ public final class InputEngine: @unchecked Sendable {
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
-                y: y
+                y: y,
+                expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
             try performScroll(at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
@@ -353,19 +406,51 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         // Optional settle wait
+        var didSettle = false
         if settle != .none {
-            try await settleAfterAction(lease: lease, mode: settle, priorSignature: beforeSig)
+            didSettle = try await settleAfterAction(lease: lease, mode: settle, priorSignature: beforeSig)
         }
 
-        let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000.0)
+        let postObs: ObservationResult? = returnDiff
+            ? buildPostDiffObservation(target: lease.target, baseObservationId: action.observationId)
+            : nil
+
+        let elapsedMs = max(0.0, Date().timeIntervalSince(startTime) * 1000.0)
         return ActionReceipt(
             actionKind: action.kind,
             observationId: action.observationId,
             ok: true,
-            elapsedMs: max(0, elapsedMs),
+            elapsedMs: elapsedMs,
             resolvedPoint: resolvedPoint,
             targetRef: targetRef,
-            settled: settle.rawValue
+            settled: didSettle,
+            settleMode: settle.rawValue,
+            newObservationId: postObs?.observationId,
+            postObservation: postObs
+        )
+    }
+
+    private func buildPostDiffObservation(target: Target, baseObservationId: String) -> ObservationResult? {
+        let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        guard let axRes = try? axEngine.observeAX(
+            target: target,
+            observationId: obsId,
+            mode: .axDiff,
+            baseObservationId: baseObservationId,
+            maxDepth: 10,
+            lineBudget: 400
+        ) else {
+            return nil
+        }
+        return ObservationResult(
+            observationId: obsId,
+            target: target,
+            capturedAt: Date().timeIntervalSince1970,
+            mode: .axDiff,
+            tree: axRes.tree,
+            frame: nil,
+            windowTitle: axRes.windowTitle,
+            secureInput: IsSecureEventInputEnabled()
         )
     }
 
@@ -375,14 +460,23 @@ public final class InputEngine: @unchecked Sendable {
         observationId: String,
         frameId: String,
         x: Int,
-        y: Int
+        y: Int,
+        expectedTarget: Target
     ) throws -> (PixelPoint, CGPoint) {
         guard let meta = captureEngine.lookupFrame(observationId: observationId, frameId: frameId) else {
             throw ComputerAPIError(
                 httpStatus: 409,
-                code: "stale_frame",
+                code: "stale_observation",
                 message: "Frame '\(frameId)' for observation '\(observationId)' was not found; capture a fresh observation first.",
                 retryable: true
+            )
+        }
+        if meta.target.appId != expectedTarget.appId {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_observation",
+                message: "Frame '\(frameId)' belongs to '\(meta.target.appId)', not target '\(expectedTarget.appId)'.",
+                retryable: false
             )
         }
         do {
@@ -392,7 +486,7 @@ public final class InputEngine: @unchecked Sendable {
         } catch let geoErr as FrameGeometryError {
             throw ComputerAPIError(
                 httpStatus: 400,
-                code: "coordinate_out_of_bounds",
+                code: "out_of_bounds",
                 message: geoErr.localizedDescription
             )
         }
@@ -691,17 +785,18 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private func settleAfterAction(lease: LeaseInfo, mode: SettleMode, priorSignature: String?) async throws {
+    private func settleAfterAction(lease: LeaseInfo, mode: SettleMode, priorSignature: String?) async throws -> Bool {
         switch mode {
         case .none:
-            return
+            return false
         case .change:
             let deadline = Date().addingTimeInterval(1.0)
             while Date() < deadline {
                 let current = axEngine.currentTreeSignature(for: lease.target)
-                if current != priorSignature { return }
+                if current != priorSignature { return true }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
+            return false
         case .idle:
             // Wait up to 1.5s until two consecutive 120ms samples have identical AX tree signatures.
             let deadline = Date().addingTimeInterval(1.5)
@@ -709,9 +804,10 @@ public final class InputEngine: @unchecked Sendable {
             while Date() < deadline {
                 try await Task.sleep(nanoseconds: 120_000_000)
                 let current = axEngine.currentTreeSignature(for: lease.target)
-                if current == last { return }
+                if current == last { return true }
                 last = current
             }
+            return false
         }
     }
 

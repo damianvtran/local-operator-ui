@@ -176,7 +176,40 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .granted,
             showArrow: false,
-            description: "SystemSettingsAccessoryWindow Accessibility granted state (dark)"
+            description: "SystemSettingsAccessoryWindow Accessibility granted state (dark) with high-contrast Finish setup CTA"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-microphone-denied-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .microphone,
+            state: .denied,
+            showArrow: false,
+            description: "SystemSettingsAccessoryWindow Microphone denied state (single Settings CTA, no duplicate button)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-rtl-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: "Step 1"),
+            partialSpeech: nil,
+            draft: nil,
+            rtl: true,
+            description: "Liquid Glass Pill in RTL layout direction verifying leading/trailing mirroring"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-accessibility-granted-rtl-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .accessibility,
+            state: .granted,
+            showArrow: false,
+            rtl: true,
+            description: "SystemSettingsAccessoryWindow granted state in RTL layout direction"
         ))
 
         // Write manifest.json for automated QA inspection.
@@ -186,6 +219,120 @@ public final class QASnapshotRenderer {
         try manifestData.write(to: outputDir.appendingPathComponent("manifest.json"), options: .atomic)
 
         return artifacts
+    }
+
+    /// 100% HEADLESS offscreen AppKit verification suite (`--verify-pill-editing`).
+    /// Never calls `orderFront` / `makeKeyAndOrderFront` and never steals focus!
+    public static func runHeadlessAppKitVerification() -> Bool {
+        var failures: [String] = []
+        func check(_ cond: Bool, _ msg: String) {
+            if !cond {
+                failures.append(msg)
+                fputs("FAIL: \(msg)\n", stderr)
+            } else {
+                print("PASS: \(msg)")
+            }
+        }
+
+        // 1. D1: PillTextField editing, selection, first-responder, field editor attachment,
+        //    programmatic typing, IME marked-text guard, Enter submit, and draft preserve/restore.
+        let panelFrame = NSRect(x: -10_000, y: -10_000, width: 352, height: 40)
+        let panel = PillPanel(contentRect: panelFrame)
+        let row = PillRowView(frame: NSRect(origin: .zero, size: panelFrame.size))
+        panel.contentView = row
+        row.layoutSubtreeIfNeeded()
+
+        let field = row.inputField
+        check(field.isEditable, "PillTextField.isEditable == true")
+        check(field.isSelectable, "PillTextField.isSelectable == true")
+        check(field.isEnabled, "PillTextField.isEnabled == true")
+        check(field.acceptsFirstResponder, "PillTextField.acceptsFirstResponder == true")
+        check(field.cell?.isEditable == true, "CenteredPillTextFieldCell.isEditable == true")
+        check(field.cell?.isSelectable == true, "CenteredPillTextFieldCell.isSelectable == true")
+        check(panel.canBecomeKey, "PillPanel.canBecomeKey == true")
+        check(!panel.canBecomeMain, "PillPanel.canBecomeMain == false")
+        check(!panel.isVisible, "PillPanel stayed completely offscreen (isVisible == false)")
+
+        if let editor = panel.fieldEditor(true, for: field) as? NSTextView {
+            check(true, "AppKit field editor (NSTextView) attached offscreen")
+            field.cell?.edit(withFrame: field.bounds, in: field, editor: editor, delegate: field, event: nil)
+            editor.insertText("Check tomorrow's schedule", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            check(editor.string == "Check tomorrow's schedule", "Programmatic typing into field editor succeeded")
+
+            // IME marked text MUST suppress Enter submission.
+            var submitted: [String] = []
+            row.onSubmit = { text in submitted.append(text) }
+            editor.setMarkedText(
+                "あ",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: NSRange(location: editor.string.utf16.count, length: 0)
+            )
+            let imeHandled = row.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            check(imeHandled == false && submitted.isEmpty, "IME marked text prevents premature Enter submission")
+
+            editor.unmarkText()
+            field.stringValue = "Open Notes and draft summary"
+            let submitHandled = row.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            check(submitHandled == true && submitted == ["Open Notes and draft summary"], "Enter submits trimmed non-empty draft")
+            // U2: draft remains preserved until explicit clearDraftAfterAcceptance()!
+            check(row.currentDraft() == "Open Notes and draft summary", "Draft preserved pending /direct/ack acceptance")
+            row.clearDraftAfterAcceptance()
+            check(row.currentDraft().isEmpty, "clearDraftAfterAcceptance clears draft")
+            row.restoreDraftAfterRejection("Open Notes and draft summary")
+            check(row.currentDraft() == "Open Notes and draft summary", "restoreDraftAfterRejection restores draft")
+        } else {
+            check(false, "AppKit field editor (NSTextView) attached offscreen")
+        }
+
+        // 2. D2: Detached onboarding geometry on tight 1280×900 display minimizes overlap with System Settings.
+        let visible1280 = NSRect(x: 0, y: 0, width: 1280, height: 875)
+        let settingsRect = NSRect(x: 100, y: 90, width: 840, height: 695)
+        let placement = SystemSettingsObserver.computePlacement(
+            settingsFrame: settingsRect,
+            visibleFrame: visible1280,
+            panelHeight: 244,
+            backingScale: 2.0
+        )
+        if case let .detached(detachedFrame) = placement {
+            let inter = detachedFrame.intersection(settingsRect)
+            let overlapArea = inter.isNull ? 0 : (inter.width * inter.height)
+            check(overlapArea == 0, "1280x900 detached onboarding frame has 0 overlap with System Settings (got \(overlapArea))")
+            check(visible1280.contains(detachedFrame), "1280x900 detached onboarding frame lies inside visibleFrame")
+        } else if case let .right(panelFrame, _) = placement {
+            check(panelFrame.intersection(settingsRect).isNull, "1280x900 right-docked frame does not overlap Settings")
+        } else {
+            check(false, "Expected non-overlapping detached/docked placement at 1280x900, got \(placement)")
+        }
+
+        // 3. D4: ResponseCard NSAccessibility semantics & VoiceOver focus hook.
+        let cardView = ResponseCardContentView(frame: NSRect(x: 0, y: 0, width: 352, height: 64))
+        var focusEvents: [Bool] = []
+        cardView.onAccessibilityFocusChanged = { focusEvents.append($0) }
+        cardView.configure(text: "Calendar updated.", step: "Done", speaking: false)
+        check(cardView.isAccessibilityElement(), "ResponseCardContentView.isAccessibilityElement == true")
+        check(cardView.accessibilityRole() == .group, "ResponseCardContentView.accessibilityRole == .group")
+        check((cardView.accessibilityValue() as? String)?.contains("Calendar updated.") == true, "ResponseCardContentView.accessibilityValue exposes answer text")
+        let children = cardView.accessibilityChildren() as? [NSAccessibilityElement]
+        check(children?.first?.accessibilityRole() == .staticText, "ResponseCardContentView exposes staticText child")
+        cardView.setAccessibilityFocused(true)
+        check(focusEvents == [true] && cardView.isAccessibilityFocused(), "VoiceOver focus triggers auto-dismiss suspension hook")
+
+        // 4. D5: RTL layout mirroring + U5 zero duplicate buttons on denied microphone state.
+        let rtlRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        rtlRow.userInterfaceLayoutDirection = .rightToLeft
+        rtlRow.update(micState: .listening, taskState: .thinking(step: "Working"))
+        rtlRow.layoutSubtreeIfNeeded()
+        check(rtlRow.micButton.frame.minX < 20, "RTL PillRowView mirrors micButton to left edge (x=\(rtlRow.micButton.frame.minX))")
+        check(rtlRow.stopButton.frame.minX < 60, "RTL PillRowView mirrors stopButton next to micButton (x=\(rtlRow.stopButton.frame.minX))")
+
+        let micDeniedView = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        _ = micDeniedView.configure(step: .microphone, state: .denied)
+        micDeniedView.layoutSubtreeIfNeeded()
+        let visibleButtons = micDeniedView.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+        let settingsButtons = visibleButtons.filter { $0.title.localizedCaseInsensitiveContains("Settings") }
+        check(settingsButtons.count == 1, "Microphone denied state has exactly 1 Settings button (found \(settingsButtons.count))")
+
+        return failures.isEmpty
     }
 
     private enum BackdropStyle {
@@ -203,6 +350,7 @@ public final class QASnapshotRenderer {
         taskState: PillTaskState,
         partialSpeech: String?,
         draft: String?,
+        rtl: Bool = false,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -213,6 +361,9 @@ public final class QASnapshotRenderer {
             let cardBg = makeSurfaceContainer(frame: pillRect, cornerRadius: 20, appearance: appearance)
             let row = PillRowView(frame: NSRect(origin: .zero, size: pillRect.size))
             row.appearance = appearance
+            if rtl {
+                row.userInterfaceLayoutDirection = .rightToLeft
+            }
             if let draft {
                 row.inputField.stringValue = draft
             }
@@ -295,11 +446,16 @@ public final class QASnapshotRenderer {
         step: OnboardingStep,
         state: OnboardingStepDisplayState,
         showArrow: Bool,
+        rtl: Bool = false,
         description: String
     ) throws -> RenderedArtifact {
         let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
         let content = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
         content.appearance = appearance
+        if rtl {
+            content.userInterfaceLayoutDirection = .rightToLeft
+            content.dragTile.userInterfaceLayoutDirection = .rightToLeft
+        }
         let height = content.configure(step: step, state: state)
         content.frame = NSRect(x: 0, y: 0, width: 304, height: height)
 

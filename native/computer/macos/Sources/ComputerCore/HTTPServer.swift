@@ -72,7 +72,17 @@ public protocol ComputerHostHandler: Sendable {
     func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult
     func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult
     func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult
+    /// Invoked after the HTTP `/restart` JSON response has been flushed to the socket.
+    func didFlushRestartResponse(params: RestartParams)
+}
+
+public extension ComputerHostHandler {
+    func didFlushRestartResponse(params: RestartParams) {}
 }
 
 /// Constant-time byte comparison to prevent timing leaks on session and control keys.
@@ -110,6 +120,11 @@ public final class ComputerHTTPServer: @unchecked Sendable {
     private let stateLock = NSLock()
     private var listener: NWListener?
     private var boundPort: UInt16 = 0
+    private var activeConnections: [ObjectIdentifier: KeepAliveConnection] = [:]
+
+    private static let maxConcurrentConnections = 64
+    private static let idleTimeoutSeconds: TimeInterval = 30.0
+    private static let keepAliveTimeoutHeaderValue = 30
 
     private static let allowedTopLevelEnvelopeKeys: Set<String> = [
         "proto",
@@ -140,9 +155,11 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         return boundPort
     }
 
-    /// Starts listening strictly on `127.0.0.1:0` and returns the OS-assigned ephemeral port.
+    /// Starts listening strictly on `127.0.0.1:0` with `TCP_NODELAY` and returns the OS-assigned ephemeral port.
     public func start() async throws -> UInt16 {
-        let params = NWParameters.tcp
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
         params.allowLocalEndpointReuse = false
         // Explicitly pin local endpoint to IPv4 loopback 127.0.0.1 with port 0 (ephemeral).
         params.requiredLocalEndpoint = NWEndpoint.hostPort(
@@ -188,38 +205,203 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         }
     }
 
-    /// Stops accepting connections cleanly.
+    /// Stops accepting connections cleanly and closes active keep-alive sockets.
     public func stop() {
         stateLock.lock()
         let active = listener
         listener = nil
         boundPort = 0
+        let conns = Array(activeConnections.values)
+        activeConnections.removeAll()
         stateLock.unlock()
         active?.cancel()
+        for conn in conns {
+            conn.close()
+        }
     }
 
-    // MARK: - HTTP/1.1 Connection Parsing
+    // MARK: - HTTP/1.1 Persistent Keep-Alive Connection Loop
+
+    private final class KeepAliveConnection: @unchecked Sendable {
+        let nwConnection: NWConnection
+        private let lock = NSLock()
+        private var idleTimer: DispatchSourceTimer?
+        private var closed = false
+
+        init(nwConnection: NWConnection) {
+            self.nwConnection = nwConnection
+        }
+
+        func armIdleTimer(queue: DispatchQueue, timeout: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
+            lock.lock()
+            idleTimer?.cancel()
+            if closed {
+                idleTimer = nil
+                lock.unlock()
+                return
+            }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler {
+                onTimeout()
+            }
+            timer.resume()
+            idleTimer = timer
+            lock.unlock()
+        }
+
+        func cancelIdleTimer() {
+            lock.lock()
+            idleTimer?.cancel()
+            idleTimer = nil
+            lock.unlock()
+        }
+
+        func close() {
+            lock.lock()
+            if closed {
+                lock.unlock()
+                return
+            }
+            closed = true
+            idleTimer?.cancel()
+            idleTimer = nil
+            lock.unlock()
+            nwConnection.cancel()
+        }
+
+        var isClosed: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return closed
+        }
+    }
 
     private func handleConnection(_ connection: NWConnection) {
+        let wrapper = KeepAliveConnection(nwConnection: connection)
+        let connID = ObjectIdentifier(wrapper)
+
+        stateLock.lock()
+        let tooMany = activeConnections.count >= Self.maxConcurrentConnections
+        if !tooMany {
+            activeConnections[connID] = wrapper
+        }
+        stateLock.unlock()
+
+        if tooMany {
+            connection.start(queue: listenerQueue)
+            let resp = makeErrorHTTPResponse(
+                status: 503,
+                requestId: "",
+                error: ErrorBody(
+                    code: "server_busy",
+                    message: "Too many concurrent loopback connections.",
+                    retryable: true
+                ),
+                keepAlive: false
+            )
+            connection.send(content: resp, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+            return
+        }
+
+        connection.stateUpdateHandler = { [weak self, weak wrapper] state in
+            switch state {
+            case .failed, .cancelled:
+                guard let self, let wrapper else { return }
+                self.releaseConnection(wrapper)
+            default:
+                break
+            }
+        }
         connection.start(queue: listenerQueue)
-        readHTTPRequest(from: connection, buffer: Data())
+        processConnectionBuffer(wrapper, buffer: Data())
     }
 
-    private func readHTTPRequest(from connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self else {
-                connection.cancel()
+    private func releaseConnection(_ wrapper: KeepAliveConnection) {
+        wrapper.close()
+        stateLock.lock()
+        activeConnections.removeValue(forKey: ObjectIdentifier(wrapper))
+        stateLock.unlock()
+    }
+
+    private func processConnectionBuffer(_ wrapper: KeepAliveConnection, buffer: Data) {
+        guard !wrapper.isClosed else { return }
+
+        // If we already have buffered bytes (e.g., pipelined/back-to-back request), try parsing before reading more.
+        if !buffer.isEmpty {
+            let maxTotal = ComputerProtocol.maxEnvelopeBytes + 65536
+            if buffer.count > maxTotal {
+                let resp = makeErrorHTTPResponse(
+                    status: 413,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "payload_too_large",
+                        message: "Request exceeds maximum 16 MiB envelope size.",
+                        retryable: false
+                    ),
+                    keepAlive: false
+                )
+                sendResponse(resp, on: wrapper, keepAlive: false, leftover: Data(), postFlush: nil)
                 return
             }
-            if error != nil {
-                connection.cancel()
+
+            switch tryParseHTTPRequest(buffer) {
+            case .incomplete:
+                break // Need more bytes from socket
+            case let .invalid(status, code, msg):
+                let resp = makeErrorHTTPResponse(
+                    status: status,
+                    requestId: "",
+                    error: ErrorBody(code: code, message: msg, retryable: false),
+                    keepAlive: false
+                )
+                sendResponse(resp, on: wrapper, keepAlive: false, leftover: Data(), postFlush: nil)
+                return
+            case let .complete(request, consumedBytes):
+                wrapper.cancelIdleTimer()
+                let leftover = consumedBytes < buffer.count ? Data(buffer[consumedBytes...]) : Data()
+                Task {
+                    let outcome = await self.dispatch(request: request)
+                    self.sendResponse(
+                        outcome.responseData,
+                        on: wrapper,
+                        keepAlive: outcome.keepAlive,
+                        leftover: leftover,
+                        postFlush: outcome.postFlush
+                    )
+                }
                 return
             }
+        }
+
+        // Arm idle timeout while waiting for next request bytes.
+        wrapper.armIdleTimer(queue: listenerQueue, timeout: Self.idleTimeoutSeconds) { [weak self, weak wrapper] in
+            guard let self, let wrapper else { return }
+            self.releaseConnection(wrapper)
+        }
+
+        wrapper.nwConnection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak wrapper] data, _, isComplete, error in
+            guard let self, let wrapper else { return }
+            wrapper.cancelIdleTimer()
+
+            if error != nil || wrapper.isClosed {
+                self.releaseConnection(wrapper)
+                return
+            }
+
             var acc = buffer
-            if let data {
+            if let data, !data.isEmpty {
                 acc.append(data)
             }
-            // Enforce hard byte ceiling before finishing read.
+
+            if acc.isEmpty && isComplete {
+                // Clean peer close between keep-alive requests.
+                self.releaseConnection(wrapper)
+                return
+            }
+
             let maxTotal = ComputerProtocol.maxEnvelopeBytes + 65536
             if acc.count > maxTotal {
                 let resp = self.makeErrorHTTPResponse(
@@ -229,9 +411,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                         code: "payload_too_large",
                         message: "Request exceeds maximum 16 MiB envelope size.",
                         retryable: false
-                    )
+                    ),
+                    keepAlive: false
                 )
-                self.sendAndClose(resp, on: connection)
+                self.sendResponse(resp, on: wrapper, keepAlive: false, leftover: Data(), postFlush: nil)
                 return
             }
 
@@ -245,45 +428,84 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                             code: "bad_request",
                             message: "Incomplete HTTP request.",
                             retryable: false
-                        )
+                        ),
+                        keepAlive: false
                     )
-                    self.sendAndClose(resp, on: connection)
+                    self.sendResponse(resp, on: wrapper, keepAlive: false, leftover: Data(), postFlush: nil)
                 } else {
-                    self.readHTTPRequest(from: connection, buffer: acc)
+                    self.processConnectionBuffer(wrapper, buffer: acc)
                 }
             case let .invalid(status, code, msg):
                 let resp = self.makeErrorHTTPResponse(
                     status: status,
                     requestId: "",
-                    error: ErrorBody(code: code, message: msg, retryable: false)
+                    error: ErrorBody(code: code, message: msg, retryable: false),
+                    keepAlive: false
                 )
-                self.sendAndClose(resp, on: connection)
-            case let .complete(request):
+                self.sendResponse(resp, on: wrapper, keepAlive: false, leftover: Data(), postFlush: nil)
+            case let .complete(request, consumedBytes):
+                let leftover = consumedBytes < acc.count ? Data(acc[consumedBytes...]) : Data()
                 Task {
-                    let responseData = await self.dispatch(request: request)
-                    self.sendAndClose(responseData, on: connection)
+                    let outcome = await self.dispatch(request: request)
+                    let shouldKeepAlive = outcome.keepAlive && !isComplete
+                    self.sendResponse(
+                        outcome.responseData,
+                        on: wrapper,
+                        keepAlive: shouldKeepAlive,
+                        leftover: leftover,
+                        postFlush: outcome.postFlush
+                    )
                 }
             }
         }
     }
 
-    private func sendAndClose(_ data: Data, on connection: NWConnection) {
-        connection.send(content: data, completion: .contentProcessed { _ in
-            connection.cancel()
+    private func sendResponse(
+        _ data: Data,
+        on wrapper: KeepAliveConnection,
+        keepAlive: Bool,
+        leftover: Data,
+        postFlush: (@Sendable () -> Void)?
+    ) {
+        wrapper.nwConnection.send(content: data, completion: .contentProcessed { [weak self, weak wrapper] sendError in
+            if let postFlush {
+                postFlush()
+            }
+            guard let self, let wrapper else { return }
+            if sendError != nil || !keepAlive || wrapper.isClosed {
+                self.releaseConnection(wrapper)
+                return
+            }
+            self.processConnectionBuffer(wrapper, buffer: leftover)
         })
     }
 
     private struct RawHTTPRequest: Sendable {
         let method: String
         let path: String
+        let httpVersion: String
         let headers: [String: String] // lowercased keys
         let body: Data
+
+        var wantsKeepAlive: Bool {
+            let connHeader = headers["connection"]?.lowercased() ?? ""
+            if httpVersion == "HTTP/1.1" {
+                return !connHeader.contains("close")
+            }
+            return connHeader.contains("keep-alive")
+        }
+    }
+
+    private struct DispatchOutcome: Sendable {
+        let responseData: Data
+        let keepAlive: Bool
+        let postFlush: (@Sendable () -> Void)?
     }
 
     private enum ParseResult {
         case incomplete
         case invalid(status: Int, code: String, message: String)
-        case complete(RawHTTPRequest)
+        case complete(RawHTTPRequest, consumedBytes: Int)
     }
 
     private func tryParseHTTPRequest(_ buffer: Data) -> ParseResult {
@@ -362,25 +584,42 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         if availableBodyBytes < contentLength {
             return .incomplete
         }
-        let body = Data(buffer[bodyStart..<(bodyStart + contentLength)])
-        return .complete(RawHTTPRequest(method: method, path: path, headers: headers, body: body))
+        let consumedBytes = bodyStart + contentLength
+        let body = Data(buffer[bodyStart..<consumedBytes])
+        return .complete(
+            RawHTTPRequest(
+                method: method,
+                path: path,
+                httpVersion: httpVersion,
+                headers: headers,
+                body: body
+            ),
+            consumedBytes: consumedBytes
+        )
     }
 
     // MARK: - Auth & Dispatch
 
-    private func dispatch(request: RawHTTPRequest) async -> Data {
+    private func dispatch(request: RawHTTPRequest) async -> DispatchOutcome {
+        let keepAlive = request.wantsKeepAlive
+
         // 1. Verify session key on EVERY endpoint including GET /health.
         guard let providedKey = request.headers[ComputerProtocol.keyHeader.lowercased()],
               constantTimeEquals(providedKey, sessionKey)
         else {
-            return makeErrorHTTPResponse(
-                status: 401,
-                requestId: "",
-                error: ErrorBody(
-                    code: "unauthorized",
-                    message: "Missing or invalid \(ComputerProtocol.keyHeader).",
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 401,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "unauthorized",
+                        message: "Missing or invalid \(ComputerProtocol.keyHeader).",
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
 
@@ -388,34 +627,48 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         if request.method == "GET" && request.path == "/health" {
             let ready = await handler.isReady()
             let health = HealthResponse(instanceId: instanceId, ready: ready)
-            return makeJSONHTTPResponse(status: 200, body: health)
+            return DispatchOutcome(
+                responseData: makeJSONHTTPResponse(status: 200, body: health, keepAlive: keepAlive),
+                keepAlive: keepAlive,
+                postFlush: nil
+            )
         }
 
         // 3. All other endpoints require X-Local-Operator-Computer-Instance matching this instance.
         guard let providedInstance = request.headers[ComputerProtocol.instanceHeader.lowercased()],
               constantTimeEquals(providedInstance, instanceId)
         else {
-            return makeErrorHTTPResponse(
-                status: 409,
-                requestId: "",
-                error: ErrorBody(
-                    code: "instance_mismatch",
-                    message: "Missing or stale \(ComputerProtocol.instanceHeader).",
-                    retryable: true
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 409,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "instance_mismatch",
+                        message: "Missing or stale \(ComputerProtocol.instanceHeader).",
+                        retryable: true
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
 
         // 4. Require POST + application/json for RPC endpoints.
         guard request.method == "POST" else {
-            return makeErrorHTTPResponse(
-                status: 405,
-                requestId: "",
-                error: ErrorBody(
-                    code: "method_not_allowed",
-                    message: "Endpoint '\(request.path)' requires POST.",
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 405,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "method_not_allowed",
+                        message: "Endpoint '\(request.path)' requires POST.",
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
 
@@ -423,25 +676,35 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             let mediaType = contentType.split(separator: ";", maxSplits: 1).first?
                 .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
             if mediaType != "application/json" {
-                return makeErrorHTTPResponse(
+                return DispatchOutcome(
+                    responseData: makeErrorHTTPResponse(
+                        status: 415,
+                        requestId: "",
+                        error: ErrorBody(
+                            code: "unsupported_media_type",
+                            message: "Content-Type must be application/json.",
+                            retryable: false
+                        ),
+                        keepAlive: keepAlive
+                    ),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+            }
+        } else {
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
                     status: 415,
                     requestId: "",
                     error: ErrorBody(
                         code: "unsupported_media_type",
-                        message: "Content-Type must be application/json.",
+                        message: "Missing Content-Type: application/json header.",
                         retryable: false
-                    )
-                )
-            }
-        } else {
-            return makeErrorHTTPResponse(
-                status: 415,
-                requestId: "",
-                error: ErrorBody(
-                    code: "unsupported_media_type",
-                    message: "Missing Content-Type: application/json header.",
-                    retryable: false
-                )
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
 
@@ -451,14 +714,19 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         do {
             headerEnvelope = try RequestEnvelope.decodeStrict(from: request.body)
         } catch let jsonError as StrictJSONError {
-            return makeErrorHTTPResponse(
-                status: 400,
-                requestId: "",
-                error: ErrorBody(
-                    code: "invalid_json",
-                    message: jsonError.localizedDescription,
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "invalid_json",
+                        message: jsonError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         } catch let valError as RequestValidationError {
             let code: String
@@ -468,24 +736,34 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             case .invalidEnvelope: code = "invalid_envelope"
             case .invalidParams: code = "invalid_params"
             }
-            return makeErrorHTTPResponse(
-                status: 400,
-                requestId: "",
-                error: ErrorBody(
-                    code: code,
-                    message: valError.localizedDescription,
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: code,
+                        message: valError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         } catch {
-            return makeErrorHTTPResponse(
-                status: 400,
-                requestId: "",
-                error: ErrorBody(
-                    code: "invalid_envelope",
-                    message: "Invalid request envelope: \(error.localizedDescription)",
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: "",
+                    error: ErrorBody(
+                        code: "invalid_envelope",
+                        message: "Invalid request envelope: \(error.localizedDescription)",
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
 
@@ -515,32 +793,56 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             case "/status":
                 let params = try decodeParams(StatusParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleStatus(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/apps":
                 let params = try decodeParams(AppsParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleApps(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/observe":
                 let params = try decodeParams(ObserveParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleObserve(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/act":
                 let params = try decodeParams(ActParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleAct(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/batch":
                 let params = try decodeParams(BatchParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleBatch(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/lease":
                 let params = try decodeParams(LeaseParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleLease(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/permissions/guide":
                 let params = try decodeParams(PermissionsGuideParams.self, from: headerEnvelope.params)
@@ -548,80 +850,172 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                     try requireDirectControl(context: context, endpoint: "/permissions/guide (open=true)")
                 }
                 let res = try await handler.handlePermissionsGuide(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/hud/show":
                 try requireDirectControl(context: context, endpoint: "/hud/show")
                 let params = try decodeParams(HUDShowParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleHUDShow(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/hud/hide":
                 try requireDirectControl(context: context, endpoint: "/hud/hide")
                 let params = try decodeParams(HUDHideParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleHUDHide(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/hud/display":
                 try requireDirectControl(context: context, endpoint: "/hud/display")
                 let params = try decodeParams(HUDDisplayParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleHUDDisplay(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/voice/toggle":
                 try requireDirectControl(context: context, endpoint: "/voice/toggle")
                 let params = try decodeParams(VoiceToggleParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleVoiceToggle(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/shortcut/configure":
+                try requireDirectControl(context: context, endpoint: "/shortcut/configure")
+                let params = try decodeParams(ShortcutConfigureParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleShortcutConfigure(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/shortcut/test":
+                try requireDirectControl(context: context, endpoint: "/shortcut/test")
+                let params = try decodeParams(ShortcutTestParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleShortcutTest(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/direct/events":
+                try requireDirectControl(context: context, endpoint: "/direct/events")
+                let params = try decodeParams(DirectEventsParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleDirectEvents(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/direct/ack":
+                try requireDirectControl(context: context, endpoint: "/direct/ack")
+                let params = try decodeParams(DirectAckParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleDirectAck(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
 
             case "/restart":
                 try requireDirectControl(context: context, endpoint: "/restart")
                 let params = try decodeParams(RestartParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleRestart(context: context, params: params)
-                return makeSuccessHTTPResponse(requestId: context.requestId, result: res)
+                let hostHandler = self.handler
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: false),
+                    keepAlive: false,
+                    postFlush: {
+                        hostHandler.didFlushRestartResponse(params: params)
+                    }
+                )
 
             default:
-                return makeErrorHTTPResponse(
-                    status: 404,
-                    requestId: context.requestId,
-                    error: ErrorBody(
-                        code: "not_found",
-                        message: "Unknown endpoint '\(request.path)'.",
-                        retryable: false
-                    )
+                return DispatchOutcome(
+                    responseData: makeErrorHTTPResponse(
+                        status: 404,
+                        requestId: context.requestId,
+                        error: ErrorBody(
+                            code: "not_found",
+                            message: "Unknown endpoint '\(request.path)'.",
+                            retryable: false
+                        ),
+                        keepAlive: keepAlive
+                    ),
+                    keepAlive: keepAlive,
+                    postFlush: nil
                 )
             }
         } catch let apiError as ComputerAPIError {
-            return makeErrorHTTPResponse(
-                status: apiError.httpStatus,
-                requestId: context.requestId,
-                error: apiError.toErrorBody()
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: apiError.httpStatus,
+                    requestId: context.requestId,
+                    error: apiError.toErrorBody(),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         } catch let leaseError as LeaseError {
-            return makeErrorHTTPResponse(
-                status: leaseErrorHTTPStatus(leaseError),
-                requestId: context.requestId,
-                error: leaseErrorBody(leaseError)
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: leaseErrorHTTPStatus(leaseError),
+                    requestId: context.requestId,
+                    error: leaseErrorBody(leaseError),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         } catch let geoError as FrameGeometryError {
-            return makeErrorHTTPResponse(
-                status: 400,
-                requestId: context.requestId,
-                error: ErrorBody(
-                    code: "coordinate_out_of_bounds",
-                    message: geoError.localizedDescription,
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: context.requestId,
+                    error: ErrorBody(
+                        code: "coordinate_out_of_bounds",
+                        message: geoError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         } catch {
-            return makeErrorHTTPResponse(
-                status: 400,
-                requestId: context.requestId,
-                error: ErrorBody(
-                    code: "invalid_params",
-                    message: error.localizedDescription,
-                    retryable: false
-                )
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: context.requestId,
+                    error: ErrorBody(
+                        code: "invalid_params",
+                        message: error.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
             )
         }
     }
@@ -728,40 +1122,53 @@ public final class ComputerHTTPServer: @unchecked Sendable {
 
     // MARK: - HTTP Response Formatting
 
-    private func makeSuccessHTTPResponse<R: Encodable & Sendable>(requestId: String, result: R) -> Data {
+    private func makeSuccessHTTPResponse<R: Encodable & Sendable>(
+        requestId: String,
+        result: R,
+        keepAlive: Bool
+    ) -> Data {
         let envelope = SuccessEnvelope(
             proto: ComputerProtocol.version,
             instanceId: instanceId,
             requestId: requestId,
             result: result
         )
-        return makeJSONHTTPResponse(status: 200, body: envelope)
+        return makeJSONHTTPResponse(status: 200, body: envelope, keepAlive: keepAlive)
     }
 
-    private func makeErrorHTTPResponse(status: Int, requestId: String, error: ErrorBody) -> Data {
+    private func makeErrorHTTPResponse(
+        status: Int,
+        requestId: String,
+        error: ErrorBody,
+        keepAlive: Bool
+    ) -> Data {
         let envelope = ErrorEnvelope(
             proto: ComputerProtocol.version,
             instanceId: instanceId,
             requestId: requestId,
             error: error
         )
-        return makeJSONHTTPResponse(status: status, body: envelope)
+        return makeJSONHTTPResponse(status: status, body: envelope, keepAlive: keepAlive)
     }
 
-    private func makeJSONHTTPResponse<T: Encodable>(status: Int, body: T) -> Data {
+    private func makeJSONHTTPResponse<T: Encodable>(status: Int, body: T, keepAlive: Bool) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         let payload = (try? encoder.encode(body)) ?? Data("{\"ok\":false}".utf8)
         let reason = Self.httpReasonPhrase(for: status)
-        let headers = [
+        var headerLines = [
             "HTTP/1.1 \(status) \(reason)",
             "Content-Type: application/json; charset=utf-8",
             "Content-Length: \(payload.count)",
             "Cache-Control: no-store",
-            "Connection: close",
-            "",
-            "",
-        ].joined(separator: "\r\n")
+            keepAlive ? "Connection: keep-alive" : "Connection: close",
+        ]
+        if keepAlive {
+            headerLines.append("Keep-Alive: timeout=\(Self.keepAliveTimeoutHeaderValue)")
+        }
+        headerLines.append("")
+        headerLines.append("")
+        let headers = headerLines.joined(separator: "\r\n")
         var out = Data(headers.utf8)
         out.append(payload)
         return out
@@ -780,6 +1187,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         case 415: return "Unsupported Media Type"
         case 431: return "Request Header Fields Too Large"
         case 500: return "Internal Server Error"
+        case 503: return "Service Unavailable"
         case 505: return "HTTP Version Not Supported"
         default: return "Status"
         }

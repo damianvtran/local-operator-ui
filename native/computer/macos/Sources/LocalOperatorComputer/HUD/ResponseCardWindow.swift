@@ -49,22 +49,33 @@ public final class ResponseCardContentView: NSView {
     public override var isFlipped: Bool { true }
 
     public var onHoverChanged: ((Bool) -> Void)?
+    public var onAccessibilityFocusChanged: ((Bool) -> Void)?
 
     private var bodyText: String = ""
     private var stepText: String?
     private var isSpeaking: Bool = false
     private var forceOpaque: Bool?
     private var trackingAreaRef: NSTrackingArea?
+    private var accessibilityTextChild: NSAccessibilityElement?
+    private var accessibilityFocusedState: Bool = false
 
     public init(frame frameRect: NSRect, forceOpaque: Bool? = nil) {
         self.forceOpaque = forceOpaque
         super.init(frame: frameRect)
         wantsLayer = true
+        configureAccessibilityDefaults()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
+        configureAccessibilityDefaults()
+    }
+
+    private func configureAccessibilityDefaults() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L10n.t("card.a11y_label"))
     }
 
     public func configure(text: String, step: String?, speaking: Bool, forceOpaque: Bool? = nil) {
@@ -74,7 +85,57 @@ public final class ResponseCardContentView: NSView {
         if let forceOpaque {
             self.forceOpaque = forceOpaque
         }
+        updateAccessibilitySemantics()
         needsDisplay = true
+    }
+
+    private func updateAccessibilitySemantics() {
+        let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedStep = stepText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let combined: String
+        if !trimmedBody.isEmpty && !trimmedStep.isEmpty {
+            combined = "\(trimmedBody). \(trimmedStep)"
+        } else if !trimmedBody.isEmpty {
+            combined = trimmedBody
+        } else {
+            combined = trimmedStep
+        }
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L10n.t("card.a11y_label"))
+        setAccessibilityValue(combined)
+
+        let textEl = accessibilityTextChild ?? NSAccessibilityElement()
+        textEl.setAccessibilityRole(.staticText)
+        textEl.setAccessibilityParent(self)
+        textEl.setAccessibilityLabel(trimmedStep.isEmpty ? L10n.t("card.a11y_label") : trimmedStep)
+        textEl.setAccessibilityValue(combined)
+        textEl.setAccessibilityFrameInParentSpace(bounds)
+        accessibilityTextChild = textEl
+    }
+
+    public override func layout() {
+        super.layout()
+        accessibilityTextChild?.setAccessibilityFrameInParentSpace(bounds)
+    }
+
+    public override func accessibilityChildren() -> [Any]? {
+        if let child = accessibilityTextChild {
+            child.setAccessibilityFrameInParentSpace(bounds)
+            return [child]
+        }
+        return nil
+    }
+
+    public override func isAccessibilityFocused() -> Bool {
+        accessibilityFocusedState || super.isAccessibilityFocused()
+    }
+
+    public override func setAccessibilityFocused(_ focused: Bool) {
+        accessibilityFocusedState = focused
+        super.setAccessibilityFocused(focused)
+        onAccessibilityFocusChanged?(focused)
     }
 
     /// Computes exact card height matching Native UX Spec §2:
@@ -168,18 +229,20 @@ public final class ResponseCardContentView: NSView {
 
         if !trimmedBody.isEmpty {
             let maxBodyLines = hasStep ? 2 : 3
+            let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
             var textX = contentX
             var textWidth = fullTextWidth
 
             if isSpeaking {
                 let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
                     .applying(NSImage.SymbolConfiguration(paletteColors: [HUDPalette.responseCardText]))
-                if let icon = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: "Speaking")?
+                if let icon = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: L10n.t("card.a11y_speaking"))?
                     .withSymbolConfiguration(config)
                 {
                     let sz = icon.size
+                    let iconX = isRTL ? (bounds.width - Self.horizontalInset - sz.width) : contentX
                     let iconRect = NSRect(
-                        x: contentX,
+                        x: iconX,
                         y: yCursor + round((Self.bodyLineHeight - sz.height) / 2.0),
                         width: sz.width,
                         height: sz.height
@@ -192,7 +255,9 @@ public final class ResponseCardContentView: NSView {
                         respectFlipped: true,
                         hints: nil
                     )
-                    textX += 22
+                    if !isRTL {
+                        textX += 22
+                    }
                     textWidth = max(40, textWidth - 22)
                 }
             }
@@ -203,6 +268,7 @@ public final class ResponseCardContentView: NSView {
             // Use .byWordWrapping together with .truncatesLastVisibleLine so 2-3 lines wrap
             // cleanly and ONLY the last line ellipsizes if it overflows.
             style.lineBreakMode = .byWordWrapping
+            style.baseWritingDirection = isRTL ? .rightToLeft : .natural
             style.alignment = .natural
 
             let attrs: [NSAttributedString.Key: Any] = [
@@ -230,10 +296,12 @@ public final class ResponseCardContentView: NSView {
         }
 
         if hasStep {
+            let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
             let stepStyle = NSMutableParagraphStyle()
             stepStyle.minimumLineHeight = Self.stepLineHeight
             stepStyle.maximumLineHeight = Self.stepLineHeight
             stepStyle.lineBreakMode = .byTruncatingTail
+            stepStyle.baseWritingDirection = isRTL ? .rightToLeft : .natural
             stepStyle.alignment = .natural
 
             let stepAttrs: [NSAttributedString.Key: Any] = [
@@ -286,10 +354,18 @@ public final class ResponseCardController {
     private var contentView: ResponseCardContentView?
     nonisolated(unsafe) private var dismissTimer: Timer?
     private var isHovered = false
+    private var isAccessibilityFocused = false
     private var pendingAutoDismiss = false
+    private var lastText: String = ""
+    private var lastStep: String?
+    private var lastSpeaking: Bool = false
 
     public var isVisible: Bool {
         panel?.isVisible ?? false
+    }
+
+    public var currentFrame: NSRect? {
+        panel?.frame
     }
 
     public init() {}
@@ -310,26 +386,27 @@ public final class ResponseCardController {
     ) {
         guard source == .directUI else { return }
 
-        let width = pillFrame.width
-        let height = ResponseCardContentView.computeHeight(
-            width: width,
+        lastText = text
+        lastStep = step
+        lastSpeaking = speaking
+
+        let cardFrame = Self.computeCardFrame(
+            pillFrame: pillFrame,
             text: text,
             step: step,
             speaking: speaking
         )
-        let cardFrame = NSRect(
-            x: pillFrame.origin.x,
-            y: pillFrame.origin.y - Self.gapBelowPill - height,
-            width: width,
-            height: height
-        )
 
         if panel == nil {
             let p = ResponseCardPanel(contentRect: cardFrame)
+            p.setAccessibilityLabel(L10n.t("card.a11y_label"))
             let cv = ResponseCardContentView(frame: NSRect(origin: .zero, size: cardFrame.size))
             cv.autoresizingMask = [.width, .height]
             cv.onHoverChanged = { [weak self] hovering in
                 self?.handleHoverChanged(hovering)
+            }
+            cv.onAccessibilityFocusChanged = { [weak self] focused in
+                self?.handleAccessibilityFocusChanged(focused)
             }
             p.contentView = cv
             panel = p
@@ -342,12 +419,36 @@ public final class ResponseCardController {
         // Non-key, non-main: NEVER steal focus on progress or completion!
         panel?.orderFrontRegardless()
 
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, let cv = contentView {
+            NSAccessibility.post(
+                element: cv,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: trimmed,
+                    .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+                ]
+            )
+        }
+
         dismissTimer?.invalidate()
         dismissTimer = nil
         pendingAutoDismiss = !persist && !speaking && (step?.isEmpty ?? true)
-        if pendingAutoDismiss && !isHovered {
+        if pendingAutoDismiss && !isDismissSuspended {
             scheduleDismissTimer()
         }
+    }
+
+    /// Repositions a visible card atomically beneath `pillFrame` (e.g. on display/work-area change).
+    public func reposition(relativeTo pillFrame: NSRect) {
+        guard let panel, panel.isVisible else { return }
+        let updated = Self.computeCardFrame(
+            pillFrame: pillFrame,
+            text: lastText,
+            step: lastStep,
+            speaking: lastSpeaking
+        )
+        panel.setFrame(updated, display: true)
     }
 
     public func hide(source: InvocationSource) {
@@ -358,9 +459,54 @@ public final class ResponseCardController {
         panel?.orderOut(nil)
     }
 
+    public static func computeCardFrame(
+        pillFrame: NSRect,
+        text: String,
+        step: String?,
+        speaking: Bool
+    ) -> NSRect {
+        let width = pillFrame.width
+        let height = ResponseCardContentView.computeHeight(
+            width: width,
+            text: text,
+            step: step,
+            speaking: speaking
+        )
+        var cardY = pillFrame.origin.y - Self.gapBelowPill - height
+        // Keep card inside the visible work area of the screen containing the pill.
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main {
+            let safeMinY = screen.visibleFrame.minY + 8
+            if cardY < safeMinY {
+                cardY = safeMinY
+            }
+        }
+        return NSRect(
+            x: pillFrame.origin.x,
+            y: cardY,
+            width: width,
+            height: height
+        )
+    }
+
+    private var isDismissSuspended: Bool {
+        isHovered
+            || isAccessibilityFocused
+            || (contentView?.isAccessibilityFocused() == true)
+            || (panel?.isAccessibilityFocused() == true)
+    }
+
     private func handleHoverChanged(_ hovering: Bool) {
         isHovered = hovering
-        if hovering {
+        updateDismissSuspension()
+    }
+
+    private func handleAccessibilityFocusChanged(_ focused: Bool) {
+        isAccessibilityFocused = focused
+        updateDismissSuspension()
+    }
+
+    private func updateDismissSuspension() {
+        if isDismissSuspended {
             dismissTimer?.invalidate()
             dismissTimer = nil
         } else if pendingAutoDismiss {
@@ -372,7 +518,10 @@ public final class ResponseCardController {
         dismissTimer?.invalidate()
         dismissTimer = Timer.scheduledTimer(withTimeInterval: Self.autoDismissDelaySeconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, !self.isHovered else { return }
+                guard let self else { return }
+                if self.isDismissSuspended {
+                    return
+                }
                 self.panel?.orderOut(nil)
                 self.pendingAutoDismiss = false
             }

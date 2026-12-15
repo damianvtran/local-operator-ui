@@ -29,8 +29,10 @@ import type {
 } from "../shared/combined-update";
 import type {
 	ComputerCompanionStatus,
+	ComputerMenuAction,
 	ComputerPermissionGuideRequest,
 	ComputerPermissionGuideResponse,
+	ComputerRestartResponse,
 	ComputerShortcutState,
 	ComputerVoiceToggleRequest,
 	ComputerVoiceToggleResponse,
@@ -985,12 +987,13 @@ declare global {
 					messageId: string;
 					text: string;
 				}) => Promise<{ displayed: boolean }>;
-				restart: (
-					reason?: string,
-				) => Promise<{ accepted: boolean; old_instance_id: string }>;
+				restart: (reason?: string) => Promise<ComputerRestartResponse>;
 				relayVoiceUtterance: (
 					request: ComputerVoiceUtteranceRequest,
 				) => Promise<ComputerVoiceUtteranceResponse>;
+				onMenuAction: (
+					callback: (action: ComputerMenuAction) => void,
+				) => () => void;
 			};
 			/** Opens a native dialog to select a directory */
 			selectDirectory: () => Promise<string | undefined>;

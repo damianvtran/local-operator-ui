@@ -10,8 +10,9 @@
 //!   AND valid `X-Local-Operator-Computer-Control-Key`; any failure returns HTTP 403
 //!   `source_forbidden` BEFORE touching any UI/platform backend code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,16 +33,21 @@ use uuid::Uuid;
 
 use crate::backend::{BackendError, ComputerBackend, ResolvedAction};
 use crate::diff::AxDiffEngine;
+use crate::discovery::{
+    remove_host_record_if_owned, write_restart_checkpoint, RestartCheckpoint,
+};
 use crate::geometry::FrameGeometry;
 use crate::lease::{now_unix_s, LeaseManager};
 use crate::policy::{check_node_input_allowed, check_target_allowed};
 use crate::protocol::{
     empty_details, parse_strict_envelope, parse_strict_params, runtime_arch, runtime_platform,
     validate_action, ActParams, Action, AppsParams, AppsResult, BatchParams, BatchResult,
+    DirectAckParams, DirectAckResult, DirectEvent, DirectEventsParams, DirectEventsResult,
     ErrorEnvelope, Frame, HealthResponse, HudDisplayParams, HudDisplayResult, HudHideParams,
     HudShowParams, HudVisibilityResult, InvocationSource, LeaseParams, LeaseResult, Observation,
     ObserveParams, PermissionsGuideParams, PermissionsGuideResult, Receipt, RequestEnvelope,
-    RestartParams, RestartResult, StatusParams, StatusResult, SuccessEnvelope, Target,
+    RestartParams, RestartResult, ShortcutConfigureParams, ShortcutConfigureResult,
+    ShortcutTestParams, ShortcutTestResult, StatusParams, StatusResult, SuccessEnvelope, Target,
     VoiceToggleParams, VoiceToggleResult, HEADER_CONTROL_KEY, HEADER_INSTANCE_ID,
     HEADER_SESSION_KEY, MAX_BODY_BYTES, PROTO_VERSION,
 };
@@ -62,10 +68,23 @@ struct MutableState {
     observation_order: Vec<String>,
     listening: bool,
     active_transient_capture: bool,
+    shortcut: String,
+    shortcut_enabled: bool,
+    shortcut_registered: bool,
+    shortcut_test_armed: bool,
+    shortcut_delivery_count: u64,
+    shortcut_last_delivered_at: Option<f64>,
+    direct_events: VecDeque<DirectEvent>,
+    latest_direct_seq: u64,
 }
 
 impl MutableState {
     fn new() -> Self {
+        let default_shortcut = if cfg!(target_os = "macos") {
+            "alt+space"
+        } else {
+            "ctrl+space"
+        };
         Self {
             diff_engine: AxDiffEngine::new(),
             leases: LeaseManager::new(),
@@ -73,7 +92,25 @@ impl MutableState {
             observation_order: Vec::new(),
             listening: false,
             active_transient_capture: false,
+            shortcut: default_shortcut.to_string(),
+            shortcut_enabled: false,
+            shortcut_registered: false,
+            shortcut_test_armed: false,
+            shortcut_delivery_count: 0,
+            shortcut_last_delivered_at: None,
+            direct_events: VecDeque::new(),
+            latest_direct_seq: 0,
         }
+    }
+
+    fn push_event(&mut self, mut event: DirectEvent) -> DirectEvent {
+        self.latest_direct_seq += 1;
+        event.seq = self.latest_direct_seq;
+        self.direct_events.push_back(event.clone());
+        while self.direct_events.len() > 256 {
+            self.direct_events.pop_front();
+        }
+        event
     }
 
     fn record_observation(&mut self, id: String, obs: StoredObservation) {
@@ -91,6 +128,7 @@ pub struct ServerConfig {
     pub session_key: String,
     pub control_key: String,
     pub app_version: String,
+    pub config_dir: Option<PathBuf>,
 }
 
 pub struct DaemonState {
@@ -108,10 +146,16 @@ impl DaemonState {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(Self {
             config,
-            backend,
+            backend: Arc::clone(&backend),
             mutable: Mutex::new(MutableState::new()),
             shutdown_tx,
         });
+        let weak = Arc::downgrade(&state);
+        backend.set_shortcut_callback(Arc::new(move || {
+            if let Some(st) = weak.upgrade() {
+                st.record_shortcut_delivered();
+            }
+        }));
         (state, shutdown_rx)
     }
 
@@ -119,11 +163,46 @@ impl DaemonState {
         let _ = self.shutdown_tx.send(true);
     }
 
+    pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
+        self.shutdown_tx.subscribe()
+    }
+
     /// Manually interrupt any active lease (e.g. triggered by OS physical input hook or test).
     pub fn notify_physical_input(&self) {
         if let Ok(mut guard) = self.mutable.lock() {
             guard.leases.interrupt_by_user();
         }
+    }
+
+    /// Record a native global shortcut press and enqueue a `shortcut_delivered` direct event.
+    pub fn record_shortcut_delivered(&self) {
+        if let Ok(mut guard) = self.mutable.lock() {
+            let now = now_unix_s();
+            guard.shortcut_delivery_count += 1;
+            guard.shortcut_last_delivered_at = Some(now);
+            guard.shortcut_test_armed = false;
+            let shortcut = guard.shortcut.clone();
+            let count = guard.shortcut_delivery_count;
+            guard.push_event(DirectEvent {
+                seq: 0,
+                kind: "shortcut_delivered".to_string(),
+                request_id: None,
+                binding_id: None,
+                text: None,
+                audio_b64: None,
+                sample_rate: None,
+                reason: None,
+                shortcut: Some(shortcut),
+                delivery_count: Some(count),
+                timestamp: now,
+            });
+        }
+    }
+
+    /// Enqueue a direct UI event (e.g. `direct_submit`, `voice_utterance`, `direct_cancel`, `restart_requested`).
+    pub fn enqueue_direct_event(&self, event: DirectEvent) -> DirectEvent {
+        let mut guard = self.mutable.lock().unwrap();
+        guard.push_event(event)
     }
 }
 
@@ -730,10 +809,20 @@ async fn dispatch_post(
                 }
             };
             let settle = params.settle.as_str();
-            match execute_single_action(state, &envelope, &params.action).await {
-                Ok(mut receipt) => {
+            match execute_single_action(state, &envelope, &params.action, params.target.as_ref()).await {
+                Ok((mut receipt, obs_target)) => {
                     apply_settle(settle).await;
                     receipt.settled = settle != "none";
+                    if params.return_diff == Some(true) {
+                        if let Some(post_obs) = capture_post_diff_observation(
+                            state,
+                            &obs_target,
+                            params.action.observation_id(),
+                        ) {
+                            receipt.new_observation_id = Some(post_obs.observation_id.clone());
+                            receipt.post_observation = Some(post_obs);
+                        }
+                    }
                     json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, receipt))
                 }
                 Err(e) => backend_error_response(inst, &req_id, e),
@@ -758,9 +847,15 @@ async fn dispatch_post(
             let settle = params.settle.as_str();
             let total = params.actions.len();
             let mut receipts = Vec::with_capacity(total);
+            let mut last_target: Option<Target> = params.target.clone();
+            let mut last_obs_id: Option<String> = None;
             for (idx, action) in params.actions.iter().enumerate() {
-                match execute_single_action(state, &envelope, action).await {
-                    Ok(receipt) => receipts.push(receipt),
+                match execute_single_action(state, &envelope, action, params.target.as_ref()).await {
+                    Ok((receipt, obs_target)) => {
+                        last_obs_id = Some(action.observation_id().to_string());
+                        last_target = Some(obs_target);
+                        receipts.push(receipt);
+                    }
                     Err(mut err) => {
                         let remaining = total.saturating_sub(idx + 1);
                         err.details = json!({
@@ -778,11 +873,21 @@ async fn dispatch_post(
                 }
             }
             apply_settle(settle).await;
+            let post_observation = if params.return_diff == Some(true) {
+                if let (Some(ref target), Some(ref base_obs_id)) = (last_target, last_obs_id) {
+                    capture_post_diff_observation(state, target, base_obs_id)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let result = BatchResult {
                 receipts,
                 completed: total,
                 failed_index: None,
                 remaining: 0,
+                post_observation,
             };
             json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
         }
@@ -826,17 +931,22 @@ async fn dispatch_post(
                         .leases
                         .acquire(&envelope.session_id, mode, params.target, params.ttl_s)
                     {
-                        Ok(lease) => json_response(
-                            StatusCode::OK,
-                            &SuccessEnvelope::new(
-                                inst,
-                                &req_id,
-                                LeaseResult {
-                                    lease_id: Some(lease.lease_id.clone()),
-                                    lease: Some(lease),
-                                },
-                            ),
-                        ),
+                        Ok(lease) => {
+                            // Reset platform physical-interruption baseline on lease acquire so
+                            // pre-lease user activity never falsely revokes the first /act.
+                            state.backend.on_lease_acquired();
+                            json_response(
+                                StatusCode::OK,
+                                &SuccessEnvelope::new(
+                                    inst,
+                                    &req_id,
+                                    LeaseResult {
+                                        lease_id: Some(lease.lease_id.clone()),
+                                        lease: Some(lease),
+                                    },
+                                ),
+                            )
+                        }
                         Err(err) => {
                             let status = if err.code() == "desktop_busy" {
                                 StatusCode::CONFLICT
@@ -1118,6 +1228,194 @@ async fn dispatch_post(
             }
         }
 
+        "/shortcut/configure" => {
+            if let Some(resp) = require_direct_ui_control(
+                state,
+                &envelope,
+                control_authorized,
+                "/shortcut/configure",
+            ) {
+                return resp;
+            }
+            let params: ShortcutConfigureParams = match parse_strict_params(&envelope.params) {
+                Ok(p) => p,
+                Err(msg) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        msg,
+                        false,
+                        empty_details(),
+                    );
+                }
+            };
+            let (registered, error) = match state
+                .backend
+                .configure_shortcut(&params.shortcut, params.enabled)
+            {
+                Ok(reg) => (reg, None),
+                Err(e) => (false, Some(e.message)),
+            };
+            {
+                let mut m = state.mutable.lock().unwrap();
+                if error.is_none() {
+                    m.shortcut = params.shortcut.clone();
+                    m.shortcut_enabled = params.enabled;
+                    m.shortcut_registered = registered;
+                }
+            }
+            let result = ShortcutConfigureResult {
+                ok: true,
+                registered,
+                shortcut: params.shortcut,
+                enabled: params.enabled,
+                error,
+            };
+            json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
+        }
+
+        "/shortcut/test" => {
+            if let Some(resp) =
+                require_direct_ui_control(state, &envelope, control_authorized, "/shortcut/test")
+            {
+                return resp;
+            }
+            let params: ShortcutTestParams = match parse_strict_params(&envelope.params) {
+                Ok(p) => p,
+                Err(msg) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        msg,
+                        false,
+                        empty_details(),
+                    );
+                }
+            };
+            let mut m = state.mutable.lock().unwrap();
+            match params.mode.as_str() {
+                "arm" => {
+                    m.shortcut_test_armed = true;
+                }
+                "status" => {}
+                "cancel" => {
+                    m.shortcut_test_armed = false;
+                }
+                other => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        format!("shortcut test mode must be \"arm\", \"status\", or \"cancel\", got {other:?}"),
+                        false,
+                        empty_details(),
+                    );
+                }
+            }
+            let result = ShortcutTestResult {
+                ok: true,
+                armed: m.shortcut_test_armed,
+                registered: m.shortcut_registered,
+                shortcut: m.shortcut.clone(),
+                delivery_count: m.shortcut_delivery_count,
+                last_delivered_at: m.shortcut_last_delivered_at,
+            };
+            json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
+        }
+
+        "/direct/events" => {
+            if let Some(resp) =
+                require_direct_ui_control(state, &envelope, control_authorized, "/direct/events")
+            {
+                return resp;
+            }
+            let params: DirectEventsParams = match parse_strict_params(&envelope.params) {
+                Ok(p) => p,
+                Err(msg) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        msg,
+                        false,
+                        empty_details(),
+                    );
+                }
+            };
+            let mut m = state.mutable.lock().unwrap();
+            if params.ack_seq > 0 {
+                while m
+                    .direct_events
+                    .front()
+                    .map(|e| e.seq <= params.ack_seq)
+                    .unwrap_or(false)
+                {
+                    m.direct_events.pop_front();
+                }
+            }
+            let events: Vec<DirectEvent> = m
+                .direct_events
+                .iter()
+                .filter(|e| e.seq > params.after_seq)
+                .cloned()
+                .collect();
+            let result = DirectEventsResult {
+                events,
+                latest_seq: m.latest_direct_seq,
+            };
+            json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
+        }
+
+        "/direct/ack" => {
+            if let Some(resp) =
+                require_direct_ui_control(state, &envelope, control_authorized, "/direct/ack")
+            {
+                return resp;
+            }
+            let params: DirectAckParams = match parse_strict_params(&envelope.params) {
+                Ok(p) => p,
+                Err(msg) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        msg,
+                        false,
+                        empty_details(),
+                    );
+                }
+            };
+            if params.request_id.trim().is_empty() {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    inst,
+                    &req_id,
+                    "invalid_params",
+                    "request_id must not be empty",
+                    false,
+                    empty_details(),
+                );
+            }
+            state.backend.direct_ack(
+                &params.request_id,
+                params.accepted,
+                params.error.as_deref(),
+                params.partial_transcript.as_deref(),
+            );
+            let result = DirectAckResult {
+                ok: true,
+                request_id: params.request_id,
+            };
+            json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
+        }
+
         "/restart" => {
             if let Some(resp) =
                 require_direct_ui_control(state, &envelope, control_authorized, "/restart")
@@ -1149,12 +1447,53 @@ async fn dispatch_post(
                     empty_details(),
                 );
             }
+            if let Some(ref cfg_dir) = state.config.config_dir {
+                let checkpoint = RestartCheckpoint {
+                    reason: params.reason.clone(),
+                    old_instance_id: inst.to_string(),
+                    respawn_self: params.respawn_self,
+                    checkpointed_at: now_unix_s(),
+                };
+                if let Err(e) = write_restart_checkpoint(cfg_dir, &checkpoint) {
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        inst,
+                        &req_id,
+                        "internal_error",
+                        format!("failed to write restart checkpoint: {e}"),
+                        true,
+                        empty_details(),
+                    );
+                }
+            }
             match state.backend.request_restart(&params.reason) {
                 Ok(()) => {
                     let result = RestartResult {
                         accepted: true,
                         old_instance_id: inst.to_string(),
                     };
+                    // Flush JSON response first, then clean up host.json and exit cleanly.
+                    // Only self-respawn when `respawn_self == true` (standalone non-Electron mode);
+                    // otherwise Electron's ComputerHostManager is the single restart owner.
+                    let st_clone = Arc::clone(state);
+                    let respawn_self = params.respawn_self;
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        if let Some(ref cfg_dir) = st_clone.config.config_dir {
+                            remove_host_record_if_owned(cfg_dir, &st_clone.config.instance_id);
+                        }
+                        if respawn_self {
+                            if let Ok(exe) = std::env::current_exe() {
+                                let mut cmd = std::process::Command::new(exe);
+                                cmd.arg("--after-tcc-restart");
+                                if let Some(ref cfg_dir) = st_clone.config.config_dir {
+                                    cmd.arg("--config-dir").arg(cfg_dir);
+                                }
+                                let _ = cmd.spawn();
+                            }
+                        }
+                        st_clone.trigger_shutdown();
+                    });
                     json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
                 }
                 Err(e) => backend_error_response(inst, &req_id, e),
@@ -1181,11 +1520,81 @@ async fn apply_settle(settle: &str) {
     }
 }
 
+fn targets_compatible(requested: &Target, existing: &Target) -> bool {
+    if !requested
+        .app_id
+        .trim()
+        .eq_ignore_ascii_case(existing.app_id.trim())
+    {
+        return false;
+    }
+    if let (Some(req_w), Some(ex_w)) = (requested.window_id.as_deref(), existing.window_id.as_deref()) {
+        if req_w != ex_w {
+            return false;
+        }
+    }
+    true
+}
+
+fn capture_post_diff_observation(
+    state: &Arc<DaemonState>,
+    target: &Target,
+    base_observation_id: &str,
+) -> Option<Observation> {
+    if state.backend.is_secure_input_active() {
+        return None;
+    }
+    let raw = state.backend.observe_ax(target, Some(8)).ok()?;
+    if check_target_allowed(target, raw.window_title.as_deref()).is_err() {
+        return None;
+    }
+    let obs_id = format!("obs_{}", Uuid::new_v4().simple());
+    let ts = now_unix_s();
+    let origin = raw
+        .window_bounds
+        .as_ref()
+        .map(|b| (b.x.round() as i64, b.y.round() as i64))
+        .unwrap_or((0, 0));
+    let tree = {
+        let mut m = state.mutable.lock().unwrap();
+        let t = m.diff_engine.build_tree(
+            &obs_id,
+            target,
+            raw.nodes,
+            true,
+            Some(base_observation_id),
+            Some(120),
+        );
+        m.record_observation(
+            obs_id.clone(),
+            StoredObservation {
+                target: target.clone(),
+                frame_id: None,
+                geometry: None,
+                window_bounds_origin: origin,
+                window_title: raw.window_title.clone(),
+            },
+        );
+        t
+    };
+    Some(Observation {
+        observation_id: obs_id,
+        target: Some(target.clone()),
+        captured_at: ts,
+        mode: "ax_diff".to_string(),
+        tree: Some(tree),
+        frame: None,
+        window_title: raw.window_title,
+        secure_input: state.backend.is_secure_input_active(),
+    })
+}
+
 async fn execute_single_action(
     state: &Arc<DaemonState>,
     envelope: &RequestEnvelope,
     action: &Action,
-) -> Result<Receipt, BackendError> {
+    requested_target: Option<&Target>,
+) -> Result<(Receipt, Target), BackendError> {
     if let Err(msg) = validate_action(action) {
         return Err(BackendError::bad_request("invalid_action", msg));
     }
@@ -1232,10 +1641,37 @@ async fn execute_single_action(
         (lease, obs, ax_node)
     };
 
-    // Re-check hard deny-list against both lease target and observation target/window title.
+    // Re-check hard deny-list and cross-check optional target against lease & observation targets.
     if let Some(ref lease_target) = lease.target {
         if let Err(denial) = check_target_allowed(lease_target, None) {
             return Err(BackendError::forbidden(denial.code, denial.reason));
+        }
+        if let Some(req_target) = requested_target {
+            if !targets_compatible(req_target, lease_target) {
+                return Err(BackendError::conflict(
+                    "target_mismatch",
+                    format!(
+                        "requested target {:?} does not match active lease target {:?}",
+                        req_target.app_id, lease_target.app_id
+                    ),
+                    false,
+                ));
+            }
+        }
+    }
+    if let Some(req_target) = requested_target {
+        if let Err(denial) = check_target_allowed(req_target, None) {
+            return Err(BackendError::forbidden(denial.code, denial.reason));
+        }
+        if !targets_compatible(req_target, &obs.target) {
+            return Err(BackendError::conflict(
+                "target_mismatch",
+                format!(
+                    "requested target {:?} does not match observation target {:?}",
+                    req_target.app_id, obs.target.app_id
+                ),
+                true,
+            ));
         }
     }
     if let Err(denial) = check_target_allowed(&obs.target, obs.window_title.as_deref()) {
@@ -1407,15 +1843,19 @@ async fn execute_single_action(
         }
     }
 
-    Ok(Receipt {
-        action_kind: action.kind_name().to_string(),
-        observation_id: action.observation_id().to_string(),
-        ok: true,
-        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-        settled: false,
-        new_observation_id: None,
-        details,
-    })
+    Ok((
+        Receipt {
+            action_kind: action.kind_name().to_string(),
+            observation_id: action.observation_id().to_string(),
+            ok: true,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+            settled: false,
+            new_observation_id: None,
+            details,
+            post_observation: None,
+        },
+        obs.target,
+    ))
 }
 
 fn resolve_frame_point(

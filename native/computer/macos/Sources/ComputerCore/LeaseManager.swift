@@ -110,8 +110,7 @@ public final class LeaseManager: @unchecked Sendable {
             target: target,
             acquiredAt: now,
             expiresAt: now + Double(ttl),
-            ttlSeconds: ttl,
-            state: .active
+            interrupted: false
         )
         active = created
         scheduleExpiryTimerLocked(for: created, now: now)
@@ -172,8 +171,7 @@ public final class LeaseManager: @unchecked Sendable {
             target: existing.target,
             acquiredAt: existing.acquiredAt,
             expiresAt: now + Double(ttl),
-            ttlSeconds: ttl,
-            state: .active
+            interrupted: false
         )
         active = renewed
         scheduleExpiryTimerLocked(for: renewed, now: now)
@@ -293,7 +291,18 @@ public final class LeaseManager: @unchecked Sendable {
                 let oldest = interruptedOrder.removeFirst()
                 interruptedLeaseIDs.removeValue(forKey: oldest)
             }
-            revoked = (existing, onRevoke)
+            let interruptedLease = LeaseInfo(
+                leaseId: existing.leaseId,
+                mode: existing.mode,
+                sessionId: existing.sessionId,
+                turnId: existing.turnId,
+                workerId: existing.workerId,
+                target: existing.target,
+                acquiredAt: existing.acquiredAt,
+                expiresAt: existing.expiresAt,
+                interrupted: true
+            )
+            revoked = (interruptedLease, onRevoke)
         }
         lock.unlock()
 

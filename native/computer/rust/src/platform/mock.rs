@@ -1,7 +1,7 @@
 //! Deterministic host-agnostic backend for full contract tests across macOS/Win/Linux.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -15,7 +15,6 @@ use crate::protocol::{
     AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
 };
 
-#[derive(Debug)]
 pub struct MockBackend {
     pub hud_window_creations: AtomicUsize,
     pub focus_changes: AtomicUsize,
@@ -29,6 +28,12 @@ pub struct MockBackend {
     pub ax_nodes: Mutex<Vec<RawAxNode>>,
     pub hud_visible: AtomicBool,
     pub hud_last_text: Mutex<Option<String>>,
+    pub shortcut_configure_calls: AtomicUsize,
+    pub fail_shortcut_configure: AtomicBool,
+    pub configured_shortcut: Mutex<Option<(String, bool)>>,
+    pub shortcut_callback: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    pub direct_acks: Mutex<Vec<(String, bool, Option<String>, Option<String>)>>,
+    pub lease_acquire_resets: AtomicUsize,
     pub frame_native: (i64, i64),
     pub frame_model_visible: (i64, i64),
 }
@@ -109,8 +114,20 @@ impl MockBackend {
             ]),
             hud_visible: AtomicBool::new(false),
             hud_last_text: Mutex::new(None),
+            shortcut_configure_calls: AtomicUsize::new(0),
+            fail_shortcut_configure: AtomicBool::new(false),
+            configured_shortcut: Mutex::new(None),
+            shortcut_callback: Mutex::new(None),
+            direct_acks: Mutex::new(Vec::new()),
+            lease_acquire_resets: AtomicUsize::new(0),
             frame_native: (1600, 1000),
             frame_model_visible: (800, 500),
+        }
+    }
+
+    pub fn trigger_shortcut(&self) {
+        if let Some(cb) = self.shortcut_callback.lock().unwrap().clone() {
+            cb();
         }
     }
 
@@ -322,6 +339,43 @@ impl ComputerBackend for MockBackend {
     fn request_restart(&self, _reason: &str) -> Result<(), BackendError> {
         self.restart_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+
+    fn configure_shortcut(&self, shortcut: &str, enabled: bool) -> Result<bool, BackendError> {
+        self.shortcut_configure_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_shortcut_configure.load(Ordering::SeqCst) {
+            return Err(BackendError::conflict(
+                "shortcut_taken",
+                format!("shortcut {shortcut:?} is already registered by another app"),
+                false,
+            ));
+        }
+        *self.configured_shortcut.lock().unwrap() = Some((shortcut.to_string(), enabled));
+        Ok(enabled)
+    }
+
+    fn set_shortcut_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        *self.shortcut_callback.lock().unwrap() = Some(callback);
+    }
+
+    fn direct_ack(
+        &self,
+        request_id: &str,
+        accepted: bool,
+        error: Option<&str>,
+        partial_transcript: Option<&str>,
+    ) {
+        self.direct_acks.lock().unwrap().push((
+            request_id.to_string(),
+            accepted,
+            error.map(str::to_string),
+            partial_transcript.map(str::to_string),
+        ));
+    }
+
+    fn on_lease_acquired(&self) {
+        self.lease_acquire_resets.fetch_add(1, Ordering::SeqCst);
+        self.physical_interrupted.store(false, Ordering::SeqCst);
     }
 
     fn take_physical_interruption(&self) -> bool {

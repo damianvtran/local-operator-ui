@@ -272,6 +272,7 @@ export function computerCompanionCheck(
 		hostPlatform = process.platform,
 		hostArch = process.arch,
 		probe = true,
+		requireSigned = false,
 	} = {},
 ) {
 	const helperPath = join(
@@ -371,7 +372,7 @@ export function computerCompanionCheck(
 
 	const notes = [`arch=${archs.join(",")}`];
 
-	// Hardened minimal entitlements verification (when codesign reports XML entitlements).
+	// Hardened minimal entitlements verification (fail-closed when `requireSigned: true`).
 	if (run) {
 		const entRes = run("/usr/bin/codesign", [
 			"-d",
@@ -397,7 +398,15 @@ export function computerCompanionCheck(
 				);
 			}
 			notes.push("entitlements=minimal");
+		} else if (requireSigned) {
+			return fail(
+				`Companion bundle ${helperPath} failed signed entitlements verification (codesign exit=${String(entRes?.status ?? "null")}): ${combinedXml.trim() || "empty entitlements XML"}`,
+			);
 		}
+	} else if (requireSigned) {
+		return fail(
+			`Companion bundle ${helperPath} requires signed entitlements verification, but no codesign runner was provided`,
+		);
 	}
 
 	// Probe check when executable matches this host.
@@ -522,6 +531,7 @@ export function verifyDistCompanions({
 	hostPlatform = process.platform,
 	hostArch = process.arch,
 	probe = true,
+	requireSigned = false,
 } = {}) {
 	const root = resolve(distDir);
 	if (!existsSync(root)) {
@@ -558,6 +568,7 @@ export function verifyDistCompanions({
 						hostPlatform,
 						hostArch,
 						probe,
+						requireSigned,
 					}),
 				);
 			}
@@ -609,6 +620,7 @@ function parseCliArgs(argv) {
 		platform: process.platform,
 		arch: null,
 		noProbe: false,
+		requireSigned: false,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const a = argv[i];
@@ -617,6 +629,7 @@ function parseCliArgs(argv) {
 		else if (a === "--platform") args.platform = argv[++i] ?? process.platform;
 		else if (a === "--arch") args.arch = argv[++i] ?? null;
 		else if (a === "--no-probe") args.noProbe = true;
+		else if (a === "--require-signed") args.requireSigned = true;
 		else throw new Error(`Unknown option: ${a}`);
 	}
 	return args;
@@ -626,7 +639,7 @@ function main(argv) {
 	const args = parseCliArgs(argv);
 	if (args.help) {
 		console.log(
-			"verify-computer-companion: --dist <dir> [--platform darwin|win32|linux] [--arch arm64|x64] [--no-probe]",
+			"verify-computer-companion: --dist <dir> [--platform darwin|win32|linux] [--arch arm64|x64] [--no-probe] [--require-signed]",
 		);
 		return;
 	}
@@ -635,6 +648,7 @@ function main(argv) {
 		platform: args.platform,
 		expectedArch: args.arch,
 		probe: !args.noProbe,
+		requireSigned: args.requireSigned,
 	});
 	for (const row of report.results) {
 		console.log(

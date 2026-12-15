@@ -109,11 +109,13 @@ async fn run_daemon(cli: CliArgs, app_version: String) -> Result<(), String> {
             session_key: session_key.clone(),
             control_key,
             app_version: app_version.clone(),
+            config_dir: Some(config_dir.clone()),
         },
         backend,
     )
     .await
     .map_err(|e| format!("failed to bind 127.0.0.1:0: {e}"))?;
+    let mut shutdown_rx = running.state.subscribe_shutdown();
 
     let mut host_record = HostRecord::new(
         instance_id.clone(),
@@ -153,6 +155,11 @@ async fn run_daemon(cli: CliArgs, app_version: String) -> Result<(), String> {
             _ = heartbeat.tick() => {
                 host_record.heartbeat_at = now_unix_s();
                 let _ = write_host_record(&config_dir, &host_record);
+            }
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
             }
             _ = &mut ctrl_c => {
                 break;

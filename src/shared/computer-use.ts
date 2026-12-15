@@ -11,6 +11,7 @@ import { DEFAULT_QUICK_SEND_VALUE, isFunctionKeyToken } from "./mini-view";
 
 export const COMPUTER_PROTO_VERSION = 1;
 export const COMPUTER_BUNDLE_ID = "com.local-operator.computer";
+export const COMPUTER_PRODUCT_NAME = "Local Operator Computer";
 export const COMPUTER_MACOS_APP_NAME = "Local Operator Computer.app";
 export const COMPUTER_MACOS_EXECUTABLE = "LocalOperatorComputer";
 export const COMPUTER_RUST_BINARY_UNIX = "local-operator-computer";
@@ -60,7 +61,34 @@ export const COMPUTER_IPC_CHANNELS = {
 	hudDisplay: "computer:hud-display",
 	restart: "computer:restart",
 	voiceUtterance: "computer:voice-utterance",
+	menuAction: "computer:menu-action",
 } as const;
+
+export type ComputerMenuAction = "open-pill" | "permissions" | "shortcuts";
+
+export interface ComputerRestartResponse {
+	accepted: boolean;
+	old_instance_id: string | null;
+}
+
+export interface ComputerDirectEvent {
+	seq: number;
+	kind:
+		| "direct_submit"
+		| "voice_utterance"
+		| "direct_cancel"
+		| "shortcut_delivered"
+		| "restart_requested";
+	request_id: string | null;
+	binding_id: string | null;
+	text: string | null;
+	audio_b64: string | null;
+	sample_rate: number | null;
+	reason: string | null;
+	shortcut: string | null;
+	delivery_count: number | null;
+	timestamp: number;
+}
 
 export const COMPUTER_SHORTCUT_STATUSES = [
 	"registered",
@@ -149,6 +177,10 @@ export interface ComputerVoiceUtteranceRequest {
 	sessionId: string;
 	requestId: string;
 	text: string;
+	/** Optional base64-encoded PCM16/WAV audio when companion streams raw speech. */
+	audioBase64?: string;
+	/** Optional sample rate (Hz) paired with `audioBase64` (default 16000). */
+	sampleRate?: number;
 }
 
 export interface ComputerVoiceUtteranceResponse {
@@ -173,7 +205,7 @@ const MODIFIER_ALIASES: Record<string, string> = {
 	ctrl: "ctrl",
 	option: "alt",
 	opt: "alt",
-	alt: "alt",
+	alt: "alt", // i18n: ignore persisted accelerator grammar token, never displayed
 	shift: "shift",
 	cmd: "meta",
 	command: "meta",
@@ -306,7 +338,7 @@ export function formatComputerShortcutDisplay(
 	}
 	const names: Record<string, string> = {
 		ctrl: "Ctrl",
-		alt: "Alt",
+		alt: "Alt", // i18n: ignore hardware keycap label, never translated
 		shift: "Shift",
 		meta: platform === "win32" ? "Win" : "Super",
 	};

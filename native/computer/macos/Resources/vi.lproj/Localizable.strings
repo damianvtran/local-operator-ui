@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (Vietnamese (vi)) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "Ô nhập chỉ dẫn";
+"pill.placeholder.idle" = "Hỏi hoặc nhập chỉ dẫn…";
+"pill.placeholder.listening" = "Đang nghe…";
+"pill.placeholder.steer" = "Điều hướng tác vụ này…";
+"pill.placeholder.sending" = "Đang gửi…";
+"pill.stop.task" = "Dừng tác vụ";
+"pill.stop.speaking" = "Dừng nói";
+"pill.mic.a11y_label" = "Nghe liên tục";
+"pill.mic.a11y_off" = "tắt";
+"pill.mic.a11y_listening" = "bật, đang nghe";
+"pill.mic.a11y_speech" = "bật, phát hiện giọng nói";
+
+/* Direct Response Card */
+"card.a11y_label" = "Phản hồi của trợ lý";
+"card.a11y_speaking" = "Đang nói";
+"card.status.sending" = "Đang gửi chỉ dẫn…";
+"card.status.paused" = "Đã tạm dừng. Nhập chỉ dẫn mới để tiếp tục.";
+"card.error.send_failed" = "Không thể gửi chỉ dẫn. Sửa rồi nhấn Enter để thử lại.";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "Trợ năng";
+"perm.title.screen_recording" = "Ghi màn hình & âm thanh hệ thống";
+"perm.title.microphone" = "Micrô";
+
+"perm.body.accessibility" = "Điều khiển ứng dụng mà không cần chụp màn hình.";
+"perm.body.screen_recording" = "Tùy chọn. Cho phép chụp màn hình khi cần. Không bắt đầu ghi màn hình.";
+"perm.body.microphone" = "Tùy chọn. Chỉ bật nghe giọng nói khi bạn bật micrô.";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "Kéo biểu tượng vào danh sách.";
+"perm.drag.a11y_label" = "Local Operator Computer. Kéo biểu tượng này vào danh sách hoặc nhấn Enter để hiển thị trong Finder.";
+
+/* Permission Status Lines */
+"perm.status.granted" = "Đã cấp quyền truy cập";
+"perm.status.granted_announcement" = "%@: Đã cấp quyền truy cập";
+"perm.status.a11y_granted" = "Đã cấp";
+"perm.status.pending_app" = "Sau đó bật Local Operator Computer.";
+"perm.status.pending_mic" = "Giọng nói luôn tắt trừ khi bạn bật lên.";
+"perm.status.denied_mic" = "Quyền truy cập micrô đã bị từ chối.";
+"perm.status.drop_rejected" = "Dùng nút + bên dưới danh sách để thêm ứng dụng.";
+"perm.status.restarting_tcc" = "Chỉ khởi động lại Local Operator Computer — ứng dụng chính vẫn mở";
+"perm.status.open_pane_hint" = "Mở Quyền riêng tư & Bảo mật → %@.";
+"perm.status.still_off_after_restart" = "Vẫn tắt trong Cài đặt hệ thống. Mở lại Cài đặt hoặc hoàn tất chỉ với Trợ năng.";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "Cho phép micrô";
+"perm.btn.mic_enabled" = "Đã bật micrô";
+"perm.btn.open_mic_settings" = "Mở cài đặt micrô";
+"perm.btn.show_in_finder" = "Hiển thị trong Finder";
+"perm.btn.not_now" = "Để sau";
+"perm.btn.use_typing" = "Nhập bằng bàn phím";
+"perm.btn.enable_screenshots" = "Bật chụp màn hình";
+"perm.btn.finish_setup" = "Hoàn tất";
+"perm.btn.restart_companion" = "Khởi động lại Local Operator Computer";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "Đã cấp quyền truy cập.";
+"perm.guide.accessibility" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng, kéo Local Operator Computer vào danh sách (hoặc dùng +) rồi bật lên.";
+"perm.guide.screen_recording" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Bản ghi âm thanh hệ thống & màn hình, kéo Local Operator Computer vào danh sách, bật lên và chỉ cho phép khởi động lại Local Operator Computer.";
+"perm.guide.microphone" = "Cho phép quyền truy cập micrô khi được hỏi, hoặc bật Local Operator Computer trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micrô.";

@@ -55,6 +55,19 @@ function createFakeMacCompanion(
 	const bin = join(appPath, "Contents", "MacOS", COMPUTER_MACOS_EXECUTABLE);
 	writeFileSync(bin, "#!/bin/sh\necho ok\n", "utf8");
 	chmodSync(bin, 0o644);
+	// Also place bundled LaunchAgent hotkey helper at Contents/SharedSupport/ (N1).
+	const helperDir = join(
+		appPath,
+		"Contents",
+		"SharedSupport",
+		"LocalOperatorHotkeyHelper.app",
+		"Contents",
+		"MacOS",
+	);
+	mkdirSync(helperDir, { recursive: true });
+	const helperBin = join(helperDir, "LocalOperatorHotkeyHelper");
+	writeFileSync(helperBin, "#!/bin/sh\necho helper\n", "utf8");
+	chmodSync(helperBin, 0o644);
 }
 
 test("resolveCompanionDestination matches platform packaging layout", () => {
@@ -123,6 +136,17 @@ test("prepareComputerNative stages macOS companion from prebuilt dir and restore
 		);
 		assert.ok(existsSync(dstExec));
 		assert.equal((statSync(dstExec).mode & 0o111) !== 0, true);
+		const dstHelperExec = join(
+			res.destination,
+			"Contents",
+			"SharedSupport",
+			"LocalOperatorHotkeyHelper.app",
+			"Contents",
+			"MacOS",
+			"LocalOperatorHotkeyHelper",
+		);
+		assert.ok(existsSync(dstHelperExec));
+		assert.equal((statSync(dstHelperExec).mode & 0o111) !== 0, true);
 	});
 });
 

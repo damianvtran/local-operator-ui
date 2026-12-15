@@ -42,14 +42,17 @@ import {
 	COMPUTER_RUST_BINARY_UNIX,
 	COMPUTER_RUST_BINARY_WIN,
 	type ComputerCompanionStatus,
+	type ComputerDirectEvent,
 	type ComputerPermissionGuideRequest,
 	type ComputerPermissionGuideResponse,
 	type ComputerPermissionsSnapshot,
+	type ComputerRestartResponse,
 	type ComputerShortcutState,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
+	type ValidateComputerShortcutResult,
 	defaultComputerShortcut,
 	formatComputerShortcutDisplay,
 	validateComputerShortcut,
@@ -60,9 +63,112 @@ const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
 const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
 const HEADER_CONTROL_KEY = "X-Local-Operator-Computer-Control-Key";
 const CONTROL_KEY_ENV = "LOCAL_OPERATOR_COMPUTER_CONTROL_KEY";
+const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
+const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
+const DIRECT_POLL_ACTIVE_MS = 150;
+const DIRECT_POLL_IDLE_MS = 300;
 const STALE_HEARTBEAT_S = 45;
 const UUID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function shortcutStorePath(env: NodeJS.ProcessEnv = process.env): string {
+	return join(
+		quickSendConfigDir(env),
+		"run",
+		"computer-use",
+		SHORTCUT_STORE_FILENAME,
+	);
+}
+
+function readPersistedShortcut(env: NodeJS.ProcessEnv = process.env): {
+	present: boolean;
+	value: string;
+} {
+	const filePath = shortcutStorePath(env);
+	try {
+		if (!existsSync(filePath)) return { present: false, value: "" };
+		const stat = lstatSync(filePath);
+		if (!stat.isFile()) return { present: false, value: "" };
+		const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
+			value?: unknown;
+		};
+		if (typeof parsed.value === "string") {
+			return { present: true, value: parsed.value };
+		}
+		return { present: false, value: "" };
+	} catch {
+		return { present: false, value: "" };
+	}
+}
+
+function writePersistedShortcut(
+	value: string,
+	env: NodeJS.ProcessEnv = process.env,
+): void {
+	const filePath = shortcutStorePath(env);
+	const dir = dirname(filePath);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const tmp = join(dir, `.shortcut-${process.pid}-${randomUUID()}.tmp`);
+	writeFileSync(
+		tmp,
+		JSON.stringify({ value, updatedAt: Date.now() }, null, 2),
+		{ mode: 0o600 },
+	);
+	renameSync(tmp, filePath);
+}
+
+function removePersistedShortcut(env: NodeJS.ProcessEnv = process.env): void {
+	try {
+		rmSync(shortcutStorePath(env), { force: true });
+	} catch {
+		// Best-effort rollback when no prior store existed.
+	}
+}
+
+/** Wrap raw 16-bit mono PCM bytes in a minimal 44-byte RIFF/WAVE header if not already WAV. */
+function ensureWavBuffer(raw: Buffer, sampleRate = 16_000): Buffer {
+	if (
+		raw.length >= 12 &&
+		raw.subarray(0, 4).toString("ascii") === "RIFF" &&
+		raw.subarray(8, 12).toString("ascii") === "WAVE"
+	) {
+		return raw;
+	}
+	const sr =
+		Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 16_000;
+	const numChannels = 1;
+	const bitsPerSample = 16;
+	const byteRate = sr * numChannels * (bitsPerSample / 8);
+	const blockAlign = numChannels * (bitsPerSample / 8);
+	const header = Buffer.alloc(44);
+	header.write("RIFF", 0, 4, "ascii");
+	header.writeUInt32LE(36 + raw.length, 4);
+	header.write("WAVE", 8, 4, "ascii");
+	header.write("fmt ", 12, 4, "ascii");
+	header.writeUInt32LE(16, 16);
+	header.writeUInt16LE(1, 20); // PCM
+	header.writeUInt16LE(numChannels, 22);
+	header.writeUInt32LE(sr, 24);
+	header.writeUInt32LE(byteRate, 28);
+	header.writeUInt16LE(blockAlign, 32);
+	header.writeUInt16LE(bitsPerSample, 34);
+	header.write("data", 36, 4, "ascii");
+	header.writeUInt32LE(raw.length, 40);
+	return Buffer.concat([header, raw]);
+}
+
+function summarizeDirectReply(raw: unknown): string {
+	if (!raw || typeof raw !== "object") return "";
+	const obj = raw as Record<string, unknown>;
+	const candidate =
+		(typeof obj.response === "string" && obj.response) ||
+		(typeof obj.reply === "string" && obj.reply) ||
+		(typeof obj.text === "string" && obj.text) ||
+		(typeof obj.message === "string" && obj.message) ||
+		"";
+	const clean = candidate.replace(/\s+/g, " ").trim();
+	return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
+}
 
 export interface HostDiscoveryRecord {
 	host: "computer";
@@ -435,6 +541,8 @@ export interface ComputerHostManagerOptions {
 	env?: NodeJS.ProcessEnv;
 	/** Called when the backend HTTP daemon URL & bearer token are needed for direct HUD voice relay. */
 	getBackendRelay?: () => { url: string; token: string | null } | null;
+	/** Optional resolver for the active desktop session ID when a direct event omits a concrete session binding. */
+	getActiveSessionId?: () => string | null;
 	/** Optional logger callbacks. */
 	log?: {
 		info: (msg: string) => void;
@@ -461,6 +569,7 @@ export class ComputerHostManager {
 		url: string;
 		token: string | null;
 	} | null;
+	private readonly getActiveSessionId?: () => string | null;
 	private readonly log: {
 		info: (msg: string) => void;
 		warn: (msg: string) => void;
@@ -479,6 +588,12 @@ export class ComputerHostManager {
 	private executablePath: string | null = null;
 	private ownedInstanceId: string | null = null;
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
+	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
+	private directPollRunning = false;
+	private lastDirectEventSeq = 0;
+	private ackedDirectEventSeq = 0;
+	private activeDirectControllers = new Map<string, AbortController>();
+	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
 	private shortcutState: ComputerShortcutState;
 	private pendingShortcutTestResolve: ((verified: boolean) => void) | null =
 		null;
@@ -494,6 +609,7 @@ export class ComputerHostManager {
 		this.home = options.home ?? homedir();
 		this.env = options.env ?? process.env;
 		this.getBackendRelay = options.getBackendRelay;
+		this.getActiveSessionId = options.getActiveSessionId;
 		this.log = options.log ?? {
 			info: () => {},
 			warn: () => {},
@@ -505,7 +621,10 @@ export class ComputerHostManager {
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
 		this.controlKey = randomBytes(32).toString("hex");
-		const initialChord = defaultComputerShortcut(this.platform);
+		const persisted = readPersistedShortcut(this.env);
+		const initialChord = persisted.present
+			? persisted.value
+			: defaultComputerShortcut(this.platform);
 		this.shortcutState = {
 			value: initialChord,
 			display: formatComputerShortcutDisplay(initialChord, this.platform),
@@ -589,6 +708,7 @@ export class ComputerHostManager {
 		const childEnv: NodeJS.ProcessEnv = {
 			...this.env,
 			[CONTROL_KEY_ENV]: this.controlKey,
+			[MANAGED_ENV]: "1",
 		};
 
 		const child = spawn(this.executablePath, args, {
@@ -604,6 +724,7 @@ export class ComputerHostManager {
 			if (this.child === child) {
 				this.child = null;
 				this.ownedInstanceId = null;
+				this.stopDirectEventPoller();
 				this.updateStatus(this.buildOfflineStatus());
 			}
 		});
@@ -611,13 +732,19 @@ export class ComputerHostManager {
 			this.log.error("[computer] companion spawn error", err);
 			if (this.child === child) {
 				this.child = null;
+				this.ownedInstanceId = null;
+				this.stopDirectEventPoller();
 				this.updateStatus(this.buildOfflineStatus(err.message));
 			}
 		});
 
 		const ready = await this.waitForHealth(5_000);
 		if (ready) {
+			this.lastDirectEventSeq = 0;
+			this.ackedDirectEventSeq = 0;
 			this.startHealthMonitor();
+			await this.syncShortcutToCompanion();
+			this.startDirectEventPoller();
 			await this.refreshStatus();
 		}
 		return ready;
@@ -688,24 +815,44 @@ export class ComputerHostManager {
 	}
 
 	/** Validate a candidate shortcut against Mini View's effective shortcut and OS rules. */
-	validateShortcut(chord: string): ComputerShortcutState {
+	validateShortcut(chord: string): ValidateComputerShortcutResult {
 		const miniReading = readQuickSendValue(this.env);
-		const verdict = validateComputerShortcut(chord, {
+		return validateComputerShortcut(chord, {
 			platform: this.platform,
 			miniViewShortcut: miniReading.value,
 		});
-		return {
-			value: verdict.normalized,
-			display: verdict.display,
-			status: verdict.status,
+	}
+
+	/** Push the current persisted shortcut chord to our owned companion on startup. */
+	private async syncShortcutToCompanion(): Promise<void> {
+		if (!this.ownedInstanceId) return;
+		const chord = this.shortcutState.value;
+		const enabled = chord.length > 0;
+		const res = await this.postDirectControl<{
+			ok: boolean;
+			registered: boolean;
+			shortcut: string;
+			enabled: boolean;
+			error: string | null;
+		}>("/shortcut/configure", { shortcut: chord, enabled });
+		if (!res.ok) return;
+		this.shortcutState = {
+			value: chord,
+			display: formatComputerShortcutDisplay(chord, this.platform),
+			status: !enabled
+				? "unavailable"
+				: res.result.registered
+					? "registered"
+					: "taken",
 			deliveryVerified: false,
-			...(verdict.reason ? { reason: verdict.reason } : {}),
+			...(res.result.error ? { reason: res.result.error } : {}),
 		};
+		this.onShortcutChange?.(this.shortcutState);
 	}
 
 	/**
-	 * Called by the companion callback channel when the registered hotkey fires
-	 * during a Settings -> Computer -> Shortcut "Test shortcut" flow.
+	 * Called by the companion direct-event poller (or tests) when the registered
+	 * hotkey fires during a Settings -> Computer -> Shortcut "Test shortcut" flow.
 	 */
 	notifyShortcutDelivered(): void {
 		if (this.pendingShortcutTestResolve) {
@@ -719,12 +866,27 @@ export class ComputerHostManager {
 		}
 	}
 
-	/** Wait for the companion callback to confirm actual OS hotkey delivery. */
+	/**
+	 * Arm companion shortcut test mode via `POST /shortcut/test` and wait for
+	 * actual OS hotkey delivery via `/direct/events` (`shortcut_delivered`).
+	 */
 	async testShortcutDelivery(
 		timeoutMs = 10_000,
 	): Promise<{ delivered: boolean; state: ComputerShortcutState }> {
 		if (this.shortcutState.status !== "registered") {
 			return { delivered: false, state: this.shortcutState };
+		}
+		if (this.ownedInstanceId) {
+			const armed = await this.postDirectControl<{
+				ok: boolean;
+				armed: boolean;
+				registered: boolean;
+			}>("/shortcut/test", { mode: "arm" });
+			if (!armed.ok) {
+				return { delivered: false, state: this.shortcutState };
+			}
+			// Accelerate poller cadence while test is armed.
+			this.scheduleDirectEventPoll(DIRECT_POLL_ACTIVE_MS);
 		}
 		const delivered = await new Promise<boolean>((resolvePromise) => {
 			const timer = setTimeout(() => {
@@ -740,6 +902,11 @@ export class ComputerHostManager {
 			};
 			this.pendingShortcutTestResolve = finish;
 		});
+		if (!delivered && this.ownedInstanceId) {
+			await this.postDirectControl("/shortcut/test", { mode: "cancel" }).catch(
+				() => {},
+			);
+		}
 		this.shortcutState = {
 			...this.shortcutState,
 			deliveryVerified: delivered,
@@ -748,27 +915,87 @@ export class ComputerHostManager {
 		return { delivered, state: this.shortcutState };
 	}
 
-	/** Save a validated shortcut; keeps the last working chord on invalid/taken failure. */
-	saveShortcut(chord: string): {
-		saved: boolean;
-		state: ComputerShortcutState;
-	} {
-		const checked = this.validateShortcut(chord);
-		if (checked.status === "invalid" || checked.status === "taken") {
-			// Keep last working chord intact per Native UX spec §1.
-			return { saved: false, state: checked };
+	/**
+	 * Validate, persist (`0600`), and register a shortcut with the native companion.
+	 * Rolls back both persisted store and active state if validation or OS
+	 * registration fails so the last working chord stays intact (Native UX spec §1).
+	 */
+	async saveShortcut(chord: string): Promise<ComputerShortcutState> {
+		const verdict = this.validateShortcut(chord);
+		if (!verdict.ok) {
+			// Keep last working chord intact; return failed state for UI feedback.
+			return {
+				value: verdict.normalized,
+				display: verdict.display,
+				status: verdict.status,
+				deliveryVerified: false,
+				...(verdict.reason ? { reason: verdict.reason } : {}),
+			};
 		}
-		this.shortcutState = checked;
+
+		const previousPersisted = readPersistedShortcut(this.env);
+		const previousState = this.shortcutState;
+		const enabled = verdict.normalized.length > 0;
+
+		writePersistedShortcut(verdict.normalized, this.env);
+
+		if (this.ownedInstanceId) {
+			const configured = await this.postDirectControl<{
+				ok: boolean;
+				registered: boolean;
+				shortcut: string;
+				enabled: boolean;
+				error: string | null;
+			}>("/shortcut/configure", {
+				shortcut: verdict.normalized,
+				enabled,
+			});
+
+			const registrationFailed =
+				!configured.ok || (enabled && !configured.result.registered);
+			if (registrationFailed) {
+				// Roll back persisted store and keep previous working shortcut active.
+				if (previousPersisted.present) {
+					writePersistedShortcut(previousPersisted.value, this.env);
+				} else {
+					removePersistedShortcut(this.env);
+				}
+				this.shortcutState = previousState;
+				const failureReason = configured.ok
+					? (configured.result.error ??
+						"Shortcut could not be registered by the OS.")
+					: configured.message;
+				return {
+					value: verdict.normalized,
+					display: verdict.display,
+					status: configured.ok ? "taken" : "unavailable",
+					deliveryVerified: false,
+					reason: failureReason,
+				};
+			}
+		}
+
+		this.shortcutState = {
+			value: verdict.normalized,
+			display: verdict.display,
+			status: enabled ? "registered" : "unavailable",
+			deliveryVerified: false,
+			...(verdict.reason ? { reason: verdict.reason } : {}),
+		};
 		this.onShortcutChange?.(this.shortcutState);
 		this.updateStatus({ ...this.lastStatus, shortcut: this.shortcutState });
-		return { saved: true, state: this.shortcutState };
+		return this.shortcutState;
 	}
 
-	/** Send an authenticated `direct_ui` POST request to the companion loopback server. */
-	async postDirectControl<TResult>(
+	/** Low-level authenticated companion RPC helper. Only sends `controlKey` when explicitly authorized and owned. */
+	private async postCompanionRpc<TResult>(
 		endpoint: string,
 		params: Record<string, unknown>,
-		sessionId = "desktop-ui",
+		options: {
+			sessionId?: string;
+			includeControlKey: boolean;
+			invocationSource: "direct_ui" | "agent_tool";
+		},
 	): Promise<
 		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
 	> {
@@ -777,21 +1004,37 @@ export class ComputerHostManager {
 			return {
 				ok: false,
 				code: "host_unavailable",
-				message: "Local Operator Computer companion is not running.",
+				message: "Local Operator Computer companion is not running.", // i18n: ignore main-process diagnostic, renderer keys copy on code
 			};
+		}
+		if (options.includeControlKey) {
+			// SECURITY INVARIANT (M6): NEVER transmit process-bound `controlKey` to an
+			// unowned or mismatched `host.json` instance!
+			if (
+				!this.ownedInstanceId ||
+				record.instance_id !== this.ownedInstanceId
+			) {
+				return {
+					ok: false,
+					code: "host_unowned",
+					message: "Companion instance is not owned by this desktop process.", // i18n: ignore main-process diagnostic, renderer keys copy on code
+				};
+			}
 		}
 		const requestId = randomUUID();
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
 			[HEADER_SESSION_KEY]: record.session_key,
 			[HEADER_INSTANCE_ID]: record.instance_id,
-			[HEADER_CONTROL_KEY]: this.controlKey,
+			...(options.includeControlKey
+				? { [HEADER_CONTROL_KEY]: this.controlKey }
+				: {}),
 		};
 		const envelope = {
 			proto: COMPUTER_PROTO_VERSION,
 			request_id: requestId,
-			invocation_source: "direct_ui",
-			session_id: sessionId,
+			invocation_source: options.invocationSource,
+			session_id: options.sessionId ?? "desktop-ui",
 			turn_id: null,
 			worker_id: null,
 			lease_id: null,
@@ -819,7 +1062,7 @@ export class ComputerHostManager {
 				ok: false,
 				code: payload.error?.code ?? "internal_error",
 				message:
-					payload.error?.message ?? `Companion returned HTTP ${res.status}`,
+					payload.error?.message ?? `Companion returned HTTP ${res.status}`, // i18n: ignore main-process diagnostic, renderer keys copy on code
 			};
 		} catch (error) {
 			return {
@@ -830,8 +1073,28 @@ export class ComputerHostManager {
 		}
 	}
 
+	/**
+	 * Send an authenticated `direct_ui` POST request to our OWNED companion loopback server.
+	 * Strictly refuses to send `this.controlKey` to any unowned `host.json` instance.
+	 */
+	async postDirectControl<TResult>(
+		endpoint: string,
+		params: Record<string, unknown>,
+		sessionId = "desktop-ui",
+	): Promise<
+		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
+	> {
+		return await this.postCompanionRpc<TResult>(endpoint, params, {
+			sessionId,
+			includeControlKey: true,
+			invocationSource: "direct_ui",
+		});
+	}
+
 	async refreshStatus(): Promise<ComputerCompanionStatus> {
-		const res = await this.postDirectControl<{
+		// `/status` is read-only and never needs `controlKey`, so we never risk leaking
+		// `this.controlKey` even when observing an externally launched companion.
+		const res = await this.postCompanionRpc<{
 			platform: string;
 			arch: string;
 			app_version: string;
@@ -840,7 +1103,11 @@ export class ComputerHostManager {
 			active_lease: { session_id: string } | null;
 			listening: boolean;
 			capture_tier: 0 | 1 | 2;
-		}>("/status", {});
+		}>(
+			"/status",
+			{},
+			{ includeControlKey: false, invocationSource: "direct_ui" },
+		);
 
 		if (!res.ok) {
 			const offline = this.buildOfflineStatus(res.message);
@@ -871,10 +1138,17 @@ export class ComputerHostManager {
 	async openPermissionsGuide(
 		req: ComputerPermissionGuideRequest,
 	): Promise<ComputerPermissionGuideResponse> {
-		const res = await this.postDirectControl<ComputerPermissionGuideResponse>(
-			"/permissions/guide",
-			{ permission: req.permission, open: Boolean(req.open) },
-		);
+		const open = Boolean(req.open);
+		const res = open
+			? await this.postDirectControl<ComputerPermissionGuideResponse>(
+					"/permissions/guide",
+					{ permission: req.permission, open: true },
+				)
+			: await this.postCompanionRpc<ComputerPermissionGuideResponse>(
+					"/permissions/guide",
+					{ permission: req.permission, open: false },
+					{ includeControlKey: false, invocationSource: "direct_ui" },
+				);
 		if (!res.ok) {
 			throw new Error(`${res.code}: ${res.message}`);
 		}
@@ -884,15 +1158,27 @@ export class ComputerHostManager {
 	async toggleVoice(
 		req: ComputerVoiceToggleRequest,
 	): Promise<ComputerVoiceToggleResponse> {
-		const res = await this.postDirectControl<ComputerVoiceToggleResponse>(
-			"/voice/toggle",
-			{ enabled: Boolean(req.enabled), binding_id: req.bindingId },
-		);
+		const res = await this.postDirectControl<{
+			enabled?: boolean;
+			session_id?: string | null;
+			sessionId?: string | null;
+			binding_id?: string | null;
+		}>("/voice/toggle", {
+			enabled: Boolean(req.enabled),
+			binding_id: req.bindingId,
+		});
 		if (!res.ok) {
 			throw new Error(`${res.code}: ${res.message}`);
 		}
 		await this.refreshStatus();
-		return res.result;
+		return {
+			enabled: Boolean(res.result.enabled),
+			sessionId:
+				res.result.session_id ??
+				res.result.sessionId ??
+				res.result.binding_id ??
+				null,
+		};
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
@@ -927,19 +1213,337 @@ export class ComputerHostManager {
 	}
 
 	/**
-	 * Restart ONLY the companion process (e.g. after macOS TCC Screen Recording
-	 * grant), leaving the main Electron UI app running untouched.
+	 * Single restart owner for the companion process (e.g. after macOS TCC Screen
+	 * Recording grant): instructs the companion to checkpoint & exit cleanly
+	 * (`respawn_self: false`), awaits exit, and respawns with preserved `controlKey`
+	 * + `--after-tcc-restart` + `LOCAL_OPERATOR_COMPUTER_MANAGED=1`.
 	 */
 	async restartCompanion(
 		reason = "after_tcc_restart",
-	): Promise<{ restarted: boolean; oldInstanceId: string | null }> {
-		const oldId = this.ownedInstanceId;
-		await this.postDirectControl("/restart", { reason });
-		await this.stop({ force: true });
-		const started = await this.start({
-			afterTccRestart: reason === "after_tcc_restart",
-		});
-		return { restarted: started, oldInstanceId: oldId };
+	): Promise<ComputerRestartResponse> {
+		if (this.restartInFlight) {
+			return await this.restartInFlight;
+		}
+		const run = (async (): Promise<ComputerRestartResponse> => {
+			const oldId = this.ownedInstanceId;
+			if (this.ownedInstanceId) {
+				await this.postDirectControl("/restart", {
+					reason,
+					respawn_self: false,
+				});
+			}
+			await this.stop({ force: true });
+			const started = await this.start({
+				afterTccRestart: reason === "after_tcc_restart",
+			});
+			return { accepted: started, old_instance_id: oldId };
+		})();
+		this.restartInFlight = run;
+		try {
+			return await run;
+		} finally {
+			if (this.restartInFlight === run) {
+				this.restartInFlight = null;
+			}
+		}
+	}
+
+	private startDirectEventPoller(): void {
+		if (this.directPollTimer || !this.ownedInstanceId) return;
+		this.scheduleDirectEventPoll(DIRECT_POLL_IDLE_MS);
+	}
+
+	private scheduleDirectEventPoll(delayMs: number): void {
+		if (!this.ownedInstanceId) return;
+		if (this.directPollTimer) {
+			clearTimeout(this.directPollTimer);
+			this.directPollTimer = null;
+		}
+		this.directPollTimer = setTimeout(() => {
+			this.directPollTimer = null;
+			void this.runDirectEventPollTick();
+		}, delayMs);
+		this.directPollTimer.unref?.();
+	}
+
+	private stopDirectEventPoller(): void {
+		if (this.directPollTimer) {
+			clearTimeout(this.directPollTimer);
+			this.directPollTimer = null;
+		}
+		for (const ctrl of this.activeDirectControllers.values()) {
+			ctrl.abort();
+		}
+		this.activeDirectControllers.clear();
+	}
+
+	private async runDirectEventPollTick(): Promise<void> {
+		if (!this.ownedInstanceId) return;
+		const hadActivity = await this.pollDirectEventsOnce();
+		if (!this.ownedInstanceId) return;
+		const nextDelay =
+			hadActivity || this.pendingShortcutTestResolve !== null
+				? DIRECT_POLL_ACTIVE_MS
+				: DIRECT_POLL_IDLE_MS;
+		this.scheduleDirectEventPoll(nextDelay);
+	}
+
+	/**
+	 * Poll `POST /direct/events` once for our owned companion and dispatch every
+	 * pending event (`direct_submit`, `voice_utterance`, `direct_cancel`,
+	 * `shortcut_delivered`, `restart_requested`). Returns `true` if any event
+	 * was processed.
+	 */
+	async pollDirectEventsOnce(): Promise<boolean> {
+		if (!this.ownedInstanceId || this.directPollRunning) {
+			return false;
+		}
+		this.directPollRunning = true;
+		try {
+			const res = await this.postDirectControl<{
+				events: ComputerDirectEvent[];
+				latest_seq: number;
+			}>("/direct/events", {
+				after_seq: this.lastDirectEventSeq,
+				ack_seq: this.ackedDirectEventSeq,
+			});
+			if (!res.ok || !Array.isArray(res.result.events)) {
+				return false;
+			}
+			const events = res.result.events;
+			if (events.length === 0) {
+				if (
+					typeof res.result.latest_seq === "number" &&
+					res.result.latest_seq > this.lastDirectEventSeq
+				) {
+					this.lastDirectEventSeq = res.result.latest_seq;
+				}
+				return false;
+			}
+			for (const ev of events) {
+				if (typeof ev.seq === "number" && ev.seq > this.lastDirectEventSeq) {
+					this.lastDirectEventSeq = ev.seq;
+				}
+				try {
+					await this.handleDirectEvent(ev);
+				} catch (error) {
+					this.log.warn(
+						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${String(error)}`,
+					);
+				}
+				if (typeof ev.seq === "number" && ev.seq > this.ackedDirectEventSeq) {
+					this.ackedDirectEventSeq = ev.seq;
+				}
+			}
+			return true;
+		} finally {
+			this.directPollRunning = false;
+		}
+	}
+
+	private async resolveBoundSessionId(
+		bindingId: string | null | undefined,
+	): Promise<string | null> {
+		const candidate = String(bindingId ?? "").trim();
+		if (
+			candidate &&
+			candidate !== "desktop-ui" &&
+			candidate !== "default" &&
+			candidate !== "hud"
+		) {
+			return candidate;
+		}
+		const fromCallback = this.getActiveSessionId?.();
+		if (fromCallback?.trim()) {
+			return fromCallback.trim();
+		}
+		const relay = this.getBackendRelay?.();
+		if (!relay || !relay.url || !relay.token) {
+			return null;
+		}
+		try {
+			const res = await this.fetchImpl(
+				`${relay.url.replace(/\/$/, "")}/v1/desktop/sessions?limit=1`,
+				{
+					method: "GET",
+					headers: { Authorization: `Bearer ${relay.token}` },
+					signal: AbortSignal.timeout(5_000),
+				},
+			);
+			if (!res.ok) return null;
+			const body = (await res.json().catch(() => ({}))) as {
+				result?: { sessions?: Array<{ id?: string; session_id?: string }> };
+				sessions?: Array<{ id?: string; session_id?: string }>;
+			};
+			const rows = body.result?.sessions ?? body.sessions ?? [];
+			const first = rows[0];
+			return first?.id ?? first?.session_id ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	private async ackDirectEvent(
+		requestId: string,
+		accepted: boolean,
+		error: string | null = null,
+		partialTranscript: string | null = null,
+	): Promise<void> {
+		if (!requestId || !this.ownedInstanceId) return;
+		await this.postDirectControl("/direct/ack", {
+			request_id: requestId,
+			accepted,
+			error,
+			partial_transcript: partialTranscript,
+		}).catch(() => {});
+	}
+
+	private async handleDirectEvent(event: ComputerDirectEvent): Promise<void> {
+		const bindingId = event.binding_id || "desktop-ui";
+		const requestId =
+			event.request_id && UUID_RE.test(event.request_id)
+				? event.request_id
+				: randomUUID();
+		const ackId = event.request_id || requestId;
+
+		switch (event.kind) {
+			case "shortcut_delivered": {
+				this.notifyShortcutDelivered();
+				return;
+			}
+			case "restart_requested": {
+				void this.restartCompanion(event.reason || "after_tcc_restart");
+				return;
+			}
+			case "direct_cancel": {
+				const existingCtrl = this.activeDirectControllers.get(bindingId);
+				if (existingCtrl) {
+					existingCtrl.abort();
+					this.activeDirectControllers.delete(bindingId);
+				}
+				const sessionId = await this.resolveBoundSessionId(event.binding_id);
+				const relay = this.getBackendRelay?.();
+				if (sessionId && relay?.url && relay.token) {
+					await this.fetchImpl(
+						`${relay.url.replace(/\/$/, "")}/v1/desktop/stop`,
+						{
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								Authorization: `Bearer ${relay.token}`,
+							},
+							body: JSON.stringify({
+								request_id: randomUUID(),
+								targets: [sessionId],
+								confirmed: true,
+							}),
+							signal: AbortSignal.timeout(5_000),
+						},
+					).catch(() => {});
+				}
+				await this.ackDirectEvent(ackId, true, null, null);
+				await this.hideHud(bindingId).catch(() => {});
+				return;
+			}
+			case "voice_utterance": {
+				const sessionId = await this.resolveBoundSessionId(event.binding_id);
+				if (!sessionId) {
+					await this.ackDirectEvent(
+						ackId,
+						false,
+						"no_active_session",
+						event.text ?? null,
+					);
+					return;
+				}
+				const relayRes = await this.relayVoiceUtterance({
+					sessionId,
+					requestId,
+					text: event.text ?? "",
+					audioBase64: event.audio_b64 ?? undefined,
+					sampleRate: event.sample_rate ?? undefined,
+				});
+				await this.ackDirectEvent(
+					ackId,
+					relayRes.ok,
+					relayRes.ok
+						? null
+						: (relayRes.message ?? relayRes.errorCode ?? "voice_failed"),
+					relayRes.text ?? null,
+				);
+				const displayLine = relayRes.ok
+					? summarizeDirectReply({ text: relayRes.text })
+					: (relayRes.message ?? relayRes.errorCode ?? "");
+				if (displayLine) {
+					await this.displayHud(bindingId, requestId, displayLine).catch(
+						() => {},
+					);
+				}
+				return;
+			}
+			case "direct_submit": {
+				const promptText = String(event.text ?? "").trim();
+				if (!promptText) {
+					await this.ackDirectEvent(ackId, false, "empty_prompt", null);
+					return;
+				}
+				const sessionId = await this.resolveBoundSessionId(event.binding_id);
+				const relay = this.getBackendRelay?.();
+				if (!sessionId || !relay?.url || !relay.token) {
+					await this.ackDirectEvent(ackId, false, "backend_unavailable", null);
+					return;
+				}
+				const controller = new AbortController();
+				this.activeDirectControllers.set(bindingId, controller);
+				try {
+					const endpoint = `${relay.url.replace(/\/$/, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/messages`;
+					const res = await this.fetchImpl(endpoint, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							Authorization: `Bearer ${relay.token}`,
+						},
+						body: JSON.stringify({
+							request_id: requestId,
+							text: promptText,
+							images: [],
+							mode: "prompt",
+						}),
+						signal: controller.signal,
+					});
+					const body = (await res.json().catch(() => ({}))) as {
+						result?: unknown;
+						detail?: { message?: string } | string;
+						response?: string;
+						text?: string;
+					};
+					if (res.ok) {
+						await this.ackDirectEvent(ackId, true, null, null);
+						const replyText = summarizeDirectReply(body.result ?? body);
+						if (replyText) {
+							await this.displayHud(bindingId, requestId, replyText).catch(
+								() => {},
+							);
+						}
+					} else {
+						const errMsg =
+							typeof body.detail === "string"
+								? body.detail
+								: (body.detail?.message ?? `http_${res.status}`);
+						await this.ackDirectEvent(ackId, false, errMsg, null);
+						await this.displayHud(bindingId, requestId, errMsg).catch(() => {});
+					}
+				} catch (error) {
+					const msg = error instanceof Error ? error.message : String(error);
+					await this.ackDirectEvent(ackId, false, msg, null);
+				} finally {
+					if (this.activeDirectControllers.get(bindingId) === controller) {
+						this.activeDirectControllers.delete(bindingId);
+					}
+				}
+				return;
+			}
+		}
 	}
 
 	/**
@@ -947,18 +1551,20 @@ export class ComputerHostManager {
 	 * the Local Operator backend daemon, strictly preserving:
 	 * - V7: voice NEVER approves pending asks/approvals (backend enforces 409
 	 *   `approval_pending`, which we surface honestly and never bypass).
-	 * - V13: dashed UUID `request_id`, explicit `session_id`, multipart form data.
+	 * - V13: dashed UUID `request_id`, explicit `session_id`, multipart form data
+	 *   carrying EXACTLY ONE of `text` or `file`, unwrapping FastAPI `CRUDResponse`.
 	 */
 	async relayVoiceUtterance(
 		req: ComputerVoiceUtteranceRequest,
 	): Promise<ComputerVoiceUtteranceResponse> {
 		const trimmed = String(req.text ?? "").trim();
-		if (!trimmed) {
+		const audioB64 = String(req.audioBase64 ?? "").trim();
+		if (!trimmed && !audioB64) {
 			return {
 				ok: false,
 				status: 422,
 				errorCode: "empty_transcript",
-				message: "Voice utterance text must not be empty.",
+				message: "Voice utterance text must not be empty.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		}
 		if (!req.sessionId || typeof req.sessionId !== "string") {
@@ -966,7 +1572,7 @@ export class ComputerHostManager {
 				ok: false,
 				status: 422,
 				errorCode: "invalid_voice_request",
-				message: "Voice utterance requires a bound sessionId.",
+				message: "Voice utterance requires a bound sessionId.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		}
 		if (!req.requestId || !UUID_RE.test(req.requestId)) {
@@ -974,7 +1580,7 @@ export class ComputerHostManager {
 				ok: false,
 				status: 422,
 				errorCode: "invalid_voice_request",
-				message: "Voice utterance requires a dashed UUID requestId (V13).",
+				message: "Voice utterance requires a dashed UUID requestId (V13).", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		}
 		const requestId = req.requestId;
@@ -985,14 +1591,24 @@ export class ComputerHostManager {
 				ok: false,
 				status: 503,
 				errorCode: "backend_unavailable",
-				message: "Local Operator backend is not connected.",
+				message: "Local Operator backend is not connected.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		}
 
 		const form = new FormData();
 		form.append("session_id", req.sessionId);
 		form.append("request_id", requestId);
-		form.append("text", trimmed);
+		if (trimmed) {
+			form.append("text", trimmed);
+		} else {
+			const rawAudio = Buffer.from(audioB64, "base64");
+			const wav = ensureWavBuffer(rawAudio, req.sampleRate);
+			form.append(
+				"file",
+				new Blob([new Uint8Array(wav)], { type: "audio/wav" }),
+				"utterance.wav",
+			);
+		}
 		form.append("allow_approval", "false");
 
 		try {
@@ -1006,16 +1622,20 @@ export class ComputerHostManager {
 				signal: AbortSignal.timeout(15_000),
 			});
 			const body = (await res.json().catch(() => ({}))) as {
+				result?: { text?: string; admission?: unknown };
 				text?: string;
-				admission?: string;
+				admission?: unknown;
 				detail?: { code?: string; message?: string } | string;
 			};
 			if (res.ok) {
+				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission } }`.
+				const data =
+					body.result && typeof body.result === "object" ? body.result : body;
 				return {
 					ok: true,
 					status: res.status,
-					text: body.text ?? trimmed,
-					admission: body.admission,
+					text: data.text ?? trimmed,
+					admission: data.admission,
 				};
 			}
 			const detailObj =
@@ -1030,7 +1650,7 @@ export class ComputerHostManager {
 					detailObj?.message ??
 					(typeof body.detail === "string"
 						? body.detail
-						: `Backend refused voice utterance (${res.status})`),
+						: `Backend refused voice utterance (${res.status})`), // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		} catch (error) {
 			return {
@@ -1053,6 +1673,7 @@ export class ComputerHostManager {
 			clearInterval(this.healthTimer);
 			this.healthTimer = null;
 		}
+		this.stopDirectEventPoller();
 		const child = this.child;
 		if (!child) return;
 
@@ -1100,6 +1721,7 @@ export class ComputerHostManager {
 			clearInterval(this.healthTimer);
 			this.healthTimer = null;
 		}
+		this.stopDirectEventPoller();
 		const child = this.child;
 		this.child = null;
 		this.ownedInstanceId = null;
@@ -1174,10 +1796,13 @@ export function registerComputerHostIPC(options: {
 			return await manager.testShortcutDelivery(bounded);
 		},
 	);
-	ipcMain.handle(COMPUTER_IPC_CHANNELS.shortcutSave, (event, chord: string) => {
-		assertTrusted(event);
-		return manager.saveShortcut(String(chord ?? ""));
-	});
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.shortcutSave,
+		async (event, chord: string) => {
+			assertTrusted(event);
+			return await manager.saveShortcut(String(chord ?? ""));
+		},
+	);
 	ipcMain.handle(
 		COMPUTER_IPC_CHANNELS.permissionsGuide,
 		async (event, req: ComputerPermissionGuideRequest) => {

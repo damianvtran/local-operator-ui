@@ -12,6 +12,8 @@ public final class DiscoveryStore: @unchecked Sendable {
     public let runDir: URL
     public let hostFileURL: URL
     public let wizardResumeURL: URL
+    public let restartCheckpointURL: URL
+    public let shortcutConfigURL: URL
 
     private let lock = NSLock()
     private var heartbeatTimer: DispatchSourceTimer?
@@ -25,6 +27,8 @@ public final class DiscoveryStore: @unchecked Sendable {
             .appendingPathComponent("computer-use", isDirectory: true)
         self.hostFileURL = runDir.appendingPathComponent("host.json")
         self.wizardResumeURL = runDir.appendingPathComponent("wizard-resume.json")
+        self.restartCheckpointURL = runDir.appendingPathComponent("restart-checkpoint.json")
+        self.shortcutConfigURL = runDir.appendingPathComponent("shortcut.json")
     }
 
     /// Resolves the default Local Operator config directory (`$LOCAL_OPERATOR_CONFIG_DIR`
@@ -134,13 +138,82 @@ public final class DiscoveryStore: @unchecked Sendable {
         }
     }
 
+    public struct RestartCheckpoint: Codable, Equatable, Sendable {
+        public let step: String
+        public let reason: String
+        public let savedAt: Double
+        public let previousPID: Int32
+
+        enum CodingKeys: String, CodingKey {
+            case step
+            case reason
+            case savedAt = "saved_at"
+            case previousPID = "previous_pid"
+        }
+
+        public init(
+            step: String,
+            reason: String = "after_tcc_restart",
+            savedAt: Double = Date().timeIntervalSince1970,
+            previousPID: Int32 = ProcessInfo.processInfo.processIdentifier
+        ) {
+            self.step = step
+            self.reason = reason
+            self.savedAt = savedAt
+            self.previousPID = previousPID
+        }
+    }
+
+    public struct PersistedShortcutConfig: Codable, Equatable, Sendable {
+        public let shortcut: String
+        public let enabled: Bool
+
+        public init(shortcut: String, enabled: Bool) {
+            self.shortcut = shortcut
+            self.enabled = enabled
+        }
+    }
+
+    public func saveRestartCheckpoint(step: String, reason: String = "after_tcc_restart") throws {
+        let checkpoint = RestartCheckpoint(step: step, reason: reason)
+        try writeAtomicJSON(checkpoint, to: restartCheckpointURL)
+    }
+
+    /// Consumes (reads and deletes) `restart-checkpoint.json` once on `--after-tcc-restart`,
+    /// falling back to legacy `wizard-resume.json` if present.
+    public func consumeRestartCheckpoint() -> RestartCheckpoint? {
+        if let data = try? Data(contentsOf: restartCheckpointURL),
+           let checkpoint = try? JSONDecoder().decode(RestartCheckpoint.self, from: data)
+        {
+            try? FileManager.default.removeItem(at: restartCheckpointURL)
+            return checkpoint
+        }
+        if let legacy = consumeWizardCheckpoint() {
+            return RestartCheckpoint(
+                step: legacy.step,
+                reason: "after_tcc_restart",
+                savedAt: legacy.savedAt,
+                previousPID: legacy.previousPID
+            )
+        }
+        return nil
+    }
+
     public func saveWizardCheckpoint(step: String) throws {
         let checkpoint = WizardResumeCheckpoint(step: step)
         try writeAtomicJSON(checkpoint, to: wizardResumeURL)
+        try saveRestartCheckpoint(step: step)
     }
 
     /// Consumes (reads and deletes) a saved wizard checkpoint once on `--after-tcc-restart`.
     public func consumeWizardCheckpoint() -> WizardResumeCheckpoint? {
+        if let data = try? Data(contentsOf: restartCheckpointURL),
+           let rc = try? JSONDecoder().decode(RestartCheckpoint.self, from: data)
+        {
+            try? FileManager.default.removeItem(at: restartCheckpointURL)
+            try? FileManager.default.removeItem(at: wizardResumeURL)
+            return WizardResumeCheckpoint(step: rc.step, savedAt: rc.savedAt, previousPID: rc.previousPID)
+        }
         guard let data = try? Data(contentsOf: wizardResumeURL),
               let checkpoint = try? JSONDecoder().decode(WizardResumeCheckpoint.self, from: data)
         else {
@@ -148,6 +221,65 @@ public final class DiscoveryStore: @unchecked Sendable {
         }
         try? FileManager.default.removeItem(at: wizardResumeURL)
         return checkpoint
+    }
+
+    // MARK: - Persisted Shortcut Preference (0600)
+
+    public func saveShortcutConfig(_ config: PersistedShortcutConfig) throws {
+        try writeAtomicJSON(config, to: shortcutConfigURL)
+    }
+
+    public func loadShortcutConfig() -> PersistedShortcutConfig? {
+        guard let data = try? Data(contentsOf: shortcutConfigURL) else { return nil }
+        return try? JSONDecoder().decode(PersistedShortcutConfig.self, from: data)
+    }
+
+    // MARK: - One-Shot 0600 Control Token File (Standalone Self-Respawn)
+
+    /// Writes a one-shot `0600` control token file so standalone `respawn_self: true` restarts
+    /// never drop the control key or expose it on the command line (`ps`).
+    public func writeOneShotControlToken(_ token: String) throws -> URL {
+        try ensureRunDirectory()
+        let url = runDir.appendingPathComponent(".control-token.\(UUID().uuidString.lowercased())")
+        let data = Data(token.utf8)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        do {
+            try data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                var written = 0
+                while written < rawBuf.count {
+                    let n = write(fd, base.advanced(by: written), rawBuf.count - written)
+                    if n <= 0 {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    written += n
+                }
+            }
+            _ = fchmod(fd, mode_t(0o600))
+            _ = fsync(fd)
+            close(fd)
+        } catch {
+            close(fd)
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        return url
+    }
+
+    /// Reads and immediately unlinks a one-shot control token file.
+    public static func consumeOneShotControlToken(atPath path: String) -> String? {
+        let url = URL(fileURLWithPath: path)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let data = try? Data(contentsOf: url),
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty
+        else {
+            return nil
+        }
+        return token
     }
 
     // MARK: - Atomic 0600 File Helper

@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (Simplified Chinese (zh-Hans / zh-CN)) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "指令输入";
+"pill.placeholder.idle" = "提问或下达指令……";
+"pill.placeholder.listening" = "正在聆听……";
+"pill.placeholder.steer" = "引导当前任务……";
+"pill.placeholder.sending" = "正在发送……";
+"pill.stop.task" = "停止任务";
+"pill.stop.speaking" = "停止说话";
+"pill.mic.a11y_label" = "持续聆听";
+"pill.mic.a11y_off" = "已关闭";
+"pill.mic.a11y_listening" = "已开启，正在聆听";
+"pill.mic.a11y_speech" = "已开启，检测到语音";
+
+/* Direct Response Card */
+"card.a11y_label" = "助手回复";
+"card.a11y_speaking" = "正在说话";
+"card.status.sending" = "正在发送指令……";
+"card.status.paused" = "已暂停。输入新指令即可继续。";
+"card.error.send_failed" = "无法发送指令。修改后按Enter重试。";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "无障碍";
+"perm.title.screen_recording" = "录屏与系统录音";
+"perm.title.microphone" = "麦克风";
+
+"perm.body.accessibility" = "无需截屏即可控制应用。";
+"perm.body.screen_recording" = "可选。按需允许截屏，不会开始录屏。";
+"perm.body.microphone" = "可选。仅在你开启麦克风时启用语音聆听。";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "将此图标拖到列表中。";
+"perm.drag.a11y_label" = "Local Operator Computer。将此图标拖到列表中，或按Enter在访达中显示。";
+
+/* Permission Status Lines */
+"perm.status.granted" = "已授予访问权限";
+"perm.status.granted_announcement" = "%@：已授予访问权限";
+"perm.status.a11y_granted" = "已授予";
+"perm.status.pending_app" = "然后开启Local Operator Computer。";
+"perm.status.pending_mic" = "除非你主动开启，否则语音保持关闭。";
+"perm.status.denied_mic" = "麦克风访问权限已被拒绝。";
+"perm.status.drop_rejected" = "使用列表下方的+添加此应用。";
+"perm.status.restarting_tcc" = "仅重启Local Operator Computer——主应用保持打开";
+"perm.status.open_pane_hint" = "打开“隐私与安全”→“%@”。";
+"perm.status.still_off_after_restart" = "系统设置中仍未开启。重新打开设置，或仅用无障碍完成。";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "允许使用麦克风";
+"perm.btn.mic_enabled" = "麦克风已启用";
+"perm.btn.open_mic_settings" = "打开麦克风设置";
+"perm.btn.show_in_finder" = "在访达中显示";
+"perm.btn.not_now" = "暂不";
+"perm.btn.use_typing" = "改用打字";
+"perm.btn.enable_screenshots" = "启用截屏";
+"perm.btn.finish_setup" = "完成设置";
+"perm.btn.restart_companion" = "重启Local Operator Computer";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "已授予访问权限。";
+"perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“无障碍”，将Local Operator Computer拖入列表（或点按+），然后将其开启。";
+"perm.guide.screen_recording" = "打开“系统设置”→“隐私与安全”→“录屏与系统录音”，将Local Operator Computer拖入列表、开启它，并仅允许Local Operator Computer重启。";
+"perm.guide.microphone" = "系统提示时允许访问麦克风，或在“系统设置”→“隐私与安全”→“麦克风”中启用Local Operator Computer。";

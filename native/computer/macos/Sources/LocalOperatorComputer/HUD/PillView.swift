@@ -143,14 +143,85 @@ public final class PillIconButton: NSButton {
     }
 }
 
+/// Editable, selectable single-line text field for the floating nonactivating pill.
+/// Handles standard Edit key equivalents (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`, `⇧⌘Z`) directly
+/// so paste/copy/select-all work reliably inside an `LSUIElement` `.accessory` daemon
+/// even without a visible menu bar.
+public final class PillTextField: NSTextField {
+    public override var acceptsFirstResponder: Bool {
+        isEnabled && isEditable
+    }
+
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command || mods == [.command, .shift] else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        switch (mods, key) {
+        case (.command, "v"):
+            return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+        case (.command, "c"):
+            return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+        case (.command, "x"):
+            return NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self)
+        case (.command, "a"):
+            return NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: self)
+        case (.command, "z"):
+            return NSApp.sendAction(Selector(("undo:")), to: nil, from: self)
+        case ([.command, .shift], "z"):
+            return NSApp.sendAction(Selector(("redo:")), to: nil, from: self)
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
+    }
+}
+
 /// Vertically centered single-line NSTextFieldCell so 14 pt regular / 20 pt line height
 /// sits cleanly centered inside the 32 pt input frame without any separate field background.
+///
+/// NOTE: `NSTextFieldCell(textCell:)` defaults to label flags (`isEditable = false`,
+/// `isSelectable = false`). We explicitly enable editing, selection, scrolling, and
+/// first-responder field-editor attachment here so typing, paste, and IME work reliably.
 private final class CenteredPillTextFieldCell: NSTextFieldCell {
-    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+    override init(textCell string: String) {
+        super.init(textCell: string)
+        configureEditableDefaults()
+    }
+
+    required init(coder: NSCoder) {
+        super.init(coder: coder)
+        configureEditableDefaults()
+    }
+
+    private func configureEditableDefaults() {
+        isEditable = true
+        isSelectable = true
+        isEnabled = true
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        isScrollable = true
+        wraps = false
+        usesSingleLineMode = true
+        lineBreakMode = .byClipping
+        focusRingType = .none
+    }
+
+    private func centeredRect(forBounds rect: NSRect) -> NSRect {
         let base = super.drawingRect(forBounds: rect)
         let textHeight: CGFloat = 20.0
         let yOffset = max(0, floor((rect.height - textHeight) / 2.0))
         return NSRect(x: base.origin.x, y: rect.origin.y + yOffset, width: base.width, height: textHeight)
+    }
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        centeredRect(forBounds: rect)
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        centeredRect(forBounds: rect)
     }
 
     override func edit(
@@ -160,7 +231,7 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         delegate: Any?,
         event: NSEvent?
     ) {
-        super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+        super.edit(withFrame: centeredRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
     }
 
     override func select(
@@ -172,7 +243,7 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         length selLength: Int
     ) {
         super.select(
-            withFrame: drawingRect(forBounds: rect),
+            withFrame: centeredRect(forBounds: rect),
             in: controlView,
             editor: textObj,
             delegate: delegate,
@@ -182,7 +253,7 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
     }
 }
 
-/// Exact `352 × 40` pill content row per Native UX Spec §1:
+/// Exact `352 × 40` pill content row per Native UX Spec §1 (Auto Layout leading/trailing for RTL):
 /// - Figure: `(12, 12) 16×16`
 /// - Input: `(36, 4) 272×32` (contracts to `232×32` when Stop is visible; mark & mic never move)
 /// - Stop (only during work/playback): `(276, 4) 32×32`
@@ -196,13 +267,17 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public var onEscape: (() -> Void)?
 
     private let brandView = BrandMotifView(frame: .zero)
-    public let inputField = NSTextField(frame: .zero)
+    public let inputField = PillTextField(frame: .zero)
     public let stopButton = PillIconButton(frame: .zero)
     public let micButton = PillIconButton(frame: .zero)
+
+    private var inputTrailingToMic: NSLayoutConstraint?
+    private var inputTrailingToStop: NSLayoutConstraint?
 
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeechText: String?
+    private var isSendingDraft: Bool = false
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -216,30 +291,69 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
 
     private func setupSubviews() {
         wantsLayer = true
+
+        brandView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(brandView)
 
-        inputField.cell = CenteredPillTextFieldCell(textCell: "")
+        let editableCell = CenteredPillTextFieldCell(textCell: "")
+        inputField.cell = editableCell
+        inputField.isEditable = true
+        inputField.isSelectable = true
+        inputField.isEnabled = true
         inputField.isBordered = false
         inputField.isBezeled = false
         inputField.drawsBackground = false
         inputField.focusRingType = .none
+        inputField.alignment = .natural
         inputField.font = NSFont.systemFont(ofSize: 14, weight: .regular)
         inputField.usesSingleLineMode = true
         inputField.lineBreakMode = .byClipping
         inputField.cell?.isScrollable = true
         inputField.cell?.wraps = false
         inputField.delegate = self
-        inputField.setAccessibilityLabel("Instruction input")
+        inputField.translatesAutoresizingMaskIntoConstraints = false
+        inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         addSubview(inputField)
 
         stopButton.target = self
         stopButton.action = #selector(handleStopClick)
         stopButton.isHidden = true
+        stopButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stopButton)
 
         micButton.target = self
         micButton.action = #selector(handleMicClick)
+        micButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(micButton)
+
+        // Leading/trailing Auto Layout constraints preserve exact 352×40 LTR pixel coordinates
+        // while mirroring automatically under RTL locales (e.g. Urdu).
+        let toMic = inputField.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -8)
+        let toStop = inputField.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -8)
+        self.inputTrailingToMic = toMic
+        self.inputTrailingToStop = toStop
+
+        NSLayoutConstraint.activate([
+            brandView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            brandView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            brandView.widthAnchor.constraint(equalToConstant: 16),
+            brandView.heightAnchor.constraint(equalToConstant: 16),
+
+            micButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            micButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            micButton.widthAnchor.constraint(equalToConstant: 32),
+            micButton.heightAnchor.constraint(equalToConstant: 32),
+
+            stopButton.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -8),
+            stopButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stopButton.widthAnchor.constraint(equalToConstant: 32),
+            stopButton.heightAnchor.constraint(equalToConstant: 32),
+
+            inputField.leadingAnchor.constraint(equalTo: brandView.trailingAnchor, constant: 8),
+            inputField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            inputField.heightAnchor.constraint(equalToConstant: 32),
+            toMic,
+        ])
 
         // Tab order: field -> Stop (if visible) -> mic
         inputField.nextKeyView = micButton
@@ -247,22 +361,6 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         micButton.nextKeyView = inputField
 
         applyState()
-    }
-
-    public override func layout() {
-        super.layout()
-        let w = bounds.width
-        let showStop = !stopButton.isHidden
-        // Exact local coordinates at W=352:
-        // Figure: (12, 12) 16x16
-        // Mic: (W-36, 4) = (316, 4) 32x32
-        // Stop: (W-76, 4) = (276, 4) 32x32
-        // Input: (36, 4) width = W - 80 (272) or W - 120 (232) when Stop is shown
-        brandView.frame = NSRect(x: 12, y: 12, width: 16, height: 16)
-        micButton.frame = NSRect(x: w - 36, y: 4, width: 32, height: 32)
-        stopButton.frame = NSRect(x: w - 76, y: 4, width: 32, height: 32)
-        let inputWidth = max(60, w - (showStop ? 120 : 80))
-        inputField.frame = NSRect(x: 36, y: 4, width: inputWidth, height: 32)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -277,8 +375,31 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         applyState()
     }
 
+    /// Marks draft as in-flight awaiting `/direct/ack` without wiping user text.
+    public func setSendingDraft(_ sending: Bool) {
+        self.isSendingDraft = sending
+        inputField.alphaValue = sending ? 0.72 : 1.0
+        applyState()
+    }
+
     public func clearDraftAfterAcceptance() {
+        isSendingDraft = false
+        inputField.alphaValue = 1.0
         inputField.stringValue = ""
+        applyState()
+    }
+
+    /// Restores an editable draft when `/direct/ack` reports `accepted: false`.
+    public func restoreDraftAfterRejection(_ draft: String) {
+        isSendingDraft = false
+        inputField.alphaValue = 1.0
+        if inputField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            inputField.stringValue = draft
+        }
+        inputField.isEditable = true
+        inputField.isSelectable = true
+        inputField.isEnabled = true
+        applyState()
     }
 
     public func currentDraft() -> String {
@@ -294,15 +415,17 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         switch taskState {
         case .thinking:
             showStop = true
-            stopLabel = "Stop task"
+            stopLabel = L10n.t("pill.stop.task")
         case .speaking:
             showStop = true
-            stopLabel = "Stop speaking"
+            stopLabel = L10n.t("pill.stop.speaking")
         case .idle, .paused:
             showStop = false
-            stopLabel = "Stop task"
+            stopLabel = L10n.t("pill.stop.task")
         }
         stopButton.isHidden = !showStop
+        inputTrailingToMic?.isActive = !showStop
+        inputTrailingToStop?.isActive = showStop
         inputField.nextKeyView = showStop ? stopButton : micButton
 
         // Figure opacity & tint per state table (§1):
@@ -343,21 +466,21 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         case .off:
             micSymbol = "mic.slash"
             micTint = tokens.hintInk
-            micAccessValue = "off"
+            micAccessValue = L10n.t("pill.mic.a11y_off")
         case .listening:
             micSymbol = "mic.fill"
             micTint = tokens.liveInk
-            micAccessValue = "on, listening"
+            micAccessValue = L10n.t("pill.mic.a11y_listening")
         case .speechDetected:
             micSymbol = "waveform"
             micTint = tokens.liveInk
-            micAccessValue = "on, speech detected"
+            micAccessValue = L10n.t("pill.mic.a11y_speech")
         }
         micButton.configure(
             symbol: micSymbol,
             tint: micTint,
             tokens: tokens,
-            accessibilityLabel: "Continuous listening",
+            accessibilityLabel: L10n.t("pill.mic.a11y_label"),
             accessibilityValue: micAccessValue
         )
 
@@ -372,28 +495,39 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         inputField.textColor = tokens.primaryInk
         let placeholderText: String
         let placeholderColor: NSColor
-        if case .speechDetected = micState, let partial = partialSpeechText, !partial.isEmpty {
+        if let partial = partialSpeechText, !partial.isEmpty,
+           (micState == .speechDetected || micState == .listening)
+        {
             placeholderText = partial
             placeholderColor = tokens.primaryInk.withAlphaComponent(0.85)
+        } else if isSendingDraft {
+            placeholderText = L10n.t("pill.placeholder.sending")
+            placeholderColor = tokens.hintInk
         } else if case .thinking = taskState {
-            placeholderText = "Steer this task…"
+            placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
         } else if case .speaking = taskState {
-            placeholderText = "Steer this task…"
+            placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
         } else if case .listening = micState {
-            placeholderText = "Listening…"
+            placeholderText = L10n.t("pill.placeholder.listening")
             placeholderColor = tokens.hintInk
         } else {
-            placeholderText = "Ask or give an instruction…"
+            placeholderText = L10n.t("pill.placeholder.idle")
             placeholderColor = tokens.hintInk
         }
 
+        let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
+        inputField.alignment = isRTL ? .right : .left
+        let para = NSMutableParagraphStyle()
+        para.alignment = isRTL ? .right : .left
+        para.baseWritingDirection = isRTL ? .rightToLeft : .leftToRight
         inputField.placeholderAttributedString = NSAttributedString(
             string: placeholderText,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 14, weight: .regular),
                 .foregroundColor: placeholderColor,
+                .paragraphStyle: para,
             ]
         )
 

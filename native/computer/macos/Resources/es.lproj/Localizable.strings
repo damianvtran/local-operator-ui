@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (Spanish (es)) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "Entrada de instrucciones";
+"pill.placeholder.idle" = "Pregunta o da una instrucción…";
+"pill.placeholder.listening" = "Escuchando…";
+"pill.placeholder.steer" = "Orienta esta tarea…";
+"pill.placeholder.sending" = "Enviando…";
+"pill.stop.task" = "Detener tarea";
+"pill.stop.speaking" = "Dejar de hablar";
+"pill.mic.a11y_label" = "Escucha continua";
+"pill.mic.a11y_off" = "desactivada";
+"pill.mic.a11y_listening" = "activada, escuchando";
+"pill.mic.a11y_speech" = "activada, voz detectada";
+
+/* Direct Response Card */
+"card.a11y_label" = "Respuesta del asistente";
+"card.a11y_speaking" = "Hablando";
+"card.status.sending" = "Enviando instrucción…";
+"card.status.paused" = "En pausa. Escribe una nueva instrucción para reanudar.";
+"card.error.send_failed" = "No se pudo enviar la instrucción. Edítala y pulsa Intro para reintentar.";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "Accesibilidad";
+"perm.title.screen_recording" = "Grabación de pantalla y audio";
+"perm.title.microphone" = "Micrófono";
+
+"perm.body.accessibility" = "Controla apps sin hacer capturas de pantalla.";
+"perm.body.screen_recording" = "Opcional. Permite capturas cuando hagan falta. No iniciará una grabación.";
+"perm.body.microphone" = "Opcional. Activa la escucha por voz solo cuando enciendas el micrófono.";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "Arrastra este icono a la lista.";
+"perm.drag.a11y_label" = "Local Operator Computer. Arrastra este icono a la lista o pulsa Intro para mostrarlo en el Finder.";
+
+/* Permission Status Lines */
+"perm.status.granted" = "Acceso concedido";
+"perm.status.granted_announcement" = "%@: Acceso concedido";
+"perm.status.a11y_granted" = "Concedido";
+"perm.status.pending_app" = "Luego activa Local Operator Computer.";
+"perm.status.pending_mic" = "La voz permanece desactivada si no la activas.";
+"perm.status.denied_mic" = "Se denegó el acceso al micrófono.";
+"perm.status.drop_rejected" = "Usa + debajo de la lista para añadir la app.";
+"perm.status.restarting_tcc" = "Reiniciando solo Local Operator Computer — tu app principal sigue abierta";
+"perm.status.open_pane_hint" = "Abre Privacidad y seguridad → %@.";
+"perm.status.still_off_after_restart" = "Sigue desactivado en Ajustes del Sistema. Ábrelos de nuevo o termina sin capturas.";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "Permitir micrófono";
+"perm.btn.mic_enabled" = "Micrófono activado";
+"perm.btn.open_mic_settings" = "Abrir ajustes del micrófono";
+"perm.btn.show_in_finder" = "Mostrar en el Finder";
+"perm.btn.not_now" = "Ahora no";
+"perm.btn.use_typing" = "Usar teclado";
+"perm.btn.enable_screenshots" = "Activar capturas";
+"perm.btn.finish_setup" = "Finalizar";
+"perm.btn.restart_companion" = "Reiniciar Local Operator Computer";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "Acceso concedido.";
+"perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad, arrastra Local Operator Computer a la lista (o usa +) y actívalo.";
+"perm.guide.screen_recording" = "Abre Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del sistema, arrastra Local Operator Computer a la lista, actívalo y permite que solo se reinicie Local Operator Computer.";
+"perm.guide.microphone" = "Permite el acceso al micrófono cuando se solicite o activa Local Operator Computer en Ajustes del Sistema → Privacidad y seguridad → Micrófono.";

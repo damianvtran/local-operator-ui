@@ -2137,7 +2137,11 @@ function createCheckApp(run) {
 			nativeComponentsCheck(path, { run }),
 			// Local Operator Computer companion under Contents/Helpers/ (architecture,
 			// minimal hardened entitlements, and --lo-computer-probe contract).
-			computerCompanionCheck(path, { expectArch: arch, run }),
+			computerCompanionCheck(path, {
+				expectArch: arch,
+				run,
+				requireSigned: true,
+			}),
 			// The four halves of the bundled runtime's weight, each asserted where
 			// the build assembled it: the content nothing imports, the execute bits
 			// that mean nothing in a bundle, the venv bootstrap the pruning must not
@@ -2185,7 +2189,7 @@ function verifySingleItem({
 				privatePythonSeedCheck(path),
 				bundledUvToolCheck(path, { run }),
 				nativeComponentsCheck(path, { run }),
-				computerCompanionCheck(path, { run }),
+				computerCompanionCheck(path, { run, requireSigned: true }),
 				prunedSeedCheck(path),
 				seedModeCheck(path),
 				seedBootstrapCheck(path),

@@ -98,6 +98,65 @@ pub fn discovery_path(config_dir: &Path) -> PathBuf {
     discovery_dir(config_dir).join("host.json")
 }
 
+pub fn restart_checkpoint_path(config_dir: &Path) -> PathBuf {
+    discovery_dir(config_dir).join("restart-checkpoint.json")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestartCheckpoint {
+    pub reason: String,
+    pub old_instance_id: String,
+    pub respawn_self: bool,
+    pub checkpointed_at: f64,
+}
+
+/// Atomically checkpoint onboarding/restart state with mode `0600` before exiting
+/// on `POST /restart` so the restarted companion resumes cleanly.
+pub fn write_restart_checkpoint(
+    config_dir: &Path,
+    checkpoint: &RestartCheckpoint,
+) -> std::io::Result<PathBuf> {
+    let dir = discovery_dir(config_dir);
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+
+    let final_path = restart_checkpoint_path(config_dir);
+    let tmp_path = dir.join(format!(
+        ".restart-checkpoint.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+
+    let serialized = serde_json::to_vec_pretty(checkpoint)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let mut file = opts.open(&tmp_path)?;
+    file.write_all(&serialized)?;
+    file.sync_all()?;
+    drop(file);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+    }
+
+    fs::rename(&tmp_path, &final_path)?;
+    Ok(final_path)
+}
+
 /// Ensure `<config_dir>/run/computer-use` exists with mode `0700` on Unix and
 /// atomically write `host.json` with mode `0600`.
 pub fn write_host_record(config_dir: &Path, record: &HostRecord) -> std::io::Result<PathBuf> {

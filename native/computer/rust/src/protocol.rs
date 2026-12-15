@@ -674,6 +674,8 @@ pub struct Receipt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_observation_id: Option<String>,
     pub details: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_observation: Option<Observation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -747,6 +749,10 @@ pub struct ActParams {
     pub action: Action,
     #[serde(default)]
     pub settle: SettleMode,
+    #[serde(default)]
+    pub target: Option<Target>,
+    #[serde(default)]
+    pub return_diff: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -755,6 +761,10 @@ pub struct BatchParams {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub settle: SettleMode,
+    #[serde(default)]
+    pub target: Option<Target>,
+    #[serde(default)]
+    pub return_diff: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -763,6 +773,8 @@ pub struct BatchResult {
     pub completed: usize,
     pub failed_index: Option<usize>,
     pub remaining: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_observation: Option<Observation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -846,12 +858,94 @@ pub struct VoiceToggleResult {
 #[serde(deny_unknown_fields)]
 pub struct RestartParams {
     pub reason: String,
+    #[serde(default)]
+    pub respawn_self: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestartResult {
     pub accepted: bool,
     pub old_instance_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortcutConfigureParams {
+    pub shortcut: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShortcutConfigureResult {
+    pub ok: bool,
+    pub registered: bool,
+    pub shortcut: String,
+    pub enabled: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortcutTestParams {
+    pub mode: String, // "arm" | "status" | "cancel"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShortcutTestResult {
+    pub ok: bool,
+    pub armed: bool,
+    pub registered: bool,
+    pub shortcut: String,
+    pub delivery_count: u64,
+    pub last_delivered_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectEventsParams {
+    #[serde(default)]
+    pub after_seq: u64,
+    #[serde(default)]
+    pub ack_seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectEvent {
+    pub seq: u64,
+    pub kind: String, // "direct_submit" | "voice_utterance" | "direct_cancel" | "shortcut_delivered" | "restart_requested"
+    pub request_id: Option<String>,
+    pub binding_id: Option<String>,
+    pub text: Option<String>,
+    pub audio_b64: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub reason: Option<String>,
+    pub shortcut: Option<String>,
+    pub delivery_count: Option<u64>,
+    pub timestamp: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectEventsResult {
+    pub events: Vec<DirectEvent>,
+    pub latest_seq: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectAckParams {
+    pub request_id: String,
+    pub accepted: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub partial_transcript: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectAckResult {
+    pub ok: bool,
+    pub request_id: String,
 }
 
 /// Strictly parse a JSON request envelope, rejecting duplicate keys anywhere in

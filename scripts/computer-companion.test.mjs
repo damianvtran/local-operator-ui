@@ -299,3 +299,67 @@ test("compiled Rust companion binary passes real --lo-computer-probe execution w
 	assert.equal(parsed.payload.proto, 1);
 	assert.equal(parsed.payload.bundle_id, COMPUTER_BUNDLE_ID);
 });
+
+test("computerCompanionCheck requireSigned fails closed on missing or failed codesign entitlements (N2)", () => {
+	withTempDir((dir) => {
+		const app = createFakeMacOuterApp(dir, { arch: "arm64" });
+
+		// Unsigned / codesign returns non-zero -> fails when requireSigned=true
+		const failedCodesign = computerCompanionCheck(app, {
+			expectArch: "arm64",
+			hostPlatform: "darwin",
+			hostArch: "arm64",
+			requireSigned: true,
+			run: (cmd) => {
+				if (cmd === "/usr/bin/codesign") {
+					return {
+						status: 1,
+						stdout: "",
+						stderr: "code object is not signed at all",
+					};
+				}
+				return { status: 0, stdout: PROBE_OK_DARWIN, stderr: "" };
+			},
+		});
+		assert.equal(failedCodesign.passed, false);
+		assert.match(failedCodesign.output, /failed signed entitlements/);
+
+		// codesign returns exit 0 with empty stdout/stderr (no XML plist) -> fails when requireSigned=true
+		const emptyXml = computerCompanionCheck(app, {
+			expectArch: "arm64",
+			hostPlatform: "darwin",
+			hostArch: "arm64",
+			requireSigned: true,
+			run: (cmd) => {
+				if (cmd === "/usr/bin/codesign") {
+					return { status: 0, stdout: "", stderr: "" };
+				}
+				return { status: 0, stdout: PROBE_OK_DARWIN, stderr: "" };
+			},
+		});
+		assert.equal(emptyXml.passed, false);
+		assert.match(emptyXml.output, /empty entitlements XML/);
+
+		// Valid minimal hardened entitlements XML -> passes when requireSigned=true
+		const validSigned = computerCompanionCheck(app, {
+			expectArch: "arm64",
+			hostPlatform: "darwin",
+			hostArch: "arm64",
+			requireSigned: true,
+			run: (cmd) => {
+				if (cmd === "/usr/bin/codesign") {
+					return {
+						status: 0,
+						stdout: `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict></plist>`,
+						stderr: "",
+					};
+				}
+				return { status: 0, stdout: PROBE_OK_DARWIN, stderr: "" };
+			},
+		});
+		assert.equal(validSigned.passed, true, validSigned.output);
+	});
+});

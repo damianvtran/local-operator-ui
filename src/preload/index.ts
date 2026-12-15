@@ -57,8 +57,10 @@ import type {
 import {
 	COMPUTER_IPC_CHANNELS,
 	type ComputerCompanionStatus,
+	type ComputerMenuAction,
 	type ComputerPermissionGuideRequest,
 	type ComputerPermissionGuideResponse,
+	type ComputerRestartResponse,
 	type ComputerShortcutState,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
@@ -2135,14 +2137,28 @@ const api = {
 			text: string;
 		}): Promise<{ displayed: boolean }> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudDisplay, payload),
-		restart: (
-			reason?: string,
-		): Promise<{ accepted: boolean; old_instance_id: string }> =>
+		restart: (reason?: string): Promise<ComputerRestartResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.restart, reason),
 		relayVoiceUtterance: (
 			request: ComputerVoiceUtteranceRequest,
 		): Promise<ComputerVoiceUtteranceResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceUtterance, request),
+		onMenuAction: (
+			callback: (action: ComputerMenuAction) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, action: unknown) => {
+				if (
+					action === "open-pill" ||
+					action === "permissions" ||
+					action === "shortcuts"
+				) {
+					callback(action);
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.menuAction, handler);
+			return () =>
+				ipcRenderer.removeListener(COMPUTER_IPC_CHANNELS.menuAction, handler);
+		},
 	},
 
 	/** Opens a native dialog to select a directory */

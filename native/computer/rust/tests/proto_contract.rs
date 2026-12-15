@@ -13,10 +13,12 @@ use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 
-use local_operator_computer::discovery::generate_hex_key;
+use local_operator_computer::discovery::{
+    generate_hex_key, restart_checkpoint_path, write_host_record, HostRecord,
+};
 use local_operator_computer::platform::mock::MockBackend;
 use local_operator_computer::protocol::{
-    HEADER_CONTROL_KEY, HEADER_INSTANCE_ID, HEADER_SESSION_KEY,
+    DirectEvent, HEADER_CONTROL_KEY, HEADER_INSTANCE_ID, HEADER_SESSION_KEY,
 };
 use local_operator_computer::server::{start_loopback_server, ServerConfig};
 
@@ -84,6 +86,7 @@ async fn health_auth_and_instance_pinning_enforced() {
             session_key: session_key.clone(),
             control_key,
             app_version: "0.1.0".to_string(),
+            config_dir: None,
         },
         backend,
     )
@@ -156,6 +159,7 @@ async fn agent_tool_direct_control_gate_produces_zero_windows_and_zero_focus_cha
             session_key: session_key.clone(),
             control_key: control_key.clone(),
             app_version: "0.1.0".to_string(),
+            config_dir: None,
         },
         backend.clone(),
     )
@@ -185,6 +189,16 @@ async fn agent_tool_direct_control_gate_produces_zero_windows_and_zero_focus_cha
             json!({"enabled": true, "binding_id": "b1"}),
         ),
         ("/restart", json!({"reason": "after_tcc_restart"})),
+        (
+            "/shortcut/configure",
+            json!({"shortcut": "ctrl+space", "enabled": true}),
+        ),
+        ("/shortcut/test", json!({"mode": "arm"})),
+        ("/direct/events", json!({"after_seq": 0, "ack_seq": 0})),
+        (
+            "/direct/ack",
+            json!({"request_id": "req-1", "accepted": true, "error": null, "partial_transcript": null}),
+        ),
         (
             "/permissions/guide",
             json!({"permission": "accessibility", "open": true}),
@@ -266,6 +280,7 @@ async fn coordinate_mapping_golden_vectors_ax_diff_lease_and_batch_partial_recei
             session_key: session_key.clone(),
             control_key,
             app_version: "0.1.0".to_string(),
+            config_dir: None,
         },
         backend.clone(),
     )
@@ -477,4 +492,319 @@ fn cli_probe_flag_prints_exact_marker_and_exits_zero() {
     assert!(parsed["platform"].as_str().is_some());
     assert!(parsed["arch"].as_str().is_some());
     assert!(parsed["version"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::new());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-direct-ext-test".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key: control_key.clone(),
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(tmp.path().to_path_buf()),
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    // Write owned host.json so we can verify /restart cleans it up and writes checkpoint.
+    let host_record = HostRecord::new(
+        instance_id.clone(),
+        port,
+        session_key.clone(),
+        "0.1.0".to_string(),
+        vec!["ax".to_string()],
+    );
+    let host_path = write_host_record(tmp.path(), &host_record).unwrap();
+    assert!(host_path.exists());
+
+    let ctrl_headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+        (HEADER_CONTROL_KEY, control_key.as_str()),
+    ];
+    let agent_headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+
+    // 1. /shortcut/configure succeeds and registers chord.
+    let cfg_req = envelope(
+        "direct_ui",
+        "desktop-ui",
+        None,
+        json!({"shortcut": "ctrl+space", "enabled": true}),
+    );
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/shortcut/configure",
+        &ctrl_headers,
+        Some(&cfg_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["ok"], true);
+    assert_eq!(body["result"]["registered"], true);
+    assert_eq!(body["result"]["shortcut"], "ctrl+space");
+    assert_eq!(body["result"]["enabled"], true);
+    assert!(body["result"]["error"].is_null());
+
+    // Simulate OS registration failure -> registered:false + error message.
+    backend.fail_shortcut_configure.store(true, Ordering::SeqCst);
+    let fail_cfg_req = envelope(
+        "direct_ui",
+        "desktop-ui",
+        None,
+        json!({"shortcut": "ctrl+shift+k", "enabled": true}),
+    );
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/shortcut/configure",
+        &ctrl_headers,
+        Some(&fail_cfg_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["ok"], true);
+    assert_eq!(body["result"]["registered"], false);
+    assert!(body["result"]["error"].as_str().unwrap().contains("already registered"));
+    backend.fail_shortcut_configure.store(false, Ordering::SeqCst);
+
+    // 2. /shortcut/test arm -> trigger native hotkey -> status + /direct/events receives shortcut_delivered.
+    let arm_req = envelope("direct_ui", "desktop-ui", None, json!({"mode": "arm"}));
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/shortcut/test",
+        &ctrl_headers,
+        Some(&arm_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["armed"], true);
+    assert_eq!(body["result"]["delivery_count"], 0);
+
+    backend.trigger_shortcut();
+
+    let status_req = envelope("direct_ui", "desktop-ui", None, json!({"mode": "status"}));
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/shortcut/test",
+        &ctrl_headers,
+        Some(&status_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["armed"], false);
+    assert_eq!(body["result"]["delivery_count"], 1);
+    assert!(body["result"]["last_delivered_at"].as_f64().is_some());
+
+    // Enqueue a direct_submit event and poll /direct/events with after_seq + ack_seq pruning.
+    running.state.enqueue_direct_event(DirectEvent {
+        seq: 0,
+        kind: "direct_submit".to_string(),
+        request_id: Some("33333333-3333-4333-8333-333333333333".to_string()),
+        binding_id: Some("sess-42".to_string()),
+        text: Some("summarize this".to_string()),
+        audio_b64: None,
+        sample_rate: None,
+        reason: None,
+        shortcut: None,
+        delivery_count: None,
+        timestamp: 1234.5,
+    });
+    let ev_req = envelope("direct_ui", "desktop-ui", None, json!({"after_seq": 0, "ack_seq": 0}));
+    let (status, ev_body) = send_http(
+        port,
+        Method::POST,
+        "/direct/events",
+        &ctrl_headers,
+        Some(&ev_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ev_body["result"]["latest_seq"], 2);
+    let events = ev_body["result"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["kind"], "shortcut_delivered");
+    assert_eq!(events[1]["kind"], "direct_submit");
+
+    // Acknowledge through seq=2 -> next poll returns empty list with latest_seq=2.
+    let ev_req2 = envelope("direct_ui", "desktop-ui", None, json!({"after_seq": 2, "ack_seq": 2}));
+    let (status, ev_body2) = send_http(
+        port,
+        Method::POST,
+        "/direct/events",
+        &ctrl_headers,
+        Some(&ev_req2),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ev_body2["result"]["events"].as_array().unwrap().len(), 0);
+    assert_eq!(ev_body2["result"]["latest_seq"], 2);
+
+    // 3. /direct/ack records acceptance & partial_transcript.
+    let ack_req = envelope(
+        "direct_ui",
+        "desktop-ui",
+        None,
+        json!({
+            "request_id": "33333333-3333-4333-8333-333333333333",
+            "accepted": true,
+            "error": null,
+            "partial_transcript": "summarize this"
+        }),
+    );
+    let (status, ack_body) = send_http(
+        port,
+        Method::POST,
+        "/direct/ack",
+        &ctrl_headers,
+        Some(&ack_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ack_body["result"]["ok"], true);
+    assert_eq!(
+        ack_body["result"]["request_id"],
+        "33333333-3333-4333-8333-333333333333"
+    );
+    assert_eq!(backend.direct_acks.lock().unwrap().len(), 1);
+
+    // 4. Optional target cross-check + return_diff on /act and /batch + lease acquire resets interruption.
+    let target = json!({"app_id": "com.example.editor", "window_id": "w1"});
+    backend.physical_interrupted.store(true, Ordering::SeqCst);
+    let acquire = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"operation": "acquire", "mode": "input", "target": target, "ttl_s": 30}),
+    );
+    let (status, lease_resp) =
+        send_http(port, Method::POST, "/lease", &agent_headers, Some(&acquire)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(backend.lease_acquire_resets.load(Ordering::SeqCst), 1);
+    let lease_id = lease_resp["result"]["lease_id"].as_str().unwrap().to_string();
+
+    let obs_req = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({"target": target, "mode": "ax"}),
+    );
+    let (status, obs_resp) =
+        send_http(port, Method::POST, "/observe", &agent_headers, Some(&obs_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    let obs_id = obs_resp["result"]["observation_id"].as_str().unwrap().to_string();
+
+    // Mismatched target on /act -> 409 target_mismatch
+    let bad_target_act = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({
+            "target": {"app_id": "com.other.app"},
+            "action": {"kind": "type", "observation_id": obs_id, "text": "hi"}
+        }),
+    );
+    let (status, err) = send_http(
+        port,
+        Method::POST,
+        "/act",
+        &agent_headers,
+        Some(&bad_target_act),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(err["error"]["code"], "target_mismatch");
+
+    // return_diff: true on /act returns post_observation & new_observation_id
+    let diff_act = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({
+            "target": target,
+            "return_diff": true,
+            "action": {"kind": "type", "observation_id": obs_id, "text": "hello"}
+        }),
+    );
+    let (status, act_resp) =
+        send_http(port, Method::POST, "/act", &agent_headers, Some(&diff_act)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(act_resp["result"]["new_observation_id"].as_str().is_some());
+    assert_eq!(act_resp["result"]["post_observation"]["mode"], "ax_diff");
+
+    // return_diff: true on /batch returns post_observation
+    let diff_batch = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({
+            "target": target,
+            "return_diff": true,
+            "actions": [
+                {"kind": "type", "observation_id": obs_id, "text": "batch"}
+            ]
+        }),
+    );
+    let (status, batch_resp) = send_http(
+        port,
+        Method::POST,
+        "/batch",
+        &agent_headers,
+        Some(&diff_batch),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(batch_resp["result"]["post_observation"]["mode"], "ax_diff");
+
+    // 5. /restart with respawn_self: false writes 0600 checkpoint, removes host.json, triggers shutdown.
+    let mut shutdown_rx = running.state.subscribe_shutdown();
+    let restart_req = envelope(
+        "direct_ui",
+        "desktop-ui",
+        None,
+        json!({"reason": "after_tcc_restart", "respawn_self": false}),
+    );
+    let (status, restart_body) = send_http(
+        port,
+        Method::POST,
+        "/restart",
+        &ctrl_headers,
+        Some(&restart_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restart_body["result"]["accepted"], true);
+    assert_eq!(restart_body["result"]["old_instance_id"], instance_id);
+
+    let cp_path = restart_checkpoint_path(tmp.path());
+    assert!(cp_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&cp_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Wait for graceful shutdown & host.json cleanup.
+    tokio::time::timeout(std::time::Duration::from_secs(2), shutdown_rx.changed())
+        .await
+        .expect("shutdown triggered")
+        .unwrap();
+    assert!(*shutdown_rx.borrow());
+    assert!(!host_path.exists(), "host.json must be cleaned up on restart");
 }

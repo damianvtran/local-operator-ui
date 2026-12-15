@@ -43,15 +43,32 @@ public final class SystemSettingsObserver {
     public static let arrowSize: CGFloat = 16
 
     public var onPlacementChanged: ((DockPlacement) -> Void)?
+    public var onScreenParametersChanged: (() -> Void)?
 
     nonisolated(unsafe) private var timer: Timer?
     private var panelHeight: CGFloat = 244
     private var lastPlacement: DockPlacement?
 
-    public init() {}
+    public init() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScreenParametersChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
 
     deinit {
         timer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleScreenParametersChanged() {
+        lastPlacement = nil
+        onScreenParametersChanged?()
+        if timer != nil {
+            pollOnce()
+        }
     }
 
     public func start(panelHeight: CGFloat = 244) {
@@ -200,18 +217,53 @@ public final class SystemSettingsObserver {
             return .above(panelFrame: panelFrame, arrowFrame: arrowFrame)
         }
 
-        // 5. Neither fits: detachable setup panel with Finder fallback and no arrow.
-        let panelX = clampX(safe.midX - w / 2.0)
-        let panelY = clampY(safe.midY - h / 2.0)
-        return .detached(panelFrame: NSRect(x: panelX, y: panelY, width: w, height: h))
+        // 5. Neither fits at full 24 pt gap: pick a detached, movable edge/corner frame
+        //    that minimizes overlap with System Settings (cleanly outside on 1280×900 displays)
+        //    rather than sitting centered on top of the Privacy list.
+        let desiredCornerY = clampY(settingsFrame.maxY - topOffset - h)
+        let candidates: [NSRect] = [
+            // Edge-tucked right/left with compact 8 pt gap (preferred if zero/minimal overlap)
+            NSRect(x: clampX(settingsFrame.maxX + 8), y: desiredCornerY, width: w, height: h),
+            NSRect(x: clampX(settingsFrame.minX - 8 - w), y: desiredCornerY, width: w, height: h),
+            // Explicit four safe-area corners
+            NSRect(x: align(safe.maxX - w), y: align(safe.maxY - h), width: w, height: h),
+            NSRect(x: align(safe.maxX - w), y: align(safe.minY), width: w, height: h),
+            NSRect(x: align(safe.minX), y: align(safe.maxY - h), width: w, height: h),
+            NSRect(x: align(safe.minX), y: align(safe.minY), width: w, height: h),
+        ]
+
+        var bestFrame = candidates[2]
+        var bestOverlap = CGFloat.greatestFiniteMagnitude
+        for candidate in candidates {
+            let inter = candidate.intersection(settingsFrame)
+            let area = inter.isNull ? 0 : (inter.width * inter.height)
+            if area < bestOverlap {
+                bestOverlap = area
+                bestFrame = candidate
+                if area == 0 {
+                    break
+                }
+            }
+        }
+        return .detached(panelFrame: bestFrame)
+    }
+
+    /// Computes a clean standalone screen-corner/centered placement when System Settings
+    /// docking is intentionally inactive (e.g., initial Microphone native prompt).
+    public static func computeStandalonePlacement(
+        panelHeight: CGFloat,
+        screen: NSScreen? = nil
+    ) -> NSRect {
+        let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first!
+        let safe = targetScreen.visibleFrame.insetBy(dx: Self.screenInset, dy: Self.screenInset)
+        let scale = max(1.0, targetScreen.backingScaleFactor)
+        let x = round((safe.midX - Self.panelWidth / 2.0) * scale) / scale
+        let y = round((safe.midY - panelHeight / 2.0) * scale) / scale
+        return NSRect(x: x, y: y, width: Self.panelWidth, height: panelHeight)
     }
 
     private func detachedFallback(panelHeight: CGFloat) -> DockPlacement {
-        let screen = NSScreen.main ?? NSScreen.screens.first!
-        let safe = screen.visibleFrame.insetBy(dx: Self.screenInset, dy: Self.screenInset)
-        let x = round((safe.midX - Self.panelWidth / 2.0) * screen.backingScaleFactor) / screen.backingScaleFactor
-        let y = round((safe.midY - panelHeight / 2.0) * screen.backingScaleFactor) / screen.backingScaleFactor
-        return .detached(panelFrame: NSRect(x: x, y: y, width: Self.panelWidth, height: panelHeight))
+        .detached(panelFrame: Self.computeStandalonePlacement(panelHeight: panelHeight))
     }
 
     /// Reads the frontmost normal-layer window of System Settings via `CGWindowListCopyWindowInfo`

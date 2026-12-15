@@ -1,0 +1,64 @@
+/* Local Operator Computer — macOS Companion Localized Copy (English base) */
+
+/* HUD Pill */
+"pill.input.a11y_label" = "Instruction input";
+"pill.placeholder.idle" = "Ask or give an instruction…";
+"pill.placeholder.listening" = "Listening…";
+"pill.placeholder.steer" = "Steer this task…";
+"pill.placeholder.sending" = "Sending…";
+"pill.stop.task" = "Stop task";
+"pill.stop.speaking" = "Stop speaking";
+"pill.mic.a11y_label" = "Continuous listening";
+"pill.mic.a11y_off" = "off";
+"pill.mic.a11y_listening" = "on, listening";
+"pill.mic.a11y_speech" = "on, speech detected";
+
+/* Direct Response Card */
+"card.a11y_label" = "Assistant response";
+"card.a11y_speaking" = "Speaking";
+"card.status.sending" = "Sending instruction…";
+"card.status.paused" = "Paused. Enter a new instruction to resume.";
+"card.error.send_failed" = "Could not send instruction. Edit and press Enter to retry.";
+
+/* Permission Onboarding Titles & Explanations */
+"perm.title.accessibility" = "Accessibility";
+"perm.title.screen_recording" = "Screen & System Audio Recording";
+"perm.title.microphone" = "Microphone";
+
+"perm.body.accessibility" = "Control apps without taking screenshots.";
+"perm.body.screen_recording" = "Optional. Allow screenshots when needed. This won’t start a recording.";
+"perm.body.microphone" = "Optional. Enable voice listening only when you turn on the mic.";
+
+/* Drag Tile */
+"perm.drag.app_name" = "Local Operator Computer";
+"perm.drag.subtitle" = "Drag this icon to the list.";
+"perm.drag.a11y_label" = "Local Operator Computer. Drag this icon to the list, or press Enter to show in Finder.";
+
+/* Permission Status Lines */
+"perm.status.granted" = "Access granted";
+"perm.status.granted_announcement" = "%@: Access granted";
+"perm.status.a11y_granted" = "Granted";
+"perm.status.pending_app" = "Then turn on Local Operator Computer.";
+"perm.status.pending_mic" = "Voice stays off unless you turn it on.";
+"perm.status.denied_mic" = "Microphone access was denied.";
+"perm.status.drop_rejected" = "Use + below the list to add the app.";
+"perm.status.restarting_tcc" = "Restarting Local Operator Computer only — your main app stays open";
+"perm.status.open_pane_hint" = "Open Privacy & Security → %@.";
+"perm.status.still_off_after_restart" = "Still off in System Settings. Reopen Settings or finish AX-only.";
+
+/* Permission Action Buttons */
+"perm.btn.allow_mic" = "Allow Microphone";
+"perm.btn.mic_enabled" = "Microphone enabled";
+"perm.btn.open_mic_settings" = "Open Microphone Settings";
+"perm.btn.show_in_finder" = "Show in Finder";
+"perm.btn.not_now" = "Not now";
+"perm.btn.use_typing" = "Use typing";
+"perm.btn.enable_screenshots" = "Enable screenshots";
+"perm.btn.finish_setup" = "Finish setup";
+"perm.btn.restart_companion" = "Restart Local Operator Computer";
+
+/* Read-only /permissions/guide instructions */
+"perm.guide.granted" = "Access granted.";
+"perm.guide.accessibility" = "Open System Settings → Privacy & Security → Accessibility, drag Local Operator Computer into the list (or use +), and turn it on.";
+"perm.guide.screen_recording" = "Open System Settings → Privacy & Security → Screen & System Audio Recording, drag Local Operator Computer into the list, turn it on, and allow only Local Operator Computer to restart.";
+"perm.guide.microphone" = "Allow Microphone access when prompted, or enable Local Operator Computer in System Settings → Privacy & Security → Microphone.";

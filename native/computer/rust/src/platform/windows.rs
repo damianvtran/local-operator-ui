@@ -18,19 +18,18 @@
 use std::ffi::OsString;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateRoundRectRgn,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, EnumDisplayMonitors, FillRect,
-    GetDC, GetDIBits, GetMonitorInfoW, GetWindowDC, ReleaseDC, RoundRect, SelectObject, SetBkMode,
+    GetDIBits, GetMonitorInfoW, GetWindowDC, ReleaseDC, RoundRect, SelectObject, SetBkMode,
     SetTextColor, SetWindowRgn, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_LEFT,
     DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, HDC, HMONITOR, MONITORINFOEXW, PAINTSTRUCT, PS_SOLID,
     SRCCOPY, TRANSPARENT,
@@ -39,6 +38,7 @@ use windows::Win32::Media::Audio::{
     eCapture, eConsole, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
     AUDCLNT_SHAREMODE_SHARED,
 };
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
     COINIT_MULTITHREADED,
@@ -48,34 +48,39 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::ProcessStatus::GetModuleBaseNameW;
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+    DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_PasswordControlTypeId, UIA_ValuePatternId,
+    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, RegisterHotKey, SendInput, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD,
-    INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOD_CONTROL,
-    MOD_NOREPEAT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
-    MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
-    VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetLastInputInfo, RegisterHotKey, SendInput, UnregisterHotKey, HOT_KEY_MODIFIERS, INPUT,
+    INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
+    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CloseDesktop, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetUserObjectInformationW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, OpenInputDesktop, PostMessageW,
-    RegisterClassExW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, DESKTOP_READOBJECTS, HWND_TOPMOST, LWA_ALPHA, MSG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETWORKAREA,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_RESTORE, UOI_NAME, WM_APP, WM_DESTROY,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, RegisterClassExW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    HWND_TOPMOST, LWA_ALPHA, MSG, PW_RENDERFULLCONTENT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETWORKAREA, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOWNORMAL, WM_APP, WM_DESTROY,
     WM_HOTKEY, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
 };
@@ -86,7 +91,8 @@ use crate::backend::{
 };
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
-use crate::policy::is_secure_field;
+use crate::platform::parse_shortcut_chord;
+use crate::policy::{is_secure_field, validate_launch_app_id};
 use crate::protocol::{
     AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
 };
@@ -95,6 +101,7 @@ const CF_UNICODETEXT_FMT: u32 = 13;
 const HOTKEY_ID_SUMMON: i32 = 0x4C4F;
 const WM_HUD_UPDATE: u32 = WM_APP + 1;
 const WM_HUD_HIDE: u32 = WM_APP + 2;
+const WM_HUD_HOTKEY: u32 = WM_APP + 3;
 
 enum UiaRequest {
     Observe {
@@ -111,6 +118,13 @@ enum UiaRequest {
     },
 }
 
+struct PendingHotkeyUpdate {
+    modifiers: HOT_KEY_MODIFIERS,
+    vk: u32,
+    enabled: bool,
+    reply: mpsc::Sender<Result<bool, String>>,
+}
+
 struct HudState {
     visible: bool,
     answer_text: Option<String>,
@@ -122,6 +136,8 @@ struct HudState {
 pub struct WindowsBackend {
     uia_tx: Mutex<mpsc::Sender<UiaRequest>>,
     hud: Mutex<HudState>,
+    pending_hotkey: Arc<Mutex<Option<PendingHotkeyUpdate>>>,
+    shortcut_callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     last_synthetic_input_tick: AtomicU32,
     mic_active: AtomicBool,
     mic_stop_tx: Mutex<Option<mpsc::Sender<()>>>,
@@ -148,6 +164,8 @@ impl WindowsBackend {
                 pill_hwnd: 0,
                 answer_hwnd: 0,
             }),
+            pending_hotkey: Arc::new(Mutex::new(None)),
+            shortcut_callback: Arc::new(Mutex::new(None)),
             last_synthetic_input_tick: AtomicU32::new(current_last_input_tick()),
             mic_active: AtomicBool::new(false),
             mic_stop_tx: Mutex::new(None),
@@ -166,11 +184,13 @@ impl WindowsBackend {
         }
 
         // Spawn a dedicated UI message pump thread for the floating dark pill & answer card.
-        // Created strictly lazily on `direct_ui` + control-key HUD request (never for `agent_tool`!).
+        // Created strictly lazily on `direct_ui` + control-key HUD/shortcut request (never for `agent_tool`!).
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(isize, isize), String>>();
+        let pending_hk = Arc::clone(&self.pending_hotkey);
+        let shortcut_cb = Arc::clone(&self.shortcut_callback);
         thread::Builder::new()
             .name("lo-computer-hud".to_string())
-            .spawn(move || run_hud_window_thread(ready_tx))
+            .spawn(move || run_hud_window_thread(ready_tx, pending_hk, shortcut_cb))
             .map_err(|e| BackendError::internal(format!("failed to spawn HUD thread: {e}")))?;
 
         let (pill, answer) = ready_rx
@@ -182,6 +202,29 @@ impl WindowsBackend {
         hud.answer_hwnd = answer;
         Ok((pill, answer))
     }
+}
+
+fn shell_execute_open(target_str: &str) -> Result<(), BackendError> {
+    let verb = to_wide("open");
+    let file = to_wide(target_str);
+    // Launch directly via Win32 ShellExecuteW with NO shell/cmd.exe intermediary and NO parameters.
+    let hinst = unsafe {
+        ShellExecuteW(
+            HWND::default(),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (hinst.0 as isize) <= 32 {
+        return Err(BackendError::internal(format!(
+            "ShellExecuteW failed to open {:?} (code {})",
+            target_str, hinst.0 as isize
+        )));
+    }
+    Ok(())
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -208,11 +251,9 @@ fn current_last_input_tick() -> u32 {
 fn is_secure_desktop_active() -> bool {
     unsafe {
         let Ok(desk) = OpenInputDesktop(
-            windows::Win32::UI::WindowsAndMessaging::DESKTOP_CONTROL_FLAGS(0),
+            DESKTOP_CONTROL_FLAGS(0),
             false,
-            windows::Win32::UI::WindowsAndMessaging::DESKTOP_ACCESS_FLAGS(
-                DESKTOP_READOBJECTS.0,
-            ),
+            DESKTOP_ACCESS_FLAGS(DESKTOP_READOBJECTS.0),
         ) else {
             // Failing to open the input desktop typically indicates UAC / Winlogon Secure Desktop.
             return true;
@@ -489,13 +530,7 @@ fn observe_uia_tree(
                 .map(|b| b.to_string())
                 .unwrap_or_else(|_| "control".to_string())
         };
-        let is_password = unsafe {
-            elem.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false)
-                || elem
-                    .CurrentControlType()
-                    .map(|ct| ct == UIA_PasswordControlTypeId)
-                    .unwrap_or(false)
-        };
+        let is_password = unsafe { elem.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) };
         let redacted = is_secure_field(&role, &name, is_password);
         let enabled = unsafe { elem.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true) };
         let focused = unsafe {
@@ -688,7 +723,10 @@ fn capture_hwnd_gdi(hwnd: HWND, scale: Option<f64>) -> Result<CapturedFrame, Bac
         let bmp = CreateCompatibleBitmap(src_dc, width, height);
         let old = SelectObject(mem_dc, bmp);
 
-        let blit_ok = BitBlt(mem_dc, 0, 0, width, height, src_dc, 0, 0, SRCCOPY).is_ok();
+        // Prefer PrintWindow(PW_RENDERFULLCONTENT) so DWM/Electron hardware-accelerated
+        // windows do not capture black; fall back to BitBlt for legacy GDI windows.
+        let blit_ok = PrintWindow(hwnd, mem_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool()
+            || BitBlt(mem_dc, 0, 0, width, height, src_dc, 0, 0, SRCCOPY).is_ok();
 
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -887,7 +925,11 @@ fn button_flags(button: &str) -> (windows::Win32::UI::Input::KeyboardAndMouse::M
     }
 }
 
-fn run_hud_window_thread(ready_tx: mpsc::Sender<Result<(isize, isize), String>>) {
+fn run_hud_window_thread(
+    ready_tx: mpsc::Sender<Result<(isize, isize), String>>,
+    pending_hotkey: Arc<Mutex<Option<PendingHotkeyUpdate>>>,
+    shortcut_callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+) {
     unsafe {
         let class_name = to_wide("LocalOperatorComputerHudClass");
         let wc = WNDCLASSEXW {
@@ -984,8 +1026,30 @@ fn run_hud_window_thread(ready_tx: mpsc::Sender<Result<(isize, isize), String>>)
                     0,
                     0,
                     0,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
+                if let Some(cb) = shortcut_callback.lock().ok().and_then(|g| g.clone()) {
+                    cb();
+                }
+            } else if msg.message == WM_HUD_HOTKEY {
+                if let Some(update) = pending_hotkey.lock().ok().and_then(|mut g| g.take()) {
+                    let _ = UnregisterHotKey(pill, HOTKEY_ID_SUMMON);
+                    let outcome = if update.enabled {
+                        match RegisterHotKey(
+                            pill,
+                            HOTKEY_ID_SUMMON,
+                            update.modifiers | MOD_NOREPEAT,
+                            update.vk,
+                        ) {
+                            Ok(()) => Ok(true),
+                            Err(e) => Err(format!("RegisterHotKey failed: {e}")),
+                        }
+                    } else {
+                        Ok(false)
+                    };
+                    let _ = update.reply.send(outcome);
+                }
+                continue;
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -1009,7 +1073,7 @@ unsafe extern "system" fn hud_wnd_proc(
                 0,
                 0,
                 0,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
             LRESULT(0)
         }
@@ -1021,7 +1085,7 @@ unsafe extern "system" fn hud_wnd_proc(
                 0,
                 0,
                 0,
-                SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
             );
             LRESULT(0)
         }
@@ -1170,10 +1234,9 @@ impl ComputerBackend for WindowsBackend {
     }
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
-        Command::new("cmd")
-            .args(["/C", "start", "", &target.app_id])
-            .spawn()
-            .map_err(|e| BackendError::internal(format!("failed to launch {}: {e}", target.app_id)))?;
+        let validated = validate_launch_app_id(&target.app_id)
+            .map_err(|d| BackendError::bad_request(d.code, d.reason))?;
+        shell_execute_open(validated)?;
         self.list_apps()
     }
 
@@ -1504,7 +1567,7 @@ impl ComputerBackend for WindowsBackend {
         };
         let mut opened = false;
         if open {
-            opened = Command::new("cmd").args(["/C", "start", "", uri]).spawn().is_ok();
+            opened = shell_execute_open(uri).is_ok();
         }
         Ok(PermissionGuideOutcome {
             state: if permission == "microphone" {
@@ -1599,10 +1662,66 @@ impl ComputerBackend for WindowsBackend {
         Ok(())
     }
 
+    fn configure_shortcut(&self, shortcut: &str, enabled: bool) -> Result<bool, BackendError> {
+        let (modifiers, vk) = if enabled {
+            let parsed = parse_shortcut_chord(shortcut)
+                .map_err(|msg| BackendError::bad_request("invalid_shortcut", msg))?;
+            let mut mods = HOT_KEY_MODIFIERS(0);
+            if parsed.ctrl {
+                mods = mods | MOD_CONTROL;
+            }
+            if parsed.alt {
+                mods = mods | MOD_ALT;
+            }
+            if parsed.shift {
+                mods = mods | MOD_SHIFT;
+            }
+            if parsed.meta {
+                mods = mods | MOD_WIN;
+            }
+            let vk = canonical_key_to_vk(&parsed.key)?.0 as u32;
+            (mods, vk)
+        } else {
+            (HOT_KEY_MODIFIERS(0), 0)
+        };
+
+        let (pill, _) = self.ensure_hud_windows()?;
+        let (reply_tx, reply_rx) = mpsc::channel();
+        *self.pending_hotkey.lock().unwrap() = Some(PendingHotkeyUpdate {
+            modifiers,
+            vk,
+            enabled,
+            reply: reply_tx,
+        });
+        unsafe {
+            let _ = PostMessageW(HWND(pill as *mut _), WM_HUD_HOTKEY, WPARAM(0), LPARAM(0));
+        }
+        reply_rx
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(|_| BackendError::internal("timed out configuring Windows global hotkey"))?
+            .map_err(|msg| BackendError::conflict("shortcut_taken", msg, false))
+    }
+
+    fn set_shortcut_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        *self.shortcut_callback.lock().unwrap() = Some(callback);
+    }
+
+    fn on_lease_acquired(&self) {
+        // Reset baseline on lease acquire so pre-lease human activity never falsely revokes the first /act.
+        self.mark_synthetic_input();
+    }
+
     fn take_physical_interruption(&self) -> bool {
         let cur = current_last_input_tick();
         let prev = self.last_synthetic_input_tick.load(Ordering::SeqCst);
-        cur > prev.saturating_add(50)
+        let delta = cur.wrapping_sub(prev);
+        if delta > 50 && delta < 0x8000_0000 {
+            // Advance baseline immediately on trip so the latch clears cleanly after revocation.
+            self.last_synthetic_input_tick.store(cur, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
     }
 
     fn is_secure_input_active(&self) -> bool {

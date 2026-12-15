@@ -498,7 +498,11 @@ try {
 					bundledPythonCheck(app, { expectArch: arch }),
 					bundledBytecodeCheck(app),
 					privatePythonSeedCheck(app, { expectArch: arch }),
-					computerCompanionCheck(app, { expectArch: arch, run: spawnRunner }),
+					computerCompanionCheck(app, {
+						expectArch: arch,
+						run: spawnRunner,
+						requireSigned: true,
+					}),
 				];
 			},
 		});

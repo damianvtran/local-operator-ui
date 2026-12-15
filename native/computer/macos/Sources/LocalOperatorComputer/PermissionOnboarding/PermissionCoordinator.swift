@@ -8,19 +8,22 @@ import ComputerCore
 /// Coordinates the progressive, just-in-time macOS permission onboarding flow (`LopPermissions`):
 /// 1. Opens System Settings deep links ONLY on deliberate user setup (`Privacy_Accessibility`,
 ///    `Privacy_ScreenCapture`, `Privacy_Microphone`).
-/// 2. Docks `SystemSettingsAccessoryWindow` (`304×244`) + `PermissionGuideArrowWindow` (`16×16`)
-///    beside `com.apple.systempreferences` via `SystemSettingsObserver` (bounds metadata only).
-/// 3. Polls read-only preflight APIs (`AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess`,
-///    `AVCaptureDevice.authorizationStatus(for: .audio)`) every 250 ms while visible.
-/// 4. Survives macOS Screen Recording TCC quit-and-reopen cleanly by saving ONLY the wizard step
-///    checkpoint and relaunching ONLY `Local Operator Computer.app` (`--after-tcc-restart`) while
-///    leaving the main Local Operator Electron app untouched!
+/// 2. Separates standalone permission UI (initial Microphone native prompt & standalone status)
+///    from System Settings docking so first-run Microphone setup is never suspended when System
+///    Settings happens to be open in the background.
+/// 3. Polls read-only preflight APIs every 250 ms while visible and handles BOTH grants AND live
+///    revocations immediately (never stuck showing granted after revocation).
+/// 4. Enforces single restart ownership on Screen Recording TCC restart: if managed by Electron,
+///    enqueues a `restart_requested` event on `/direct/events`; if standalone, performs one
+///    deduplicated direct executable respawn (with `0600` one-shot control token file, never `/usr/bin/open`).
 @MainActor
 public final class PermissionCoordinator {
     public static let preflightPollIntervalSeconds: TimeInterval = 0.250
 
     private let discoveryStore: DiscoveryStore
     private let configDirOverride: String?
+    private let isManagedByHost: Bool
+    private let controlKey: String
     private let settingsObserver = SystemSettingsObserver()
     private let arrowController = PermissionGuideArrowController()
 
@@ -28,25 +31,48 @@ public final class PermissionCoordinator {
     private var glassSurface: NativeGlassSurfaceView?
     private var contentView: SystemSettingsAccessoryContentView?
     nonisolated(unsafe) private var pollTimer: Timer?
+    nonisolated(unsafe) private var windowMoveObserver: NSObjectProtocol?
 
     private var currentStep: OnboardingStep = .accessibility
     private var currentState: OnboardingStepDisplayState = .pending(statusHint: nil)
     private var isOpen = false
+    private var isStandaloneMode = false
+    private var isDetachedPlacement = false
+    private var userDraggedDetachedFrame = false
+    private var isApplyingProgrammaticFrame = false
     private var isRelaunchingForTCC = false
 
     public var onDismissed: (() -> Void)?
+    public var onRequestManagedRestart: ((String) -> Void)?
 
-    public init(discoveryStore: DiscoveryStore, configDirOverride: String? = nil) {
+    public init(
+        discoveryStore: DiscoveryStore,
+        configDirOverride: String? = nil,
+        isManagedByHost: Bool = false,
+        controlKey: String = ""
+    ) {
         self.discoveryStore = discoveryStore
         self.configDirOverride = configDirOverride
+        self.isManagedByHost = isManagedByHost
+        self.controlKey = controlKey
 
         settingsObserver.onPlacementChanged = { [weak self] placement in
             self?.applyDockPlacement(placement)
+        }
+        settingsObserver.onScreenParametersChanged = { [weak self] in
+            self?.handleScreenParametersChanged()
         }
     }
 
     deinit {
         pollTimer?.invalidate()
+        if let token = windowMoveObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    public var activeOnboardingStep: OnboardingStep {
+        currentStep
     }
 
     // MARK: - Read-Only Preflight Status
@@ -81,15 +107,15 @@ public final class PermissionCoordinator {
 
     public nonisolated static func instructions(for kind: PermissionKind, state: PermissionState) -> String {
         if state == .granted {
-            return "Access granted."
+            return L10n.t("perm.guide.granted")
         }
         switch kind {
         case .accessibility, .input:
-            return "Open System Settings → Privacy & Security → Accessibility, drag Local Operator Computer into the list (or use +), and turn it on."
+            return L10n.t("perm.guide.accessibility")
         case .screenRecording:
-            return "Open System Settings → Privacy & Security → Screen & System Audio Recording, drag Local Operator Computer into the list, turn it on, and allow only Local Operator Computer to restart."
+            return L10n.t("perm.guide.screen_recording")
         case .microphone:
-            return "Allow Microphone access when prompted, or enable Local Operator Computer in System Settings → Privacy & Security → Microphone."
+            return L10n.t("perm.guide.microphone")
         }
     }
 
@@ -109,42 +135,49 @@ public final class PermissionCoordinator {
 
         let state = Self.permissionState(for: kind)
         var opened = false
-        if openSystemSettings {
-            if kind == .microphone && state == .notDetermined {
-                // Microphone step uses native request first, deep link only if previously denied.
-                opened = false
-            } else if let url = Self.deepLinkURL(for: kind) {
-                opened = NSWorkspace.shared.open(url)
-            }
+        var useStandalone = false
+
+        if kind == .microphone && (state == .notDetermined || state == .granted || !openSystemSettings) {
+            // Standalone Microphone prompt / status view: NEVER suspend just because System Settings
+            // happens to be open in the background!
+            useStandalone = true
+            opened = false
+        } else if openSystemSettings, let url = Self.deepLinkURL(for: kind) {
+            opened = NSWorkspace.shared.open(url)
+        } else if !openSystemSettings {
+            useStandalone = true
         }
 
         let initialHint: String?
         if openSystemSettings && !opened && kind != .microphone {
-            initialHint = "Open Privacy & Security → \(SystemSettingsAccessoryContentView.title(for: step))."
+            initialHint = L10n.f("perm.status.open_pane_hint", SystemSettingsAccessoryContentView.title(for: step))
         } else {
             initialHint = nil
         }
 
-        presentStep(step, initialHint: initialHint)
+        presentStep(step, initialHint: initialHint, standalone: useStandalone)
         return opened
     }
 
-    /// Resumes onboarding cleanly ONCE after `--after-tcc-restart`, rechecking Screen Recording
-    /// preflight before showing granted. Never restores listening or leases!
+    /// Resumes onboarding cleanly ONCE after `--after-tcc-restart`, rechecking live preflight
+    /// before showing granted. Never restores listening or leases!
     public func resumeAfterTCCRestart() {
-        guard let checkpoint = discoveryStore.consumeWizardCheckpoint() else { return }
+        guard let checkpoint = discoveryStore.consumeRestartCheckpoint() else { return }
         let step = OnboardingStep(rawValue: checkpoint.step) ?? .screenRecording
         currentStep = step
         let granted = (step == .screenRecording)
             ? CGPreflightScreenCaptureAccess()
             : AXIsProcessTrusted()
-        let hint = granted ? nil : "Still off in System Settings. Reopen Settings or finish AX-only."
-        presentStep(step, initialHint: hint)
+        let hint = granted ? nil : L10n.t("perm.status.still_off_after_restart")
+        presentStep(step, initialHint: hint, standalone: granted)
     }
 
     /// Closes the onboarding panel cleanly without revoking any existing permission grants.
     public func close() {
         isOpen = false
+        isStandaloneMode = false
+        isDetachedPlacement = false
+        userDraggedDetachedFrame = false
         pollTimer?.invalidate()
         pollTimer = nil
         settingsObserver.stop()
@@ -153,30 +186,55 @@ public final class PermissionCoordinator {
         onDismissed?()
     }
 
-    /// Invoked by `AppDelegate.applicationShouldTerminate` or `/restart` when TCC requests
-    /// a quit-and-reopen for Screen Recording. Checkpoints ONLY the wizard step and launches
-    /// ONLY `Local Operator Computer.app --after-tcc-restart`.
-    public func prepareAndRelaunchCompanionOnlyForTCC() {
-        guard !isRelaunchingForTCC else { return }
-        isRelaunchingForTCC = true
-
-        // Update visible status with exact required copy before exiting.
+    /// Persists `restart-checkpoint.json` (`0600`) for `/restart` or TCC termination.
+    public func checkpointForRestart(reason: String = "after_tcc_restart") {
         currentState = .restartingForTCC
         if let cv = contentView {
             let h = cv.configure(step: currentStep, state: .restartingForTCC)
-            settingsObserver.updatePanelHeight(h)
+            if isStandaloneMode {
+                repositionStandalone(height: h)
+            } else {
+                settingsObserver.updatePanelHeight(h)
+            }
         }
         arrowController.hide()
+        try? discoveryStore.saveRestartCheckpoint(step: currentStep.rawValue, reason: reason)
+    }
 
-        // Save ONLY wizard step (NEVER listening or lease state).
-        try? discoveryStore.saveWizardCheckpoint(step: currentStep.rawValue)
+    /// Single restart owner path for TCC Screen Recording restart:
+    /// - Managed by Electron (`isManagedByHost == true`): checkpoints and emits `restart_requested`
+    ///   over `/direct/events` so Electron `ComputerHostManager` performs the single restart cleanly.
+    /// - Standalone (`isManagedByHost == false`): checkpoints and performs ONE deduplicated direct
+    ///   executable respawn with a `0600` one-shot control token file (NEVER `/usr/bin/open`).
+    public func requestSingleOwnerTCCRestart(reason: String = "after_tcc_restart") {
+        guard !isRelaunchingForTCC else { return }
+        isRelaunchingForTCC = true
+        checkpointForRestart(reason: reason)
 
-        let bundleURL = Bundle.main.bundleURL
+        if isManagedByHost {
+            onRequestManagedRestart?(reason)
+        } else {
+            respawnStandaloneSelf(reason: reason)
+        }
+    }
+
+    /// Directly respawns the companion binary with preserved control key via a `0600` one-shot
+    /// token file (ONLY used when `respawn_self == true` or standalone non-Electron mode).
+    public func respawnStandaloneSelf(reason: String = "after_tcc_restart") {
+        guard let execURL = Bundle.main.executableURL else { return }
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        var args = ["-g", "-n", "-a", bundleURL.path, "--args", "--after-tcc-restart"]
+        proc.executableURL = execURL
+        var args: [String] = []
+        if reason == "after_tcc_restart" {
+            args.append("--after-tcc-restart")
+        }
         if let cfg = configDirOverride, !cfg.isEmpty {
             args.append(contentsOf: ["--config-dir", cfg])
+        }
+        if !controlKey.isEmpty,
+           let tokenURL = try? discoveryStore.writeOneShotControlToken(controlKey)
+        {
+            args.append(contentsOf: ["--control-key-file", tokenURL.path])
         }
         proc.arguments = args
         try? proc.run()
@@ -190,8 +248,10 @@ public final class PermissionCoordinator {
 
     // MARK: - Internal Presentation & 250 ms Read-Only Polling
 
-    private func presentStep(_ step: OnboardingStep, initialHint: String?) {
+    private func presentStep(_ step: OnboardingStep, initialHint: String?, standalone: Bool) {
         currentStep = step
+        isStandaloneMode = standalone
+        userDraggedDetachedFrame = false
         let preflight = currentStepPermissionState()
         switch preflight {
         case .granted:
@@ -207,7 +267,16 @@ public final class PermissionCoordinator {
             ?? SystemSettingsAccessoryContentView.nominalHeight
 
         isOpen = true
-        settingsObserver.start(panelHeight: requiredHeight)
+        if isStandaloneMode {
+            settingsObserver.stop()
+            arrowController.hide()
+            isDetachedPlacement = true
+            accessoryPanel?.setDetachedMovable(true)
+            repositionStandalone(height: requiredHeight)
+            accessoryPanel?.orderFrontRegardless()
+        } else {
+            settingsObserver.start(panelHeight: requiredHeight)
+        }
         startPreflightPolling()
     }
 
@@ -224,6 +293,17 @@ public final class PermissionCoordinator {
             self?.close()
         }
 
+        windowMoveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isApplyingProgrammaticFrame, self.isDetachedPlacement else { return }
+                self.userDraggedDetachedFrame = true
+            }
+        }
+
         let surface = NativeGlassSurfaceView(
             frame: NSRect(origin: .zero, size: frame.size),
             cornerRadius: SystemSettingsAccessoryContentView.cornerRadius
@@ -237,16 +317,17 @@ public final class PermissionCoordinator {
         }
         cv.onDropRejected = { [weak self] in
             guard let self else { return }
-            self.currentState = .pending(statusHint: "Use + below the list to add the app.")
-            let h = self.contentView?.configure(step: self.currentStep, state: self.currentState)
-                ?? SystemSettingsAccessoryContentView.nominalHeight
-            self.settingsObserver.updatePanelHeight(h)
+            self.currentState = .pending(statusHint: L10n.t("perm.status.drop_rejected"))
+            self.updateCurrentPanelHeight()
         }
         cv.onPrimaryAction = { [weak self] in
             self?.handlePrimaryAction()
         }
         cv.onSecondaryAction = { [weak self] in
             self?.close()
+        }
+        cv.onRestartCompanion = { [weak self] in
+            self?.requestSingleOwnerTCCRestart(reason: "after_tcc_restart")
         }
 
         surface.contentHostView.addSubview(cv)
@@ -270,30 +351,35 @@ public final class PermissionCoordinator {
                     Task { @MainActor in
                         guard let self else { return }
                         self.currentState = granted ? .granted : .denied
-                        let h = self.contentView?.configure(step: .microphone, state: self.currentState)
-                            ?? SystemSettingsAccessoryContentView.nominalHeight
-                        self.settingsObserver.updatePanelHeight(h)
+                        self.updateCurrentPanelHeight()
                     }
                 }
-            } else if status == .denied, let url = Self.deepLinkURL(for: .microphone) {
-                NSWorkspace.shared.open(url)
+            } else if status == .denied {
+                openMicrophoneSystemSettingsAndDock()
             }
 
         case (.microphone, .denied):
-            if let url = Self.deepLinkURL(for: .microphone) {
-                NSWorkspace.shared.open(url)
-            }
+            openMicrophoneSystemSettingsAndDock()
 
         default:
             break
         }
     }
 
+    private func openMicrophoneSystemSettingsAndDock() {
+        if let url = Self.deepLinkURL(for: .microphone) {
+            _ = NSWorkspace.shared.open(url)
+        }
+        isStandaloneMode = false
+        userDraggedDetachedFrame = false
+        let h = contentView?.configure(step: .microphone, state: currentState)
+            ?? SystemSettingsAccessoryContentView.nominalHeight
+        settingsObserver.start(panelHeight: h)
+    }
+
     private func revealAppInFinderOrOpenSettings() {
         if currentStep == .microphone {
-            if let url = Self.deepLinkURL(for: .microphone) {
-                NSWorkspace.shared.open(url)
-            }
+            openMicrophoneSystemSettingsAndDock()
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
@@ -308,22 +394,83 @@ public final class PermissionCoordinator {
         }
     }
 
-    private func pollPermissionOnce() {
+    /// Re-evaluates live TCC state on EVERY poll tick so both newly granted permissions
+    /// AND live revocations update immediately (never stuck showing granted!).
+    public func pollPermissionOnce() {
         guard isOpen, currentState != .restartingForTCC else { return }
-        let state = currentStepPermissionState()
-        if state == .granted && currentState != .granted {
-            currentState = .granted
-            let h = contentView?.configure(step: currentStep, state: .granted)
-                ?? SystemSettingsAccessoryContentView.nominalHeight
-            settingsObserver.updatePanelHeight(h)
-            arrowController.hide()
-        } else if currentStep == .microphone && state == .denied && currentState != .denied {
-            currentState = .denied
-            let h = contentView?.configure(step: .microphone, state: .denied)
-                ?? SystemSettingsAccessoryContentView.nominalHeight
-            settingsObserver.updatePanelHeight(h)
-            arrowController.hide()
+        let liveState = currentStepPermissionState()
+        let nextDisplayState: OnboardingStepDisplayState?
+
+        switch liveState {
+        case .granted:
+            nextDisplayState = (currentState != .granted) ? .granted : nil
+        case .denied, .restricted:
+            if currentStep == .microphone {
+                nextDisplayState = (currentState != .denied) ? .denied : nil
+            } else if currentState == .granted {
+                // Revoked Accessibility or Screen Recording immediately leaves granted state!
+                nextDisplayState = .pending(statusHint: nil)
+            } else {
+                nextDisplayState = nil
+            }
+        case .notDetermined, .unsupported, .unknown:
+            if currentState == .granted || currentState == .denied {
+                nextDisplayState = .pending(statusHint: nil)
+            } else {
+                nextDisplayState = nil
+            }
         }
+
+        if let nextDisplayState {
+            currentState = nextDisplayState
+            updateCurrentPanelHeight()
+            if nextDisplayState == .granted {
+                arrowController.hide()
+            } else if !isStandaloneMode {
+                settingsObserver.pollOnce()
+            }
+        }
+    }
+
+    private func updateCurrentPanelHeight() {
+        let h = contentView?.configure(step: currentStep, state: currentState)
+            ?? SystemSettingsAccessoryContentView.nominalHeight
+        if isStandaloneMode {
+            repositionStandalone(height: h)
+        } else {
+            settingsObserver.updatePanelHeight(h)
+        }
+    }
+
+    private func handleScreenParametersChanged() {
+        guard isOpen else { return }
+        userDraggedDetachedFrame = false
+        if isStandaloneMode {
+            let h = contentView?.configure(step: currentStep, state: currentState)
+                ?? SystemSettingsAccessoryContentView.nominalHeight
+            repositionStandalone(height: h)
+        }
+    }
+
+    private func repositionStandalone(height: CGFloat) {
+        guard let panel = accessoryPanel else { return }
+        if userDraggedDetachedFrame {
+            // Preserve user-dragged position while adjusting height cleanly.
+            var f = panel.frame
+            let topY = f.maxY
+            f.size.height = height
+            f.origin.y = topY - height
+            setPanelFrameProgrammatically(panel, frame: f)
+            return
+        }
+        let targetFrame = SystemSettingsObserver.computeStandalonePlacement(panelHeight: height)
+        setPanelFrameProgrammatically(panel, frame: targetFrame)
+    }
+
+    private func setPanelFrameProgrammatically(_ panel: SystemSettingsAccessoryPanel, frame: NSRect) {
+        isApplyingProgrammaticFrame = true
+        panel.setFrame(frame, display: true)
+        isApplyingProgrammaticFrame = false
     }
 
     private func currentStepPermissionState() -> PermissionState {
@@ -335,16 +482,20 @@ public final class PermissionCoordinator {
     }
 
     private func applyDockPlacement(_ placement: DockPlacement) {
-        guard isOpen, let panel = accessoryPanel else { return }
+        guard isOpen, !isStandaloneMode, let panel = accessoryPanel else { return }
         let showArrow = (currentStep != .microphone && currentState != .granted && currentState != .restartingForTCC)
 
         switch placement {
         case .suspended:
+            isDetachedPlacement = false
             panel.orderOut(nil)
             arrowController.hide()
 
         case let .right(panelFrame, arrowFrame):
-            panel.setFrame(panelFrame, display: true)
+            isDetachedPlacement = false
+            userDraggedDetachedFrame = false
+            panel.setDetachedMovable(false)
+            setPanelFrameProgrammatically(panel, frame: panelFrame)
             panel.orderFrontRegardless()
             if showArrow {
                 arrowController.show(frame: arrowFrame, direction: .left)
@@ -353,7 +504,10 @@ public final class PermissionCoordinator {
             }
 
         case let .left(panelFrame, arrowFrame):
-            panel.setFrame(panelFrame, display: true)
+            isDetachedPlacement = false
+            userDraggedDetachedFrame = false
+            panel.setDetachedMovable(false)
+            setPanelFrameProgrammatically(panel, frame: panelFrame)
             panel.orderFrontRegardless()
             if showArrow {
                 arrowController.show(frame: arrowFrame, direction: .right)
@@ -362,7 +516,10 @@ public final class PermissionCoordinator {
             }
 
         case let .below(panelFrame, arrowFrame):
-            panel.setFrame(panelFrame, display: true)
+            isDetachedPlacement = false
+            userDraggedDetachedFrame = false
+            panel.setDetachedMovable(false)
+            setPanelFrameProgrammatically(panel, frame: panelFrame)
             panel.orderFrontRegardless()
             if showArrow {
                 arrowController.show(frame: arrowFrame, direction: .up)
@@ -371,7 +528,10 @@ public final class PermissionCoordinator {
             }
 
         case let .above(panelFrame, arrowFrame):
-            panel.setFrame(panelFrame, display: true)
+            isDetachedPlacement = false
+            userDraggedDetachedFrame = false
+            panel.setDetachedMovable(false)
+            setPanelFrameProgrammatically(panel, frame: panelFrame)
             panel.orderFrontRegardless()
             if showArrow {
                 arrowController.show(frame: arrowFrame, direction: .down)
@@ -380,7 +540,18 @@ public final class PermissionCoordinator {
             }
 
         case let .detached(panelFrame):
-            panel.setFrame(panelFrame, display: true)
+            isDetachedPlacement = true
+            panel.setDetachedMovable(true)
+            if !userDraggedDetachedFrame {
+                setPanelFrameProgrammatically(panel, frame: panelFrame)
+            } else {
+                // Keep user's dragged position, only resizing height if needed.
+                var f = panel.frame
+                let topY = f.maxY
+                f.size.height = panelFrame.height
+                f.origin.y = topY - panelFrame.height
+                setPanelFrameProgrammatically(panel, frame: f)
+            }
             panel.orderFrontRegardless()
             arrowController.hide()
         }

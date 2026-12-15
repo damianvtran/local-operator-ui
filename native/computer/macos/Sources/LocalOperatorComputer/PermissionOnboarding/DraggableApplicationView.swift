@@ -44,7 +44,7 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Local Operator Computer. Drag this icon to the list, or press Enter to show in Finder.")
+        setAccessibilityLabel(L10n.t("perm.drag.a11y_label"))
     }
 
     required init?(coder: NSCoder) {
@@ -82,9 +82,11 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
 
         // Source dims to 55% while dragging.
         let contentAlpha: CGFloat = isDragging ? 0.55 : 1.0
+        let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
 
-        // Staged app icon 40×40 at (12, 12).
-        let iconRect = NSRect(x: Self.inset, y: Self.inset, width: Self.iconSize, height: Self.iconSize)
+        // Staged app icon 40×40 at leading inset (12, 12) in LTR, mirrored in RTL.
+        let iconX = isRTL ? (bounds.width - Self.inset - Self.iconSize) : Self.inset
+        let iconRect = NSRect(x: iconX, y: Self.inset, width: Self.iconSize, height: Self.iconSize)
         appIcon.draw(
             in: iconRect,
             from: .zero,
@@ -94,25 +96,32 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
             hints: [.interpolation: NSImageInterpolation.high]
         )
 
-        // Text stack: x = 12 + 40 + 12 = 64, width = 196.
-        let textX = Self.inset + Self.iconSize + Self.iconTextGap
-        let textW = max(100, bounds.width - textX - Self.inset)
+        // Text stack: leading side after icon + 12pt gap (x=64 in LTR, x=12 in RTL), width = 196.
+        let textW = max(100, bounds.width - Self.inset * 2 - Self.iconSize - Self.iconTextGap)
+        let textX = isRTL ? Self.inset : (Self.inset + Self.iconSize + Self.iconTextGap)
+
+        let para = NSMutableParagraphStyle()
+        para.alignment = isRTL ? .right : .left
+        para.baseWritingDirection = isRTL ? .rightToLeft : .leftToRight
+        para.lineBreakMode = .byTruncatingTail
 
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: tokens.primaryInk.withAlphaComponent(contentAlpha),
+            .paragraphStyle: para,
         ]
         let subtitleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .regular),
             .foregroundColor: tokens.hintInk.withAlphaComponent(contentAlpha),
+            .paragraphStyle: para,
         ]
 
-        // 13 semibold "Local Operator Computer" (16pt height), 4pt gap, 13 regular "Drag this icon to the list." (16pt height)
+        // 13 semibold app name (16pt height), 4pt gap, 13 regular drag subtitle (16pt height)
         // Centered vertically in 64pt tile: (64 - 36)/2 = 14pt from top.
         let titleRect = NSRect(x: textX, y: 14, width: textW, height: 16)
         let subRect = NSRect(x: textX, y: 34, width: textW, height: 16)
-        ("Local Operator Computer" as NSString).draw(in: titleRect, withAttributes: titleAttrs)
-        ("Drag this icon to the list." as NSString).draw(in: subRect, withAttributes: subtitleAttrs)
+        (L10n.t("perm.drag.app_name") as NSString).draw(in: titleRect, withAttributes: titleAttrs)
+        (L10n.t("perm.drag.subtitle") as NSString).draw(in: subRect, withAttributes: subtitleAttrs)
     }
 
     // MARK: - Pointer & Drag Initiation

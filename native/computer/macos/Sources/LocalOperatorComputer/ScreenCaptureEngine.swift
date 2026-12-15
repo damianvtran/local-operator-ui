@@ -46,6 +46,16 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     private var frameCacheOrder: [String] = []
     private let maxCachedFrames = 32
 
+    /// Lazily-allocated reused CoreImage context for Tier 2 SCStream frames (zero idle RAM at rest,
+    /// avoids per-frame Metal/CIContext allocation churn under streaming).
+    private var sharedStreamCIContext: CIContext?
+
+    public struct CaptureOutput: Sendable {
+        public let frame: CapturedFrame
+        public let windowTitle: String?
+        public let windowBounds: Rect
+    }
+
     public init(policy: PolicyEngine) {
         self.policy = policy
         super.init()
@@ -86,7 +96,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         target: Target,
         windowScoped: Bool,
         scale: Double?
-    ) async throws -> CapturedFrame {
+    ) async throws -> CaptureOutput {
         let decision = policy.evaluateObservation(bundleId: target.appId, windowTitle: nil)
         if case let .deny(code, message) = decision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -110,6 +120,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let filter: SCContentFilter
         let logicalBounds: Rect
         let backingScale: Double
+        let resolvedTitle: String?
 
         if windowScoped {
             guard let matchedWindow = findSCWindow(in: shareable, target: target) else {
@@ -133,6 +144,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 height: Double(frame.size.height)
             )
             backingScale = backingScaleForRect(frame)
+            resolvedTitle = matchedWindow.title
         } else {
             // Display-level capture excluding Local Operator Computer's own windows and hard-denied apps.
             let targetWindow = findSCWindow(in: shareable, target: target)
@@ -164,6 +176,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 height: Double(display.frame.size.height)
             )
             backingScale = backingScaleForRect(display.frame)
+            resolvedTitle = targetWindow?.title
         }
 
         let nativeWidth = max(1, Int((logicalBounds.width * backingScale).rounded()))
@@ -191,13 +204,14 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             )
         }
 
-        return try packageCapturedImage(
+        let framePayload = try packageCapturedImage(
             cgImage,
             observationId: observationId,
             target: target,
             logicalBounds: logicalBounds,
             scale: scale
         )
+        return CaptureOutput(frame: framePayload, windowTitle: resolvedTitle, windowBounds: logicalBounds)
     }
 
     // MARK: - Tier 2 Explicit TTL-Bounded Stream Lease
@@ -307,7 +321,15 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
               let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
         else { return }
         let ciImage = CIImage(cvImageBuffer: imageBuffer)
-        let ctx = CIContext(options: nil)
+        // Reuse one lazily-allocated CIContext on the serial streamSampleQueue across Tier 2 frames.
+        let ctx: CIContext
+        if let existing = sharedStreamCIContext {
+            ctx = existing
+        } else {
+            let created = CIContext(options: [.cacheIntermediates: false])
+            sharedStreamCIContext = created
+            ctx = created
+        }
         guard let cg = ctx.createCGImage(ciImage, from: ciImage.extent) else { return }
         lock.lock()
         if activeStream === stream {
@@ -381,12 +403,11 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
         return CapturedFrame(
             frameId: frameId,
-            geometry: geometry,
-            bounds: logicalBounds,
-            mediaType: "image/png",
+            mimeType: "image/png",
+            dataB64: pngData.base64EncodedString(),
+            artifactPath: nil,
             sha256: sha256Hex,
-            byteCount: pngData.count,
-            pngBase64: pngData.base64EncodedString()
+            geometry: geometry
         )
     }
 

@@ -135,6 +135,59 @@ pub fn is_secure_field(role: &str, name: &str, is_password_attr: bool) -> bool {
     ln.contains("password") || ln.contains("passcode") || ln.contains("passphrase")
 }
 
+/// Strictly validate an `app_id` before launching an application (never pass through a shell).
+///
+/// Rejects empty values, NUL bytes, control characters / newlines, parent traversal (`..`),
+/// leading dashes, and Windows/POSIX shell metacharacters (`&`, `|`, `<`, `>`, `^`, `%`, `;`, `` ` ``, `$`).
+pub fn validate_launch_app_id(app_id: &str) -> Result<&str, PolicyDenial> {
+    let trimmed = app_id.trim();
+    if trimmed.is_empty() {
+        return Err(PolicyDenial {
+            code: "invalid_request",
+            reason: "launch target app_id must not be empty".to_string(),
+        });
+    }
+    if trimmed.len() > 260 {
+        return Err(PolicyDenial {
+            code: "invalid_request",
+            reason: "launch target app_id exceeds 260 characters".to_string(),
+        });
+    }
+    if trimmed.starts_with('-') {
+        return Err(PolicyDenial {
+            code: "invalid_request",
+            reason: "launch target app_id must not start with '-'".to_string(),
+        });
+    }
+    // Reject parent path traversal segments (`..`).
+    if trimmed
+        .split(|c| c == '/' || c == '\\')
+        .any(|seg| seg == "..")
+        || trimmed.contains("..")
+    {
+        return Err(PolicyDenial {
+            code: "invalid_request",
+            reason: "launch target app_id must not contain '..'".to_string(),
+        });
+    }
+    const FORBIDDEN_METACHARS: &[char] = &[
+        '&', '|', '<', '>', '^', '%', ';', '`', '$', '"', '\'', '\0', '\r', '\n', '\t',
+    ];
+    if let Some(bad) = trimmed
+        .chars()
+        .find(|c| c.is_control() || FORBIDDEN_METACHARS.contains(c))
+    {
+        return Err(PolicyDenial {
+            code: "invalid_request",
+            reason: format!(
+                "launch target app_id contains forbidden shell/control character {:?}",
+                bad
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
 /// Refuse acting directly on a redacted/password node.
 pub fn check_node_input_allowed(node: &Node) -> Result<(), PolicyDenial> {
     if node.redacted || is_secure_field(&node.role, &node.name, false) {
@@ -190,5 +243,42 @@ mod tests {
         assert!(is_secure_field("password_text", "", false));
         assert!(is_secure_field("edit", "Master Password", false));
         assert!(!is_secure_field("edit", "Search", false));
+    }
+
+    #[test]
+    fn launch_app_id_rejects_shell_metacharacters_and_traversal() {
+        for bad in [
+            "",
+            "   ",
+            "notepad.exe & calc.exe",
+            "notepad.exe | whoami",
+            "notepad.exe > out.txt",
+            "notepad.exe < in.txt",
+            "notepad.exe^calc",
+            "%COMSPEC%",
+            "app;rm -rf /",
+            "app`id`",
+            "$(whoami)",
+            "app\ncalc.exe",
+            "app\rcalc.exe",
+            "app\0calc.exe",
+            "..\\Windows\\System32\\cmd.exe",
+            "C:\\Apps\\..\\evil.exe",
+            "-e",
+        ] {
+            assert!(
+                validate_launch_app_id(bad).is_err(),
+                "expected {bad:?} to be rejected by validate_launch_app_id"
+            );
+        }
+
+        for good in [
+            "notepad.exe",
+            "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+            "org.mozilla.firefox",
+            "/usr/bin/gedit",
+        ] {
+            assert_eq!(validate_launch_app_id(good).unwrap(), good);
+        }
     }
 }

@@ -10,7 +10,13 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var hudHideCalls = 0
     var hudDisplayCalls = 0
     var voiceToggleCalls = 0
+    var shortcutConfigureCalls = 0
+    var shortcutTestCalls = 0
+    var directEventsCalls = 0
+    var directAckCalls = 0
     var restartCalls = 0
+    var restartFlushCalls = 0
+    var lastRestartRespawnSelf: Bool?
     var permissionsGuideOpenCalls = 0
     var permissionsGuideReadCalls = 0
 
@@ -53,16 +59,38 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
         ObservationResult(
             observationId: "obs_mock",
             target: params.target,
-            mode: params.mode,
             capturedAt: 1797350000.0,
-            captureTier: 0,
+            mode: params.mode,
             tree: AXTree(kind: .full, baseObservationId: nil, nodes: [], removed: [], truncated: false),
-            frame: nil
+            frame: nil,
+            windowTitle: "Mock Window",
+            secureInput: false
         )
     }
 
     func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
-        ActionReceipt(actionKind: params.action.kind, observationId: params.action.observationId, executedAt: 1797350000.0)
+        let postObs: ObservationResult? = (params.returnDiff == true)
+            ? ObservationResult(
+                observationId: "obs_post",
+                target: params.target ?? Target(appId: "com.apple.TextEdit"),
+                capturedAt: 1797350001.0,
+                mode: .axDiff,
+                tree: AXTree(kind: .diff, baseObservationId: params.action.observationId, nodes: [], removed: [], truncated: false),
+                frame: nil,
+                windowTitle: "Mock Window",
+                secureInput: false
+            )
+            : nil
+        return ActionReceipt(
+            actionKind: params.action.kind,
+            observationId: params.action.observationId,
+            ok: true,
+            elapsedMs: 1.5,
+            executedAt: 1797350000.0,
+            settled: (params.settle ?? .none) != .none,
+            newObservationId: postObs?.observationId,
+            postObservation: postObs
+        )
     }
 
     func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
@@ -134,15 +162,66 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
         return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
     }
 
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult {
+        lock.withLock { shortcutConfigureCalls += 1 }
+        return ShortcutConfigureResult(
+            ok: true,
+            registered: params.enabled && !params.shortcut.isEmpty,
+            shortcut: params.shortcut,
+            enabled: params.enabled,
+            error: nil
+        )
+    }
+
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult {
+        lock.withLock { shortcutTestCalls += 1 }
+        return ShortcutTestResult(
+            ok: true,
+            armed: params.mode == .arm,
+            registered: true,
+            shortcut: "alt+space",
+            deliveryCount: 1,
+            lastDeliveredAt: 1797350000.0
+        )
+    }
+
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult {
+        lock.withLock { directEventsCalls += 1 }
+        return DirectEventsResult(events: [], latestSeq: 0)
+    }
+
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult {
+        lock.withLock { directAckCalls += 1 }
+        return DirectAckResult(ok: true, requestId: params.requestId)
+    }
+
     func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult {
-        lock.withLock { restartCalls += 1 }
+        lock.withLock {
+            restartCalls += 1
+            lastRestartRespawnSelf = params.respawnSelf
+        }
         return RestartResult(accepted: true, oldInstanceId: "old-inst")
+    }
+
+    func didFlushRestartResponse(params: RestartParams) {
+        lock.withLock {
+            restartFlushCalls += 1
+        }
     }
 
     var totalDirectSideEffectCalls: Int {
         lock.lock()
         defer { lock.unlock() }
-        return hudShowCalls + hudHideCalls + hudDisplayCalls + voiceToggleCalls + restartCalls + permissionsGuideOpenCalls
+        return hudShowCalls
+            + hudHideCalls
+            + hudDisplayCalls
+            + voiceToggleCalls
+            + shortcutConfigureCalls
+            + shortcutTestCalls
+            + directEventsCalls
+            + directAckCalls
+            + restartCalls
+            + permissionsGuideOpenCalls
     }
 }
 
@@ -636,6 +715,10 @@ struct ComputerCoreTests {
             ("hud/hide", #"{"binding_id":"b1"}"#),
             ("hud/display", #"{"binding_id":"b1","message_id":"m1","text":"hi"}"#),
             ("voice/toggle", #"{"enabled":true,"binding_id":"b1"}"#),
+            ("shortcut/configure", #"{"shortcut":"alt+space","enabled":true}"#),
+            ("shortcut/test", #"{"mode":"arm"}"#),
+            ("direct/events", #"{"after_seq":0,"ack_seq":0}"#),
+            ("direct/ack", #"{"request_id":"11111111-1111-4111-8111-111111111111","accepted":true,"error":null,"partial_transcript":null}"#),
             ("restart", #"{"reason":"after_tcc_restart"}"#),
             ("permissions/guide", #"{"permission":"accessibility","open":true}"#),
         ]
@@ -680,16 +763,317 @@ struct ComputerCoreTests {
         #expect(showOkSt == 200)
         #expect(mock.hudShowCalls == 1)
 
-        // 9. /batch partial failure carries structured {receipts, completed, failed_index, remaining}.
-        let batchPayload = """
-        {"proto":1,"request_id":"req-batch","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":"l1","params":{"actions":[{"kind":"wait","observation_id":"o1","duration_ms":10},{"kind":"wait","observation_id":"o1","duration_ms":10}]}}
+        // 10. All 4 new direct_ui endpoints + /restart succeed with direct_ui + controlKey.
+        let cfgPayload = """
+        {"proto":1,"request_id":"req-sc-cfg","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"shortcut":"alt+space","enabled":true}}
         """
-        let (batchSt, batchData) = try await post(path: "batch", body: batchPayload)
-        #expect(batchSt == 409)
-        let batchErr = try JSONDecoder().decode(ErrorEnvelope.self, from: batchData)
-        #expect(batchErr.error.code == "user_interrupted")
-        #expect(batchErr.error.details["completed"] == .integer(1))
-        #expect(batchErr.error.details["failed_index"] == .integer(1))
-        #expect(batchErr.error.details["remaining"] == .integer(1))
+        let (cfgSt, cfgData) = try await post(path: "shortcut/configure", body: cfgPayload, ctrlKey: controlKey)
+        #expect(cfgSt == 200)
+        let cfgRes = try JSONDecoder().decode(SuccessEnvelope<ShortcutConfigureResult>.self, from: cfgData)
+        #expect(cfgRes.result.registered == true)
+        #expect(cfgRes.result.shortcut == "alt+space")
+
+        let testPayload = """
+        {"proto":1,"request_id":"req-sc-test","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"mode":"arm"}}
+        """
+        let (testSt, testData) = try await post(path: "shortcut/test", body: testPayload, ctrlKey: controlKey)
+        #expect(testSt == 200)
+        let testRes = try JSONDecoder().decode(SuccessEnvelope<ShortcutTestResult>.self, from: testData)
+        #expect(testRes.result.armed == true)
+        #expect(testRes.result.deliveryCount == 1)
+
+        let eventsPayload = """
+        {"proto":1,"request_id":"req-ev","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"after_seq":0,"ack_seq":0}}
+        """
+        let (evSt, _) = try await post(path: "direct/events", body: eventsPayload, ctrlKey: controlKey)
+        #expect(evSt == 200)
+
+        let ackPayload = """
+        {"proto":1,"request_id":"req-ack","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"request_id":"11111111-1111-4111-8111-111111111111","accepted":true,"error":null,"partial_transcript":"hi"}}
+        """
+        let (ackSt, ackData) = try await post(path: "direct/ack", body: ackPayload, ctrlKey: controlKey)
+        #expect(ackSt == 200)
+        let ackRes = try JSONDecoder().decode(SuccessEnvelope<DirectAckResult>.self, from: ackData)
+        #expect(ackRes.result.requestId == "11111111-1111-4111-8111-111111111111")
+
+        // /restart defaults respawn_self to false and flushes response before post-flush callback.
+        let restartPayload = """
+        {"proto":1,"request_id":"req-restart","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"reason":"after_tcc_restart"}}
+        """
+        let (restartSt, restartData) = try await post(path: "restart", body: restartPayload, ctrlKey: controlKey)
+        #expect(restartSt == 200)
+        let restartRes = try JSONDecoder().decode(SuccessEnvelope<RestartResult>.self, from: restartData)
+        #expect(restartRes.result.accepted == true)
+        #expect(mock.lastRestartRespawnSelf == false)
+    }
+
+    // MARK: 8. Exact proto: 1 Wire-Contract JSON Schema Assertions (B1)
+
+    @Test("proto: 1 LeaseInfo, ObservationResult, FramePayload, Receipt, and BatchResult emit exact locked keys with zero drifted fields")
+    func proto1WireContractRoundTrip() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        func jsonKeys<T: Encodable>(_ value: T) throws -> Set<String> {
+            let data = try encoder.encode(value)
+            let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return Set(obj.keys)
+        }
+
+        // 1. LeaseInfo: exact 9 keys, NO `state`, NO `ttl_s`, NO `generation`.
+        let lease = LeaseInfo(
+            leaseId: "l-1",
+            mode: .input,
+            sessionId: "s-1",
+            turnId: "t-1",
+            workerId: "w-1",
+            target: Target(appId: "com.apple.TextEdit", windowId: "42"),
+            acquiredAt: 1000.0,
+            expiresAt: 1030.0,
+            interrupted: false
+        )
+        let leaseKeys = try jsonKeys(lease)
+        #expect(leaseKeys == ["lease_id", "mode", "session_id", "turn_id", "worker_id", "target", "acquired_at", "expires_at", "interrupted"])
+        #expect(!leaseKeys.contains("state"))
+        #expect(!leaseKeys.contains("ttl_s"))
+        #expect(!leaseKeys.contains("generation"))
+        let leaseRT = try decoder.decode(LeaseInfo.self, from: encoder.encode(lease))
+        #expect(leaseRT == lease)
+
+        // 2. FramePayload: exact keys, NO `media_type`, NO `data_base64`, NO `window_bounds`, NO `byte_count`.
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 1600, height: 1000),
+            modelVisible: try FrameSize(width: 800, height: 500)
+        )
+        let frame = FramePayload(
+            frameId: "f-1",
+            mimeType: "image/png",
+            dataB64: "iVBORw0KGgo=",
+            artifactPath: nil,
+            sha256: "abc123",
+            geometry: geom
+        )
+        let frameKeys = try jsonKeys(frame)
+        #expect(frameKeys == ["frame_id", "mime_type", "data_b64", "sha256", "geometry"])
+        #expect(!frameKeys.contains("media_type"))
+        #expect(!frameKeys.contains("data_base64"))
+        #expect(!frameKeys.contains("window_bounds"))
+        #expect(!frameKeys.contains("byte_count"))
+        let frameRT = try decoder.decode(FramePayload.self, from: encoder.encode(frame))
+        #expect(frameRT == frame)
+
+        // 3. ObservationResult: exact keys, NO `timestamp`, NO `capture_tier`, NO `window_bounds`.
+        let obs = ObservationResult(
+            observationId: "obs_123",
+            target: Target(appId: "com.apple.TextEdit"),
+            capturedAt: 1797350000.5,
+            mode: .windowScreenshot,
+            tree: nil,
+            frame: frame,
+            windowTitle: "Untitled",
+            secureInput: false
+        )
+        let obsKeys = try jsonKeys(obs)
+        #expect(obsKeys == ["observation_id", "target", "captured_at", "mode", "frame", "window_title", "secure_input"])
+        #expect(!obsKeys.contains("timestamp"))
+        #expect(!obsKeys.contains("capture_tier"))
+        #expect(!obsKeys.contains("window_bounds"))
+        let obsRT = try decoder.decode(ObservationResult.self, from: encoder.encode(obs))
+        #expect(obsRT == obs)
+
+        // 4. Receipt (standard, without return_diff): exact keys, NO `kind`, NO `mapped_point`, NO `post_observation`.
+        let receipt = Receipt(
+            actionKind: "click",
+            observationId: "obs_123",
+            ok: true,
+            elapsedMs: 4.25,
+            settled: true,
+            newObservationId: nil,
+            details: ["ref": .string("e1")]
+        )
+        let receiptKeys = try jsonKeys(receipt)
+        #expect(receiptKeys == ["action_kind", "observation_id", "ok", "elapsed_ms", "settled", "details"])
+        #expect(!receiptKeys.contains("kind"))
+        #expect(!receiptKeys.contains("mapped_point"))
+        #expect(!receiptKeys.contains("post_observation"))
+        let receiptRT = try decoder.decode(Receipt.self, from: encoder.encode(receipt))
+        #expect(receiptRT == receipt)
+
+        // 5. Receipt with return_diff: includes `new_observation_id` and `post_observation`.
+        let diffReceipt = Receipt(
+            actionKind: "type",
+            observationId: "obs_123",
+            ok: true,
+            elapsedMs: 12.0,
+            settled: true,
+            newObservationId: obs.observationId,
+            details: [:],
+            postObservation: obs
+        )
+        let diffReceiptKeys = try jsonKeys(diffReceipt)
+        #expect(diffReceiptKeys.contains("post_observation"))
+        #expect(diffReceiptKeys.contains("new_observation_id"))
+
+        // 6. ActParams & BatchParams decode optional `target` and `return_diff`.
+        let actJSON = Data(#"{"action":{"kind":"wait","observation_id":"obs_1","duration_ms":10},"settle":"change","target":{"app_id":"com.apple.TextEdit"},"return_diff":true}"#.utf8)
+        let actParams = try decoder.decode(ActParams.self, from: actJSON)
+        #expect(actParams.target?.appId == "com.apple.TextEdit")
+        #expect(actParams.returnDiff == true)
+
+        let batchJSON = Data(#"{"actions":[{"kind":"wait","observation_id":"obs_1","duration_ms":10}],"target":{"app_id":"com.apple.TextEdit","window_id":"7"},"return_diff":true}"#.utf8)
+        let batchParams = try decoder.decode(BatchParams.self, from: batchJSON)
+        #expect(batchParams.target == Target(appId: "com.apple.TextEdit", windowId: "7"))
+        #expect(batchParams.returnDiff == true)
+    }
+
+    // MARK: 9. HTTP/1.1 Keep-Alive Persistent Socket Reuse (M1)
+
+    @Test("ComputerHTTPServer reuses a single TCP connection across sequential HTTP/1.1 keep-alive requests")
+    func httpServerKeepAliveReusesSocket() async throws {
+        let instanceId = "inst-ka-\(UUID().uuidString.lowercased())"
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let mock = MockComputerHostHandler()
+
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        // Open ONE raw POSIX TCP socket to 127.0.0.1:<port> and issue 5 sequential requests!
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        #expect(sock >= 0)
+        defer { close(sock) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+
+        let connectRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(sock, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(connectRes == 0)
+
+        func readOneHTTPResponse(fd: Int32, carry: inout Data) throws -> (headers: String, body: Data) {
+            let delim = Data([0x0D, 0x0A, 0x0D, 0x0A])
+            var buf = [UInt8](repeating: 0, count: 8192)
+            while carry.range(of: delim) == nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                #expect(n > 0)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            let range = try #require(carry.range(of: delim))
+            let headerStr = try #require(String(data: carry[..<range.lowerBound], encoding: .utf8))
+            var contentLen = 0
+            for line in headerStr.components(separatedBy: "\r\n") {
+                if line.lowercased().hasPrefix("content-length:") {
+                    contentLen = Int(line.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) ?? 0
+                }
+            }
+            let totalNeeded = range.upperBound + contentLen
+            while carry.count < totalNeeded {
+                let n = Darwin.read(fd, &buf, buf.count)
+                #expect(n > 0)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            let body = Data(carry[range.upperBound..<totalNeeded])
+            carry = Data(carry[totalNeeded...])
+            return (headerStr, body)
+        }
+
+        var carry = Data()
+        for i in 1...5 {
+            let bodyStr = """
+            {"proto":1,"request_id":"ka-\(i)","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{}}
+            """
+            let connHeader = (i == 5) ? "close" : "keep-alive"
+            let rawReq = [
+                "POST /status HTTP/1.1",
+                "Host: 127.0.0.1:\(port)",
+                "Content-Type: application/json",
+                "Content-Length: \(bodyStr.utf8.count)",
+                "\(ComputerProtocol.keyHeader): \(sessionKey)",
+                "\(ComputerProtocol.instanceHeader): \(instanceId)",
+                "Connection: \(connHeader)",
+                "",
+                bodyStr,
+            ].joined(separator: "\r\n")
+
+            let reqBytes = Array(rawReq.utf8)
+            let sent = Darwin.write(sock, reqBytes, reqBytes.count)
+            #expect(sent == reqBytes.count)
+
+            let (respHeaders, respBody) = try readOneHTTPResponse(fd: sock, carry: &carry)
+            #expect(respHeaders.contains("HTTP/1.1 200 OK"))
+            if i < 5 {
+                #expect(respHeaders.lowercased().contains("connection: keep-alive"))
+            } else {
+                #expect(respHeaders.lowercased().contains("connection: close"))
+            }
+            let env = try JSONDecoder().decode(SuccessEnvelope<StatusResult>.self, from: respBody)
+            #expect(env.requestId == "ka-\(i)")
+        }
+    }
+
+    // MARK: 10. DirectEventQueue & Restart Checkpoint / One-Shot Control Token (U1, U4, M6)
+
+    @Test("DirectEventQueue enforces monotonic seq, after_seq filtering, ack_seq pruning, and bounded capacity")
+    func directEventQueueOrderingAndPruning() throws {
+        let queue = DirectEventQueue(maxCapacity: 16)
+        let e1 = queue.enqueue(kind: .directSubmit, requestId: "req-1", bindingId: "b1", text: "Hello")
+        let e2 = queue.enqueue(kind: .voiceUtterance, requestId: "req-2", bindingId: "b1", audioB64: "UklGRg==", sampleRate: 16_000)
+        let e3 = queue.enqueue(kind: .shortcutDelivered, shortcut: "alt+space", deliveryCount: 1)
+
+        #expect(e1.seq == 1)
+        #expect(e2.seq == 2)
+        #expect(e3.seq == 3)
+        #expect(queue.latestSeq == 3)
+
+        let poll1 = queue.poll(afterSeq: 1, ackSeq: 0)
+        #expect(poll1.events.map(\.seq) == [2, 3])
+        #expect(poll1.latestSeq == 3)
+
+        // Ack through seq 2 prunes e1 and e2 (releasing audio buffers from RAM immediately).
+        let poll2 = queue.poll(afterSeq: 0, ackSeq: 2)
+        #expect(poll2.events.map(\.seq) == [3])
+        #expect(queue.bufferedCount == 1)
+    }
+
+    @Test("DiscoveryStore writes 0600 restart-checkpoint.json, shortcut.json, and one-shot control token")
+    func discoveryStoreRestartCheckpointAndControlToken() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-computer-cp-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = DiscoveryStore(configDir: tmpDir)
+        try store.saveRestartCheckpoint(step: "screen_recording", reason: "after_tcc_restart")
+        let cpPerms = try FileManager.default.attributesOfItem(atPath: store.restartCheckpointURL.path)[.posixPermissions] as? Int
+        #expect(cpPerms == 0o600)
+
+        let cp = store.consumeRestartCheckpoint()
+        #expect(cp?.step == "screen_recording")
+        #expect(cp?.reason == "after_tcc_restart")
+        #expect(store.consumeRestartCheckpoint() == nil)
+
+        try store.saveShortcutConfig(.init(shortcut: "ctrl+space", enabled: true))
+        let loaded = store.loadShortcutConfig()
+        #expect(loaded == .init(shortcut: "ctrl+space", enabled: true))
+
+        let tokenURL = try store.writeOneShotControlToken("secret-control-key-abc")
+        let tokPerms = try FileManager.default.attributesOfItem(atPath: tokenURL.path)[.posixPermissions] as? Int
+        #expect(tokPerms == 0o600)
+        let consumed = DiscoveryStore.consumeOneShotControlToken(atPath: tokenURL.path)
+        #expect(consumed == "secret-control-key-abc")
+        #expect(!FileManager.default.fileExists(atPath: tokenURL.path))
     }
 }

@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,13 +25,12 @@ use serde_json::{json, Value};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrExt;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt, CreateGCAux,
-    CreateWindowAux, EventMask, GrabMode, ImageFormat, InputFocus, ModMask, PropMode,
-    Rectangle as XRect, WindowClass,
+    AtomEnum, ClientMessageEvent, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
+    GrabMode, ImageFormat, InputFocus, ModMask, Rectangle as XRect, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as XTestExt;
+use x11rb::protocol::Event as X11Event;
 use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as WrapperExt;
 
 use crate::backend::{
     encode_rgba_png_base64, scale_rgba, AxObservationRaw, BackendError, CapturedFrame,
@@ -39,7 +38,8 @@ use crate::backend::{
 };
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
-use crate::policy::is_secure_field;
+use crate::platform::{char_to_keysym, parse_shortcut_chord};
+use crate::policy::{is_secure_field, validate_launch_app_id};
 use crate::protocol::{
     AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
 };
@@ -64,16 +64,26 @@ fn detect_session_kind() -> SessionKind {
     }
 }
 
-struct X11HudHandles {
-    pill_window: u32,
-    answer_window: u32,
+struct X11HudRuntime {
     visible: bool,
     last_text: Option<String>,
+    grabbed_hotkey: Option<(ModMask, u8)>,
+}
+
+/// Persistent lazily-initialized X11 connection owning the floating HUD windows
+/// and root `XGrabKey` bindings so X11 does not destroy them when an RPC handler returns.
+struct PersistentX11Hud {
+    conn: Arc<RustConnection>,
+    root: u32,
+    pill_window: u32,
+    answer_window: u32,
+    runtime: Arc<Mutex<X11HudRuntime>>,
 }
 
 pub struct LinuxBackend {
     session: SessionKind,
-    hud: Mutex<Option<X11HudHandles>>,
+    hud: Mutex<Option<Arc<PersistentX11Hud>>>,
+    shortcut_callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     listening: AtomicBool,
     last_pointer_pos: Mutex<Option<(i16, i16)>>,
     last_synthetic_pos: Mutex<Option<(i16, i16)>>,
@@ -85,11 +95,138 @@ impl LinuxBackend {
         Self {
             session: detect_session_kind(),
             hud: Mutex::new(None),
+            shortcut_callback: Arc::new(Mutex::new(None)),
             listening: AtomicBool::new(false),
             last_pointer_pos: Mutex::new(None),
             last_synthetic_pos: Mutex::new(None),
             physical_interrupted: AtomicBool::new(false),
         }
+    }
+
+    fn ensure_persistent_hud(&self) -> Result<Arc<PersistentX11Hud>, BackendError> {
+        let mut slot = self.hud.lock().unwrap();
+        if let Some(ref existing) = *slot {
+            return Ok(Arc::clone(existing));
+        }
+        let (conn, screen_num) = self.connect_x11()?;
+        let conn = Arc::new(conn);
+        let screen = &conn.setup().roots[screen_num];
+        let root = screen.root;
+        let width = 352u16.min(screen.width_in_pixels.saturating_sub(24).max(160));
+        let pill_h = 40u16;
+        let answer_h = 64u16;
+        let x = ((screen.width_in_pixels.saturating_sub(width)) / 2) as i16;
+        let y = 8i16;
+
+        let pill = conn
+            .generate_id()
+            .map_err(|e| BackendError::internal(format!("X11 generate_id failed: {e}")))?;
+        let answer = conn
+            .generate_id()
+            .map_err(|e| BackendError::internal(format!("X11 generate_id failed: {e}")))?;
+
+        // Override-redirect borderless floating pill (#191B20) and answer card (#0D0E11).
+        let pill_aux = CreateWindowAux::new()
+            .background_pixel(0x0019_1B20)
+            .border_pixel(0x0033_353A)
+            .override_redirect(1)
+            .event_mask(EventMask::EXPOSURE);
+        conn.create_window(
+            screen.root_depth,
+            pill,
+            root,
+            x,
+            y,
+            width,
+            pill_h,
+            1,
+            WindowClass::INPUT_OUTPUT,
+            screen.root_visual,
+            &pill_aux,
+        )
+        .map_err(|e| BackendError::internal(format!("X11 create pill failed: {e}")))?;
+
+        let ans_aux = CreateWindowAux::new()
+            .background_pixel(0x000D_0E11)
+            .border_pixel(0x0033_353A)
+            .override_redirect(1)
+            .event_mask(EventMask::EXPOSURE);
+        conn.create_window(
+            screen.root_depth,
+            answer,
+            root,
+            x,
+            y + pill_h as i16 + 8,
+            width,
+            answer_h,
+            1,
+            WindowClass::INPUT_OUTPUT,
+            screen.root_visual,
+            &ans_aux,
+        )
+        .map_err(|e| BackendError::internal(format!("X11 create answer box failed: {e}")))?;
+
+        let _ = conn.flush();
+
+        let runtime = Arc::new(Mutex::new(X11HudRuntime {
+            visible: false,
+            last_text: None,
+            grabbed_hotkey: None,
+        }));
+
+        // Background event loop keeps the X11 connection live, repaints on Expose,
+        // and forwards grabbed XGrabKey KeyPress events to the shortcut callback.
+        let ev_conn = Arc::clone(&conn);
+        let ev_runtime = Arc::clone(&runtime);
+        let ev_cb = Arc::clone(&self.shortcut_callback);
+        let _ = thread::Builder::new()
+            .name("lo-computer-x11-hud".to_string())
+            .spawn(move || loop {
+                match ev_conn.poll_for_event() {
+                    Ok(Some(X11Event::KeyPress(kp))) => {
+                        let matched = ev_runtime
+                            .lock()
+                            .ok()
+                            .and_then(|rt| rt.grabbed_hotkey)
+                            .map(|(_, kc)| kc == kp.detail)
+                            .unwrap_or(false);
+                        if matched {
+                            let _ = ev_conn.map_window(pill);
+                            let _ = ev_conn.flush();
+                            if let Ok(mut rt) = ev_runtime.lock() {
+                                rt.visible = true;
+                            }
+                            if let Some(cb) = ev_cb.lock().ok().and_then(|g| g.clone()) {
+                                cb();
+                            }
+                        }
+                    }
+                    Ok(Some(X11Event::Expose(exp))) => {
+                        if exp.window == answer {
+                            let text_opt = ev_runtime
+                                .lock()
+                                .ok()
+                                .and_then(|rt| rt.last_text.clone());
+                            if let Some(text) = text_opt {
+                                draw_x11_answer_text(&ev_conn, answer, &text);
+                            }
+                        }
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => thread::sleep(Duration::from_millis(20)),
+                    Err(_) => break,
+                }
+            });
+
+        let handle = Arc::new(PersistentX11Hud {
+            conn,
+            root,
+            pill_window: pill,
+            answer_window: answer,
+            runtime,
+        });
+        *slot = Some(Arc::clone(&handle));
+        Ok(handle)
     }
 
     fn connect_x11(&self) -> Result<(RustConnection, usize), BackendError> {
@@ -174,7 +311,7 @@ impl LinuxBackend {
                 format!("x11:0x{win:x}")
             };
 
-            let bounds = x11_window_rect(conn, win).ok();
+            let bounds = x11_window_rect(conn, screen_num, win);
             let display_title = if title.is_empty() {
                 wm_class.clone()
             } else {
@@ -354,9 +491,9 @@ fn canonical_key_to_keysym(key: &str) -> Result<u32, BackendError> {
             }
             if other.len() == 1 {
                 let ch = other.chars().next().unwrap();
-                let ks = xkeysym::Keysym::from_char(ch);
-                if ks.raw() != 0 {
-                    return Ok(ks.raw());
+                let ks = char_to_keysym(ch);
+                if ks != 0 {
+                    return Ok(ks);
                 }
             }
             return Err(BackendError::bad_request(
@@ -568,100 +705,58 @@ async fn read_atspi_prop_string(
     String::try_from(val).ok()
 }
 
-/// Check Wayland XDG Desktop Portal availability via `ashpd` without opening silent full-screen captures.
+/// Check Wayland XDG Desktop Portal availability over D-Bus without opening silent full-screen captures.
 fn check_wayland_portal_available() -> bool {
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return false;
     };
     tokio::task::block_in_place(|| {
-        rt.block_on(async { ashpd::desktop::screenshot::ScreenshotProxy::new().await.is_ok() })
+        rt.block_on(async {
+            let Ok(conn) = zbus::Connection::session().await else {
+                return false;
+            };
+            conn.call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &("org.freedesktop.portal.Desktop",),
+            )
+            .await
+            .ok()
+            .and_then(|msg| msg.body().deserialize::<bool>().ok())
+            .unwrap_or(false)
+        })
     })
 }
 
-fn ensure_x11_hud(
-    conn: &RustConnection,
-    screen_num: usize,
-    hud_slot: &mut Option<X11HudHandles>,
-) -> Result<(u32, u32), BackendError> {
-    if let Some(ref existing) = hud_slot {
-        return Ok((existing.pill_window, existing.answer_window));
-    }
-    let screen = &conn.setup().roots[screen_num];
-    let root = screen.root;
-    let width = 352u16.min(screen.width_in_pixels.saturating_sub(24).max(160));
-    let pill_h = 40u16;
-    let answer_h = 64u16;
-    let x = ((screen.width_in_pixels.saturating_sub(width)) / 2) as i16;
-    let y = 8i16;
-
-    let pill = conn
-        .generate_id()
-        .map_err(|e| BackendError::internal(format!("X11 generate_id failed: {e}")))?;
-    let answer = conn
-        .generate_id()
-        .map_err(|e| BackendError::internal(format!("X11 generate_id failed: {e}")))?;
-
-    // Override-redirect borderless floating pill (#191B20) and answer card (#0D0E11).
-    let pill_aux = CreateWindowAux::new()
-        .background_pixel(0x0019_1B20)
-        .border_pixel(0x0033_353A)
-        .override_redirect(1)
-        .event_mask(EventMask::EXPOSURE);
-    conn.create_window(
-        screen.root_depth,
-        pill,
-        root,
-        x,
-        y,
-        width,
-        pill_h,
-        1,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &pill_aux,
-    )
-    .map_err(|e| BackendError::internal(format!("X11 create pill failed: {e}")))?;
-
-    let ans_aux = CreateWindowAux::new()
-        .background_pixel(0x000D_0E11)
-        .border_pixel(0x0033_353A)
-        .override_redirect(1)
-        .event_mask(EventMask::EXPOSURE);
-    conn.create_window(
-        screen.root_depth,
+fn draw_x11_answer_text(conn: &RustConnection, answer: u32, text: &str) {
+    let Ok(gc) = conn.generate_id() else {
+        return;
+    };
+    let gc_aux = CreateGCAux::new()
+        .foreground(0x00FF_FFFF)
+        .background(0x000D_0E11);
+    let _ = conn.create_gc(gc, answer, &gc_aux);
+    let _ = conn.clear_area(false, answer, 0, 0, 0, 0);
+    let _ = conn.poly_fill_rectangle(
         answer,
-        root,
-        x,
-        y + pill_h as i16 + 8,
-        width,
-        answer_h,
-        1,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &ans_aux,
-    )
-    .map_err(|e| BackendError::internal(format!("X11 create answer box failed: {e}")))?;
-
-    // Register Ctrl+Space on root window (never Alt+Space which opens Cinnamon/Mint window menu).
-    if let Ok(kc) = keysym_to_keycode(conn, xkeysym::key::space) {
-        let _ = conn.grab_key(
-            true,
-            root,
-            ModMask::CONTROL,
-            kc,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        );
-    }
-
+        gc,
+        &[XRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        }],
+    );
+    let ascii: Vec<u8> = text
+        .chars()
+        .take(120)
+        .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
+        .collect();
+    let _ = conn.image_text8(answer, gc, 16, 28, &ascii);
+    let _ = conn.free_gc(gc);
     let _ = conn.flush();
-    *hud_slot = Some(X11HudHandles {
-        pill_window: pill,
-        answer_window: answer,
-        visible: false,
-        last_text: None,
-    });
-    Ok((pill, answer))
 }
 
 impl ComputerBackend for LinuxBackend {
@@ -767,9 +862,11 @@ impl ComputerBackend for LinuxBackend {
     }
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
-        Command::new(&target.app_id)
+        let validated = validate_launch_app_id(&target.app_id)
+            .map_err(|d| BackendError::bad_request(d.code, d.reason))?;
+        Command::new(validated)
             .spawn()
-            .map_err(|e| BackendError::internal(format!("failed to launch {}: {e}", target.app_id)))?;
+            .map_err(|e| BackendError::internal(format!("failed to launch {validated}: {e}")))?;
         self.list_apps()
     }
 
@@ -981,7 +1078,7 @@ impl ComputerBackend for LinuxBackend {
             ResolvedAction::Type { text } => {
                 let shift_kc = keysym_to_keycode(&conn, xkeysym::key::Shift_L).ok();
                 for ch in text.chars() {
-                    let ks = xkeysym::Keysym::from_char(ch).raw();
+                    let ks = char_to_keysym(ch);
                     if ks == 0 {
                         continue;
                     }
@@ -1145,26 +1242,20 @@ impl ComputerBackend for LinuxBackend {
     }
 
     fn hud_show(&self, _binding_id: &str) -> Result<bool, BackendError> {
-        let (conn, screen_num) = self.connect_x11()?;
-        let mut slot = self.hud.lock().unwrap();
-        let (pill, _) = ensure_x11_hud(&conn, screen_num, &mut slot)?;
-        let _ = conn.map_window(pill);
-        let _ = conn.flush();
-        if let Some(ref mut h) = *slot {
-            h.visible = true;
-        }
+        let hud = self.ensure_persistent_hud()?;
+        let _ = hud.conn.map_window(hud.pill_window);
+        let _ = hud.conn.flush();
+        hud.runtime.lock().unwrap().visible = true;
         Ok(true)
     }
 
     fn hud_hide(&self, _binding_id: &str) -> Result<bool, BackendError> {
-        if let Ok((conn, _)) = self.connect_x11() {
-            let mut slot = self.hud.lock().unwrap();
-            if let Some(ref mut h) = *slot {
-                let _ = conn.unmap_window(h.pill_window);
-                let _ = conn.unmap_window(h.answer_window);
-                let _ = conn.flush();
-                h.visible = false;
-            }
+        let existing = self.hud.lock().unwrap().clone();
+        if let Some(hud) = existing {
+            let _ = hud.conn.unmap_window(hud.pill_window);
+            let _ = hud.conn.unmap_window(hud.answer_window);
+            let _ = hud.conn.flush();
+            hud.runtime.lock().unwrap().visible = false;
         }
         Ok(false)
     }
@@ -1175,38 +1266,10 @@ impl ComputerBackend for LinuxBackend {
         _message_id: &str,
         text: &str,
     ) -> Result<bool, BackendError> {
-        let (conn, screen_num) = self.connect_x11()?;
-        let mut slot = self.hud.lock().unwrap();
-        let (_pill, answer) = ensure_x11_hud(&conn, screen_num, &mut slot)?;
-        let _ = conn.map_window(answer);
-        let gc = conn
-            .generate_id()
-            .map_err(|e| BackendError::internal(format!("X11 gc id failed: {e}")))?;
-        let gc_aux = CreateGCAux::new()
-            .foreground(0x00FF_FFFF)
-            .background(0x000D_0E11);
-        let _ = conn.create_gc(gc, answer, &gc_aux);
-        let _ = conn.poly_fill_rectangle(
-            answer,
-            gc,
-            &[XRect {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            }],
-        );
-        let ascii: Vec<u8> = text
-            .chars()
-            .take(120)
-            .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
-            .collect();
-        let _ = conn.image_text8(answer, gc, 16, 28, &ascii);
-        let _ = conn.free_gc(gc);
-        let _ = conn.flush();
-        if let Some(ref mut h) = *slot {
-            h.last_text = Some(text.to_string());
-        }
+        let hud = self.ensure_persistent_hud()?;
+        let _ = hud.conn.map_window(hud.answer_window);
+        draw_x11_answer_text(&hud.conn, hud.answer_window, text);
+        hud.runtime.lock().unwrap().last_text = Some(text.to_string());
         Ok(true)
     }
 
@@ -1221,6 +1284,58 @@ impl ComputerBackend for LinuxBackend {
 
     fn request_restart(&self, _reason: &str) -> Result<(), BackendError> {
         Ok(())
+    }
+
+    fn configure_shortcut(&self, shortcut: &str, enabled: bool) -> Result<bool, BackendError> {
+        if self.session == SessionKind::Wayland {
+            return Err(BackendError::unsupported(
+                "Wayland compositors manage global shortcuts via XDG GlobalShortcuts portal; X11 XGrabKey is unavailable",
+            ));
+        }
+        let hud = self.ensure_persistent_hud()?;
+        let mut rt = hud.runtime.lock().unwrap();
+        if let Some((old_mods, old_kc)) = rt.grabbed_hotkey.take() {
+            let _ = hud.conn.ungrab_key(old_kc, hud.root, old_mods);
+            let _ = hud.conn.flush();
+        }
+        if !enabled {
+            return Ok(false);
+        }
+        let parsed = parse_shortcut_chord(shortcut)
+            .map_err(|msg| BackendError::bad_request("invalid_shortcut", msg))?;
+        let mut mods = ModMask::default();
+        if parsed.ctrl {
+            mods = mods | ModMask::CONTROL;
+        }
+        if parsed.alt {
+            mods = mods | ModMask::M1;
+        }
+        if parsed.shift {
+            mods = mods | ModMask::SHIFT;
+        }
+        if parsed.meta {
+            mods = mods | ModMask::M4;
+        }
+        let ks = canonical_key_to_keysym(&parsed.key)?;
+        let kc = keysym_to_keycode(&hud.conn, ks)?;
+        hud.conn
+            .grab_key(true, hud.root, mods, kc, GrabMode::ASYNC, GrabMode::ASYNC)
+            .map_err(|e| BackendError::conflict("shortcut_taken", format!("XGrabKey failed: {e}"), false))?
+            .check()
+            .map_err(|e| BackendError::conflict("shortcut_taken", format!("XGrabKey rejected: {e}"), false))?;
+        let _ = hud.conn.flush();
+        rt.grabbed_hotkey = Some((mods, kc));
+        Ok(true)
+    }
+
+    fn set_shortcut_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        *self.shortcut_callback.lock().unwrap() = Some(callback);
+    }
+
+    fn on_lease_acquired(&self) {
+        *self.last_pointer_pos.lock().unwrap() = None;
+        *self.last_synthetic_pos.lock().unwrap() = None;
+        self.physical_interrupted.store(false, Ordering::SeqCst);
     }
 
     fn take_physical_interruption(&self) -> bool {

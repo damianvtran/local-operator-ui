@@ -70,12 +70,13 @@ if [[ -z "${OUT_APP}" ]]; then
   OUT_APP="${SCRIPT_DIR}/.build/bundle/Local Operator Computer.app"
 fi
 
-echo "==> Building LocalOperatorComputer & LocalOperatorHotkeyHelper (release, ${SWIFT_ARCH})..."
+echo "==> Building LocalOperatorComputer & LocalOperatorHotkeyHelper (release -Osize, ${SWIFT_ARCH})..."
 RELEASE_SCRATCH="${SCRIPT_DIR}/.build/release-scratch"
+SWIFT_SIZE_FLAGS=(-Xswiftc -Osize -Xlinker -dead_strip)
 pushd "${SCRIPT_DIR}" >/dev/null
-swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" --product LocalOperatorComputer
-swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" --product LocalOperatorHotkeyHelper
-BIN_DIR="$(swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" --show-bin-path)"
+swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --product LocalOperatorComputer
+swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --product LocalOperatorHotkeyHelper
+BIN_DIR="$(swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --show-bin-path)"
 popd >/dev/null
 
 MAIN_BIN="${BIN_DIR}/LocalOperatorComputer"
@@ -94,6 +95,14 @@ mkdir -p "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Conten
 
 cp "${MAIN_BIN}" "${OUT_APP}/Contents/MacOS/LocalOperatorComputer"
 chmod 0755 "${OUT_APP}/Contents/MacOS/LocalOperatorComputer"
+strip -x "${OUT_APP}/Contents/MacOS/LocalOperatorComputer"
+
+# Copy localized string bundles (*.lproj) into Contents/Resources/
+for lproj in "${SCRIPT_DIR}"/Resources/*.lproj; do
+  if [[ -d "${lproj}" ]]; then
+    cp -R "${lproj}" "${OUT_APP}/Contents/Resources/"
+  fi
+done
 
 # Info.plist from template
 sed \
@@ -121,6 +130,7 @@ fi
 if [[ -x "${HELPER_BIN}" ]]; then
   cp "${HELPER_BIN}" "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/MacOS/LocalOperatorHotkeyHelper"
   chmod 0755 "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/MacOS/LocalOperatorHotkeyHelper"
+  strip -x "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/MacOS/LocalOperatorHotkeyHelper"
   cat > "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -154,8 +164,20 @@ if [[ "${DO_SIGN}" -eq 1 ]]; then
   codesign --force --deep --sign - "${OUT_APP}"
 fi
 
-# Verify `--lo-computer-probe` when target arch matches host architecture.
-if [[ "${SWIFT_ARCH}" == "${HOST_ARCH}" || ("${SWIFT_ARCH}" == "x86_64" && "${HOST_ARCH}" == "arm64") ]]; then
+# Verify `--lo-computer-probe` when target arch matches host architecture,
+# or when cross-building x86_64 on arm64 WITH Rosetta 2 actually installed (B6).
+CAN_RUN_PROBE=0
+if [[ "${SWIFT_ARCH}" == "${HOST_ARCH}" ]]; then
+  CAN_RUN_PROBE=1
+elif [[ "${SWIFT_ARCH}" == "x86_64" && "${HOST_ARCH}" == "arm64" ]]; then
+  if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+    CAN_RUN_PROBE=1
+  else
+    echo "==> Skipping --lo-computer-probe for x86_64 on arm64 host (Rosetta 2 unavailable)."
+  fi
+fi
+
+if [[ "${CAN_RUN_PROBE}" -eq 1 ]]; then
   echo "==> Verifying --lo-computer-probe..."
   PROBE_OUT="$("${OUT_APP}/Contents/MacOS/LocalOperatorComputer" --lo-computer-probe)"
   echo "    ${PROBE_OUT}"
