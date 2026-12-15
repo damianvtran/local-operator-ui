@@ -1050,12 +1050,15 @@ export function useScrollPaging({
 	const correctAnchor = useCallback(() => {
 		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
 		// so token-stream commits while no anchor is held force zero layout reads.
-		const held = anchor.current.sample;
-		if (!held || navigating.current || flying.current) return;
-		const el = containerRef.current;
-		if (!el) return;
-		const fromTail = Math.abs(el.scrollTop);
+		if (!anchor.current.sample || navigating.current || flying.current) return;
 		const motion = nativeScroll.current;
+		// A commit or resize can see the compositor's new origin before scroll.
+		// Reconcile first: a real residual step can also release the hold.
+		motion?.checkOrigin?.();
+		const held = anchor.current.sample;
+		const el = containerRef.current;
+		if (!held || !el) return;
+		const fromTail = Math.abs(el.scrollTop);
 		const changed = motion !== null && fromTail !== motion.fromTail;
 		const shift =
 			changed &&
@@ -1188,15 +1191,38 @@ export function useScrollPaging({
 								// across the entire old range, a translated point inside it and
 								// corroboration by the same row (scrollHeight is rounded).
 								const range = sample.extent - clientHeight;
-								// Chromium may keep the correct offset through several synchronous
-								// measurement commits, then report the old animation in the new
-								// coordinate system. Check that key's first scroll before any recut.
-								if (
-									current === scrollTop &&
-									motion?.source === "key" &&
-									motion.phase !== "idle"
-								) {
-									motion.checkOrigin = snapshot.commit;
+								if (current === scrollTop && motion) {
+									// An active key can cross several measurement commits and
+									// advance during the shift. For a held reader only this
+									// exact large prepend can explain a later displacement.
+									const activeKey =
+										motion.source === "key" && motion.phase !== "idle";
+									if (
+										!activeKey &&
+										(growth <= range ||
+											drift !== 0 ||
+											motion.pendingStep ||
+											motion.fromTail !== -scrollTop ||
+											anchor.current.sample?.id !== sample.id)
+									)
+										return;
+									motion.checkOrigin = () => {
+										if (
+											!activeKey &&
+											(el.clientHeight !== clientHeight ||
+												el.scrollHeight !== after.extent ||
+												motion.fromTail !== -scrollTop ||
+												anchor.current.sample?.id !== sample.id)
+										) {
+											motion.checkOrigin = undefined;
+											return;
+										}
+										const displacement = scrollTop - el.scrollTop;
+										if (!displacement) return;
+										motion.checkOrigin = undefined;
+										if (activeKey || Math.abs(displacement - growth) <= 1)
+											snapshot.commit();
+									};
 									return;
 								}
 								if (
@@ -2275,6 +2301,9 @@ export function useScrollPaging({
 			 * have actually changed.
 			 */
 			dragUntil = Number.POSITIVE_INFINITY;
+			// Unlike wheel/key input, a press keeps the motion object. A drag
+			// straight to the new wall must still supersede the old prepend.
+			if (nativeScroll.current) nativeScroll.current.checkOrigin = undefined;
 			if (!nativeScroll.current && !navigating.current && !flying.current)
 				watchOffset(el, Math.abs(el.scrollTop));
 			if (event.isPrimary && event.button === 0) {

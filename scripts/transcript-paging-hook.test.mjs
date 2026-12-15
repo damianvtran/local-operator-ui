@@ -1156,6 +1156,114 @@ test("a compositor prepend shift can arrive after every synchronous measurement 
 	);
 });
 
+// Chromium can commit the new range at the old offset, then report the
+// prepend's origin shift separately, even after the key/wheel has settled.
+function splitPrepend(t, source, delayed, ended = true, growth = 5788) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		clientHeight: 184,
+		scrollHeight: 2470,
+		scrollTop: -2143,
+		hiddenRows: 20,
+	});
+	t.after(hook.close);
+	const top = () => 120 - 2285 - hook.scrollTop;
+	hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+		() => ({
+			top: top(),
+			bottom: top() + 500,
+		});
+	if (source === "wheel") hook.readerInput(-142);
+	else hook.keyDown("PageUp");
+	reach(hook, -2285);
+	if (ended) hook.emitInput("scrollend");
+	hook.flushFrames();
+	assert.equal(hook.widenCalls, 1);
+	const gap = delayed ? 7400 : 16;
+	now += gap;
+	t.mock.timers.tick(gap);
+	if (delayed) {
+		hook.flushFrames(12);
+		hook.bumpRowCount(0);
+	}
+	const snapshot = hook.layout.captureMutation(true);
+	hook.layout.begin();
+	hook.setScrollHeight(2470 + growth);
+	hook.setHiddenRows(0);
+	snapshot.commit();
+	hook.layout.commit();
+	assert.equal(top(), 120);
+	assert.deepEqual(hook.writes, []);
+	return { hook, top };
+}
+
+for (const source of ["wheel", "PageUp"]) {
+	for (const [order, delayed, ended] of [
+		["commit", true, true],
+		["scroll", true, true],
+		["scrollend", true, true],
+		["commit", false, false],
+		["scroll", false, false],
+		["scrollend", false, false],
+		["scroll", false, true],
+		["scrollend", false, true],
+	]) {
+		for (const step of [12, 5788]) {
+			test(`split prepend: ${source}, ${order} first, delayed=${delayed}, ended=${ended}, ${step}px`, (t) => {
+				const { hook, top } = splitPrepend(t, source, delayed, ended);
+				hook.setScrollTop(-2285 - step);
+				if (order !== "commit") hook.scrollEvent();
+				if (order === "scrollend") hook.emitInput("scrollend");
+				hook.layout.begin();
+				hook.bumpRowCount(0);
+				hook.layout.commit();
+				assert.equal(top(), step === 12 ? 132 : 120, "before paint");
+				if (order === "commit") hook.scrollEvent();
+				hook.emitInput("scrollend");
+				assert.deepEqual(hook.writes, step === 12 ? [] : [-2285]);
+				assert.equal(hook.layout.heldId(), "held-row");
+			});
+		}
+	}
+}
+
+for (const [reason, invalidate] of [
+	["wheel", (hook) => hook.readerInput(-100)],
+	["pointer", (hook) => hook.pointerDown()],
+	["touch", (hook) => hook.emitInput("touchmove")],
+	["key", (hook) => hook.keyDown("PageUp")],
+	["navigation", (hook) => hook.layout.retainNavigation()()],
+	["session", (hook) => hook.setSessionKey("next-synthetic")],
+	[
+		"resize",
+		(hook) => {
+			hook.setClientHeight(180);
+			hook.triggerResize();
+			hook.setClientHeight(184);
+		},
+	],
+	["partial travel", (hook) => reach(hook, -2297)],
+]) {
+	test(`split prepend: ${reason} retires the old origin`, (t) => {
+		const { hook } = splitPrepend(t, "wheel", true);
+		invalidate(hook);
+		reach(hook, -8073);
+		hook.bumpRowCount(0);
+		assert.deepEqual(hook.writes, []);
+	});
+}
+
+test("split prepend: a small insertion cannot own a later step", (t) => {
+	const { hook, top } = splitPrepend(t, "wheel", true, true, 22);
+	reach(hook, -2307);
+	hook.bumpRowCount(0);
+	assert.equal(top(), 142);
+	assert.deepEqual(hook.writes, []);
+});
+
 test("a queued landing over a spacer adopts only the newly mounted passage", (t) => {
 	const hook = mountHook({
 		...START_OPTIONS,
