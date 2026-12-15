@@ -4973,7 +4973,10 @@ test("tool and statement disclosures use the same muted 32px activity row, never
 		assert.match(markup, /data-calm-receipt/);
 		assert.match(markup, /aria-expanded="false"/);
 		assert.match(markup, /min-h-8/);
-		assert.match(markup, /font-sans font-normal text-body-sm text-ink-dim/);
+		assert.match(
+			markup,
+			/font-sans font-normal text-meta text-\[var\(--lo-activity-ink\)\]/,
+		);
 		assert.doesNotMatch(
 			markup,
 			/font-mono|text-mono-sm|raw payload|3\.2s|<pre/,

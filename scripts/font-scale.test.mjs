@@ -933,12 +933,20 @@ test("D6: ThemeOptionTile constrains button and label row to its grid track for 
  * 7. Calibrated default 100% typography ramp & surface alignment
  * ------------------------------------------------------------------ */
 
-const RE_BODY_RULE_147 =
-	/body\s*\{[^}]*font-size:\s*var\(--text-body\);[^}]*line-height:\s*1\.47;/;
+const RE_BODY_RULE_15 =
+	/body\s*\{[^}]*font-size:\s*var\(--text-body\);[^}]*line-height:\s*1\.5;/;
+const RE_ACTIVITY_INK_ROOT =
+	/--lo-activity-ink:\s*light-dark\(\s*color-mix\(in oklab,\s*var\(--lo-ink-dim\) 95%,\s*var\(--lo-canvas\)\),\s*color-mix\(in oklab,\s*var\(--lo-ink-dim\) 85%,\s*var\(--lo-canvas\)\)\s*\);/;
+const RE_ACTIVITY_INK_GLASS =
+	/html\[data-glass~="canvas"\]\s*\{\s*--lo-activity-ink:\s*var\(--lo-ink-dim\);\s*\}/;
+const RE_COMMENTARY_INHERIT_RULE =
+	/\[data-assistant-kind="commentary"\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown,\s*\[data-assistant-kind="commentary"\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+:is\([\s\S]*?a\.lo-session-pill[\s\S]*?\)\s*\{\s*color:\s*inherit;\s*\}/;
+const RE_COMMENTARY_PILL_HOVER_RULE =
+	/\[data-assistant-kind="commentary"\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+:is\(a\.lo-code-request-pill,\s*a\.lo-session-pill\):hover\s*\{\s*color:\s*var\(--lo-ink\);\s*\}/;
 const RE_TB_BODY_LINE_HEIGHT =
 	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.45;\s*\}/;
 const RE_TB_BODY_PARA_MARGIN =
-	/\.lo-markdown\.team-bridge-message-body p\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
+	/\.lo-markdown\.team-bridge-message-body :is\(p, ul, ol\)\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
 const RE_DESTINATION_ROW_BODY_SM =
 	/const DESTINATION_ROW =\s*"[^"]*\btext-body-sm\b[^"]*";/;
 const RE_STANDALONE_ROW_BODY_SM =
@@ -947,16 +955,18 @@ const RE_TB_SENDER_BUTTON_BODY =
 	/data-sender=\{known === null \? "unknown" : "known"\}\s*className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"/;
 const RE_TB_SENDER_SPAN_BODY =
 	/data-sender=\{known === null \? "unknown" : "known"\}\s*className=\{cn\(\s*"truncate text-body",/;
-const RE_MD_LINE_HEIGHT_147 =
-	/\.lo-markdown\s*\{[^}]*line-height:\s*var\(--md-line-height,\s*1\.47\);/;
-const RE_MD_ROW_GRID_147 =
-	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.47\)\) 0;\s*\}/;
-const RE_ROW_BODY_STYLE_147 =
-	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47,\s*\};/;
-const RE_ROW_BODY_STYLE_SMALL_147 =
-	/const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.47,\s*\};/;
-const RE_MESSAGE_PAPER_LINE_HEIGHT_147 =
-	/fontSize: isSmallView \? "var\(--text-body-sm\)" : "var\(--text-body\)",\s*lineHeight: 1\.47,/;
+const RE_MD_LINE_HEIGHT_16 =
+	/\.lo-markdown\s*\{[^}]*line-height:\s*var\(--md-line-height,\s*1\.6\);/;
+const RE_MD_ROW_GRID_16 =
+	/\.lo-markdown--row-grid p\s*\{\s*margin:\s*calc\(1em \* var\(--md-line-height,\s*1\.6\)\) 0;\s*\}/;
+const RE_MD_HEADING_COLLAPSE_GUARD =
+	/\.lo-markdown\s+:is\(h1, h2, h3, h4, h5, h6\)\s+\+ :is\(p, ul, ol, pre, blockquote, \.lo-md-table-scroll, \.katex-display\)\s*\{\s*margin-top:\s*0;\s*\}/;
+const RE_ROW_BODY_STYLE_16 =
+	/const ROW_BODY_STYLE: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.6,\s*\};/;
+const RE_ROW_BODY_STYLE_SMALL_16 =
+	/const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = \{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.6,\s*\};/;
+const RE_MESSAGE_PAPER_LINE_HEIGHT_16 =
+	/fontSize: isSmallView \? "var\(--text-body-sm\)" : "var\(--text-body\)",\s*lineHeight: 1\.6,/;
 const RE_TB_PANE_HEADING =
 	/<h2 className="(?:text-heading font-semibold|font-semibold text-heading) text-ink">/;
 const RE_UNDEFINED_TEXT_LABEL = /(?<![\w-])text-label(?![\w-])/;
@@ -968,12 +978,12 @@ const RE_PELE_INT_ROUND =
 	/fontSize: Math\.round\(PELE_FONT_SIZE \* fontScale\),/;
 const RE_HELD_SENDER_BODY =
 	/<span\s+className="[^"]*\bfont-semibold\b[^"]*\btext-body\b[^"]*"\s+dir="auto"\s*>\s*\{name\}/;
-const RE_MUI_SUBTITLE1_147 =
-	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47,/;
+const RE_MUI_SUBTITLE1_15 =
+	/subtitle1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5,/;
 const RE_MUI_SUBTITLE2_142 =
 	/subtitle2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42,/;
-const RE_MUI_BODY1_147 =
-	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.47\s*\},/;
+const RE_MUI_BODY1_15 =
+	/body1:\s*\{\s*fontSize: "var\(--text-body\)",\s*lineHeight: 1\.5\s*\},/;
 const RE_MUI_BODY2_142 =
 	/body2:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42\s*\},/;
 const RE_MUI_CAPTION_138 =
@@ -993,7 +1003,7 @@ const RE_CARD_ERROR_FLOOR =
 const RE_ADDRESS_OVERLAY_13 = /calc\(13px \* var\(--lo-font-scale, 1\)\)/;
 const RE_ADDRESS_OVERLAY_14 = /calc\(14px \* var\(--lo-font-scale, 1\)\)/;
 
-test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBridge hierarchy, and 1.47 prose leading", () => {
+test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBridge hierarchy, 1.5 UI / 1.6 reading leading, and subtlety tokens", () => {
 	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
 	const expectedThemeTokens = [
 		"--text-display: calc(1.75rem * var(--lo-font-scale, 1));",
@@ -1003,7 +1013,7 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"--text-heading: calc(1rem * var(--lo-font-scale, 1));",
 		"--text-heading--line-height: 1.35;",
 		"--text-body: calc(0.9375rem * var(--lo-font-scale, 1));",
-		"--text-body--line-height: 1.47;",
+		"--text-body--line-height: 1.5;",
 		"--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));",
 		"--text-body-sm--line-height: 1.42;",
 		"--text-meta: calc(0.8125rem * var(--lo-font-scale, 1));",
@@ -1021,7 +1031,11 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 			`index.css @theme must declare calibrated token: ${token}`,
 		);
 	}
-	assert.match(indexCss, RE_BODY_RULE_147);
+	assert.match(indexCss, RE_BODY_RULE_15);
+	assert.match(indexCss, RE_ACTIVITY_INK_ROOT);
+	assert.match(indexCss, RE_ACTIVITY_INK_GLASS);
+	assert.match(indexCss, RE_COMMENTARY_INHERIT_RULE);
+	assert.match(indexCss, RE_COMMENTARY_PILL_HOVER_RULE);
 	assert.match(indexCss, RE_TB_BODY_LINE_HEIGHT);
 	assert.match(indexCss, RE_TB_BODY_PARA_MARGIN);
 
@@ -1043,21 +1057,22 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"src/renderer/src/features/chat/components/markdown.css",
 		"utf8",
 	);
-	assert.match(markdownCss, RE_MD_LINE_HEIGHT_147);
-	assert.match(markdownCss, RE_MD_ROW_GRID_147);
+	assert.match(markdownCss, RE_MD_LINE_HEIGHT_16);
+	assert.match(markdownCss, RE_MD_ROW_GRID_16);
+	assert.match(markdownCss, RE_MD_HEADING_COLLAPSE_GUARD);
 
 	const transcript = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
-	assert.match(transcript, RE_ROW_BODY_STYLE_147);
-	assert.match(transcript, RE_ROW_BODY_STYLE_SMALL_147);
+	assert.match(transcript, RE_ROW_BODY_STYLE_16);
+	assert.match(transcript, RE_ROW_BODY_STYLE_SMALL_16);
 
 	const messagePaper = readFileSync(
 		"src/renderer/src/features/chat/components/message-item/message-paper.tsx",
 		"utf8",
 	);
-	assert.match(messagePaper, RE_MESSAGE_PAPER_LINE_HEIGHT_147);
+	assert.match(messagePaper, RE_MESSAGE_PAPER_LINE_HEIGHT_16);
 
 	for (const tbPane of [
 		"src/renderer/src/features/team-bridge/team-bridge-page.tsx",
@@ -1117,9 +1132,9 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		"src/renderer/src/shared/themes/base-theme.ts",
 		"utf8",
 	);
-	assert.match(baseTheme, RE_MUI_SUBTITLE1_147);
+	assert.match(baseTheme, RE_MUI_SUBTITLE1_15);
 	assert.match(baseTheme, RE_MUI_SUBTITLE2_142);
-	assert.match(baseTheme, RE_MUI_BODY1_147);
+	assert.match(baseTheme, RE_MUI_BODY1_15);
 	assert.match(baseTheme, RE_MUI_BODY2_142);
 	assert.match(baseTheme, RE_MUI_CAPTION_138);
 	assert.match(baseTheme, RE_MUI_OVERLINE_138);

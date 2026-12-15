@@ -126,7 +126,7 @@ export const MessagePaper: FC<MessagePaperProps> = React.memo(
 		const markdownStyleProps = useMemo(
 			() => ({
 				fontSize: isSmallView ? "var(--text-body-sm)" : "var(--text-body)",
-				lineHeight: 1.47,
+				lineHeight: 1.6,
 			}),
 			[isSmallView],
 		);

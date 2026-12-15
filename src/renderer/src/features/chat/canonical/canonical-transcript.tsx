@@ -524,11 +524,11 @@ function findMountedAnchorIndex(
  */
 const ROW_BODY_STYLE: MarkdownStyleProps = {
 	fontSize: "var(--text-body)",
-	lineHeight: 1.47,
+	lineHeight: 1.6,
 };
 const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = {
 	fontSize: "var(--text-body-sm)",
-	lineHeight: 1.47,
+	lineHeight: 1.6,
 };
 
 /**
@@ -1817,7 +1817,7 @@ const UserRow = memo(function UserRow({
 							className={cn(
 								"relative",
 								/*
-								 * Eight lines of `text-body` at 1.47 is 8 x 22.05 = 176.4px -> 176px (D2);
+								 * Eight lines of `text-body` at 1.6 is 8 x 24.0 = 192px exact (D2);
 								 * `USER_TURN_CLAMP_PX` is the same number, pinned equal by
 								 * `scripts/user-turn-clamp.test.mjs` (Tailwind needs the literal).
 								 *
@@ -1832,7 +1832,7 @@ const UserRow = memo(function UserRow({
 								 * The hidden text stays in the DOM, so selection, copy and
 								 * quoting reach all of it.
 								 */
-								!expanded && "max-h-[176px] overflow-hidden",
+								!expanded && "max-h-[192px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
 							 * attachments above. An alpha mask dissolves the actual ink
@@ -2317,6 +2317,21 @@ const AssistantRow = memo(function AssistantRow({
 	const hasMetaLine = showResponseStamp || hasCaption;
 	const gutterActions = quotable && !hasMetaLine;
 	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
+	// Withhold `data-assistant-kind` while streaming so live prose stays at full
+	// reading ink with zero flash. Key `callsTools` BEFORE `closesTurn` so a
+	// tool-calling message that settles before its tool rows arrive (when
+	// `closesTurn` can momentarily be `true`) already carries
+	// `data-assistant-kind="commentary"` in lockstep with `isMutedCommentary`,
+	// transitioning smoothly to `text-ink-dim` without snapping once tools land.
+	const isMutedCommentary =
+		!record.streaming && record.callsTools === true && !refused;
+	const settledKind = record.streaming
+		? undefined
+		: record.callsTools === true
+			? "commentary"
+			: closesTurn
+				? "answer"
+				: "response";
 	const entryId = forkEntryId(record) ?? undefined;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
@@ -2328,7 +2343,8 @@ const AssistantRow = memo(function AssistantRow({
 			<div
 				ref={turnRef}
 				className={cn(
-					"relative break-words text-ink",
+					"relative break-words transition-colors duration-base ease-out-quart",
+					isMutedCommentary ? "text-ink-dim" : "text-ink",
 					/*
 					 * THE NARROW GUTTER BAND (design round 1, D2; UX U2). Below the wide
 					 * breakpoint the action overlay sits INSIDE the column's trailing
@@ -2359,6 +2375,8 @@ const AssistantRow = memo(function AssistantRow({
 					 */
 					turnAnswerMarkClass(closesTurn, answerRail),
 				)}
+				data-assistant-kind={settledKind}
+				data-lo-refused={refused || undefined}
 				data-turn-answer={closesTurn || undefined}
 				aria-busy={record.streaming || undefined}
 				data-lo-streaming={record.streaming || undefined}
@@ -11356,7 +11374,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												GAP[footGap][isSmallView ? 1 : 0],
 												ACTIVITY_ROW_MIN_HEIGHT,
 											],
-									"flex shrink-0 flex-col justify-center text-body-sm",
+									"flex shrink-0 flex-col justify-center text-meta",
 								)}
 							>
 								{todos.current && (

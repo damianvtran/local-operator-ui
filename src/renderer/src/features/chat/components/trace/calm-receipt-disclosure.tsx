@@ -3,7 +3,7 @@
  * revealed inside a group. Only details use machine typography.
  *
  * Visual contract (matching `<TurnSummary>`):
- * - Dimmed 13px sans-serif text (`text-body-sm font-normal text-ink-dim`),
+ * - Quiet 13px sans-serif text (`text-meta font-normal text-[var(--lo-activity-ink)]`),
  *   no leading icon, no monospace voice, and no body snippet on the collapsed
  *   line.
  * - Full-width 32px hover/click target (`ACTIVITY_ROW_HEIGHT`,
@@ -104,13 +104,13 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 					"[[data-turn-summary]_&]:me-0 [[data-turn-summary]_&]:w-[calc(100%+0.5rem)] focus-visible:-outline-offset-2!",
 				)}
 				chevronClassName={cn(
-					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+					"text-ink-disabled group-hover/toolgroup:text-ink-dim group-focus-visible/toolgroup:text-ink-dim",
 					inlineMark && "ms-1.5 inline-flex align-middle",
 				)}
 				summary={(mark) => (
 					<span
 						className={cn(
-							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-sans font-normal text-body-sm text-ink-dim transition-colors group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
+							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-sans font-normal text-meta text-[var(--lo-activity-ink)] transition-colors group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 						)}
 					>
 						<span

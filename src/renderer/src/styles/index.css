@@ -459,19 +459,51 @@
 	color: var(--md-ink, var(--lo-ink));
 }
 
+/* Interim mid-turn commentary (`!streaming && callsTools && !refused`) inherits
+ * the persistent row wrapper's transitioning color (`--lo-ink` -> `--lo-ink-dim`)
+ * across prose, emphasis, code, headings, blockquotes, and resting inline pills,
+ * while leaving real `<a href>` links in `--lo-accent` and `$skill` tokens in
+ * `--lo-token-command`. `markdown.css` global rules stay untouched. */
+[data-assistant-kind="commentary"]:not([data-lo-refused]) .lo-markdown,
+[data-assistant-kind="commentary"]:not([data-lo-refused])
+	.lo-markdown
+	:is(
+		strong,
+		b,
+		em,
+		code,
+		pre,
+		blockquote,
+		h1,
+		h2,
+		h3,
+		h4,
+		h5,
+		h6,
+		a.lo-code-request-pill,
+		a.lo-session-pill
+	) {
+	color: inherit;
+}
+[data-assistant-kind="commentary"]:not([data-lo-refused])
+	.lo-markdown
+	:is(a.lo-code-request-pill, a.lo-session-pill):hover {
+	color: var(--lo-ink);
+}
+
 /* Slack-calibrated conversational prose density for TeamBridge messages:
- * tighter 1.45 line-height (21.75px at 15px default) and 6px paragraph gaps
- * while inheriting --text-body and scaling cleanly with --lo-font-scale. */
+ * tighter 1.45 line-height (21.75px at 15px default) and 6px paragraph/list
+ * gaps while inheriting --text-body and scaling cleanly with --lo-font-scale. */
 .lo-markdown.team-bridge-message-body {
 	--md-line-height: 1.45;
 }
-.lo-markdown.team-bridge-message-body p {
+.lo-markdown.team-bridge-message-body :is(p, ul, ol) {
 	margin: 0.375rem 0;
 }
-.lo-markdown.team-bridge-message-body p:first-child {
+.lo-markdown.team-bridge-message-body :is(p, ul, ol):first-child {
 	margin-top: 0;
 }
-.lo-markdown.team-bridge-message-body p:last-child {
+.lo-markdown.team-bridge-message-body :is(p, ul, ol):last-child {
 	margin-bottom: 0;
 }
 
@@ -1964,6 +1996,22 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 	   default 1). Published by `applyFontScaleToDocument`; spacing (`--spacing`)
 	   stays fixed so panel geometry never drifts while text scales smoothly. */
 	--lo-font-scale: 1;
+	/* Quiet resting ink for settled activity rows (TurnSummary / CalmReceiptDisclosure).
+	 * Dark themes lift --lo-ink-dim to 6.36-9.11:1 on canvas so it clears 5.0:1 on
+	 * elevated; OKLab mixing into canvas equalizes dark and light activity bars into
+	 * a calm ~4.8-5.9:1 band while clearing WCAG AA (>=4.5:1) on canvas, surface,
+	 * and sunken across all 59 palettes at Standard/Strong/High contrast presets
+	 * (0, +50, +100) and on canvas/sunken across all five presets (-100..+100),
+	 * while interactive rows lift to text-ink-muted on hover:bg-row-hover-surface. */
+	--lo-activity-ink: light-dark(
+		color-mix(in oklab, var(--lo-ink-dim) 95%, var(--lo-canvas)),
+		color-mix(in oklab, var(--lo-ink-dim) 85%, var(--lo-canvas))
+	);
+}
+/* Window Glass canvas alphas are solved against full --lo-ink-dim; never attenuate
+ * further over translucent desktop backdrops. */
+html[data-glass~="canvas"] {
+	--lo-activity-ink: var(--lo-ink-dim);
 }
 
 /*
@@ -2134,7 +2182,7 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 	--text-heading--font-weight: 600;
 
 	--text-body: calc(0.9375rem * var(--lo-font-scale, 1));
-	--text-body--line-height: 1.47;
+	--text-body--line-height: 1.5;
 
 	--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));
 	--text-body-sm--line-height: 1.42;
@@ -2669,7 +2717,7 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 		font-family: var(--font-sans);
 		font-optical-sizing: auto;
 		font-size: var(--text-body);
-		line-height: 1.47;
+		line-height: 1.5;
 		-webkit-font-smoothing: antialiased;
 		text-rendering: optimizeLegibility;
 	}
