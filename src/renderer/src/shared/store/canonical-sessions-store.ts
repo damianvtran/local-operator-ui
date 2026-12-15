@@ -3337,6 +3337,12 @@ export function confirmDurableAdmission(requestId: string): void {
 				row.error !== undefined
 			)
 				return state;
+			// A user message_start can unlock the composer before HTTP confirms
+			// the send, while the draft's console is still moving. The selected
+			// row carries the pane's session id until finishDraft retires both
+			// together. Deleting it here would briefly unbind and remount the
+			// entire pane. Parked requests can still retire immediately.
+			if (state.activeDraftKey === removeKey && row.sessionId) return state;
 			const drafts = { ...state.drafts };
 			delete drafts[removeKey as string];
 			return { drafts };

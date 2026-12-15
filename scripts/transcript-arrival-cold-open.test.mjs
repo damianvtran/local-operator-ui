@@ -2351,6 +2351,49 @@ async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 	return { container, run, press, bind, receipt, posts, deliver, open };
 }
 
+test("owner confirmation during first-send admission never unbinds the active panel", async (t) => {
+	const sessionId = "fee123abc459";
+	const { container, run, press, bind, posts, deliver, receipt, open } =
+		await mountOpeningSend(t, sessionId, {
+			target: { kind: "team", name: "reviewers" },
+		});
+	const adoption = Promise.withResolvers();
+	window.api.console = { adoptPending: () => adoption.promise };
+	t.after(() => adoption.resolve());
+	const text = "Review a new project";
+	await press(text);
+	const row = container.querySelector('[data-record-kind="user"]');
+	const log = container.querySelector("[data-lo-canonical-transcript]");
+	const field = container.querySelector('textarea[role="combobox"]');
+	const stable = () => {
+		assert.ok(
+			container.querySelector("[data-lo-canonical-transcript]") === log,
+		);
+		assert.ok(container.querySelector('[data-record-kind="user"]') === row);
+		assert.ok(container.querySelector('textarea[role="combobox"]') === field);
+	};
+	await bind();
+	await open();
+	const { activeDraftKey } = useCanonicalSessionsStore.getState();
+	const message = { id: posts[0].requestId, role: "user", content: [{ text }] };
+	// The stream can accept the send before HTTP returns. Hold the desktop
+	// console handoff across the receipt so the intermediate frame is observable.
+	await deliver(3, "event", { type: "message_start", message });
+	stable();
+	await receipt();
+	stable();
+	assert.equal(
+		useCanonicalSessionsStore.getState().drafts[activeDraftKey]?.sessionId,
+		sessionId,
+	);
+	await run(() => adoption.resolve());
+	const promoted = useCanonicalSessionsStore.getState();
+	assert.equal(promoted.activeSessionId, sessionId);
+	assert.equal(promoted.activeDraftKey, null);
+	assert.equal(promoted.drafts[activeDraftKey], undefined);
+	stable();
+});
+
 test("a team's long opening prompt stays readable across binding and a one-frame stream handoff", async (t) => {
 	const model = {
 		provider: "openai",
