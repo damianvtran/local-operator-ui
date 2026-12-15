@@ -1658,7 +1658,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					expanded && markLabel === item.label ? undefined : markLabel
 				}
 				className={cn(
-					"flex min-h-[30px] min-w-0 flex-1 items-center rounded-md",
+					"flex min-h-[30px] min-w-0 flex-1 items-center rounded-md text-body-sm",
 					expanded
 						? cn("py-1", EXPANDED_BUTTON_SPACING)
 						: "justify-center gap-2 px-0",
