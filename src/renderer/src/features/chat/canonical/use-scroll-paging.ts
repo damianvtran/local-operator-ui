@@ -11,6 +11,7 @@ import {
 import type { LoadOlderOutcome } from "./load-older";
 import type { OlderHistoryState } from "./older-history-slot";
 import {
+	ANCHOR_EPSILON_PX,
 	type AnchorSample,
 	GESTURE_GAP_MS,
 	HARD_TOP_PX,
@@ -87,7 +88,8 @@ import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
  */
 
 /**
- * How long after a reveal the anchor keeps being re-asserted.
+ * The ordinary reveal hold. A pending hard-wall reveal also protects its
+ * original clamp until the pump observes the landing (see `holdActive`).
  *
  * Long enough to outlast the slowest settle a reveal can cause: a page of 100
  * rows whose markdown, code blocks and images each author their height on a
@@ -484,11 +486,9 @@ export function useScrollPaging({
 	 */
 	const [failureSuperseded, setFailureSuperseded] = useState(false);
 
-	// Monotonic commit counter bumped in `useLayoutEffect` whenever row count,
-	// hidden count, or `hasMore` commits. Lets `awaitLanding` settle on the first
-	// real post-load commit even when `snapWindowToRunBoundary` absorbs the entire
-	// landed page (`hiddenRows === 0`), avoiding an 8-rAF (~167 ms/page) stall.
-	const commitSeq = useRef(0);
+	// Keep landing evidence together in the committed view. `live` below can
+	// already describe a render that React hasn't put on screen yet.
+	const pageCommit = useRef({ seq: 0, hiddenRows, hasMore, loadingOlder });
 
 	// Latest values for the rAF pump, which must not be re-created per render.
 	const live = useRef({
@@ -500,7 +500,6 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
-		commitSeq: 0,
 	});
 	live.current = {
 		hiddenRows,
@@ -511,7 +510,6 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
-		commitSeq: commitSeq.current,
 	};
 
 	const anchor = useRef<{
@@ -628,7 +626,11 @@ export function useScrollPaging({
 	// free gestures may also resume after a scrollend, without new input.
 	const nativeScroll = useRef<{
 		phase: "waiting" | "moving" | "idle";
-		source: "key" | "wheel" | "touch" | "drag";
+		source: "key" | "gesture" | "drag";
+		/** Only the first step after a touchmove can spend that input. */
+		pendingTouch?: boolean;
+		/** This motion reached the wall that dispatched the outstanding reveal. */
+		wallReveal?: boolean;
 		lastStepAt: number;
 		// Keys animate to a target. Free gestures can reverse between events.
 		direction: 1 | -1 | 0;
@@ -866,6 +868,17 @@ export function useScrollPaging({
 		[containerRef],
 	);
 
+	// A slow page can outlive the ordinary hold. Protect only the motion
+	// that dispatched a reveal at the wall, through the pump's observed
+	// landing. Failure, abort or a view reset also clears busy; new input
+	// replaces the motion. Neither condition extends input attribution.
+	const holdActive = useCallback(
+		() =>
+			anchor.current.until >= performance.now() ||
+			(nativeScroll.current?.wallReveal === true && state.current.busy),
+		[],
+	);
+
 	/*
 	 * The standing reader-hold (fold rounds, 2026-09-27).
 	 *
@@ -918,7 +931,7 @@ export function useScrollPaging({
 		if (
 			anchor.current.sample !== null &&
 			Number.isFinite(anchor.current.until) &&
-			performance.now() <= anchor.current.until
+			holdActive()
 		)
 			return;
 		if (Math.abs(el.scrollTop) <= TAIL_EPS_PX) {
@@ -933,46 +946,56 @@ export function useScrollPaging({
 			until: Number.POSITIVE_INFINITY,
 			inputRevision: travel.current.revision,
 		};
-	}, [containerRef, sampleAnchor]);
+	}, [containerRef, holdActive, sampleAnchor]);
 
-	const hasWallHold = useCallback((range: number, fromTail: number) => {
-		const held = anchor.current;
-		return (
-			held.sample !== null &&
-			Number.isFinite(held.until) &&
-			held.until >= performance.now() &&
-			Math.abs(range - fromTail) <= HARD_TOP_PX
-		);
-	}, []);
+	const hasWallHold = useCallback(
+		(range: number, fromTail: number) => {
+			const held = anchor.current;
+			return (
+				held.sample !== null &&
+				Number.isFinite(held.until) &&
+				holdActive() &&
+				Math.abs(range - fromTail) <= HARD_TOP_PX
+			);
+		},
+		[holdActive],
+	);
 
 	// The compositor can advance scrollTop *before* dispatching scroll. A
 	// transaction opened since the last wheel event is then already stale, as
 	// is a reveal's finite hold if the reader left the old history wall.
-	const pendingTravel = useCallback(() => {
-		const motion = nativeScroll.current;
-		const el = containerRef.current;
-		if (
-			!motion ||
-			!el ||
-			(motion.phase === "idle" &&
-				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS)
-		)
-			return false;
-		const fromTail = Math.abs(el.scrollTop);
-		if (fromTail === motion.fromTail) return false;
-		// A finite reveal can move the hard clamp itself. Only discount the
-		// matching range change at BOTH walls; partial travel is still real.
-		if (hasWallHold(motion.range, motion.fromTail)) {
-			const range = el.scrollHeight - el.clientHeight;
+	// The gesture gap expires input attribution, not the last acknowledged
+	// wheel/touch geometry. A busy frame can outlast the gap between a coast
+	// step and its scroll event, even with scrollend after every step.
+	const pendingTravel = useCallback(
+		(observed?: number) => {
+			const motion = nativeScroll.current;
+			const el = containerRef.current;
 			if (
-				range > motion.range &&
-				Math.abs(range - fromTail) <= HARD_TOP_PX &&
-				Math.abs(range - motion.range - (fromTail - motion.fromTail)) <= 1
+				!motion ||
+				!el ||
+				(motion.source !== "gesture" &&
+					motion.phase === "idle" &&
+					performance.now() - motion.lastStepAt >= GESTURE_GAP_MS)
 			)
 				return false;
-		}
-		return true;
-	}, [containerRef, hasWallHold]);
+			const fromTail = observed ?? Math.abs(el.scrollTop);
+			if (fromTail === motion.fromTail) return false;
+			// A finite reveal can move the hard clamp itself. Only discount the
+			// matching range change at BOTH walls; partial travel is still real.
+			if (hasWallHold(motion.range, motion.fromTail)) {
+				const range = el.scrollHeight - el.clientHeight;
+				if (
+					range > motion.range &&
+					Math.abs(range - fromTail) <= HARD_TOP_PX &&
+					Math.abs(range - motion.range - (fromTail - motion.fromTail)) <= 1
+				)
+					return false;
+			}
+			return true;
+		},
+		[containerRef, hasWallHold],
+	);
 
 	const navigating = useRef(false);
 	const layoutNoop = useRef<{
@@ -1034,10 +1057,20 @@ export function useScrollPaging({
 		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
 		// so token-stream commits while no anchor is held force zero layout reads.
 		const held = anchor.current.sample;
-		if (!held || navigating.current || flying.current || pendingTravel())
-			return;
+		if (!held || navigating.current || flying.current) return;
 		const el = containerRef.current;
 		if (!el) return;
+		const motion = nativeScroll.current;
+		const fromTail = Math.abs(el.scrollTop);
+		const pending = pendingTravel(fromTail);
+		if (pending) {
+			// Measure a pending gesture only for a possible browser translation.
+			// A different range delta could be real travel in either direction.
+			if (motion?.source !== "gesture" || motion.pendingStep) return;
+			const growth = el.scrollHeight - el.clientHeight - motion.range;
+			if (growth === 0 || Math.abs(growth - (fromTail - motion.fromTail)) > 1)
+				return;
+		}
 		/*
 		 * THE TAIL GATE. At the tail the reader is following, not holding: the
 		 * newest content must stay pinned, and a correction fired out there would
@@ -1045,13 +1078,28 @@ export function useScrollPaging({
 		 * reader who scrolls back down re-enters the following state rather than
 		 * staying held at a position they left.
 		 */
-		if (Math.abs(el.scrollTop) <= TAIL_EPS_PX) {
+		if (fromTail <= TAIL_EPS_PX) {
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
 			return;
 		}
+		const after = measureHeld(held.id);
+		// At a matching offset/range change (including a moving wall), only
+		// a stationary passage proves translation. Rebase that geometry now:
+		// another layout change can beat the very same scroll event.
+		if (
+			motion?.source === "gesture" &&
+			fromTail !== motion.fromTail &&
+			after &&
+			Math.abs(after.viewportOffset - held.viewportOffset) < ANCHOR_EPSILON_PX
+		) {
+			motion.fromTail = fromTail;
+			motion.range = after.extent - el.clientHeight;
+			anchor.current.sample = { ...held, extent: after.extent };
+		}
+		if (pending) return;
 		const drift = anchorDriftForCurrentInput(
 			held,
-			measureHeld(held.id),
+			after,
 			anchor.current.inputRevision,
 			travel.current.revision,
 		);
@@ -1059,7 +1107,7 @@ export function useScrollPaging({
 			anchor.current.sample = null;
 			return;
 		}
-		const expired = performance.now() > anchor.current.until;
+		const expired = !holdActive();
 		if (drift !== 0) {
 			/*
 			 * `+=`, and the sign is not the obvious one - it is inverted by
@@ -1099,6 +1147,7 @@ export function useScrollPaging({
 		anchor.current.sample = { ...held, extent: el.scrollHeight };
 	}, [
 		containerRef,
+		holdActive,
 		measureHeld,
 		pendingTravel,
 		refreshReaderHold,
@@ -1199,7 +1248,7 @@ export function useScrollPaging({
 				},
 				held: () =>
 					anchor.current.inputRevision === travel.current.revision &&
-					anchor.current.until > performance.now()
+					holdActive()
 						? anchor.current.sample
 						: null,
 				sample: sampleAnchor,
@@ -1256,6 +1305,7 @@ export function useScrollPaging({
 			sampleAnchor,
 			measureHeld,
 			followingLayout,
+			holdActive,
 			pendingTravel,
 			writeLayout,
 			refreshReaderHold,
@@ -1476,6 +1526,9 @@ export function useScrollPaging({
 			}
 			// Backfill only runs while pinned to the tail, where column-reverse keeps
 			// `scrollTop === 0` without a top-row anchor hold.
+			if (motion?.source === "gesture")
+				motion.wallReveal =
+					!next.backfilling && geo.distanceFromTopPx <= HARD_TOP_PX;
 			if (!next.backfilling) holdAnchor();
 			if (action === "widen") {
 				const before = live.current.hiddenRows;
@@ -1624,7 +1677,7 @@ export function useScrollPaging({
 			// key with a policy state that was reset twice in between.
 			const askedFor = sessionEpoch.current;
 			const dispatchedBackfill = next.backfilling;
-			const commitBefore = commitSeq.current;
+			const commitBefore = pageCommit.current.seq;
 			const recordBackfillStop = () => {
 				if (!dispatchedBackfill) return;
 				const currentEl = containerRef.current;
@@ -1673,7 +1726,7 @@ export function useScrollPaging({
 				 * the pre-landing `hiddenRows` — and that zero is precisely the state
 				 * rule 6 is about. Measured on the real surface: a durable page landed
 				 * with `rows 200 -> 200` and `hiddenRows 0 -> 60`, i.e. the reader's
-				 * arrival was answered and nothing on screen changed. Polling `commitSeq`
+				 * arrival was answered and nothing on screen changed. Checking the commit
 				 * alongside `hiddenRows` settles on the very first committed frame even
 				 * when `snapWindowToRunBoundary` absorbs the entire page (`hiddenRows`
 				 * stays 0), eliminating the 8-rAF (~167 ms/page) dead stall; the frame
@@ -1683,10 +1736,15 @@ export function useScrollPaging({
 				let waited = 0;
 				const awaitLanding = () => {
 					if (sessionEpoch.current !== landedFor) return;
-					const after = live.current.hiddenRows;
+					const commit = pageCommit.current;
+					const after = commit.hiddenRows;
+					// A live row can advance the sequence during the fetch. The loader
+					// publishes history before clearing loadingOlder; an exhausted page
+					// must also have cleared hasMore. Keep the same bounded fallback.
 					if (
-						live.current.commitSeq > commitBefore ||
-						after > 0 ||
+						(!commit.loadingOlder &&
+							(!outcome.exhausted || !commit.hasMore) &&
+							(commit.seq > commitBefore || after > 0)) ||
 						waited >= COMMIT_WAIT_FRAMES
 					) {
 						/*
@@ -2034,7 +2092,8 @@ export function useScrollPaging({
 		};
 		const beginGesture = (source: "wheel" | "touch" | "drag") => {
 			nativeScroll.current = {
-				source,
+				source: source === "drag" ? "drag" : "gesture",
+				pendingTouch: source === "touch",
 				lastStepAt: performance.now(),
 				phase: source === "drag" ? "moving" : "waiting",
 				direction: 0,
@@ -2289,12 +2348,19 @@ export function useScrollPaging({
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
 				if (ours && !step) {
+					// A rounded acknowledgement is still the delivered position.
+					// Don't leave a fractional difference pending indefinitely.
+					if (motion?.source === "gesture" && motion.fromTail !== fromTail) {
+						motion.fromTail = fromTail;
+						motion.range = el.scrollHeight - el.clientHeight;
+					}
 					observeStart(el, fromTail, "layout");
 					return;
 				}
 			}
 			if (
 				motion &&
+				motion.source !== "gesture" &&
 				motion.phase === "idle" &&
 				performance.now() - motion.lastStepAt >= GESTURE_GAP_MS
 			)
@@ -2312,15 +2378,35 @@ export function useScrollPaging({
 				// the new space by LESS than the growth. Only following the new
 				// clamp exactly is passive; don't restore the old hold on repaint.
 				const reveal = growth > 0 && hasWallHold(motion.range, motion.fromTail);
-				const progressed =
+				let progressed =
 					motion.source === "key" && !reveal
 						? delta > growth + 1
 						: Math.abs(delta - growth) > 1;
+				// Earlier arrivals can add exactly one coast step of range. Unlike
+				// a translated origin, the held passage then moves by the full
+				// signed step. Measure only that tie, never a reveal's wall clamp.
+				const held = anchor.current.sample;
+				if (
+					!progressed &&
+					motion.source === "gesture" &&
+					!reveal &&
+					delta > 1 &&
+					held
+				) {
+					const drift = anchorDrift(held, measureHeld(held.id));
+					progressed = Math.abs(drift - travelDelta) <= 1;
+				}
 				if (delta > 0 && (growth === 0 || progressed)) {
-					if (motion.source === "touch" && motion.phase === "waiting") {
+					if (
+						motion.pendingTouch &&
+						motion.phase === "waiting" &&
+						performance.now() - motion.lastStepAt < GESTURE_GAP_MS
+					) {
 						input(direction > 0 ? "up" : "down", true);
 						nativeScroll.current = motion;
 					}
+					motion.pendingTouch = false;
+					motion.wallReveal = false;
 					// A delayed step or continued momentum past a reveal supersedes
 					// both the pager's sample and any transaction retaining that row.
 					anchor.current.sample = null;
@@ -2429,6 +2515,7 @@ export function useScrollPaging({
 		hasWallHold,
 		input,
 		layout,
+		measureHeld,
 		observeStart,
 		onJumpToLatest,
 		refreshReaderHold,
@@ -2513,15 +2600,17 @@ export function useScrollPaging({
 	 * shifting"). The drift computation is what keeps the every-commit run free:
 	 * a commit that moved nothing computes zero and writes nothing.
 	 */
-	// Advance `commitSeq` whenever landed rows/paging metadata actually commit
-	// to the DOM, without firing on `revealInFlight`-only re-renders.
+	// A page committed before the promise resolved can settle on frame one.
+	// The loading flag qualifies that evidence; toggling it alone isn't a page.
 	useLayoutEffect(() => {
 		void rowCount;
-		void hiddenRows;
-		void hasMore;
-		commitSeq.current += 1;
-		live.current.commitSeq = commitSeq.current;
+		pageCommit.current.seq += 1;
+		pageCommit.current.hiddenRows = hiddenRows;
+		pageCommit.current.hasMore = hasMore;
 	}, [rowCount, hiddenRows, hasMore]);
+	useLayoutEffect(() => {
+		pageCommit.current.loadingOlder = loadingOlder;
+	}, [loadingOlder]);
 
 	useLayoutEffect(() => {
 		// `rowCount` stays read for the reason it exists in this signature: it is

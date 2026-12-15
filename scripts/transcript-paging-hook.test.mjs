@@ -151,6 +151,7 @@ function mountHook(options = {}) {
 
 	const root = createRoot(window.document.querySelector("#root"));
 	let rowCount = options.rowCount ?? 1;
+	let loadingOlder = false;
 	let hasMore = options.hasMore ?? true;
 	let hydrationProven = options.hydrationProven ?? true;
 	let widenCalls = 0;
@@ -236,7 +237,7 @@ function mountHook(options = {}) {
 			...(countedOutcome ? { onLoadOlderOutcome: countedOutcome } : {}),
 			...(countedPainted ? { paintedRows: countedPainted } : {}),
 			olderFailed,
-			loadingOlder: false,
+			loadingOlder,
 			rowCount,
 			contentKey: "fixture",
 		});
@@ -373,6 +374,10 @@ function mountHook(options = {}) {
 				for (const callback of resizeCallbacks) callback([], {});
 			});
 		},
+		startLoading: () => {
+			loadingOlder = true;
+			render();
+		},
 		setHasMore: (value) => {
 			hasMore = value;
 			render();
@@ -421,6 +426,7 @@ function mountHook(options = {}) {
 			render();
 		},
 		presentHistory: (page) => {
+			loadingOlder = false;
 			({ rowCount, hiddenRows, hasMore, hydrationProven, scrollHeight } = page);
 			if (page.openingPresentation)
 				openingPresentation = page.openingPresentation;
@@ -643,14 +649,225 @@ test("coasting after a wheel keeps every step through streaming growth and inter
 	);
 });
 
+const COAST_STEPS = [
+	2, 4, 9, 17, 26, 35, 41, 40, 36, 30, 24, 18, 13, 10, 7, 5, 3, 2, 1,
+];
+
+test("delayed coast survives translated growth and earlier arrivals before scroll dispatch", async (t) => {
+	for (const direction of [1, -1]) {
+		await t.test(direction > 0 ? "up" : "down", (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: -656,
+				clientHeight: 402,
+				scrollHeight: 7762,
+			});
+			t.after(hook.close);
+			const row = hook.scroller.querySelector("[data-record-id]");
+			let translation = 0;
+			const y = () => -1200 - translation - hook.scrollTop;
+			row.getBoundingClientRect = () => ({ top: y(), bottom: y() + 1747 });
+			const start = y();
+			const passage = [];
+			for (const [i, step] of COAST_STEPS.entries()) {
+				if (i < 7) hook.readerInput(-direction * step);
+				const last = y();
+				const delayed = i >= 8 && i <= 10;
+				const release = delayed && hook.layout.retainMotion();
+				if (delayed) hook.layout.begin();
+				hook.setScrollTop(hook.scrollTop - direction * step);
+				now += i === 8 ? 557 : 16;
+				if (delayed) {
+					// Up: -830 → -866 then -2301 after the browser translates
+					// the origin. Restoring -2265 erases the 36px passage step.
+					// Subsequent earlier rows add range without translating it.
+					if (i === 8) {
+						translation = 1435;
+						hook.setScrollTop(hook.scrollTop - translation);
+					}
+					// Step 11 is exactly as large as the new range. Only the
+					// visible row distinguishes that step from pure translation.
+					hook.setScrollHeight(7762 + translation + (i - 8) * 24);
+					// Either writer can beat scroll; neither may restore the old row.
+					if (i === 8) hook.triggerResize();
+					if (i === 9) hook.layout.commit();
+					hook.bumpRowCount();
+					hook.triggerResize();
+					hook.layout.commit();
+					release();
+				}
+				if (i === 8) now += 465.4; // 1022.4ms between delivered scrolls
+				hook.scrollEvent();
+				if (delayed) hook.triggerResize();
+				hook.emitInput("scrollend");
+				passage.push(direction * (y() - last));
+			}
+			assert.equal(
+				direction * (y() - start),
+				323,
+				JSON.stringify({ passage, writes: hook.writes }),
+			);
+			assert.deepEqual(passage, COAST_STEPS);
+			assert.deepEqual(hook.writes, []);
+		});
+	}
+});
+
+test("a passive translation after idle keeps the hold and still corrects an uncompensated wrap", (t) => {
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollTop: -790,
+		scrollHeight: 7762,
+	});
+	t.after(hook.close);
+	hook.readerInput(-40);
+	reach(hook, -830);
+	hook.emitInput("scrollend");
+	now += 1022.4;
+	// The range is rounded, the offset isn't. The row has not moved.
+	hook.setScrollHeight(9197);
+	hook.setScrollTop(-2265.5);
+	hook.triggerResize();
+	hook.scrollEvent();
+	assert.equal(
+		hook.layout.heldId(),
+		"held-row",
+		"translation isn't a new step",
+	);
+	hook.emitInput("scrollend");
+	hook.setScrollHeight(9242);
+	hook.setRowTop(75);
+	hook.triggerResize();
+	assert.deepEqual(hook.writes, [-2310.5]);
+	// A fractional acknowledgement within the own-write tolerance must
+	// not leave a phantom step suspending future layout corrections.
+	hook.setRowTop(120);
+	reach(hook, -2311);
+	now += 1022.4;
+	hook.growAboveAnchor();
+	assert.deepEqual(hook.writes, [-2310.5, -2287]);
+});
+
+test("a witnessed translation leaves the next layout change correctable before scroll", async (t) => {
+	for (const [name, shift, earlier, step] of [
+		["shrink", -43, 0, 0],
+		["grow", 43, 0, 0],
+		["prepend", 43, 160, 0],
+		["back to original extent", -96, 0, 0],
+		["coast", 0, 24, 24],
+	]) {
+		await t.test(name, (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: -810,
+				scrollHeight: 6260,
+			});
+			t.after(hook.close);
+			let below = 0;
+			const y = () => 120 - 810 - hook.scrollTop - below;
+			hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+				() => ({ top: y(), bottom: y() + 500 });
+			hook.readerInput(-32);
+			reach(hook, -842);
+			hook.emitInput("scrollend");
+			now += 1400;
+			const release = hook.layout.retainMotion();
+			hook.layout.begin();
+			below += 96;
+			hook.setScrollHeight(6356);
+			hook.setScrollTop(-938);
+			hook.triggerResize();
+			assert.equal(y(), 152);
+			// The browser has translated the origin, but not yet sent scroll.
+			// A real 24px step with 24px of earlier rows still has to win.
+			hook.setScrollTop(-938 - step);
+			below += shift;
+			hook.setScrollHeight(6356 + shift + earlier);
+			hook.bumpRowCount();
+			assert.equal(y(), 152 + step, "before coordinator commit");
+			hook.layout.commit();
+			hook.triggerResize();
+			assert.equal(y(), 152 + step);
+			hook.scrollEvent();
+			hook.triggerResize();
+			hook.emitInput("scrollend");
+			release();
+			assert.deepEqual(hook.writes, shift ? [-938 - shift] : []);
+		});
+	}
+});
+
+test("one observation of mixed translation and opposite travel cannot prove a stationary reader", (t) => {
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollTop: -810,
+		scrollHeight: 6260,
+	});
+	t.after(hook.close);
+	hook.readerInput(-32);
+	hook.setRowTop(152);
+	reach(hook, -842);
+	hook.emitInput("scrollend");
+	now += 1400;
+	// Same endpoint as the witnessed grow case, but no intermediate resize:
+	// 139px browser translation and a genuine 43px step toward the tail.
+	hook.setScrollHeight(6399);
+	hook.setScrollTop(-842 - 139 + 43);
+	hook.setRowTop(109);
+	hook.triggerResize();
+	hook.scrollEvent();
+	hook.emitInput("scrollend");
+	assert.deepEqual(hook.writes, []);
+	hook.growAboveAnchor();
+	assert.deepEqual(hook.writes, [-914], "only correct subsequent layout");
+});
+
+test("a delayed first touch step cannot spend expired input or claim the start", async (t) => {
+	for (const [name, history] of [
+		["local", { hiddenRows: 20 }],
+		["remote", { hasMore: true }],
+		["exhausted", {}],
+	]) {
+		await t.test(name, async (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({ ...START_OPTIONS, ...history, scrollTop: -170 });
+			t.after(hook.close);
+			hook.emitInput("touchmove");
+			now += 1022.4;
+			reach(hook, -200);
+			hook.emitInput("scrollend");
+			await act(async () => hook.flushFrames());
+			assert.equal(hook.widenCalls, 0);
+			assert.equal(hook.asked, 0);
+			assert.equal(hook.showConversationStart, false);
+		});
+	}
+});
+
 test("stream wraps preserve every real wheel or touch step, even before scroll dispatch", async (t) => {
-	for (const source of ["wheel", "touch"]) {
-		await t.test(source, (t) => {
+	for (const [source, direction] of [
+		["wheel", 1],
+		["touch", 1],
+		["wheel", -1],
+		["touch", -1],
+	]) {
+		await t.test(`${source} ${direction > 0 ? "up" : "down"}`, (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
 			const hook = mountHook({
 				...START_OPTIONS,
 				clientHeight: 402,
 				scrollHeight: 7762,
-				scrollTop: 0,
+				scrollTop: direction > 0 ? 0 : -656,
 			});
 			t.after(hook.close);
 			let growth = 0;
@@ -663,17 +880,15 @@ test("stream wraps preserve every real wheel or touch step, even before scroll d
 			// Seven input pulses followed by compositor-only momentum. Some
 			// wraps are already anchored by the browser; others reverse travel
 			// unless the current (not the last delivered) point is preserved.
-			const steps = [
-				2, 4, 9, 17, 26, 35, 41, 40, 36, 30, 24, 18, 13, 10, 7, 5, 3, 2, 1,
-			];
 			const start = y();
-			for (const [index, step] of steps.entries()) {
+			for (const [index, step] of COAST_STEPS.entries()) {
+				now += index === 9 || index === 11 ? 1022.4 : 16;
 				if (index < 7) {
-					if (source === "wheel") hook.readerInput(-step);
+					if (source === "wheel") hook.readerInput(-direction * step);
 					else hook.emitInput("touchmove");
 				}
 				const last = y();
-				hook.setScrollTop(hook.scrollTop - step);
+				hook.setScrollTop(hook.scrollTop - direction * step);
 				if (index % 2) {
 					const before = hook.layout.captureMutation?.(false);
 					hook.layout.begin();
@@ -688,7 +903,11 @@ test("stream wraps preserve every real wheel or touch step, even before scroll d
 				}
 				hook.scrollEvent();
 				hook.emitInput("scrollend");
-				assert.equal(y() - last, step, `actual passage movement ${index}`);
+				assert.equal(
+					direction * (y() - last),
+					step,
+					`actual passage movement ${index}`,
+				);
 				if (index === 1)
 					assert.equal(
 						hook.layout.heldId(),
@@ -696,7 +915,7 @@ test("stream wraps preserve every real wheel or touch step, even before scroll d
 						"the coalesced native step still landed",
 					);
 			}
-			assert.equal(y() - start, 323);
+			assert.equal(direction * (y() - start), 323);
 			assert.equal(hook.writes.length, 5, "only the uncompensated wraps");
 		});
 	}
@@ -876,12 +1095,15 @@ test("a reveal re-clamp at both walls is corrected before paint, but further tra
 				scrollTop: -5510,
 			});
 			t.after(hook.close);
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
 			if (source === "wheel") hook.readerInput(-88);
 			else hook.keyDown("PageUp");
 			reach(hook, -5598);
 			hook.emitInput("scrollend");
 			hook.flushFrames();
 			assert.equal(hook.widenCalls, 1);
+			if (source === "wheel") now += 557;
 			hook.setScrollHeight(6024);
 			hook.setScrollTop(-5598 - step);
 			hook.setRowTop(120 + step);
@@ -895,6 +1117,193 @@ test("a reveal re-clamp at both walls is corrected before paint, but further tra
 			hook.bumpRowCount(0); // a subsequent render must not undo the real step
 			assert.equal(hook.scrollTop, step === 24 ? -5598 : -5610);
 			assert.equal(hook.widenCalls, 1);
+		});
+	}
+});
+
+function pendingWallPage(t) {
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const page = Promise.withResolvers();
+	const hook = mountHook({
+		...START_OPTIONS,
+		clientHeight: 620,
+		scrollHeight: 6260,
+		scrollTop: -5600,
+		hasMore: true,
+		measuresPaint: true,
+		onLoadOlderOutcome: () => page.promise,
+	});
+	t.after(hook.close);
+	hook.emitInput("touchmove");
+	reach(hook, -5640);
+	hook.emitInput("scrollend");
+	hook.flushFrames();
+	assert.equal(hook.asked, 1);
+	now += ANCHOR_HOLD_MS + 250;
+	hook.bumpRowCount(0); // An unrelated commit during the request.
+	return { hook, page };
+}
+
+test("a slow remote arrival restores the old wall but keeps partial coast", async (t) => {
+	for (const step of [240, 24]) {
+		await t.test(`${step}px`, async (t) => {
+			const { hook, page } = pendingWallPage(t);
+			hook.setScrollTop(-5640 - step);
+			hook.setRowTop(120 + step);
+			hook.setPaintedRows(4);
+			hook.presentHistory({
+				...exhaustedPage,
+				rowCount: 5,
+				scrollHeight: 6500,
+			});
+			assert.deepEqual(hook.writes, step === 240 ? [-5640] : []);
+			if (step === 240) hook.setRowTop(120);
+			hook.triggerResize();
+			await act(async () =>
+				page.resolve({ kind: "applied", newRecords: 4, exhausted: true }),
+			);
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.flushFrames(10);
+			assert.equal(hook.scrollTop, step === 240 ? -5640 : -5664);
+			assert.equal(hook.showConversationStart, false);
+			assert.equal(hook.asked, 1);
+		});
+	}
+});
+
+test("a live row during a slow request is not the history landing", async (t) => {
+	for (const [source, step, exhausted] of [
+		["wheel", 240, true],
+		["touch", 240, false],
+		["wheel", 24, false],
+		["touch", 24, true],
+	]) {
+		await t.test(`${source} ${step}px`, async (t) => {
+			let now = 8000;
+			t.mock.method(performance, "now", () => now);
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const page = Promise.withResolvers();
+			const hook = mountHook({
+				...START_OPTIONS,
+				rowCount: 70,
+				hasMore: true,
+				measuresPaint: true,
+				clientHeight: 620,
+				scrollHeight: 6260,
+				scrollTop: -5600,
+				onLoadOlderOutcome: () => page.promise,
+			});
+			t.after(hook.close);
+			let tailGrowth = 0;
+			const y = () => 120 - 5600 - hook.scrollTop - tailGrowth;
+			hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+				() => ({ top: y(), bottom: y() + 500 });
+			if (source === "wheel") hook.readerInput(-40);
+			else hook.emitInput("touchmove");
+			reach(hook, -5640);
+			hook.emitInput("scrollend");
+			hook.flushFrames();
+			assert.equal(hook.asked, 1);
+			hook.startLoading();
+			now += 680;
+			act(() => t.mock.timers.tick(680));
+			tailGrowth = 40;
+			hook.setScrollHeight(6300);
+			hook.setScrollTop(-5680);
+			hook.bumpRowCount(); // 70 → 71 from streaming, not from history.
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			now += 850;
+			act(() => t.mock.timers.tick(850));
+			hook.flushFrames(3);
+			assert.equal(y(), 160);
+			// A short final page exhausts history. Use a visible full page for
+			// the other arm so an invisible-page continuation isn't owed.
+			const newRecords = exhausted ? 4 : 12;
+			await act(async () =>
+				page.resolve({ kind: "applied", newRecords, exhausted }),
+			);
+			hook.flushFrames(); // The result is ready but React hasn't committed it.
+			assert.equal(hook.layout.heldId(), "held-row");
+			hook.setPaintedRows(newRecords);
+			hook.setScrollTop(-5680 - step);
+			hook.presentHistory({
+				...exhaustedPage,
+				rowCount: 71 + newRecords,
+				hasMore: !exhausted,
+				scrollHeight: 6540,
+			});
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.flushFrames(10);
+			assert.equal(y(), step === 240 ? 160 : 184);
+			assert.deepEqual(hook.writes, step === 240 ? [-5680] : []);
+			assert.equal(hook.asked, 1);
+			assert.equal(hook.widenCalls, 0);
+			assert.equal(hook.showConversationStart, false);
+		});
+	}
+});
+
+test("a page committed before resolution settles promptly, but loading alone is not a landing", async (t) => {
+	for (const changed of [true, false]) {
+		await t.test(
+			changed ? "rows committed" : "only loading toggled",
+			async (t) => {
+				const { hook, page } = pendingWallPage(t);
+				hook.startLoading();
+				hook.setPaintedRows(12);
+				hook.presentHistory({
+					...exhaustedPage,
+					rowCount: changed ? 13 : 1,
+					hasMore: true,
+					scrollHeight: 6260,
+				});
+				await act(async () =>
+					page.resolve({ kind: "applied", newRecords: 12, exhausted: false }),
+				);
+				hook.flushFrames(2);
+				assert.equal(hook.slotState, changed ? "idle" : "loading");
+				hook.flushFrames(10);
+				assert.equal(hook.slotState, "idle");
+				assert.equal(hook.asked, 1);
+			},
+		);
+	}
+});
+
+test("a finished request cannot own a later equal-sized step and range change", async (t) => {
+	for (const outcome of [
+		{ kind: "applied", newRecords: 4, exhausted: true },
+		{ kind: "failed", reason: "request" },
+		{ kind: "stale" },
+	]) {
+		await t.test(outcome.kind, async (t) => {
+			const { hook, page } = pendingWallPage(t);
+			if (outcome.kind === "applied") {
+				hook.setPaintedRows(4);
+				hook.presentHistory({
+					...exhaustedPage,
+					rowCount: 5,
+					scrollHeight: 6260,
+				});
+			}
+			await act(async () => page.resolve(outcome));
+			hook.flushFrames(10);
+			hook.setScrollHeight(6284);
+			hook.setScrollTop(-5664);
+			hook.setRowTop(144);
+			hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.bumpRowCount(0);
+			assert.deepEqual(hook.writes, []);
+			assert.equal(hook.asked, 1);
+			assert.equal(hook.showConversationStart, false);
 		});
 	}
 });
@@ -3407,7 +3816,7 @@ test("awaitLanding settles on the first frame after a rowCount commit even when 
 		hook.setRowTop(120 + 400);
 		hook.bumpRowCount(20);
 
-		// awaitLanding settles on rAF #1 via commitSeq > commitBefore and queues
+		// awaitLanding settles on rAF #1 via the committed count change and queues
 		// schedule() on rAF #2 (2 rAFs total instead of burning all 8 COMMIT_WAIT_FRAMES).
 		hook.flushFrames(2);
 		assert.equal(calls, 1, "visible landing answers the act without chaining");
