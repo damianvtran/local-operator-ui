@@ -643,6 +643,337 @@ test("coasting after a wheel keeps every step through streaming growth and inter
 	);
 });
 
+test("scrollend and a quiet input clock cannot turn a coast step into layout drift", async (t) => {
+	for (const [source, step, delay, dispatchFirst] of [
+		["wheel", 31, 7400, false],
+		["touch", -17, 7400, true],
+		["wheel", 22, 16, true],
+		["wheel", -1, 16, false],
+	]) {
+		await t.test(`${source} ${step}px after ${delay}ms`, (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollHeight: 6000,
+				scrollTop: -200,
+			});
+			t.after(hook.close);
+			if (source === "wheel") hook.readerInput(-40);
+			else hook.emitInput("touchmove");
+			reach(hook, -240);
+			hook.emitInput("scrollend");
+			hook.layout.begin();
+			now += delay;
+			hook.setScrollTop(-240 - step);
+			hook.setRowTop(120 + step);
+			hook.setScrollHeight(6022);
+			if (dispatchFirst) hook.scrollEvent();
+			hook.bumpRowCount();
+			hook.layout.commit();
+			hook.triggerResize();
+			if (!dispatchFirst) hook.scrollEvent();
+			hook.emitInput("scrollend");
+			assert.deepEqual(
+				hook.writes,
+				[],
+				"no correction back to the previous frame",
+			);
+			hook.growAboveAnchor();
+			assert.deepEqual(hook.writes, [-240 - step + 24], "hold the new landing");
+		});
+	}
+});
+
+test("a scroll without a wheel pulse supersedes the standing hold without arming paging", async (t) => {
+	for (const mode of ["ordinary", "drag", "first scroll", "first drag"]) {
+		await t.test(mode, (t) => {
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollTop: -300,
+				scrollHeight: 6000,
+			});
+			t.after(hook.close);
+			const drag = mode.endsWith("drag");
+			if (!mode.startsWith("first")) hook.layout.retainNavigation()();
+			hook.layout.begin();
+			if (drag) hook.pointerDown();
+			hook.setScrollTop(-301);
+			hook.setRowTop(121);
+			if (!drag) hook.scrollEvent();
+			hook.layout.commit();
+			hook.setScrollHeight(6022);
+			hook.triggerResize();
+			if (drag) {
+				hook.scrollEvent();
+				hook.pointerUp();
+			}
+			hook.emitInput("scrollend");
+			assert.deepEqual(hook.writes, []);
+			hook.growAboveAnchor();
+			assert.deepEqual(hook.writes, [-277]);
+			assert.equal(hook.asked + hook.widenCalls, 0);
+		});
+	}
+});
+
+test("one more pixel after an acknowledged correction is still reader travel", (t) => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollTop: -300,
+		scrollHeight: 6000,
+	});
+	t.after(hook.close);
+	hook.readerInput();
+	reach(hook, -340);
+	hook.emitInput("scrollend");
+	hook.growAboveAnchor();
+	hook.setRowTop(121);
+	reach(hook, -317); // the correction and the step shared a scroll event
+	hook.emitInput("scrollend");
+	hook.growAboveAnchor();
+	assert.deepEqual(hook.writes, [-316, -293]);
+});
+
+// The row starts 120px into normal-flow content; the viewport starts at Y=100.
+// Both native offsets and our own writes must move its measured rect.
+function mountReverseReader(t, scrollHeight, scrollTop, hasMore = false) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		hasMore,
+		scrollHeight,
+		scrollTop,
+	});
+	t.after(hook.close);
+	const { scroller } = hook;
+	let above = 0;
+	const top = () =>
+		220 +
+		above -
+		(scroller.scrollHeight - scroller.clientHeight + hook.scrollTop);
+	scroller.querySelector("[data-record-id]").getBoundingClientRect = () => ({
+		top: top(),
+		bottom: top() + 120,
+	});
+	return {
+		hook,
+		top,
+		async settle() {
+			hook.flushFrames();
+			now += SETTLE_MS;
+			t.mock.timers.tick(SETTLE_MS);
+			await act(async () => hook.flushFrames());
+		},
+		growAbove(px) {
+			above += px;
+			hook.setScrollHeight(scroller.scrollHeight + px);
+		},
+	};
+}
+
+test("committed growth above a held reader cannot absorb a later step to the new wall", async (t) => {
+	for (const dispatchFirst of [false, true]) {
+		await t.test(`scroll first: ${dispatchFirst}`, (t) => {
+			const { hook, top, growAbove } = mountReverseReader(t, 6000, -5100);
+			hook.readerInput(-100);
+			reach(hook, -5200);
+			hook.emitInput("scrollend");
+			hook.flushFrames();
+			hook.layout.begin();
+			growAbove(22);
+			hook.bumpRowCount(0);
+			hook.layout.commit();
+			hook.triggerResize();
+			assert.equal(top(), 220);
+			hook.setScrollTop(-5222);
+			if (dispatchFirst) hook.scrollEvent();
+			hook.layout.begin();
+			hook.bumpRowCount(0);
+			hook.layout.commit();
+			if (!dispatchFirst) hook.scrollEvent();
+			hook.emitInput("scrollend");
+			assert.deepEqual(hook.writes, []);
+			assert.equal(top(), 242);
+		});
+	}
+});
+
+test("a passive touch translation after range-only growth cannot request history", async (t) => {
+	for (const resizeFirst of [false, true]) {
+		await t.test(`resize first: ${resizeFirst}`, async (t) => {
+			const { hook, top, growAbove, settle } = mountReverseReader(
+				t,
+				2200,
+				-1300,
+				true,
+			);
+			hook.layout.retainNavigation()();
+			growAbove(24);
+			hook.bumpRowCount(0);
+			hook.triggerResize();
+			hook.emitInput("touchmove");
+			hook.setScrollHeight(2246);
+			hook.setScrollTop(-1322);
+			if (resizeFirst) hook.triggerResize();
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			if (!resizeFirst) hook.triggerResize();
+			await settle();
+			assert.equal(top(), 120);
+			assert.equal(hook.asked, 0);
+		});
+	}
+});
+
+test("a shrinking range can force a stationary reader to the wall but not into the interior", async (t) => {
+	for (const [viewport, dispatchFirst, travel] of [
+		[false, false, 0],
+		[false, true, 0],
+		[true, false, 0],
+		[true, true, 0],
+		[false, false, 1],
+		[true, true, 1],
+		[false, false, 21],
+	]) {
+		await t.test(
+			`viewport: ${viewport}, scroll first: ${dispatchFirst}, travel: ${travel}`,
+			(t) => {
+				const { hook, top } = mountReverseReader(t, 6000, -5100);
+				hook.layout.retainNavigation()();
+				assert.equal(top(), 120);
+				hook.layout.begin();
+				if (viewport) hook.setClientHeight(1040);
+				else hook.setScrollHeight(5760);
+				hook.setScrollTop(-4960);
+				if (travel === 21) hook.readerInput(travel);
+				hook.setScrollTop(-4960 + travel);
+				if (dispatchFirst) hook.scrollEvent();
+				hook.bumpRowCount(0);
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.deepEqual(hook.writes, travel ? [] : [-4860], "before paint");
+				if (!dispatchFirst) hook.scrollEvent();
+				hook.emitInput("scrollend");
+				assert.equal(top(), travel ? 220 - travel : 120);
+			},
+		);
+	}
+});
+
+test("pointer grace credits only residual travel after an acknowledged write", async (t) => {
+	for (const writer of ["hold", "navigation", "disclosure"]) {
+		for (const [change, step, growth] of [
+			["older", 1, 0],
+			["newer", -1, 0],
+			["translation", 1, 1],
+			["resize first", 1, 1],
+			["rounded growth", 0.5, 1],
+		]) {
+			await t.test(`${writer}: ${change}`, async (t) => {
+				const { hook, top, settle } = mountReverseReader(t, 2200, -1300, true);
+				hook.layout.retainNavigation()();
+				hook.pointerDown();
+				hook.pointerUp();
+				const release =
+					writer === "navigation" ? hook.layout.retainNavigation() : null;
+				hook.setScrollHeight(2299);
+				if (writer === "hold") hook.triggerResize();
+				else hook.ownWrite(-99);
+				release?.();
+				assert.deepEqual(hook.writes, [-1399]);
+				assert.equal(top(), 120);
+				hook.setScrollHeight(2299 + growth);
+				hook.setScrollTop(-1399 - step);
+				if (change === "resize first") hook.triggerResize();
+				hook.scrollEvent();
+				hook.emitInput("scrollend");
+				await settle();
+				assert.equal(top(), 120 + step - growth);
+				assert.equal(hook.asked, change === "older" ? 1 : 0);
+			});
+		}
+	}
+});
+
+test("a witnessed browser translation cannot hide a second layout before scroll delivery", async (t) => {
+	for (const [source, shift, dispatchFirst] of [
+		["wheel", 43, false],
+		["touch", -43, false],
+		["wheel", 43, true],
+	]) {
+		await t.test(
+			`${source}, shift ${shift}, scroll first: ${dispatchFirst}`,
+			(t) => {
+				let now = 9000;
+				t.mock.method(performance, "now", () => now);
+				const hook = mountHook({
+					...START_OPTIONS,
+					scrollTop: -800,
+					scrollHeight: 6000,
+				});
+				t.after(hook.close);
+				if (source === "wheel") hook.readerInput();
+				else hook.emitInput("touchmove");
+				hook.setRowTop(152);
+				reach(hook, -842);
+				hook.emitInput("scrollend");
+				now += 1400;
+				if (source === "touch") hook.layout.begin();
+				hook.setScrollHeight(6096);
+				hook.setScrollTop(-938); // matching translation, row still at Y=152
+				if (dispatchFirst) hook.scrollEvent();
+				hook.triggerResize();
+				assert.deepEqual(hook.writes, []);
+				const row = hook.scroller.querySelector("[data-record-id]");
+				row.getBoundingClientRect = () => {
+					const top = 152 + shift - 938 - hook.scrollTop;
+					return { top, bottom: top + 100 };
+				};
+				hook.setScrollHeight(6096 - shift);
+				hook.bumpRowCount();
+				hook.layout.commit();
+				hook.triggerResize();
+				assert.deepEqual(hook.writes, [-938 + shift]);
+				assert.equal(row.getBoundingClientRect().top, 152);
+				hook.scrollEvent();
+				hook.emitInput("scrollend");
+				assert.equal(hook.layout.heldId(), "held-row");
+			},
+		);
+	}
+});
+
+test("a second wheel cannot hide undelivered travel from a stream wrap", (t) => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollHeight: 6000,
+		scrollTop: -200,
+	});
+	t.after(hook.close);
+	hook.readerInput(-40);
+	hook.setScrollTop(-240);
+	hook.setRowTop(160);
+	hook.readerInput(-10);
+	const mutation = hook.layout.captureMutation(false);
+	hook.setScrollHeight(6022);
+	hook.setRowTop(138);
+	hook.bumpRowCount(0);
+	mutation?.commit();
+	assert.deepEqual(
+		hook.writes,
+		[-262],
+		"preserve the step and only subtract the wrap",
+	);
+	hook.setRowTop(160);
+	hook.scrollEvent();
+	hook.emitInput("scrollend");
+	hook.growAboveAnchor();
+	assert.deepEqual(hook.writes, [-262, -238], "credit the coalesced step once");
+});
+
 test("stream wraps preserve every real wheel or touch step, even before scroll dispatch", async (t) => {
 	for (const source of ["wheel", "touch"]) {
 		await t.test(source, (t) => {
@@ -825,6 +1156,114 @@ test("a compositor prepend shift can arrive after every synchronous measurement 
 	);
 });
 
+// Chromium can commit the new range at the old offset, then report the
+// prepend's origin shift separately, even after the key/wheel has settled.
+function splitPrepend(t, source, delayed, ended = true, growth = 5788) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		clientHeight: 184,
+		scrollHeight: 2470,
+		scrollTop: -2143,
+		hiddenRows: 20,
+	});
+	t.after(hook.close);
+	const top = () => 120 - 2285 - hook.scrollTop;
+	hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+		() => ({
+			top: top(),
+			bottom: top() + 500,
+		});
+	if (source === "wheel") hook.readerInput(-142);
+	else hook.keyDown("PageUp");
+	reach(hook, -2285);
+	if (ended) hook.emitInput("scrollend");
+	hook.flushFrames();
+	assert.equal(hook.widenCalls, 1);
+	const gap = delayed ? 7400 : 16;
+	now += gap;
+	t.mock.timers.tick(gap);
+	if (delayed) {
+		hook.flushFrames(12);
+		hook.bumpRowCount(0);
+	}
+	const snapshot = hook.layout.captureMutation(true);
+	hook.layout.begin();
+	hook.setScrollHeight(2470 + growth);
+	hook.setHiddenRows(0);
+	snapshot.commit();
+	hook.layout.commit();
+	assert.equal(top(), 120);
+	assert.deepEqual(hook.writes, []);
+	return { hook, top };
+}
+
+for (const source of ["wheel", "PageUp"]) {
+	for (const [order, delayed, ended] of [
+		["commit", true, true],
+		["scroll", true, true],
+		["scrollend", true, true],
+		["commit", false, false],
+		["scroll", false, false],
+		["scrollend", false, false],
+		["scroll", false, true],
+		["scrollend", false, true],
+	]) {
+		for (const step of [12, 5788]) {
+			test(`split prepend: ${source}, ${order} first, delayed=${delayed}, ended=${ended}, ${step}px`, (t) => {
+				const { hook, top } = splitPrepend(t, source, delayed, ended);
+				hook.setScrollTop(-2285 - step);
+				if (order !== "commit") hook.scrollEvent();
+				if (order === "scrollend") hook.emitInput("scrollend");
+				hook.layout.begin();
+				hook.bumpRowCount(0);
+				hook.layout.commit();
+				assert.equal(top(), step === 12 ? 132 : 120, "before paint");
+				if (order === "commit") hook.scrollEvent();
+				hook.emitInput("scrollend");
+				assert.deepEqual(hook.writes, step === 12 ? [] : [-2285]);
+				assert.equal(hook.layout.heldId(), "held-row");
+			});
+		}
+	}
+}
+
+for (const [reason, invalidate] of [
+	["wheel", (hook) => hook.readerInput(-100)],
+	["pointer", (hook) => hook.pointerDown()],
+	["touch", (hook) => hook.emitInput("touchmove")],
+	["key", (hook) => hook.keyDown("PageUp")],
+	["navigation", (hook) => hook.layout.retainNavigation()()],
+	["session", (hook) => hook.setSessionKey("next-synthetic")],
+	[
+		"resize",
+		(hook) => {
+			hook.setClientHeight(180);
+			hook.triggerResize();
+			hook.setClientHeight(184);
+		},
+	],
+	["partial travel", (hook) => reach(hook, -2297)],
+]) {
+	test(`split prepend: ${reason} retires the old origin`, (t) => {
+		const { hook } = splitPrepend(t, "wheel", true);
+		invalidate(hook);
+		reach(hook, -8073);
+		hook.bumpRowCount(0);
+		assert.deepEqual(hook.writes, []);
+	});
+}
+
+test("split prepend: a small insertion cannot own a later step", (t) => {
+	const { hook, top } = splitPrepend(t, "wheel", true, true, 22);
+	reach(hook, -2307);
+	hook.bumpRowCount(0);
+	assert.equal(top(), 142);
+	assert.deepEqual(hook.writes, []);
+});
+
 test("a queued landing over a spacer adopts only the newly mounted passage", (t) => {
 	const hook = mountHook({
 		...START_OPTIONS,
@@ -895,6 +1334,53 @@ test("a reveal re-clamp at both walls is corrected before paint, but further tra
 			hook.bumpRowCount(0); // a subsequent render must not undo the real step
 			assert.equal(hook.scrollTop, step === 24 ? -5598 : -5610);
 			assert.equal(hook.widenCalls, 1);
+		});
+	}
+});
+
+test("a delayed history wall follows the keyed passage through a concurrent wrap, not partial travel", async (t) => {
+	for (const [step, dispatchFirst] of [
+		[5788, false],
+		[5788, true],
+		[12, false],
+		[12, true],
+	]) {
+		await t.test(`${step}px, scroll first: ${dispatchFirst}`, (t) => {
+			let now = 9000;
+			t.mock.method(performance, "now", () => now);
+			const hook = mountHook({
+				...START_OPTIONS,
+				hiddenRows: 20,
+				clientHeight: 184,
+				scrollHeight: 2470,
+				scrollTop: -2143,
+			});
+			t.after(hook.close);
+			hook.readerInput(-142);
+			reach(hook, -2285); // one pixel short of the rounded history wall
+			hook.emitInput("scrollend");
+			hook.flushFrames();
+			assert.equal(hook.widenCalls, 1);
+			now += 7400;
+			const page = hook.layout.captureMutation(true);
+			hook.layout.begin();
+			assert.equal(hook.layout.heldId(), "held-row");
+			const row = hook.scroller.querySelector("[data-record-id]");
+			row.getBoundingClientRect = () => {
+				const top = 120 - 22 - 2285 - hook.scrollTop;
+				return { top, bottom: top + 100 };
+			};
+			hook.setScrollHeight(8258);
+			hook.setScrollTop(-2285 - step);
+			if (dispatchFirst) hook.scrollEvent();
+			hook.setHiddenRows(0);
+			page.commit();
+			hook.layout.commit();
+			hook.triggerResize();
+			if (!dispatchFirst) hook.scrollEvent();
+			hook.emitInput("scrollend");
+			assert.deepEqual(hook.writes, step === 5788 ? [-2307] : []);
+			assert.equal(hook.layout.heldId(), "held-row");
 		});
 	}
 });
