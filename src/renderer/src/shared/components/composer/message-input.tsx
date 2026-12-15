@@ -1300,6 +1300,10 @@ export type MessageInputProps = {
 	paneHasSession?: boolean;
 	/** Reserve the main conversation's metadata slots even before its readings arrive. */
 	reserveConversationChrome?: boolean;
+	/** Inert strip only, between local creation and the session's first snapshot. */
+	openingPreview?: CanonicalFrontendState | null;
+	/** The transcript and strip announce a sustained opening gap together. */
+	deferReconnectNotice?: boolean;
 	/**
 	 * The session's own readings — model, effort, context, spend — and the way
 	 * to open each one's picker.
@@ -2149,6 +2153,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			admissionSeamHonoured = false,
 			dictatedAwayDelivery = false,
 			sessionStatus,
+			openingPreview,
+			deferReconnectNotice,
 			onSlashCommand,
 			onSlashNote,
 			paneHasSession: propPaneHasSession,
@@ -11275,7 +11281,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								>
 									<SessionStatusStrip
 										composerPickerHost={composerPickerHost}
-										frontend={sessionStatus.frontend}
+										frontend={sessionStatus.frontend ?? openingPreview ?? null}
+										deferHeldLabel={deferReconnectNotice}
 										onCommand={sessionStatus.onCommand}
 										// The control dispatcher also exists while commands are offline.
 										// Consult its locale-scoped registry, not the draft or the model.
@@ -11287,7 +11294,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											)
 										}
 										effortEntities={sessionStatus.effortEntities}
-										draft={sessionStatus.draft}
+										draft={sessionStatus.draft || Boolean(openingPreview)}
 										onOpenDraftPicker={sessionStatus.onOpenDraftPicker}
 										draftResolution={sessionStatus.draftResolution}
 										held={sessionStatus.held}

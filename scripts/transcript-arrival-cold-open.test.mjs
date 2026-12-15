@@ -126,6 +126,7 @@ const bundle = await build({
 			'export { SideConversationPane } from "./src/renderer/src/features/chat/components/canvas/side-conversation-pane";',
 			'export { rightCanvasTabLabel } from "./src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip";',
 			'export { ChatPage } from "./src/renderer/src/features/chat/components/chat-page";',
+			'export { draftPreviewKey } from "./src/renderer/src/features/chat/draft-selection";',
 			'export { sendSideMessage, useFailedSideSends } from "./src/renderer/src/features/chat/side-conversations";',
 			'export { dispatchInterruptOnEscape } from "./src/renderer/src/features/chat/hooks/use-interrupt-on-escape";',
 			'export { FILES_CANVAS_TAB, registerRightCanvasOpenHandler } from "./src/renderer/src/shared/store/canvas-store";',
@@ -187,6 +188,7 @@ const {
 	SideConversationPane,
 	rightCanvasTabLabel,
 	ChatPage,
+	draftPreviewKey,
 	useFailedSideSends,
 	Route,
 	Routes,
@@ -2108,8 +2110,8 @@ test("a new chat's echo keeps its node and its arrival through the id being lear
 	);
 });
 
-test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
-	const { container, render } = await mount(t);
+async function mountOpeningTranscript(t) {
+	const pane = await mount(t);
 	window.api = {
 		desktop: {
 			request: async (req) => ({
@@ -2124,6 +2126,11 @@ test("the first send stays mounted when create replaces a warm draft bridge", as
 		},
 	};
 	t.after(() => Reflect.deleteProperty(window, "api"));
+	return pane;
+}
+
+test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
+	const { container, render } = await mountOpeningTranscript(t);
 	const warm = { ...FRONTEND, session_id: "aa1234567890" };
 	const draft = { pagingNewSession: true, pagingSessionId: null };
 	const bound = { ...draft, pagingSessionId: FRONTEND.session_id };
@@ -2150,14 +2157,61 @@ test("the first send stays mounted when create replaces a warm draft bridge", as
 	assert.equal(row.isConnected, false);
 });
 
-async function mountOpeningSend(t, sessionId) {
+test("only the known local opener can anchor a partial page", async (t) => {
+	const { container, render } = await mountOpeningTranscript(t);
+	const [earlier, first, reply] = recordsOf([
+		user("Earlier"),
+		user("Local"),
+		answer("Reply"),
+	]);
+	const page = async (list, expected, options = {}) => {
+		await render({
+			...props(FRONTEND, list),
+			pagingNewSession: true,
+			pagingSessionId: FRONTEND.session_id,
+			transcript: { ...transcriptOf(list), hasMore: true },
+			...options,
+		});
+		assert.equal(
+			container
+				.querySelector("[data-lo-transcript-content]")
+				.classList.contains("mb-auto"),
+			expected,
+		);
+		assert.ok(container.querySelector("[data-lo-older-history-slot] button"));
+	};
+	await page([first], false);
+	const pending = [{ ...first, local: true, provisional: true }];
+	await page(pending, true, {
+		transcript: {
+			...transcriptOf(pending),
+			openingSendId: first.id,
+			hasMore: true,
+		},
+	});
+	await page([first], true);
+	await page([first, reply], true);
+	await page([first, reply], false, { paintComplete: false });
+	await page([first, reply], false, {
+		restoredScroll: { pinned: false, id: first.id, offset: 0 },
+	});
+	await page([earlier, first, reply], false);
+	await page([first, reply], false);
+});
+
+async function mountOpeningSend(t, sessionId, { model, target } = {}) {
 	const cwd = "/work/first-send";
 	const caps = {
 		desktop_available: true,
-		features: { session_catalogue: 2, session_stream: 1, session_interrupt: 1 },
+		features: {
+			session_catalogue: 2,
+			session_stream: 1,
+			session_interrupt: 1,
+			...(model ? { draft_preview: 1, draft_selection: 1 } : {}),
+		},
 	};
 	const ok = (result) => ({ status: 200, body: { result } });
-	const create = Promise.withResolvers();
+	let create = Promise.withResolvers();
 	const posts = [];
 	let receive;
 	window.api = {
@@ -2192,7 +2246,7 @@ async function mountOpeningSend(t, sessionId) {
 	];
 	const initial = stores.map((s) => s.getState());
 	useCanonicalSessionsStore.setState({ cwd, fetchSessions: async () => {} });
-	useCanonicalSessionsStore.getState().stageDraft(undefined, true);
+	useCanonicalSessionsStore.getState().stageDraft(target, !target);
 	const Surface = () =>
 		h(
 			MemoryRouter,
@@ -2214,6 +2268,13 @@ async function mountOpeningSend(t, sessionId) {
 		Reflect.deleteProperty(window, "api");
 		stores.forEach((store, i) => store.setState(initial[i], true));
 	});
+	// Start from a resolved draft, independent of network or timer ordering.
+	if (model)
+		client.setQueryData(draftPreviewKey({ cwd, target }), {
+			epoch: "preview",
+			sequence: 0,
+			snapshot: { session_id: "", effective_model: model },
+		});
 	client.setQueryData(desktopKeys.capabilities, caps);
 	client.setQueryData(["server-health"], { online: true, snapshot: null });
 	client.setQueryData(["credentials"], { keys: [] });
@@ -2244,10 +2305,13 @@ async function mountOpeningSend(t, sessionId) {
 			),
 		);
 	};
-	const bind = () =>
-		run(() =>
-			create.resolve(ok({ session_id: sessionId, binding: { kind: "none" } })),
-		);
+	const bind = (id = sessionId) =>
+		run(() => {
+			create.resolve(
+				ok({ session_id: id, binding: target ?? { kind: "none" } }),
+			);
+			create = Promise.withResolvers();
+		});
 	const receipt = (response = ok({})) =>
 		run(() => posts.at(-1).receipt.resolve(response));
 	const deliver = (seq, type, payload) =>
@@ -2263,7 +2327,9 @@ async function mountOpeningSend(t, sessionId) {
 				}),
 			}),
 		);
-	const open = async () => {
+	const open = async (
+		history = { entries: [], has_more: false, cursor_missing: false },
+	) => {
 		await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
 		await deliver(2, "snapshot", {
 			frontend: {
@@ -2274,15 +2340,257 @@ async function mountOpeningSend(t, sessionId) {
 					epoch: "owner",
 					sequence: 2,
 					cwd: "/work/resolved",
+					...(model ? { effective_model: model } : {}),
+					...(target ? { active_team: target.name } : {}),
 					conversation_title: "Milestones",
 					live_events: [],
 				},
 			},
-			history: { entries: [], has_more: false, cursor_missing: false },
+			history,
 		});
 	};
 	return { container, run, press, bind, receipt, posts, deliver, open };
 }
+
+test("owner confirmation during first-send admission never unbinds the active panel", async (t) => {
+	const sessionId = "fee123abc459";
+	const { container, run, press, bind, posts, deliver, receipt, open } =
+		await mountOpeningSend(t, sessionId, {
+			target: { kind: "team", name: "reviewers" },
+		});
+	const adoption = Promise.withResolvers();
+	window.api.console = { adoptPending: () => adoption.promise };
+	t.after(() => adoption.resolve());
+	const text = "Review a new project";
+	await press(text);
+	const row = container.querySelector('[data-record-kind="user"]');
+	const log = container.querySelector("[data-lo-canonical-transcript]");
+	const field = container.querySelector('textarea[role="combobox"]');
+	const stable = () => {
+		assert.ok(
+			container.querySelector("[data-lo-canonical-transcript]") === log,
+		);
+		assert.ok(container.querySelector('[data-record-kind="user"]') === row);
+		assert.ok(container.querySelector('textarea[role="combobox"]') === field);
+	};
+	await bind();
+	await open();
+	const { activeDraftKey } = useCanonicalSessionsStore.getState();
+	const message = { id: posts[0].requestId, role: "user", content: [{ text }] };
+	// The stream can accept the send before HTTP returns. Hold the desktop
+	// console handoff across the receipt so the intermediate frame is observable.
+	await deliver(3, "event", { type: "message_start", message });
+	stable();
+	await receipt();
+	stable();
+	assert.equal(
+		useCanonicalSessionsStore.getState().drafts[activeDraftKey]?.sessionId,
+		sessionId,
+	);
+	await run(() => adoption.resolve());
+	const promoted = useCanonicalSessionsStore.getState();
+	assert.equal(promoted.activeSessionId, sessionId);
+	assert.equal(promoted.activeDraftKey, null);
+	assert.equal(promoted.drafts[activeDraftKey], undefined);
+	stable();
+});
+
+for (const confirmed of [true, false]) {
+	test(`a delayed console handoff preserves a fresh team draft when HTTP finishes ${confirmed ? "first" : "last"}`, async (t) => {
+		const sessionId = confirmed ? "fee123abc461" : "fee123abc462";
+		const nextId = confirmed ? "fee123abc463" : "fee123abc464";
+		const target = { kind: "team", name: "reviewers" };
+		const { run, press, bind, posts, deliver, receipt, open } =
+			await mountOpeningSend(t, sessionId, { target });
+		const adoption = Promise.withResolvers();
+		window.api.console = { adoptPending: () => adoption.promise };
+		t.after(() => adoption.resolve());
+		const state = useCanonicalSessionsStore.getState;
+		const text = "Review a new project";
+		await press(text);
+		await bind();
+		await open();
+		const message = {
+			id: posts[0].requestId,
+			role: "user",
+			content: [{ text }],
+		};
+		await deliver(3, "event", { type: "message_start", message });
+		if (confirmed) await receipt();
+
+		// Returning to this team moves the admitted request aside. Its former
+		// key now names a fresh draft, even if the next prompt is identical.
+		await run(() => state().stageDraft({ kind: "team", name: "away" }));
+		await run(() => state().stageDraft(target));
+		const active = state().activeDraftKey;
+		const fresh = state().drafts[active];
+		assert.equal(fresh.sessionId, undefined);
+		const inputs = useConversationInputStore.getState;
+		await run(() => inputs().setComposerText(active, "Fresh edits"));
+		await run(() => adoption.resolve());
+		if (!confirmed) await receipt();
+		assert.equal(state().activeDraftKey, active);
+		assert.equal(
+			inputs().inputByConversation[active]?.currentInput,
+			"Fresh edits",
+		);
+		assert.equal(
+			state().drafts[active]?.createRequestId,
+			fresh.createRequestId,
+		);
+		assert.ok(
+			!Object.values(state().drafts).some(
+				(draft) => draft.sessionId === sessionId,
+			),
+		);
+
+		await press(text);
+		await bind(nextId);
+		assert.equal(posts.length, 2);
+		assert.equal(posts[1].sessionId, nextId);
+		assert.notEqual(posts[1].requestId, posts[0].requestId);
+		await receipt();
+	});
+}
+
+test("a team's long opening prompt stays readable across binding and a one-frame stream handoff", async (t) => {
+	const model = {
+		provider: "openai",
+		model_id: "gpt-5",
+		display_name: "GPT-5",
+		reasoning: true,
+		reasoning_effort: "high",
+		reasoning_efforts: ["low", "medium", "high"],
+	};
+	const { container, run, press, bind, receipt, deliver, open } =
+		await mountOpeningSend(t, "fee123abc457", {
+			model,
+			target: { kind: "team", name: "reviewers" },
+		});
+	const pickers = () => container.querySelector(".composer-dock-pickers");
+	const strip = () => container.querySelector("[data-lo-session-strip-held]");
+	const log = () => container.querySelector("[data-lo-canonical-transcript]");
+	const user = () => container.querySelector('[data-record-kind="user"]');
+	const checkModel = () => {
+		assert.ok(pickers()?.textContent.includes("GPT-5"));
+		assert.ok(pickers()?.textContent.includes("High"));
+	};
+	checkModel();
+	const text = "Review all the following changes.\n".repeat(40).trim();
+	await press(text);
+	const row = user();
+	assert.ok(row?.matches("[data-lo-opening-echo].lo-transcript-arrival-rise"));
+	const stable = () => {
+		assert.ok(row === user(), "the opening prompt stays in place");
+		assert.ok(
+			container
+				.querySelector("[data-lo-transcript-content]")
+				.classList.contains("mb-auto"),
+		);
+		assert.ok(!log().textContent.includes("Reconnecting"));
+		assert.ok(!strip()?.textContent.includes("Last reading"));
+		checkModel();
+	};
+	stable();
+	await bind();
+	stable();
+	await receipt();
+	stable();
+	assert.ok(container.querySelector("[data-lo-session-strip-draft]"));
+	await open();
+	stable();
+	assert.ok(!container.querySelector("[data-lo-session-strip-draft]"));
+
+	// Exercise real gap handling, keeping the transport's stale qualification
+	// even while the two visible labels yield to the opening wait line.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		await deliver(3, "gap", {});
+		assert.ok(strip());
+		stable();
+		// A reconnect can page just the team context, invisible above the local
+		// prompt. History is still owed while the owner adopts the user's row.
+		const partial = {
+			entries: [
+				entry({
+					id: "test-context",
+					kind: "custom",
+					custom_type: "team_rederivation_notice",
+					role: "user",
+					content: [{ type: "text", text: "Internal context" }],
+				}),
+			],
+			has_more: true,
+			cursor_missing: false,
+		};
+		await open(partial);
+		assert.ok(!strip());
+		stable();
+		assert.ok(log().querySelector("[data-lo-older-history-slot] button"));
+		await run(() => t.mock.timers.tick(200));
+		stable();
+		await deliver(4, "gap", {});
+		stable();
+		await run(() => t.mock.timers.tick(200));
+		assert.ok(log().textContent.includes("Reconnecting"));
+		assert.ok(strip().textContent.includes("Last reading"));
+		await open(partial);
+		stable();
+	} finally {
+		t.mock.timers.reset();
+	}
+	const foot = () => container.querySelector("[data-lo-transcript-foot]");
+	assert.ok(foot().textContent.includes("waiting for the agent"));
+	const message = {
+		id: row.dataset.recordId,
+		role: "user",
+		content: [{ text }],
+	};
+	await deliver(5, "event", { type: "message_start", message });
+	stable();
+	await deliver(6, "frontend.update", {
+		epoch: "owner",
+		sequence: 6,
+		changes: { streaming: true },
+		job_trajectory_appends: {},
+		job_trajectory_replacements: [],
+	});
+	assert.ok(foot().textContent.includes("Thinking"));
+	stable();
+	assert.ok(log().querySelector("[data-lo-older-history-slot] button"));
+	await deliver(7, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [
+			{
+				id: "context",
+				role: "user",
+				custom_type: "team_rederivation_notice",
+				content: [{ text: "Internal context" }],
+			},
+			message,
+		],
+	});
+	stable();
+	assert.equal(log().querySelectorAll("[data-record-kind]").length, 1);
+	assert.ok(!log().textContent.includes("Internal context"));
+	await deliver(8, "event", {
+		type: "message_end",
+		message: {
+			id: "live-answer",
+			role: "assistant",
+			content: [{ text: "Review complete" }],
+			stop_reason: "stop",
+		},
+	});
+	stable();
+	await deliver(9, "gap", {});
+	assert.ok(
+		log().textContent.includes("Reconnecting"),
+		"ordinary gaps still speak immediately",
+	);
+	assert.ok(strip().textContent.includes("Last reading"));
+});
 
 test("a new chat keeps its prompt and directory from receipt through owner recovery", async (t) => {
 	const { container, run, press, bind, receipt, posts, deliver, open } =

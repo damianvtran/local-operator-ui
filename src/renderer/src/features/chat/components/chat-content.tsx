@@ -142,6 +142,7 @@ import {
 } from "../canonical/transcript-pane";
 import { useMentionedFiles } from "../canonical/use-mentioned-files";
 import { useSessionFiles } from "../canonical/use-session-files";
+import { useStaleIndicatorHold } from "../canonical/use-stale-indicator-hold";
 import { useUserAttachments } from "../canonical/use-user-attachments";
 import { attachmentRefusals } from "../canonical/user-attachments";
 import {
@@ -1242,6 +1243,40 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				}),
 			[queryClient],
 		);
+		// Only this pane’s opening request may bridge startup. A follow-up, a
+		// switch, or a gap without a visible prompt needs normal feedback.
+		const opening =
+			createdHere &&
+			canonical?.starting === true &&
+			Boolean(canonical.startingAfterId) &&
+			canonical.startingAfterId === canonical.view.transcript.records[0]?.id;
+		// A new subscription may re-open for a single frame before the owner
+		// answers. Inserting the reconnect line moves the entire transcript.
+		// Give both labels one short grace period, below the first retry delay.
+		// Keep the actual status, control gates and held descriptions immediate.
+		const openingGap = opening && canonical.view.status === "reconnecting";
+		const showOpeningGap = useStaleIndicatorHold(openingGap, 150);
+		const deferReconnectNotice = openingGap && !showOpeningGap;
+
+		// Creation retires the draft before the first snapshot. Bridge only the
+		// strip with the last committed preview, never a live command or a second
+		// session. A real reading or a failed connection retires it for good.
+		const preview = useRef<CanonicalFrontendState | null>(null);
+		const waitingForSnapshot =
+			opening &&
+			Boolean(sessionId) &&
+			canonical.view.status === "connecting" &&
+			!sessionStatus?.frontend &&
+			!canonical.view.missing &&
+			!canonical.view.failure;
+		useLayoutEffect(() => {
+			if (waitingForSnapshot) return;
+			preview.current =
+				opening && !sessionId && sessionStatus?.draftResolved
+					? sessionStatus.frontend
+					: null;
+		}, [opening, sessionId, sessionStatus, waitingForSnapshot]);
+
 		const chatContainerRef = useRef<HTMLDivElement>(null);
 		const canvasContainerRef = useRef<HTMLDivElement>(null);
 		/*
@@ -3079,6 +3114,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												onJumpToLatest={scrollToBottom}
 												isSmallView={isSmallView}
 												status={canonical.view.status}
+												deferReconnectNotice={deferReconnectNotice}
 												failure={canonical.view.failure}
 												/*
 												 * The reader's own question, and the same value the band
@@ -3667,6 +3703,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									sendError={sendError}
 									stopConfirmation={soundStopConfirmation}
 									sessionStatus={sessionStatus}
+									openingPreview={waitingForSnapshot ? preview.current : null}
+									deferReconnectNotice={deferReconnectNotice}
 									onSlashCommand={onSlashCommand}
 									onSlashNote={onSlashNote}
 									/*
