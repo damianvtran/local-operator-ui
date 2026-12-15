@@ -17,7 +17,7 @@
  *
  * AUTOPRESENT IS STILL UNFOCUSED, and that is fixed policy rather than a flag:
  * arrival shows the card without a focus call, a page focus/blur event or a
- * bounds change. Only `open()` — the shield's explicit click — may focus it.
+ * bounds change. Only `open()` — an explicit click — may focus it.
  * The page keeps typing and keeps its first responder while the card is shown.
  *
  * LIFETIME: one prewarmed child per host window; hidden AND detached rather than
@@ -49,7 +49,9 @@ import {
 } from "../../shared/browser-approvals-overlay";
 import { sanitizePaletteVars } from "../../shared/theme-engine/roles.mjs";
 import {
+	APPROVALS_CARD_MAX_WIDTH,
 	APPROVALS_CARD_MIN_HEIGHT,
+	APPROVALS_CARD_PAD,
 	type ApprovalsCardBounds,
 	type ApprovalsCardRect,
 	approvalsCardBoundsFor,
@@ -282,6 +284,8 @@ export class ApprovalsOverlayController {
 	private entries: ApprovalsCardModelInput["entries"];
 	private modelSeq: number;
 	private dismissed: Set<string>;
+	private preferredEntryId: string | null = null;
+	private closed = false;
 	private requesterLabels: Record<string, string>;
 	private palette: string | null;
 	/** The composed palette's role values; see `ApprovalsCardModel.paletteVars`. */
@@ -296,6 +300,7 @@ export class ApprovalsOverlayController {
 	private actionCounts: { dismissed: number; decided: number; dropped: number };
 	private pending: number;
 	private ready: boolean;
+	private measured = false;
 	private visible: boolean;
 	private failedReason: string | null;
 	private disposed: boolean;
@@ -415,7 +420,7 @@ export class ApprovalsOverlayController {
 	 *
 	 * This is the AUTO-PRESENT path: a non-empty queue shows the card without a
 	 * focus call, a focus event or a bounds change to the page. Only `open()`
-	 * (an explicit shield click) may focus it.
+	 * (an explicit shield, sidebar, or banner click) may focus it.
 	 */
 	setModel(input: {
 		entries: ApprovalsCardModelInput["entries"];
@@ -447,6 +452,14 @@ export class ApprovalsOverlayController {
 		if (input.requesterLabels) {
 			this.requesterLabels = { ...input.requesterLabels };
 		}
+		// A queued measurement or tab layout must not undo the shield's close.
+		// A genuinely new request, on the other hand, should auto-present.
+		if (
+			this.closed &&
+			input.entries.some((entry) => !this.isPendingEntry(entry.entryId))
+		) {
+			this.closed = false;
+		}
 		this.entries = input.entries;
 		this.actionError = null;
 		const model = approvalsCardModelFrom({
@@ -463,11 +476,14 @@ export class ApprovalsOverlayController {
 			focus: false,
 			busy: input.busy === true,
 			error: input.error ?? null,
+			preferredEntryId: this.preferredEntryId,
 			dismissed: this.dismissed,
 			notice: this.noticeModel(),
 		});
 		this.model = model;
 		this.pending = model.count;
+		if (this.preferredEntryId !== model.request?.entryId)
+			this.preferredEntryId = null;
 		// A dismissed id that has left the queue no longer needs remembering;
 		// pruning here is what lets the same entry id be presented again only if
 		// it is genuinely new, not because the set grew forever.
@@ -508,6 +524,7 @@ export class ApprovalsOverlayController {
 		if (this.disposed) return;
 		const entryId = next ? `native-passkey:${next.tabId}:${next.at}` : null;
 		if ((this.notice?.entryId ?? null) === entryId) return;
+		if (next) this.closed = false;
 		this.notice =
 			next && entryId ? { entryId, tabId: next.tabId, at: next.at } : null;
 		const model = approvalsCardModelFrom({
@@ -524,6 +541,7 @@ export class ApprovalsOverlayController {
 			focus: false,
 			busy: this.model?.busy === true,
 			error: this.actionError,
+			preferredEntryId: this.preferredEntryId,
 			dismissed: this.dismissed,
 			notice: this.noticeModel(),
 		});
@@ -567,12 +585,13 @@ export class ApprovalsOverlayController {
 	}
 
 	/**
-	 * Explicit open (the shield). Focus is handed to the card only when the host
+	 * Explicit open (shield or named recall). Focus is handed to the card only when the host
 	 * supplied `focusTarget`; an inactive/headless run still opens the card but
 	 * takes nothing.
 	 */
 	open(
 		input: {
+			entryId?: string;
 			focus?: boolean;
 			locale?: string;
 			dir?: "ltr" | "rtl";
@@ -613,7 +632,23 @@ export class ApprovalsOverlayController {
 		 * asking to see the queue again, so the presentation-only dismissals are
 		 * cleared and the oldest live request is shown.
 		 */
-		if (!this.model.request) {
+		if (input.entryId !== undefined) {
+			// The click carries only an opaque selection. Never trust it to add an
+			// entry or restore an expired one while the host expiry tick is pending.
+			const request = this.model.pending.find(
+				(entry) => entry.entryId === input.entryId,
+			);
+			if (!request || request.expiresAt <= Date.now()) return;
+			this.preferredEntryId = request.entryId;
+			this.dismissed.delete(request.entryId);
+			this.model = {
+				...this.model,
+				seq: ++this.modelSeq,
+				request,
+				reveal: true,
+				view: "request",
+			};
+		} else if (!this.model.request) {
 			this.dismissed.clear();
 			this.model = approvalsCardModelFrom({
 				seq: ++this.modelSeq,
@@ -629,16 +664,18 @@ export class ApprovalsOverlayController {
 				focus: false,
 				busy: false,
 				error: null,
+				preferredEntryId: this.preferredEntryId,
 				dismissed: this.dismissed,
 				notice: this.noticeModel(),
 			});
 			this.pending = this.model.count;
 		}
+		this.closed = false;
 		this.explicitOpen = true;
 		this.pendingFocus = input.focus !== false;
 		this.pushModel(false);
-		this.onChanged?.();
 		this.maybeShow();
+		this.onChanged?.();
 		// An explicit open follows a locale/width change; re-measure so the card is
 		// not stuck at the height it had while hidden (U minor).
 		if (this.ready) this.measureAndShow();
@@ -736,6 +773,7 @@ export class ApprovalsOverlayController {
 				focus: false,
 				busy: this.model.busy,
 				error: this.actionError,
+				preferredEntryId: this.preferredEntryId,
 				dismissed: this.dismissed,
 				notice: this.noticeModel(),
 			});
@@ -786,6 +824,7 @@ export class ApprovalsOverlayController {
 	/** Close without deciding (Close, Escape, or the shield's second click). */
 	close(reason = "close"): void {
 		if (this.disposed) return;
+		this.closed = true;
 		// A close ends the action too: a later context push must not resurrect the
 		// stale line from a click on a card that has already gone (round-3 minor).
 		this.actionError = null;
@@ -809,12 +848,16 @@ export class ApprovalsOverlayController {
 		if (!snapshot.chromeVisible || !snapshot.contentRect) {
 			// Route loss / a modal hiding browser chrome: the card is not on screen, so the
 			// shield must not keep claiming it is explicitly open.
+			const wasOpen = this.explicitOpen;
 			this.explicitOpen = false;
 			this.pendingFocus = false;
 			this.hide();
+			if (wasOpen) this.onChanged?.();
 			return;
 		}
+		const wasVisible = this.visible;
 		if (this.model && hasContent(this.model)) this.maybeShow();
+		if (wasVisible && this.explicitOpen && !this.visible) this.onChanged?.();
 	}
 
 	facts(): ApprovalsOverlayFacts {
@@ -854,7 +897,13 @@ export class ApprovalsOverlayController {
 	/** The chrome projection's view of the card. */
 	state(): { available: boolean; open: boolean; visible: boolean } {
 		return {
-			available: !this.disposed && this.failedReason === null,
+			// An explicit click must have an answer surface even during a cold
+			// load or a narrow-pane rebuild. Until the child actually attaches,
+			// expose the existing consent band rather than a dead, expanded shield.
+			available:
+				!this.disposed &&
+				this.failedReason === null &&
+				(!this.explicitOpen || this.visible),
 			// The shield button is a TOGGLE for the surface it opens, not a mirror of
 			// auto-present: `visible` is true whenever a request arrived and the card
 			// painted itself, and using that as `open` made the first shield click a
@@ -961,6 +1010,7 @@ export class ApprovalsOverlayController {
 				focus: false,
 				busy: this.model.busy,
 				error: this.actionError,
+				preferredEntryId: this.preferredEntryId,
 				dismissed: this.dismissed,
 				notice: this.noticeModel(),
 			});
@@ -990,6 +1040,7 @@ export class ApprovalsOverlayController {
 	/** Close the card's current entry without deciding it. */
 	private dismissEntry(entryId: string): void {
 		this.dismissed.add(entryId);
+		if (this.preferredEntryId === entryId) this.preferredEntryId = null;
 		// The stale line belongs to the action that failed, not to the next card
 		// this dismissal presents; setContext re-pushes `actionError`, so it must
 		// be cleared here as well as in close (round-3 minor).
@@ -1009,6 +1060,7 @@ export class ApprovalsOverlayController {
 			focus: false,
 			busy: false,
 			error: null,
+			preferredEntryId: this.preferredEntryId,
 			dismissed: this.dismissed,
 			notice: this.noticeModel(),
 		});
@@ -1103,6 +1155,7 @@ export class ApprovalsOverlayController {
 			this.failedReason !== null ||
 			!this.model ||
 			!hasContent(this.model) ||
+			this.closed ||
 			!this.layout.chromeVisible ||
 			!this.layout.contentRect
 		) {
@@ -1110,7 +1163,7 @@ export class ApprovalsOverlayController {
 			return;
 		}
 		this.ensureChild();
-		if (!this.view || !this.ready) return;
+		if (!this.view || !this.ready || !this.measured) return;
 		this.applyBounds();
 	}
 
@@ -1157,7 +1210,12 @@ export class ApprovalsOverlayController {
 				this.window.contentView.addChildView(view);
 			}
 			view.setVisible(true);
+			const wasFallback = this.explicitOpen && !this.visible;
 			this.visible = true;
+			if (wasFallback) {
+				this.onChanged?.();
+				this.focusIfPending();
+			}
 		} catch (error) {
 			this.fail(`bounds_apply_failed:${String(error)}`);
 		}
@@ -1303,15 +1361,20 @@ export class ApprovalsOverlayController {
 			// A replacement is created at the bounds it will occupy BEFORE its
 			// document loads; `setBounds` after load leaves the WebContents viewport
 			// at zero (measured on Electron 44.3.0).
+			// A zero-width prewarm is always discarded on first presentation:
+			// width changes require a fresh document. Size it for the normal
+			// card before detaching so only a genuinely narrow pane rebuilds.
+			const ring = this.opaque ? 0 : 2 * APPROVALS_CARD_PAD;
 			const initial = this.bounds?.view ?? {
 				x: 0,
 				y: 0,
-				width: 0,
-				height: 0,
+				width: APPROVALS_CARD_MAX_WIDTH + ring,
+				height: APPROVALS_CARD_MIN_HEIGHT + ring,
 			};
 			view.setBounds(initial);
 			this.hideNativeChild(view);
 			this.view = view;
+			this.measured = false;
 			this.ready = false;
 			const onFinish = () => {
 				this.ready = true;
@@ -1371,23 +1434,7 @@ export class ApprovalsOverlayController {
 		 */
 		const payload = this.modelPayload(false);
 		if (!payload) return;
-		/*
-		 * A measurement with no width is not the card's height: at 0 DIP the
-		 * text wraps word by word and reports ~150 DIP, which is neither the
-		 * rendered card nor a usable input to the formula. The child is created
-		 * at zero bounds only until the first show, and `applyBounds` rebuilds
-		 * it at its real bounds before that replacement document loads — so the
-		 * first trustworthy measurement is the one taken there.
-		 */
-		if (view.getBounds().width <= 0) {
-			// A provisional zero-width child still needs the model for the moment it
-			// is rebuilt at real bounds; the combined read below waits for a width.
-			void view.webContents
-				.executeJavaScript(`window.__approvalsCard?.setModel(${payload})`)
-				.catch(() => {});
-			this.maybeShow();
-			return;
-		}
+		const seq = this.model?.seq;
 		/*
 		 * Wait for the card's own layout before reading it. `did-finish-load` can
 		 * fire while the external stylesheet is still applying; an early read once
@@ -1395,7 +1442,11 @@ export class ApprovalsOverlayController {
 		 */
 		const measured = view.webContents.executeJavaScript(
 			`new Promise((resolve) => {
-				window.__approvalsCard?.setModel(${payload});
+				if (!window.__approvalsCard?.setModel ||
+					(${Boolean(this.preloadPath)} && typeof window.approvalsCard?.decide !== 'function')) {
+					throw new Error('approvals bridge unavailable');
+				}
+				window.__approvalsCard.setModel(${payload});
 				const read = () => {
 					const el = document.getElementById('approvals-card');
 					if (!el) { resolve(0); return; }
@@ -1420,7 +1471,7 @@ export class ApprovalsOverlayController {
 				/*
 				 * A timer, not requestAnimationFrame: the probe's window is HIDDEN,
 				 * and an occluded window does not run animation frames, so an rAF
-				 * gate never fires and the measurement falls to the 1500ms zero.
+				 * gate need not fire.
 				 * setModel ran in this same task, so the next task reads the
 				 * painted model.
 				 */
@@ -1429,24 +1480,28 @@ export class ApprovalsOverlayController {
 				else addEventListener('load', afterPaint, { once: true });
 			})`,
 		);
-		const timer = new Promise<number>((resolve) => {
-			setTimeout(() => resolve(0), 1500);
-		});
-		void Promise.race([measured, timer])
+		// A slow detached renderer can answer after the former 1.5 s race.
+		// Dropping its real answer stranded the buttons below a 96 DIP card.
+		// Until it answers, keep the explicit-open DOM fallback actionable.
+		void measured
 			.then((height: unknown) => {
 				/*
 				 * A rebuild replaces the child while its measurement may still be
 				 * in flight; that measurement describes a document this controller
 				 * no longer shows, and must not resize the new one.
 				 */
-				if (this.view !== view) return;
+				if (this.view !== view || this.model?.seq !== seq) return;
+				if (!this.model || !hasContent(this.model)) return;
 				if (
-					typeof height === "number" &&
-					Number.isFinite(height) &&
-					height > 0
+					typeof height !== "number" ||
+					!Number.isFinite(height) ||
+					height <= 0
 				) {
-					this.naturalHeight = height;
+					this.fail("invalid_card_height");
+					return;
 				}
+				this.naturalHeight = height;
+				this.measured = true;
 				this.maybeShow();
 				this.focusIfPending();
 			})
@@ -1456,7 +1511,6 @@ export class ApprovalsOverlayController {
 				if (this.view !== view) return;
 				this.fail(`measure_failed:${String(error)}`);
 			});
-		this.maybeShow();
 	}
 
 	/**
@@ -1484,6 +1538,9 @@ export class ApprovalsOverlayController {
 	}
 
 	private pushModel(focus: boolean): void {
+		// did-finish-load always pushes the latest model. Queuing earlier
+		// snapshots during navigation can replay a superseded request.
+		if (!this.ready) return;
 		const view = this.view;
 		const payload = this.modelPayload(focus);
 		if (!view || !payload || view.webContents.isDestroyed()) return;

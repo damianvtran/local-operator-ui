@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { build as viteBuild } from "vite";
 import { loadPalettes } from "./palette-source.mjs";
+import { approvalsCataloguePlugin } from "./vite-plugins/approvals-catalogue.ts";
 
 /*
  * THE CARD DOCUMENT'S OWN RULES, driven through its real `main.ts`.
@@ -35,6 +38,7 @@ const bundle = await build({
 });
 const code = bundle.outputFiles[0].text;
 
+const RAW_KEY = /ui\.(browser|common)\./;
 const open = [];
 after(() => {
 	for (const dom of open) dom.window.close();
@@ -65,7 +69,7 @@ const modelOf = (seq, pending, extra = {}) => ({
 	...extra,
 });
 
-function mount() {
+function mount(script = code) {
 	const dom = new JSDOM(html, {
 		runScripts: "outside-only",
 		pretendToBeVisual: true,
@@ -77,7 +81,7 @@ function mount() {
 		dismiss: (payload) => calls.push(["dismiss", { ...payload }]),
 		decide: (payload) => calls.push(["decide", { ...payload }]),
 	};
-	dom.window.eval(code);
+	dom.window.eval(script);
 	const doc = dom.window.document;
 	// Load the real stylesheet too: DOM hidden=true alone missed the authored
 	// display:flex override. jsdom proves computed visibility, not native rects.
@@ -97,6 +101,88 @@ const decisionButtons = (doc) => [
 	doc.getElementById("approvals-allow-once"),
 	...doc.querySelectorAll("#approvals-secondary button"),
 ];
+
+test("the production card drops the full catalogue and renders the same consent copy in every locale", async () => {
+	const result = await viteBuild({
+		configFile: false,
+		logLevel: "silent",
+		plugins: [approvalsCataloguePlugin()],
+		build: {
+			write: false,
+			lib: {
+				entry: resolve("src/renderer/src/approvals-overlay/main.ts"),
+				formats: ["iife"],
+				name: "Card",
+			},
+		},
+	});
+	const chunk = [result]
+		.flat()[0]
+		.output.find((entry) => entry.type === "chunk");
+	const modules = Object.keys(chunk.modules);
+	assert.ok(modules.includes("\0approvals-catalogue"));
+	assert.equal(
+		modules.some((id) => id.endsWith("/keys.gen.ts")),
+		false,
+	);
+	const ordinary = mount();
+	const sliced = mount(chunk.code);
+	const tags = readdirSync("src/i18n/catalogues", { withFileTypes: true })
+		.filter((dir) => dir.isDirectory())
+		.map((dir) => dir.name);
+	for (const locale of [...tags, "fr-FR", "ur-PK"]) {
+		for (const count of [1, 2]) {
+			const pending = [
+				req("a", { requester: "", broadKey: "a.example" }),
+				req("b"),
+			].slice(0, count);
+			const model = modelOf(count, pending, {
+				locale,
+				error: count === 1 ? "stale" : "unavailable",
+				notice:
+					count === 1
+						? null
+						: { entryId: "native-passkey:1:1", kind: "native_passkey" },
+			});
+			ordinary.push(model);
+			sliced.push(model);
+			assert.equal(
+				sliced.doc.body.textContent,
+				ordinary.doc.body.textContent,
+				`${locale} x${count}`,
+			);
+			assert.doesNotMatch(sliced.doc.body.textContent, RAW_KEY);
+		}
+	}
+});
+
+test("named recall leaves Review all and overrides a local pick once, even without a focus handoff", () => {
+	const { dom, doc, calls, push } = mount();
+	const pending = [req("a"), req("b")];
+	push(modelOf(1, pending));
+	click(dom, doc.getElementById("approvals-review"));
+	click(dom, doc.querySelectorAll("#approvals-rows button")[1]);
+	click(dom, doc.getElementById("approvals-review"));
+	const recall = modelOf(2, pending, { reveal: true, focus: false });
+	push(recall);
+	assert.equal(
+		doc.getElementById("approvals-origin").textContent,
+		"https://a.example",
+	);
+	assert.equal(doc.getElementById("approvals-request").hidden, false);
+	assert.ok(
+		decisionButtons(doc).every((button) => button.disabled),
+		"site swap remains guarded",
+	);
+	click(dom, doc.getElementById("approvals-review"));
+	push(recall);
+	assert.equal(
+		doc.getElementById("approvals-list").hidden,
+		false,
+		"measurement replay is not another click",
+	);
+	assert.deepEqual(calls, []);
+});
 
 test("a first paint is answerable at once, and a click decides through the one channel", () => {
 	const { dom, doc, calls, push } = mount();

@@ -462,9 +462,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * states cannot disagree.
 	 */
 	const nativeApprovalsCard = state?.approvalsCard;
-	const approvalsOpen = nativeApprovalsCard?.available
-		? Boolean(nativeApprovalsCard.open) || approvalsDialogOpen
-		: dockOpen;
+	const approvalsOpen =
+		Boolean(nativeApprovalsCard?.open) ||
+		(nativeApprovalsCard?.available ? approvalsDialogOpen : dockOpen);
 	/*
 	 * THE CARD'S LOCALE FOLLOWS THE APP, INCLUDING WHEN IT AUTO-PRESENTS (U5).
 	 * The renderer is the only side that resolves the locale, so it pushes the
@@ -935,16 +935,22 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 */
 	const openApprovalsRoute = useCallback(
 		(source: "toolbar" | "menu"): boolean => {
+			// During a cold open the band answers immediately. A second shield
+			// press still closes that pending open, rather than opening the dock.
+			if (
+				source === "toolbar" &&
+				queue.count > 0 &&
+				nativeApprovalsCard?.open
+			) {
+				void window.api?.browser.closeApprovalsCard();
+				return false;
+			}
 			if (!nativeApprovalsCard?.available) {
 				const opening = !dockOpen;
 				setDockOpen(opening);
 				return opening;
 			}
 			if (source === "toolbar" && queue.count > 0) {
-				if (nativeApprovalsCard.open) {
-					void window.api?.browser.closeApprovalsCard();
-					return false;
-				}
 				const cardLocale = currentLocale();
 				void window.api?.browser.openApprovalsCard({
 					locale: cardLocale,

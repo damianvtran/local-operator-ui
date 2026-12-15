@@ -259,6 +259,11 @@ test("controller: hidden startup loads detached and hide/reshow preserves the re
 		await waitFor(() => controller.facts().visible, "ready card presentation");
 		const shown = children.at(-1);
 		assert.ok(shown);
+		assert.equal(
+			shown,
+			warm,
+			"a full-width card must reuse its detached prewarm",
+		);
 		assert.equal(shown.visible, true);
 		controller.setModel({ entries: [] });
 		assert.deepEqual(children, []);
@@ -1716,6 +1721,85 @@ async function presentedController(extra = {}) {
 	);
 	return { controller, children, changes: () => changed };
 }
+
+test("a cold explicit open uses the band until measured; a late read cannot reopen a closed shield", async () => {
+	const { controller, children, changes } = await presentedController();
+	try {
+		controller.open();
+		const layout = {
+			presented: true,
+			chromeVisible: true,
+			contentRect: rect(0, 0, 264, 600),
+			revision: 2,
+		};
+		const before = changes();
+		controller.onLayout(layout);
+		const replacement = mod.electron.focusState.views.at(-1);
+		const read = Promise.withResolvers();
+		const measured = Promise.withResolvers();
+		const exec = replacement.webContents.executeJavaScript;
+		replacement.webContents.executeJavaScript = (script) => {
+			if (!script.includes("approvals-card")) return exec(script);
+			measured.resolve();
+			return read.promise;
+		};
+		await measured.promise;
+		assert.ok(changes() > before);
+		assert.deepEqual(controller.state(), {
+			available: false,
+			open: true,
+			visible: false,
+		});
+		assert.equal(children.length, 0);
+		controller.close();
+		read.resolve(354);
+		await read.promise;
+		controller.onLayout(layout);
+		assert.equal(controller.state().visible, false);
+		controller.open();
+		assert.equal(controller.state().available, true);
+		assert.equal(controller.state().visible, true);
+		assert.equal(controller.facts().bounds.card.height, 354);
+	} finally {
+		controller.dispose();
+	}
+});
+
+test("explicit recall targets one live request, including a dismissed row, without changing FIFO or granting", async () => {
+	const { controller, children } = await presentedController();
+	try {
+		controller.setModel({ entries: entries(3) });
+		const child = children.at(-1);
+		const id = "entry-1";
+		controller.open({ entryId: id });
+		assert.equal(controller.facts().requestEntryId, id);
+		controller.setContext({ locale: "fr" });
+		assert.equal(controller.facts().requestEntryId, id);
+		mod.emitIpc(
+			"browser-approvals-card-dismiss",
+			{ sender: child.webContents, senderFrame: child.webContents.mainFrame },
+			{ seq: controller.facts().seq, entryId: id },
+		);
+		assert.equal(controller.facts().requestEntryId, "entry-0");
+		controller.open({ entryId: id });
+		assert.equal(controller.facts().requestEntryId, id);
+		controller.close();
+		controller.open({ entryId: "gone" });
+		assert.equal(
+			controller.state().open,
+			false,
+			"a stale click must not open another request",
+		);
+		controller.setModel({
+			entries: [{ ...entries(1)[0], expiresAt: Date.now() - 1 }],
+		});
+		controller.open({ entryId: "entry-0" });
+		assert.equal(controller.state().open, false);
+		assert.equal(controller.facts().actions.decided, 0);
+	} finally {
+		controller.dispose();
+	}
+});
 
 test("M1: a did-fail-load after construction latches the card off and pushes the projection", async () => {
 	const { controller, children, changes } = await presentedController();

@@ -7,6 +7,7 @@ import {
 	externalizeDepsPlugin,
 } from "electron-vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { approvalsCataloguePlugin } from "./scripts/vite-plugins/approvals-catalogue";
 import { desktopProxyPlugin } from "./scripts/vite-plugins/desktop-proxy";
 import { voicePageVadPlugin } from "./scripts/vite-plugins/voice-page-vad";
 import { replaceBackendConfigPlugin } from "./scripts/vite-plugins/replace-backend-config";
@@ -131,6 +132,7 @@ const rendererConfig = {
 			react(),
 			tailwindcss(),
 			tsconfigPaths(),
+			approvalsCataloguePlugin(),
 			desktopProxyPlugin(),
 			voicePageVadPlugin(),
 		],

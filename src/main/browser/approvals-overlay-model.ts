@@ -157,6 +157,8 @@ export interface ApprovalsCardModelInput {
 	error?: unknown;
 	/** Entry ids the operator dismissed; presentation-only, never persisted. */
 	dismissed?: ReadonlySet<string>;
+	/** Explicit sidebar selection, without reordering the live queue. */
+	preferredEntryId?: string | null;
 	/** Display labels keyed by the queue's `requesterSessionId`, pushed by the app. */
 	requesterLabels?: Readonly<Record<string, string>>;
 	/** The app's exact palette name; null/absent means the mode default. */
@@ -180,9 +182,8 @@ function modelDirection(value: unknown): "ltr" | "rtl" {
 }
 
 /**
- * Build the model the controller pushes. `request` is the oldest live entry the
- * operator has not dismissed; the rest of the queue rides in `pending` so the
- * card's "Review all" is a local view change.
+ * Without an explicit pick, `request` is the oldest undismissed entry. The full
+ * queue stays in FIFO order so "Review all" remains a local view change.
  */
 export function approvalsCardModelFrom(
 	input: ApprovalsCardModelInput,
@@ -194,7 +195,13 @@ export function approvalsCardModelFrom(
 		if (request) pending.push(request);
 	}
 	const request =
-		pending.find((entry) => !input.dismissed?.has(entry.entryId)) ?? null;
+		pending.find(
+			(entry) =>
+				entry.entryId === input.preferredEntryId &&
+				!input.dismissed?.has(entry.entryId),
+		) ??
+		pending.find((entry) => !input.dismissed?.has(entry.entryId)) ??
+		null;
 	const model: ApprovalsCardModel = {
 		v: 1,
 		seq: Number.isInteger(input.seq) && input.seq >= 0 ? input.seq : 0,
