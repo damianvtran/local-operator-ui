@@ -1,0 +1,370 @@
+import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
+import {
+	emptyTranscriptionMessage,
+	isTransientTranscriptionFailure,
+	transcriptionFailureMessage,
+	transcriptionFailureRowMessage,
+} from "@shared/api/local-operator/transcription-failure";
+import { apiConfig } from "@shared/config/api-config";
+import { setDictationActive } from "@shared/hooks/use-speech-to-text-manager";
+import { t } from "@shared/i18n";
+import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+
+/**
+ * A take belongs to a single mounted draft. Hosts supply only a draft writer:
+ * neither the chat composer's send intent nor any global key binding belongs
+ * here. Team Bridge registers its hold separately; ask fields are click-only.
+ *
+ * THE ATTEMPT IS ITS OWN IDENTITY, and that is the one non-obvious rule here.
+ * A push-to-talk release can land while `getUserMedia` is still resolving. If
+ * the release only marked a flag, a resolving stream could start a recorder
+ * nobody can end - a live microphone with no control on screen. So a release
+ * ABANDONS the attempt (the ref goes null) and the resolving arm discards a
+ * stream whose attempt is no longer the ref's.
+ */
+
+/**
+ * The minimum take, in milliseconds: below it the capture is the tail of a
+ * press that was never speech (a modifier tap, a hold released before the
+ * recorder came up). Discarded AFTER the fact rather than by delaying every
+ * real recording behind a hold timer.
+ */
+export const MIN_DICTATION_CLIP_MS = 250;
+
+export type DraftDictation = {
+	/** The recorder is running: the strip is up and the field takes no keys. */
+	isRecording: boolean;
+	/** The microphone is still being acquired: said out loud, never silent. */
+	isPreparing: boolean;
+	/** A take is in flight to the transcription service. */
+	isTranscribing: boolean;
+	/**
+	 * The take outlived a failure that time can fix, so the bytes are offered
+	 * back; `null` when there is nothing to offer.
+	 */
+	failure: string | null;
+	/**
+	 * The active microphone stream, lent read-only to the live waveform while
+	 * recording. `useDraftDictation` remains the sole owner of track stops;
+	 * `null` outside an active recording.
+	 */
+	stream: MediaStream | null;
+	/** Begin a take (the mic's press, or the push-to-talk hold's start). */
+	start: () => Promise<void>;
+	/** The hold contract's release (`release` keeps the take, `abort` drops it). */
+	stop: (reason?: "release" | "abort") => void;
+	/** End the take and transcribe it. */
+	confirm: () => void;
+	/** End the take and discard it, keeping no bytes. */
+	cancel: () => void;
+	/** Send the retained take again. */
+	retry: () => void;
+};
+
+export function useDraftDictation(args: {
+	/** Unique to this mounted control, even across simultaneous ask surfaces. */
+	id: string;
+	/** The composer accepts input, and the account can transcribe at all. */
+	canRecord: boolean;
+	/** Where a finished transcript goes: the host's own draft writer. */
+	onTranscript: (text: string) => void;
+}): DraftDictation {
+	const { id, canRecord, onTranscript } = args;
+	const [isPreparing, setIsPreparing] = useState(false);
+	const [isRecording, setIsRecording] = useState(false);
+	const [isTranscribing, setIsTranscribing] = useState(false);
+	const [failure, setFailure] = useState<string | null>(null);
+	const [stream, setStream] = useState<MediaStream | null>(null);
+
+	/*
+	 * THE TAKE IN FLIGHT: the attempt (which may exist before a recorder does),
+	 * the recorder that attempt produced, its chunks, and the retained bytes a
+	 * failed transcription may offer back.
+	 */
+	const attempt = useRef<{ startedAt: number | null } | null>(null);
+	const recorder = useRef<MediaRecorder | null>(null);
+	const retained = useRef<Blob | null>(null);
+	/*
+	 * THE BURST BELONGS TO THIS COMPOSER: a second transcription supersedes the
+	 * first, and an unmount aborts rather than applying words to a box nobody is
+	 * looking at.
+	 */
+	const burst = useRef<AbortController | null>(null);
+
+	/*
+	 * The callback rides a ref so an inline host closure cannot re-create the
+	 * transcription path (and re-fire a retained take) on every render.
+	 */
+	const onTranscriptRef = useRef(onTranscript);
+	useLayoutEffect(() => {
+		onTranscriptRef.current = onTranscript;
+	});
+
+	const transcribe = useCallback(async (blob: Blob) => {
+		burst.current?.abort();
+		const controller = new AbortController();
+		burst.current = controller;
+		retained.current = blob;
+		try {
+			setIsTranscribing(true);
+			const response = await TranscriptionApi.createTranscriptionWithRetry(
+				apiConfig.baseUrl,
+				{ file: new File([blob], "recording.webm", { type: "audio/webm" }) },
+				{
+					signal: controller.signal,
+					/*
+					 * The retry is written down where support looks: "the hop was
+					 * tried three times" is the fact that separates a transient fault
+					 * from a refusal when both wear the same sentence on screen.
+					 */
+					onRetry: ({ attempt: n, total, delayMs, error }) => {
+						console.warn(
+							`Transcription attempt ${n}/${total} failed with a transient upstream fault; retrying in ${delayMs} ms.`,
+							error,
+						);
+					},
+				},
+			);
+			// A transport can finish even after a switch or Escape aborted this take.
+			if (controller.signal.aborted) return;
+			if (response.result?.text) {
+				onTranscriptRef.current(response.result.text);
+			} else {
+				/*
+				 * A SUCCESSFUL, EMPTY TRANSCRIPT IS SAID OUT LOUD: the strip
+				 * disappearing in silence reads as a gesture that did not work. Info
+				 * rather than error - the request succeeded, the take held no speech.
+				 */
+				showInfoToast(emptyTranscriptionMessage());
+			}
+			retained.current = null;
+			setFailure(null);
+		} catch (error) {
+			// An aborted burst is not a failure to report: the surface that owned
+			// it is gone, or a newer take replaced it.
+			if (controller.signal.aborted) return;
+			console.error("Error transcribing audio:", error);
+			/*
+			 * THE TAKE STAYS WHEN TIME COULD FIX IT: a transient upstream fault is
+			 * the class where sending the same bytes again is an action a person
+			 * can take, so the row offers it. A refusal keeps the old behaviour -
+			 * re-sending a decision cannot change it.
+			 */
+			if (isTransientTranscriptionFailure(error)) {
+				setFailure(transcriptionFailureRowMessage(error));
+			} else {
+				setFailure(null);
+				retained.current = null;
+				showErrorToast(transcriptionFailureMessage(error));
+			}
+		} finally {
+			if (burst.current === controller) {
+				burst.current = null;
+				setIsTranscribing(false);
+			}
+		}
+	}, []);
+
+	// stop() queues a final dataavailable and stop event. A change of question
+	// in that gap must release the track *and* invalidate the queued callback.
+	const discard = useCallback(() => {
+		attempt.current = null;
+		const live = recorder.current;
+		recorder.current = null;
+		if (live) {
+			live.onstop = null;
+			if (live.state !== "inactive") live.stop();
+			for (const track of live.stream?.getTracks() ?? []) track.stop();
+		}
+		burst.current?.abort();
+		burst.current = null;
+		retained.current = null;
+	}, []);
+	useLayoutEffect(() => discard, [discard]);
+
+	const cancel = useCallback(() => {
+		discard();
+		setIsPreparing(false);
+		setIsRecording(false);
+		setStream(null);
+		setIsTranscribing(false);
+		setFailure(null);
+	}, [discard]);
+
+	const settle = useCallback(
+		(reason: "release" | "abort") => {
+			const live = recorder.current;
+			const startedAt = attempt.current?.startedAt;
+			if (!live || startedAt == null) return;
+			if (
+				reason === "abort" ||
+				performance.now() - startedAt < MIN_DICTATION_CLIP_MS
+			) {
+				cancel();
+				return;
+			}
+			attempt.current = null;
+			// Own Enter continuously through the asynchronous stop → request handoff.
+			setIsTranscribing(true);
+			setIsRecording(false);
+			setStream(null);
+			if (live.state !== "inactive") live.stop();
+		},
+		[cancel],
+	);
+
+	const stop = useCallback(
+		(reason: "release" | "abort" = "release") => {
+			const live = attempt.current;
+			if (!live) return;
+			if (live.startedAt === null) {
+				/*
+				 * THE RELEASE INSIDE THE ACQUISITION ABANDONS THE ATTEMPT: nulling
+				 * the ref is what makes the resolving arm discard its stream, and
+				 * the acknowledgment ends now rather than when the promise lands -
+				 * a cancel that leaves the ring up for another 800 ms reads as a
+				 * key that did not work.
+				 */
+				attempt.current = null;
+				setIsPreparing(false);
+				setStream(null);
+				return;
+			}
+			settle(reason);
+		},
+		[settle],
+	);
+
+	const start = useCallback(async () => {
+		/*
+		 * The button's own gate, the hold contract's, and the manager's: this
+		 * callback is reachable without any control's `disabled` being consulted.
+		 */
+		if (!canRecord || attempt.current || recorder.current || isTranscribing)
+			return;
+		if (!navigator?.mediaDevices?.getUserMedia) {
+			console.error("This runtime exposes no MediaRecorder");
+			/* Not "your browser": this is a desktop app, and the person reading
+			   this did not choose a browser and cannot change it. */
+			showErrorToast(
+				t("ui.canvas.inline_edit.dictation_is_not_available_on_this_device"),
+			);
+			return;
+		}
+		const mine: { startedAt: number | null } = { startedAt: null };
+		attempt.current = mine;
+		/*
+		 * THE PRESS'S OWN FRAME: set before the first `await`, so the
+		 * acknowledgment is committed in the click's own frame. The acquisition
+		 * stays as long as it is (830 ms to over 2.6 s cold) but is no longer
+		 * silent.
+		 */
+		setIsPreparing(true);
+		let granted: MediaStream | undefined;
+		try {
+			const mediaStream = await navigator.mediaDevices.getUserMedia({
+				audio: true,
+			});
+			/*
+			 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT. An identity
+			 * check rather than a flag: a released attempt nulls the ref, and a
+			 * stream nothing owns is stopped here - an orphan recorder is a live
+			 * microphone nothing can end.
+			 */
+			if (attempt.current !== mine) {
+				for (const track of mediaStream.getTracks()) track.stop();
+				return;
+			}
+			granted = mediaStream;
+			const live = new MediaRecorder(mediaStream);
+			recorder.current = live;
+			const chunks: Blob[] = [];
+			live.ondataavailable = (event) => {
+				if (event.data.size > 0) chunks.push(event.data);
+			};
+			live.onstop = () => {
+				if (recorder.current !== live) return;
+				recorder.current = null;
+				attempt.current = null;
+				const take = new Blob(chunks, { type: "audio/webm" });
+				for (const track of mediaStream.getTracks()) track.stop();
+				// The device itself may have ended the recording.
+				setIsRecording(false);
+				setStream(null);
+				// A new take supersedes any offer to resend the last one.
+				setFailure(null);
+				void transcribe(take);
+			};
+			live.start();
+			mine.startedAt = performance.now();
+			// One commit: the acknowledgment is replaced by the recording state and
+			// its borrowed stream arrives in the same render, never a frame apart.
+			setIsPreparing(false);
+			setIsRecording(true);
+			setStream(mediaStream);
+		} catch (error) {
+			// Construction or start() can fail AFTER permission was granted.
+			for (const track of granted?.getTracks() ?? []) track.stop();
+			/*
+			 * THE SAME OWNERSHIP GUARD AS THE RESOLVE ARM: a refusal belongs to
+			 * the press that asked for it, so an abandoned attempt's rejection
+			 * must not clear the ref its SUCCESSOR put there.
+			 */
+			if (attempt.current !== mine) return;
+			recorder.current = null;
+			attempt.current = null;
+			setIsPreparing(false);
+			setStream(null);
+			console.error("Error accessing microphone:", error);
+			showErrorToast(
+				t(
+					"ui.canvas.inline_edit.error_accessing_microphone_please_ensure_microphone_permissions_are_gran",
+				),
+			);
+		}
+	}, [canRecord, isTranscribing, transcribe]);
+
+	const confirm = useCallback(() => {
+		if (!isRecording) return;
+		settle("release");
+	}, [isRecording, settle]);
+
+	const retry = useCallback(() => {
+		const take = retained.current;
+		if (!take || isTranscribing) return;
+		// The offer is withdrawn in the same commit, so a second press cannot
+		// queue a send nothing asked for.
+		setFailure(null);
+		void transcribe(take);
+	}, [isTranscribing, transcribe]);
+
+	/*
+	 * THE PRESENCE COVERS THE PRESS, NOT THE TAKE, and it is keyed by this
+	 * composer so the page's Escape ladder can tell a live dictation from a live
+	 * turn.
+	 */
+	useEffect(() => {
+		setDictationActive(id, isRecording || isPreparing);
+		return () => setDictationActive(id, false);
+	}, [id, isRecording, isPreparing]);
+
+	return {
+		isRecording,
+		isPreparing,
+		isTranscribing,
+		failure,
+		stream,
+		start,
+		stop,
+		confirm,
+		cancel,
+		retry,
+	};
+}

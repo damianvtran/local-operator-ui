@@ -24,6 +24,8 @@ type AudioRecordingIndicatorProps = {
 	 * round 1, U3). Off for the canvas editor, which has no such control.
 	 */
 	sendsNow?: boolean;
+	/** Ask fields can be inset in a narrow drawer; let the shortcuts take a second line. */
+	wrapHints?: boolean;
 	/**
 	 * The mic has been pressed and the recorder does not exist yet: the lane is
 	 * drawn at its FINAL height with this sentence in its label row, so the press
@@ -57,6 +59,7 @@ export const AudioRecordingIndicator = ({
 	isRecording,
 	stream,
 	sendsNow = false,
+	wrapHints = false,
 	preparingLabel = null,
 }: AudioRecordingIndicatorProps): JSX.Element | null => {
 	// Subscribe at render time so changing language does not restart the audio effect.
@@ -113,7 +116,12 @@ export const AudioRecordingIndicator = ({
 				preparing ? "text-ink-muted" : "text-accent",
 			)}
 		>
-			<div className="flex min-w-0 items-center gap-2">
+			<div
+				className={cn(
+					"flex min-w-0 items-center gap-2",
+					wrapHints && "flex-wrap",
+				)}
+			>
 				<RecordingPulseDot preparing={preparing} />
 				{preparing ? (
 					/*
@@ -137,6 +145,7 @@ export const AudioRecordingIndicator = ({
 				<span
 					className={cn(
 						"ms-auto flex min-w-0 items-center gap-1.5 text-body-sm text-ink-dim",
+						wrapHints && "flex-wrap",
 						// Not offered before there is anything to press them on; the
 						// row keeps its height either way.
 						preparing && "invisible",
