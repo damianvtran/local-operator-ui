@@ -261,6 +261,31 @@ test("a place on a row the paint dropped is stored as the tail", () => {
 	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
 });
 
+test("the newest sent prompt and the reader's anchor survive independently", () => {
+	reset();
+	const rows = [user("first"), answer("a"), user("mine")];
+	const place = { pinned: false, id: "a", offsetPx: -12 };
+	paintCache.writePaintScroll(session, { ...place, sentPrompt: "mine" });
+	paintCache.writePaint(session, { transcript: transcriptOf(rows) });
+	paintCache.writePaint("other", { transcript: transcriptOf(rows) });
+	assert.deepEqual(paintCache.readPaint("other").scroll, { pinned: true });
+	paintCache.writePaint(session, {
+		transcript: transcriptOf(rows.slice(0, 2)),
+	});
+	assert.deepEqual(paintCache.readPaint(session).scroll, place, "rollback");
+
+	paintCache.writePaintScroll(session, { ...place, sentPrompt: "mine" });
+	paintCache.writePaint(session, { transcript: transcriptOf(rows.slice(2)) });
+	assert.deepEqual(paintCache.readPaint(session).scroll, {
+		pinned: true,
+		sentPrompt: "mine",
+	});
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([...rows, user("newer")]),
+	});
+	assert.deepEqual(paintCache.readPaint(session).scroll, { pinned: true });
+});
+
 test("a place beyond the retained rows is stored as the tail", () => {
 	// C5, the trim's half: the row ceiling keeps the NEWEST rows, so an anchor on
 	// one of the oldest is gone by the time the paint is read back.

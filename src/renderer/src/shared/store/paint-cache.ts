@@ -45,7 +45,8 @@
  *   their place). `scroll` below carries the place instead, as an anchor row
  *   rather than an offset, so rows inserted above it by the reconcile cannot
  *   move it (see `PaintedScroll`). Pinned-to-bottom is still the default and
- *   costs nothing: it is one branch and no id.
+ *   needs no row anchor. A local follow-up can also leave a minimum height
+ *   below its prompt, independently of whether the reader is pinned.
  * - **The turn's liveness**: `busy` carries the one bit the rows cannot - that
  *   a turn was running when this window last showed them - so a return to a
  *   running session does not paint idle chrome over it for the length of the
@@ -154,9 +155,14 @@ export const PAINT_CACHE_MAX_ROWS = 200;
  * `scrollTop = 0` in this reversed scroller, and a return must keep them there
  * whatever arrives below.
  */
-export type PaintedScroll =
+export type PaintedScroll = (
 	| { pinned: true }
-	| { pinned: false; id: string; offsetPx: number };
+	| { pinned: false; id: string; offsetPx: number }
+) & {
+	/** The local follow-up that earned room, not its old pixel measurements.
+	 * The owner's acknowledgement keeps the request id but drops `local`. */
+	sentPrompt?: string;
+};
 
 /** The tail, as a value that can be compared without a fresh object per read. */
 export const PINNED_SCROLL: PaintedScroll = { pinned: true };
@@ -1191,6 +1197,19 @@ function carriedLabelsFor(
 /** The shared empty carried set, so an unchanged paint keeps its identity. */
 const EMPTY_OWED: ReadonlySet<string> = new Set();
 
+/** A snapshot can include a newer user even when no row counts as arriving. */
+export function retainedSentPrompt(
+	records: TranscriptState["records"],
+	id: string | null | undefined,
+): string | null {
+	if (!id) return null;
+	for (let i = records.length - 1; i >= 0; i--) {
+		const row = records[i];
+		if (row.kind === "user") return row.id === id ? id : null;
+	}
+	return null;
+}
+
 /**
  * A place the cached rows can still answer, or the tail.
  *
@@ -1203,20 +1222,22 @@ function retainedScroll(
 	index: ReadonlyMap<string, number>,
 	records: TranscriptState["records"],
 ): PaintedScroll {
-	if (scroll.pinned) return PINNED_SCROLL;
-	if (index.has(scroll.id)) return scroll;
-	// A condensed `<TurnSummary>` bar mounts `data-record-id={firstId}` while its
-	// placeholder record is keyed by `"seg-span:<spanStartId>"`; retain anchors
-	// pointing at a surviving collapsed segment's `firstId`.
-	if (
-		records.some(
-			(record) =>
-				record.kind === "collapsed_segment" && record.firstId === scroll.id,
-		)
-	) {
-		return scroll;
-	}
-	return PINNED_SCROLL;
+	// Losing the reader's anchor to trimming need not lose the newest prompt,
+	// and keeping an older anchor must not resurrect a retracted prompt.
+	const { sentPrompt, ...place } = scroll;
+	const anchor =
+		!place.pinned &&
+		(index.has(place.id) ||
+			// Condensed bars mount firstId, not their seg-span placeholder id.
+			records.some(
+				(record) =>
+					record.kind === "collapsed_segment" && record.firstId === place.id,
+			))
+			? place
+			: PINNED_SCROLL;
+	return retainedSentPrompt(records, sentPrompt)
+		? { ...anchor, sentPrompt }
+		: anchor;
 }
 
 /** The cached paint for `sessionId`, or null. Does not change eviction order. */
