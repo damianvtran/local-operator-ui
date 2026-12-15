@@ -1883,12 +1883,16 @@ test("active inventory warns once per outage, including startup, and Run Reconne
 		requests.find((r) => r.op === "mcp.control")?.control.name,
 		name,
 	);
+	// The tally says “0 of 1 connected” even while reconnecting. Wait for
+	// this server's status to render before each poll replaces the snapshot.
+	const serverStatus = () =>
+		document.querySelector(`li span[title="${name}"] + span`)?.textContent;
+	await settle(() => serverStatus() === "connecting");
 	await poll(failed);
+	await settle(() => serverStatus() === "disconnected");
 	await poll({ ...failed, status: "connected" });
 	await settle(
-		() =>
-			document.body.textContent.includes("connected") &&
-			!document.querySelector(reconnect),
+		() => serverStatus() === "connected" && !document.querySelector(reconnect),
 	);
 	assert.equal(calls().length, 2);
 	await poll({
@@ -1898,7 +1902,7 @@ test("active inventory warns once per outage, including startup, and Run Reconne
 			http_status: "502 https://untrusted.invalid",
 		},
 	});
-	await settle(() => calls().length === 3);
+	await settle(() => serverStatus() === "disconnected" && calls().length === 3);
 	assert.equal(calls()[2].description, checkStatus);
 });
 
