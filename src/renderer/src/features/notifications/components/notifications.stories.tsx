@@ -1699,6 +1699,7 @@ export const RowAlignment: Story = {
 						writesPaused={false}
 						hideSource={example.compact}
 						onOpen={() => {}}
+						onStartChat={() => {}}
 						onToggleSelect={() => {}}
 						onToggleRead={() => {}}
 						onDismiss={() => {}}

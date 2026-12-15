@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "Закрыть сведения",
 	"ui.notifications.detail.back": "Все уведомления",
 	"ui.notifications.detail.open_conversation": "Открыть разговор",
+	"ui.notifications.start_chat": "Начать новый чат",
 	"ui.notifications.detail.kind.ask": "Запрос",
 	"ui.notifications.detail.kind.update": "Обновление",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, one {# обновление с {time}} few {# обновления с {time}} many {# обновлений с {time}} other {# обновления с {time}}}",

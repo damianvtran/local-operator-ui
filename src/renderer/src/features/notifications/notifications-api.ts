@@ -70,6 +70,7 @@ import {
 	reconcileWindowWithFacts,
 	sidebarAgentNotices,
 } from "./notifications-model";
+import { askIdOfItem } from "./source-label";
 
 export const notificationKeys = {
 	all: ["desktop", "notifications"] as const,
@@ -646,6 +647,62 @@ export function touchNotificationDetail(client: QueryClient, id: string) {
 
 const readNotificationDetail = (id: string) =>
 	desktopResult<DesktopNotificationDetail>({ op: "notifications.get", id });
+
+/**
+ * A list row only carries an excerpt. Join its hover prefetch or reuse a
+ * matching body, never a different revision of a coalesced notification.
+ * If the item is gone or the read fails, the clicked excerpt still stands
+ * on its own. This is a read of content, with no acknowledgement or answer.
+ */
+export async function notificationForChat(
+	client: QueryClient,
+	row: DesktopNotificationDetail["item"],
+): Promise<DesktopNotificationDetail["item"]> {
+	if (row.source === "notify" && row.body_md !== undefined) return row;
+	touchNotificationDetail(client, row.id);
+	const queryKey = notificationKeys.detail(row.id);
+	let detail = client.getQueryData<DesktopNotificationDetail>(queryKey);
+	if (!detail || detail.item.revision < row.revision) {
+		try {
+			detail = await client.fetchQuery<DesktopNotificationDetail>({
+				queryKey,
+				queryFn: () => readNotificationDetail(row.id),
+				staleTime: 0,
+				retry: false,
+			});
+		} catch {
+			return row;
+		}
+	}
+	const { item } = detail;
+	if (
+		item.id !== row.id ||
+		item.revision !== row.revision ||
+		item.session.id !== row.session.id
+	)
+		return row;
+	if (item.source !== "ask") return item;
+
+	// The detail can include every ask in the conversation, even settled
+	// ones. Only the selected question text belongs in this new chat. Never
+	// copy answers, form state or the surrounding conversation into the draft.
+	const askId = askIdOfItem(item);
+	const ask =
+		askId &&
+		detail.asks?.find(
+			(a) =>
+				a.ask_id === askId &&
+				(!a.session_id || a.session_id === item.session.id),
+		);
+	if (!ask || !Array.isArray(ask.questions)) return item;
+	const questions = ask.questions.flatMap((q) =>
+		typeof q?.question === "string" ? [q.question] : [],
+	);
+	return {
+		...item,
+		body_md: [...questions, item.body_md].filter(Boolean).join("\n\n"),
+	};
+}
 
 /**
  * Warm one detail ahead of the click (row hover/focus, the open row's

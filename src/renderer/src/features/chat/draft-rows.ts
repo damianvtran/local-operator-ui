@@ -45,6 +45,7 @@
 import { t } from "@shared/i18n";
 import type { ChatDraft } from "@shared/store/canonical-sessions-store";
 import { isTargetDraftEntry } from "./draft-target-entry";
+import { notificationDraftPreview } from "./utils/notification-reply";
 
 /**
  * A draft row's label: the title with the `Draft:` marker that states what the
@@ -108,7 +109,7 @@ export type DraftRow = {
  */
 export const draftRowTitle = (text: string): string => {
 	const line = text.split("\n").find((part) => part.trim().length > 0) ?? "";
-	const trimmed = line.trim();
+	const trimmed = notificationDraftPreview(line.trim());
 	// The cap is the row's own: the label is drawn with `truncate`, and cutting
 	// here as well keeps the DOM string (and every accessible name built from it)
 	// the same length as what is on screen, so a screen reader does not read out

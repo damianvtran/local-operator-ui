@@ -482,6 +482,12 @@
 		"note": "English source: Open conversation",
 		"length": "Short UI string; keep within roughly the English length where it sits in a button, chip or row."
 	},
+	"ui.notifications.start_chat": {
+		"role": "action on a notification",
+		"tone": "short action label, sentence case",
+		"note": "Opens a fresh draft with this notification attached as context. The source conversation stays separate and the user decides when to send.",
+		"placeholders": {}
+	},
 	"ui.notifications.detail.kind.ask": {
 		"role": "kind label in the detail header",
 		"tone": "Plain, calm product voice; sentence case; no emoji.",

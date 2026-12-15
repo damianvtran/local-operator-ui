@@ -1,0 +1,54 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "/root/audit",
+	"model": "OpenAI GPT-6",
+	"instance": "f90d6f3bdbfe-es",
+	"date": "2026-12-15",
+	"locale": "es",
+	"base": "885f11ddf07906b8baa637c8872cd3ce8e6ceb9e",
+	"independence": "Consolidated delta audit by a separate agent from /root/translate. No catalogue edits by the auditor.",
+	"scope": "New chat action and accessible notification chip labels only. Checked draft-only removal, wording, register, placeholders and punctuation. No rendered fit claim.",
+	"references": {
+		"glossary": "local-operator/i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "local-operator/i18n/style-guides/es.md",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"namespaces": {
+		"ui.chat": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.chat.reply.notification_text",
+				"ui.chat.reply.remove_notification"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.chat.json",
+				"en_context": "src/i18n/catalogues/en/ui.chat.context.json",
+				"es": "src/i18n/catalogues/es/ui.chat.json"
+			},
+			"sha256": {
+				"en": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+				"en_context": "9fe33c7acb0498a103214f2ede0dea78716184fe0ef805dcf7568ec298c6af69",
+				"es": "7cc61a3a8f22823a60772f57892fdf5f2b8ce9ee963dfd7c63d51e249f425484"
+			},
+			"findings": []
+		},
+		"ui.notifications": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.notifications.start_chat"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.notifications.json",
+				"en_context": "src/i18n/catalogues/en/ui.notifications.context.json",
+				"es": "src/i18n/catalogues/es/ui.notifications.json"
+			},
+			"sha256": {
+				"en": "e64d79b12ef7d8dfd80836398d3c9cdb75fefbe7047bbf3f330e1a798f7b1e28",
+				"en_context": "1c13845df7ceda90068c893090aa04d0347a206225b105a942a4a1c14893e765",
+				"es": "3d03ab7def9f81c87dba5d87866560aa1ff97e73aa66d0f1f9db779c9e201f74"
+			},
+			"findings": []
+		}
+	}
+}

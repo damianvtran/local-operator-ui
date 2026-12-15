@@ -17,11 +17,12 @@
  * have loaded, the line is not drawn and the ordinary tool row is (the caller's
  * fallback), so an older core keeps today's transcript exactly.
  */
+import { Button } from "@shared/components/ui/button";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { Eye } from "lucide-react";
+import { Eye, MessageSquarePlus } from "lucide-react";
 import {
 	type FC,
 	type ReactNode,
@@ -43,6 +44,7 @@ import {
 	useNotificationsWrite,
 	useSessionNotifications,
 } from "../notifications-api";
+import { useStartNotificationChat } from "../use-start-notification-chat";
 import { PriorityBars } from "./priority-bars";
 
 type FlagContext = {
@@ -161,6 +163,7 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 	useI18nLocale();
 	const context = useContext(FlagLinesContext);
 	const navigate = useNavigate();
+	const startChat = useStartNotificationChat();
 	const write = useNotificationsWrite();
 	const ref = useRef<HTMLDivElement>(null);
 	const unread = !item.read;
@@ -194,10 +197,12 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 			ref={ref}
 			data-notification-flag={item.id}
 			data-notification-flag-state={unread ? "unread" : "seen"}
-			className="flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-body-sm"
+			className="@container/flag flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-body-sm"
 		>
 			<PriorityBars priority={item.priority} />
-			<span className="shrink-0 text-ink-muted">
+			{/* In a narrow pane keep the title link and chat action usable on one
+			    line. The priority bars and read-state glyph remain as labels recede. */}
+			<span className="shrink-0 text-ink-muted @max-[26em]/flag:sr-only">
 				{t("ui.notifications.flag.label")}
 			</span>
 			<button
@@ -216,7 +221,9 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 						aria-hidden="true"
 						className="size-1.5 rounded-full bg-accent"
 					/>
-					{t("ui.notifications.flag.unread")}
+					<span className="@max-[16em]/flag:sr-only">
+						{t("ui.notifications.flag.unread")}
+					</span>
 				</span>
 			) : (
 				<Tooltip content={t("ui.notifications.flag.seen_hint")}>
@@ -229,13 +236,27 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 								target: { items: tokensOf([item]) },
 							})
 						}
-						className="inline-flex shrink-0 items-center gap-1 text-ink-dim hover:text-ink"
+						className="inline-flex min-w-5 shrink-0 items-center justify-center gap-1 text-ink-dim hover:text-ink"
 					>
 						<Eye size={12} aria-hidden="true" />
-						{t("ui.notifications.flag.seen")}
+						<span className="@max-[16em]/flag:sr-only">
+							{t("ui.notifications.flag.seen")}
+						</span>
 					</button>
 				</Tooltip>
 			)}
+			<Tooltip content={t("ui.notifications.start_chat")}>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					className="size-5"
+					aria-label={t("ui.notifications.start_chat")}
+					onClick={() => startChat(item)}
+					data-notification-start-chat=""
+				>
+					<MessageSquarePlus aria-hidden="true" />
+				</Button>
+			</Tooltip>
 		</div>
 	);
 };

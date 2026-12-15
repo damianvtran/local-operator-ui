@@ -23,6 +23,9 @@ import { build } from "esbuild";
 const bundle = await build({
 	stdin: {
 		contents: [
+			'export { FlagLine } from "./src/renderer/src/features/notifications/components/flag-line";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
 			'export { DrawerUpdates } from "./src/renderer/src/features/notifications/components/drawer-updates";',
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { notificationPath } from "./src/renderer/src/features/notifications/components/notification-detail";',
@@ -272,7 +275,7 @@ async function mount(options = {}) {
 		root.render(
 			h(
 				MemoryRouter,
-				{ initialEntries: [`/chat/${SESSION}`] },
+				{ initialEntries: [options.initialPath ?? `/chat/${SESSION}`] },
 				h(
 					QueryClientProvider,
 					{ client },
@@ -280,6 +283,11 @@ async function mount(options = {}) {
 					h(
 						Routes,
 						null,
+						h(Route, { path: "/chat", element: null }),
+						h(Route, {
+							path: "/flag",
+							element: h(DRAWER.FlagLine, { item: items[0] }),
+						}),
 						h(Route, {
 							path: "/chat/:sessionId",
 							element: h(
@@ -387,6 +395,84 @@ async function mount(options = {}) {
 }
 
 const BOUNDED = { timeout: 30_000 };
+
+// Exercise each entry point with the shipped router and both stores. Opening a
+// detail already marks it read. Starting a chat should never write to the item.
+for (const [surface, initialPath, selector] of [
+	[
+		"drawer row",
+		`/chat/${SESSION}`,
+		'[data-drawer-update="n_row7"] [data-row-action="start-chat"]',
+	],
+	[
+		"drawer detail",
+		`/chat/${SESSION}`,
+		"[data-notification-detail] [data-notification-start-chat]",
+	],
+	[
+		"page row",
+		"/notifications",
+		'[data-notification-row="n_row7"] [data-row-action="start-chat"]',
+	],
+	[
+		"page detail",
+		"/notifications/n_row7",
+		"[data-notification-detail] [data-notification-start-chat]",
+	],
+	[
+		"transcript flag",
+		"/flag",
+		"[data-notification-flag] [data-notification-start-chat]",
+	],
+]) {
+	test(
+		`${surface} opens a new chat with this update's full context, without changing it`,
+		BOUNDED,
+		async () => {
+			const page = await mount({ initialPath, items: [row(7)] });
+			try {
+				if (surface === "drawer detail") {
+					assert.ok(await page.settle(() => page.details("n_row7")));
+					await page.click(
+						'[data-drawer-update="n_row7"] [data-row-action="details"]',
+					);
+				}
+				if (surface.endsWith("detail")) {
+					assert.ok(
+						await page.settle(
+							() =>
+								page
+									.q("[data-notification-detail]")
+									?.textContent.includes("Full body of update 7.") &&
+								page.writes.length === 1,
+						),
+					);
+				}
+				assert.ok(await page.settle(() => page.q(selector)));
+				const action = page.q(selector);
+				assert.equal(
+					action.getAttribute("aria-label") ?? action.textContent,
+					"Start new chat",
+				);
+				const before =
+					DRAWER.useCanonicalSessionsStore.getState().activeDraftKey;
+				const writes = page.writes.length;
+				await page.click(selector);
+				assert.ok(await page.settle(() => page.path() === "/chat"));
+				const key = DRAWER.useCanonicalSessionsStore.getState().activeDraftKey;
+				assert.notEqual(key, before);
+				assert.ok(key?.startsWith("draft:"));
+				const draft =
+					DRAWER.useConversationInputStore.getState().inputByConversation[key];
+				assert.equal(draft.replies.length, 1);
+				assert.ok(draft.replies[0].text.includes("Full body of update 7."));
+				assert.equal(page.writes.length, writes);
+			} finally {
+				await page.unmount();
+			}
+		},
+	);
+}
 
 test(
 	"a row's title is a real button named for its action, never nested in another control",

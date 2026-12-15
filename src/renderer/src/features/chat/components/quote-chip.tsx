@@ -1,8 +1,17 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
+import { Tooltip } from "@shared/components/ui/tooltip";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Quote, X } from "lucide-react";
-import type { CSSProperties, DragEvent, FC, MouseEvent } from "react";
+import { Bell, Quote, X } from "lucide-react";
+import {
+	type CSSProperties,
+	type DragEvent,
+	type FC,
+	type MouseEvent,
+	useMemo,
+} from "react";
+import { notificationReplyDisplay } from "../utils/notification-reply";
 
 /**
  * The inline quote chip's visual surface role: identical material to
@@ -20,7 +29,7 @@ export const QUOTE_CHIP_REMOVE_SELECTOR = "[data-quote-chip-remove]";
 export type QuoteChipProps = {
 	/** Short single-line snippet displayed on the chip face. */
 	snippet: string;
-	/** Full verbatim quoted text exposed via native hover title (and sr-only inline). */
+	/** Full reply, including the structured snapshot for a notification. */
 	fullText: string;
 	/**
 	 * `"composer"` paints inside the composer's measured overlay plane;
@@ -72,10 +81,16 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 	style,
 }) => {
 	useI18nLocale();
-	return (
+	const notification = useMemo(
+		() => notificationReplyDisplay(fullText, mode === "preview"),
+		[fullText, mode],
+	);
+	const Icon = notification ? Bell : Quote;
+	const chip = (
 		// biome-ignore lint/a11y/useKeyWithClickEvents: keyboard navigation and atomic selection are owned by the underlying composer <textarea> (Arrow/Shift+Arrow/Backspace/Delete); pointer clicks here simply place the textarea caret beside the chip.
 		<span
 			data-lo-quote-chip={mode}
+			data-lo-notification-chip={notification ? mode : undefined}
 			draggable={draggable}
 			onDragStart={onDragStart}
 			onDragEnd={onDragEnd}
@@ -83,11 +98,12 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 			onDoubleClick={onDoubleClick}
 			// Replay masks text, not attributes. A pointer-inert preview has no
 			// use for a native tooltip and must not copy a quote into its title.
-			title={mode === "preview" ? undefined : fullText}
+			title={mode === "preview" || notification ? undefined : fullText}
 			style={style}
 			className={cn(
 				"inline-flex max-w-full items-center gap-1.5 px-2 text-ink",
 				QUOTE_CHIP_ROLE,
+				notification && USER_CONTENT_CLASS,
 				surface === "sunken" && "lo-chip-surface-on-sunken",
 				small ? "text-body-sm" : "text-body",
 				// 14px * 1.3 = 18.2px inside the 21.7px `text-body` line box yields
@@ -101,7 +117,7 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 				className,
 			)}
 		>
-			<Quote aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
+			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
 			<span
 				dir="auto"
 				aria-hidden={mode !== "composer" ? true : undefined}
@@ -117,7 +133,11 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 					type="button"
 					draggable={false}
 					data-quote-chip-remove=""
-					aria-label={t("ui.chat.reply.remove_quote", { snippet })}
+					aria-label={
+						notification
+							? undefined
+							: t("ui.chat.reply.remove_quote", { snippet })
+					}
 					onMouseDown={(event) => {
 						// Keep clear-button clicks isolated from chip drag/click handlers.
 						event.stopPropagation();
@@ -128,16 +148,48 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 					}}
 					className="pointer-events-auto -me-1 flex shrink-0 cursor-pointer items-center rounded-xs p-0.5 text-ink-muted hover:bg-elevated hover:text-ink focus-visible:outline-offset-1! active:bg-surface"
 				>
+					{notification && (
+						<span className="sr-only">
+							{t("ui.chat.reply.remove_notification", { snippet })}
+						</span>
+					)}
 					<X aria-hidden="true" className="size-3" />
 				</button>
 			)}
 			{mode !== "composer" && (
 				<span className="sr-only select-none">
-					{t("ui.chat.reply.quoted_text", {
-						text: mode === "preview" ? snippet : fullText,
-					})}
+					{notification
+						? t("ui.chat.reply.notification_text", {
+								text: mode === "preview" ? snippet : notification.detail,
+							})
+						: t("ui.chat.reply.quoted_text", {
+								text: mode === "preview" ? snippet : fullText,
+							})}
 				</span>
 			)}
 		</span>
+	);
+	if (!notification || mode === "preview") return chip;
+	// Replay masks text nodes, not attributes. Never put the report or its
+	// links into a native title, and keep the preview bounded for long reports.
+	return (
+		<Tooltip
+			disableHoverableContent
+			collisionPadding={8}
+			className="max-w-[min(24rem,90vw)]"
+			content={
+				<span
+					dir="auto"
+					className={cn(
+						"line-clamp-8 whitespace-pre-line [overflow-wrap:anywhere]",
+						USER_CONTENT_CLASS,
+					)}
+				>
+					{notification.detail}
+				</span>
+			}
+		>
+			{chip}
+		</Tooltip>
 	);
 };
