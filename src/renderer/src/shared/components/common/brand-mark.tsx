@@ -3,19 +3,18 @@ import { cn } from "@shared/lib/utils";
 import type { CSSProperties, FC } from "react";
 
 /**
- * The app's mark IN ITS BUBBLE: a filled disc with the figure knocked out of it,
- * which is the shape of the app icon itself (`resources/icon.png`).
+ * The in-app mark keeps its historical bubble: a filled disc with the figure
+ * knocked out of it. The launcher icon uses the bare figure on white instead.
  *
  * WHY THE BUBBLE AND NOT THE BARE GLYPH. Design round 1's N2 replaced the sidebar's
- * icon with the bare line figure because the packaged icon is a near-WHITE disc -
+ * icon with the bare line figure because the old icon was a near-WHITE disc -
  * the brightest object in a dark column. The operator's call on the preview
  * (2026-09-24) was the other half of that trade: "have the version of the icon in
  * the bubble not on its own, I think that looks better". So the disc comes back,
  * and N2's complaint is answered by where its COLOUR comes from rather than by
  * dropping the shape: the disc is painted with an ink ROLE (`tone`), never with a
  * fixed white, so it reads at the weight of the text beside it in every one of the
- * 59 palettes (light on the dark palettes, dark on the light ones - which is the
- * packaged icon's own dark/light pair).
+ * 59 palettes (light on the dark palettes, dark on the light ones).
  *
  * HOW, AND THE CONSTRAINT THAT DECIDES IT. Two mask layers composited with
  * `exclude`: a full-box layer (the disc, clipped round by `rounded-full`) minus the
@@ -29,10 +28,8 @@ import type { CSSProperties, FC } from "react";
  * app pins (Electron 44), and the `-webkit-` spelling is `xor` for the same
  * operation.
  *
- * THE FIGURE'S SCALE is the packaged icon's: the figure's bounding box is 507 of
- * the disc's 1024 px (measured with `magick ... -format %@`), so it is drawn at
- * 50% of the disc's height and centred, which keeps the mark recognisably the app
- * icon rather than a new drawing of it.
+ * THE FIGURE'S SCALE follows the original disc artwork: the figure's bounding
+ * box was 507 of the disc's 1024 px, so it is centred at 50% of the disc's height.
  *
  * ONE COMPONENT for every place the mark leads a surface (the sidebar's brand row,
  * its collapsed 56px strip, and the empty chat's greeting). In an engraving the

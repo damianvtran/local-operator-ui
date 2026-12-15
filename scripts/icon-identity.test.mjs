@@ -7,9 +7,11 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import sharp from "sharp";
 import {
 	readPlistString,
 	setPlistString,
@@ -69,10 +71,17 @@ function parseIcns(buffer) {
 	return chunks;
 }
 
-/** The pixel width of a PNG's IHDR, without a decoder dependency. */
-function pngWidth(buffer) {
-	assert.equal(buffer.subarray(1, 4).toString("latin1"), "PNG");
-	return buffer.readUInt32BE(16);
+const LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+const pngPath = (size) => join(REPO, `build/${size}x${size}.png`);
+
+function checkPng(body, size) {
+	assert.equal(body.subarray(1, 4).toString("latin1"), "PNG");
+	assert.equal(body.readUInt32BE(16), size);
+	assert.equal(body.readUInt32BE(20), size);
+	assert.equal(body[25], 6, "the rounded tile needs RGBA");
+	if (LINUX_SIZES.includes(size)) {
+		assert.ok(body.equals(readFileSync(pngPath(size))), `stale ${size}px art`);
+	}
 }
 
 const tempDirs = [];
@@ -86,33 +95,180 @@ after(() => {
 	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-test("the shipped icns leads with the largest representation and keeps every size", () => {
+// Finder's 1x thumbnails require planar, run-length encoded ARGB, not a PNG
+// with a different chunk name. Decode and compare against the tray pixels.
+async function checkArgb(body, size) {
+	assert.equal(body.subarray(0, 4).toString("ascii"), "ARGB");
+	const rgba = await sharp(pngPath(size)).raw().toBuffer();
+	let cursor = 4;
+	for (const channel of [3, 0, 1, 2]) {
+		const plane = [];
+		while (plane.length < size * size) {
+			const control = body.readUInt8(cursor++);
+			if (control >= 128) {
+				plane.push(...Array(control - 125).fill(body.readUInt8(cursor++)));
+			} else {
+				const end = cursor + control + 1;
+				plane.push(...body.subarray(cursor, end));
+				cursor = end;
+			}
+		}
+		assert.deepEqual(
+			Buffer.from(plane),
+			rgba.filter((_, i) => i % 4 === channel),
+		);
+	}
+	assert.equal(cursor, body.length);
+}
+
+test("the shipped icns leads with the largest representation and keeps all 1x and 2x slots", async () => {
+	const { build } = JSON.parse(
+		readFileSync(join(REPO, "package.json"), "utf8"),
+	);
+	assert.equal(build.mac.icon, "build/icon.icns");
 	const chunks = parseIcns(readFileSync(join(REPO, "build/icon.icns")));
-	const sizes = chunks.map((chunk) => pngWidth(chunk.body));
-
+	const slots = [
+		["ic10", 1024],
+		["ic09", 512],
+		["ic14", 512],
+		["ic08", 256],
+		["ic13", 256],
+		["ic07", 128],
+		["ic12", 64],
+		["ic05", 32],
+		["ic11", 32],
+		["ic04", 16],
+	];
 	assert.deepEqual(
-		sizes,
-		[1024, 512, 256, 128, 64, 32, 16],
-		"build/icon.icns must be written largest-first: 1Password's reader draws the first chunk in a 128 px slot, so a 16-first file is an 8x blur on its CLI-access dialog",
+		chunks.map(({ type }) => type),
+		slots.map(([type]) => type),
+		"1Password draws the first chunk, so the 1024 px representation must lead",
 	);
-	assert.equal(chunks[0].type, "ic10");
-	assert.deepEqual(
-		chunks.map((chunk) => chunk.type),
-		["ic10", "ic09", "ic08", "ic07", "icp6", "icp5", "icp4"],
-	);
+	for (const [i, { type, body }] of chunks.entries()) {
+		const size = slots[i][1];
+		if (type === "ic04" || type === "ic05") await checkArgb(body, size);
+		else checkPng(body, size);
+	}
 });
 
-test("the build names the icns explicitly instead of relying on the electron-builder default", () => {
-	const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
-	assert.equal(pkg.build.mac.icon, "build/icon.icns");
+test("electron-builder selects the shipped Linux sizes, not resamples of the fallback", async () => {
+	const { build } = JSON.parse(
+		readFileSync(join(REPO, "package.json"), "utf8"),
+	);
+	const require = createRequire(import.meta.url);
+	const builder = createRequire(require.resolve("electron-builder"));
+	const { convertIcon } = builder("app-builder-lib/out/util/iconConverter.js");
+	// icon-NxN.png looks right but is ignored by the directory reader. Check
+	// the resolved paths, not just the nominal sizes of its conversion output.
+	const { icons } = await convertIcon({
+		sources: [build.linux.icon],
+		fallbackSources: [],
+		roots: [join(REPO, build.directories.buildResources), REPO],
+		format: "set",
+		outDir: tempDir("lop-linux-icons-"),
+	});
+	assert.deepEqual(
+		icons,
+		LINUX_SIZES.map((size) => ({ file: pngPath(size), size })),
+	);
+	for (const { file, size } of icons) await checkCentered(file, size);
 });
 
-test("the development runtime's dock icon is the 1024 px master", () => {
-	// `src/main/index.ts` sets the Dock tile from this asset in every
-	// non-headless launch, which is the one identity an unpackaged run can
-	// present: it has no bundle of ours for macOS or 1Password to resolve.
-	const width = pngWidth(readFileSync(join(REPO, "resources/icon.png")));
-	assert.equal(width, 1024);
+// Measure dark ink, not its pale cast or the plate. Allow half a pixel on
+// either axis when the antialiased bounding box covers an odd number of pixels.
+async function checkCentered(png, size) {
+	const data = await sharp(png).raw().toBuffer();
+	let left = size;
+	let top = size;
+	let right = -1;
+	let bottom = -1;
+	for (let i = 0; i < data.length; i += 4) {
+		if (data[i + 3] < 128 || data[i + 1] >= 170) continue;
+		const x = (i / 4) % size;
+		const y = Math.floor(i / 4 / size);
+		left = Math.min(left, x);
+		top = Math.min(top, y);
+		right = Math.max(right, x);
+		bottom = Math.max(bottom, y);
+	}
+	assert.ok(right > left && bottom > top, `missing ink at ${size}px`);
+	assert.ok(
+		Math.abs(left + right + 1 - size) <= 1,
+		`off-centre x at ${size}px`,
+	);
+	assert.ok(
+		Math.abs(top + bottom + 1 - size) <= 1,
+		`off-centre y at ${size}px`,
+	);
+}
+
+test("Windows and renderer ICO directories address complete native-size PNGs", async () => {
+	for (const [file, sizes] of [
+		[
+			"build/icon.ico",
+			[16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256],
+		],
+		["src/renderer/src/assets/favicon.ico", [16, 32, 48]],
+	]) {
+		const ico = readFileSync(join(REPO, file));
+		assert.equal(ico.readUInt32LE(0), 0x10000, file);
+		assert.equal(ico.readUInt16LE(4), sizes.length, file);
+		let offset = 6 + sizes.length * 16;
+		for (const [index, size] of sizes.entries()) {
+			const entry = 6 + 16 * index;
+			assert.equal(ico[entry] || 256, size);
+			assert.equal(ico[entry + 1] || 256, size);
+			assert.equal(ico.readUInt16LE(entry + 4), 1);
+			assert.equal(ico.readUInt16LE(entry + 6), 32);
+			assert.equal(ico.readUInt32LE(entry + 12), offset);
+			const end = offset + ico.readUInt32LE(entry + 8);
+			const png = ico.subarray(offset, end);
+			checkPng(png, size);
+			if (!LINUX_SIZES.includes(size)) await checkCentered(png, size);
+			offset = end;
+		}
+		assert.equal(offset, ico.length);
+	}
+});
+
+test("the runtime Dock, tray, installer and fallback reuse the matching launcher art", () => {
+	for (const [file, size] of [
+		["resources/icon.png", 1024],
+		["build/icon.png", 512],
+		["build/dock-icon.png", 128],
+		["build/tray-icon.png", 16],
+		["build/tray-icon@2x.png", 32],
+		["src/renderer/src/assets/icon.png", 256],
+	]) {
+		checkPng(readFileSync(join(REPO, file)), size);
+	}
+});
+
+test("the mark sits on white with a soft cast, not in a disc, and keeps its 16 px counters", async () => {
+	const master = await sharp(pngPath(1024)).raw().toBuffer();
+	const pixel = (x, y) => {
+		const offset = 4 * (y * 1024 + x);
+		return [...master.subarray(offset, offset + 4)];
+	};
+	assert.equal(pixel(100, 100)[3], 0, "transparent rounded corner");
+	assert.equal(pixel(512, 99)[3], 0, "no outer shadow");
+	assert.deepEqual(pixel(512, 100), [255, 255, 255, 255]);
+	assert.deepEqual(pixel(462, 375), [255, 255, 255, 255], "open head");
+	assert.deepEqual(pixel(553, 700), [33, 30, 24, 255], "mobile ink");
+	// Follow the cast below the vertical stroke back to the white plate.
+	const [near, far, white] = [745, 760, 785].map((y) => pixel(553, y)[1]);
+	assert.ok(near > 190 && near < far && far < white && white === 255);
+
+	const tray = await sharp(pngPath(16)).raw().toBuffer();
+	const light = (x, y) => tray[(y * 16 + x) * 4 + 1];
+	for (const [x, y] of [
+		[11, 4],
+		[4, 11],
+	]) {
+		assert.ok(light(x, y) > 170, `open hand at ${x},${y}`);
+		assert.ok(light(x - 1, y) < 150 && light(x + 1, y) < 150, "dark rim");
+	}
+	assert.ok(light(7, 4) > 190 && light(7, 3) < 150, "open head");
 });
 
 test("every nested helper bundle is stamped with the app's icon", () => {
