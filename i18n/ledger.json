@@ -6498,8 +6498,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "956bed8ece512a5c201f075e0a9333f904c54389a8434304a12cf6b87417516e",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "d955dfb2062f2eaa32e18dbbcb59fda041f8a9692ace97d34c6b0f3eecb908a1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -6510,19 +6510,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-es",
+					"instance": "a9266b8c9ef1-sidebar-sticky-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-es.json",
-					"receipt_sha256": "0a29b48cc8dfe6eecf7b1fa20119fbb0bb270efb78aaeef965b0234dfc843e4c",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-es.json",
+					"receipt_sha256": "00d063475a657323c2aa2c39f862b461cfaddac607df81f4fae879ef9dc43c31",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -6934,6 +6934,30 @@
 							"receipt_sha256": "7c33fbc3dc6b5a1c7633a0b597d00275bbf09a0b1f238d86cabf9d48a96bdc6c",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "956bed8ece512a5c201f075e0a9333f904c54389a8434304a12cf6b87417516e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-es.json",
+							"receipt_sha256": "0a29b48cc8dfe6eecf7b1fa20119fbb0bb270efb78aaeef965b0234dfc843e4c",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -22287,8 +22311,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "4bf67045c4f765ac33304b601503408abeccfb816cef4815ba50d4d2090ded23",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "0ab5738e40544076a349c1ec99a2b2c451e8d937ed99f6b08bf6f4aaf04f2b4f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -22299,19 +22323,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-fr",
+					"instance": "a9266b8c9ef1-sidebar-sticky-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-fr.json",
-					"receipt_sha256": "8ce10ca2143cca15d0aa5d5a189ef4894e151346923e84bf460fa661668bc12f",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-fr.json",
+					"receipt_sha256": "d178d99943bc71ca473f02bef1aff5db379a6a3ec42354192559ea0db523ff01",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -22781,6 +22805,30 @@
 							"receipt_sha256": "2d9cfe1beda7201f06ae26673f322672e6d2d78de20d229e3ecd3c70c881cb38",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "4bf67045c4f765ac33304b601503408abeccfb816cef4815ba50d4d2090ded23",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-fr.json",
+							"receipt_sha256": "8ce10ca2143cca15d0aa5d5a189ef4894e151346923e84bf460fa661668bc12f",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -38307,8 +38355,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "29624ea3f0121b3e63004e62233edafbfc721312bc829051117445cb781c0529",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "d08938836a6a87a1bbc56908f9791c2941961982731b61930e7ce080bc9fef67",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -38319,19 +38367,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-hi",
+					"instance": "a9266b8c9ef1-sidebar-sticky-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-hi.json",
-					"receipt_sha256": "d7e11f1be4272f8349adefae7ae3314e06c797a98a0b0d7394460089510a4408",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-hi.json",
+					"receipt_sha256": "1a19a9030436a58a615db1dbae0de7795735d1c74bf3c1a05b87d624bac458d0",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -38742,6 +38790,30 @@
 							"receipt_sha256": "5d5b0eebbd526a6339be100727c7a92b237e88c6edcacb35183422268fb0b321",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "29624ea3f0121b3e63004e62233edafbfc721312bc829051117445cb781c0529",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-hi.json",
+							"receipt_sha256": "d7e11f1be4272f8349adefae7ae3314e06c797a98a0b0d7394460089510a4408",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -53928,8 +54000,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "2e451a21b59038ae7148ccbf9b14a9fc5b2e32bc9a03af9e20174cdd9c44569d",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "85254658f2417463ce549e6fa758aefa245a1706ff60bed4a3685bb33d7fd82c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -53940,19 +54012,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-ru",
+					"instance": "a9266b8c9ef1-sidebar-sticky-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ru.json",
-					"receipt_sha256": "d470f516cbe39d5f06148742492b1f6d029a900367c29392109bafc6bcd0ce7f",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-ru.json",
+					"receipt_sha256": "202e15ccbed0da1a08954c8cf74f9b8aba1a888f21f6226965afc980eea255b5",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -54364,6 +54436,30 @@
 							"receipt_sha256": "daaf5ab6b5878a440fe3245cac51f53323da1dba6a089b5e3faa13bf45d7b5e6",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "2e451a21b59038ae7148ccbf9b14a9fc5b2e32bc9a03af9e20174cdd9c44569d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ru.json",
+							"receipt_sha256": "d470f516cbe39d5f06148742492b1f6d029a900367c29392109bafc6bcd0ce7f",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -69660,8 +69756,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "ee0dca83c4dde15cacd65928a9ee946c4eae7783ac024f5f2e96a45ba9d0654d",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "b3ff977f9fd652b637313a51114496ed80917efce43b876f5a2fdc72e269de2f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -69672,19 +69768,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-ur",
+					"instance": "a9266b8c9ef1-sidebar-sticky-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ur.json",
-					"receipt_sha256": "4d5cd4e95c57f6bd529ffbeb9a8ec0b66d7db9c893e3343d0850f7cf35c1ba5a",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-ur.json",
+					"receipt_sha256": "f9608b7818fc226f2d76752cf95b987ec501a9fe35bbf234874e98cc1eb56f6f",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -70095,6 +70191,30 @@
 							"receipt_sha256": "bc6f724ba8426b87ef30f8ee47a4fda612475c48ec687f66a9068a969bff7602",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "ee0dca83c4dde15cacd65928a9ee946c4eae7783ac024f5f2e96a45ba9d0654d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-ur.json",
+							"receipt_sha256": "4d5cd4e95c57f6bd529ffbeb9a8ec0b66d7db9c893e3343d0850f7cf35c1ba5a",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -85300,8 +85420,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "61d0a0e9e1dd0584bc912b8718786269b3ae060ff6a69c717be902497a396340",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "f57ad7cc2a811ffbffe2c74a5e6beca00beb9a5d72cf4eb16240822dd9fc545f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -85312,19 +85432,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "a9266b8c9ef1-needs-you-vi",
+					"instance": "a9266b8c9ef1-sidebar-sticky-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-vi.json",
-					"receipt_sha256": "6b219b088faecda646fd6afcee7a359b6e07d0e948f2df4007742c4d8d35e7ff",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "Clean independent delta audit (0 findings)."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-vi.json",
+					"receipt_sha256": "47645b11781d5d4bc5045608c346b9f8fe458b3baa8e9d3fe1ab0c0bcdb7f781",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -85753,6 +85873,30 @@
 							"receipt_sha256": "08e198823868cc941abb6dc2a61ab48d5081b788eae61483878f0ed56b8db21a",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "61d0a0e9e1dd0584bc912b8718786269b3ae060ff6a69c717be902497a396340",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "a9266b8c9ef1-needs-you-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-vi.json",
+							"receipt_sha256": "6b219b088faecda646fd6afcee7a359b6e07d0e948f2df4007742c4d8d35e7ff",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "Clean independent delta audit (0 findings)."
 						}
 					],
 					"status": "audited"
@@ -101615,8 +101759,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
-			"target_sha256": "f3c036a4f798676bcce35281e6f5b3552f5be13a635323a2addee2e75a076441",
+			"source_sha256": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+			"target_sha256": "ec9b4ff00efbbe6e54aaaaf2be8261057c8d6ab07a5f69159cdbd8ea7fd1f7d3",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -101627,19 +101771,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "a9266b8c9ef1-needs-you-zh-CN",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "a9266b8c9ef1-sidebar-sticky-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-zh-CN.json",
-					"receipt_sha256": "a3658514cc11eeeaed587c8df61930ab695756ce4865ea66a38afc44aa0bec23",
-					"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
-					"note": "1 MINOR on mark_all_read.needs_you_scope: 项目 collides with glossary project=项目; prefer 条目."
+					"receipt": "i18n/receipts/a9266b8c9ef1-sidebar-sticky-zh-CN.json",
+					"receipt_sha256": "2c998941fba2704159baba95af1a0be5f03624d28a367e249347a380a9971e2a",
+					"scope": "Delta audit of ui.chat.sidebar.needs_you_jump (fe0856a7ef4)",
+					"note": "Clean independent delta audit (0 findings); WCAG 2.5.3 and CLDR verified."
 				}
 			],
 			"status": "audited",
@@ -102068,6 +102212,30 @@
 							"receipt_sha256": "2ec7136c0c585059c955426996b1ba846fc820d6de7f1af81de5e94fecf5d3d8",
 							"scope": "D2: ui.chat.sidebar.mark_all_read.results_label and ui.chat.sidebar.notice_read_scope only; 97 unchanged keys.",
 							"note": "Consolidated D2 audit, catalogue runtime and preflight only. Evidence: i18n/audits/evidence/sidebar-read-scope-5e6fb1fccc52-d2-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c70252fc3181ed9031e6c4969ac08a09c1ccad7911af74228a9e46332bda785",
+					"target_sha256": "f3c036a4f798676bcce35281e6f5b3552f5be13a635323a2addee2e75a076441",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "a9266b8c9ef1-needs-you-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9266b8c9ef1-needs-you-zh-CN.json",
+							"receipt_sha256": "a3658514cc11eeeaed587c8df61930ab695756ce4865ea66a38afc44aa0bec23",
+							"scope": "Delta audit of Needs you sidebar keys (6998d0cd22eb)",
+							"note": "1 MINOR on mark_all_read.needs_you_scope: 项目 collides with glossary project=项目; prefer 条目."
 						}
 					],
 					"status": "audited"
