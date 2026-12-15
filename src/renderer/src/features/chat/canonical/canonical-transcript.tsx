@@ -991,6 +991,8 @@ export type CanonicalTranscriptProps = {
 	agentName?: string | null;
 
 	status: CanonicalTranscriptStatus;
+	/** The opening wait line already reports progress during a brief stream handoff. */
+	deferReconnectNotice?: boolean;
 	/** The published failure state: one product sentence and its action. */
 	failure: SessionFailureNotice | null;
 	/**
@@ -4285,6 +4287,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	row,
 	sessionCwd,
 	enter = false,
+	openingEcho = false,
 	animateStream = false,
 	isSmallView,
 	scope,
@@ -4339,6 +4342,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	/** Primitive session context keeps memoized rows independent of frontend frames. */
 	sessionCwd?: string | null;
 	enter?: boolean;
+	openingEcho?: boolean;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
 	capable: boolean;
@@ -4490,6 +4494,9 @@ const TranscriptRow = memo(function TranscriptRow({
 		);
 	};
 	const entered = useRef(enter);
+	// Keep the same opacity floor through promotion, even if the receipt
+	// replaces the pending row while its entrance is still running.
+	const enteredAsOpener = useRef(enter && openingEcho);
 	let body: JSX.Element | null;
 	switch (record.kind) {
 		case "user":
@@ -4643,6 +4650,7 @@ const TranscriptRow = memo(function TranscriptRow({
 				// verbatim rather than mapped, so a new record kind is identifiable the day it
 				// exists instead of the day someone remembers to extend a list.
 				data-record-kind={record.kind}
+				data-lo-opening-echo={enteredAsOpener.current ? "" : undefined}
 				/*
 				 * MESSAGE-LEVEL ROWS ARE TAB STOPS; every other line is not. The
 				 * affordance and the focusability are the same fact (a message row is
@@ -5125,6 +5133,7 @@ type UnifiedTranscriptSlotProps =
 			slotKind: "group";
 			entry: GroupEntry;
 			enter: boolean;
+			openingEcho: boolean;
 			animateStream: boolean;
 			isSmallView: boolean;
 			mediaScope: AttachmentScope | null;
@@ -5226,6 +5235,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							key={mountKeyOf(group.row.record)}
 							row={group.row}
 							enter={props.enter}
+							openingEcho={props.openingEcho}
 							animateStream={props.animateStream}
 							isSmallView={props.isSmallView}
 							scope={props.mediaScope}
@@ -5429,6 +5439,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	agentMark = null,
 	agentName = null,
 	status,
+	deferReconnectNotice = false,
 	failure,
 	awaitingHydration,
 	hydrationProven = true,
@@ -9972,6 +9983,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				key={mountKeyOf(group.row.record)}
 				row={group.row}
 				enter={arriving.has(group.row.record.id)}
+				openingEcho={
+					pagingNewSession && transcript.openingSendId === group.row.record.id
+				}
 				animateStream={
 					group.row.record.kind === "assistant" &&
 					group.row.record.streaming &&
@@ -10836,7 +10850,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								)}
 							</div>
 						)}
-						{status === "reconnecting" && (
+						{status === "reconnecting" && !deferReconnectNotice && (
 							// Reading register, not the caption step: during the retry window
 							// this is the pane's only statement, and it has to be perceivable
 							// (design round 1, D3).
@@ -11038,6 +11052,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															onSlotElement={registerSlotElement}
 															entry={entry}
 															enter={arriving.has(rec.id)}
+															openingEcho={
+																pagingNewSession &&
+																transcript.openingSendId === rec.id
+															}
 															animateStream={
 																rec.kind === "assistant" &&
 																rec.streaming &&

@@ -74,13 +74,18 @@
  * offset is 5px; one definition so the two message lists cannot drift. */
 @keyframes lo-message-rise {
 	from {
-		opacity: 0;
+		opacity: var(--lo-message-rise-from, 0);
 		transform: translateY(5px);
 	}
 	to {
 		opacity: 1;
 		transform: translateY(0);
 	}
+}
+/* The opening prompt replaces the entire welcome view. Keep its first
+ * composited frame readable even when session startup stalls the next one. */
+[data-lo-opening-echo] {
+	--lo-message-rise-from: 0.8;
 }
 .lo-transcript-arrival-rise {
 	animation: lo-message-rise var(--duration-slow) var(--ease-out-quart)
