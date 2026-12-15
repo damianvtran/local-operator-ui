@@ -64,9 +64,33 @@ const gateBundle = await build({
 	platform: "node",
 	write: false,
 });
-const { catalogueGate } = await import(
+const { catalogueGate, cataloguePlaceholder } = await import(
 	`data:text/javascript;base64,${Buffer.from(gateBundle.outputFiles[0].text).toString("base64")}`
 );
+
+test("startup spans negotiation and the pre-effect gap, never a settled or unavailable list", () => {
+	const cold = {
+		negotiating: false,
+		ready: true,
+		failed: false,
+		headAt: 0,
+		hasRows: false,
+		searching: false,
+	};
+	const connecting = { ...cold, negotiating: true, ready: false };
+	assert.equal(cataloguePlaceholder(connecting), "connecting");
+	assert.equal(cataloguePlaceholder(cold), "loading");
+	assert.equal(cataloguePlaceholder({ ...cold, ready: false }), null);
+	// A poll starts with the previous answer still held, even if it was empty.
+	const empty = { ...cold, headAt: 3 };
+	assert.equal(cataloguePlaceholder(empty), "empty");
+	assert.equal(cataloguePlaceholder({ ...empty, hasRows: true }), null);
+	assert.equal(cataloguePlaceholder({ ...cold, hasRows: true }), "loading");
+	for (const state of [connecting, cold, empty]) {
+		assert.equal(cataloguePlaceholder({ ...state, failed: true }), null);
+		assert.equal(cataloguePlaceholder({ ...state, searching: true }), null);
+	}
+});
 
 /*
  * The predicate the call site reads for the banner (`chat-sidebar.tsx` passes

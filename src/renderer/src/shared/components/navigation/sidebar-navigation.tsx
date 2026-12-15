@@ -352,17 +352,20 @@ export const StripFeedKeeper: FC = () => {
 		desktopFeatureState(capabilities.data, "session_catalogue", 2) ===
 		"enabled";
 	const refreshCatalogue = useCallback(
-		() =>
+		(intent: "refresh" | "ensure" = "refresh") =>
 			fetchSessions(
 				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
 				pageable,
+				intent,
 			),
 		[fetchSessions, pageable],
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: catalogueRevision is a trigger, not a read
+	const lastRevision = useRef(feed.catalogueRevision);
 	useEffect(() => {
+		const changed = lastRevision.current !== feed.catalogueRevision;
+		lastRevision.current = feed.catalogueRevision;
 		if (!ready) return;
-		void refreshCatalogue();
+		void refreshCatalogue(changed ? "refresh" : "ensure");
 	}, [ready, refreshCatalogue, feed.catalogueRevision]);
 	return null;
 };

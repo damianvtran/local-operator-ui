@@ -51,6 +51,35 @@ import type { DaemonPairingCause } from "../../../../shared/backend-status";
  */
 import { backendPairingSentence } from "../../shared/api/local-operator/backend-error";
 
+/**
+ * `head.at` is zero until the first successful list answer, including the
+ * render before the mount effect starts. A settled empty page is still an
+ * answer. Neither a background refresh nor a failed read is a cold start.
+ */
+export function cataloguePlaceholder({
+	negotiating,
+	ready,
+	failed,
+	headAt,
+	hasRows,
+	searching,
+}: {
+	negotiating: boolean;
+	ready: boolean;
+	failed: boolean;
+	headAt: number;
+	hasRows: boolean;
+	searching: boolean;
+}) {
+	if (failed || searching) return null;
+	if (negotiating && !headAt) return "connecting";
+	if (!ready) return null;
+	// Drafts and scoped rows can precede the first head. They only disprove
+	// an empty result; they do not end loading for the rest of the catalogue.
+	if (!headAt) return "loading";
+	return hasRows ? null : "empty";
+}
+
 export type CatalogueGateInput = {
 	/**
 	 * WHICH condition closed the catalogue, not only whether it did.

@@ -62,7 +62,7 @@ globalThis.__canonicalEcho = () => {};
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
+			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -158,6 +158,7 @@ const {
 	desktopRequestSchema,
 	desktopEndpoint,
 	t,
+	scopePageChanges,
 	groupChatsView,
 	groupBadgeCount,
 	groupBadgeLabel,
@@ -193,6 +194,9 @@ function reset() {
 		truncated: false,
 		error: null,
 		answerSeq: 0,
+		cataloguePageable: false,
+		catalogueActivityHead: false,
+		temporaryChats: false,
 	});
 }
 
@@ -216,6 +220,140 @@ const scopeOf = (kind, name) =>
  * THE WIRE: what a paged request carries, and what the withdrawn one cannot.
  * ---------------------------------------------------------------------------
  */
+
+test("cold-start readers share the original counted head and its request stamp", async () => {
+	reset();
+	store.setState({
+		cataloguePageable: true,
+		catalogueActivityHead: true,
+		temporaryChats: true,
+	});
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const { fetchSessions } = store.getState();
+	const mount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const reopen = fetchSessions(undefined, false, "ensure");
+	const remount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const counts = { total: 75, active: 1, unbound: 1, scopes: [] };
+	first.resolve({
+		sessions: [wire("first")],
+		counts,
+		truncated: true,
+		next_cursor: "next",
+	});
+	await Promise.all([mount, reopen, remount]);
+	assert.deepEqual(ids(), ["first"]);
+	assert.deepEqual(calls, [
+		{
+			op: "sessions.list",
+			limit: CATALOGUE_HEAD_PAGE,
+			include_archived: true,
+			include_temporary: true,
+			sort: "activity",
+			with_counts: true,
+		},
+	]);
+	assert.equal(store.getState().head.at, 1);
+	assert.equal(store.getState().head.nextCursor, "next");
+	assert.deepEqual(store.getState().counts, counts);
+});
+
+test("a real change while the head is loading invalidates the answer but retains its census request", async () => {
+	reset();
+	store.setState({ cataloguePageable: true });
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const { fetchSessions } = store.getState();
+	const mount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const refresh = fetchSessions();
+	const join = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	answer = async () => ({ sessions: [wire("fresh")] });
+	first.resolve({ sessions: [wire("stale")] });
+	await Promise.all([mount, refresh, join]);
+	assert.deepEqual(ids(), ["fresh"]);
+	assert.deepEqual(
+		calls.map((read) => read.with_counts),
+		[true, true],
+	);
+	assert.equal(store.getState().head.at, 2);
+});
+
+test("a different scope, sort, census or page size cannot use the first response", async () => {
+	for (const change of [
+		{ temporaryChats: true },
+		{ catalogueActivityHead: true },
+		{ withCounts: true },
+		{ limit: LEGACY_CATALOGUE_PAGE },
+	]) {
+		reset();
+		const { fetchSessions } = store.getState();
+		const initial = fetchSessions(CATALOGUE_HEAD_PAGE, false, "ensure");
+		const {
+			limit = CATALOGUE_HEAD_PAGE,
+			withCounts = false,
+			...flags
+		} = change;
+		store.setState(flags);
+		const next = fetchSessions(limit, withCounts, "ensure");
+		await Promise.all([initial, next]);
+		assert.equal(calls.length, 2);
+		assert.notDeepEqual(calls[0], calls[1]);
+		assert.equal(store.getState().head.at, 2);
+	}
+});
+
+test("restored groups wait for the first answer or error, while a manual expansion reads immediately", async () => {
+	reset();
+	const expanded = {
+		"team:op:dev": true,
+		"agent:helper": true,
+		"team:design": true,
+		previous: true,
+	};
+	const openedHere = new Set();
+	const plan = () => {
+		const { scopes, head, error } = store.getState();
+		return scopePageChanges({
+			expanded,
+			scopes,
+			headAt: head.at,
+			headError: error,
+			openedHere,
+		});
+	};
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const initial = store
+		.getState()
+		.fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	assert.deepEqual(plan(), []);
+	openedHere.add("team:op:dev");
+	assert.deepEqual(plan(), [{ kind: "team", name: "op:dev", open: true }]);
+	answer = async () => ({ sessions: [wire("manual")] });
+	await store.getState().fetchScopePage("team", "op:dev");
+	assert.deepEqual(plan(), []);
+	expanded["team:op:dev"] = false;
+	assert.deepEqual(plan(), [{ kind: "team", name: "op:dev", open: false }]);
+	store.getState().clearScope("team", "op:dev");
+	first.resolve({ sessions: [] });
+	await initial;
+	const restored = [
+		{ kind: "agent", name: "helper", open: true },
+		{ kind: "team", name: "design", open: true },
+	];
+	assert.deepEqual(plan(), restored);
+	reset();
+	answer = async () => {
+		throw new Error("list unavailable");
+	};
+	await Promise.all([
+		store.getState().fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure"),
+		store.getState().fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure"),
+	]);
+	assert.equal(calls.length, 1);
+	assert.ok(store.getState().error);
+	assert.deepEqual(plan(), restored);
+});
 
 test("the paging parameters are optional on the request, and unknown ones are refused", () => {
 	const plain = desktopRequestSchema.safeParse({

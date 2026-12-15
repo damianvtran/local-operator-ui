@@ -5593,7 +5593,13 @@ type CanonicalSessionsState = {
 		sessionId: string,
 	) => Promise<{ ok: true } | { ok: false; detail: string; guarded: boolean }>;
 	requestSessionDelete: (sessionId: string | null) => void;
-	fetchSessions: (limit?: number, withCounts?: boolean) => Promise<void>;
+	/** Passive startup readers may share an equivalent first head. The default
+	 * remains a freshness barrier for mutations, feed events and explicit retries. */
+	fetchSessions: (
+		limit?: number,
+		withCounts?: boolean,
+		intent?: "refresh" | "ensure",
+	) => Promise<void>;
 	/**
 	 * Extend the UNSCOPED list by one page, along the extension's own frontier
 	 * (`head.tailCursor`, not `head.nextCursor` - see that field's note for the
@@ -6914,44 +6920,35 @@ export function replaceSessionRows(
 	];
 }
 let refreshGeneration = 0;
-/*
- * Mount, transition, poll and focus triggers can overlap while every caller reads
- * the same catalogue. Serialize those reads to preserve the store's global
- * generation ordering. Calls in flight invalidate that answer and collapse into
- * one trailing read using the most recently requested page limit.
- */
-let sessionRefresh: {
+// A passive reader (mount, restored conversation) needs the same first page,
+// not an answer newer than its render. A real invalidation still supersedes
+// the in-flight answer and coalesces into one trailing read. Compare the wire
+// choices too: a new sort, temporary scope or census cannot join an older read.
+type CatalogueRead = {
 	limit: number;
-	/**
-	 * Whether the collapsed read asks for the per-scope census.
-	 *
-	 * Carried beside `limit` because it is the second half of the same question:
-	 * the flight resumes "the most recently requested read", and a read is its page
-	 * size AND whether it wanted the counts. Collapsing them would let a caller that
-	 * did not ask for a census silently determine what the resuming caller's answer
-	 * carries - and the sidebar's own refresh always wants it.
-	 */
 	withCounts: boolean;
+	activityHead: boolean;
+	temporaryChats: boolean;
+};
+let sessionRefresh: {
+	read: CatalogueRead;
 	invalidated: boolean;
 	promise: Promise<unknown>;
 } | null = null;
 
 function coalesceSessionCatalogueRequest<T>(
-	limit: number,
-	withCounts: boolean,
-	request: (limit: number, withCounts: boolean) => Promise<T>,
+	read: CatalogueRead,
+	request: (read: CatalogueRead) => Promise<T>,
 ): Promise<T> {
 	const active = sessionRefresh;
 	if (active) {
 		active.invalidated = true;
-		active.limit = limit;
-		active.withCounts = withCounts;
+		active.read = read;
 		return active.promise as Promise<T>;
 	}
 
 	const flight = {
-		limit,
-		withCounts,
+		read,
 		invalidated: false,
 		promise: null as unknown as Promise<T>,
 	};
@@ -6962,7 +6959,7 @@ function coalesceSessionCatalogueRequest<T>(
 				flight.invalidated = false;
 				let answer: T;
 				try {
-					answer = await request(flight.limit, flight.withCounts);
+					answer = await request(flight.read);
 				} catch (error) {
 					if (flight.invalidated) continue;
 					throw error;
@@ -7677,7 +7674,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				limit = cataloguePageDefault(get().cataloguePageable),
 				withCounts = false,
+				intent = "refresh",
 			) => {
+				const currentState = get();
+				const active = sessionRefresh;
+				const read = {
+					limit,
+					// A real invalidation during startup still needs to answer the
+					// sidebar's pending census. Never add it to a legacy/wider read.
+					withCounts:
+						withCounts ||
+						(currentState.head.at === 0 &&
+							currentState.cataloguePageable &&
+							limit === CATALOGUE_HEAD_PAGE &&
+							active?.read.withCounts === true),
+					activityHead: currentState.catalogueActivityHead,
+					temporaryChats: currentState.temporaryChats,
+				};
+				if (
+					intent === "ensure" &&
+					currentState.head.at === 0 &&
+					active &&
+					active.read.limit === limit &&
+					(!withCounts || active.read.withCounts) &&
+					active.read.activityHead === read.activityHead &&
+					active.read.temporaryChats === read.temporaryChats
+				) {
+					// The owner publishes success OR failure to the store. Don't even
+					// advance answerSeq here: a join after a pin is not a newer read.
+					await Promise.allSettled([active.promise]);
+					return;
+				}
 				const generation = ++refreshGeneration;
 				/*
 				 * The page is an answer too, so it carries the same currency for BOTH
@@ -7685,7 +7712,6 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * across a press cannot supersede that press - the pin's (`PinFact`) or
 				 * the archive's (`archiveFacts`).
 				 */
-				const currentState = get();
 				const answerAt = currentState.answerSeq + 1;
 				// Fold answerSeq and loading/error into a single transition (skipping
 				// redundant loading/error writes when already loading with no error).
@@ -7696,9 +7722,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 				try {
 					const result = await coalesceSessionCatalogueRequest(
-						limit,
-						withCounts,
-						(pageLimit, pageCounts) =>
+						read,
+						({
+							limit: pageLimit,
+							withCounts: pageCounts,
+							temporaryChats,
+							activityHead,
+						}) =>
 							desktopResult<{
 								sessions: BackendSessionRow[];
 								truncated?: boolean;
@@ -7782,7 +7812,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * group and the open chat's own countdown, and every normal list
 								 * partitions them out (`chat-temporary.ts`'s `partition`).
 								 */
-								...(get().temporaryChats ? { include_temporary: true } : {}),
+								...(temporaryChats ? { include_temporary: true } : {}),
 								/*
 								 * Omitted rather than sent as `false`, on the rule
 								 * `sessions.search`'s own query states: the pre-change request is
@@ -7804,9 +7834,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * sent. `fetchCatalogueTail` sends the same value, which its own
 								 * comment owns: the two must agree with the cursor.
 								 */
-								...(get().catalogueActivityHead
-									? { sort: CATALOGUE_SORT_ACTIVITY }
-									: {}),
+								...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 							}),
 					);
 					if (generation !== refreshGeneration) return;
