@@ -294,6 +294,61 @@ test("# uses local titles and exact cached answers immediately, then the store's
 	assert.equal(requests.length, 2);
 });
 
+// Exercise the join AND the palette's Best order: seven guesses for “New”
+// used to push the only body hit out of the six unscoped Chats slots entirely.
+for (const [raw, local] of [
+	["news", []],
+	["#news", []],
+	["#ios", []],
+	["#icons", ["icon"]],
+	["#grid icons", ["icon"]],
+]) {
+	test(`${raw}: only clear title matches lead the conversation result`, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		fixture.search = true;
+		state.sessions = [
+			...Array.from({ length: 7 }, (_, index) => ({
+				session_id: `new-${index}`,
+				title: `New feature ${index}`,
+				updated_at: index + 1,
+			})),
+			{ session_id: "io", title: "Async IO", updated_at: 8 },
+			{ session_id: "icon", title: "App icon grid", updated_at: 9 },
+			{ session_id: "body", title: "Weekly briefing", updated_at: 10 },
+		];
+		const { render } = mountPalette(t);
+		const chatIds = (result) =>
+			result.search.sections
+				.filter(({ group }) => group === "chats")
+				.flatMap(({ items }) => items.map(({ item }) => item.target.sessionId));
+		await render("#");
+		const waiting = await render(raw);
+		assert.equal(requests.length, 0);
+		await act(async () => t.mock.timers.tick(CHAT_SEARCH_DEBOUNCE_MS));
+		const query = raw.startsWith("#") ? raw.slice(1) : raw;
+		assert.deepEqual(
+			requests.map(({ request }) => request.q),
+			[query],
+		);
+		await act(async () =>
+			requests[0].resolve({
+				query,
+				sessions: [
+					{
+						id: "body",
+						name: "Weekly briefing",
+						mtime: 10,
+						rank: 2,
+						body_match: true,
+					},
+				],
+			}),
+		);
+		assert.deepEqual(chatIds(await render(raw)), [...local, "body"]);
+		assert.deepEqual(chatIds(waiting), local);
+	});
+}
+
 test("a miss is checked once on reopen, not polled, and can't unblock the # fallback during refresh", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	fixture.search = true;

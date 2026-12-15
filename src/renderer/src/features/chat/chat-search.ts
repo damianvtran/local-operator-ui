@@ -89,8 +89,10 @@ function labelHaystack(
  */
 const TITLE_WORDS = /[\p{L}\p{N}]+/gu;
 const PLAIN_WORDS = /^[\p{L}\p{N}]+(?:\s+[\p{L}\p{N}]+)*$/u;
-// Do not reduce an abbreviation (`ts`), `class`, `status`, or `analysis`.
-const REGULAR_PLURAL = /^(?!.*(?:ss|us|is)$)([a-z]{2,})s$/;
+// A local guess outranks real conversation hits. Require a word-like stem
+// (at least four letters with a vowel), not `ios` → `io`, `news` → `new` or
+// `https` → `http`. Leave ambiguous endings like class/status/analysis intact.
+const REGULAR_PLURAL = /^(?=.*[aeiou])(?!.*(?:ss|us|is)$)([a-z]{4,})s$/;
 const titleRoot = (word: string) => REGULAR_PLURAL.exec(word)?.[1] ?? word;
 
 function labelMatcher(query: string, teamLabelFor?: (slug: string) => string) {

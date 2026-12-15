@@ -308,6 +308,19 @@ test("local title words match regular plurals and reordering, not loose letters 
 	assert.equal(matchesLabel(row("a", "class statu analysi"), "status"), false);
 });
 
+test("ambiguous endings stay literal even when title words are reordered", () => {
+	for (const term of ["iOS", "news", "HTTPS", "class", "status", "analysis"]) {
+		const shorter = row("short", `${term.slice(0, -1)} notes`);
+		assert.equal(matchesLabel(shorter, term), false, term);
+		assert.equal(matchesLabel(shorter, `notes ${term}`), false, term);
+		assert.equal(
+			matchesLabel(row("exact", `${term} notes`), `notes ${term}`),
+			true,
+			term,
+		);
+	}
+});
+
 test("a search is case-insensitive and ignores surrounding space", () => {
 	const rows = [row("aaaaaaaaaaaa", "Retention Sweep Design")];
 	assert.equal(searchChats(rows, "  RETENTION  ", null).rows.length, 1);
