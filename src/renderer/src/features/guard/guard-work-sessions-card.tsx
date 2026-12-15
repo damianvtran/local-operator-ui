@@ -46,6 +46,7 @@ import {
 	useState,
 } from "react";
 import type { GuardOrg } from "../../../../shared/guard-status";
+import type { GuardWorkFalsePositiveLimitsMode } from "../../../../shared/guard-work-scope";
 import {
 	GUARD_REPORT_KINDS,
 	type GuardReportKind,
@@ -60,6 +61,7 @@ import {
 	selectedWorkTeams,
 } from "../../../../shared/guard-work-scope";
 import {
+	useGuardWorkFalsePositiveLimitsMode,
 	useGuardWorkScope,
 	usePauseGuardWork,
 	useResumeGuardWork,
@@ -68,6 +70,10 @@ import {
 } from "./guard-hooks";
 import { ORG_MARK, plainOrgText } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
+import {
+	GuardFalsePositiveLimits,
+	GuardOrgWorkFalsePositive,
+} from "./guard-work-false-positive-section";
 
 export type GuardWorkPausePhase = "idle" | "pausing" | "retry";
 
@@ -88,6 +94,14 @@ export type GuardWorkSessionsCardProps = {
 	reportFailed?: boolean;
 	/** Message spoken by the card's single polite live region. */
 	announcement?: string;
+	/**
+	 * The host says agents may be reporting mistaken blocks for this org
+	 * (`active` / `withdrawal_pending`). It changes two claims on this card: the
+	 * disclosure no longer says "nothing is shared until Finish", and the timing /
+	 * no-recall limitation is repeated beside Pause. Left false whenever the host has
+	 * not said so, so the legacy copy is shown unchanged.
+	 */
+	falsePositiveLimits?: GuardWorkFalsePositiveLimitsMode;
 	/** Open Team Picker on initial render (for Storybook and deterministic tests). */
 	initialPickerOpen?: boolean;
 	/** Open Send a report dialog on initial render (for Storybook and deterministic tests). */
@@ -254,6 +268,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	reportSent = false,
 	reportFailed = false,
 	announcement = "",
+	falsePositiveLimits = "none",
 	initialPickerOpen = false,
 	initialReportOpen = false,
 	onSaveTeams,
@@ -560,6 +575,18 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 				</div>
 			) : null}
 
+			{/*
+			 * Pause stops NEW agent reports but cannot recall one already sent or in
+			 * transit, and a report can go out before any Finish. Said here, next to the
+			 * control that implies otherwise, only while the host says reports may run.
+			 */}
+			{showPauseRow ? (
+				<GuardFalsePositiveLimits
+					mode={falsePositiveLimits}
+					testId="guard-work-pause-fp-limits"
+				/>
+			) : null}
+
 			{resumeFailed ? (
 				<Alert
 					variant="warning"
@@ -847,6 +874,9 @@ export const GuardOrgWorkSessions: FC<{
 	const pauseWork = usePauseGuardWork();
 	const resumeWork = useResumeGuardWork();
 	const sendReport = useSendGuardReport();
+	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(org.tenant, {
+		enabled: sharing,
+	});
 
 	const [pausePhase, setPausePhase] = useState<GuardWorkPausePhase>("idle");
 	const [resumeFailed, setResumeFailed] = useState(false);
@@ -939,24 +969,34 @@ export const GuardOrgWorkSessions: FC<{
 	};
 
 	return (
-		<GuardWorkSessionsCard
-			orgName={org.org}
-			scope={workScope.data}
-			guardStopped={!sharing}
-			canAnswer={canAnswer}
-			pausePhase={pausePhase}
-			resuming={resumeWork.isPending}
-			resumeFailed={resumeFailed}
-			savingTeams={saveTeams.isPending}
-			saveTeamsFailed={saveTeamsFailed}
-			sendingReport={sendReport.isPending}
-			reportSent={reportSent}
-			reportFailed={reportFailed}
-			announcement={announcement}
-			onSaveTeams={handleSaveTeams}
-			onPause={handlePause}
-			onResume={handleResume}
-			onSendReport={handleSendReport}
-		/>
+		<>
+			<GuardWorkSessionsCard
+				orgName={org.org}
+				scope={workScope.data}
+				guardStopped={!sharing}
+				canAnswer={canAnswer}
+				pausePhase={pausePhase}
+				resuming={resumeWork.isPending}
+				resumeFailed={resumeFailed}
+				savingTeams={saveTeams.isPending}
+				saveTeamsFailed={saveTeamsFailed}
+				sendingReport={sendReport.isPending}
+				reportSent={reportSent}
+				reportFailed={reportFailed}
+				announcement={announcement}
+				falsePositiveLimits={falsePositiveLimits}
+				onSaveTeams={handleSaveTeams}
+				onPause={handlePause}
+				onResume={handleResume}
+				onSendReport={handleSendReport}
+			/>
+			{/* Separate purpose, separate grant: the manual Send a report flow above is untouched. Renders nothing without the host feature. */}
+			<GuardOrgWorkFalsePositive
+				key={org.tenant}
+				tenantId={org.tenant}
+				orgName={org.org}
+				canAnswer={canAnswer}
+			/>
+		</>
 	);
 };

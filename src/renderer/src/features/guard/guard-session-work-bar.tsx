@@ -57,6 +57,7 @@ import {
 import {
 	type EligibleWorkOrg,
 	type GuardSessionScope,
+	type GuardWorkFalsePositiveLimitsMode,
 	eligibleWorkOrgs,
 	isGuardSessionReadOnly,
 } from "../../../../shared/guard-work-scope";
@@ -66,11 +67,13 @@ import {
 	useGuardRoutes,
 	useGuardSessionScope,
 	useGuardStatus,
+	useGuardWorkFalsePositiveLimitsMode,
 	useGuardWorkScopes,
 	useMarkGuardSessionPrivate,
 } from "./guard-hooks";
 import { ORG_MARK, plainOrgText } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
+import { GuardFalsePositiveLimits } from "./guard-work-false-positive-section";
 
 export type GuardSessionWorkBarProps = {
 	/** Current session work-scope status, or `null` for a fresh/unbound draft. */
@@ -86,6 +89,12 @@ export type GuardSessionWorkBarProps = {
 	initialKeepPrivateOpen?: boolean;
 	/** Single polite live-region announcement text. */
 	announcement?: string;
+	/**
+	 * The host says agents may be reporting mistaken blocks for this session's org.
+	 * Reports can leave BEFORE Finish and cannot be recalled once sent, so the
+	 * limitation is repeated beside Keep private and Finish. False => legacy copy.
+	 */
+	falsePositiveLimits?: GuardWorkFalsePositiveLimitsMode;
 	onMarkPrivate: () => void;
 	onFinish: () => void;
 	onContinueInNewSession: () => void;
@@ -132,6 +141,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	actionFailed = false,
 	initialKeepPrivateOpen = false,
 	announcement = "",
+	falsePositiveLimits = "none",
 	onMarkPrivate,
 	onFinish,
 	onContinueInNewSession,
@@ -229,6 +239,10 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 							? t("ui.guard.session_keep_private_post_finish_hint")
 							: t("ui.guard.session_keep_private_hint")}
 					</DialogDescription>
+					<GuardFalsePositiveLimits
+						mode={falsePositiveLimits}
+						testId="guard-session-keep-private-fp-limits"
+					/>
 				</DialogHeader>
 				<DialogFooter className="shrink-0">
 					<Button
@@ -364,6 +378,12 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 						</Button>
 					</div>
 				</div>
+
+				{/* Finish is NOT the first moment anything can leave while agent reports are on. */}
+				<GuardFalsePositiveLimits
+					mode={falsePositiveLimits}
+					testId="guard-session-fp-limits"
+				/>
 
 				{actionFailed ? (
 					<Alert
@@ -596,6 +616,12 @@ export function useGuardSessionWorkControl({
 		enabled: hasOrgs && !isTemporary,
 	});
 
+	// Read only for a bound session: a fresh draft has no org yet and asks nothing.
+	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(
+		sessionScope.data?.tenant_id,
+		{ enabled: hasOrgs && !isTemporary && Boolean(sessionScope.data?.bound) },
+	);
+
 	const bindMutation = useBindGuardSession();
 	const privateMutation = useMarkGuardSessionPrivate();
 	const finishMutation = useFinishGuardSession();
@@ -763,6 +789,7 @@ export function useGuardSessionWorkControl({
 				finishing={finishMutation.isPending}
 				actionFailed={actionFailed}
 				announcement={announcement}
+				falsePositiveLimits={falsePositiveLimits}
 				onMarkPrivate={handleMarkPrivate}
 				onFinish={handleFinish}
 				onContinueInNewSession={onContinueInNewSession}

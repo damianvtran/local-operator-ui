@@ -39,6 +39,7 @@ import {
 	type GuardSessionScope,
 	type GuardWorkScope,
 	guardSessionScope,
+	guardWorkFalsePositive,
 	guardWorkScope,
 } from "../../../../shared/guard-work-scope";
 import { approvalRows } from "../mesh/mesh-approvals";
@@ -55,6 +56,10 @@ import {
 	GuardStartWorkMenu,
 } from "./guard-session-work-bar";
 import { GuardSettingsView, type GuardViewerRole } from "./guard-settings-view";
+import {
+	GuardWorkFalsePositiveSection,
+	type GuardWorkFalsePositiveSectionProps,
+} from "./guard-work-false-positive-section";
 import { GuardWorkSessionsCard } from "./guard-work-sessions-card";
 
 const D = (c: string) => `sha256:${c.repeat(64)}`;
@@ -1121,6 +1126,172 @@ export const GalleryWorkSessions: Story = {
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+		</div>
+	),
+};
+
+/*
+ * AGENT-REPORTED MISTAKEN BLOCKS. Fixtures follow core `desktop_guard.py`
+ * (32-hex offer id, `sha256:` + 64-hex digest, disclosure = LABEL newline TERMS).
+ * The choice is only ever drawn UNCHECKED: there is deliberately no prop that
+ * pre-ticks it, so a story cannot show a consent the member never gave.
+ */
+const FP_DISCLOSURE =
+	"Let agents report mistaken blocks\nOn this computer, agents can report mistaken Guard blocks to Acme Robotics for your selected work teams. Admins see each agent report's category and day.";
+const fpFixture = (over: Record<string, unknown> = {}) =>
+	guardWorkFalsePositive({
+		tenant_id: "ten_acme",
+		state: "off",
+		paused: false,
+		offer_id: null,
+		disclosure_digest: null,
+		disclosure: null,
+		receipt_id: null,
+		delivery: null,
+		...over,
+	});
+const FP_OFFER = {
+	offerId: "a".repeat(32),
+	disclosureDigest: `sha256:${"b".repeat(64)}`,
+	disclosure: FP_DISCLOSURE,
+};
+const fpProps = (
+	over: Partial<GuardWorkFalsePositiveSectionProps> = {},
+): GuardWorkFalsePositiveSectionProps => ({
+	orgName: "Acme Robotics",
+	falsePositive: fpFixture(),
+	offer: FP_OFFER,
+	onAccept: noop,
+	onWithdraw: noop,
+	onRetryOffer: noop,
+	onRetryRead: noop,
+	...over,
+});
+const fpDelivery = (status: string) => ({
+	status,
+	day: "2026-12-15",
+	receipt_id:
+		status === "submitted" ? "0123456789abcdef0123456789abcdef" : null,
+});
+
+export const FalsePositiveGallery: Story = {
+	render: () => (
+		<div className="grid w-[1240px] grid-cols-2 gap-x-8 gap-y-6 bg-canvas p-6">
+			<Labelled name="Agent reports: off, offer open (unchecked)">
+				<GuardWorkFalsePositiveSection {...fpProps()} />
+			</Labelled>
+			<Labelled name="Agent reports: off, loading the offer">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({ offer: null, offerPhase: "loading" })}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: off, offer failed">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({ offer: null, offerPhase: "failed" })}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: off, long wording">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: {
+							...FP_OFFER,
+							disclosure: `${FP_DISCLOSURE}\n${FP_DISCLOSURE}\n${FP_DISCLOSURE}`,
+						},
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: off after withdrawal (receipt kept)">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({
+							receipt_id: "fedcba9876543210fedcba9876543210",
+							delivery: fpDelivery("submitted"),
+						}),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: on">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({
+							state: "active",
+							receipt_id: "fedcba9876543210fedcba9876543210",
+						}),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: on, paused">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({ state: "active", paused: true }),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: turning off">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({ state: "withdrawal_pending" }),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: grant unresolved">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({ state: "granting" }),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: unavailable (disabled row)">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({
+						offer: null,
+						falsePositive: fpFixture({ state: "unavailable" }),
+					})}
+				/>
+			</Labelled>
+			<Labelled name="Agent reports: unreadable">
+				<GuardWorkFalsePositiveSection
+					{...fpProps({ offer: null, falsePositive: null })}
+				/>
+			</Labelled>
+			{[
+				"submitted",
+				"already_submitted",
+				"pending",
+				"delivery_unknown",
+				"refused",
+				"expired",
+				"quota",
+				"failed",
+			].map((status) => (
+				<Labelled key={status} name={`Delivery: ${status}`}>
+					<GuardWorkFalsePositiveSection
+						{...fpProps({
+							offer: null,
+							falsePositive: fpFixture({
+								state: "active",
+								delivery: fpDelivery(status),
+							}),
+						})}
+					/>
+				</Labelled>
+			))}
+			<Labelled name="Pause row with the conditional limitation">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					falsePositiveLimits="conditional"
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
 				/>
 			</Labelled>
 		</div>

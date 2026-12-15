@@ -11,8 +11,10 @@
  * with `sanitizeOrgName` at parse time so every caller inherits the same control
  * and bidi-strip invariant, then rendered inside `<bdi>` by the UI.
  *
- * ZERO GRANT OR CONTENT PAYLOADS. Nothing here can grant a Guard scope or carry
- * session content; report sending carries ONLY the closed report kind enum.
+ * ZERO CONTENT PAYLOADS. Nothing here carries session content; deliberate report
+ * sending carries ONLY the closed report kind enum. The one grant-shaped reply is
+ * the purpose-limited agent-report offer (`guardWorkFalsePositive`), which can name
+ * no scope and no content: its accept echoes two opaque host values.
  */
 
 import { z } from "zod";
@@ -116,6 +118,174 @@ export type GuardReportReceipt = z.infer<typeof guardReportReceiptSchema>;
 export function guardReportReceipt(value: unknown): GuardReportReceipt | null {
 	const parsed = guardReportReceiptSchema.safeParse(value);
 	return parsed.success ? parsed.data : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent-reported mistaken blocks (`work_false_positive_v1` purpose)    */
+/* ------------------------------------------------------------------ */
+
+export const GUARD_WORK_FALSE_POSITIVE_STATES = [
+	"unavailable",
+	"off",
+	// A grant the host started but could not confirm (lost reply, crash): neither
+	// "on" nor "off", never sending, recoverable only by an explicit fresh `/offer`.
+	"granting",
+	"active",
+	"withdrawal_pending",
+] as const;
+export type GuardWorkFalsePositiveState =
+	(typeof GUARD_WORK_FALSE_POSITIVE_STATES)[number];
+
+/**
+ * The closed delivery vocabulary the HOST reports for the last agent report.
+ * It mirrors the model-visible outcome set plus the specific local statuses only a
+ * first-party member surface may show (`refused`, `expired`, `quota`).
+ */
+export const GUARD_WORK_FALSE_POSITIVE_DELIVERY_STATUSES = [
+	"submitted",
+	"already_submitted",
+	"pending",
+	"delivery_unknown",
+	"refused",
+	"expired",
+	"quota",
+	"failed",
+] as const;
+export type GuardWorkFalsePositiveDeliveryStatus =
+	(typeof GUARD_WORK_FALSE_POSITIVE_DELIVERY_STATUSES)[number];
+
+/**
+ * Characters that must never reach the screen inside the server's verbatim
+ * disclosure. The text is digest-bound English that the member is asked to read
+ * as written, so it is NOT sanitised (a sanitiser would change what was hashed);
+ * a disclosure carrying controls or bidi overrides is instead refused whole, which
+ * fails the control closed. Newline (U+000A) and tab stay legal.
+ */
+const DISCLOSURE_FORBIDDEN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point of this pattern.
+	/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uE000]/u;
+
+const boundedOpaque = (max: number) => z.string().min(1).max(max);
+
+/**
+ * The host's own grammars (core `server/models/desktop_guard.py`): a 32-hex offer id
+ * and a `sha256:` + 64-hex digest. Mirrored so a skewed or hostile reply fails closed
+ * to `null` instead of reaching an accept body; still ECHOED, never computed, here.
+ */
+export const GUARD_WORK_FALSE_POSITIVE_OFFER_ID = /^[a-f0-9]{32}$/;
+export const GUARD_WORK_FALSE_POSITIVE_DIGEST = /^sha256:[a-f0-9]{64}$/;
+
+export const guardWorkFalsePositiveDeliverySchema = z.object({
+	status: z.enum(GUARD_WORK_FALSE_POSITIVE_DELIVERY_STATUSES),
+	/** UTC reporting day as the host formatted it; shown verbatim, never reparsed into local time. */
+	day: z.string().min(1).max(32),
+	receipt_id: boundedOpaque(160).nullable().optional().default(null),
+});
+export type GuardWorkFalsePositiveDelivery = z.infer<
+	typeof guardWorkFalsePositiveDeliverySchema
+>;
+
+/**
+ * `GET|POST /v1/desktop/guard/work-false-positive[/offer|/accept|/withdraw]`.
+ *
+ * `paused` is REQUIRED (no default): a reply that omits it must not read as "not
+ * paused". `offer_id` and `disclosure_digest` are opaque host values that the
+ * accept request echoes unchanged; this app never hashes or compares them.
+ */
+export const guardWorkFalsePositiveSchema = z.object({
+	tenant_id: z.string().min(1).max(160),
+	state: z.enum(GUARD_WORK_FALSE_POSITIVE_STATES),
+	paused: z.boolean(),
+	offer_id: z
+		.string()
+		.regex(GUARD_WORK_FALSE_POSITIVE_OFFER_ID)
+		.nullable()
+		.optional()
+		.default(null),
+	disclosure_digest: z
+		.string()
+		.regex(GUARD_WORK_FALSE_POSITIVE_DIGEST)
+		.nullable()
+		.optional()
+		.default(null),
+	disclosure: z
+		.string()
+		.min(1)
+		.max(4000)
+		.refine((value) => !DISCLOSURE_FORBIDDEN.test(value))
+		.nullable()
+		.optional()
+		.default(null),
+	receipt_id: boundedOpaque(160).nullable().optional().default(null),
+	delivery: guardWorkFalsePositiveDeliverySchema
+		.nullable()
+		.optional()
+		.default(null),
+});
+export type GuardWorkFalsePositive = z.infer<
+	typeof guardWorkFalsePositiveSchema
+>;
+
+/** Fail closed: anything malformed or skewed is `null`, never a partial claim. */
+export function guardWorkFalsePositive(
+	value: unknown,
+): GuardWorkFalsePositive | null {
+	const parsed = guardWorkFalsePositiveSchema.safeParse(value);
+	return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Whether this purpose may be sending (or may still send) reports right now, which
+ * is the one condition under which "nothing is shared until Finish" copy and the
+ * timing / no-recall limitation must be adjusted. Only the host saying `active` or
+ * `withdrawal_pending` counts; `off`, `unavailable` and an unreadable answer never
+ * claim it.
+ */
+export function guardWorkFalsePositiveMaySend(
+	value: Pick<GuardWorkFalsePositive, "state"> | null | undefined,
+): boolean {
+	return value?.state === "active" || value?.state === "withdrawal_pending";
+}
+
+/**
+ * Which limitation sentence (if any) belongs beside privacy / Pause / Stop / Finish.
+ * `active`: the host says reports may be sending. `conditional`: the feature exists but
+ * the host says anything else (off, granting, unavailable) or its state is unknown /
+ * unreadable: unavailable can follow a revoked permission after earlier sends, so it
+ * still gets the conditional sentence while the row itself stays generic. `none`: only
+ * when the host does not advertise the feature at all.
+ */
+export type GuardWorkFalsePositiveLimitsMode =
+	| "none"
+	| "conditional"
+	| "active";
+
+export function guardWorkFalsePositiveLimitsMode(
+	featureEnabled: boolean,
+	value: Pick<GuardWorkFalsePositive, "state"> | null | undefined,
+): GuardWorkFalsePositiveLimitsMode {
+	if (!featureEnabled) return "none";
+	if (!value) return "conditional";
+	return guardWorkFalsePositiveMaySend(value) ? "active" : "conditional";
+}
+
+/** A fresh offer is usable only when it carries all three host values the accept echoes. */
+export function guardWorkFalsePositiveOffer(
+	value: GuardWorkFalsePositive | null | undefined,
+): { offerId: string; disclosureDigest: string; disclosure: string } | null {
+	// `granting` can also carry a new offer triple (explicit recovery); it is still a
+	// fresh, unchecked choice that must be read and ticked again.
+	if (!value || (value.state !== "off" && value.state !== "granting")) {
+		return null;
+	}
+	if (!value.offer_id || !value.disclosure_digest || !value.disclosure) {
+		return null;
+	}
+	return {
+		offerId: value.offer_id,
+		disclosureDigest: value.disclosure_digest,
+		disclosure: value.disclosure,
+	};
 }
 
 const optionalSanitizedName = z

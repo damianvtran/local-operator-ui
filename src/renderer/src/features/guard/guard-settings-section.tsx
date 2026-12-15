@@ -20,6 +20,7 @@ import {
 import { GuardPromptEntries } from "./guard-prompt-entries";
 import { guardWaitingViews } from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
+import { GuardFalsePositiveLimitsFor } from "./guard-work-false-positive-section";
 import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
 
 /**
@@ -97,6 +98,13 @@ export const GuardSettingsSection: FC = () => {
 					/>
 				) : null
 			}
+			renderRevokeNote={(org) => (
+				<GuardFalsePositiveLimitsFor
+					tenantId={org.tenant}
+					testId="guard-revoke-fp-limits"
+					className="text-body-sm text-ink-muted"
+				/>
+			)}
 			onRevoke={(tenant) => {
 				setFailed(null);
 				setRevoked(null);
