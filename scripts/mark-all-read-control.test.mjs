@@ -641,7 +641,7 @@ const describeRing = (ring) =>
 const mount = async (
 	rows,
 	onSelectConversation = () => undefined,
-	{ proposals, onStageDraft = () => undefined } = {},
+	{ proposals, onStageDraft = () => undefined, selectedConversation } = {},
 ) => {
 	store.setState({ sessions: rows, loading: false, error: null });
 	const container = document.createElement("div");
@@ -663,7 +663,7 @@ const mount = async (
 				QueryClientProvider,
 				{ client: queryClient },
 				React.createElement(ChatSidebar, {
-					selectedConversation: undefined,
+					selectedConversation,
 					onSelectConversation,
 					onStageDraft,
 				}),
@@ -4341,11 +4341,115 @@ test("sticky sidebar headers wire sticky edge cues and NeedsYouJumpPill appears 
 			),
 			"top-level Tag-mode group header carries sticky marker",
 		);
+
+		// Pure flat mode with no sticky entity/temporary/current headings restores
+		// the classic top+bottom scroller fade mask (`data-lo-sidebar-edge-cues=""`),
+		// whereas flat mode with visible Agents/Teams keeps `sticky`.
+		await act(async () => {
+			setChatSidebarView({ ...view, groupBy: "flat", hidden: [] });
+		});
+		assert.equal(
+			scroller.getAttribute("data-lo-sidebar-edge-cues"),
+			"sticky",
+			"flat mode with sticky entity sections keeps sticky edge cues",
+		);
+		await act(async () => {
+			setChatSidebarView({
+				...view,
+				groupBy: "flat",
+				hidden: ["agents", "teams"],
+			});
+		});
+		assert.equal(
+			scroller.getAttribute("data-lo-sidebar-edge-cues"),
+			"",
+			"pure flat mode without sticky sections restores classic edge cues",
+		);
 	} finally {
 		DOM.window.matchMedia = originalMatchMedia;
 		globalThis.__ack = defaultAck;
 		globalThis.__sidebarFeatures = undefined;
 		await harness.unmount();
 		setChatSidebarView(view);
+	}
+});
+
+test("expanded Team lifted Current chat sub-label stays non-sticky inside launcher section (M1)", async () => {
+	const teamName = "pergamondev";
+	globalThis.__sidebarFeatures = { team_catalogue: 1 };
+	globalThis.__sidebarTeams = [{ name: teamName, label: "Pergamon Dev" }];
+	const baseSec = Math.floor(Date.parse("2026-12-15T00:00:00Z") / 1000);
+	const teamRows = Array.from({ length: 12 }, (_, idx) => {
+		const sessionId = `aa00000000${String(idx).padStart(2, "0")}`;
+		const ts = baseSec - idx * 60;
+		return {
+			...PILE[0],
+			session_id: sessionId,
+			title: `Team thread ${idx + 1}`,
+			active: false,
+			attention: undefined,
+			created_at: ts,
+			updated_at: ts,
+			status: COMPLETE,
+			binding: { team: teamName },
+		};
+	});
+	// Select the oldest thread (past the 10-row entity & list page cap) so
+	// `page.lifted` renders the nested "Current chat" heading inside the
+	// expanded team while top-level `[data-chat-section="current"]` stays sticky.
+	const oldestId = teamRows[teamRows.length - 1].session_id;
+	const harness = await mount(teamRows, undefined, {
+		selectedConversation: oldestId,
+	});
+	try {
+		const disclosure = harness.container.querySelector(
+			`[data-entity-row="team:${teamName}"] [data-disclosure]`,
+		);
+		assert.ok(disclosure, "team disclosure button mounted");
+		await act(async () => {
+			disclosure.click();
+		});
+		const launcherSections = [
+			...harness.container.querySelectorAll(
+				"[data-workspace-launcher] > section",
+			),
+		];
+		assert.ok(launcherSections.length > 0, "launcher sections mounted");
+		const headingsInTeams = [
+			...harness.container.querySelectorAll(
+				"[data-workspace-launcher] > section [data-sidebar-section-heading]",
+			),
+		];
+		const liftedHeading = headingsInTeams.find((el) =>
+			el.textContent?.includes("Current chat"),
+		);
+		assert.ok(
+			liftedHeading,
+			"page.lifted renders the Current chat heading inside the expanded team",
+		);
+		assert.equal(
+			liftedHeading.hasAttribute("data-sidebar-sticky-heading"),
+			false,
+			"nested Current chat sub-label inside an expanded Team stays non-sticky",
+		);
+		for (const section of launcherSections) {
+			const stickyHeadings = section.querySelectorAll(
+				"[data-sidebar-sticky-heading]",
+			);
+			assert.ok(
+				stickyHeadings.length <= 1,
+				`expected at most 1 sticky heading inside each launcher section, found ${stickyHeadings.length}`,
+			);
+		}
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="current"] [data-sidebar-sticky-heading]',
+			),
+			"top-level Current chat section keeps its sticky heading",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarTeams = undefined;
+		globalThis.__sidebarFeatures = undefined;
 	}
 });

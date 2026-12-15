@@ -7165,8 +7165,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 						 * drawn only while the lift is, so a group the bound did not withhold
 						 * this row from pays nothing for it.
 						 */}
-						{page.lifted &&
-							sectionLabel(t("ui.chat.sidebar.section.current_chat"))}
+						{/* Non-sticky inside an expanded Agent/Team so it never stacks over
+						    the parent Agents/Teams sticky heading. */}
+						{page.lifted && (
+							<SidebarSectionHeading
+								label={t("ui.chat.sidebar.section.current_chat")}
+								sticky={false}
+							/>
+						)}
 						{shown.map((row) => sessionRow(row, true))} {/*
 						 * THE GROUP'S OWN SENTENCE.
 						 *
@@ -8360,6 +8366,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const needsYouSectionRef = useRef<HTMLElement | null>(null);
 	const [needsYouAboveFold, setNeedsYouAboveFold] = useState(false);
 	const stickyHeaderHeight = groupBy === "tag" ? 28 : 24;
+	// In flat mode with no entity, temporary, or lifted-current sticky headings
+	// above the list, let the scroller keep its classic top+bottom fade mask.
+	const hasStickyHeadings =
+		groupBy !== "flat" ||
+		(showList &&
+			(isSectionShown(view, "agents") ||
+				isSectionShown(view, "teams") ||
+				Boolean(liftedRow) ||
+				(temporaryEnabled && !query.trim() && temporaryRows.length > 0)));
 	const scrollerStickyStyle = useMemo(
 		() =>
 			({
@@ -10514,7 +10529,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						data-sidebar-region="scroller"
 						data-tag-drag-list=""
 						/* The edge cues (issue #845): `index.css` masks on this hook. */
-						data-lo-sidebar-edge-cues="sticky"
+						data-lo-sidebar-edge-cues={hasStickyHeadings ? "sticky" : ""}
 						style={scrollerStickyStyle}
 						onScroll={() => {
 							if (focusedChat.current)

@@ -64,11 +64,14 @@ export function NeedsYouJumpPill({
 				type="button"
 				data-sidebar-needs-you-jump=""
 				data-lo-floating=""
-				className="lo-needs-you-jump pointer-events-auto inline-flex h-7 max-w-full cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium text-meta shadow-overlay transition-colors duration-fast ease-out-quart focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+				className="lo-needs-you-jump pointer-events-auto inline-flex h-7 max-w-full cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium text-meta shadow-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
 				aria-label={t("ui.chat.sidebar.needs_you_jump", { count })}
 				onClick={onClick}
 			>
-				<ArrowUp aria-hidden="true" className="size-3 shrink-0 text-accent" />
+				<ArrowUp
+					aria-hidden="true"
+					className="size-3 shrink-0 text-accent forced-colors:text-[CanvasText]"
+				/>
 				<span className="truncate">
 					{t("ui.chat.sidebar_view.section.needs_you")}
 				</span>

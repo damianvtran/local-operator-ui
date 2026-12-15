@@ -1697,8 +1697,12 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  * itself at `y = 0`. Opting into `data-lo-sidebar-edge-cues="sticky"` keeps
  * `[data-lo-sidebar-edge-cues]` matching (preserving both scroll-driven custom
  * properties and `isolation: isolate` on glass) while narrowing the scroller
- * mask to bottom-only and moving the top fade onto an inert sticky `::before`
- * skirt tucked directly underneath the stuck heading (`z-index: 15`).
+ * mask to bottom-only and hanging the opaque 16px top dissolve skirt off each
+ * stuck heading's own `[data-sidebar-sticky-backdrop]::after` (`top: 100%`).
+ * Anchoring the skirt to the stuck heading tracks 24px (`h-6`) and 28px (`h-7`)
+ * headings automatically, stays invisible at rest, disappears in flat mode when
+ * no sticky headings mount, and lets later `z-20` headings paint cleanly above
+ * an outgoing stuck heading's skirt.
  */
 [data-lo-sidebar-edge-cues="sticky"] {
 	mask-image: linear-gradient(
@@ -1708,37 +1712,6 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		transparent 100%
 	);
 	scroll-padding-top: calc(var(--lo-sidebar-sticky-h, 24px) + 4px);
-}
-
-[data-lo-sidebar-edge-cues="sticky"]::before {
-	content: "";
-	display: block;
-	position: sticky;
-	top: var(--lo-sidebar-sticky-h, 24px);
-	z-index: 15;
-	height: 16px;
-	margin-inline: -4px;
-	margin-bottom: -16px;
-	pointer-events: none;
-	opacity: 0;
-	background: linear-gradient(to bottom, var(--color-surface), transparent);
-}
-
-@supports (animation-timeline: scroll()) {
-	[data-lo-sidebar-edge-cues="sticky"]::before {
-		animation: lo-sidebar-sticky-top-cue linear both;
-		animation-timeline: scroll(nearest);
-		animation-range: 0 24px;
-	}
-
-	@keyframes lo-sidebar-sticky-top-cue {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
 }
 
 [data-sidebar-sticky-heading] {
@@ -1753,13 +1726,41 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	container-type: inline-size scroll-state;
 }
 
+[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+	content: "";
+	position: absolute;
+	top: 100%;
+	inset-inline: 0;
+	height: 16px;
+	pointer-events: none;
+	opacity: 0;
+	background: linear-gradient(to bottom, var(--color-surface), transparent);
+	transition: opacity 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+		transition: none;
+	}
+}
+
 /* Keep focus outlines on interactive controls inside sticky headings inset so
  * they never clip at `y = 0` against the scroller's top edge. */
 html [data-sidebar-sticky-heading] :focus-visible {
 	outline-offset: -2px;
 }
 
-html[data-glass~="sidebar"] [data-lo-sidebar-edge-cues="sticky"]::before {
+/* Chromium's compositor disables `backdrop-filter: blur(12px)` on all
+ * descendants of an ancestor carrying `mask-image`, so clearing `mask-image`
+ * on Window Glass restores real frosted-glass occlusion under stuck headings
+ * while keeping the scroll-driven `--lo-sidebar-*-fade` animations active. */
+html[data-glass~="sidebar"] [data-lo-sidebar-edge-cues="sticky"] {
+	mask-image: none;
+}
+
+html[data-glass~="sidebar"]
+	[data-sidebar-sticky-heading]
+	> [data-sidebar-sticky-backdrop]::after {
 	display: none;
 }
 
@@ -1769,6 +1770,10 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 
 /* biome-ignore format: scroll-state() is a CSS functional query, not a container name */
 @container scroll-state(stuck: top) {
+	[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+		opacity: 1;
+	}
+
 	html[data-glass~="sidebar"]
 		[data-sidebar-sticky-heading]
 		> [data-sidebar-sticky-backdrop] {
@@ -6370,11 +6375,21 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		);
 	}
 
+	/* Floor the Window Glass pill alpha against both the elevated role and the
+	 * moving-content band floor so Light Window Glass isolates scrolling row
+	 * copy cleanly behind the pill margins. */
 	html[data-glass~="sidebar"] .lo-needs-you-jump {
 		background-color: color-mix(
 			in srgb,
 			color-mix(in srgb, var(--lo-accent) 14%, var(--lo-elevated))
-				calc(var(--lo-glass-a-overlay, 1) * 100%),
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
 			transparent
 		);
 		backdrop-filter: blur(12px);
@@ -6384,7 +6399,14 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		background-color: color-mix(
 			in srgb,
 			color-mix(in srgb, var(--lo-accent) 20%, var(--lo-elevated))
-				calc(var(--lo-glass-a-overlay, 1) * 100%),
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
 			transparent
 		);
 	}
@@ -6393,7 +6415,14 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		background-color: color-mix(
 			in srgb,
 			color-mix(in srgb, var(--lo-accent) 24%, var(--lo-elevated))
-				calc(var(--lo-glass-a-overlay, 1) * 100%),
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
 			transparent
 		);
 	}
@@ -6412,7 +6441,7 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		.lo-needs-you-jump {
 			background-color: Canvas;
 			color: CanvasText;
-			--tw-inset-shadow: none;
+			--tw-inset-shadow: 0 0 #0000;
 		}
 	}
 
