@@ -837,27 +837,37 @@ for (const item of [SAFETY, AI]) {
 		assert.equal(card.querySelector("[data-scope]"), null);
 		assert.equal(card.querySelectorAll("details[open]").length, 0);
 		assert.equal(card.querySelectorAll("summary").length, 2);
-		// The cutoff belongs in the question, not just the collapsed details.
-		if (ai)
-			assert.ok(
-				document
-					.getElementById(card.getAttribute("aria-describedby"))
-					.textContent.includes(
-						"Only new activity after you opt in is included, even in eligible work sessions that are already open.",
-					),
-			);
+		// The question itself must distinguish zero content retention from
+		// Radient's usage records, even if the user never opens the details.
+		if (ai) {
+			const question = document.getElementById(
+				card.getAttribute("aria-describedby"),
+			).textContent;
+			for (const phrase of [
+				"Both safety signal sharing and AI summaries must be on for this computer.",
+				"Only new activity after you opt in is included, even in eligible work sessions that are already open.",
+				"If your workspace allows global processing, Guard sends rounded counts and percentages from selected eligible work",
+				"DeepSeek V4.1 Flash 1214",
+				"global OpenRouter gateway",
+				"InferenceNet runs the model in the US at FP8",
+				"zero data retention for request and response content",
+				"does not allow training",
+				"Radient pays, not your workspace, and keeps separate usage and cost records such as token counts.",
+			])
+				assert.ok(question.includes(phrase), phrase);
+		}
 		for (const label of card.querySelectorAll("summary")) await click(label);
 		assert.equal(card.querySelectorAll("details[open]").length, 2);
+		const disclosure = ai
+			? card.querySelector("details[open] p").textContent
+			: card.textContent;
 		for (const phrase of ai
 			? [
-					"DeepSeek V4.1 Flash 1214",
-					"global OpenRouter gateway",
-					"InferenceNet runs the model in the US at FP8",
-					"zero data retention for request and response content",
-					"does not allow training",
-					"Radient pays",
-					"cannot approve anything",
-					"cannot recall requests",
+					"Guard rounds counts and percentages separately, so they may not match.",
+					"No identifying details, transcripts, prompts, code, file paths or secrets go to the model.",
+					"It cannot approve anything, act or change policy.",
+					"Turning off AI summaries stops future requests for this computer’s work and hides any current summary for this workspace.",
+					"You cannot recall requests already sent.",
 				]
 			: [
 					"selected work sessions",
@@ -865,7 +875,7 @@ for (const item of [SAFETY, AI]) {
 					"Private and temporary sessions are excluded",
 					"not OS sandboxing",
 				])
-			assert.ok(card.textContent.includes(phrase), phrase);
+			assert.ok(disclosure.includes(phrase), phrase);
 		assert.equal(card.textContent.includes("OpenRouter"), ai);
 		checkOptionalStop();
 		await click(yes);
