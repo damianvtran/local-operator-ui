@@ -13,6 +13,7 @@ const bootstrapDOM = new JSDOM("<!doctype html>");
 globalThis.window = bootstrapDOM.window;
 globalThis.document = bootstrapDOM.window.document;
 const { createRoot } = await import("react-dom/client");
+const { flushSync } = await import("react-dom");
 after(() => {
 	bootstrapDOM.window.close();
 	globalThis.window = undefined;
@@ -988,7 +989,7 @@ async function paneFixture(initialNow, run) {
 	});
 	window.setInterval = (fn, delay) => {
 		const id = nextTimer++;
-		intervals.set(id, { fn, delay });
+		intervals.set(id, { fn, delay, due: now + delay });
 		return id;
 	};
 	window.clearInterval = (id) => {
@@ -1005,6 +1006,15 @@ async function paneFixture(initialNow, run) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	let clockTicks = 0;
+	const renderPane = (frontend, over) =>
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(CanonicalTranscript, { ...paneProps, ...over, frontend }),
+			),
+		);
 	const api = {
 		/** The band's clock slot: the second of its two agent-hidden spans. */
 		label: () =>
@@ -1017,25 +1027,26 @@ async function paneFixture(initialNow, run) {
 			[...intervals]
 				.filter(([, { delay }]) => delay === 1_000)
 				.map(([id]) => id),
+		clockTicks: () => clockTicks,
 		// A frame can arrive between two ticks, including just before one.
 		elapse: (ms) => {
 			now += ms;
 		},
+		// One event-loop turn inside act. A delayed tick can run late, but a
+		// replacement interval must never inherit the cancelled one's deadline.
 		advance: (ms) => {
 			now += ms;
-			for (const entry of [...intervals.values()]) entry.fn();
+			for (const [id, entry] of [...intervals]) {
+				if (!intervals.has(id) || now < entry.due) continue;
+				entry.due += entry.delay;
+				if (entry.delay === 1_000) clockTicks++;
+				entry.fn();
+			}
 		},
-		render: async (frontend, over = {}) => {
-			await act(() =>
-				root.render(
-					h(
-						QueryClientProvider,
-						{ client: queryClient },
-						h(CanonicalTranscript, { ...paneProps, ...over, frontend }),
-					),
-				),
-			);
+		render: async (frontend, over) => {
+			await act(() => renderPane(frontend, over));
 		},
+		renderSync: (frontend, over) => flushSync(() => renderPane(frontend, over)),
 	};
 	try {
 		await run(api);
@@ -1139,6 +1150,87 @@ for (const fold of [
 	});
 }
 
+test("the first live prose after a cached paint inherits the producer clock", async (t) => {
+	await paneFixture(PHASE_STARTED_MS + 9_000, async (api) => {
+		await api.render(null, {
+			status: "connecting",
+			paintRunning: true,
+			stale: true,
+			waiting: false,
+		});
+		const line = api.line();
+		assert.ok(line);
+		assert.equal(api.label(), "");
+		let transcript = seed(paneTranscript, 1, snapshot(ackText));
+		await api.render(respondingFold, { transcript });
+		assert.equal(api.line(), line, "attach on the same mounted footer");
+		assert.match(line.textContent, respondingHeading);
+		assert.equal(api.label(), "0s");
+		// Keep growing across both ticks. Neither the cached placeholder nor
+		// the producer withdrawing its timestamp ends this burst.
+		api.elapse(999);
+		transcript = live(transcript, 2, update(" More."));
+		await api.render(respondingFold, { transcript });
+		await act(() => api.advance(1));
+		assert.match(line.textContent, respondingHeading);
+		const ages = [api.label()];
+		await api.render({ activity_phase: "responding" }, { transcript });
+		ages.push(api.label());
+		await api.render(respondingFold, { transcript });
+		ages.push(api.label());
+		api.elapse(999);
+		transcript = live(transcript, 3, update(" Still going."));
+		await api.render(respondingFold, { transcript });
+		await act(() => api.advance(1));
+		assert.match(line.textContent, respondingHeading);
+		ages.push(api.label());
+		t.diagnostic(JSON.stringify(ages));
+		assert.deepEqual(ages, ["10s", "", "10s", "11s"]);
+	});
+});
+
+test("a pending Thinking tick cannot age a synchronously resumed reply", async (t) => {
+	await paneFixture(PHASE_STARTED_MS + 9_000, async (api) => {
+		let transcript = seed(paneTranscript, 1, snapshot(ackText));
+		await api.render(respondingFold, { transcript });
+		assert.equal(api.label(), "9s");
+		for (let second = 1; second <= 7; second++) {
+			await act(() => api.advance(1_000));
+		}
+		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "6s");
+		assert.equal(api.clockIds().length, 1);
+		const ages = [];
+		const sample = () => {
+			assert.match(api.line().textContent, respondingHeading);
+			ages.push(api.label());
+		};
+		transcript = live(transcript, 2, update(" The answer is"));
+		await act(() => {
+			// The delayed +8s tick queues Thinking 7s, but the parent commits
+			// new text before React flushes that lower-priority update.
+			api.advance(1_501);
+			assert.equal(api.clockTicks(), 8);
+			assert.equal(api.label(), "6s", "the tick is still pending");
+			api.renderSync(respondingFold, { transcript });
+			sample();
+			api.elapse(4);
+		});
+		sample(); // +8505: after the pending update drains, not just at commit
+		api.elapse(877);
+		transcript = live(transcript, 3, update(" ready."));
+		await api.render(respondingFold, { transcript });
+		sample();
+		await act(() => api.advance(369)); // +9751: resumed clock has ticked
+		sample();
+		t.diagnostic(JSON.stringify(ages));
+		assert.deepEqual(ages, ["0s", "0s", "0s", "1s"]);
+		await act(() => api.advance(757));
+		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "0s");
+	});
+});
+
 test("new prose just before each tick keeps one clock, then resumes from its own zero", async () => {
 	await paneFixture(PHASE_STARTED_MS + 9_000, async (api) => {
 		let transcript = acknowledgement;
@@ -1174,16 +1266,30 @@ test("a reconnect only resumes on visible growth; the observation is per row and
 	const fold = { ...respondingFold, session_id: "synthetic-ack" };
 	await paneFixture(PHASE_STARTED_MS, async (api) => {
 		await api.render(fold, { transcript: acknowledgement });
+		const original = api.clockIds();
+		assert.equal(original.length, 1);
 		api.elapse(900);
 		await api.render(null, {
 			status: "reconnecting",
 			transcript: acknowledgement,
 		});
-		await act(() => api.advance(100));
+		const replacement = api.clockIds();
+		assert.equal(replacement.length, 1);
+		assert.notDeepEqual(replacement, original);
+		await act(() => api.advance(100)); // +1000: cancelled timer's deadline
+		assert.match(api.line().textContent, respondingHeading);
+		await act(() => api.advance(899));
+		assert.match(api.line().textContent, respondingHeading);
+		assert.equal(api.clockTicks(), 0);
+		await act(() => api.advance(1)); // +1900: first reconnect observation
+		assert.equal(api.clockTicks(), 1);
 		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "0s", "silence starts a new local phase");
+		assert.equal(api.clockIds().length, 1);
 		const same = seed(acknowledgement, 3, snapshot(ackText));
 		await api.render(fold, { transcript: same });
 		assert.match(api.line().textContent, thinkingHeading);
+		assert.equal(api.label(), "0s", "identical replay keeps the local clock");
 		const grown = seed(same, 4, snapshot(`${ackText} Done.`));
 		await api.render(fold, { transcript: grown });
 		assert.match(api.line().textContent, respondingHeading);
@@ -1202,6 +1308,20 @@ test("a reconnect only resumes on visible growth; the observation is per row and
 		);
 		await api.render(next, { transcript: other });
 		assert.match(api.line().textContent, respondingHeading);
+		api.elapse(999);
+		const more = live(
+			other,
+			6,
+			update(" More.", { message: { ...message, id: "next" } }),
+		);
+		await api.render(next, { transcript: more });
+		await act(() => api.advance(1));
+		assert.match(api.line().textContent, respondingHeading);
+		assert.equal(
+			api.label(),
+			"1s",
+			"a different reply cannot inherit the old fold",
+		);
 	});
 });
 
