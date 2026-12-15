@@ -193,11 +193,11 @@ test("the transcript keys its rows and stores on the adopted identity, not the r
 	).replace(/\/\*[\s\S]*?\*\//g, "");
 	assert.match(
 		source,
-		/foldIdentity\.current = foldIdentityFor\(foldIdentity\.current, sessionId\);/,
+		/foldIdentity\.current = foldIdentityFor\(foldIdentity\.current, statedSession\);/,
 	);
 	assert.match(
 		source,
-		/<TranscriptViewStateContext\.Provider\s+key=\{`\$\{foldKey\}:\$\{transcript\.viewEpoch\}`\}/,
+		/<TranscriptViewStateContext\.Provider\s+key=\{`\$\{foldKey\}:\$\{ledger\.rowEpoch\}`\}/,
 	);
 	assert.doesNotMatch(source, /key=\{`\$\{foldSession\.current\}/);
 	assert.match(source, /arrivalLedger\.current\?\.session !== foldKey/);

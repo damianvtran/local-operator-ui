@@ -5423,6 +5423,42 @@ test("a page read before a live write cannot rewrite the row, and a later read c
 	);
 });
 
+test("an owner reset replaces history, not an opening send awaiting its durable row", () => {
+	const reset = (state, messages = []) =>
+		applyEvent(state, { type: "history_delta", reset: true, messages }, 5000);
+	const old = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		pageOf([messageEntry("old", 1, user("old", "old prompt"))]),
+	);
+	const pending = appendPendingUser(old, "opening", "Sent here", [], 2000);
+	const acknowledged = applyEvent(
+		pending,
+		{
+			type: "message_start",
+			message: user("opening", "Sent here"),
+		},
+		3000,
+	);
+	for (const state of [pending, acknowledged]) {
+		const recovering = reset(state);
+		assert.deepEqual(recovering.records, [state.records[1]]);
+		assert.equal(recovering.index.get("opening"), 0);
+		assert.equal(
+			recovering.viewEpoch,
+			state.viewEpoch + 1,
+			"fence reads issued before reset",
+		);
+		const durable = reset(recovering, [user("opening", "Owner text")]);
+		assert.equal(durable.records.length, 1);
+		assert.equal(durable.records[0].text, "Owner text");
+		assert.deepEqual(
+			reset(durable).records,
+			[],
+			"a real history reset can remove the durable row",
+		);
+	}
+});
+
 test("a history_delta that states reset replaces the viewport it cannot extend", () => {
 	// Two of the three producers send the WHOLE history with `reset=True`
 	// (`HistoryDeltaEvent.reset`: "a replay-changing generation cannot be appended

@@ -6655,28 +6655,21 @@ export function applyHistoryPage(
 		: state.records;
 
 	/*
-	 * A FULL REPLACEMENT (a reset delta's fold) rebuilds the viewport from the
-	 * incoming set - but a PEER reset must not erase UNRELATED held/local rows:
-	 * an optimistic send belongs to this viewer, not to the owner's replaced
-	 * viewport, and the owner's reset says nothing about it. Rows the reset
-	 * DOES name are replaced by their durable versions in the merge below. The
-	 * local lane keeps the historical EMPTY base byte-for-byte (the inherited
-	 * reset loss is documented, not inherited into the complete contract -
-	 * assessment finding 2, reset reading).
+	 * A reset replaces the owner's history, not this viewer's outstanding
+	 * sends. The owner can reconnect with an empty window between the press
+	 * and its durable row, even after message_start. As soon as the reset
+	 * names the request, only the incoming version may win.
 	 */
 	const incomingIds = new Set(page.entries.map((entry) => entry.id));
 	const preserveOnReplace = options.preserveOnReplace;
-	const preservedRows =
-		options.replace && (options.peerSource || preserveOnReplace)
-			? state.records.filter(
-					(record) =>
-						!incomingIds.has(record.id) &&
-						((options.peerSource === true &&
-							record.kind === "user" &&
-							(record.provisional === true || record.local === true)) ||
-							preserveOnReplace?.(record)),
-				)
-			: [];
+	const preservedRows = options.replace
+		? state.records.filter(
+				(record) =>
+					!incomingIds.has(record.id) &&
+					((record.kind === "user" && !isDurableOwnerRow(record)) ||
+						preserveOnReplace?.(record)),
+			)
+		: [];
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
 	const canReconcileSpans =

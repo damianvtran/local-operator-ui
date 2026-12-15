@@ -1723,10 +1723,15 @@ function SessionPanel({
 	 */
 	const canMove =
 		Boolean(sessionId) && !draftKey && sessionMoveEnabled(capabilities.data);
+	// A fast receipt retires the draft before its first snapshot. Bridge that
+	// gap with this mount's own create input, never the global directory (which
+	// may already belong to the next draft) or a remote owner's unresolved path.
+	const creationCwd = useRef<string | undefined>(undefined);
 	const live = useSessionMove({
 		sessionId,
 		canonical,
 		capabilities: capabilities.data,
+		creationCwd: creationCwd.current,
 	});
 	/*
 	 * THE PANE'S DIRECTORY, ONCE, for every surface that names it: this is what the
@@ -3023,6 +3028,8 @@ function SessionPanel({
 				return false;
 			}
 			const deliveryValue = evaluation.delivery;
+			if (draftKey && !sessionId)
+				creationCwd.current = previous?.peer ? undefined : cwd;
 			/*
 			 * ONE COMMIT FOR THE PRESS (operator report, 2026-11-11: the transcript went
 			 * blank for a few frames after Send). The call's synchronous prefix marks

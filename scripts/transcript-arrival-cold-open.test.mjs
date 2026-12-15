@@ -2108,6 +2108,245 @@ test("a new chat's echo keeps its node and its arrival through the id being lear
 	);
 });
 
+test("the first send stays mounted when create replaces a warm draft bridge", async (t) => {
+	const { container, render } = await mount(t);
+	window.api = {
+		desktop: {
+			request: async (req) => ({
+				status: 200,
+				body: {
+					result:
+						req.op === "config.get"
+							? { values: {} }
+							: { index: { state: "ready" }, checkpoints: [] },
+				},
+			}),
+		},
+	};
+	t.after(() => Reflect.deleteProperty(window, "api"));
+	const warm = { ...FRONTEND, session_id: "aa1234567890" };
+	const draft = { pagingNewSession: true, pagingSessionId: null };
+	const bound = { ...draft, pagingSessionId: FRONTEND.session_id };
+	const [echo] = recordsOf([user("New conversation")]);
+	const pending = [{ ...echo, local: true, provisional: true }];
+	await render({ ...props(warm, []), ...draft });
+	await render({ ...props(warm, pending), ...draft });
+	const row = container.querySelector(".lo-transcript-arrival-rise");
+	assert.ok(row);
+	for (const frontend of [warm, null, FRONTEND]) {
+		await render({ ...props(frontend, pending), ...bound });
+		assert.ok(
+			container.querySelector("[data-record-id]") === row,
+			"the original row stays mounted",
+		);
+	}
+	await render({ ...props(FRONTEND, [echo]), ...bound });
+	assert.ok(
+		container.querySelector("[data-record-id]") === row,
+		"the original row stays mounted",
+	);
+	// A different, selected conversation still owns a new tree, even with a shared id.
+	await render({ ...props(warm, [echo]), pagingSessionId: warm.session_id });
+	assert.equal(row.isConnected, false);
+});
+
+test("a new chat keeps its prompt and directory from receipt through owner recovery", async (t) => {
+	const sessionId = "fee123abc456";
+	const cwd = "/work/first-send";
+	const text = "Plan the next milestone";
+	const caps = {
+		desktop_available: true,
+		features: { session_catalogue: 2, session_stream: 1, session_interrupt: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const create = Promise.withResolvers();
+	const receipt = Promise.withResolvers();
+	let posted;
+	let receive;
+	window.api = {
+		desktop: {
+			request: async (req) => {
+				if (req.op === "capabilities") return ok(caps);
+				if (req.op === "config.get") return ok({ values: {} });
+				if (req.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (req.op === "sessions.create") return create.promise;
+				if (req.op === "sessions.message") {
+					posted = req;
+					return receipt.promise;
+				}
+				if (req.op === "sessions.history")
+					return ok({ entries: [], has_more: false, cursor_missing: false });
+				return ok({});
+			},
+			stream: {
+				subscribe: (_args, onEvent) => {
+					receive = onEvent;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+	];
+	const initial = stores.map((s) => s.getState());
+	useCanonicalSessionsStore.setState({ cwd, fetchSessions: async () => {} });
+	useCanonicalSessionsStore.getState().stageDraft(undefined, true);
+	const Surface = () =>
+		h(
+			MemoryRouter,
+			{
+				initialEntries: ["/chat"],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			h(
+				Routes,
+				null,
+				h(Route, { path: "/chat", element: h(ChatPage) }),
+				h(Route, { path: "/chat/:agentId", element: h(ChatPage) }),
+			),
+		);
+	const { container, client, render } = await mount(t, Surface);
+	t.after(() => {
+		create.resolve(ok({ session_id: sessionId }));
+		receipt.resolve(ok({}));
+		Reflect.deleteProperty(window, "api");
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const run = async (action) => {
+		await act(async () => {
+			action();
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await flush();
+	};
+	const field = container.querySelector('textarea[role="combobox"]');
+	const shelf = () =>
+		container.querySelector("[data-lo-composer-shelf]").textContent;
+	const splash = () => container.querySelector("[data-lo-empty-mark]");
+	assert.ok(splash());
+	await run(() => {
+		Object.getOwnPropertyDescriptor(
+			window.HTMLTextAreaElement.prototype,
+			"value",
+		).set.call(field, text);
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	await run(() =>
+		field.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		),
+	);
+	const row = container.querySelector('[data-record-kind="user"]');
+	assert.ok(row?.textContent.includes(text));
+	const check = () => {
+		assert.ok(!splash());
+		assert.ok(!container.querySelector("[data-lo-conversation-loading]"));
+		const users = container.querySelectorAll('[data-record-kind="user"]');
+		assert.equal(users.length, 1);
+		assert.ok(users[0] === row, "the first message keeps its DOM node");
+		assert.equal(
+			container.querySelector("[data-lo-transcript-content]").style.minHeight,
+			"",
+		);
+	};
+	check();
+	await run(() =>
+		create.resolve(ok({ session_id: sessionId, binding: { kind: "none" } })),
+	);
+	assert.equal(posted.requestId, row.dataset.recordId);
+	check();
+	await run(() =>
+		useCanonicalSessionsStore.setState({ cwd: "/work/unrelated" }),
+	);
+	await run(() => receipt.resolve(ok({})));
+	check();
+	assert.ok(shelf().includes("first-send"));
+	const deliver = (seq, type, payload) =>
+		run(() =>
+			receive({
+				kind: "data",
+				data: JSON.stringify({
+					session_id: sessionId,
+					epoch: "bridge",
+					seq,
+					type,
+					payload,
+				}),
+			}),
+		);
+	await deliver(1, "open", { subscription_id: "a".repeat(32), gap: false });
+	await deliver(2, "snapshot", {
+		frontend: {
+			epoch: "owner",
+			sequence: 2,
+			snapshot: {
+				session_id: sessionId,
+				epoch: "owner",
+				sequence: 2,
+				cwd: "/work/resolved",
+				conversation_title: "Milestones",
+				live_events: [],
+			},
+		},
+		history: { entries: [], has_more: false, cursor_missing: false },
+	});
+	check();
+	assert.ok(shelf().includes("resolved"));
+	await deliver(3, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	check();
+	await deliver(4, "event", {
+		type: "message_start",
+		message: { id: posted.requestId, role: "user", content: [{ text }] },
+	});
+	check();
+	// Once an answer has retired the wait line, losing the user row would
+	// actually collapse the pane and bring back the new-chat greeting.
+	await deliver(5, "event", {
+		type: "message_end",
+		message: {
+			id: "live-answer",
+			role: "assistant",
+			content: [{ text: "An early answer" }],
+			stop_reason: "stop",
+		},
+	});
+	assert.ok(container.textContent.includes("An early answer"));
+	await deliver(6, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [],
+	});
+	assert.ok(!container.textContent.includes("An early answer"));
+	check();
+	await deliver(7, "event", {
+		type: "history_delta",
+		reset: true,
+		messages: [{ id: posted.requestId, role: "user", content: [{ text }] }],
+	});
+	check();
+	await run(() =>
+		useCanonicalSessionsStore.getState().setActiveSession("abc993abc456"),
+	);
+	assert.equal(row.isConnected, false);
+	assert.ok(!shelf().includes("first-send") && !shelf().includes("resolved"));
+});
+
 test("a genuinely new row after the id is learned still arrives", async (t) => {
 	const { container, render } = await mount(t);
 	await render(props(null, []));
