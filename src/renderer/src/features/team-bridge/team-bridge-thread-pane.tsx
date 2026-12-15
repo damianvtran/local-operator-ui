@@ -607,7 +607,7 @@ function TeamBridgeThreadPaneBody({
 										}
 									},
 								})}
-								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm text-ink outline-none placeholder:text-ink-dim"
+								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm leading-[1.6] text-ink outline-none placeholder:text-ink-dim"
 							/>
 						</MentionField>
 						<div className="flex items-center gap-2 px-2 pb-2">

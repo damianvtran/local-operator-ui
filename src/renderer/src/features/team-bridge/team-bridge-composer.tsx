@@ -98,18 +98,19 @@ import {
  * request survives), and a refused send hands the payload back. Re-deriving
  * either here is how a host grows a second opinion of "what the box holds".
  */
-const FIELD_LINE_PX = 20;
+const FIELD_LINE_PX = 22.4;
 /**
  * The field's cap, in px, as a BORDER-BOX height.
  *
  * `CAPPED_BLOCK` (`features/chat/chat-measure.ts`) is this app's cap device: six
- * whole lines at `leading-5`, 120px, chosen so the boundary never lands inside a
- * line's glyphs. That value is a CONTENT height; this field also carries 8px of
- * vertical padding on each side, so the border-box cap is 120 + 16. Sizing the
- * box to a bare 120px would put the boundary through line six and reproduce the
- * exact defect that constant was introduced to remove.
+ * whole lines, chosen so the boundary never lands inside a line's glyphs. At
+ * `text-body-sm` (14px) with `leading-[1.6]` (22.4px/line), six content lines
+ * are 134.4px; this field also carries 16px of vertical padding (`pt-2.5` 10px
+ * + `pb-1.5` 6px), so the border-box cap rounds up to 151px. Sizing the box
+ * smaller would put the boundary through line six and reproduce the exact
+ * defect that constant was introduced to remove.
  */
-const FIELD_MAX_HEIGHT = 6 * FIELD_LINE_PX + 16;
+const FIELD_MAX_HEIGHT = Math.ceil(6 * FIELD_LINE_PX + 16);
 
 /**
  * The absent `recordingProbe`, as `MessageInput`'s `EMPTY_RECORDING_PROBE`
@@ -720,12 +721,13 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						 * above, and the cap is `FIELD_MAX_HEIGHT` in the same place: a drag
 						 * handle could exceed it and would be a second opinion of the height.
 						 *
-						 * `min-h-9` is the resting line (20px of leading + the field's own 8px
-						 * padding each side), so the empty bar is compact and no second line is
-						 * reserved for anything - dictation included. `relative` so the field
-						 * paints above the mention overlay `MentionField` positions under it.
+						 * `min-h-9` is the resting floor (36px; one line at `text-body-sm`
+						 * `leading-[1.6]` = 22.4px plus 16px vertical padding is 38.4px), so the
+						 * empty bar stays compact and no second line is reserved for anything -
+						 * dictation included. `relative` so the field paints above the mention
+						 * overlay `MentionField` positions under it.
 						 */
-						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-body-sm leading-normal text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
+						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-body-sm leading-[1.6] text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
 					/>
 				</MentionField>
 				{/*

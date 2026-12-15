@@ -108,7 +108,11 @@ export const composerTextBox = (isSmallView: boolean): string =>
 	cn(
 		// `whitespace-pre-wrap` + `break-words`: the textarea's own wrapping model,
 		// restated for an element that is not a text control.
-		"w-full whitespace-pre-wrap break-words text-body-sm",
+		// `leading-[1.6]`: matches chat message prose leading (22.4px at 14px) so
+		// composing has the same line rhythm as sent messages across the textarea
+		// and every mirror overlay (`CredentialOverlay`, `QuoteOverlay`,
+		// `AtMentionOverlay`, `ComposerHighlight`).
+		"w-full whitespace-pre-wrap break-words text-body-sm leading-[1.6]",
 		isSmallView ? "px-1.5 py-1" : "px-2 py-1.5",
 	);
 
