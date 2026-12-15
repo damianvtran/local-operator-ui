@@ -1272,9 +1272,9 @@ Those need a human and a screenshot.
 | `text-display` | 28px (`1.75rem`) | 1.2 | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
 | `text-title` | 20px (`1.25rem`) | 1.3 | Section and dialog titles |
 | `text-heading` | 16px (`1rem`) | 1.35 | Group headings, card titles, pane headers |
-| `text-body` | 15px (`0.9375rem`) | 1.5 (UI) / 1.6 (reading prose) | Default UI body (`1.5`) and conversation reading prose (`1.6`, `markdown.css` / transcript / aside) |
-| `text-body-sm` | 14px (`0.875rem`) | 1.42 | Sidebar navigation, chat rows, buttons, inputs, tabs, descriptions |
-| `text-meta` | 13px (`0.8125rem`) | 1.38 | Captions, timestamps, counts, quiet activity and trace bars (`TurnSummary`, `CalmReceiptDisclosure`, `TodoProgress`) |
+| `text-body` | 15px (`0.9375rem`) | 1.5 | Default UI primary body (settings labels, general prose) |
+| `text-body-sm` | 14px (`0.875rem`) | 1.42 (UI) / 1.6 (chat reading prose) / 1.45 (TeamBridge prose) | Conversation messages (`markdown.css`, transcript, composer, aside), TeamBridge messages, quiet activity and trace bars (`TurnSummary`, `CalmReceiptDisclosure`, `TodoProgress`, matching message size), sidebar navigation, buttons, inputs, tabs, descriptions |
+| `text-meta` | 13px (`0.8125rem`) | 1.38 | Captions, timestamps, counts |
 | `text-meta-sm` | 11px (`0.6875rem`) | 1.35 | Compact counted marks |
 | `text-mono` / `-sm` | 14px (`0.875rem`) / 13px (`0.8125rem`) | 1.5 / 1.4 | Machine voice only |
 
@@ -1962,20 +1962,26 @@ equally important**, and the interface must not present them as though they are.
 1. **A question for the user.** The agent is blocked and waiting. This is the
    only thing on screen that needs a decision, and it must be unmissable —
    its own affordance, not a paragraph that happens to end in a question mark.
-2. **The answer.** Final prose addressed to the user, at full reading weight
-   (`text-ink`, `1.6` leading). Settled interim mid-turn commentary before tool
-   calls (`!streaming && callsTools && !refused`) steps down quietly to
-   `text-ink-dim` (transitioning smoothly in place without layout shift while
-   keeping real `<a href>` links in `accent`, `$skill` tokens in `tokenCommand`,
-   and refusals/errors unmuted — `--lo-danger` for refusals and
-   `<TranscriptNotice level="error" />` for settled errors) so final answers
-   stand out clearly from narration between tool calls.
-3. **What the agent did.** One line per action. Quiet `text-meta` (13px)
-   sans-serif in `--lo-activity-ink` (OKLab canvas-mixed `ink-dim` — 95% light /
-   85% dark — clearing WCAG AA ≥ 4.5:1 on canvas, surface, and sunken across all
-   59 palettes at Standard/Strong/High contrast presets and on canvas/sunken
-   across all five presets, with Window Glass keeping full `--lo-ink-dim`), with
-   an `ink-disabled` inline chevron that lifts to `ink-dim` (and label/elapsed/
+2. **The answer.** Final closing answers, non-tool handover responses, the
+   turn's latest visible agent prose (staying bright across trailing tool calls,
+   activity bars, `TodoProgress`, `collapsed_segment`, steers, or an interrupted
+   turn without a closing answer), and attention-bearing messages (streaming
+   prose, Ask introducers, refusals/errors, aborted runs, flagged rows, inline
+   UI widgets, and truncated notices) stay at full reading contrast (`text-ink`,
+   `1.6` leading). Once newer visible agent prose supersedes earlier mid-turn
+   tool commentary, that superseded commentary transitions smoothly in place
+   (`--duration-slow` / `--ease-out-quart`, respecting Reduced Motion, with zero
+   layout shift and monotonic dimming on `blockquote`/`del`) to `text-ink-dim`
+   while keeping real `<a href>` links in `accent`, `$skill` tokens in
+   `tokenCommand`, and refusals/errors unmuted (`--lo-danger` for refusals and
+   `<TranscriptNotice level="error" />` for settled errors).
+3. **What the agent did.** One line per action. Quiet `text-body-sm` (14px,
+   matching user and agent message size) sans-serif in `--lo-activity-ink`
+   (OKLab canvas-mixed `ink-dim` — 95% light / 85% dark — clearing WCAG AA
+   >= 4.5:1 on canvas, surface, and sunken across all 59 palettes at
+   Standard/Strong/High contrast presets and on canvas/sunken across all five
+   presets, with Window Glass keeping full `--lo-ink-dim`), with an
+   `ink-disabled` inline chevron that lifts to `ink-dim` (and label/elapsed/
    media clause to `ink-muted`) on hover/focus. Enough to answer "what is it
    doing?" at a glance and to audit afterwards.
 4. **How it did it** — code, stdout, logs, diffs. Behind a disclosure. Available
@@ -1991,13 +1997,14 @@ equally important**, and the interface must not present them as though they are.
 - **Above one line per action there is one unified condensed tool-group bar
   (`TurnSummary`).** Rather than competing `<TraceFold>` and `<TurnSummary>`
   tiers, every contiguous work span condenses immediately from row #1 into a
-  single quiet, borderless `text-meta` (13px) full-width `min-h-8` (32px) interactive
-  row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5 rounded-md hover:bg-row-hover-surface`)
-  with quiet `--lo-activity-ink` resting text (lifting to `ink-muted` on
-  hover/focus) and an `ink-disabled` inline trailing chevron (`ChevronRight` ⇄
-  `ChevronDown` right beside the label/elapsed time, lifting to `ink-dim` on
-  hover/focus, never pinned to the far edge) and no bottom hairline
-  rule, leading icon, or wall-clock timestamp. While active, the bar displays the
+  single quiet, borderless `text-body-sm` (14px, matching message size) full-width
+  `min-h-8` (32px) interactive row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5
+  rounded-md hover:bg-row-hover-surface`) with quiet `--lo-activity-ink` resting
+  text (lifting to `ink-muted` on hover/focus) and an `ink-disabled` inline
+  trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside the label/elapsed
+  time, lifting to `ink-dim` on hover/focus, never pinned to the far edge) and no
+  bottom hairline rule, leading icon, or wall-clock timestamp. While active, the
+  bar displays the
   current tool's intent or a concise running / composing / waiting phrase.
   Between tools it keeps the latest real intent from that span; `Thinking`
   is the fallback when there is no intent to keep. Both the pre-trace line

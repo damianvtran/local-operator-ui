@@ -5,8 +5,8 @@ import { flushSync } from "react-dom";
  *
  * ## Why the cap is CSS and the measurement only decides the control
  *
- * D2 caps a user turn at eight lines (`text-body` at 1.6 is 8 x 24.0 = 192px exact)
- * so a pasted brief or stack trace cannot own the pane. The first build of it
+ * D2 caps a user turn at eight lines (`text-body-sm` 14px at 1.6 is 8 x 22.4 =
+ * 179.2px -> 179px) so a pasted brief or stack trace cannot own the pane. The first build of it
  * applied the cap only AFTER a layout read had found the box overflowing - but
  * an uncapped box never overflows, so the read always said "fits" and no turn
  * was ever clamped (measured on the 300-step session-switch fixture with
@@ -31,11 +31,11 @@ import { flushSync } from "react-dom";
  * either way. The 1px slack absorbs sub-pixel line boxes, the slack the first
  * build used.
  *
- * `USER_TURN_CLAMP_PX` and the `max-h-[192px]` class at the call site are the
+ * `USER_TURN_CLAMP_PX` and the `max-h-[179px]` class at the call site are the
  * same number spelled twice because Tailwind only emits classes it can read
  * literally in source; `scripts/user-turn-clamp.test.mjs` pins that they agree.
  */
-export const USER_TURN_CLAMP_PX = 192;
+export const USER_TURN_CLAMP_PX = 179;
 
 /** Whether a box whose content is `scrollHeight` tall is hiding anything under the cap. */
 export function overflowsUserTurnClamp(scrollHeight: number): boolean {
@@ -67,8 +67,8 @@ export function overflowsUserTurnClamp(scrollHeight: number): boolean {
  * at 0 changed rows.
  *
  * Observe the UNCAPPED intrinsic flow-root inside the viewport, never the
- * viewport itself. At intrinsic heights 192 and 193px the predicate still says
- * "fits" (including its 1px rounding slack), but the viewport is already 192px.
+ * viewport itself. At intrinsic heights 179 and 180px the predicate still says
+ * "fits" (including its 1px rounding slack), but the viewport is already 179px.
  * An image decoding to 1200px at the same width then leaves that viewport's
  * border box unchanged: no resize notification, and no Show more. Shrinking
  * back to the boundary has the same blind spot. The flow-root's own border box

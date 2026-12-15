@@ -733,7 +733,7 @@ export const ToolRow = memo(function ToolRow({
 			<button
 				type="button"
 				aria-label={fileName}
-				className="pointer-events-auto relative -mx-0.5 min-h-6 min-w-0 cursor-pointer truncate rounded-sm px-1 font-sans text-ink-muted text-meta underline-offset-2 hover:text-ink hover:underline focus-visible:outline-offset-0! focus-visible:underline"
+				className="pointer-events-auto relative -mx-0.5 min-h-6 min-w-0 cursor-pointer truncate rounded-sm px-1 font-sans text-body-sm text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-offset-0! focus-visible:underline"
 				title={t("ui.chat.canonical.link_actions.open_in_canvas")}
 				onClick={onOpenFile}
 			>

@@ -459,13 +459,15 @@
 	color: var(--md-ink, var(--lo-ink));
 }
 
-/* Interim mid-turn commentary (`!streaming && callsTools && !refused`) inherits
- * the persistent row wrapper's transitioning color (`--lo-ink` -> `--lo-ink-dim`)
- * across prose, emphasis, code, headings, blockquotes, and resting inline pills,
- * while leaving real `<a href>` links in `--lo-accent` and `$skill` tokens in
- * `--lo-token-command`. `markdown.css` global rules stay untouched. */
-[data-assistant-kind="commentary"]:not([data-lo-refused]) .lo-markdown,
-[data-assistant-kind="commentary"]:not([data-lo-refused])
+/* Pre-register smooth color transitions on every assistant prose row from mount
+ * so stepping down superseded mid-turn commentary (`--lo-ink` / `--lo-ink-muted`
+ * -> `--lo-ink-dim`) animates cleanly over `--duration-slow` (240ms) with zero
+ * snap and zero upward brightness jump on `blockquote`/`del`, even on single-
+ * frame streaming->superseded transitions. Real `<a href>` links stay in
+ * `--lo-accent` and `$skill` tokens stay in `--lo-token-command`; `markdown.css`
+ * global rules stay untouched. */
+[data-lo-assistant-prose] .lo-markdown,
+[data-lo-assistant-prose]
 	.lo-markdown
 	:is(
 		strong,
@@ -474,6 +476,7 @@
 		code,
 		pre,
 		blockquote,
+		del,
 		h1,
 		h2,
 		h3,
@@ -483,17 +486,76 @@
 		a.lo-code-request-pill,
 		a.lo-session-pill
 	) {
+	transition: color var(--duration-slow) var(--ease-out-quart);
+}
+[data-lo-assistant-prose]
+	.lo-markdown
+	:is(a.lo-code-request-pill, a.lo-session-pill) {
+	transition: background-color var(--duration-fast) var(--ease-out-quart),
+		border-color var(--duration-fast) var(--ease-out-quart), color
+		var(--duration-slow) var(--ease-out-quart);
+}
+[data-lo-muted-commentary]:not([data-lo-refused]) .lo-markdown,
+[data-lo-muted-commentary]:not([data-lo-refused])
+	.lo-markdown
+	:is(
+		strong,
+		b,
+		em,
+		code,
+		pre,
+		blockquote,
+		del,
+		h1,
+		h2,
+		h3,
+		h4,
+		h5,
+		h6,
+		a.lo-code-request-pill,
+		a.lo-session-pill
+	) {
+	color: var(--lo-ink-dim);
+}
+[data-lo-muted-commentary]:not([data-lo-refused])
+	.lo-markdown
+	a:not(.lo-code-request-pill, .lo-session-pill)
+	:is(strong, b, em, code, del) {
 	color: inherit;
 }
-[data-assistant-kind="commentary"]:not([data-lo-refused])
+[data-lo-muted-commentary]:not([data-lo-refused])
 	.lo-markdown
 	:is(a.lo-code-request-pill, a.lo-session-pill):hover {
 	color: var(--lo-ink);
 }
+@media (prefers-reduced-motion: reduce) {
+	[data-lo-assistant-prose] .lo-markdown,
+	[data-lo-assistant-prose]
+		.lo-markdown
+		:is(
+			strong,
+			b,
+			em,
+			code,
+			pre,
+			blockquote,
+			del,
+			h1,
+			h2,
+			h3,
+			h4,
+			h5,
+			h6,
+			a.lo-code-request-pill,
+			a.lo-session-pill
+		) {
+		transition: none;
+	}
+}
 
 /* Slack-calibrated conversational prose density for TeamBridge messages:
- * tighter 1.45 line-height (21.75px at 15px default) and 6px paragraph/list
- * gaps while inheriting --text-body and scaling cleanly with --lo-font-scale. */
+ * tighter 1.45 line-height (20.3px at 14px default) and 6px paragraph/list
+ * gaps while inheriting --text-body-sm and scaling cleanly with --lo-font-scale. */
 .lo-markdown.team-bridge-message-body {
 	--md-line-height: 1.45;
 }

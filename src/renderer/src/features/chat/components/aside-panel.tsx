@@ -103,8 +103,8 @@ export type AsidePanelProps = {
  * The answer's own type step, in ONE place, because the exchange's cap is derived
  * from it (see `asideExchangeCap`).
  *
- * `lineHeight: 1.6` is the transcript's own leading, and `var(--text-body)` its
- * own size at the wide step — the aside reads as the agent's answer, not as a
+ * `lineHeight: 1.6` is the transcript's own leading, and `var(--text-body-sm)`
+ * (14px) its own size — the aside reads as the agent's answer, not as a
  * second kind of prose, and a surface that picked its own step would be the
  * second typography this panel exists to avoid.
  */
@@ -150,15 +150,11 @@ const ASIDE_QUESTION_MIN_BOX = `var(--text-body-sm) * ${ASIDE_QUESTION_LINE_HEIG
  * belongs here as a third constant.
  */
 const ASIDE_ANSWER_STYLE: MarkdownStyleProps = {
-	fontSize: "var(--text-body)",
-	lineHeight: ASIDE_ANSWER_LINE_HEIGHT,
-};
-const ASIDE_ANSWER_STYLE_SMALL: MarkdownStyleProps = {
 	fontSize: "var(--text-body-sm)",
 	lineHeight: ASIDE_ANSWER_LINE_HEIGHT,
 };
-const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
-	isSmallView ? ASIDE_ANSWER_STYLE_SMALL : ASIDE_ANSWER_STYLE;
+const asideAnswerType = (_isSmallView: boolean): MarkdownStyleProps =>
+	ASIDE_ANSWER_STYLE;
 
 /**
  * The class that keeps the answer's BLOCK SPACING on the line grid the cap cuts on.
@@ -175,9 +171,8 @@ const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
  *
  * `calc(1em * var(--md-line-height, 1.6))` rather than a length: the line box is
  * the answer's own font size times the leading `MarkdownRenderer` is painting it
- * with, so the two steps this panel uses (15px at 1.6 = 24.0px and 14px at
- * 1.6 = 22.4px; wide cap 10 x 24.0 + 14 x 1.42 [19.88] + 4 = 263.88px)
- * both get their own exact box, and a caller that moves the leading moves the
+ * with (14px at 1.6 = 22.4px; cap 10 x 22.4 + 14 x 1.42 [19.88] + 4 = 247.88px),
+ * so every width gets its own exact box, and a caller that moves the leading moves the
  * gap with it instead of silently breaking the cut. The rule itself lives in
  * `markdown.css`, where the rest of this renderer's descendant rules are - the
  * same reason that file exists rather than forty `[&_p]:...` variants.

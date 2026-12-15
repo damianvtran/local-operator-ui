@@ -3156,8 +3156,8 @@ test("the retirement request is a trigger the effect reads", () => {
  * holding.
  *
  * The numbers below are the ones both rounds derived from the tree, so this is the
- * same arithmetic the panel ships rather than a second derivation of it: `--text-body`
- * at 0.9375rem with 1.6 leading gives a 24.0px answer line box, `--text-body-sm` at
+ * same arithmetic the panel ships rather than a second derivation of it: `--text-body-sm`
+ * at 0.875rem (14px) with 1.6 leading gives a 22.4px answer line box, `--text-body-sm` at
  * 0.875rem with its 1.42 leading gives a 19.88px question line, `gap-1` is the 4px
  * between them, and the answer's glyph box inside its line box is 16.5px with 2.5px
  * of leading above it.
@@ -3184,7 +3184,7 @@ test("the cap cuts between rows even when the answer has a paragraph break", () 
 	assert.match(panel, /const ASIDE_TURN_GAP_REM = "0\.25rem";/);
 
 	const ROOT_PX = 16;
-	const answerLineBox = 0.9375 * ROOT_PX * 1.6;
+	const answerLineBox = 0.875 * ROOT_PX * 1.6;
 	const questionLineBox = 0.875 * ROOT_PX * 1.42;
 	const turnGap = 0.25 * ROOT_PX;
 	const cap = questionLineBox + turnGap + 10 * answerLineBox;
@@ -3192,8 +3192,8 @@ test("the cap cuts between rows even when the answer has a paragraph break", () 
 	const glyphBox = 16.5;
 	const glyphLead = 2.5;
 	const near = (a, b) => Math.abs(a - b) < 0.05;
-	assert.equal(near(answerLineBox, 24.0), true, "the answer's line box");
-	assert.equal(near(cap, 263.88), true, "the cap the panel derives");
+	assert.equal(near(answerLineBox, 22.4), true, "the answer's line box");
+	assert.equal(near(cap, 247.88), true, "the cap the panel derives");
 
 	// D1's own property, stated: the budget left for the ANSWER is a whole number of
 	// its line boxes, so the cap is exactly a row boundary from the content's top.
@@ -3246,16 +3246,16 @@ test("the cap cuts between rows even when the answer has a paragraph break", () 
 	/*
 	 * AND THE COUNTERFACTUAL, on the very answer round 3 measured: a nine-row first
 	 * paragraph and `.lo-markdown p`'s `0.75rem` (12px) gap put the next row's glyphs
-	 * at 254.38-270.88 across a 263.88 edge — 9.50px into a 16.5px glyph box.
+	 * at 239.98-256.48 across a 247.88 edge — 7.90px into a 16.5px glyph box.
 	 * This is what makes the loop above a fix rather than a tautology.
 	 */
 	const measuredRow = contentTop + 9 * answerLineBox;
 	const oldGap = 0.75 * ROOT_PX;
-	assert.equal(near(measuredRow + oldGap + glyphLead, 254.38), true);
-	assert.equal(near(cap - (measuredRow + oldGap + glyphLead), 9.5), true);
+	assert.equal(near(measuredRow + oldGap + glyphLead, 239.98), true);
+	assert.equal(near(cap - (measuredRow + oldGap + glyphLead), 7.9), true);
 	assert.equal(cuts(measuredRow + oldGap), true);
 	// The paragraph the retired gap cut, named in the finding.
-	assert.equal(near(measuredRow + oldGap + glyphLead + glyphBox, 270.88), true);
+	assert.equal(near(measuredRow + oldGap + glyphLead + glyphBox, 256.48), true);
 	// The row immediately ABOVE the edge is complete either way: the defect is the
 	// cut row, not the number of rows shown.
 	assert.equal(cuts(measuredRow), false);
@@ -3308,8 +3308,8 @@ test("the cap cuts between rows even when the answer has a paragraph break", () 
 		const calc = capExpression(
 			isSmallView,
 			questionBox,
-			(small) => ({
-				fontSize: small ? "var(--text-body-sm)" : "var(--text-body)",
+			() => ({
+				fontSize: "var(--text-body-sm)",
 			}),
 			constant("ASIDE_ANSWER_LINE_HEIGHT"),
 			constant("ASIDE_EXCHANGE_LINES"),
@@ -3365,7 +3365,7 @@ test("the cap cuts between rows even when the answer has a paragraph break", () 
 		return top < edge && top + glyphBox > edge;
 	};
 	for (const isSmallView of [false, true]) {
-		const lineBox = (isSmallView ? 0.875 : 0.9375) * ROOT_PX * 1.6;
+		const lineBox = 0.875 * ROOT_PX * 1.6;
 		const where = isSmallView ? "narrow" : "wide";
 		for (const shape of SHAPES) {
 			const answerTop = shape.box + turnGap;

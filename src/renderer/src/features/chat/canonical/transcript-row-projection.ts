@@ -16,11 +16,18 @@ export type TranscriptRows = {
 
 /**
  * A painted, still-streaming assistant at the very end cannot close a cycle,
- * change an earlier answer's election, or move a gap. Prove the entire prefix
- * by immutable record identity, INCLUDING records that paint no row: a late
- * correction there can change the turn boundary. This leaves one cheap array
- * comparison and a shallow row copy instead of rebuilding the id map and
- * electing every turn in loaded history on each token.
+ * change an earlier answer's election, or move a gap — PROVIDED it already
+ * carried visible (non-whitespace) prose on the previous tick. Requiring
+ * `.trim()` on both `tail.text` and `prior.record.text` ensures that when a
+ * streaming row transitions from whitespace-only (`"\n"`, `"   "`) to its first
+ * visible character, the fast path yields to `buildRows` so `prominentProse`
+ * flips cleanly from the previous message to the new one on that exact frame;
+ * on every subsequent token once visible text exists, `prominentProse` cannot
+ * move and the O(1) patch stays sound. Prove the entire prefix by immutable
+ * record identity, INCLUDING records that paint no row: a late correction there
+ * can change the turn boundary. This leaves one cheap array comparison and a
+ * shallow row copy instead of rebuilding the id map and electing every turn in
+ * loaded history on each token.
  */
 export function projectTranscriptRows(
 	records: TranscriptRecord[],
@@ -35,11 +42,11 @@ export function projectTranscriptRows(
 		previous.records.length === records.length &&
 		tail?.kind === "assistant" &&
 		tail.streaming &&
-		tail.text &&
+		tail.text.trim() &&
 		prior?.record.kind === "assistant" &&
 		prior.record === previous.records.at(-1) &&
 		prior.record.streaming &&
-		prior.record.text &&
+		prior.record.text.trim() &&
 		prior.record.id === tail.id
 	) {
 		let i = 0;

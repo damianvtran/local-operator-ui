@@ -243,7 +243,7 @@ export function TodoProgress({ view }: { view: InlineTodos }) {
 				type="button"
 				variant="ghost"
 				className={cn(
-					"-mx-2 max-w-full whitespace-normal px-2 font-normal text-[var(--lo-activity-ink)] text-meta hover:bg-row-hover-surface hover:text-ink-muted focus-visible:text-ink-muted",
+					"-mx-2 max-w-full whitespace-normal px-2 font-normal text-[var(--lo-activity-ink)] text-body-sm hover:bg-row-hover-surface hover:text-ink-muted focus-visible:text-ink-muted",
 				)}
 				data-todo-load=""
 				aria-busy={view.load === "loading"}
@@ -265,7 +265,7 @@ export function TodoProgress({ view }: { view: InlineTodos }) {
 			type="button"
 			variant="ghost"
 			className={cn(
-				"-mx-2 max-w-[calc(100%+1rem)] gap-1.5 whitespace-normal px-2 text-start font-normal text-[var(--lo-activity-ink)] text-meta tabular-nums hover:bg-row-hover-surface hover:text-ink-muted focus-visible:text-ink-muted aria-expanded:text-ink-muted",
+				"-mx-2 max-w-[calc(100%+1rem)] gap-1.5 whitespace-normal px-2 text-start font-normal text-[var(--lo-activity-ink)] text-body-sm tabular-nums hover:bg-row-hover-surface hover:text-ink-muted focus-visible:text-ink-muted aria-expanded:text-ink-muted",
 			)}
 			data-todo-progress=""
 			aria-expanded={view.open}
@@ -420,7 +420,7 @@ function Task({
 			data-todo-index={index}
 			data-todo-focus={focus ? (live ? "live" : "paused") : undefined}
 			className={cn(
-				"min-w-0 text-body",
+				"min-w-0 text-body-sm",
 				status === "done" || status === "dropped" ? "text-ink-dim" : "text-ink",
 			)}
 		>

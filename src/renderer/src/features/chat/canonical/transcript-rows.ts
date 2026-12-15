@@ -57,7 +57,82 @@ export type Row = {
 	 * rather than on `!record.streaming` alone.
 	 */
 	closesTurn: boolean;
+	/**
+	 * Whether this assistant row is prominent prose within its turn (either the
+	 * turn's latest visible agent prose or prose directly introducing an Ask
+	 * decision point; see `prominentProseIds`). Optional so hand-built test and
+	 * story row literals remain valid.
+	 */
+	prominentProse?: boolean;
 };
+
+/**
+ * Whether an assistant record carries actual visible prose (or an inline UI
+ * widget) that the reader can see.
+ *
+ * Distinct from `paintsSomething`: an empty tool-only assistant record or a
+ * whitespace-only streaming delta (`"\n"`, `"   "`) paints nothing readable yet
+ * and must never prematurely supersede and dim the earlier paragraph the reader
+ * is still looking at.
+ */
+export function hasVisibleProse(record: TranscriptRecord): boolean {
+	if (record.kind !== "assistant") return false;
+	return Boolean(record.text.trim() || record.inlineUi);
+}
+
+const isAskMarker = (record: TranscriptRecord): boolean =>
+	(record.kind === "tool" && record.toolName === "ask") ||
+	record.kind === "ask_response" ||
+	record.kind === "ask_timeout" ||
+	(record.kind === "user" && Boolean(record.askReply));
+
+function collectProminentProseIds(
+	records: readonly TranscriptRecord[],
+	spans: readonly TurnSpan[],
+): Set<string> {
+	const prominent = new Set<string>();
+	for (const span of spans) {
+		let lastProseId: string | null = null;
+		for (let i = span.openingIndex; i <= span.endIndex; i += 1) {
+			const record = records[i];
+			if (hasVisibleProse(record)) {
+				lastProseId = record.id;
+			}
+			if (isAskMarker(record) && lastProseId !== null) {
+				prominent.add(lastProseId);
+			}
+		}
+		if (lastProseId !== null) {
+			prominent.add(lastProseId);
+		}
+	}
+	return prominent;
+}
+
+/**
+ * Assistant records within each turn span that must keep full reading contrast
+ * (`text-ink`) instead of stepping down as superseded commentary:
+ *
+ * - the turn's latest visible agent prose (staying bright across trailing tool
+ *   calls, activity bars, `TodoProgress`, `collapsed_segment`, steers, or an
+ *   interrupted turn without a closing answer, stepping down only once newer
+ *   visible agent prose arrives);
+ * - any agent prose directly introducing an Ask / user decision point (`tool`
+ *   with `toolName === "ask"`, `ask_response`, `ask_timeout`, or a promoted
+ *   `user` row with `askReply`), even after the user answers and later prose
+ *   lands in the same turn.
+ *
+ * Uses `walkTurns` so turn boundaries agree structurally with `closingAnswerIds`
+ * and `runsOf`.
+ */
+export function prominentProseIds(
+	records: TranscriptRecord[],
+): ReadonlySet<string> {
+	return collectProminentProseIds(
+		records,
+		walkTurns(records, (record) => record),
+	);
+}
 
 /**
  * The one row per turn that carries the answer caption.
@@ -756,7 +831,12 @@ export function buildRows(
 ): Row[] {
 	const reusable = new Map(previousRows.map((row) => [row.record.id, row]));
 	const rows: Row[] = [];
-	const closingAnswers = closingAnswerIds(records);
+	const spans = walkTurns(records, (record) => record);
+	const closingAnswers = new Set<string>();
+	for (const span of spans) {
+		if (span.closingAnswerId !== null) closingAnswers.add(span.closingAnswerId);
+	}
+	const prominentProseSet = collectProminentProseIds(records, spans);
 	// The last record that PAINTED, not the last record. An invisible record
 	// never becomes `previous`, so it can neither contribute a margin of its own
 	// nor downgrade the gap tier of the row after it.
@@ -784,14 +864,16 @@ export function buildRows(
 		 * raise ("mark >= item * 1.5") is unreachable at these values.
 		 */
 		const closesTurn = closingAnswers.has(record.id);
+		const prominentProse = prominentProseSet.has(record.id);
 		const prior = reusable.get(record.id);
 		rows.push(
 			prior &&
 				prior.record === record &&
 				prior.gap === gap &&
-				prior.closesTurn === closesTurn
+				prior.closesTurn === closesTurn &&
+				Boolean(prior.prominentProse) === prominentProse
 				? prior
-				: { record, gap, closesTurn },
+				: { record, gap, closesTurn, prominentProse },
 		);
 		/*
 		 * A quiet call NEVER becomes `previous`: the row paints nothing
