@@ -372,7 +372,7 @@ export const StripFeedKeeper: FC = () => {
 
 // Destinations split the row and button to leave room for a sibling menu.
 // New chat and More are their own rows. Both carry `text-body-sm` explicitly
-// so primary nav matches `ChatSidebar` conversation rows (13px / 30px pitch)
+// so primary nav matches `ChatSidebar` conversation rows (14px / 30px pitch)
 // and `docs/branding.md` § 4 rather than silently inheriting `body`'s `--text-body`.
 const DESTINATION_ROW =
 	"flex min-h-[30px] w-full items-stretch rounded-md text-body-sm transition-colors duration-fast ease-out-quart";

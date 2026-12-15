@@ -126,9 +126,18 @@ const SOURCES = {
 test("pele renders the transcript diagram types to themeable svg", async () => {
 	const pele = await import("pele");
 	for (const [name, source] of Object.entries(SOURCES)) {
-		const { svg } = pele.render(source, { fontSize: 14 });
+		const { svg } = pele.render(source, { fontSize: theme.PELE_FONT_SIZE });
 		assert.ok(svg.startsWith("<svg"), name);
 		assert.ok(svg.includes("var(--pele-"), `${name} reads --pele-* variables`);
+		assert.ok(
+			svg.includes(`font:${theme.PELE_FONT_SIZE}px`),
+			`${name} emits expected integer font-size`,
+		);
+		assert.equal(
+			svg.includes("NaN"),
+			false,
+			`${name} contains no NaN coordinates`,
+		);
 	}
 });
 
