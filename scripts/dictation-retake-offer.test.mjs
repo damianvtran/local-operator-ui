@@ -378,7 +378,7 @@ test("the composer asks the policy, and the two other dictation surfaces keep th
 	 */
 	for (const path of [
 		"src/renderer/src/features/chat/components/canvas/inline-edit.tsx",
-		"src/renderer/src/features/team-bridge/use-team-bridge-dictation.ts",
+		"src/renderer/src/shared/hooks/use-draft-dictation.ts",
 	]) {
 		const source = await readFile(path, "utf8");
 		assert.match(

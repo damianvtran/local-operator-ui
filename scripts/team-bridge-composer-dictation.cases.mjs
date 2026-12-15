@@ -79,6 +79,8 @@ class FileShim {
 	constructor(parts, name, options = {}) {
 		this.name = name;
 		this.type = options.type ?? "";
+		// Keep the source Blob identity so Retry can prove it reused the take.
+		this.take = parts[0];
 		const blob = new dom.window.Blob(parts, options);
 		this.size = blob.size;
 	}
@@ -109,6 +111,8 @@ const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
+ export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
+ export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
  export {useConversationInputStore} from "./src/renderer/src/shared/store/conversation-input-store";
  export {QueryClient, QueryClientProvider} from "@tanstack/react-query";
  export {setLocale} from "./src/i18n";
@@ -300,6 +304,53 @@ test("cancel discards the take: no transcription, no text, strip gone", async ()
 	await click(container.querySelector('button[aria-label="Cancel recording"]'));
 	assert.equal(strip(), null, "the strip is gone");
 	assert.equal(requests, 0, "a cancelled take is never sent");
+});
+
+test("Retry keeps the failed take through both a cancelled and a too-short replacement", async (t) => {
+	const outcome = { kind: "transient-failure" };
+	await mount(outcome);
+	const sent = [];
+	const transcribe = m.TranscriptionApi.createTranscriptionWithRetry;
+	t.mock.method(
+		m.TranscriptionApi,
+		"createTranscriptionWithRetry",
+		(url, params, options) => {
+			sent.push(params.file.take);
+			// Exercise the actual 503 retry policy without its backoff delays.
+			return transcribe(url, params, { ...options, sleep: async () => {} });
+		},
+	);
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const endTake = async (action) => {
+		await click(
+			container.querySelector(`button[aria-label="${action} recording"]`),
+		);
+		// Deliver the fixture recorder's queued final data and stop events.
+		await act(async () => t.mock.timers.runAll());
+	};
+	const retry = () =>
+		container.querySelector("[data-dictation-failure] button");
+	await pressMic();
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await endTake("Confirm");
+	assert.ok(retry(), "503 offers the original take");
+	assert.ok(sent[0].size > 0);
+	await pressMic();
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await endTake("Cancel");
+	assert.ok(retry(), "cancel restores Retry");
+	await pressMic();
+	await endTake("Confirm");
+	assert.ok(retry(), "a short clip restores Retry");
+	assert.equal(sent.length, 1);
+	Object.assign(outcome, { kind: "text", text: "Recovered" });
+	await click(retry());
+	assert.equal(sent.length, 2);
+	assert.equal(sent[1], sent[0], "the exact original Blob was resent");
+	assert.equal(container.querySelector("textarea").value, "Recovered");
+	assert.equal(retry(), null);
 });
 
 test("confirm transcribes the take and fills the field", async () => {

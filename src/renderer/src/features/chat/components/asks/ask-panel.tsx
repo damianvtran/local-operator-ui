@@ -109,6 +109,7 @@ import {
 import { markdownToText } from "../../utils/markdown-to-text";
 import { ASK_ACTIONS_ATTR, AskScrollBody } from "./ask-bounds";
 import { AskCommandRunDialog } from "./ask-command";
+import { useAskDictationScope } from "./ask-dictation";
 import { AskId } from "./ask-id";
 import {
 	type AskApprovalPlacementSource,
@@ -483,9 +484,10 @@ const AskRow = ({
 		target?.focus({ preventScroll: true });
 	}, [outcome]);
 	const disabled = busy || !canAnswer;
+	const dictation = useAskDictationScope();
 	const ready = useMemo(
-		() => askAnswerMap(ask, draft, secrets) !== null,
-		[ask, draft, secrets],
+		() => !dictation.busy && askAnswerMap(ask, draft, secrets) !== null,
+		[ask, draft, secrets, dictation.busy],
 	);
 	const mark = askStatusMark(status);
 	const StatusIcon = mark.Icon;
@@ -652,8 +654,10 @@ const AskRow = ({
 	 */
 	const recorded = useMemo(() => ask.answers ?? {}, [ask.answers]);
 	const changeReady = useMemo(
-		() => askAnswerMap(ask, changeDraft, secrets, recorded) !== null,
-		[ask, changeDraft, secrets, recorded],
+		() =>
+			!dictation.busy &&
+			askAnswerMap(ask, changeDraft, secrets, recorded) !== null,
+		[ask, changeDraft, secrets, recorded, dictation.busy],
 	);
 	/*
 	 * FOCUS FOLLOWS THE PRESS INTO THE FORM (UX round 1, U2).
@@ -926,6 +930,7 @@ const AskRow = ({
 		<div
 			ref={rowRef}
 			data-lo-ask-row={ask.ask_id}
+			onKeyDownCapture={dictation.onKeyDownCapture}
 			data-lo-ask-status={status}
 			tabIndex={-1}
 			/*
@@ -1124,6 +1129,7 @@ const AskRow = ({
 							}
 						>
 							<AskQuestionField
+								dictation={dictation}
 								key={question.id}
 								question={question}
 								selected={draftFor(editDraft, question.id)}
@@ -1252,7 +1258,7 @@ const AskRow = ({
 						<button
 							ref={retryRef}
 							type="button"
-							disabled={busy || !retryPending}
+							disabled={busy || dictation.busy || !retryPending}
 							onClick={outcome.retry}
 							className="min-h-6 rounded-md border border-control px-2 py-1 text-ink text-meta hover:bg-row-hover"
 						>

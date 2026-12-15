@@ -63,7 +63,34 @@ Object.defineProperty(dom.window, "localStorage", {
 
 after(() => dom.window.close());
 
+// Keep account/network reads out of this DOM rig. Only stub the probe inputs
+// to the mic, not the recorder, waveform, draft or keyboard handlers.
+const SPEECH_FIXTURE =
+	/^ask-speech-fixture$|^@shared\/hooks\/use-credentials$|^@features\/voice\/use-voice-status$/;
+const ANY_PATH = /.*/;
 const bundle = await build({
+	plugins: [
+		{
+			name: "ask-speech",
+			setup(plugin) {
+				plugin.onResolve({ filter: SPEECH_FIXTURE }, ({ path, importer }) => {
+					if (
+						path !== "ask-speech-fixture" &&
+						!importer.endsWith("ask-dictation.tsx")
+					)
+						return;
+					return { path: "eligibility", namespace: "ask-speech" };
+				});
+				plugin.onLoad({ filter: ANY_PATH, namespace: "ask-speech" }, () => ({
+					contents: `
+					export const eligibility = { canUseRadientSpeech: true, speechBlock: "sign-in" };
+					export const useRadientCredentialProbe = () => eligibility;
+					export const useVoiceCapability = () => true;
+				`,
+				}));
+			},
+		},
+	],
 	stdin: {
 		contents: `
 			export {
@@ -81,6 +108,14 @@ const bundle = await build({
 				nextUnansweredStepIndex,
 			} from "./src/renderer/src/features/chat/components/asks/ask-bar-model";
 			export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";
+			export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";
+			export { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+			export { useVoiceStore } from "@features/voice/voice-store";
+			export { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
+			export { MIN_DICTATION_CLIP_MS } from "@shared/hooks/use-draft-dictation";
+			export { ASK_ANSWER_MAX_CHARS } from "./src/renderer/src/features/chat/ask-queue";
+			export { eligibility } from "ask-speech-fixture";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
 			export {
 				askBarMinimized,
@@ -160,6 +195,8 @@ const {
 // Register real English catalogues used by AskBar and ask policy.
 for (const file of [
 	"src/i18n/catalogues/en/ui.chat.ask_bar.json",
+	"src/i18n/catalogues/en/ui.chat.composer.json",
+	"src/i18n/catalogues/en/ui.chat.composer_media.json",
 	"src/i18n/catalogues/en/ui.chat.ask_panel.json",
 	"src/i18n/catalogues/en/ui.chat.ask_command.json",
 	"src/i18n/catalogues/en/ui.chat.ask_queue.json",
@@ -279,6 +316,440 @@ beforeEach(() => {
 		askBarModeBySession: {},
 		askBarFocusIntent: null,
 		rightSlotRoute: { mounted: false, session: false, sessionOpenAsks: 0 },
+	});
+});
+
+/* The recorder deliberately queues stop separately from the request. A sync
+ * onstop fake would miss an Enter or an ask switch in that real browser gap. */
+function mountDictation(t, asks, { panel = false, allowed = true } = {}) {
+	const client = new mod.QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	const props = {
+		sessionId: "ask-mic-test",
+		expanded: true,
+		view: askQueueView({ asks, asks_open: asks.length }),
+		openRows: makeOpenRows(asks),
+		nowMs: TS,
+		onSetExpanded: t.mock.fn(),
+		onAnswer: t.mock.fn(),
+		onDecline: t.mock.fn(),
+	};
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		return createElement(
+			mod.QueryClientProvider,
+			{ client },
+			createElement(panel ? mod.AskPanel : AskBar, {
+				...props,
+				drafts,
+				onDraftChange: (askId, next) =>
+					setDrafts((cur) => ({ ...cur, [askId]: next })),
+			}),
+		);
+	}
+	const requests = [];
+	const grants = [];
+	const stops = [];
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.method(
+		dom.window.HTMLCanvasElement.prototype,
+		"getContext",
+		() => null,
+	);
+	t.mock.method(
+		mod.TranscriptionApi,
+		"createTranscriptionWithRetry",
+		(_url, { file }, { signal }) => {
+			const response = Promise.withResolvers();
+			requests.push({ response, signal, file });
+			return response.promise;
+		},
+	);
+	const oldMedia = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+	const oldRecorder = globalThis.MediaRecorder;
+	Object.defineProperty(navigator, "mediaDevices", {
+		configurable: true,
+		value: {
+			getUserMedia() {
+				const grant = Promise.withResolvers();
+				grants.push(grant);
+				return grant.promise;
+			},
+		},
+	});
+	globalThis.MediaRecorder = class {
+		constructor(stream) {
+			this.stream = stream;
+		}
+		start() {
+			this.state = "recording";
+		}
+		stop() {
+			assert.equal(this.state, "recording");
+			this.state = "inactive";
+			const queued = this.onstop;
+			stops.push(() => {
+				this.ondataavailable({ data: new Blob(["spoken words"]) });
+				queued?.();
+			});
+		}
+	};
+	mod.eligibility.canUseRadientSpeech = allowed;
+	const voice = mod.useVoiceStore.getState();
+	const view = mount(createElement(Harness));
+	if (panel) view.host.setAttribute("data-lo-ask-list", "");
+	t.after(() => {
+		view.unmount();
+		client.clear();
+		mod.eligibility.canUseRadientSpeech = true;
+		mod.useVoiceStore.setState(voice, true);
+		if (oldMedia) Object.defineProperty(navigator, "mediaDevices", oldMedia);
+		else Reflect.deleteProperty(navigator, "mediaDevices");
+		if (oldRecorder) globalThis.MediaRecorder = oldRecorder;
+		else Reflect.deleteProperty(globalThis, "MediaRecorder");
+	});
+	const find = (selector) => view.host.querySelector(selector);
+	return {
+		find,
+		host: view.host,
+		grants,
+		requests,
+		props,
+		field: () => find("textarea[data-ask-other]"),
+		mic: () => find("[data-ask-recording-start]"),
+		rerender(changes) {
+			Object.assign(props, changes);
+			view.rerender(createElement(Harness));
+		},
+		async grant() {
+			const track = { stop: t.mock.fn() };
+			await act(async () =>
+				grants.shift().resolve({ getTracks: () => [track] }),
+			);
+			now += mod.MIN_DICTATION_CLIP_MS + 1;
+			return track.stop.mock;
+		},
+		flushStop: () =>
+			act(() => {
+				stops.shift()();
+			}),
+		transcript: async (text) => {
+			await act(async () =>
+				requests.at(-1).response.resolve({ result: { text } }),
+			);
+		},
+	};
+}
+
+const note = { id: "note", question: "What should change?" };
+const other = { ...note, options: [{ label: "Nothing" }] };
+
+test("Other: only fresh Enter after a transcript commits the editable typed + dictated answer", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [other])]);
+	clickEl(rig.find("[data-ask-option-other]"));
+	const field = rig.field();
+	setInputValue(field, "Keep");
+	clickEl(rig.mic());
+	assert.equal(document.activeElement, field);
+	assert.ok(rig.find("[data-preparing-lane]"));
+	assert.equal(rig.find("[data-lo-ask-bar-primary]").disabled, true);
+	assert.equal(keyDown(field, "Enter").defaultPrevented, true);
+	const stopped = await rig.grant();
+	const indicator = rig.find("[data-recording-indicator]");
+	assert.ok(indicator.querySelector("canvas"));
+	assert.ok(indicator.textContent.includes("inserts"));
+	assert.ok(indicator.textContent.includes("cancels"));
+	assert.ok(!indicator.textContent.includes("sends now"));
+	keyDown(field, "Enter", { isComposing: true });
+	keyDown(field, "Enter", { repeat: true });
+	assert.ok(rig.find("[data-recording-indicator]"));
+	keyDown(field, "Enter");
+	keyDown(field, "Enter"); // stop queued, transcription has not even started
+	assert.equal(rig.requests.length, 0);
+	rig.flushStop();
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(rig.requests[0].file.type, "audio/webm");
+	keyDown(field, "Enter");
+	setInputValue(field, "Keep this");
+	await rig.transcript("version");
+	assert.equal(field.value, "Keep this version");
+	assert.equal(field.selectionStart, field.value.length);
+	keyDown(field, "Enter", { repeat: true });
+	setInputValue(field, `${field.value}\n`);
+	clickEl(rig.mic());
+	await rig.grant();
+	clickEl(rig.find('button[aria-label="Confirm recording"]'));
+	rig.flushStop();
+	await rig.transcript("Add tests");
+	assert.equal(field.value, "Keep this version\nAdd tests");
+	assert.equal(document.activeElement, field);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+	setInputValue(field, `${field.value}.`);
+	await act(async () => {
+		keyDown(field, "Enter");
+	});
+	assert.deepEqual(
+		rig.props.onAnswer.mock.calls.map((call) => call.arguments),
+		[["one", { note: ["Keep this version\nAdd tests."] }]],
+	);
+});
+
+test("AskBar cancels preparation, live audio and pending results without collapsing or changing steps", async (t) => {
+	const rig = mountDictation(t, [
+		makeAsk("one", [note]),
+		makeAsk("two", [note]),
+	]);
+	setInputValue(rig.field(), "Draft");
+	clickEl(rig.mic());
+	keyDown(rig.field(), "Escape");
+	assert.equal(
+		(await rig.grant()).callCount(),
+		1,
+		"grant arriving after cancellation released",
+	);
+	clickEl(rig.mic());
+	const cancelled = await rig.grant();
+	keyDown(rig.field(), "Escape");
+	assert.equal(cancelled.callCount(), 1);
+	rig.flushStop();
+	assert.equal(mod.isDictationActive(), false);
+	assert.equal(rig.props.onSetExpanded.mock.callCount(), 0);
+	assert.equal(rig.field().value, "Draft");
+	clickEl(rig.mic());
+	const stopped = await rig.grant();
+	keyDown(rig.field(), "Enter");
+	clickEl(rig.find("[data-lo-ask-bar-next]"));
+	rig.flushStop();
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(
+		rig.requests.length,
+		0,
+		"a discarded queued stop never transcribes",
+	);
+	assert.equal(rig.field().value, "");
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.flushStop();
+	clickEl(rig.find("[data-lo-ask-bar-prev]"));
+	assert.equal(rig.requests[0].signal.aborted, true);
+	await rig.transcript("Stale");
+	assert.equal(rig.field().value, "Draft");
+	clickEl(rig.find("[data-lo-ask-bar-next]"));
+	assert.equal(rig.field().value, "");
+});
+
+test("Minimize discards the live take; Enter belongs to Expand, not the mounted draft", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [other])]);
+	clickEl(rig.find("[data-ask-option-other]"));
+	setInputValue(rig.field(), "Typed");
+	clickEl(rig.mic());
+	const stopped = await rig.grant();
+	clickEl(rig.find("[data-lo-ask-bar-minimize]"));
+	const [expanded] = rig.props.onSetExpanded.mock.calls[0].arguments;
+	assert.equal(expanded, false);
+	rig.rerender({ expanded });
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(mod.isDictationActive(), false);
+	assert.equal(rig.find("[data-ask-dictation]"), null);
+	assert.equal(rig.mic().disabled, true);
+	const expand = rig.find("[data-lo-ask-bar-expand]");
+	expand.focus();
+	assert.equal(keyDown(expand, "Enter").defaultPrevented, false);
+	assert.equal(document.activeElement, expand);
+	rig.flushStop();
+	assert.equal(rig.requests.length, 0);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+	rig.rerender({ expanded: true });
+	assert.equal(rig.field().value, "Typed");
+	assert.equal(rig.mic().disabled, false);
+});
+
+test("Controlled collapse invalidates permission, a queued stop and a late transcript across re-expansion", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [note])]);
+	setInputValue(rig.field(), "Original");
+	clickEl(rig.mic());
+	rig.rerender({ expanded: false });
+	assert.equal(mod.isDictationActive(), false);
+	rig.rerender({ expanded: true });
+	clickEl(rig.mic());
+	assert.equal((await rig.grant()).callCount(), 1, "stale grant released");
+	const stopped = await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.rerender({ expanded: false });
+	assert.equal(stopped.callCount(), 1);
+	rig.rerender({ expanded: true });
+	rig.flushStop();
+	assert.equal(rig.requests.length, 0);
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.flushStop();
+	rig.rerender({ expanded: false });
+	assert.equal(rig.requests[0].signal.aborted, true);
+	rig.rerender({ expanded: true });
+	await rig.transcript("Must not appear");
+	assert.equal(rig.field().value, "Original");
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+});
+
+test("Mounted Ask surfaces stop recording when covered or switched to Updates", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [note])], { panel: true });
+	for (const attr of ["inert", "class"]) {
+		clickEl(rig.mic());
+		const stopped = await rig.grant();
+		await act(async () =>
+			rig.host.setAttribute(attr, attr === "class" ? "hidden" : ""),
+		);
+		assert.equal(stopped.callCount(), 1);
+		assert.equal(mod.isDictationActive(), false);
+		rig.flushStop();
+		rig.host.removeAttribute(attr);
+	}
+	assert.equal(rig.requests.length, 0);
+});
+
+test("Recording re-reveals its lane on a scrollport resize, not a draft render", async (t) => {
+	const original = globalThis.ResizeObserver;
+	const observers = new Map();
+	globalThis.ResizeObserver = class {
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe(node) {
+			observers.set(node, this.callback);
+		}
+		disconnect() {
+			for (const [node, callback] of observers) {
+				if (callback === this.callback) observers.delete(node);
+			}
+		}
+	};
+	t.after(() => {
+		globalThis.ResizeObserver = original;
+	});
+	const rig = mountDictation(t, [makeAsk("one", [note])]);
+	const body = rig.find("[data-lo-ask-bar-body]");
+	clickEl(rig.mic());
+	await rig.grant();
+	const lane = rig.find("[data-ask-dictation]");
+	lane.scrollIntoView = t.mock.fn();
+	setInputValue(rig.field(), "Typing");
+	assert.equal(lane.scrollIntoView.mock.callCount(), 0);
+	observers.get(body)();
+	assert.deepEqual(lane.scrollIntoView.mock.calls[0].arguments, [
+		{ block: "nearest" },
+	]);
+	keyDown(rig.field(), "Escape");
+	assert.equal(observers.has(body), false);
+});
+
+test("Only writable, speech-eligible, non-secret answers accept a take; losing eligibility aborts it", async (t) => {
+	const rig = mountDictation(
+		t,
+		[makeAsk("one", [note, { id: "code", question: "Code?", secret: true }])],
+		{ allowed: false },
+	);
+	assert.equal(rig.mic().disabled, true);
+	mod.eligibility.canUseRadientSpeech = true;
+	act(() => mod.useVoiceStore.setState({ active: { session_id: "other" } }));
+	assert.equal(rig.mic().disabled, true);
+	act(() => mod.useVoiceStore.setState({ rig: { paused: true } }));
+	assert.equal(rig.mic().disabled, false);
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.flushStop();
+	rig.rerender({ answering: true });
+	assert.equal(rig.requests[0].signal.aborted, true);
+	await rig.transcript("Discarded");
+	assert.equal(rig.mic().disabled, true);
+	assert.equal(rig.field().value, "");
+	rig.rerender({ answering: false });
+	setInputValue(rig.field(), "a".repeat(mod.ASK_ANSWER_MAX_CHARS - 4));
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.flushStop();
+	await rig.transcript("more than fits");
+	assert.equal(rig.field().value.length, mod.ASK_ANSWER_MAX_CHARS);
+	assert.equal(rig.mic().disabled, true);
+	keyDown(rig.field(), "Enter");
+	assert.ok(rig.find("[data-ask-secret]"));
+	assert.equal(rig.mic(), null);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+});
+
+test("Fleet cards share capture through stop, but not their Enter or Send handlers", async (t) => {
+	const rig = mountDictation(
+		t,
+		[makeAsk("one", [note]), makeAsk("two", [note])],
+		{ panel: true },
+	);
+	const first = rig.find('[data-lo-ask-row="one"]');
+	const second = rig.find('[data-lo-ask-row="two"]');
+	const mic = (card) => card.querySelector("[data-ask-recording-start]");
+	const field = (card) => card.querySelector("textarea[data-ask-other]");
+	setInputValue(field(second), "Independent");
+	// Both clicks in one batch also exercise the synchronous start guard.
+	act(() => {
+		mic(first).click();
+		mic(second).click();
+	});
+	assert.equal(rig.grants.length, 1);
+	assert.equal(mic(second).disabled, true);
+	const stopped = await rig.grant();
+	assert.equal(mic(second).disabled, true);
+	keyDown(field(second), "Enter");
+	assert.equal(rig.props.onAnswer.mock.calls[0].arguments[0].ask_id, "two");
+	assert.equal(stopped.callCount(), 0, "other card's Enter cannot confirm");
+	keyDown(field(first), "Enter");
+	assert.equal(mic(second).disabled, true, "tracks are live until stop fires");
+	rig.flushStop();
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(mod.isDictationActive(), false);
+	assert.equal(mic(second).disabled, false);
+	clickEl(mic(second));
+	const next = await rig.grant();
+	await rig.transcript("First take");
+	assert.equal(field(first).value, "First take");
+	assert.equal(field(second).value, "Independent");
+	assert.equal(mic(first).disabled, true);
+	keyDown(field(second), "Escape");
+	assert.equal(next.callCount(), 1);
+	assert.equal(mic(first).disabled, false);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 1);
+});
+
+test("Fleet: dictating Other keeps the whole card unsent and preserves multi-select ticks", async (t) => {
+	const rig = mountDictation(
+		t,
+		[
+			makeAsk("one", [
+				{ ...other, multi: true },
+				{ ...note, id: "next" },
+			]),
+		],
+		{ panel: true },
+	);
+	clickEl(rig.find("[data-ask-option]"));
+	clickEl(rig.find("[data-ask-option-other]"));
+	const next = rig.find('textarea[data-ask-other="next"]');
+	setInputValue(next, "Later");
+	setInputValue(rig.field(), "Something");
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(next, "Enter");
+	rig.flushStop();
+	keyDown(next, "Enter");
+	await rig.transcript("else");
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+	keyDown(rig.field(), "Enter");
+	assert.deepEqual(rig.props.onAnswer.mock.calls[0].arguments[1], {
+		note: ["Nothing", "Something else"],
+		next: ["Later"],
 	});
 });
 
