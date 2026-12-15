@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "रद्द किया गया",
 	"ui.chat.run_details.monitors.cancel_refused": "रद्द नहीं हो सका",
 	"ui.chat.run_details.todos.title": "कार्य सूची",
+	"ui.chat.run_details.todos.progress": "{total, plural, one {{closed, number, ::group-off}/{total, number, ::group-off} कार्य} other {{closed, number, ::group-off}/{total, number, ::group-off} कार्य}}",
 	"ui.chat.run_details.todos.dropped": "— छोड़ा गया",
 	"ui.chat.run_details.todos.blocked": "— अटका",
 	"ui.chat.run_details.todos.blocked_reason": "— अटका: {reason}",

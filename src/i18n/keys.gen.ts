@@ -8567,6 +8567,7 @@ export type MessageParams = {
 	"ui.chat.run_details.todos.dropped": undefined;
 	"ui.chat.run_details.todos.hidden": { count: string };
 	"ui.chat.run_details.todos.hidden_summary": { count: number };
+	"ui.chat.run_details.todos.progress": { total: number; closed: number };
 	"ui.chat.run_details.todos.tally_closed": { closed: number; total: number };
 	"ui.chat.run_details.todos.tally_dropped": { count: number };
 	"ui.chat.run_details.todos.title": undefined;

@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "已取消",
 	"ui.chat.run_details.monitors.cancel_refused": "取消被拒绝",
 	"ui.chat.run_details.todos.title": "待办事项",
+	"ui.chat.run_details.todos.progress": "{total, plural, other {{closed, number, ::group-off}/{total, number, ::group-off}项待办}}",
 	"ui.chat.run_details.todos.dropped": "——已取消",
 	"ui.chat.run_details.todos.blocked": "——受阻",
 	"ui.chat.run_details.todos.blocked_reason": "——受阻：{reason}",

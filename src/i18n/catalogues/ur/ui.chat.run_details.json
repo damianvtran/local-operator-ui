@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "منسوخ ہو گئی",
 	"ui.chat.run_details.monitors.cancel_refused": "منسوخ نہیں ہو سکی",
 	"ui.chat.run_details.todos.title": "کاموں کی فہرست",
+	"ui.chat.run_details.todos.progress": "{total, plural, one {{closed, number, ::group-off}/{total, number, ::group-off} کام} other {{closed, number, ::group-off}/{total, number, ::group-off} کام}}",
 	"ui.chat.run_details.todos.dropped": "— چھوڑ دیا گیا",
 	"ui.chat.run_details.todos.blocked": "— مسدود",
 	"ui.chat.run_details.todos.blocked_reason": "— مسدود: {reason}",
