@@ -312,14 +312,10 @@ const buildThemeVariables = (): Record<string, unknown> => {
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 
 /** Base diagram font size in px at 100% scale (matches `--text-body`). */
-const MERMAID_BASE_FONT_SIZE = 14.5;
+const MERMAID_BASE_FONT_SIZE = 15;
 
-/**
- * Round to 0.5px Retina half-steps so 100% stays at exact 14.5px (matching
- * `--text-body`) and every slider step scales monotonically without float noise.
- */
-export const scaledMermaidFontSize = (scale: number): number =>
-	Math.round(MERMAID_BASE_FONT_SIZE * scale * 2) / 2;
+const scaledMermaidFontSize = (scale: number): number =>
+	Math.round(MERMAID_BASE_FONT_SIZE * scale);
 
 // The theme + scaled font size the singleton is currently configured for.
 //

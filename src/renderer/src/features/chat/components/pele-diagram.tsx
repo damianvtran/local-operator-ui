@@ -9,9 +9,9 @@ import type { FC } from "react";
 import { memo, useCallback } from "react";
 import { DiagramErrorBoundary, DiagramViewer } from "./diagram-viewer";
 import {
+	PELE_FONT_SIZE,
 	PELE_THEME_STYLE,
 	inlinePeleTheme,
-	scaledPeleFontSize,
 } from "./pele-theme";
 
 type PeleModule = typeof import("pele/lazy");
@@ -50,7 +50,7 @@ export const renderPeleSvg = async (
 	const { svg } = await pele.renderAsync(chart, {
 		fontFamily: resolveRole("--font-sans"),
 		fontFamilyMono: resolveRole("--font-mono"),
-		fontSize: scaledPeleFontSize(fontScale),
+		fontSize: Math.round(PELE_FONT_SIZE * fontScale),
 		idPrefix: idPrefixFor(id),
 	});
 	return svg;

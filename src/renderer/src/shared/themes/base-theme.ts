@@ -488,26 +488,26 @@ export const createBaseTheme = (palette: ThemePalette): Theme => {
 
 			subtitle1: {
 				fontSize: "var(--text-body)",
-				lineHeight: 1.5,
+				lineHeight: 1.47,
 				fontWeight: 600,
 			},
 			subtitle2: {
 				fontSize: "var(--text-body-sm)",
-				lineHeight: 1.45,
+				lineHeight: 1.42,
 				fontWeight: 600,
 			},
-			body1: { fontSize: "var(--text-body)", lineHeight: 1.5 },
-			body2: { fontSize: "var(--text-body-sm)", lineHeight: 1.45 },
-			caption: { fontSize: "var(--text-meta)", lineHeight: 1.4 },
+			body1: { fontSize: "var(--text-body)", lineHeight: 1.47 },
+			body2: { fontSize: "var(--text-body-sm)", lineHeight: 1.42 },
+			caption: { fontSize: "var(--text-meta)", lineHeight: 1.38 },
 			overline: {
 				fontSize: "var(--text-meta)",
-				lineHeight: 1.4,
+				lineHeight: 1.38,
 				letterSpacing: "0.08em",
 				textTransform: "uppercase",
 			},
 			button: {
 				fontSize: "var(--text-body-sm)",
-				lineHeight: 1.45,
+				lineHeight: 1.42,
 				fontWeight: 500,
 				textTransform: "none",
 			},

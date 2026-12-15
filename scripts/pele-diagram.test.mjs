@@ -131,7 +131,7 @@ test("pele renders the transcript diagram types to themeable svg", async () => {
 		assert.ok(svg.includes("var(--pele-"), `${name} reads --pele-* variables`);
 		assert.ok(
 			svg.includes(`font:${theme.PELE_FONT_SIZE}px`),
-			`${name} emits clean decimal font-size`,
+			`${name} emits expected integer font-size`,
 		);
 		assert.equal(
 			svg.includes("NaN"),
