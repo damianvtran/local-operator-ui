@@ -3368,6 +3368,7 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 		expectedUrl: "http://localhost:5173",
 		headless: true,
 		host: () => host,
+		onTrustedTabSelection: (id) => performed.push(["selected", id]),
 		clearData: async () => {},
 		log: () => {},
 		mediaPermission: {
@@ -3512,6 +3513,11 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 			"attached but not received is not action authority",
 		);
 		assert.equal(chords.menu("reload"), true);
+		assert.equal(
+			invoke("activate-tab", prior.tabId, true, priorIdentity),
+			false,
+			"a trusted chord cannot supersede an unconfirmed attachment",
+		);
 		assert.equal(await decide(prior, "device-A", priorIdentity), false);
 		assert.deepEqual(performed, []);
 		assert.equal(confirm(ticket), true);
@@ -3563,6 +3569,12 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 		assert.equal(targetIdentity.origin, origin);
 		assert.equal(host.chromeState().mediaPermission.id, "device-B");
 		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.equal(
+			invoke("activate-tab", prior.tabId, true, priorIdentity),
+			false,
+			"a delayed chord cannot select or engage the previous tab",
+		);
+		assert.deepEqual(performed, []);
 		assert.equal(await decide(target, "device-B", targetIdentity), true);
 		assert.equal(
 			invoke("reload", false, priorIdentity),
@@ -3584,7 +3596,9 @@ test("Ask handoff IPC atomically fences two native tabs, permissions and physica
 			[],
 			"presentation never navigates the tab",
 		);
-		host.activateTab(prior.tabId);
+		invoke("activate-tab", prior.tabId, true, targetIdentity);
+		assert.equal(registry.activeTab, prior);
+		assert.deepEqual(performed.splice(0), [["selected", prior.tabId]]);
 		assert.equal(await decide(target, "device-B", targetIdentity), false);
 		const doomed = begin();
 		host.closeTab(target.tabId);

@@ -557,14 +557,79 @@ test("the roster's pull control paints the derived name", async () => {
 			"Add team Data Quality",
 			"the derived form, not the hub's key",
 		);
-		/*
-		 * The FAILURE sentence is a source pin instead, in
-		 * `agent-hub-public-teams.test.mjs`: this harness's transport always carries
-		 * a message, so the roster renders that and the fallback sentence it guards
-		 * is unreachable here.
-		 */
 	} finally {
 		await mounted.teardown();
+	}
+});
+
+test("private catalogue labels name the tile, preview and Add; both label and key find it", async () => {
+	const label = "Field Research & Development";
+	const { dom, document, requests, teardown } = await mountRoster([
+		team({
+			name: "field-rd",
+			label: `  ${label}  `,
+			members: [
+				{ role: "lab-ops", kind: "team", count: 2 },
+				{ role: "lab-ops", kind: "role", count: 1 },
+			],
+		}),
+		team({ id: "labs", name: "lab-ops", label: " Lab Operations " }),
+		team({ id: "t2", name: "qa-dev", label: " \t " }),
+		team({ id: "t3", name: "api-design", label: { invalid: true } }),
+	]);
+	try {
+		const tiles = () =>
+			Array.from(document.querySelectorAll('button[aria-haspopup="dialog"]'));
+		const names = () => tiles().map((tile) => computeAccessibleName(tile));
+		assert.deepEqual(names(), [
+			label,
+			"Lab Operations",
+			"QA Dev",
+			"API Design",
+		]);
+		const search = document.querySelector('input[type="search"]');
+		for (const [query, expected] of [
+			["unlisted", []],
+			["RESEARCH & dev", [label]],
+			["field-rd", [label]],
+			["field rd", [label]],
+		]) {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(
+					dom.window.HTMLInputElement.prototype,
+					"value",
+				).set.call(search, query);
+				search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			});
+			assert.deepEqual(names(), expected, query);
+		}
+		const [tile] = tiles();
+		assert.ok(tile.textContent.includes(label));
+		assert.doesNotMatch(tile.textContent, /field-rd|Field Rd/);
+		assert.match(
+			computeAccessibleDescription(tile),
+			/Lab Operations ×2, lab-ops/,
+		);
+		const add = 'button[aria-label^="Add team"]';
+		assert.equal(
+			computeAccessibleName(document.querySelector(add)),
+			`Add team ${label}`,
+		);
+		await click(dom, tile);
+		const dialog = document.querySelector('[role="dialog"]');
+		assert.equal(dialog.querySelector("h2").textContent, label);
+		assert.equal(computeAccessibleName(dialog), label);
+		assert.match(
+			dialog.querySelector('[data-roster-node="team-branch"]').textContent,
+			/Lab Operations/,
+		);
+		assert.equal(
+			computeAccessibleName(dialog.querySelector(add)),
+			`Add team ${label}`,
+		);
+		assert.deepEqual(requests, ["org_teams.list"]);
+	} finally {
+		await teardown();
 	}
 });
 

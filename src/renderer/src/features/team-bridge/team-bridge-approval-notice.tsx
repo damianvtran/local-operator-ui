@@ -109,7 +109,7 @@ export function TeamBridgeAuthorizeNoticeView({
 						{notice.items.map((item, index) => (
 							<li
 								key={`${item.message_id}:${index}`}
-								className="flex flex-col text-sm"
+								className="flex flex-col text-body-sm"
 							>
 								<span className="font-medium">
 									<NoticeItemLine
@@ -129,7 +129,7 @@ export function TeamBridgeAuthorizeNoticeView({
 				if (!notice.foreign)
 					return (
 						<output key={notice.authorizeId} className="flex flex-col gap-2">
-							<p className="flex items-center gap-2 text-sm font-medium">
+							<p className="flex items-center gap-2 text-body-sm font-medium">
 								<Fingerprint
 									size={16}
 									aria-hidden="true"
@@ -146,12 +146,12 @@ export function TeamBridgeAuthorizeNoticeView({
 						role="alert"
 						className="flex flex-col gap-2"
 					>
-						<p className="-mx-1 flex items-center gap-2 rounded-md bg-warning-wash px-2 py-1.5 text-sm font-medium text-warning">
+						<p className="-mx-1 flex items-center gap-2 rounded-md bg-warning-wash px-2 py-1.5 text-body-sm font-medium text-warning">
 							<ShieldAlert size={16} aria-hidden="true" className="shrink-0" />
 							{t("ui.teamBridge.approvals.notice.foreign")}
 						</p>
-						<p className="text-sm font-medium">{title}</p>
-						<p className="text-sm text-ink-muted">
+						<p className="text-body-sm font-medium">{title}</p>
+						<p className="text-body-sm text-ink-muted">
 							{t("ui.teamBridge.approvals.notice.foreign_help")}
 						</p>
 						{list}

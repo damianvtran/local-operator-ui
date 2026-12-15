@@ -47,13 +47,13 @@ import {
 	useCallback,
 	useEffect,
 	useId,
-	useMemo,
 	useRef,
 	useState,
 } from "react";
 import {
 	type GuardAnswerOutcome,
 	guardCardExpired,
+	sanitizeOrgName,
 } from "../../../../shared/guard-consent";
 import { meshApprovalKeys } from "../mesh/mesh-approvals";
 import {
@@ -103,6 +103,7 @@ export const GuardPromptEntry: FC<{
 }> = ({ view, onReview, summary }) => {
 	useI18nLocale();
 	const headingId = useId();
+	const contextId = useId();
 	return (
 		<section
 			aria-labelledby={headingId}
@@ -123,7 +124,7 @@ export const GuardPromptEntry: FC<{
 						<OrgText text={view.title} org={view.org} />
 					)}
 				</p>
-				<p className="text-meta text-ink-muted">
+				<p id={contextId} className="text-meta text-ink-muted">
 					{summary ? (
 						summary.line
 					) : (
@@ -135,6 +136,9 @@ export const GuardPromptEntry: FC<{
 				variant="secondary"
 				size="sm"
 				data-testid="guard-review"
+				aria-describedby={
+					view.optional ? `${headingId} ${contextId}` : undefined
+				}
 				onClick={(event) => onReview(event.currentTarget)}
 			>
 				{t("ui.guard.entry_review")}
@@ -171,16 +175,43 @@ function surfaceName(via: string): string {
 	}
 }
 
+// A base answer, even for the same workspace, says nothing about these
+// choices. A replacement needs an explicit Review, not the previous card's
+// keyboard focus. Also fence a poll that withdraws signing on the same row.
+function sameOptionalCard(
+	shown: GuardPromptView,
+	live: GuardPromptView | undefined,
+) {
+	if (
+		!shown.optional ||
+		!live?.optional ||
+		live.optional !== shown.optional ||
+		live.locale !== shown.locale ||
+		live.tenant !== shown.tenant ||
+		live.org !== shown.org ||
+		live.expiresAt.some((expiry, i) => expiry !== shown.expiresAt[i])
+	)
+		return false;
+	const a = shown.shareRequest;
+	const b = live.shareRequest;
+	if (!a || !b) return a === b;
+	return (
+		a.op === "approvals.approveOperation" &&
+		b.op === a.op &&
+		a.requestDigest === b.requestDigest &&
+		a.disclosureDigest === b.disclosureDigest
+	);
+}
+
 export const GuardPromptEntries: FC = () => {
 	useI18nLocale();
 	const client = useQueryClient();
 	const prompts = useGuardPrompts();
 	const status = useGuardStatus();
 	const answer = useGuardAnswer();
-	const views = useMemo(
-		() => guardWaitingViews(prompts.data ?? []),
-		[prompts.data],
-	);
+	// Localized views also change when the language changes without a new poll.
+	const views = guardWaitingViews(prompts.data ?? []);
+	const computer = sanitizeOrgName(status.data?.this_computer ?? "");
 	const [session, setSession] = useState<Session | null>(null);
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
@@ -205,7 +236,15 @@ export const GuardPromptEntries: FC = () => {
 		)
 			return;
 		if (!prompts.isSuccess) return;
-		if (views.some((v) => v.approvalId === session.view.approvalId)) {
+		const live = views.find((v) => v.approvalId === session.view.approvalId);
+		if (
+			(session.view.optional || live?.optional) &&
+			!sameOptionalCard(session.view, live)
+		) {
+			closeSession();
+			return;
+		}
+		if (live) {
 			// The list came back and the card is still waiting: nothing was answered,
 			// so the S-4 rule ("nothing changed" only when the card is still waiting)
 			// now holds and the unknown outcome is no longer unknown (r3 N-1).
@@ -213,7 +252,9 @@ export const GuardPromptEntries: FC = () => {
 				setSession({ ...session, phase: "failed" });
 			return;
 		}
-		const next = views.find((v) => v.tenant === session.view.tenant);
+		const next = views.find(
+			(v) => !v.optional && v.tenant === session.view.tenant,
+		);
 		if (next) {
 			setSession({
 				view: next,
@@ -236,6 +277,8 @@ export const GuardPromptEntries: FC = () => {
 	/*
 	 * A SIGNED CARD IS DONE WITH ONCE THE ORG SHOWS AS SHARING (the retry worked, or
 	 * another surface applied it): its "not sent" row has nothing left to say.
+	 * This applies ONLY to base consent. The base is already sharing when an
+	 * optional signature fails to send; it cannot confirm either optional grant.
 	 */
 	useEffect(() => {
 		const sharing = new Set(
@@ -243,10 +286,10 @@ export const GuardPromptEntries: FC = () => {
 				.filter((o) => o.state === "sharing")
 				.map((o) => o.tenant),
 		);
+		const confirmed = (card: UnsentCard) =>
+			!card.view.optional && sharing.has(card.view.tenant);
 		setUnsentCards((cards) =>
-			cards.some((c) => sharing.has(c.view.tenant))
-				? cards.filter((c) => !sharing.has(c.view.tenant))
-				: cards,
+			cards.some(confirmed) ? cards.filter((c) => !confirmed(c)) : cards,
 		);
 	}, [status.data]);
 
@@ -270,6 +313,24 @@ export const GuardPromptEntries: FC = () => {
 	useEffect(() => {
 		if (session === null) moveFocusAfterClose();
 	}, [session, moveFocusAfterClose]);
+
+	// A fresh offer for the same workspace and choice supersedes the old signed
+	// card. Retire it from state, not just the rendered list: once the replacement
+	// is answered it too disappears from the poll. Neither an empty poll nor a
+	// sibling choice says anything about whether a retry is still possible.
+	if (prompts.isSuccess && unsentCards.length) {
+		const remaining = unsentCards.filter(
+			({ view }) =>
+				!view.optional ||
+				!views.some(
+					(live) =>
+						live.tenant === view.tenant &&
+						live.optional === view.optional &&
+						live.approvalId !== view.approvalId,
+				),
+		);
+		if (remaining.length !== unsentCards.length) setUnsentCards(remaining);
+	}
 
 	// An unsent card whose list row came back (the host re-queued it) is one row, not two.
 	const unsentOnly = unsentCards.filter(
@@ -334,12 +395,33 @@ export const GuardPromptEntries: FC = () => {
 		retryable: outcome.retryable,
 	});
 
+	// The host retires expired approvals, but a poll can be up to one interval
+	// behind. Neither an optional skip nor a retry should answer a retired card.
+	const expired = (current: Session) => {
+		if (!guardCardExpired(current.view.expiresAt, Date.now())) return false;
+		setSession({ ...current, phase: "expired" });
+		void client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+		return true;
+	};
+
 	const settle = (
 		phase: GuardDialogPhase,
 		request: GuardPromptView["declineRequest"],
 	) => {
 		if (!session || answersInFlight.has(session.view.approvalId)) return;
 		const current = session;
+		if ((current.view.optional || phase === "shared") && expired(current))
+			return;
+		if (current.view.optional) {
+			const live = views.find((v) => v.approvalId === current.view.approvalId);
+			if (
+				!sameOptionalCard(current.view, live) ||
+				(phase === "shared" && !prompts.isSuccess)
+			) {
+				closeSession();
+				return;
+			}
+		}
 		setSession({ ...current, phase: "working" });
 		send(
 			current.view.approvalId,
@@ -373,6 +455,12 @@ export const GuardPromptEntries: FC = () => {
 			answersInFlight.has(session.view.approvalId)
 		)
 			return;
+		if (session.view.optional && expired(session)) {
+			setUnsentCards((cards) =>
+				cards.filter((c) => c.view.approvalId !== session.view.approvalId),
+			);
+			return;
+		}
 		const request = guardApplyRequest(session.view);
 		if (!request) return;
 		const current = session;
@@ -455,7 +543,9 @@ export const GuardPromptEntries: FC = () => {
 					key={card.view.approvalId}
 					view={card.view}
 					summary={{
-						title: t("ui.guard.screen_title"),
+						title: card.view.optional
+							? card.view.title
+							: t("ui.guard.screen_title"),
 						line:
 							card.unsent.unconfirmed || !card.unsent.reason
 								? t("ui.guard.screen_unconfirmed")
@@ -467,6 +557,7 @@ export const GuardPromptEntries: FC = () => {
 			{session ? (
 				<GuardConsentDialog
 					view={session.view}
+					computer={computer}
 					open
 					phase={session.phase}
 					answeredOn={
@@ -479,21 +570,22 @@ export const GuardPromptEntries: FC = () => {
 					}
 					unsent={session.unsent}
 					retrying={session.retrying}
-					onRetry={retry}
+					onRetry={
+						// Leave an open refusal readable, but never reapply a retired choice.
+						session.phase === "not_applied" &&
+						(!session.view.optional ||
+							unsentCards.some(
+								(c) => c.view.approvalId === session.view.approvalId,
+							)) &&
+						guardApplyRequest(session.view)
+							? retry
+							: undefined
+					}
 					onCloseFocus={moveFocusAfterClose}
 					onShare={() => {
 						const request = session.view.shareRequest;
 						// No Share request means the host did not offer one: send nothing.
 						if (!request) return;
-						// S-6: a card whose own window ended is not sent; the list is re-read
-						// so the host's newer request, if any, takes its place.
-						if (guardCardExpired(session.view.expiresAt, Date.now())) {
-							setSession({ ...session, phase: "expired" });
-							void client.invalidateQueries({
-								queryKey: meshApprovalKeys.approvals,
-							});
-							return;
-						}
 						settle("shared", request);
 					}}
 					onDecline={() => settle("declined", session.view.declineRequest)}

@@ -892,6 +892,8 @@ export type HubTeam = {
 	account_id: string;
 	account_metadata?: AccountMetadata;
 	name: string;
+	/** Organization catalogue copy, not the lookup key or a local registry label. */
+	label?: string;
 	description: string;
 	manager: string;
 	members: HubTeamMember[];
@@ -928,10 +930,10 @@ export type HubTeamResult = HubTeam;
  * omitted from the LIST form, which is what `HubTeam.instructions`' optionality
  * already said — this names the omission so a list row cannot be handed to a
  * surface that expects the brief to be there (the detail read is what carries
- * it). The wire row also carries `moderation`, which this app never renders and
- * therefore does not type.
+ * it). Public rows do not use the private catalogue's `label`. The wire row also
+ * carries `moderation`, which this app never renders and therefore does not type.
  */
-export type HubTeamRow = Omit<HubTeam, "instructions">;
+export type HubTeamRow = Omit<HubTeam, "instructions" | "label">;
 
 /**
  * The public listing's envelope: the hub's paginated shape rather than the org

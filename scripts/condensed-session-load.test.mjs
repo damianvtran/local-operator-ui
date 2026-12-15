@@ -49,7 +49,9 @@ export {
 	electAnswer,
 	partitionRun,
 } from "./src/renderer/src/features/chat/canonical/turn-segments";
-export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";
+export { collapsePlan, paintedRows } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";
+export { SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";
+export { foldSummarySpec, foldUnitSeparator } from "./src/renderer/src/features/chat/canonical/trace-fold-model";
 export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";
 export { openFrameCoversHeld } from "./src/renderer/src/features/chat/canonical/open-frame";
 export {
@@ -134,6 +136,10 @@ const {
 	cyclesOf,
 	electAnswer,
 	collapsePlan,
+	paintedRows,
+	SETTLE_MS,
+	foldSummarySpec,
+	foldUnitSeparator,
 	visibleRecords,
 	openFrameCoversHeld,
 	__resetPaintCache,
@@ -1551,6 +1557,138 @@ test("R1-2: 20-turn condensed transcript reloaded with 10-turn by-response page 
 	}
 });
 
+function sparseAnswer(answerId = "a") {
+	return applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [assistantAnswerEntry(answerId, 3, 4, "Done")],
+		condensed: true,
+		condensed_state: "indexed",
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m"),
+				run_key: answerId,
+				segment_key: `seg:${answerId}`,
+				first_id: "tool:c",
+				span_start_id: "m",
+				span_end_id: "z",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 2,
+				last_ts: 3,
+				row_count: 2,
+				paintable_count: 1,
+				is_step: true,
+				saw_work: true,
+				complete: true,
+				action_count: 1,
+				action_buckets: [{ name: "read", count: 1 }],
+				failed_count: 1,
+			},
+		],
+		has_more: true,
+		next_before_id: "m",
+		cursor_missing: false,
+	});
+}
+
+function withOpeningUser(cut) {
+	return applyHistoryPage(
+		cut,
+		{
+			entries: [userEntry("u", 0, 1, "Go")],
+			has_more: true,
+			cursor_missing: false,
+		},
+		{ pagedBefore: cut.oldestId },
+	);
+}
+
+test("collapsed summaries scale with bucket count rather than hidden calls", () => {
+	const { records } = withOpeningUser(sparseAnswer());
+	const plan = (buckets, hide = false, extra = 0) => {
+		const visible = buckets.filter((b) => !hide || b.name !== "send");
+		const calls = visible.flatMap(({ name, op, count }) =>
+			Array.from({ length: count }, () => ({ name, op, failed: false })),
+		);
+		const expected = foldSummarySpec(calls);
+		let reads = 0;
+		let names = 0;
+		// Observe the model's input, after wire projection. Both the per-bar
+		// and whole-turn folds run on each paging measurement.
+		const projected = records.map((r) =>
+			r.kind !== "collapsed_segment"
+				? r
+				: {
+						...r,
+						actionCount: buckets.reduce((n, b) => n + b.count, extra),
+						crossSessionActionCount:
+							buckets.find((b) => b.name === "send")?.count ?? 0,
+						actionBuckets: buckets.map((bucket) => ({
+							...bucket,
+							get name() {
+								names++;
+								return bucket.name;
+							},
+							get count() {
+								reads++;
+								return bucket.count;
+							},
+						})),
+					},
+		);
+		const rows = buildRows(projected, []);
+		const run = collapsePlan(rows, { live: false, hideCrossSession: hide })
+			.runs[0];
+		assert.ok(names > 0);
+		names = 0;
+		assert.equal(
+			paintedRows(rows, 60, {
+				step: 60,
+				snapMaxExtra: 300,
+				completedRunMaxExtra: 720,
+			}),
+			2,
+		);
+		assert.equal(
+			names,
+			0,
+			"paging counts the disclosure without formatting its tool names",
+		);
+		for (const facts of [run.facts, run.segments[0].facts]) {
+			assert.equal(facts.actions, calls.length + extra);
+			assert.equal(facts.failed, 1);
+			assert.equal(facts.title, expected.units.join(foldUnitSeparator()));
+			assert.deepEqual(facts.countUnits, expected.countUnits);
+			assert.equal(
+				facts.proseSummary,
+				expected.prose && !extra ? expected.units[0] : null,
+			);
+		}
+		return reads;
+	};
+	const small = plan([{ name: "read", count: 1 }]);
+	assert.ok(small > 0);
+	assert.equal(plan([{ name: "read", count: 439 }]), small);
+	plan(
+		[
+			{ name: "read", count: 2 },
+			{ name: "bash", count: 1 },
+		],
+		false,
+		3,
+	);
+	const mixed = [
+		{ name: "read", count: 3 },
+		{ name: "grep", count: 2 },
+		{ name: "todo", op: "view", count: 1 },
+		{ name: "todo", op: "add", count: 2 },
+		{ name: "bridge", op: "post", count: 3 },
+		{ name: "jobs", op: "cancel", count: 4 },
+		{ name: "custom_tool", count: 5 },
+		{ name: "send", count: 11 },
+	];
+	for (const hide of [true, false]) plan(mixed, hide);
+});
+
 test("R1-3: 2+ collapsed segments merged under by-response -> by-turn aggregate facts/media, keep stable key, and track all spans", () => {
 	const pageByResponse = {
 		condensed: true,
@@ -2608,6 +2746,136 @@ function createDomEnv() {
 	return { dom, window, flushRaf, teardown };
 }
 
+test("a mounted align walk stops when its missing opener arrives, without forgetting the run", async (t) => {
+	const env = createDomEnv();
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.body.appendChild(
+		env.window.document.createElement("div"),
+	);
+	// React installs the actual inner scroller in this ref. Give it a full
+	// viewport at the tail before any layout effect can ask for backfill.
+	let scroller;
+	const containerRef = {
+		get current() {
+			return scroller;
+		},
+		set current(node) {
+			scroller = node;
+			if (node)
+				Object.defineProperties(node, {
+					clientHeight: { value: 483, configurable: true },
+					scrollHeight: { value: 2307, configurable: true },
+				});
+		},
+	};
+	const root = createRoot(container);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(async () => {
+		await act(async () => root.unmount());
+		client.clear();
+		env.teardown();
+	});
+	const asks = [];
+	const onLoadOlder = () => new Promise((resolve) => asks.push(resolve));
+	const paint = async (
+		transcript,
+		loadingOlder = false,
+		conversationId = SID,
+	) => {
+		await act(async () =>
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(CanonicalTranscript, {
+						frontend: null,
+						transcript,
+						conversationId,
+						pagingSessionId: conversationId,
+						gate: null,
+						waiting: false,
+						loadingOlder,
+						onLoadOlder,
+						containerRef,
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+					}),
+				),
+			),
+		);
+	};
+	const cut = sparseAnswer();
+	const whole = withOpeningUser(cut);
+	await paint(cut);
+	assert.equal(asks.length, 1);
+	await paint(cut, true);
+	await act(async () => asks[0](true));
+	await paint(whole);
+	assert.equal(
+		asks.length,
+		1,
+		"more history is not a reason to keep aligning a complete run",
+	);
+	assert.ok(container.textContent.includes("Go"));
+	await paint(cut);
+	assert.equal(
+		asks.length,
+		2,
+		"the same cut can still spend its remaining budget",
+	);
+	await paint(cut, true);
+	await act(async () => asks[1](false));
+	await paint(whole);
+	await paint(cut);
+	assert.equal(
+		asks.length,
+		2,
+		"a failed cut stays halted across a whole interval",
+	);
+	const later = sparseAnswer("later");
+	await paint(later);
+	assert.equal(asks.length, 3, "a different cut has its own budget");
+	await paint(later, true);
+	await act(async () => asks[2](true));
+	// An input just before the page lands must not buy a clock-only wake for
+	// a now-complete bar. A genuinely cut bar still arms one during debounce.
+	const now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	containerRef.current.dispatchEvent(
+		new env.window.WheelEvent("wheel", { deltaY: 1 }),
+	);
+	const schedule = env.window.setTimeout.bind(env.window);
+	const cancel = env.window.clearTimeout.bind(env.window);
+	let wakes = 0;
+	t.mock.method(env.window, "setTimeout", (callback, delay, ...args) => {
+		if (delay !== SETTLE_MS) return schedule(callback, delay, ...args);
+		wakes++;
+		return -1;
+	});
+	t.mock.method(env.window, "clearTimeout", (id) => {
+		if (id === -1) wakes--;
+		else cancel(id);
+	});
+	await paint(withOpeningUser(later));
+	assert.equal(wakes, 0);
+	await paint(later);
+	assert.equal(wakes, 1);
+	assert.equal(asks.length, 3);
+	await paint(cut, false, "abcdef012346");
+	assert.equal(wakes, 0, "switch cancels the prior cut's pending wake");
+	assert.equal(
+		asks.length,
+		4,
+		"another conversation does not inherit debounce or failure",
+	);
+	await act(async () => asks[3](false));
+});
+
 test("U1-1 & R1-3 mounted DOM: TranscriptEntrySlot and TurnSummary nodes + focus stay identical across fast, chunked, and merged 2-span expand", async (t) => {
 	const env = createDomEnv();
 	__resetTurnCollapseOpen();
@@ -3042,6 +3310,122 @@ test("D1-1/D1-2/D1-3/U1-2/U1-4/B1: TurnSummary spanExpansion uses shared Button/
 		"focus transfers cleanly to newly hydrated row when final continuation button unmounts (U1-2)",
 	);
 });
+
+for (const reading of ["answer", "retained tool", "pinned tail"]) {
+	test(`remembered disclosure preserves the ${reading} at reply, not the unpressed bar`, async (t) => {
+		const env = createDomEnv();
+		__resetTurnCollapseOpen();
+		writeRunExpanded(SID, "seg:a", true);
+		const { createRoot } = await import("react-dom/client");
+		const host = document.body.appendChild(document.createElement("div"));
+		const root = createRoot(host);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		});
+		t.after(async () => {
+			await act(async () => root.unmount());
+			client.clear();
+			__resetTurnCollapseOpen();
+			env.teardown();
+		});
+		const initial = applyHistoryPage(withOpeningUser(sparseAnswer()), {
+			entries: [toolResultEntry("held", 3, 3.5, "held", "read")],
+			has_more: false,
+			cursor_missing: false,
+		});
+		const wait = Promise.withResolvers();
+		const ref = { current: null };
+		let requests = 0;
+		function Pane() {
+			const [transcript, setTranscript] = useState(initial);
+			return h(CanonicalTranscript, {
+				conversationId: SID,
+				pagingSessionId: SID,
+				transcript,
+				containerRef: ref,
+				frontend: null,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+				onExpandSpan: async (start, _end, _after, beforeCommit) => {
+					requests++;
+					const chunk = await wait.promise;
+					beforeCommit?.();
+					setTranscript((state) => applyHistorySpan(state, start, chunk));
+					return chunk;
+				},
+			});
+		}
+		await act(async () =>
+			root.render(h(QueryClientProvider, { client }, h(Pane))),
+		);
+		assert.equal(requests, 1);
+		// Reverse flow: new children grow the wrapper upward. The new More
+		// control also shifts the retained read above it, but not the answer.
+		const region = ref.current;
+		const summary = () => region.querySelector("[data-turn-summary]");
+		const tool = () =>
+			region.querySelector(
+				'[data-record-id="tool:held"]:not([data-turn-summary])',
+			);
+		const answer = () => region.querySelector('[data-record-id="a"]');
+		const rect = (top, height) => ({
+			top,
+			bottom: top + height,
+			height,
+			width: 420,
+		});
+		const proto = env.window.HTMLElement.prototype;
+		const original = proto.getBoundingClientRect;
+		t.mock.method(proto, "getBoundingClientRect", function () {
+			if (this === region) return rect(0, 483);
+			const bottom = -254 - region.scrollTop;
+			const more = region.querySelector("[data-condensed-span-more]") ? 34 : 0;
+			const height =
+				32 +
+				region.querySelectorAll(
+					'[data-record-id^="tool:"]:not([data-turn-summary])',
+				).length *
+					24 +
+				more;
+			if (this === summary()) return rect(bottom - height, height);
+			if (this.matches("button[aria-expanded]"))
+				return rect(bottom - height, 32);
+			if (this === answer()) return rect(bottom, 737);
+			if (this === tool()) return rect(bottom - 24 - more, 24);
+			return original.call(this);
+		});
+		region.scrollTop = reading === "pinned tail" ? 0 : -247;
+		// Move one row while the automatic request is outstanding.
+		if (reading === "retained tool") region.scrollTop -= 24;
+		const target = reading === "answer" ? answer : tool;
+		const position = () =>
+			reading === "pinned tail"
+				? region.scrollTop
+				: target().getBoundingClientRect().top;
+		const atReply = position();
+		assert.equal(atReply, reading === "pinned tail" ? 0 : -7);
+		const barTop = summary().getBoundingClientRect().top;
+		await act(async () =>
+			wait.resolve({
+				entries: [toolResultEntry("m", 1, 2, "c", "read")],
+				has_more_in_span: true,
+				next_after_id: "m",
+				remaining_rows: 1,
+			}),
+		);
+		assert.ok(region.querySelector("[data-condensed-span-more]"));
+		assert.equal(position(), atReply);
+		assert.ok(summary().getBoundingClientRect().top < barTop);
+		assert.equal(requests, 1);
+	});
+}
 
 test("U1-3: pre-opened condensed bar auto-hydrates on mount and Find/Jump expand failure records error + Retry", async (t) => {
 	const env = createDomEnv();

@@ -225,8 +225,9 @@ export function mount(container, mode) {
 			sessions: [],
 			activeTabId,
 			waiting: {},
-			onActivate: (tabId) => {
+			onActivate: (tabId, trusted) => {
 				window.__activated = tabId;
+				window.__activatedTrusted = trusted;
 			},
 			onClose: () => Promise.resolve(false),
 			onNewTab: () => {},
@@ -522,6 +523,11 @@ test("the menu opens from an INACTIVE tab, names it, and Watch is what activates
 	);
 	await view.choose("watch");
 	assert.equal(window.__activated, 2, "the Watch item is the activation");
+	assert.equal(
+		window.__activatedTrusted,
+		true,
+		"Watch from the native tab menu is a trusted human tab selection",
+	);
 	assert.equal(
 		document.activeElement,
 		view.menuTrigger(2),

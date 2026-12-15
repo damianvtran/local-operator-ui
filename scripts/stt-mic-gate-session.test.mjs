@@ -1661,6 +1661,10 @@ const SOURCES = {
 		path: "src/renderer/src/shared/components/common/text-selection-controls.tsx",
 		reads: "shared-control",
 	},
+	"the ask answer mic": {
+		path: "src/renderer/src/features/chat/components/asks/ask-dictation.tsx",
+		reads: "capability",
+	},
 	"the canvas editor mic": {
 		path: "src/renderer/src/features/chat/components/canvas/inline-edit.tsx",
 		reads: "capability",

@@ -104,7 +104,10 @@ import {
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
 import { Tooltip, TooltipProvider } from "@shared/components/ui/tooltip";
-import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
+import {
+	radientAuthoritySnapshot,
+	useObservedRadientAuthority,
+} from "@shared/hooks/radient-account-authority";
 import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
@@ -133,6 +136,7 @@ import {
 	showSuccessToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
+import { useQueryClient } from "@tanstack/react-query";
 import { Tag } from "lucide-react";
 import {
 	Archive,
@@ -216,8 +220,10 @@ import {
 	CHAT_LIST_SECTION_LABEL,
 	type ChatListSection,
 	hasQueuedAsk,
+	isNeedsYouRow,
 	isRunningRow,
 	needsSidebarAttention,
+	partitionNeedsYou,
 	relativeTime,
 	relativeTimeSentence,
 	sectionRows,
@@ -361,7 +367,7 @@ import {
 	unreadMarkKind,
 } from "../mark-all-read";
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
-import { catalogueGate } from "../sidebar-catalogue-gate";
+import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
 import {
 	catalogueTailView,
 	catalogueTotalSentence,
@@ -369,10 +375,12 @@ import {
 	groupBadgeLabel,
 	groupChatsView,
 	scopeCensusTotal,
+	scopePageChanges,
 	tailArrivalAnnouncement,
 	tailExtendDue,
 } from "../sidebar-scope-paging";
 import { sidebarScrollerSpaceIsDead } from "../sidebar-space-dead";
+import { mergeSidebarCallouts } from "../use-sidebar-callout-visit";
 import { builtinOfferSentence } from "./builtin-offer-sentence";
 import { ChatRemoteMark } from "./chat-remote-mark";
 import { ChatRowTitle } from "./chat-row-title";
@@ -392,6 +400,8 @@ import {
 	HubRowNote,
 	HubSectionLines,
 } from "./hub-update-mark";
+import { NeedsYouJumpPill, isNeedsYouAboveFold } from "./needs-you-jump-pill";
+import { SidebarChatSkeleton } from "./sidebar-chat-skeleton";
 import { SidebarSectionHeading } from "./sidebar-section-heading";
 import { SidebarTemporaryGroup } from "./sidebar-temporary-group";
 import { TeamAvatarBubble } from "./team-avatar-bubble";
@@ -441,7 +451,7 @@ type Props = {
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
-	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm text-ink-muted leading-5 hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -460,7 +470,8 @@ const rowStyle =
  * the picture, and only reachable while this wrapper is hovered or the link
  * itself holds focus - which is why the class is here rather than on the button.
  */
-const rowBoxStyle = "group/row relative flex h-8 items-center gap-1 rounded-md";
+const rowBoxStyle =
+	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
 
 /*
  * Where the bulk read receipt's label stops fitting, in the width of the header
@@ -855,8 +866,10 @@ import {
 import {
 	ChatAsksOutstanding,
 	ChatSessionStatus,
+	ChatUrgentNoticeMark,
 	UnreadDot,
 	approvalAsksSentence,
+	hasUrgentNoticeMark,
 	sessionStatusMark,
 	statusIndicatorReplacesMeta,
 	statusLabelText,
@@ -1072,12 +1085,14 @@ type SessionRowRenderer = (
 	nested: boolean,
 	tagDraggable: boolean,
 	openAsks: number | undefined,
+	section: string | undefined,
 ) => ReactNode;
 
 type MemoizedSessionRowProps = {
 	row: CanonicalSessionRow;
 	nested: boolean;
 	tagDraggable: boolean;
+	section?: string;
 	/*
 	 * Explicit queued-ask count for this row (round 4, M1): `withQueuedAskStatus`
 	 * returns the same `row` reference for non-`approval`/non-`answer` statuses
@@ -1088,6 +1103,7 @@ type MemoizedSessionRowProps = {
 	openAsks: number | undefined;
 	calloutAuthority?: string;
 	calloutItems?: readonly string[];
+	urgentCalloutItems?: readonly string[];
 	current: boolean;
 	menuOpen: boolean;
 	dragging: boolean;
@@ -1125,10 +1141,11 @@ export const MemoizedSessionRow = memo(function MemoizedSessionRow({
 	row,
 	nested,
 	tagDraggable,
+	section,
 	openAsks,
 	renderRef,
 }: MemoizedSessionRowProps) {
-	return <>{renderRef.current(row, nested, tagDraggable, openAsks)}</>;
+	return <>{renderRef.current(row, nested, tagDraggable, openAsks, section)}</>;
 });
 
 const CHAT_SIDEBAR_FEED_PICK = [
@@ -1202,7 +1219,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const { token: authority } = useObservedRadientAuthority();
 	const visitedCallouts = useCanonicalSessionsStore((state) =>
 		state.visitedCallouts?.authority === authority
-			? state.visitedCallouts.bySession
+			? state.visitedCallouts
 			: undefined,
 	);
 	const agentNotices = useUnreadAgentNotices(
@@ -1216,7 +1233,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * conditional, so the order is a readability choice rather than a hooks rule.
 	 */
 	const sessions = useCanonicalSessionsStore((s) => s.sessions);
-	const error = useCanonicalSessionsStore((s) => s.error);
+	// The placeholder, restored scopes and Retry must all follow the same read,
+	// even when staging a draft dismisses the pane's own error.
+	const error = useCanonicalSessionsStore((s) => s.catalogueError);
 	/*
 	 * The TRI-STATE, because the gate owes two different sentences and can only pick
 	 * between them if it is told which half closed: an unavailable plane is a pairing
@@ -1389,6 +1408,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 	useEffect(() => {
 		setCatalogueActivityHead(activityHead);
 	}, [activityHead, setCatalogueActivityHead]);
+	// Start the negotiated page before subscribing to the roster queries.
+	// The page size and census are one decision; legacy daemons get neither
+	// the narrower window nor any paging parameters.
+	const fetchSessions = useCanonicalSessionsStore((s) => s.fetchSessions);
+	const refreshCatalogue = useCallback(
+		(intent: "refresh" | "ensure" = "refresh") =>
+			fetchSessions(
+				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
+				pageable,
+				intent,
+			),
+		[fetchSessions, pageable],
+	);
+	useEffect(() => {
+		if (ready) void refreshCatalogue("ensure");
+	}, [ready, refreshCatalogue]);
 	/*
 	 * The paged catalogue's own state, subscribed HERE rather than in the group
 	 * renderer because a subscription is a hook and the group is a plain function
@@ -1746,8 +1781,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const hubTracked =
 		(hubUpdates.data?.items.length ?? 0) > 0 ||
 		Object.values(hubUpdates.data?.counts ?? {}).some((count) => count > 0);
-	const fetchSessions = useCanonicalSessionsStore((s) => s.fetchSessions);
-	const loading = useCanonicalSessionsStore((s) => s.loading);
 	const truncated = useCanonicalSessionsStore((s) => s.truncated);
 	// The daemon's own marker for reads it could not answer. Empty for any daemon
 	// that predates it, which is what keeps this additive.
@@ -2342,254 +2375,88 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
 	// Notifications have a separate read surface, even on a row with both.
+	const positiveMs = (value: number | undefined): number =>
+		typeof value === "number" && Number.isFinite(value) && value > 0
+			? value
+			: 0;
 	const hasAgentNotice = (row: CanonicalSessionRow) =>
-		(agentNotices?.[row.session_id]?.atMs ?? row.agent_unread_at_ms ?? 0) > 0;
+		Math.max(
+			positiveMs(agentNotices?.[row.session_id]?.atMs),
+			positiveMs(agentNotices?.[row.session_id]?.urgentAtMs),
+			positiveMs(row.agent_unread_at_ms),
+			positiveMs(row.agent_urgent_at_ms),
+		) > 0;
 	// A pinned chat may be held outside the current catalogue page.
 	const noticeScope =
 		sessions.some(hasAgentNotice) ||
 		Object.entries(pinFacts).some(
-			([id, fact]) => fact.pinned && (agentNotices?.[id]?.atMs ?? 0) > 0,
+			([id, fact]) =>
+				fact.pinned &&
+				Math.max(
+					positiveMs(agentNotices?.[id]?.atMs),
+					positiveMs(agentNotices?.[id]?.urgentAtMs),
+				) > 0,
 		);
-	const unreadCopy = markAllReadCopy(sessions, noticeScope);
-	const shedWidth = markAllReadShedWidth(unreadCopy.label);
-	const raiseBulkReadDeferral = useCanonicalSessionsStore(
-		(s) => s.raiseBulkReadDeferral,
+	const projectedForReadScope = useMemo(
+		() =>
+			withQueuedAskStatuses(
+				sessions,
+				asksBySession,
+				askOpenedAt,
+				agentNotices,
+				visitedCallouts,
+			),
+		[sessions, asksBySession, askOpenedAt, agentNotices, visitedCallouts],
 	);
-	const [clearingUnread, setClearingUnread] = useState(false);
-	const markAllReadShown =
-		unreadCopy.count > 0 &&
-		!query.trim() &&
-		desktopFeatureEnabled(capabilities.data, "completion_ack_bulk");
-	const clearUnread = async () => {
-		setClearingUnread(true);
-		try {
-			const receipt = markAllReadReceipt(await markAllRead());
-			if (!receipt) return;
-			const { tone, message } = receipt;
-			if (tone === "success") showSuccessToast(message);
-			else showWarningToast(message);
-		} catch (failure) {
-			/*
-			 * BOTH facts, because the question an irreversible action raises is "did it
-			 * happen?" and the transport's own translation answers a different one: a
-			 * reader told only "the backend is unreachable" has to infer the marks'
-			 * state from the rows (UX round 1, U5). Nothing moved — `markAllRead` writes
-			 * local state only from the answer's `read` bucket, so a refused request (a
-			 * background window refused by main's foreground gate, a busy store
-			 * answering 503) leaves every mark exactly where it was — and the sentence
-			 * says so rather than only reporting the transport failure.
-			 *
-			 * EXCEPT THE DEFERRAL, WHICH IS NOT A FAILURE (operator report, 2026-10-05):
-			 * a whole call refused because the marks live on other devices gets the
-			 * deferral sentence - the same words the receipt's own bucket split composes
-			 * one level down (`markAllReadDeferredSentence`) - so the class never reads
-			 * as the failure it is not. The count is the control's own set, which is the
-			 * extent the label named and the batch would have carried.
-			 */
-			if (isRemoteReceiptDeferral(failure)) {
-				/*
-				 * THE RAISE MOVED OFF THIS PANEL (agent review round 2, B2 = QA
-				 * round 2, Q3): a raiser here is a second, unmountable copy of a
-				 * message class the app draws from its always-mounted surface -
-				 * the archive guard's toast discipline bans the info raise in
-				 * this file wholesale. The panel writes the store slot and
-				 * `UndoToasts` raises the deferral's info from it - once, on the
-				 * non-error register, exactly as the direct raise did (design
-				 * round 1, D2).
-				 */
-				raiseBulkReadDeferral(unreadCopy.count);
-			} else {
-				showWarningToast(
-					t("ui.notices.chat.unread_not_cleared", {
-						reason: userFacingMessage(
-							failure,
-							t("ui.notices.chat.unread_backend_silent"),
-						),
-					}),
-				);
-			}
-		} finally {
-			setClearingUnread(false);
+	// Needs-you items (gates, open asks, unvisited high-priority notices, unread
+	// direct errors) stay out of bulk "Mark all read". Computing the excluded
+	// IDs once and passing them to both `markAllReadCopy` and `markAllRead`
+	// keeps the visible count and the batch request identical.
+	const needsYouExcludedIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const row of projectedForReadScope) {
+			if (isNeedsYouRow(row)) ids.add(row.session_id);
 		}
-	};
-	/**
-	 * Where focus goes when the control leaves the screen by succeeding.
-	 *
-	 * The control unmounts when the last mark is cleared, and a focused element
-	 * that unmounts drops focus to `<body>` — so the next Tab restarted from the
-	 * top of the panel, outside the list, which is the opposite of what a reader
-	 * who just cleared the pile wants (UX round 1, U2). Focus is handed to the
-	 * section's own disclosure instead, which is in the ring and adjacent to where
-	 * the control was.
-	 *
-	 * Guarded on `document.activeElement` rather than taken unconditionally: the
-	 * count can also reach zero while focus is somewhere else entirely (the reader
-	 * clicked a row, the feed cleared the last mark in another window), and moving
-	 * focus then would steal the cursor from wherever they actually are. `<body>`
-	 * is the signature of the unmount-drop and of nothing else here.
-	 */
-	const controlWasShown = useRef(markAllReadShown);
-	useEffect(() => {
-		if (controlWasShown.current && !markAllReadShown) {
-			const active = document.activeElement;
-			if (active === null || active === document.body) {
-				/*
-				 * The list's first row, which is where the control sat in the ring: the
-				 * section labels are not controls any more (§C1, U22), so the row the
-				 * control preceded is the adjacent stop.
-				 *
-				 * SCOPED TO THE CHATS REGION, and the scope is load-bearing: the one-scroll
-				 * change bound BOTH region refs to the merged scroller (`bindPanelRef`), so
-				 * an unscoped query answered with the ENTITY region's first stop - the
-				 * `Agents` disclosure, the first `[data-chat-row]` in the merged flow - and
-				 * focus landed on a group header instead of the row the control preceded
-				 * (`scripts/mark-all-read-control.test.mjs`, "clearing the last mark hands
-				 * focus to the list"). The region marker is the same partition the R3 work
-				 * put on this list for the rigs; the app reads it here for the same reason.
-				 */
-				listPanelRef.current
-					?.querySelector<HTMLElement>(
-						'[data-sidebar-region="chats"] [data-chat-row]',
-					)
-					?.focus();
+		const urgentVisits = visitedCallouts?.urgentBySession;
+		for (const [id, fact] of Object.entries(pinFacts)) {
+			if (!fact.pinned) continue;
+			const notice = agentNotices?.[id];
+			const urgentAtMs = notice?.urgentAtMs;
+			const urgentSeen =
+				urgentAtMs !== undefined
+					? urgentVisits?.get(id)?.get(urgentAtMs)
+					: undefined;
+			const urgentVisited =
+				urgentAtMs !== undefined &&
+				urgentSeen !== undefined &&
+				(notice?.urgentItemKeys ?? []).every((key) => urgentSeen.has(key));
+			if (
+				(asksBySession?.get(id) ?? 0) > 0 ||
+				(urgentAtMs !== undefined && urgentAtMs > 0 && !urgentVisited)
+			) {
+				ids.add(id);
 			}
 		}
-		controlWasShown.current = markAllReadShown;
-	}, [markAllReadShown]);
-	/**
-	 * The control, as the sibling of a section's toggle rather than inside it: a
-	 * button nested in the toggle's own button would share its hit area, so the
-	 * inner click and the outer one could not be told apart, and the arrow walk
-	 * over `[data-chat-row]` would land on a control whose activation also
-	 * collapsed the group.
-	 *
-	 * IT IS A STOP IN THAT WALK, and for the WHOLE exchange. `keyDown` moves by
-	 * calling `.focus()` on the next `[data-chat-row]`, so the stamp is what makes
-	 * this a row-scoped action a keyboard reader can reach — ArrowDown from the
-	 * Active chats disclosure stops here before the first conversation — and it
-	 * MUST NOT drop out while the request is open, because dropping it shortens the
-	 * ring to less than the DOM being walked. The stop is kept by not using
-	 * `disabled` at all (see below); the ring's order is pinned in
-	 * `scripts/mark-all-read-control.test.mjs`.
-	 */
-	const markAllReadControl: ReactNode = markAllReadShown ? (
-		<Button
-			size="sm"
-			variant="ghost"
-			data-chat-row
-			data-tour-tag="mark-all-read"
-			/*
-			 * `aria-disabled` and NOT `disabled`, which is the Older history slot's rule
-			 * and the reason it states: Chrome blurs a button the moment `disabled`
-			 * lands, so a keyboard reader who pressed Enter loses focus to `<body>` for
-			 * the length of the request and the next Tab restarts from the top of the
-			 * panel. The click is ignored while the promise is open instead, and focus —
-			 * and this ring stop — stay exactly where the reader put them.
-			 */
-			aria-disabled={clearingUnread || undefined}
-			title={unreadCopy.scope}
-			aria-description={
-				noticeScope ? t("ui.chat.sidebar.notice_read_scope") : undefined
-			}
-			onClick={() => {
-				if (clearingUnread) return;
-				void clearUnread();
-			}}
-			/*
-			 * The primitive, with exactly two overrides (design D5). Its authored hover
-			 * ground is `accent-wash`; this row's own step is `rowHover`, the state the
-			 * row family takes, and two hover grounds in one row is the inconsistency
-			 * branding § 5 asks us not to ship. The rest ink steps down to
-			 * `ink-dim` so the action and the section's count are two REGISTERS rather
-			 * than one phrase (design D3): the count is a fact at `ink-muted`/medium, the
-			 * action is a control below it and takes `ink` on hover. `ink-dim` clears
-			 * 4.5:1 on every ground in all 59 palettes.
-			 *
-			 * `shrink-0` because the action must not be squashed, and the label's
-			 * `min-w-0 truncate` below is what keeps the group's own name from being the
-			 * thing that gives way — the pair is safe only because the label ALSO sheds
-			 * with `sr-only` below the two-digit row width where it stops fitting (design
-			 * D1, D2-1).
-			 */
-			className={cn(
-				"shrink-0 text-ink-dim hover:bg-row-hover",
-				// The ladder estimates average characters. Even wider scripts
-				// must leave the heading its measured 70px plus the 4px gap.
-				noticeScope && "max-w-[calc(100cqi-74px)]",
-			)}
-		>
-			{clearingUnread ? (
-				/*
-				 * Only the GLYPH steps down while the request is open: this control is
-				 * WORKING, not unavailable, so the label holds its readable ink and the
-				 * spinner is the thing that dims (design D4). `ink-disabled` is a colour
-				 * step rather than an opacity, per § 6.
-				 */
-				<LoaderCircle
-					className="text-ink-disabled motion-safe:animate-spin"
-					aria-hidden="true"
-				/>
-			) : (
-				<CheckCheck aria-hidden="true" />
-			)}
-			{/*
-			 * The label NAMES THE NUMBER the request will carry (UX U1), and it sheds to
-			 * `sr-only` below the two-digit row width so the group's own name never breaks
-			 * to make room for it (design D1/D2-1) WITHOUT leaving the accessibility
-			 * tree: below that width the glyph, the `sr-only` label and the `sr-only`
-			 * scope suffix are the whole name, and the tooltip is the description rather
-			 * than the name (review R2-1 / UX U2-1).
-			 */}
-			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
-				{unreadCopy.label}
-			</span>
-			{/*
-			 * The rows this control reaches outside its own section, in the accessible
-			 * name as well as the tooltip. APPENDED rather than replacing the label, so
-			 * the visible text stays a prefix of the name (WCAG 2.5.3 Label in Name) —
-			 * the shape `ChatSessionStatus` uses for its own ", unread" suffix.
-			 */}
-			{unreadCopy.nameSuffix ? (
-				<span className="sr-only">{unreadCopy.nameSuffix}</span>
-			) : null}
-		</Button>
-	) : null;
+		return ids;
+	}, [
+		projectedForReadScope,
+		pinFacts,
+		agentNotices,
+		visitedCallouts,
+		asksBySession,
+	]);
+	const hasNeedsYouScope = needsYouExcludedIds.size > 0;
 	useEffect(() => {
 		localStorage.setItem("chat-sidebar-disclosures", JSON.stringify(expanded));
 	}, [expanded]);
-	/*
-	 * THE HEAD REFRESH, and the ONE place this panel's page size is decided.
-	 *
-	 * ONE PLACE, because the page size and the census flag are the same decision: a
-	 * daemon that cannot page is asked for the whole catalogue in one unscoped
-	 * `limit=500` read - the request this app has always made - and a daemon that
-	 * can page is asked for 50 rows and the census. Two call sites deciding that
-	 * separately is how one of them would keep asking for 500 against a paged
-	 * backend, and the amplification this change exists to remove would survive in
-	 * exactly one of the four triggers, which is the hardest kind to notice.
-	 *
-	 * A `useCallback` rather than a bare function so the effect below can depend on
-	 * it without re-running on every render: `fetchSessions` is a store action and
-	 * `pageable` is a capability answer, so this identity changes only when the
-	 * answer does.
-	 */
-	const refreshCatalogue = useCallback(
-		() =>
-			fetchSessions(
-				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
-				pageable,
-			),
-		[fetchSessions, pageable],
-	);
 	const activityRefreshTimerRef = useRef<number | null>(null);
 	const lastCatalogueRevRef = useRef(feed.catalogueRevision);
 	const lastActivityRevRef = useRef(feed.activityRevision);
 
-	// Decouple mount fetch, safety poll, and focus listener from revision edges
-	// so every frame does not tear down and recreate the interval and listener.
+	// The feed becoming available changes the poll strategy, not the page
+	// already on its way. Only an actual revision is an invalidation.
 	useEffect(() => {
 		if (!ready) return;
-		void refreshCatalogue();
 		if (!feed.available) {
 			/*
 			 * No feed: an older backend, or a browser-dev renderer with no relay.
@@ -2598,7 +2465,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * identical rather than merely similar.
 			 */
 			const timer = window.setInterval(() => {
-				if (document.visibilityState === "visible") void refreshCatalogue();
+				if (document.visibilityState === "visible")
+					void refreshCatalogue("ensure");
 			}, LEGACY_CATALOGUE_POLL_MS);
 			return () => window.clearInterval(timer);
 		}
@@ -2618,9 +2486,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 *   about to be looked at.
 		 */
 		const timer = window.setInterval(() => {
-			void refreshCatalogue();
+			void refreshCatalogue("ensure");
 		}, CATALOGUE_SAFETY_POLL_MS);
-		const onFocus = () => void refreshCatalogue();
+		const onFocus = () => void refreshCatalogue("ensure");
 		window.addEventListener("focus", onFocus);
 		return () => {
 			window.clearInterval(timer);
@@ -2685,34 +2553,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * keystroke happens to match. `expanded` holds only the disclosures the reader
 	 * opened by hand, which is the intent this fetches on.
 	 */
+	const openedWhileStarting = useRef(new Set<string>());
 	useEffect(() => {
 		if (!ready || !groupPaging) return;
-		for (const [key, open] of Object.entries(expanded)) {
-			const kind = key.startsWith("team:")
-				? "team"
-				: key.startsWith("agent:")
-					? "agent"
-					: null;
-			if (kind === null) continue;
-			/*
-			 * `slice`, never `split(":")`: a display name is whatever the operator
-			 * called the team, and `team:op:dev` is a legal one - splitting would read
-			 * the scope's name as `op` and fetch a team that does not exist.
-			 */
-			const name = key.slice(kind.length + 1);
-			if (name.length === 0) continue;
-			if (open) {
-				if (catalogueScopes[key] === undefined)
-					void fetchScopePage(kind, name, null);
-				continue;
-			}
-			if (catalogueScopes[key] !== undefined) clearCatalogueScope(kind, name);
+		const changes = scopePageChanges({
+			expanded,
+			scopes: catalogueScopes,
+			headAt: catalogueHead.at,
+			headError: error,
+			openedHere: openedWhileStarting.current,
+		});
+		for (const { kind, name, open } of changes) {
+			if (open) void fetchScopePage(kind, name, null);
+			else clearCatalogueScope(kind, name);
 		}
 	}, [
 		expanded,
 		ready,
 		groupPaging,
 		catalogueScopes,
+		catalogueHead.at,
+		error,
 		fetchScopePage,
 		clearCatalogueScope,
 	]);
@@ -3544,8 +3405,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * fallback is never written back (`drawnGroupBy` says why).
 	 */
 	const groupBy = drawnGroupBy(view, tagsAvailable);
+	const needsYouEnabled = isSectionShown(view, "needs_you");
+	const needsYouShown = groupBy === "section" && needsYouEnabled;
 	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
-	const promote = unreadFirst ? hasQueuedAsk : undefined;
+	const promote = needsYouEnabled ? isNeedsYouRow : undefined;
 	const pinned = useMemo(
 		() => pinnedRows(matching, pinsEnabled, promote),
 		[matching, pinsEnabled, promote],
@@ -4320,8 +4183,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() =>
 			searchActive
 				? rest
-				: pageOrder(reachable.rows, view.orderBy, view.basis, unreadFirst),
-		[searchActive, rest, reachable.rows, view.orderBy, view.basis, unreadFirst],
+				: pageOrder(
+						reachable.rows,
+						view.orderBy,
+						view.basis,
+						unreadFirst,
+						needsYouEnabled,
+					),
+		[
+			searchActive,
+			rest,
+			reachable.rows,
+			view.orderBy,
+			view.basis,
+			unreadFirst,
+			needsYouEnabled,
+		],
 	);
 	// Sample the two live targets on refresh, not by rendering on every
 	// pointer move. Only keep rows the arrangement itself still admits.
@@ -4336,6 +4213,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			pageRows(arranged, {
 				heldIds,
 				unreadFirst,
+				needsYouFirst: needsYouEnabled,
 				limit: pageLimit(loads),
 				currentId: selectedConversation,
 				searching: searchActive,
@@ -4349,6 +4227,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			reachable.withheld,
 			heldIds,
 			unreadFirst,
+			needsYouEnabled,
 		],
 	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
@@ -4376,7 +4255,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * cursor.
 	 */
 	ladderHoldsRowsRef.current = page.remaining > 0 || view.hidden.length > 0;
-	const { next, add } = pageReveal(arranged, loads, heldIds, unreadFirst);
+	const { next, add } = pageReveal(
+		arranged,
+		loads,
+		heldIds,
+		unreadFirst,
+		needsYouEnabled,
+	);
 	const ladderStep = pageLimit(next) - pageLimit(next - 1);
 	const tailMore = groupPaging && catalogueHead.tailCursor !== null;
 	/*
@@ -4471,28 +4356,291 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * one the region boundary's arrows write to. The basis is the view's, so the
 	 * bins, the row labels and the popover's counts below all read one clock.
 	 */
-	const sectioned = useMemo(
-		() => sectionRows(pagedRows, listNow, view.basis, unreadFirst),
-		[pagedRows, listNow, view.basis, unreadFirst],
+	const { needsYou: needsYouRows, rest: ordinaryPagedRows } = useMemo(
+		() => partitionNeedsYou(pagedRows, needsYouEnabled),
+		[pagedRows, needsYouEnabled],
 	);
+	const sectioned = useMemo(
+		() => sectionRows(ordinaryPagedRows, listNow, view.basis, unreadFirst),
+		[ordinaryPagedRows, listNow, view.basis, unreadFirst],
+	);
+	// A normal Inbox notice can be the sole reason a chat appears under
+	// Unread. Include those actual promotions, not off-page pins, running
+	// notices or hidden sections. A chat with a reply still counts once.
+	const callouts = sectioned.unread.filter(
+		(row) =>
+			(row.agent_unread_at_ms ?? 0) > 0 &&
+			!needsYouExcludedIds.has(row.session_id) &&
+			unreadMarkKind(row) !== "error",
+	);
+	const calloutOnly = callouts.filter(
+		(row) => !sidebarReadToken(row.attention),
+	);
+	const queryClient = useQueryClient();
+	const unreadCopy = markAllReadCopy(
+		sessions,
+		noticeScope,
+		hasNeedsYouScope,
+		needsYouExcludedIds,
+		calloutOnly,
+	);
+	const shedWidth = markAllReadShedWidth(unreadCopy.label);
+	const raiseBulkReadDeferral = useCanonicalSessionsStore(
+		(s) => s.raiseBulkReadDeferral,
+	);
+	const [clearingUnread, setClearingUnread] = useState(false);
+	const markAllReadShown =
+		unreadCopy.count > 0 &&
+		!query.trim() &&
+		desktopFeatureEnabled(capabilities.data, "completion_ack_bulk");
+	const clearUnread = async () => {
+		setClearingUnread(true);
+		try {
+			const result = await markAllRead(needsYouExcludedIds, sessions);
+			// Use the exact notice identities shown at the press. An account
+			// switch, a newer revision or a later urgent notice must survive.
+			if (
+				callouts.length &&
+				authority === radientAuthoritySnapshot(queryClient)
+			) {
+				useCanonicalSessionsStore.setState((state) => ({
+					visitedCallouts: mergeSidebarCallouts(
+						state.visitedCallouts,
+						authority,
+						callouts.map(({ session_id: id, agent_unread_at_ms: atMs }) => [
+							id,
+							{
+								atMs,
+								itemKeys: agentNotices?.[id]?.itemKeys,
+							},
+						]),
+					),
+				}));
+				result.attempted += calloutOnly.length;
+				result.cleared += calloutOnly.length;
+			}
+			const receipt = markAllReadReceipt(result);
+			if (!receipt) return;
+			const { tone, message } = receipt;
+			if (tone === "success") showSuccessToast(message);
+			else showWarningToast(message);
+		} catch (failure) {
+			/*
+			 * BOTH facts, because the question an irreversible action raises is "did it
+			 * happen?" and the transport's own translation answers a different one: a
+			 * reader told only "the backend is unreachable" has to infer the marks'
+			 * state from the rows (UX round 1, U5). Nothing moved — `markAllRead` writes
+			 * local state only from the answer's `read` bucket, so a refused request (a
+			 * background window refused by main's foreground gate, a busy store
+			 * answering 503) leaves every mark exactly where it was — and the sentence
+			 * says so rather than only reporting the transport failure.
+			 *
+			 * EXCEPT THE DEFERRAL, WHICH IS NOT A FAILURE (operator report, 2026-10-05):
+			 * a whole call refused because the marks live on other devices gets the
+			 * deferral sentence - the same words the receipt's own bucket split composes
+			 * one level down (`markAllReadDeferredSentence`) - so the class never reads
+			 * as the failure it is not. The count is the control's own set, which is the
+			 * extent the label named and the batch would have carried.
+			 */
+			if (isRemoteReceiptDeferral(failure)) {
+				/*
+				 * THE RAISE MOVED OFF THIS PANEL (agent review round 2, B2 = QA
+				 * round 2, Q3): a raiser here is a second, unmountable copy of a
+				 * message class the app draws from its always-mounted surface -
+				 * the archive guard's toast discipline bans the info raise in
+				 * this file wholesale. The panel writes the store slot and
+				 * `UndoToasts` raises the deferral's info from it - once, on the
+				 * non-error register, exactly as the direct raise did (design
+				 * round 1, D2).
+				 */
+				raiseBulkReadDeferral(unreadCopy.count - calloutOnly.length);
+			} else {
+				showWarningToast(
+					t("ui.notices.chat.unread_not_cleared", {
+						reason: userFacingMessage(
+							failure,
+							t("ui.notices.chat.unread_backend_silent"),
+						),
+					}),
+				);
+			}
+		} finally {
+			setClearingUnread(false);
+		}
+	};
+	/**
+	 * Where focus goes when the control leaves the screen by succeeding.
+	 *
+	 * The control unmounts when the last mark is cleared, and a focused element
+	 * that unmounts drops focus to `<body>` — so the next Tab restarted from the
+	 * top of the panel, outside the list, which is the opposite of what a reader
+	 * who just cleared the pile wants (UX round 1, U2). Focus is handed to the
+	 * section's own disclosure instead, which is in the ring and adjacent to where
+	 * the control was.
+	 *
+	 * Guarded on `document.activeElement` rather than taken unconditionally: the
+	 * count can also reach zero while focus is somewhere else entirely (the reader
+	 * clicked a row, the feed cleared the last mark in another window), and moving
+	 * focus then would steal the cursor from wherever they actually are. `<body>`
+	 * is the signature of the unmount-drop and of nothing else here.
+	 */
+	const controlWasShown = useRef(markAllReadShown);
+	useEffect(() => {
+		if (controlWasShown.current && !markAllReadShown) {
+			const active = document.activeElement;
+			if (active === null || active === document.body) {
+				/*
+				 * The list's first row, which is where the control sat in the ring: the
+				 * section labels are not controls any more (§C1, U22), so the row the
+				 * control preceded is the adjacent stop.
+				 *
+				 * SCOPED TO THE CHATS REGION, and the scope is load-bearing: the one-scroll
+				 * change bound BOTH region refs to the merged scroller (`bindPanelRef`), so
+				 * an unscoped query answered with the ENTITY region's first stop - the
+				 * `Agents` disclosure, the first `[data-chat-row]` in the merged flow - and
+				 * focus landed on a group header instead of the row the control preceded
+				 * (`scripts/mark-all-read-control.test.mjs`, "clearing the last mark hands
+				 * focus to the list"). The region marker is the same partition the R3 work
+				 * put on this list for the rigs; the app reads it here for the same reason.
+				 */
+				listPanelRef.current
+					?.querySelector<HTMLElement>(
+						'[data-sidebar-region="chats"] [data-chat-row]',
+					)
+					?.focus();
+			}
+		}
+		controlWasShown.current = markAllReadShown;
+	}, [markAllReadShown]);
+	/**
+	 * The control, as the sibling of a section's toggle rather than inside it: a
+	 * button nested in the toggle's own button would share its hit area, so the
+	 * inner click and the outer one could not be told apart, and the arrow walk
+	 * over `[data-chat-row]` would land on a control whose activation also
+	 * collapsed the group.
+	 *
+	 * IT IS A STOP IN THAT WALK, and for the WHOLE exchange. `keyDown` moves by
+	 * calling `.focus()` on the next `[data-chat-row]`, so the stamp is what makes
+	 * this a row-scoped action a keyboard reader can reach — ArrowDown from the
+	 * Active chats disclosure stops here before the first conversation — and it
+	 * MUST NOT drop out while the request is open, because dropping it shortens the
+	 * ring to less than the DOM being walked. The stop is kept by not using
+	 * `disabled` at all (see below); the ring's order is pinned in
+	 * `scripts/mark-all-read-control.test.mjs`.
+	 */
+	const markAllReadControl: ReactNode = markAllReadShown ? (
+		<Button
+			size="sm"
+			variant="ghost"
+			data-chat-row
+			data-tour-tag="mark-all-read"
+			/*
+			 * `aria-disabled` and NOT `disabled`, which is the Older history slot's rule
+			 * and the reason it states: Chrome blurs a button the moment `disabled`
+			 * lands, so a keyboard reader who pressed Enter loses focus to `<body>` for
+			 * the length of the request and the next Tab restarts from the top of the
+			 * panel. The click is ignored while the promise is open instead, and focus —
+			 * and this ring stop — stay exactly where the reader put them.
+			 */
+			aria-disabled={clearingUnread || undefined}
+			title={unreadCopy.scope}
+			aria-description={
+				hasNeedsYouScope && noticeScope
+					? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+							chats: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
+							tokenless: t("ui.chat.sidebar.notice_read_scope"),
+						})
+					: hasNeedsYouScope
+						? t("ui.chat.sidebar.mark_all_read.needs_you_scope")
+						: noticeScope
+							? t("ui.chat.sidebar.notice_read_scope")
+							: undefined
+			}
+			onClick={() => {
+				if (clearingUnread) return;
+				void clearUnread();
+			}}
+			/*
+			 * The primitive, with exactly two overrides (design D5). Its authored hover
+			 * ground is `accent-wash`; this row's own step is `rowHover`, the state the
+			 * row family takes, and two hover grounds in one row is the inconsistency
+			 * branding § 5 asks us not to ship. The rest ink steps down to
+			 * `ink-dim` so the action and the section's count are two REGISTERS rather
+			 * than one phrase (design D3): the count is a fact at `ink-muted`/medium, the
+			 * action is a control below it and takes `ink` on hover. `ink-dim` clears
+			 * 4.5:1 on every ground in all 59 palettes.
+			 *
+			 * `shrink-0` because the action must not be squashed, and the label's
+			 * `min-w-0 truncate` below is what keeps the group's own name from being the
+			 * thing that gives way — the pair is safe only because the label ALSO sheds
+			 * with `sr-only` below the two-digit row width where it stops fitting (design
+			 * D1, D2-1).
+			 */
+			className={cn(
+				"shrink-0 text-ink-dim hover:bg-row-hover focus-visible:-outline-offset-2!",
+				// The ladder estimates average characters. Even wider scripts
+				// must leave the heading its measured 70px plus the 4px gap.
+				noticeScope && "max-w-[calc(100cqi-74px)]",
+			)}
+		>
+			{clearingUnread ? (
+				/*
+				 * Only the GLYPH steps down while the request is open: this control is
+				 * WORKING, not unavailable, so the label holds its readable ink and the
+				 * spinner is the thing that dims (design D4). `ink-disabled` is a colour
+				 * step rather than an opacity, per § 6.
+				 */
+				<LoaderCircle
+					className="text-ink-disabled motion-safe:animate-spin"
+					aria-hidden="true"
+				/>
+			) : (
+				<CheckCheck aria-hidden="true" />
+			)}
+			{/*
+			 * The label NAMES THE NUMBER the request will carry (UX U1), and it sheds to
+			 * `sr-only` below the two-digit row width so the group's own name never breaks
+			 * to make room for it (design D1/D2-1) WITHOUT leaving the accessibility
+			 * tree: below that width the glyph, the `sr-only` label and the `sr-only`
+			 * scope suffix are the whole name, and the tooltip is the description rather
+			 * than the name (review R2-1 / UX U2-1).
+			 */}
+			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
+				{unreadCopy.label}
+			</span>
+			{/*
+			 * The rows this control reaches outside its own section, in the accessible
+			 * name as well as the tooltip. APPENDED rather than replacing the label, so
+			 * the visible text stays a prefix of the name (WCAG 2.5.3 Label in Name) —
+			 * the shape `ChatSessionStatus` uses for its own ", unread" suffix.
+			 */}
+			{unreadCopy.nameSuffix ? (
+				<span className="sr-only">{unreadCopy.nameSuffix}</span>
+			) : null}
+		</Button>
+	) : null;
 	const drawnSections = shownSections(view).filter(
-		(key): key is ChatListSection => key !== "pinned" && !isEntitySection(key),
+		(key): key is ChatListSection =>
+			key !== "needs_you" && key !== "pinned" && !isEntitySection(key),
 	);
 	const pinnedShown = isSectionShown(view, "pinned");
 	/*
-	 * §C1's sections over the unpinned rows (`chat-list-sections.ts` carries the
-	 * rules), and the first one that has rows - the header the bulk read receipt
-	 * sits on.
+	 * Bulk Mark all read attaches to the passive `Unread` heading when shown and
+	 * non-empty, or falls back to the first visible passive section below Pinned
+	 * when Unread is hidden/empty — never to `Needs you`.
 	 */
 	const firstSection =
-		drawnSections.find((key) => sectioned[key].length > 0) ?? null;
+		drawnSections.includes("unread") && sectioned.unread.length > 0
+			? "unread"
+			: (drawnSections.find((key) => sectioned[key].length > 0) ?? null);
 	/*
 	 * The counts the view popover prints beside each section's switch, so the
 	 * panel says what it is switching OFF. Zero draws nothing (the panel's own
-	 * rule), and the `Pinned`/`Agents`/`Teams` counts come from the same sources
-	 * their sections render from, rather than from a second read.
+	 * rule), and the `Needs you`/`Pinned`/`Agents`/`Teams` counts come from the
+	 * same sources their sections render from, rather than from a second read.
 	 */
 	const viewCounts: Partial<Record<SidebarSectionKey, number>> = {
+		needs_you: needsYouRows.length,
 		pinned: pinned.length,
 		unread: sectioned.unread.length,
 		running: sectioned.running.length,
@@ -4961,8 +5109,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 	// Pre-compute tag buckets in `useMemo` so selection switches or unrelated
 	// renders do not re-bucket every section via `groupChatsByTag`.
 	const tagModeRows = useMemo(
-		() => (groupBy === "tag" ? [...orderedPinned, ...pagedRows] : []),
-		[groupBy, orderedPinned, pagedRows],
+		() =>
+			groupBy === "tag"
+				? [...needsYouRows, ...orderedPinned, ...ordinaryPagedRows]
+				: [],
+		[groupBy, needsYouRows, orderedPinned, ordinaryPagedRows],
 	);
 	const tagModeGroups = useMemo(
 		() =>
@@ -5082,7 +5233,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							data-sidebar-page-more-tag={bucket.id}
 							onPointerDown={notePagePointer}
 							onClick={pressPageMore}
-							className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+							className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 						>
 							{footLabel}
 						</button>
@@ -5153,6 +5304,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		row: SidebarRow,
 		nested = false,
 		tagDraggable = false,
+		section?: string,
 	) => {
 		const id = row.session_id;
 		const offersMove = offersPinnedMove(id, nested);
@@ -5181,9 +5333,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 				row={row}
 				nested={nested}
 				tagDraggable={tagDraggable}
+				section={section}
 				openAsks={asksBySession?.get(id)}
-				calloutAuthority={row.agent_unread_at_ms ? authority : undefined}
+				calloutAuthority={
+					row.agent_unread_at_ms || row.agent_urgent_at_ms
+						? authority
+						: undefined
+				}
 				calloutItems={agentNotices?.[id]?.itemKeys}
+				urgentCalloutItems={agentNotices?.[id]?.urgentItemKeys}
 				current={currentRowId !== undefined && currentRowId === id}
 				menuOpen={openMenuRowId === id}
 				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
@@ -5227,6 +5385,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		nested = false,
 		tagDraggable = false,
 		openAsks?: number,
+		section?: string,
 	) => {
 		/*
 		 * THE ROW ARRIVES DERIVED: a queued ask is shown by the ask mark below, so the
@@ -5362,14 +5521,28 @@ export const ChatSidebar = memo(function ChatSidebar({
 			// Capture exactly what this row showed. The Inbox may change while
 			// the pane connects; neither that update nor a new reply was pressed.
 			const atMs = row.agent_unread_at_ms;
+			const urgentAtMs = row.agent_urgent_at_ms;
+			const hasNormal = typeof atMs === "number" && atMs > 0;
+			const hasUrgent = typeof urgentAtMs === "number" && urgentAtMs > 0;
 			onSelectConversation(
 				row.session_id,
 				sidebarReadToken(row.attention),
-				atMs && atMs > 0
+				hasNormal || hasUrgent
 					? {
-							atMs,
+							...(hasNormal
+								? {
+										atMs,
+										itemKeys: agentNotices?.[row.session_id]?.itemKeys ?? [],
+									}
+								: {}),
+							...(hasUrgent
+								? {
+										urgentAtMs,
+										urgentItemKeys:
+											agentNotices?.[row.session_id]?.urgentItemKeys ?? [],
+									}
+								: {}),
 							authority,
-							itemKeys: agentNotices?.[row.session_id]?.itemKeys ?? [],
 						}
 					: undefined,
 			);
@@ -5639,6 +5812,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 * `sr-only` name appends, so pointer and screen reader hear one thing.
 					 */}
 					{approvalAsksSentence(row)}
+					{hasUrgentNoticeMark(row, openAsks)
+						? ` · ${t("ui.chat.sidebar.row.urgent_notice_aria")}`
+						: ""}
 					{silent ? ` · ${silentRemedyClause()}` : ""}
 					{openedByNote(row)}
 					{notSent.has(row.session_id)
@@ -5888,19 +6064,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 								className="size-3 shrink-0 text-ink-dim"
 							/>
 						)}
-						{pinned && groupBy === "tag" && !nested && (
-							<Pin
-								aria-hidden="true"
-								data-session-tag-pin=""
-								className="size-[11px] shrink-0 text-ink-dim"
-							/>
-						)}
 						{remote && (
 							<ChatRemoteMark
 								unreachable={row.link_down === true || row.reachable === false}
 							/>
 						)}
 						<ChatSettingsIntentMark sessionId={row.session_id} />
+						{pinned &&
+							(groupBy === "tag" || section === "needs_you") &&
+							!nested && (
+								<Pin
+									aria-hidden="true"
+									{...(section === "needs_you"
+										? { "data-session-elevated-pin": "" }
+										: {})}
+									{...(groupBy === "tag" ? { "data-session-tag-pin": "" } : {})}
+									className="size-[11px] shrink-0 text-ink-dim"
+								/>
+							)}
 						{peerUncertain ? (
 							<>
 								<span
@@ -5937,6 +6118,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						) : statusReplacesMeta ? (
 							<>
 								<ChatAsksOutstanding row={row} open={openAsks} />
+								<ChatUrgentNoticeMark row={row} openAsks={openAsks} />
 								<ChatSessionStatus
 									row={row}
 									nowSeconds={listNow / 1000}
@@ -6604,6 +6786,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			searching: Boolean(query.trim()),
 		});
 	const toggleEntityDisclosure = (key: string, open: boolean) => {
+		if (!open && !catalogueHead.at) openedWhileStarting.current.add(key);
 		/*
 		 * Closing an entity group spends its ladder rung so reopening always starts
 		 * at the top of the group rather than restoring a deeply paged view.
@@ -6982,8 +7165,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 						 * drawn only while the lift is, so a group the bound did not withhold
 						 * this row from pays nothing for it.
 						 */}
-						{page.lifted &&
-							sectionLabel(t("ui.chat.sidebar.section.current_chat"))}
+						{/* Non-sticky inside an expanded Agent/Team so it never stacks over
+						    the parent Agents/Teams sticky heading. */}
+						{page.lifted && (
+							<SidebarSectionHeading
+								label={t("ui.chat.sidebar.section.current_chat")}
+								sticky={false}
+							/>
+						)}
 						{shown.map((row) => sessionRow(row, true))} {/*
 						 * THE GROUP'S OWN SENTENCE.
 						 *
@@ -7322,7 +7511,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							sectionFootFocusRef.current = { key, at: cap };
 							setSectionCaps((previous) => raiseSectionCap(previous, key));
 						}}
-						className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+						className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 					>
 						{sectionMoreLabel(hidden)}
 					</button>
@@ -7766,7 +7955,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (offersPinnedMove(rowId)) {
 				event.preventDefault();
 				movePinnedRow(rowId, move, true);
-			} else if (!pinnedCatalogueIds.includes(rowId)) {
+			} else if (findSessionRowById(rowId)?.pinned !== true) {
 				announcePinMove(pinMoveUntargetedNote(rowLabel(rowId)));
 			}
 			return;
@@ -8174,6 +8363,150 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * ENTITY rows mounted and renders no list content at all.
 	 */
 	const listShown = showList;
+	const needsYouSectionRef = useRef<HTMLElement | null>(null);
+	const [needsYouAboveFold, setNeedsYouAboveFold] = useState(false);
+	const stickyHeaderHeight = groupBy === "tag" ? 28 : 24;
+	// In flat mode with no entity, temporary, or lifted-current sticky headings
+	// above the list, let the scroller keep its classic top+bottom fade mask.
+	const hasStickyHeadings =
+		groupBy !== "flat" ||
+		(showList &&
+			(isSectionShown(view, "agents") ||
+				isSectionShown(view, "teams") ||
+				Boolean(liftedRow) ||
+				(temporaryEnabled && !query.trim() && temporaryRows.length > 0)));
+	const scrollerStickyStyle = useMemo(
+		() =>
+			({
+				"--lo-sidebar-sticky-h": `${stickyHeaderHeight}px`,
+			}) as CSSProperties,
+		[stickyHeaderHeight],
+	);
+	const updateNeedsYouAboveFold = useCallback(() => {
+		const scroller = listPanelRef.current;
+		const section = needsYouSectionRef.current;
+		if (
+			!scroller ||
+			!section ||
+			!listShown ||
+			!needsYouShown ||
+			needsYouRows.length === 0
+		) {
+			setNeedsYouAboveFold(false);
+			return;
+		}
+		setNeedsYouAboveFold(
+			isNeedsYouAboveFold({
+				needsYouShown,
+				needsYouCount: needsYouRows.length,
+				scrollTop: scroller.scrollTop,
+				scrollerTop: scroller.getBoundingClientRect().top,
+				sectionBottom: section.getBoundingClientRect().bottom,
+				stickyHeaderHeight,
+			}),
+		);
+	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
+	useEffect(() => {
+		updateNeedsYouAboveFold();
+		const scroller = listPanelRef.current;
+		const section = needsYouSectionRef.current;
+		if (
+			!scroller ||
+			!section ||
+			!listShown ||
+			!needsYouShown ||
+			needsYouRows.length === 0
+		) {
+			return;
+		}
+		const intersectionObserver =
+			typeof IntersectionObserver === "function"
+				? new IntersectionObserver(
+						() => {
+							updateNeedsYouAboveFold();
+						},
+						{
+							root: scroller,
+							rootMargin: `-${stickyHeaderHeight}px 0px 0px 0px`,
+							threshold: 0,
+						},
+					)
+				: null;
+		intersectionObserver?.observe(section);
+		const resizeObserver =
+			typeof ResizeObserver === "function"
+				? new ResizeObserver(() => {
+						updateNeedsYouAboveFold();
+					})
+				: null;
+		resizeObserver?.observe(scroller);
+		resizeObserver?.observe(section);
+		return () => {
+			intersectionObserver?.disconnect();
+			resizeObserver?.disconnect();
+		};
+	}, [
+		listShown,
+		needsYouShown,
+		needsYouRows.length,
+		stickyHeaderHeight,
+		updateNeedsYouAboveFold,
+	]);
+	const handleJumpToNeedsYou = useCallback(
+		(event: ReactMouseEvent<HTMLButtonElement>) => {
+			const scroller = listPanelRef.current;
+			const section = needsYouSectionRef.current;
+			if (!scroller || !section) return;
+			const reducedMotion =
+				typeof window !== "undefined" &&
+				typeof window.matchMedia === "function" &&
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			const targetTop = Math.max(
+				0,
+				scroller.scrollTop +
+					section.getBoundingClientRect().top -
+					scroller.getBoundingClientRect().top,
+			);
+			if (typeof scroller.scrollTo === "function") {
+				scroller.scrollTo({
+					top: targetTop,
+					behavior: reducedMotion ? "auto" : "smooth",
+				});
+			} else {
+				scroller.scrollTop = targetTop;
+			}
+			// Hand focus to the first Needs-you row before the jump pill unmounts so
+			// keyboard or focused activation never drops focus onto `<body>`.
+			if (
+				event.detail === 0 ||
+				document.activeElement === event.currentTarget
+			) {
+				section
+					.querySelector<HTMLElement>("[data-chat-row]")
+					?.focus({ preventScroll: true });
+			}
+		},
+		[],
+	);
+	const placeholder = cataloguePlaceholder({
+		negotiating: capabilities.isLoading,
+		ready,
+		failed: Boolean(capabilities.error || error),
+		headAt: catalogueHead.at,
+		hasRows: sessions.length + timeline.length + matching.length > 0,
+		searching: searchActive,
+	});
+	const skeleton = (placeholder === "connecting" ||
+		placeholder === "loading") && (
+		<SidebarChatSkeleton
+			flat={groupBy === "flat"}
+			label={
+				placeholder === "connecting"
+					? t("ui.chat.sidebar.list.connecting")
+					: t("ui.chat.sidebar.groups.loading")
+			}
+		/>
+	);
 
 	const entityRegion = (
 		/*
@@ -8218,11 +8551,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 */
 			className="relative sidebar-section-stack"
 		>
-			{capabilities.isLoading && (
-				<p aria-live="polite" className="text-meta text-ink-dim">
-					{t("ui.chat.sidebar.list.connecting")}
-				</p>
-			)}
 			{/*
 			 * THE LIST-PANE PARAGRAPH STANDS DOWN WHILE THE SERVER IS UNREACHABLE (§F2).
 			 *
@@ -8662,7 +8990,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											type="button"
 											data-sidebar-create-team-header=""
 											aria-label={t("ui.chat.sidebar.teams.create")}
-											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink focus-visible:-outline-offset-2!"
 											onClick={() => navigate("/agents?create=team")}
 										>
 											<Plus aria-hidden="true" className="size-3.5" />
@@ -9298,7 +9626,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								});
 							}}
 							className={cn(
-								"flex h-7 items-center rounded-md px-2 text-body-sm",
+								"flex min-h-7 items-center rounded-md px-2 py-0.5 text-body-sm",
 								"text-ink-dim transition-colors duration-fast ease-out-quart",
 								"hover:bg-row-hover hover:text-ink",
 								"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
@@ -9357,14 +9685,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * design pass noticed the two disagree.
 			 */}
 			{(groupBy === "agent" || groupBy === "flat") &&
-				(groupRows([...orderedPinned, ...pagedRows], groupBy) ?? []).map(
-					(entry) => (
-						<section key={entry.key} data-chat-section={entry.key}>
-							{entry.label ? sectionLabel(entry.label) : null}
-							{entry.rows.map((row) => sessionRow(row))}
-						</section>
-					),
-				)}
+				(
+					groupRows(
+						[...needsYouRows, ...orderedPinned, ...ordinaryPagedRows],
+						groupBy,
+					) ?? []
+				).map((entry) => (
+					<section key={entry.key} data-chat-section={entry.key}>
+						{entry.label ? sectionLabel(entry.label) : null}
+						{entry.rows.map((row) => sessionRow(row))}
+					</section>
+				))}
 			{/*
 			 * THE PINNED ORDER'S LIVE REGION, mounted with the capability and OUTSIDE the
 			 * section below rather than inside it: the section is drawn only while the panel
@@ -9408,6 +9739,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{taggedRows(tagModeRows, "tag", true, tagModeGroups)}
 				</div>
 			)}
+			{needsYouShown && needsYouRows.length > 0 && (
+				<section ref={needsYouSectionRef} data-chat-section="needs_you">
+					{sectionLabel(t(SIDEBAR_SECTION_LABEL.needs_you))}
+					{needsYouRows.map((row) =>
+						sessionRow(row, false, false, "needs_you"),
+					)}
+				</section>
+			)}
 			{pinnedShown && groupBy === "section" && pinned.length > 0 && (
 				<section
 					ref={pinnedSectionRef}
@@ -9441,7 +9780,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							ref={pinIndicatorRef}
 							aria-hidden="true"
 							data-session-pin-indicator=""
-							className="pointer-events-none absolute start-1 end-1 h-0.5 rounded-full bg-accent"
+							className="pointer-events-none absolute start-1 end-1 z-10 h-0.5 rounded-full bg-accent"
 						/>
 					)}
 				</section>
@@ -9494,6 +9833,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 						</section>
 					);
 				})}
+			{/* Keep real drafts, first sends and manually opened groups above the
+			    placeholder; none is an answer for the rest of the catalogue. */}
+			{skeleton}
 			{/*
 			 * THE PAGE'S FOOT (`data-sidebar-page-more`), and it is the operator's
 			 * contract: "show the latest 10 ... and then have a 'Load 10 more', starts
@@ -9528,7 +9870,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-sidebar-page-more
 					onPointerDown={notePagePointer}
 					onClick={pressPageMore}
-					className="flex h-7 w-full items-center rounded-md px-2 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+					className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 				>
 					{footLabel}
 				</button>
@@ -9554,18 +9896,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				</span>
 			)}
 			{tagFooter && tagCategories.length > 0 && tagFooter}
-			{/* A COLD-START sentence, not an empty-list one: it says the store
-		    holds no chats at all, so it must not appear beside rows. The
-		    catalogue being empty while `matching` is not is reachable now
-		    that a search hit for a session beyond this client's page is
-		    rendered as a row of its own (review round 2, R13 — this gate
-		    asked only about `sessions`, and a query was the other half of
-		    the claim). */}
-			{!sessions.length &&
-				!timeline.length &&
-				!matching.length &&
-				!loading &&
-				!query.trim() &&
+			{placeholder === "empty" &&
 				// AND THE CENSUS, where one arrived (design §5.5): a cold-start
 				// sentence must not appear beside a store the daemon has just counted.
 				// A head page that stopped short of the rows leaves `sessions` empty
@@ -9914,7 +10245,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=agent");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<UserPlus aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">
@@ -9929,7 +10260,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										setCreateOpen(false);
 										navigate("/agents?create=team");
 									}}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 								>
 									<Users aria-hidden="true" className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">
@@ -10186,53 +10517,70 @@ export const ChatSidebar = memo(function ChatSidebar({
 				    rig wrote for the list capped the entities too. The list's own
 				    node carries `chats` (see the list region below); this node
 				    answers for the scroll, the clip and the gutter. */}
-				<div
-					ref={bindPanelRef}
-					id={CHAT_REGION_ID}
-					tabIndex={-1}
-					data-sidebar-region="scroller"
-					data-tag-drag-list=""
-					/* The edge cues (issue #845): `index.css` masks on this hook. */
-					data-lo-sidebar-edge-cues
-					onScroll={() => {
-						if (focusedChat.current)
-							focusedChat.current = chatAnchor(
-								document.activeElement,
-								listPanelRef.current,
-							);
-						refreshFocusedInside(entityPanelRef.current, entitySlotRef);
-						refreshFocusedInside(listPanelRef.current, listSlotRef);
-						extendCatalogueTail();
-					}}
-					className={cn(
-						"relative min-h-0 flex-1 overflow-y-auto p-1 [overflow-anchor:none] [scrollbar-gutter:stable]",
-						"sidebar-section-stack",
-						"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
-					)}
-					/*
-					 * The reader's own gesture ends the Tag-mode foot's anchor hold
-					 * (`holdPageAnchor`): from here the scroll is theirs.
-					 */
-					onWheel={() => releasePageAnchor()}
-					onPointerDown={() => releasePageAnchor(true)}
-					onKeyDown={(event) => {
-						hoveredChat.current = null;
-						claimDeadSpace(event);
-					}}
-				>
-					{entityRegion}
-					{pinFailureLine}
-					{listShown && temporaryEnabled && !query.trim() && (
-						<SidebarTemporaryGroup
-							workspaceHeading
-							rows={temporaryRows}
-							// The same current row the normal list marks (`currentSessionRowId`):
-							// a temporary first send lists its row here from the create's answer.
-							currentId={currentRowId}
-							onSelect={onSelectConversation}
-						/>
-					)}
-					{listShown && listRegion}
+				{/* Outer non-scrolling wrapper gives `NeedsYouJumpPill` a stable
+				    positioned overlay frame and moves the 4px top margin outside the
+				    scroller so `sticky top-0` headings sit flush at `y = 0` with zero
+				    peek-through gap. */}
+				<div className="relative mt-1 flex min-h-0 flex-1 flex-col">
+					<div
+						ref={bindPanelRef}
+						id={CHAT_REGION_ID}
+						tabIndex={-1}
+						data-sidebar-region="scroller"
+						data-tag-drag-list=""
+						/* The edge cues (issue #845): `index.css` masks on this hook. */
+						data-lo-sidebar-edge-cues={hasStickyHeadings ? "sticky" : ""}
+						style={scrollerStickyStyle}
+						onScroll={() => {
+							if (focusedChat.current)
+								focusedChat.current = chatAnchor(
+									document.activeElement,
+									listPanelRef.current,
+								);
+							refreshFocusedInside(entityPanelRef.current, entitySlotRef);
+							refreshFocusedInside(listPanelRef.current, listSlotRef);
+							extendCatalogueTail();
+							updateNeedsYouAboveFold();
+						}}
+						className={cn(
+							"relative min-h-0 flex-1 overflow-y-auto px-1 pt-0 [overflow-anchor:none] [scrollbar-gutter:stable]",
+							"sidebar-section-stack",
+							"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
+						)}
+						/*
+						 * The reader's own gesture ends the Tag-mode foot's anchor hold
+						 * (`holdPageAnchor`): from here the scroll is theirs.
+						 */
+						onWheel={() => releasePageAnchor()}
+						onPointerDown={() => releasePageAnchor(true)}
+						onKeyDown={(event) => {
+							hoveredChat.current = null;
+							claimDeadSpace(event);
+						}}
+					>
+						{entityRegion}
+						{pinFailureLine}
+						{listShown && temporaryEnabled && !query.trim() && (
+							<SidebarTemporaryGroup
+								workspaceHeading
+								rows={temporaryRows}
+								// The same current row the normal list marks (`currentSessionRowId`):
+								// a temporary first send lists its row here from the create's answer.
+								currentId={currentRowId}
+								onSelect={onSelectConversation}
+							/>
+						)}
+						{listShown ? listRegion : skeleton}
+					</div>
+					{needsYouAboveFold &&
+						listShown &&
+						needsYouShown &&
+						needsYouRows.length > 0 && (
+							<NeedsYouJumpPill
+								count={needsYouRows.length}
+								onClick={handleJumpToNeedsYou}
+							/>
+						)}
 				</div>
 				{/*
 				 * THE FOOT LINE STANDS DOWN WHILE THE SERVER IS UNREACHABLE (§F2).

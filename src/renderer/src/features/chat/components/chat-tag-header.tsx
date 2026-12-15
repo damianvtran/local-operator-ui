@@ -438,8 +438,24 @@ export function ChatTagHeader({
 		) ??
 		count ??
 		0;
+	// Only top-level Tag-mode group headers stick; nested tag sub-headers inside
+	// Time sections and the "Unused tags" footer stay in flow so two sticky
+	// headers never stack.
+	const sticky = Boolean(headingId) && !unused;
 	return (
-		<div ref={box} aria-busy={registry.pending}>
+		<div
+			ref={box}
+			aria-busy={registry.pending}
+			{...(sticky ? { "data-sidebar-sticky-heading": "" } : {})}
+			className={cn(sticky && "sticky top-0 z-20 -mx-1 px-1 isolate")}
+		>
+			{sticky && (
+				<span
+					aria-hidden="true"
+					data-sidebar-sticky-backdrop=""
+					className="pointer-events-none absolute inset-0 -z-10 rounded-sm"
+				/>
+			)}
 			<div
 				data-tag-drop-target={id}
 				{...(unused ? { "data-tag-unused-slot": "" } : {})}
@@ -578,7 +594,7 @@ export function ChatTagHeader({
 										 */
 										className={cn(
 											"absolute end-2 flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-dim opacity-0 hover:bg-row-hover hover:text-ink",
-											"group-hover/header:static group-hover/header:opacity-100 group-focus-within/header:static group-focus-within/header:opacity-100 focus-visible:outline-2 focus-visible:outline-accent",
+											"group-hover/header:static group-hover/header:opacity-100 group-focus-within/header:static group-focus-within/header:opacity-100 focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2!",
 											(menuOpen || confirming) && "static opacity-100",
 										)}
 									>

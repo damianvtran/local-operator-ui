@@ -465,7 +465,9 @@ const App: FC = () => {
 		capabilities.data,
 		"temporary_chats",
 	);
-	useEffect(() => {
+	// Child passive effects run before the shell's. Publish this flag during
+	// layout so the very first catalogue read includes temporary chats too.
+	useLayoutEffect(() => {
 		useCanonicalSessionsStore.getState().setTemporaryChats(temporaryChats);
 	}, [temporaryChats]);
 	/*

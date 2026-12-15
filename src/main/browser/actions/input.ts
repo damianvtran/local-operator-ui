@@ -19,6 +19,7 @@ import {
 	watchAction,
 } from "./action-settle";
 import {
+	assertFocusedFrameNotAuthPrompt,
 	assertKeyNotIntoAuthPrompt,
 	assertPointOutsideAuthPrompt,
 } from "./auth-prompt-input";
@@ -853,6 +854,10 @@ export async function press(
 		// sent, since the key would otherwise go to whatever else held focus.
 		const target =
 			stringParam(params, "ref") || stringParam(params, "selector");
+		// Refuse before resolving or focusing any target if an inline autofill menu
+		// is open (or a targetless key would land in a focused prompt), so we avoid
+		// focus churn and keyboard-driven vault autofill.
+		assertKeyNotIntoAuthPrompt(ctx, record, { targeted: Boolean(target) });
 		let node: ResolvedNode | null = null;
 		if (target) {
 			node = await resolveNode(ctx, record, target);
@@ -882,19 +887,21 @@ export async function press(
 				);
 			}
 		}
-		// A TARGETLESS key goes wherever focus is; if that is a password
-		// manager's prompt, the agent would be typing into vault UI (review B4).
-		// A key aimed at a page element was focused there just above.
 		if (!target) {
-			assertKeyNotIntoAuthPrompt(ctx, record);
 			// A key with no target goes wherever focus is, so that is where the
 			// pointer goes too (or it stays put when focus has no box). This is
 			// the one dispatch a person can redirect - by focusing something else
-			// in the instant after this check - which is why the check is here,
-			// immediately before the key, and why the result reports it.
+			// in the instant after this check - which is why the auth-prompt check
+			// is repeated synchronously immediately before dispatch below.
 			const focused = (await ctx.presence?.focusPoint(record)) ?? null;
 			await approach(ctx, record, params, focused);
 		}
+		// Recheck immediately before Input.dispatchKeyEvent with zero awaits in
+		// between, WITHOUT `targeted: true`, so `webContents.focusedFrame` is
+		// ALWAYS verified non-extension and readable right before dispatch — closing
+		// both the inline-menu TOCTOU race and any modal/notification focus-trap or
+		// mid-command human click race.
+		assertKeyNotIntoAuthPrompt(ctx, record);
 		let keyDownFailed = true;
 		try {
 			ctx.presence?.markActuation(record, params);
@@ -1121,7 +1128,7 @@ export async function type(
 
 	// The focus/selection in typeInto can itself run page event handlers.
 	ctx.presence?.markActuation(record, params);
-	const typed = await typeInto(ctx, contents, node, text, target);
+	const typed = await typeInto(ctx, record, contents, node, text, target);
 	if (typed) {
 		ctx.registry.touch(record);
 		return {
@@ -1146,7 +1153,14 @@ export async function type(
 			sessionId: frame.sessionId,
 			frame,
 		};
-		const typedInFrame = await typeInto(ctx, contents, inner, text, target);
+		const typedInFrame = await typeInto(
+			ctx,
+			record,
+			contents,
+			inner,
+			text,
+			target,
+		);
 		if (typedInFrame) {
 			ctx.registry.touch(record);
 			return {
@@ -1242,6 +1256,7 @@ function quoteReadBack(value: string): string {
  */
 async function typeInto(
 	ctx: BrowserActionContext,
+	record: TabRecord,
 	contents: DriveableView["webContents"],
 	node: ResolvedNode,
 	text: string,
@@ -1272,6 +1287,10 @@ async function typeInto(
 		);
 		if (focus?.result?.value === "not_editable") return "not_editable";
 		if (focus?.result?.value !== "ready") return "not_focused";
+		// Verify synchronously right before `Input.insertText` that no extension
+		// prompt frame holds focus (or has unreadable focus), so targeted `type`
+		// can never land inside vault UI while still working on page inputs.
+		assertFocusedFrameNotAuthPrompt(ctx, record);
 		await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
 		return "inserted";
 	});

@@ -1,6 +1,31 @@
 import { t } from "../../../../i18n/messages";
 import type { ThemeCollection, ThemeName, ThemeOption } from "../types/theme";
 import { createBaseTheme } from "./base-theme";
+import {
+	DEFAULT_FONT_FAMILY,
+	FONT_FAMILIES,
+	FONT_FAMILY_IDS,
+	type FontFamilyDescriptionKey,
+	type FontFamilyId,
+	type FontFamilyOption,
+	SYSTEM_FONT_STACK,
+	applyFontFamilyToDocument,
+	ensureFontFamilyLoaded,
+	fontFamilyOption,
+	fontFamilyStack,
+	isFontFamilyId,
+	readFontFamilyFromDocument,
+	sanitizeFontFamily,
+} from "./font-family";
+import {
+	DEFAULT_FONT_SCALE,
+	FONT_SCALE_STEP,
+	MAX_FONT_SCALE,
+	MIN_FONT_SCALE,
+	applyFontScaleToDocument,
+	readFontScaleFromDocument,
+	sanitizeFontScale,
+} from "./font-scale";
 import type { ThemeDefinition } from "./palette-contract";
 import { alucard } from "./palettes/alucard";
 import { arcade } from "./palettes/arcade";
@@ -289,7 +314,47 @@ if (
 	applyThemeToDocument(DEFAULT_THEME);
 }
 
-export type { ThemeName, ThemeOption };
+if (
+	typeof document !== "undefined" &&
+	!document.documentElement.dataset.fontScale
+) {
+	applyFontScaleToDocument(DEFAULT_FONT_SCALE);
+}
+
+if (
+	typeof document !== "undefined" &&
+	!document.documentElement.dataset.fontFamily
+) {
+	applyFontFamilyToDocument(DEFAULT_FONT_FAMILY);
+}
+
+export {
+	DEFAULT_FONT_FAMILY,
+	DEFAULT_FONT_SCALE,
+	FONT_FAMILIES,
+	FONT_FAMILY_IDS,
+	FONT_SCALE_STEP,
+	MAX_FONT_SCALE,
+	MIN_FONT_SCALE,
+	SYSTEM_FONT_STACK,
+	applyFontFamilyToDocument,
+	applyFontScaleToDocument,
+	ensureFontFamilyLoaded,
+	fontFamilyOption,
+	fontFamilyStack,
+	isFontFamilyId,
+	readFontFamilyFromDocument,
+	readFontScaleFromDocument,
+	sanitizeFontFamily,
+	sanitizeFontScale,
+};
+export type {
+	FontFamilyDescriptionKey,
+	FontFamilyId,
+	FontFamilyOption,
+	ThemeName,
+	ThemeOption,
+};
 
 /*
  * There is no named export for a single palette, and there should not be.

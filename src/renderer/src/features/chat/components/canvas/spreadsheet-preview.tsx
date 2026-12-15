@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
 import { cn } from "@shared/lib/utils";
 import { useCanvasStore } from "@shared/store/canvas-store";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import type {
 	CellStyle,
@@ -607,6 +608,15 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 	conversationId,
 }) => {
 	const { glassSurface } = useRightCanvasSurface();
+	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	/* Scale grid row/header heights up above 100% font scale so larger text has
+	   vertical breathing room, while keeping 32px/36px floors below 100%. */
+	const rowHeight = Math.round(32 * Math.max(1, fontScale));
+	const headerHeight = Math.round(36 * Math.max(1, fontScale));
+	const gridTheme = useMemo(
+		() => SPREADSHEET_THEME.withParams({ rowHeight, headerHeight }),
+		[rowHeight, headerHeight],
+	);
 	const gridRef = useRef<AgGridReact>(null);
 	/*
 	 * A PEER-held workbook (review round 2, R2-1) has no file here to write: its
@@ -1067,7 +1077,9 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 					defaultColDef={{
 						resizable: true,
 					}}
-					theme={SPREADSHEET_THEME}
+					rowHeight={rowHeight}
+					headerHeight={headerHeight}
+					theme={gridTheme}
 				/>
 			</div>
 			{/*
@@ -1082,12 +1094,12 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 				 * ground inside the pane. The grid above paints its own. */
 				data-glass-plane={glassSurface ? "band" : undefined}
 				className={cn(
-					"flex h-10 shrink-0 items-center overflow-x-auto border-hairline/50 border-t bg-transparent px-2",
+					"flex min-h-10 shrink-0 items-center overflow-x-auto border-hairline/50 border-t bg-transparent px-2 py-1",
 				)}
 			>
 				<div
 					className={cn(
-						"inline-flex h-8 w-fit items-center gap-1 rounded-md bg-sunken p-1",
+						"inline-flex min-h-8 w-fit items-center gap-1 rounded-md bg-sunken p-1",
 					)}
 				>
 					{Object.keys(sheetsData).map((sheetName) => (
@@ -1097,7 +1109,7 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 							aria-pressed={activeSheetName === sheetName}
 							onClick={() => setActiveSheetName(sheetName)}
 							className={cn(
-								"inline-flex h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-sm px-3 font-medium text-body-sm transition-colors duration-fast ease-out-quart",
+								"inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-sm px-3 py-0.5 font-medium text-body-sm transition-colors duration-fast ease-out-quart",
 								activeSheetName === sheetName
 									? "bg-surface text-ink"
 									: "text-ink-muted hover:text-ink",

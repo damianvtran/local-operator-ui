@@ -665,7 +665,7 @@ function Receipt({ body, span }: { body: string; span: Span }) {
 	// code leaves the catalogue values, and so their audited ledger rows, as is.
 	return (
 		<details
-			className={cn("my-1 text-sm text-ink-muted")}
+			className={cn("my-1 text-body-sm text-ink-muted")}
 			onToggle={(event) => setOpen(event.currentTarget.open)}
 		>
 			{/* `w-fit` keeps the hit area and focus ring on the label, not the

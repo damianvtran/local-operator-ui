@@ -1,5 +1,9 @@
 import type { HubTeam, HubTeamMember } from "@shared/api/radient/types";
-import { hubDisplayName, normalizeHubKey } from "../display-name";
+import {
+	hubDisplayName,
+	normalizeHubKey,
+	orgTeamDisplayName,
+} from "../display-name";
 
 /**
  * Maximum nesting depth expanded in the roster org chart.
@@ -51,7 +55,7 @@ export type RosterMemberNode = {
 	id: string;
 	/** Raw trimmed role handle from wire data. */
 	role: string;
-	/** Display label: `hubDisplayName(...)` for teams, raw trimmed `role` otherwise. */
+	/** Catalogue display name for teams, raw trimmed `role` otherwise. */
 	displayName: string;
 	/** Raw trimmed kind string (may be empty). */
 	kind: string;
@@ -97,6 +101,7 @@ type SanitizedSlot = {
 type TeamLookupIndex = {
 	byExactName: Map<string, HubTeam>;
 	byNormalizedKey: Map<string, HubTeam>;
+	scope: "org" | "public";
 };
 
 type AncestorPath = {
@@ -181,8 +186,9 @@ const sumSlotCounts = (slots: readonly SanitizedSlot[]): number =>
 	slots.reduce((total, slot) => total + slot.count, 0);
 
 const buildLookupIndex = (
-	rootTeam: HubTeam,
+	scope: TeamLookupIndex["scope"],
 	catalogueTeams?: readonly HubTeam[],
+	rootTeam?: HubTeam,
 ): TeamLookupIndex => {
 	const byExactName = new Map<string, HubTeam>();
 	const byNormalizedKey = new Map<string, HubTeam>();
@@ -210,7 +216,7 @@ const buildLookupIndex = (
 	// still resolve cleanly even when callers pass only sibling teams.
 	register(rootTeam);
 
-	return { byExactName, byNormalizedKey };
+	return { byExactName, byNormalizedKey, scope };
 };
 
 const resolveTeam = (
@@ -228,6 +234,22 @@ const resolveTeam = (
 	}
 	return undefined;
 };
+
+/** One index for all private summaries and previews, built before filtering.
+ * Resolve only keys, never labels: two teams can share a human-readable name. */
+export function buildOrgTeamCatalogue(teams: readonly HubTeam[]) {
+	const index = buildLookupIndex("org", teams);
+	return {
+		index,
+		slotName(slot: HubTeamMember) {
+			if (trimString(slot.kind).toLowerCase() !== "team") return undefined;
+			const team = resolveTeam(trimString(slot.role), index);
+			return team && orgTeamDisplayName(team);
+		},
+	};
+}
+
+export type OrgTeamCatalogue = ReturnType<typeof buildOrgTeamCatalogue>;
 
 const teamDisplayName = (rawName: string): string => {
 	const trimmed = trimString(rawName);
@@ -374,9 +396,10 @@ const buildLevel = (
 				(roleKey !== "" && ancestors.keys.has(roleKey));
 		}
 
-		const displayName = teamDisplayName(
-			resolvedName !== "" ? resolvedName : slot.role,
-		);
+		const displayName =
+			index.scope === "org" && resolvedTeam
+				? orgTeamDisplayName(resolvedTeam) || resolvedName
+				: teamDisplayName(resolvedName || slot.role);
 
 		if (isCycle) {
 			const subManager = resolvedTeam
@@ -569,8 +592,10 @@ const buildLevel = (
 export function buildTeamRosterTree(
 	team: HubTeam,
 	catalogueTeams?: readonly HubTeam[],
+	orgCatalogue?: OrgTeamCatalogue,
 ): RosterTeamTree {
-	const index = buildLookupIndex(team, catalogueTeams);
+	const index =
+		orgCatalogue?.index ?? buildLookupIndex("public", catalogueTeams, team);
 	const rootId = trimString(team.id);
 	const rootName = trimString(team.name);
 	const rootExact = rootName.toLowerCase();

@@ -1,0 +1,12 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "e89f0496e1c5-zh-CN",
+  "status": "passed",
+  "namespace": "ui.settings.appearance.font_size",
+  "sha256": {
+    "en": "0d85d08614a032e3c7394efd2fd708ea29d3029b7fa0a28dc8b9523726643e41",
+    "zh-CN": "2be2e4c6f6527b8aef12ee6b7a265b8e188f9ad3db8eb9e63ac7d38a7fa1a689"
+  },
+  "findings": []
+}

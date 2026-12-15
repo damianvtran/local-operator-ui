@@ -89,17 +89,16 @@ const fontFamily = "var(--font-mono)";
  * The editor chrome. Shared by both variants below, so the light and dark
  * builds differ only in the flag CodeMirror keys its own base theme off.
  *
- * `0.6875rem` is the 11px this used to compute through `pxToRem`; the app root
- * is 16px, and the editor sits one step below the 13px/12px mono ramp on
- * purpose — a file view is scanned in bulk, not read a line at a time.
+ * Uses `var(--text-mono-sm)` (13px at 100% scale) so file editing tracks the
+ * centralized font-scale preference live without remounting the editor.
  */
 const editorSpec = {
 	"&": {
 		color: colors.foreground,
 		backgroundColor: colors.background,
 		fontFamily: fontFamily,
-		fontSize: "0.6875rem",
-		letterSpacing: "0.05em",
+		fontSize: "var(--text-mono-sm)",
+		letterSpacing: "0.01em",
 	},
 	".cm-content": {
 		caretColor: "var(--color-accent)",

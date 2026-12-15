@@ -273,7 +273,7 @@ const useHeaderAvatar = (
 	};
 };
 
-const NO_MARK_ROW = "h-5";
+const NO_MARK_ROW = "min-h-5";
 
 type HeaderAvatarParts = { avatar: ReactNode; rowClassName: string };
 
@@ -930,7 +930,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 				{({ avatar, rowClassName }) => (
 					<div
 						className={cn(
-							"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip",
+							"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip leading-snug",
 							rowClassName,
 						)}
 					>
@@ -947,7 +947,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 									data-header-rename-input=""
 									className={cn(
 										"min-w-0 max-w-full border-0 bg-transparent p-0 outline-none",
-										"font-medium text-ink text-label",
+										"font-medium text-ink text-body",
 									)}
 									style={
 										renameWidth === null ? undefined : { width: renameWidth }
@@ -977,7 +977,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 										data-header-title=""
 										onDoubleClick={renameSessionId ? startRename : undefined}
 										className={cn(
-											"min-w-0 max-w-full truncate text-label",
+											"min-w-0 max-w-full truncate text-body",
 											isFreshDraftTitle
 												? "font-normal text-ink-muted"
 												: "font-medium text-ink",

@@ -4,6 +4,7 @@ import { cn } from "@shared/lib/utils";
 import {
 	type CanonicalSessionRow,
 	type SidebarCallout,
+	type SidebarCalloutVisitMap,
 	type SidebarCalloutVisits,
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
@@ -25,8 +26,13 @@ import {
 	peerLinkDownLabel,
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
+import { PriorityBars } from "../../notifications/components/priority-bars";
 import { asksOutstandingLabel } from "../ask-queue";
-import { FIRST_SEND, type SidebarRow } from "../chat-list-sections";
+import {
+	FIRST_SEND,
+	type SidebarRow,
+	isDirectUnreadError,
+} from "../chat-list-sections";
 import {
 	RESTING_CODES,
 	backgroundWorkClause,
@@ -108,6 +114,41 @@ export function openAskCount(
  * An approval already has a stronger glyph. Keep the digits next to it,
  * and let the status speak the count, not the nonblocking ask sentence.
  */
+const ASKS_ICON_YIELDING_CODES = new Set(["approval", "error", "wedged"]);
+
+/**
+ * Whether the row's status mark already owns a stronger blocker/failure glyph
+ * (`approval` shield, `error` alert including retained unread failures, or
+ * `wedged` stalled mark), so `ChatAsksOutstanding` yields its question icon to
+ * bare `tabular-nums` digits and lets `approvalAsksSentence` speak the count.
+ */
+function asksYieldToStatusGlyph(row: CanonicalSessionRow): boolean {
+	const code = sessionStatusMark(row, "row").code;
+	return code !== undefined && ASKS_ICON_YIELDING_CODES.has(code);
+}
+
+const HIGHER_PRECEDENCE_BADGE_CODES = new Set([
+	"approval",
+	"answer",
+	"error",
+	"wedged",
+]);
+
+/**
+ * Whether a compact badge (`variant="badge"` without a sibling ask mark, or
+ * `ChatSessionStatusBadge` on an avatar corner) should draw the warning
+ * `MessageCircleQuestion` for an open queued ask under Needs-you precedence:
+ * `approval`/`answer` > `error`/`wedged` > `asks_open` > `notify(priority="high")`.
+ */
+function hasQueuedAskBadge(
+	row: CanonicalSessionRow,
+	mark: ReturnType<typeof sessionStatusMark>,
+): boolean {
+	if (mark.uncertainLabel || mark.linkDown) return false;
+	if (mark.code && HIGHER_PRECEDENCE_BADGE_CODES.has(mark.code)) return false;
+	return openAskCount(row) !== null;
+}
+
 export function ChatAsksOutstanding({
 	row,
 	open,
@@ -121,12 +162,16 @@ export function ChatAsksOutstanding({
 	useI18nLocale();
 	const count = openAskCount(row, open);
 	if (count === null) return null;
-	// The stronger approval shield owns the glyph and speaks the count.
-	// Keeping just the digits here avoids both a second bubble and a false
-	// "not blocked" announcement while the decision is pending.
-	if (row.status?.code === "approval")
+	// A stronger blocker/failure glyph (`approval`, `error` including retained
+	// unread failures, `wedged`) owns the icon and speaks the count. Keeping
+	// bare digits here avoids a double-icon cluster and prevents a false
+	// "The agent is not blocked on you" announcement on stalled/failed runs.
+	if (asksYieldToStatusGlyph(row))
 		return (
-			<span aria-hidden="true" className="tabular-nums text-ink-muted text-xs">
+			<span
+				aria-hidden="true"
+				className={cn("tabular-nums text-ink-muted text-meta")}
+			>
 				{count}
 			</span>
 		);
@@ -148,11 +193,13 @@ export function ChatAsksOutstanding({
 			className={cn("inline-flex shrink-0 items-center gap-0.5")}
 		>
 			{/* Keep the number before its glyph, as on the approval arm. */}
-			<span className="tabular-nums text-ink-muted text-xs">{count}</span>
+			<span className={cn("tabular-nums text-ink-muted text-meta")}>
+				{count}
+			</span>
 			<MessageCircleQuestion
 				aria-hidden="true"
 				size={14}
-				className="text-ink-muted forced-colors:text-[CanvasText]"
+				className="text-warning forced-colors:text-[CanvasText]"
 			/>
 		</span>
 	);
@@ -295,7 +342,7 @@ export function approvalAsksSentence(
 	row: CanonicalSessionRow,
 	open?: number | null,
 ): string {
-	if (row.status?.code !== "approval") return "";
+	if (!asksYieldToStatusGlyph(row)) return "";
 	const count = openAskCount(row, open);
 	return count === null ? "" : `. ${asksOutstandingLabel(count)}`;
 }
@@ -371,9 +418,9 @@ export function withQueuedAskStatus(
 	const staleQueued = open === 0 && (row.asks_open ?? 0) > 0;
 	if (count === null && !staleQueued) return row;
 	const carried = count === row.asks_open ? row : { ...row, asks_open: count };
-	if (row.status?.code === "approval") {
-		// The glyph and the label stay the approval's; only the count joins them, so
-		// the status sentence and the tooltip can state it.
+	if (asksYieldToStatusGlyph(row)) {
+		// The glyph and the label stay the stronger blocker/failure mark's; only
+		// the count joins them, so the status sentence and tooltip can state it.
 		return carried;
 	}
 	if (row.status?.code !== "answer") return row;
@@ -413,6 +460,12 @@ export function withQueuedAskStatus(
  * complete local aggregate supersedes that fallback (including a missing
  * entry, meaning zero). A remote session can still need its own count.
  */
+const isVisitMap = (
+	visits: SidebarCalloutVisits | undefined,
+): visits is SidebarCalloutVisitMap =>
+	visits !== undefined &&
+	typeof (visits as SidebarCalloutVisitMap).get === "function";
+
 export function withQueuedAskStatuses(
 	rows: readonly CanonicalSessionRow[],
 	asksBySession: ReadonlyMap<string, number> | null | undefined,
@@ -420,6 +473,12 @@ export function withQueuedAskStatuses(
 	notifications?: Readonly<Record<string, Omit<SidebarCallout, "authority">>>,
 	visitedCallouts?: SidebarCalloutVisits,
 ): CanonicalSessionRow[] {
+	const normalVisits = isVisitMap(visitedCallouts)
+		? visitedCallouts
+		: visitedCallouts?.bySession;
+	const urgentVisits = isVisitMap(visitedCallouts)
+		? undefined
+		: visitedCallouts?.urgentBySession;
 	return rows.map((row) => {
 		const id = row.session_id;
 		const count =
@@ -427,11 +486,33 @@ export function withQueuedAskStatuses(
 			(asksBySession && row.locality !== "remote" ? 0 : undefined);
 		const resolved = withQueuedAskStatus(row, count);
 		const notice = notifications?.[id];
-		const seen = notice && visitedCallouts?.get(id)?.get(notice.atMs);
+		const atMs =
+			typeof notice?.atMs === "number" && notice.atMs > 0
+				? notice.atMs
+				: undefined;
+		const seen =
+			atMs !== undefined ? normalVisits?.get(id)?.get(atMs) : undefined;
 		// Page eviction (no keys) cannot undo a visit, but a new item or
 		// revision at the same millisecond is an independent callout.
 		const visited =
-			notice && seen && notice.itemKeys.every((key) => seen.has(key));
+			atMs !== undefined &&
+			seen !== undefined &&
+			(notice?.itemKeys ?? []).every((key) => seen.has(key));
+		const urgentAtMs =
+			typeof notice?.urgentAtMs === "number" && notice.urgentAtMs > 0
+				? notice.urgentAtMs
+				: undefined;
+		const urgentSeen =
+			urgentAtMs !== undefined
+				? urgentVisits?.get(id)?.get(urgentAtMs)
+				: undefined;
+		const urgentVisited =
+			urgentAtMs !== undefined &&
+			urgentSeen !== undefined &&
+			(notice?.urgentItemKeys ?? []).every((key) => urgentSeen.has(key));
+		const nextUnreadAt = atMs !== undefined && !visited ? atMs : undefined;
+		const nextUrgentAt =
+			urgentAtMs !== undefined && !urgentVisited ? urgentAtMs : undefined;
 		// Only the aggregate knows that a previously open question is gone.
 		// No aggregate response (or a remote row) retains the wire fallback.
 		const open = count ?? resolved.asks_open;
@@ -440,9 +521,11 @@ export function withQueuedAskStatuses(
 		// the queue count itself did not change. Keep the raw Inbox facts intact.
 		if (
 			!ask &&
-			!notice &&
+			nextUnreadAt === undefined &&
+			nextUrgentAt === undefined &&
 			!resolved.ask_opened_at_ms &&
 			!resolved.agent_unread_at_ms &&
+			!resolved.agent_urgent_at_ms &&
 			(open ?? 0) === (resolved.asks_open ?? 0)
 		)
 			return resolved;
@@ -450,7 +533,8 @@ export function withQueuedAskStatuses(
 			...resolved,
 			asks_open: open,
 			ask_opened_at_ms: ask,
-			agent_unread_at_ms: visited ? undefined : notice?.atMs,
+			agent_unread_at_ms: nextUnreadAt,
+			agent_urgent_at_ms: nextUrgentAt,
 		};
 	});
 }
@@ -473,7 +557,7 @@ function retainedFailure(
 	row: Pick<CanonicalSessionRow, "status" | "attention">,
 ) {
 	return (
-		unreadMarkKind(row) === "error" &&
+		(unreadMarkKind(row) === "error" || isDirectUnreadError(row)) &&
 		(row.status?.code === "complete" ||
 			KNOWN_RESTING.has(row.status?.code ?? "recent"))
 	);
@@ -556,17 +640,17 @@ export function sessionStatusMark(
 		: linkDown
 			? reconnecting
 				? "text-ink-dim"
-				: "text-warning"
+				: "text-warning forced-colors:text-[CanvasText]"
 			: code === "waiting"
 				? "text-ink-muted"
 				: code === "busy"
 					? "text-ink-muted motion-safe:animate-spin"
 					: code === "wedged"
-						? "text-warning"
+						? "text-warning forced-colors:text-[CanvasText]"
 						: code === "error"
-							? "text-danger"
+							? "text-danger forced-colors:text-[CanvasText]"
 							: code === "approval" || code === "answer"
-								? "text-warning"
+								? "text-warning forced-colors:text-[CanvasText]"
 								: unreadDot
 									? "text-ink-muted"
 									: "text-ink-dim";
@@ -585,13 +669,66 @@ export function sessionStatusMark(
 }
 
 /**
+ * Whether a row should draw the high-priority `notify(priority="high")`
+ * `<PriorityBars priority="high" />` indicator under the Needs-you visual
+ * precedence: `approval`/`answer` > `error`/`wedged` > `asks_open` >
+ * `notify(priority="high")`.
+ */
+export function hasUrgentNoticeMark(
+	row: CanonicalSessionRow,
+	openAsks?: number | null,
+): boolean {
+	if (!((row.agent_urgent_at_ms ?? 0) > 0)) return false;
+	const mark = sessionStatusMark(row, "row");
+	if (mark.uncertainLabel || mark.linkDown) return false;
+	if (
+		mark.code === "approval" ||
+		mark.code === "answer" ||
+		mark.code === "error" ||
+		mark.code === "wedged"
+	) {
+		return false;
+	}
+	if (openAskCount(row, openAsks) !== null) return false;
+	return true;
+}
+
+/**
+ * High-priority agent notification mark (`PriorityBars` in `warning` ink),
+ * placed right before the status cell so a live session shows `PriorityBars`
+ * beside its spinning `LoaderCircle` while an idle session shows `PriorityBars`
+ * alone in the trailing status slot.
+ */
+export function ChatUrgentNoticeMark({
+	row,
+	openAsks,
+}: {
+	row: CanonicalSessionRow;
+	openAsks?: number | null;
+}) {
+	useI18nLocale();
+	if (!hasUrgentNoticeMark(row, openAsks)) return null;
+	return (
+		<span
+			role="img"
+			data-urgent-notice=""
+			aria-label={t("ui.chat.sidebar.row.urgent_notice_aria")}
+			className="inline-flex size-4 shrink-0 items-center justify-center"
+		>
+			<PriorityBars priority="high" />
+		</span>
+	);
+}
+
+/**
  * Whether a sidebar row's rightmost single-slot status indicator replaces its
  * quiet relative timestamp (`statusIndicatorReplacesMeta`, redesign §8.4).
  *
  * Blocking gates/errors/wedged/linkDown/uncertain, active work (`busy`,
- * `waiting`, `delegating`, background work), open queued asks, and unseen
- * completions own the right-edge slot; settled read rows (and `scheduled`,
- * which pairs a subtle clock with its timestamp) keep the quiet relative time.
+ * `waiting`, `delegating`, background work), open queued asks, high-priority
+ * agent notices, and unseen completions own the right-edge slot; settled read
+ * rows (and `scheduled`, which pairs a subtle clock with its timestamp) keep
+ * the quiet relative time.
  */
 export function statusIndicatorReplacesMeta(
 	row: CanonicalSessionRow,
@@ -614,6 +751,7 @@ export function statusIndicatorReplacesMeta(
 	if (mark.code !== "approval" && openAskCount(row, openAsks) !== null) {
 		return true;
 	}
+	if (hasUrgentNoticeMark(row, openAsks)) return true;
 	return false;
 }
 
@@ -635,31 +773,59 @@ export function ChatSessionStatus({
 	nowSeconds = Date.now() / 1000,
 	variant = "row",
 	separateDot = false,
+	separateAsks = false,
 }: {
 	row: CanonicalSessionRow;
 	nowSeconds?: number;
 	variant?: SessionStatusVariant;
 	/** The sidebar reserves a trailing slot outside its hover mask. */
 	separateDot?: boolean;
+	/** The caller mounts `ChatAsksOutstanding` beside this badge (e.g. session switcher). */
+	separateAsks?: boolean;
 }) {
 	const mark = sessionStatusMark(row, variant);
 	const { Icon, ink, backgroundWork } = mark;
 	const unreadDot = mark.unreadDot && !separateDot;
-	const spoken = statusSpokenText(row, nowSeconds, mark);
+	const askBadge =
+		variant === "badge" && !separateAsks && hasQueuedAskBadge(row, mark);
+	const urgentBadge =
+		variant === "badge" && !askBadge && hasUrgentNoticeMark(row);
+	const baseSpoken = statusSpokenText(row, nowSeconds, mark);
+	const askCount = askBadge ? openAskCount(row) : null;
+	const spoken = urgentBadge
+		? `${baseSpoken} · ${t("ui.chat.sidebar.row.urgent_notice_aria")}`
+		: askCount !== null
+			? `${baseSpoken}. ${asksOutstandingLabel(askCount)}`
+			: baseSpoken;
 
-	if (Icon === null && !unreadDot && !backgroundWork) {
+	if (
+		Icon === null &&
+		!unreadDot &&
+		!backgroundWork &&
+		!askBadge &&
+		!urgentBadge
+	) {
 		return <span className="sr-only">{spoken}</span>;
 	}
 
 	return (
 		<span className="relative inline-flex shrink-0 items-center gap-1">
-			{(Icon || backgroundWork || !unreadDot) && (
+			{(Icon || backgroundWork || askBadge || urgentBadge || !unreadDot) && (
 				<span className="relative flex size-4 shrink-0 items-center justify-center">
-					{Icon && (
-						<Icon
-							className={cn(variant === "row" ? "size-3.5" : "size-4", ink)}
+					{askBadge ? (
+						<MessageCircleQuestion
+							className="size-4 text-warning forced-colors:text-[CanvasText]"
 							aria-hidden="true"
 						/>
+					) : urgentBadge ? (
+						<PriorityBars priority="high" />
+					) : (
+						Icon && (
+							<Icon
+								className={cn(variant === "row" ? "size-3.5" : "size-4", ink)}
+								aria-hidden="true"
+							/>
+						)
 					)}
 					{backgroundWork && <BackgroundWorkLane />}
 				</span>
@@ -680,7 +846,10 @@ export function ChatSessionStatusBadge({
 	row: CanonicalSessionRow;
 	className?: string;
 }) {
-	const { Icon, ink, unreadDot } = sessionStatusMark(row, "badge");
+	const mark = sessionStatusMark(row, "badge");
+	const { Icon, ink, unreadDot } = mark;
+	const askBadge = hasQueuedAskBadge(row, mark);
+	const urgentBadge = !askBadge && hasUrgentNoticeMark(row);
 	return (
 		<span
 			aria-hidden="true"
@@ -691,8 +860,16 @@ export function ChatSessionStatusBadge({
 			)}
 		>
 			{/* The lane for a picture row sits under the avatar (chat-sidebar), not on this 10px plate. */}
-			{Icon && <Icon className={cn("size-2", ink)} />}
-			{unreadDot && <UnreadDot besideIcon={Boolean(Icon)} />}
+			{askBadge ? (
+				<MessageCircleQuestion className="size-2 text-warning forced-colors:text-[CanvasText]" />
+			) : urgentBadge ? (
+				<PriorityBars priority="high" className="size-2" />
+			) : (
+				Icon && <Icon className={cn("size-2", ink)} />
+			)}
+			{unreadDot && (
+				<UnreadDot besideIcon={Boolean(Icon) || askBadge || urgentBadge} />
+			)}
 		</span>
 	);
 }

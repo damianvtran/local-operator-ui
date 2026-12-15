@@ -356,7 +356,7 @@ export function InlineImageFailure({
 		<div
 			style={boxStyle(box)}
 			className={cn(
-				"flex flex-col items-center justify-center gap-1 break-words bg-media-surface px-2 text-center text-[12px] text-ink-muted",
+				"flex flex-col items-center justify-center gap-1 break-words bg-media-surface px-2 text-center text-meta text-ink-muted",
 				box ? "rounded-md" : "size-full rounded-xs",
 			)}
 			/* The `+N` overlay reads this to step aside to a corner (see
@@ -431,7 +431,7 @@ export function InlineImageOverflow({
 	onOpen?: (button: HTMLButtonElement) => void;
 }) {
 	const badge =
-		"rounded-sm bg-elevated px-2 py-1 font-semibold text-[13px] text-ink";
+		"rounded-sm bg-elevated px-2 py-1 font-semibold text-body-sm text-ink";
 	return (
 		<span
 			aria-hidden={onOpen ? undefined : true}

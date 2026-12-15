@@ -84,7 +84,12 @@ import { DownloadArmer } from "./downloads";
 import type { DriveableView } from "./electron-types";
 import { BrowserHostError } from "./errors";
 import { extensionIdOfUrl, extensionsAdapter } from "./extensions/adapter";
-import { AuthRequests, passkeyPromptProvider } from "./extensions/auth-request";
+import {
+	AuthRequests,
+	inlineAutofillProvider,
+	isInlineMenuDocument,
+	providerDocumentInfo,
+} from "./extensions/auth-request";
 import webStorePreload from "./extensions/chrome-web-store/chrome-web-store.preload.js?asset";
 import { installExtensionDialogs } from "./extensions/dialogs";
 import { ExtensionManager } from "./extensions/manager";
@@ -805,6 +810,10 @@ async function initializeBrowserHost(
 		 * closes, so what lives here is at most one id per LIVE popup window.
 		 */
 		const popupOpener = new Map<number, number>();
+		/** Live child popup windows (`wirePopup`) so `mayPresentExtensionPopup` can
+		 * recognize a focused OAuth/sign-in popup alongside the main window. */
+		const livePopupWindows = new Set<BrowserWindow>();
+		rollback.add(() => livePopupWindows.clear());
 		const downloads = new DownloadArmer({
 			tabForWebContents: (webContentsId) =>
 				registryForDownloads?.byWebContents(webContentsId)?.tabId ?? null,
@@ -1046,6 +1055,35 @@ async function initializeBrowserHost(
 				const frame = contents.mainFrame;
 				return frame.framesInSubtree.some(
 					(child) => child !== frame && isExtensionDocumentUrl(child.url),
+				);
+			},
+			// Committed-tree backstop for inline autofill menus (`menu.html`) so
+			// keyboard-autofill quarantine stays active even if a frame was already
+			// committed before admission tracking saw it.
+			hasInlineMenuFrame: (webContentsId) => {
+				const record = registry.byWebContentsId(webContentsId);
+				const contents = record?.view.webContents as unknown as
+					| Electron.WebContents
+					| undefined;
+				if (!contents || contents.isDestroyed()) return false;
+				const frame = contents.mainFrame;
+				return frame.framesInSubtree.some(
+					(child) => child !== frame && isInlineMenuDocument(child.url),
+				);
+			},
+			// Committed-tree check for inline autofill frames (`menu.html` /
+			// `modal.html`) so frame-less placeholders never conflate passive
+			// `notification.html` with inline autofill UI.
+			hasInlineAutofillFrame: (webContentsId) => {
+				const record = registry.byWebContentsId(webContentsId);
+				const contents = record?.view.webContents as unknown as
+					| Electron.WebContents
+					| undefined;
+				if (!contents || contents.isDestroyed()) return false;
+				const frame = contents.mainFrame;
+				return frame.framesInSubtree.some(
+					(child) =>
+						child !== frame && inlineAutofillProvider(child.url) !== null,
 				);
 			},
 		});
@@ -1512,38 +1550,58 @@ async function initializeBrowserHost(
 					)
 						return;
 					/*
-					 * THE DELIBERATE HUMAN ROUTE, restored (review R5 BLOCKER). A real
-					 * 1Password passkey sign-in starts in the page and shows its prompt in
-					 * this subframe; refusing it outright told the person to open a
-					 * human-owned tab, so a request could not complete where it started.
-					 *
-					 * It is admitted only when EVERY lock holds:
-					 *   - the document is one of the measured prompt documents of a known
-					 *     provider (`passkeyPromptProvider`), never the autofill menu;
-					 *   - that provider is installed, enabled and loaded (`isActive`);
-					 *   - a person has engaged THIS tab with a trusted chrome or page
-					 *     click (`tab-engagement.ts`), which CDP cannot imitate;
-					 *   - the frame is a SUBframe: a provider document as a tab's own
-					 *     document is still refused (it is vault UI, `extension_page`).
-					 * Before that engagement nothing is admitted, so the agent can neither
-					 * read nor drive provider UI it did not cause to exist.
-					 *
-					 * A passive autofill card passes the same locks and is STILL a
-					 * non-event: `admit` records nothing for the generic host document
-					 * that is not corroborated, so it raises no notice, no WAITING row and
-					 * no refusal — the reported bug.
+					 * THE DELIBERATE HUMAN ROUTE, two-tier admission:
+					 *   - Passkey prompt documents (`notification.html`,
+					 *     `universal-sign-on.html`): admitted under tab-level engagement
+					 *     (`engagement.has(tabId)`) or explicit Take Over.
+					 *   - Inline autofill documents (`menu.html`, `modal.html`): admitted
+					 *     ONLY under direct human page interaction
+					 *     (`engagement.hasPageInteraction(tabId)`) or explicit Take Over,
+					 *     and NEVER while an agent actuation or CDP input is in flight.
+					 *     Strictly presence-only: quarantined while visible, never a
+					 *     ceremony request or WAITING row.
+					 *   - Every other extension subframe, and any extension main frame,
+					 *     stays refused.
 					 */
+					const providerDoc = !event.isMainFrame
+						? providerDocumentInfo(event.url)
+						: null;
+					const windowFocused =
+						!options.window.isDestroyed() && options.window.isFocused();
+					const record = registry.get(tabId);
+					const activePresented =
+						registry.activeTab?.tabId === tabId && record?.presented === true;
+					// Close the focus-acquiring click race where Blink focuses `<input>`
+					// and fires `will-frame-navigate` before Electron's `"focus"` event.
+					if (windowFocused && activePresented) engagement.windowFocused(tabId);
+					const takenOverActive =
+						windowFocused &&
+						activePresented &&
+						record !== undefined &&
+						hostForFocus?.presenceController.takenOver(record) === true;
+					const agentActuating =
+						cdp.isDispatchingInput(view.webContents.id) ||
+						hostForFocus?.presenceController.isActuating(tabId) === true;
 					if (
 						!event.isMainFrame &&
-						passkeyPromptProvider(event.url) &&
+						providerDoc &&
 						authRequests.admit({
 							webContentsId: view.webContents.id,
 							tabId,
 							url: event.url,
-							// The person's own engagement of THIS tab: the lock on the
-							// ambiguous document, checked inside `admit` so nothing loads
-							// without it.
-							engaged: engagement.has(tabId),
+							// The person's own engagement of THIS focused, active, presented
+							// tab: the lock on the ambiguous document, checked inside `admit`
+							// so nothing loads while hidden or unfocused (already-open frames
+							// continue across Touch ID / unlock blur via `*Continues`).
+							engaged:
+								(windowFocused && activePresented && engagement.has(tabId)) ||
+								takenOverActive,
+							pageEngaged:
+								(windowFocused &&
+									activePresented &&
+									engagement.hasPageInteraction(tabId)) ||
+								takenOverActive,
+							agentActuating,
 							isInstalled: (id) => extensions.isActive(id),
 							// Tracked so a request cannot end while this frame is still on
 							// its way to committing (review R3).
@@ -1564,14 +1622,22 @@ async function initializeBrowserHost(
 						return;
 					}
 					event.preventDefault();
-					if (passkeyPromptProvider(event.url))
+					if (providerDoc) {
+						const reason = !extensions.isActive(providerDoc.providerId)
+							? "its extension is not installed and loaded"
+							: providerDoc.docClass === "inline_autofill"
+								? agentActuating
+									? "an agent action is in flight on this tab"
+									: "no person has directly interacted with this page"
+								: "no person has engaged this tab";
+						const kind =
+							providerDoc.docClass === "inline_autofill"
+								? "inline autofill frame"
+								: "prompt frame";
 						log(
-							`[browser] tab ${tabId}: refused a password-manager prompt frame (${
-								engagement.has(tabId)
-									? "its extension is not installed and loaded"
-									: "no person has engaged this tab"
-							}); the agent keeps working`,
+							`[browser] tab ${tabId}: refused a password-manager ${kind} (${reason}); the agent keeps working`,
 						);
+					}
 				});
 				return view as unknown as DriveableView;
 			},
@@ -1585,7 +1651,7 @@ async function initializeBrowserHost(
 					lastLayoutActiveTabId = snapshot.activeTabId;
 					humanClipboardActivations.clearAll();
 				}
-				engagement.activated(snapshot.activeTabId);
+				engagement.activated(snapshot.activeTabId, snapshot.presented);
 				addressOverlay?.onLayout(snapshot);
 				approvalsOverlay?.onLayout(snapshot);
 				// A tab that just became the presented one gets its agent pointer, in
@@ -1721,7 +1787,30 @@ async function initializeBrowserHost(
 				window: options.window,
 				show: options.windowShow,
 				backgroundThrottling: options.backgroundThrottling,
-				mayPresentExtensionPopup: () => userTabFocused(),
+				mayPresentExtensionPopup: () => {
+					if (options.windowShow !== "focus") return false;
+					if (userTabFocused()) return true;
+					const active = registry.activeTab;
+					if (
+						!options.window.isDestroyed() &&
+						options.window.isFocused() &&
+						options.window.isVisible() &&
+						active?.owner === "agent" &&
+						active.presented &&
+						!active.view.webContents.isDestroyed() &&
+						!cdp.isDispatchingInput(active.view.webContents.id) &&
+						hostForFocus?.presenceController.isActuating(active.tabId) !==
+							true &&
+						(engagement.hasPageInteraction(active.tabId) ||
+							hostForFocus?.presenceController.takenOver(active) === true ||
+							authRequests.promptPresent(active.view.webContents.id))
+					) {
+						return true;
+					}
+					return [...livePopupWindows].some(
+						(w) => !w.isDestroyed() && w.isVisible() && w.isFocused(),
+					);
+				},
 				root: join(app.getPath("userData"), "browser-extensions"),
 				changed: notifyChanged,
 				confirmInstall: extensionDialogs.confirmInstall,
@@ -2089,6 +2178,7 @@ async function initializeBrowserHost(
 			// shim's "could not complete" band while a real prompt is on screen, and
 			// a passive autofill card never appears here at all.
 			pendingAuthRequest: (tabId) => authRequests.viewForTab(tabId),
+			onAgentActuation: (tabId) => engagement.agentActed(tabId),
 			nativeAuth: nativePasskeyNotice,
 			waitingOnUser: () => heldPopups.entries(),
 			mediaPermission: (tabId) => mediaPermissions.viewFor(tabId),
@@ -2235,7 +2325,12 @@ async function initializeBrowserHost(
 			// to this page; do not leave the agent waiting on it.
 			host.presenceController.arbiter.pointerLostEverywhere();
 		};
+		const onWindowFocus = (): void => {
+			const active = registry.activeTab;
+			engagement.windowFocused(active?.presented ? active.tabId : null);
+		};
 		options.window.on("blur", endEngagementOnBlur);
+		options.window.on("focus", onWindowFocus);
 		options.window.on("closed", resetChordFocus);
 		// A renderer that reloads (HMR, Cmd+R on a non-browser route) or crashes runs
 		// no unmount cleanup, so its `focusout`/`report(false)` never arrives and the
@@ -2273,6 +2368,7 @@ async function initializeBrowserHost(
 			options.window.webContents.removeListener("focus", resetPageFocus);
 			options.window.removeListener("blur", resetMenuShortcutSuppression);
 			options.window.removeListener("blur", endEngagementOnBlur);
+			options.window.removeListener("focus", onWindowFocus);
 			options.window.removeListener("closed", resetChordFocus);
 			options.window.webContents.removeListener(
 				"did-start-navigation",
@@ -2528,6 +2624,11 @@ async function initializeBrowserHost(
 				open: (tabId) => {
 					if (!registry.get(tabId)) return false;
 					registry.activate(tabId);
+					engagement.selected(
+						tabId,
+						true,
+						!options.window.isDestroyed() && options.window.isFocused(),
+					);
 					for (const popup of heldPopups.take(tabId))
 						presentPopupWindow(popup, options.windowShow, {
 							trigger: "popup-attention-open",
@@ -2669,6 +2770,7 @@ async function initializeBrowserHost(
 				detachSessionHandlers();
 				detachClipboardArmObserver();
 				humanClipboardActivations.clearAll();
+				livePopupWindows.clear();
 				// Answers every held camera/microphone callback and drops the notices on
 				// the normal stop too, not only on a failed start (review R2).
 				mediaPermissions.dispose();
@@ -2995,14 +3097,15 @@ async function initializeBrowserHost(
 				// deliver its release (and run the page's click handler) after focus.
 				// Observe both edges here, before the page can request a prompt, and
 				// fence BOTH against CDP input. Never infer authority from DOM events.
+				const presented = registry.get(tabId)?.presented === true;
 				const gesture = {
 					synthetic: cdp.isDispatchingInput(contents.id),
 					primary: mouse.button === "left",
 					windowFocused:
 						!options.window.isDestroyed() && options.window.isFocused(),
 					active: registry.activeTab?.tabId === tabId,
+					presented,
 				};
-				const presented = registry.get(tabId)?.presented === true;
 				// A real human primary click on the presented tab must immediately
 				// disarm any expiring post-agent-click file-chooser intercept timer so
 				// clicking `<input type="file">` is never blocked.
@@ -3359,9 +3462,15 @@ async function initializeBrowserHost(
 				}
 				const record = registry.get(tabId);
 				const owns =
-					host.browserPresentation()?.tabId === tabId &&
+					record === registry.activeTab &&
 					record?.presented === true &&
+					host.browserPresentation()?.tabId === tabId &&
 					browserWindowForeground(options.window);
+				// Fence BOTH page chords and direct human key engagement against ALL
+				// in-flight CDP input so agent `Input.dispatchKeyEvent` (e.g.
+				// Control+Tab, Meta+2, or plain keys) can never fire chrome chords or
+				// forge `trusted: true` tab/page engagement.
+				const dispatchingInput = cdp.isDispatchingInput(contents.id);
 				const handled =
 					dismissNativePasskeyNoticeOnEscape({
 						event,
@@ -3375,13 +3484,29 @@ async function initializeBrowserHost(
 						providerFocused: providerFrameFocused(contents),
 						dismiss: () =>
 							approvalsOverlay?.dismissVisibleNotice(tabId) ?? false,
-					}) || chords.input(event, input, "page", owns);
+					}) ||
+					(!dispatchingInput && chords.input(event, input, "page", owns));
 				contents.setIgnoreMenuShortcuts(handled);
+				if (
+					owns &&
+					input.type === "keyDown" &&
+					!dispatchingInput &&
+					!handled &&
+					!event.defaultPrevented
+				) {
+					engagement.pageKeyPressed(tabId, {
+						synthetic: false,
+						windowFocused:
+							!options.window.isDestroyed() && options.window.isFocused(),
+						active: registry.activeTab?.tabId === tabId,
+						presented: registry.get(tabId)?.presented === true,
+					});
+				}
 				if (
 					owns &&
 					!handled &&
 					!event.defaultPrevented &&
-					!cdp.isDispatchingInput(contents.id) &&
+					!dispatchingInput &&
 					!options.window.isDestroyed() &&
 					options.window.isFocused() &&
 					isHumanClipboardActivationKey(input)
@@ -3580,8 +3705,15 @@ async function initializeBrowserHost(
 			tabId: number,
 		): void {
 			popupChildren.add(child);
-			child.on("closed", () => popupChildren.delete(child));
+			livePopupWindows.add(child);
 			const childContents = child.webContents;
+			extensionsBinding.adapter.addTab(childContents, child);
+			child.on("closed", () => {
+				popupChildren.delete(child);
+				livePopupWindows.delete(child);
+				if (!childContents.isDestroyed())
+					extensionsBinding.adapter.removeTab(childContents);
+			});
 			/**
 			 * Whether this popup has been presented, for the count a refusal raised
 			 * INSIDE it goes on (`opened_tabs.refused`).

@@ -1,4 +1,8 @@
 import { AttachmentsPreview } from "@features/chat/components/attachments-preview";
+import {
+	AudioRecordingWaveform,
+	RecordingPulseDot,
+} from "@features/chat/components/audio-recording-waveform";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { useMessageInput } from "@shared/hooks/use-message-input";
@@ -721,7 +725,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						 * reserved for anything - dictation included. `relative` so the field
 						 * paints above the mention overlay `MentionField` positions under it.
 						 */
-						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[14px] leading-5 text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
+						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-body leading-normal text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
 					/>
 				</MentionField>
 				{/*
@@ -741,39 +745,53 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 					{dictation.isRecording || dictation.isPreparing ? (
 						<>
 							{/*
-							 * THE STRIP: a mark, the state in words, the elapsed reading, then the
-							 * two doors. `aria-live` because the state changes without a press
-							 * (the release confirms, the recorder stops), so a reader that is not
-							 * looking at the row still hears that a take is over.
+							 * THE STRIP: a reduced-motion-safe pulse mark, the state in words,
+							 * the elapsed reading, the live speech waveform while recording,
+							 * then the two doors. `aria-live` sits on the state label so
+							 * preparing -> recording transitions are announced without
+							 * re-reading every elapsed-time tick, and the strip is a `<div>`
+							 * so the `aria-hidden` waveform canvas wrapper is valid HTML.
 							 */}
-							<span
+							<div
 								data-dictation-strip=""
-								aria-live="polite"
 								className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
 							>
+								<RecordingPulseDot preparing={dictation.isPreparing} />
 								<span
-									aria-hidden="true"
+									aria-live="polite"
 									className={cn(
-										"size-2 shrink-0 rounded-full",
-										dictation.isPreparing
-											? "bg-accent"
-											: "animate-pulse bg-danger",
+										"shrink-0 font-medium text-meta-sm",
+										dictation.isPreparing ? "text-ink-muted" : "text-accent",
 									)}
-								/>
-								<span className="shrink-0 font-medium text-meta-sm text-ink">
+								>
 									{dictation.isPreparing
 										? t("ui.chat.composer.starting_recording")
 										: t("ui.chat.composer.placeholder.recording")}
 								</span>
 								{dictation.isRecording && (
-									<span
-										data-dictation-elapsed=""
-										className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
-									>
-										{formatElapsed(dictation.elapsedMs)}
-									</span>
+									<>
+										<span
+											data-dictation-elapsed=""
+											className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
+										>
+											{formatElapsed(dictation.elapsedMs)}
+										</span>
+										<div
+											data-dictation-waveform=""
+											aria-hidden="true"
+											className="min-w-0 flex-1 overflow-hidden px-1"
+										>
+											<AudioRecordingWaveform
+												isRecording={dictation.isRecording}
+												stream={dictation.stream}
+												className="block h-6 w-full text-accent"
+												maxBarHeight={22}
+												barPitch={5}
+											/>
+										</div>
+									</>
 								)}
-							</span>
+							</div>
 							{dictation.isRecording && (
 								<Button
 									variant="ghost"

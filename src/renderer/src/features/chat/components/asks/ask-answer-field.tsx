@@ -9,7 +9,7 @@
  * on 2026-10-07: nobody could tell that typing there was how an "other" answer was
  * given) and asked for an explicit `Other` answer inside the card instead. The end
  * state he named is the shared composer's field - multi-line, paste, attachments,
- * dictation. THIS FIELD IS TEXT-ONLY, and says so, because no RELEASED runtime accepts
+ * dictation. Dictation edits only the text draft; this field still refuses files because no RELEASED runtime accepts
  * an attachment on an ask answer (`answers` is `Record<string, string[]>`; core's
  * `images` key on the answer body, core #2058, is merged to core's main but unreleased
  * as of v0.68.7, and is gated on the owner capability `features.ask_attachments`,
@@ -45,25 +45,29 @@
  * newline - with an IME's composition Enter left alone. Cmd/Ctrl/Alt+Enter commit too,
  * exactly as in the composer (which tests only `shiftKey`), so no chord is a trap. WHAT
  * "commit" means is the card's decision (`onEnter`): send the ask when it is complete,
- * otherwise move on to the next question that still needs an answer. Escape is not
- * handled here at all: it bubbles to the drawer, which collapses it, and the field
- * carries no `aria-label="Message"`, so the app's interrupt ladder (which exempts only
- * the composer) stands down for it.
+ * otherwise move on to the next question that still needs an answer. During a take
+ * the form claims Enter and Escape first. Otherwise Escape bubbles to the drawer.
  *
  * ## It never takes focus by itself
  *
- * Nothing here focuses anything. The card focuses the field only inside the handler of
- * the user's own press on the `Other` row, because the auto-open of the drawer can
- * mount this field over a restored draft and a field that grabbed focus on mount would
- * steal it from whatever the user was doing.
+ * The card can focus the field on a press of Other; the mic can return focus to the
+ * draft. Never autofocus just because an ask appeared or a draft was restored.
  */
 
 import { Textarea } from "@shared/components/ui/textarea";
+import { joinTranscript } from "@shared/hooks/use-message-input";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { type KeyboardEvent, type RefObject, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import {
+	type KeyboardEvent,
+	type RefObject,
+	useContext,
+	useState,
+} from "react";
 import { ASK_ANSWER_MAX_CHARS } from "../../ask-queue";
+import { AskDictation, type AskDictationScope } from "./ask-dictation";
 
 /*
  * THE REFUSAL AND THE LIMIT NOTICE ARE KEYED, resolved at render
@@ -117,6 +121,7 @@ export type AskAnswerFieldProps = {
 	questionId: string;
 	/** Owned by the card, which focuses the field on the user's own press. */
 	fieldRef: RefObject<HTMLTextAreaElement>;
+	dictation: AskDictationScope;
 };
 
 export const AskAnswerField = ({
@@ -128,6 +133,7 @@ export const AskAnswerField = ({
 	placeholder,
 	questionId,
 	fieldRef,
+	dictation,
 }: AskAnswerFieldProps) => {
 	/*
 	 * The refusal is local to the field and clears on the next edit: it describes the
@@ -136,8 +142,11 @@ export const AskAnswerField = ({
 	 */
 	const [refused, setRefused] = useState(false);
 	useI18nLocale();
+	// Standalone, provider-free documents have no account probe. Keep the
+	// typed answer usable there without inventing a second eligibility rule.
+	const client = useContext(QueryClientContext);
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="relative flex min-w-0 flex-col gap-1">
 			<Textarea
 				ref={fieldRef}
 				data-ask-other={questionId}
@@ -214,8 +223,24 @@ export const AskAnswerField = ({
 				 */
 				className={cn(
 					"field-sizing-content max-h-40 min-h-14 rounded-md px-2 py-1.5 text-body",
+					client && "pe-12",
 				)}
 			/>
+			{client && (
+				<AskDictation
+					scope={dictation}
+					fieldRef={fieldRef}
+					disabled={disabled || value.length >= ASK_ANSWER_MAX_CHARS}
+					onTranscript={(text) => {
+						// Programmatic edits bypass the browser's maxLength. Preserve
+						// both the existing draft and the same limit notice as paste.
+						setRefused(false);
+						onChange(
+							joinTranscript(value, text).slice(0, ASK_ANSWER_MAX_CHARS),
+						);
+					}}
+				/>
+			)}
 			{!refused && value.length < ASK_ANSWER_MAX_CHARS ? null : (
 				<output className="block text-ink-muted text-meta">
 					{refused

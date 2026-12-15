@@ -439,7 +439,7 @@ export function TeamBridgeScheduleDialog({
 						)
 					)}
 					{initialBody !== undefined && (
-						<label className="flex flex-col gap-1 text-sm text-ink">
+						<label className="flex flex-col gap-1 text-body-sm text-ink">
 							{t("ui.teamBridge.schedule.edit_body")}
 							<textarea
 								ref={bodyField}
@@ -475,7 +475,7 @@ export function TeamBridgeScheduleDialog({
 							)}
 						</div>
 					)}
-					<label htmlFor={id} className="text-sm text-ink">
+					<label htmlFor={id} className="text-body-sm text-ink">
 						{t("ui.teamBridge.schedule.when")}
 					</label>
 					<input
@@ -491,17 +491,17 @@ export function TeamBridgeScheduleDialog({
 						className={FIELD}
 					/>
 					{!unavailable && (
-						<p id={`${id}-help`} className="text-sm text-ink-muted">
+						<p id={`${id}-help`} className="text-body-sm text-ink-muted">
 							{t("ui.teamBridge.schedule.window")}
 						</p>
 					)}
 					{!unavailable && value && !at && (
-						<p role="alert" className="text-sm text-danger">
+						<p role="alert" className="text-body-sm text-danger">
 							{t("ui.teamBridge.schedule.invalid")}
 						</p>
 					)}
 					{!unavailable && confirming && (
-						<p aria-live="polite" className="text-sm text-ink">
+						<p aria-live="polite" className="text-body-sm text-ink">
 							{t("ui.teamBridge.schedule.confirm", {
 								date: new Intl.DateTimeFormat(locale, {
 									dateStyle: "full",
@@ -710,12 +710,12 @@ export function TeamBridgeScheduledListView({
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.schedule.list")}
 		>
-			<h2 className="text-lg font-medium text-ink">
+			<h2 className="text-heading font-semibold text-ink">
 				{t("ui.teamBridge.schedule.list")}
 			</h2>
 			{state === "ready" &&
 				failedTenants.map((tenant) => (
-					<div key={tenant} role="alert" className="text-sm text-danger">
+					<div key={tenant} role="alert" className="text-body-sm text-danger">
 						<p>
 							{t("ui.teamBridge.schedule.load_failed")}{" "}
 							<span>{organizationNames[tenant]?.trim() || tenant}</span>
@@ -730,7 +730,7 @@ export function TeamBridgeScheduledListView({
 					</div>
 				))}
 			{cancelFailure && (
-				<p role="alert" className="text-sm text-danger">
+				<p role="alert" className="text-body-sm text-danger">
 					{t("ui.teamBridge.schedule.cancel_failed")}
 				</p>
 			)}
@@ -877,19 +877,21 @@ export function TeamBridgeScheduledRow({
 			 * below the card, and keep their own `border-control`.
 			 */
 			<article className="rounded-lg bg-elevated p-3 text-ink">
-				<p className="text-sm text-ink-muted">
+				<p className="text-body-sm text-ink-muted">
 					{new Intl.DateTimeFormat(locale, {
 						dateStyle: "medium",
 						timeStyle: "long",
 					}).format(new Date(message.send_at))}
 				</p>
 				{destination && (
-					<p id={destinationId} className="text-sm text-ink-muted">
+					<p id={destinationId} className="text-body-sm text-ink-muted">
 						{destination}
 					</p>
 				)}
 				{message.body.trim() !== "" && (
-					<TeamBridgeMarkdown>{message.body}</TeamBridgeMarkdown>
+					<TeamBridgeMarkdown className="team-bridge-message-body text-body">
+						{message.body}
+					</TeamBridgeMarkdown>
 				)}
 				{(message.attachments?.length ?? 0) > 0 && (
 					<TeamBridgeScheduledAttachments

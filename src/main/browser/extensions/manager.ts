@@ -1394,13 +1394,19 @@ export class ExtensionManager {
 
 	private presentation(id: string): WindowShow {
 		// Extension startup/background activity never raises a hidden/unfocused
-		// app. A real foreground user action retains the app's own launch policy.
+		// app. A real foreground user action — including inside an authorized
+		// focused OAuth popup window where `mayPresentExtensionPopup()` is true —
+		// retains the app's own launch policy.
 		const mainFocused =
 			this.hooks.window.isFocused() && this.hooks.window.isVisible();
 		const own = this.windows.get(id);
 		const ownFocused =
 			!!own && !own.isDestroyed() && own.isFocused() && own.isVisible();
-		return mainFocused || ownFocused ? this.hooks.show : "never";
+		const popupAuthorized =
+			this.hooks.show === "focus" && this.hooks.mayPresentExtensionPopup();
+		return mainFocused || ownFocused || popupAuthorized
+			? this.hooks.show
+			: "never";
 	}
 
 	async dispose(): Promise<void> {

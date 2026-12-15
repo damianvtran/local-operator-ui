@@ -145,6 +145,44 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Selectable UI and reading webfonts (SIL Open Font License 1.1)
+
+Bundled at `src/renderer/src/assets/fonts/` as variable WOFF2 subsets and declared in
+that directory's `fonts.css` for the user-selectable UI/reading font picker in
+Settings -> Appearance (`--font-sans`; `System` remains the default). All five
+families are redistributed unmodified from their pinned Fontsource Google Fonts
+packages under the SIL Open Font License, Version 1.1 (copied verbatim in the
+`Geist Mono — SIL Open Font License 1.1` section above; also at
+https://openfontlicense.org). None of the five distributed OFL 1.1 licence headers
+declares a Reserved Font Name.
+
+- **Inter** (`"Inter Variable"`, `inter-*-opsz-{normal,italic}.woff2`, 8 files):
+  `@fontsource-variable/inter` 5.3.2 (Google Fonts v21, upstream
+  https://github.com/rsms/inter).
+  Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter).
+  No Reserved Font Name declared.
+- **Geist** (`"Geist Variable"`, `geist-*-wght-{normal,italic}.woff2`, 8 files):
+  `@fontsource-variable/geist` 5.3.1 (Google Fonts v5, upstream
+  https://github.com/vercel/geist-font).
+  Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font).
+  No Reserved Font Name declared.
+- **IBM Plex Sans** (`"IBM Plex Sans Variable"`, `ibm-plex-sans-*-wght-{normal,italic}.woff2`, 8 files):
+  `@fontsource-variable/ibm-plex-sans` 5.3.1 (Google Fonts v23, upstream
+  https://github.com/IBM/plex via https://github.com/google/fonts).
+  Copyright 2019 IBM Corp. All rights reserved.
+  No Reserved Font Name declared.
+- **Atkinson Hyperlegible Next** (`"Atkinson Hyperlegible Next Variable"`, `atkinson-hyperlegible-next-*-wght-{normal,italic}.woff2`, 4 files):
+  `@fontsource-variable/atkinson-hyperlegible-next` 5.3.1 (Google Fonts v7, upstream
+  https://github.com/googlefonts/atkinson-hyperlegible-next).
+  Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
+  (https://github.com/googlefonts/atkinson-hyperlegible-next).
+  No Reserved Font Name declared.
+- **Literata** (`"Literata Variable"`, `literata-*-opsz-{normal,italic}.woff2`, 8 files):
+  `@fontsource-variable/literata` 5.3.1 (Google Fonts v40, upstream
+  https://github.com/googlefonts/literata).
+  Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata).
+  No Reserved Font Name declared.
+
 ## xterm.js — `@xterm/xterm`, `@xterm/addon-unicode11`, `@xterm/headless`
 
 Bundled into the application by the console pane: `@xterm/xterm` renders the pane's mirror

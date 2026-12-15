@@ -33,7 +33,10 @@ import {
 	backendErrorKind,
 	retryDesktopQuery,
 } from "@shared/api/local-operator/backend-error";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	DesktopControlError,
+	desktopResult,
+} from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -67,9 +70,24 @@ export const codeRequestsKeys = {
 
 // Follow the lifetime of this client's session query, including remounts, but
 // never carry a watermark or a refusal across cache eviction or client changes.
-const feedRevisions = new WeakMap<object, number>();
+type LedgerFrame = {
+	revision: number;
+	resetFrom?: number;
+} & ({ resetPending: true; resetCeiling: number } | { resetPending?: false });
+const feedRevisions = new WeakMap<object, LedgerFrame>();
 const refusedReads = new WeakSet<object>();
 const LEDGER_STALE_MS = 10_000;
+
+// A deleted session invalidates both cached listings just like lost access.
+// A bare 404 can instead mean an older backend without the route.
+function readRefused(error: unknown): boolean {
+	return (
+		backendErrorKind(error) === "unauthorized" ||
+		(error instanceof DesktopControlError &&
+			error.status === 404 &&
+			error.code === "session_not_found")
+	);
+}
 
 export type CodeRequestsPoll = {
 	/**
@@ -239,6 +257,7 @@ export function useCodeRequestsQuery(
 			subscribed: enabled,
 			queryFn: async ({ signal }) => {
 				const entry = ledger();
+				const frame = entry && feedRevisions.get(entry);
 				try {
 					const data = await desktopResult<DesktopCodeRequestsList>(
 						{
@@ -254,19 +273,31 @@ export function useCodeRequestsQuery(
 						(data.session_id == null || data.session_id === sessionId)
 					) {
 						refusedReads.delete(entry);
+						// Removing the last row unlinks the index. Only an empty full
+						// read started after that zero frame can retire the watermark:
+						// not a joined first GET or an answer overtaken by a new frame.
+						// A refreshing scan still holds the chip until it settles.
+						if (
+							frame?.resetPending &&
+							feedRevisions.get(entry) === frame &&
+							!data.summary_only
+						) {
+							feedRevisions.set(
+								entry,
+								data.revision === 0 && data.rows?.length === 0
+									? { revision: 0, resetFrom: frame.resetCeiling }
+									: { revision: frame.revision },
+							);
+						}
 					}
 					return data;
 				} catch (error) {
 					// A retry clears failureReason; don't resurrect the preceding
 					// successful read until the desktop accepts a new one.
-					if (
-						entry &&
-						!signal.aborted &&
-						backendErrorKind(error) === "unauthorized"
-					) {
+					if (entry && !signal.aborted && readRefused(error)) {
 						refusedReads.add(entry);
 						if (summaryOnly && sessionId) {
-							// Session access was refused. A later compact success
+							// The session is unavailable. A later compact success
 							// cannot vouch for cached detail omitted from that sample.
 							// Expire it without starting a read until there is demand.
 							const full = client
@@ -309,10 +340,11 @@ export function useCodeRequestsQuery(
 		enabled,
 		query,
 		available: capable && provided,
-		feedRevision: entry && feedRevisions.get(entry),
+		// A display snapshot must expire with this session's cache entry too.
+		ledgerIdentity: entry,
+		feed: entry && feedRevisions.get(entry),
 		refused:
-			backendErrorKind(query.failureReason) === "unauthorized" ||
-			(entry && refusedReads.has(entry)),
+			readRefused(query.failureReason) || (entry && refusedReads.has(entry)),
 		stale: useCallback(() => entry?.isStaleByTime(LEDGER_STALE_MS), [entry]),
 	};
 }
@@ -360,10 +392,32 @@ function useCodeRequestsFeedInvalidation(sessionId: string | null) {
 			.getQueryCache()
 			.get(hashKey(codeRequestsKeys.session(sessionId)));
 		if (full) {
-			feedRevisions.set(
-				full,
-				Math.max(feedRevisions.get(full) ?? 0, next.revision),
+			const revision = Math.max(
+				feedRevisions.get(full)?.revision ?? 0,
+				next.revision,
 			);
+			if (next.revision === 0) {
+				// Zero can be the first frame after both GETs. Snapshot their
+				// revisions before invalidation: a failed compact read keeps its
+				// old sample, but a later reply must not raise the reset ceiling.
+				const cachedRevision = (key: readonly string[]) => {
+					const data = queryClient.getQueryData<DesktopCodeRequestsList>(key);
+					if (data?.session_id != null && data.session_id !== sessionId)
+						return 0;
+					return data?.revision ?? 0;
+				};
+				feedRevisions.set(full, {
+					revision,
+					resetPending: true,
+					resetCeiling: Math.max(
+						revision,
+						cachedRevision(codeRequestsKeys.session(sessionId)),
+						cachedRevision(codeRequestsKeys.sessionSummary(sessionId)),
+					),
+				});
+			} else {
+				feedRevisions.set(full, { revision });
+			}
 		}
 		void queryClient.invalidateQueries({
 			queryKey: codeRequestsKeys.session(sessionId),

@@ -39,6 +39,8 @@ const dom = new JSDOM("<!doctype html>", {
 const { window } = dom;
 const originals = new Map();
 const shims = {
+	// The pending echo's active tick queries by id. Fixture ids are selector-safe.
+	CSS: globalThis.CSS?.escape ? globalThis.CSS : { escape: String },
 	window,
 	document: window.document,
 	HTMLElement: window.HTMLElement,
@@ -323,6 +325,40 @@ test("a pinned return writes nothing and stays at the tail", () => {
 	assert.deepEqual(writes, [], "the tail is the scroller's own default");
 	assert.equal(mounted.scroller?.scrollTop, 0);
 	mounted.unmount();
+});
+
+test("a scrolled reader returns after the pending followup's floor is restored", (t) => {
+	setup({ scroll: -300, rows: [["user:1", -40]] });
+	const echo = { ...userRecord("followup"), local: true, provisional: true };
+	const sent = [...RECORDS, echo];
+	const first = mount();
+	first.confirm(sent);
+	first.unmount();
+	writePaint("s1", { transcript: transcriptOf(sent), busy: true });
+	const paint = readPaint("s1");
+	assert.equal(paint.scroll.pinned, false);
+	// In the reversed scroller the room below the saved row changes its top.
+	// Measuring before the floor comes back would restore just -100, not -300.
+	const proto = window.HTMLElement.prototype;
+	const original = proto.getBoundingClientRect;
+	t.mock.method(proto, "getBoundingClientRect", function () {
+		if (this.dataset.recordId === "user:1") {
+			const content = this.closest("[data-lo-transcript-content]");
+			return rect(content.style.minHeight ? -340 : -140, 60);
+		}
+		return original.call(this);
+	});
+	initialScroll = 0;
+	writes.length = 0;
+	const back = mount({
+		records: paint.transcript.records,
+		restoredScroll: paint.scroll,
+		stale: true,
+	});
+	t.after(back.unmount);
+	assert.deepEqual(writes, [-300]);
+	back.confirm([...RECORDS, userRecord(echo.id), answerRecord("short")]);
+	assert.deepEqual(writes, [-300], "acknowledgement does not repin");
 });
 
 test("a row the transcript no longer holds falls back to the tail", () => {

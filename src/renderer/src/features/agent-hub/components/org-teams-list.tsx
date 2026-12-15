@@ -19,13 +19,14 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { hubDisplayName } from "../display-name";
+import { orgTeamDisplayName } from "../display-name";
 import { useOrgTeamsQuery } from "../hooks/use-org-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { orgRefusalFromError } from "../org-access";
 import { DirectorySearch, galleryGrid } from "./hub-directory";
 import { matchingTeams } from "./team-directory";
 import { TeamGalleryItem } from "./team-gallery-item";
+import { buildOrgTeamCatalogue } from "./team-roster-tree";
 
 /**
  * The treatment actions this surface can HONOUR, and nothing else.
@@ -112,7 +113,8 @@ export const OrgTeamsList: React.FC<{
 	const [reauthenticating, setReauthenticating] = useState(false);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const [search, setSearch] = useState("");
-	const visibleTeams = matchingTeams(teams, search);
+	const orgCatalogue = useMemo(() => buildOrgTeamCatalogue(teams), [teams]);
+	const visibleTeams = matchingTeams(teams, search, "org");
 
 	/*
 	 * A CODED pull refusal renders through the same treatment table the publish
@@ -137,7 +139,9 @@ export const OrgTeamsList: React.FC<{
 			// `surface: "pull"`: the table is shared with the publish dialog, and its
 			// verb-bearing bodies must name the act this surface performed (C7).
 			{
-				name: failed?.name ?? t("ui.hub.teams.unnamed_team"),
+				name: failed
+					? orgTeamDisplayName(failed)
+					: t("ui.hub.teams.unnamed_team"),
 				hubAgentId: null,
 				surface: "pull",
 			},
@@ -176,7 +180,7 @@ export const OrgTeamsList: React.FC<{
 		setFailedTeamId(null);
 		setPullingTeamId(team.id);
 		pull.mutate(
-			{ teamId: team.id, tenantId, name: team.name },
+			{ teamId: team.id, tenantId, name: team.name, label: team.label },
 			{
 				onSettled: () => setPullingTeamId(null),
 				onError: () => setFailedTeamId(team.id),
@@ -362,7 +366,7 @@ export const OrgTeamsList: React.FC<{
 						<li key={team.id} className="min-w-0">
 							<TeamGalleryItem
 								team={team}
-								catalogueTeams={teams}
+								orgCatalogue={orgCatalogue}
 								actions={
 									<Button
 										ref={(node) => {
@@ -375,12 +379,10 @@ export const OrgTeamsList: React.FC<{
 										disabled={pull.isPending}
 										aria-busy={pullingTeamId === team.id}
 										/*
-										 * The accessible name is a sentence this surface writes about the team, so
-										 * it paints the derived form like every other one (agent review round 1,
-										 * m4); the node's IDENTITY stays the hub's id.
+										 * Match the tile's display name; the node's identity stays the hub's id.
 										 */
 										aria-label={t("ui.hub.pages.teams.add_named", {
-											name: hubDisplayName(team.name),
+											name: orgTeamDisplayName(team),
 										})}
 									>
 										{pullingTeamId === team.id
@@ -404,7 +406,7 @@ export const OrgTeamsList: React.FC<{
 												{pullTreatment?.body ??
 													pull.error?.message ??
 													t("ui.hub.teams.pull_failed", {
-														name: hubDisplayName(team.name),
+														name: orgTeamDisplayName(team),
 													})}
 											</output>
 											{pullTreatment?.actions

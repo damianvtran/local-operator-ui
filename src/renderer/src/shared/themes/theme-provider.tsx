@@ -5,6 +5,8 @@ import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { FC, ReactNode } from "react";
 import { useLayoutEffect } from "react";
 import { applyAppearance } from "./appearance";
+import { applyFontFamilyToDocument } from "./font-family";
+import { applyFontScaleToDocument } from "./font-scale";
 import { useSavedAppearance } from "./use-resolved-appearance";
 
 /**
@@ -34,6 +36,26 @@ export const ThemeProvider: FC<ThemeProviderProps> = ({ children }) => {
 	 */
 	const { appearance, resolved, savedPalette, savedBase } =
 		useSavedAppearance();
+	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
+
+	/*
+	 * Publish the font scale in its own layout effect so slider adjustments
+	 * update `--lo-font-scale` / `data-font-scale` synchronously without
+	 * triggering window-chrome colour reporting or glass scheme sync.
+	 */
+	useLayoutEffect(() => {
+		applyFontScaleToDocument(fontScale);
+	}, [fontScale]);
+
+	/*
+	 * Publish the UI/reading font family in its own layout effect so switching
+	 * faces updates `--font-sans` / `data-font-family` synchronously without
+	 * re-running theme composition, chrome reporting, or font-scale writes.
+	 */
+	useLayoutEffect(() => {
+		applyFontFamilyToDocument(fontFamily);
+	}, [fontFamily]);
 
 	/*
 	 * Publish the theme id to the document element on mount and on every
@@ -77,5 +99,4 @@ export const ThemeProvider: FC<ThemeProviderProps> = ({ children }) => {
  * comparing profiles still lands on the same statement: on the identity path
  * `resolved.muiTheme` is the prebuilt `getTheme(...)` object and `resolved.id`
  * the built-in id, so this provider renders exactly what it rendered before the
- * engine existed. `useUiPreferencesStore` is imported for that reason only. */
-void useUiPreferencesStore;
+ * engine existed. */

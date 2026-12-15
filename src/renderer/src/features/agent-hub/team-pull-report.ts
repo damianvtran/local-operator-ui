@@ -1,5 +1,5 @@
 import { t } from "../../../../i18n";
-import { hubDisplayName } from "./display-name";
+import { orgTeamDisplayName } from "./display-name";
 
 /**
  * What one team pull reports, from the WIRE's own fields.
@@ -47,6 +47,7 @@ export const describePulledTeam = (
 		| { name?: string; renamed_from?: string; invalid_name?: unknown }
 		| undefined,
 	requestedName?: string,
+	requestedLabel?: string,
 ): TeamPullReport => {
 	const storedName = stored?.name?.trim() || requestedName?.trim() || "Team";
 	const publishedName = stored?.renamed_from?.trim() || null;
@@ -73,7 +74,12 @@ export const describePulledTeam = (
 	return {
 		level: "success",
 		message: t("ui.hub.pages.teams.added", {
-			name: hubDisplayName(storedName),
+			// A different stored key must not inherit the requested team's label.
+			name: orgTeamDisplayName({
+				name: storedName,
+				label:
+					storedName === requestedName?.trim() ? requestedLabel : undefined,
+			}),
 		}),
 	};
 };

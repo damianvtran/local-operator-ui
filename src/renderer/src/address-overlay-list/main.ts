@@ -42,6 +42,7 @@ interface Model {
 				text: string;
 		  };
 	theme: Record<string, string>;
+	fontScale?: number;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -156,6 +157,20 @@ export function apply(model: Model): ReturnType<typeof measure> {
 			document.documentElement.style.setProperty(variable, value);
 		}
 	}
+	const rawScale = model.fontScale;
+	const safeScale =
+		typeof rawScale === "number" && Number.isFinite(rawScale)
+			? Number(
+					(
+						Math.round(Math.min(1.35, Math.max(0.85, rawScale)) * 20) / 20
+					).toFixed(2),
+				)
+			: 1;
+	document.documentElement.style.setProperty(
+		"--lo-font-scale",
+		String(safeScale),
+	);
+	document.documentElement.dataset.fontScale = String(safeScale);
 
 	label.textContent = model.label;
 	// The paint box is main's rectangle, but the LAYOUT height is the model's: a

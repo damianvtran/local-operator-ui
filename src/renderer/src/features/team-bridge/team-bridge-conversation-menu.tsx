@@ -551,11 +551,11 @@ export function TeamBridgeMenuConfirmDialog({
 		>
 			<DialogContent className="gap-4" closeDisabled={pending}>
 				<DialogTitle>{copy?.title}</DialogTitle>
-				<DialogDescription className="text-[13px] text-ink-muted">
+				<DialogDescription className="text-body-sm text-ink-muted">
 					{copy?.body}
 				</DialogDescription>
 				{error && (
-					<p role="alert" className="text-[12px] text-danger">
+					<p role="alert" className="text-meta text-danger">
 						{error === "not_in_general"
 							? t("ui.teamBridge.conversation_menu.error.not_in_general", {
 									channel: isolateLtr("#general"),

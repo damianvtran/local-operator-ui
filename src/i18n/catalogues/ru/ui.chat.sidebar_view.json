@@ -12,6 +12,8 @@
 	"ui.chat.sidebar_view.one_list": "Одним списком",
 	"ui.chat.sidebar_view.order_by": "Сортировать по",
 	"ui.chat.sidebar_view.section.agents": "Агенты",
+	"ui.chat.sidebar_view.section.needs_you": "Ждут вас",
+	"ui.chat.sidebar_view.section.needs_you_count": "{count, plural, one {Ждут вас, {count, number, ::group-off} чат} few {Ждут вас, {count, number, ::group-off} чата} many {Ждут вас, {count, number, ::group-off} чатов} other {Ждут вас, {count, number, ::group-off} чата}}",
 	"ui.chat.sidebar_view.section.older": "Раньше",
 	"ui.chat.sidebar_view.section.pinned": "Закреплённые",
 	"ui.chat.sidebar_view.section.running": "В работе",

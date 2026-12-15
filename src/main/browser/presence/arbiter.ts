@@ -496,6 +496,14 @@ export class HumanArbiter {
 		};
 	}
 
+	/** Whether an authorized agent actuation dispatch is currently in flight on
+	 * this tab's current owner generation. */
+	isActuating(tabId: number): boolean {
+		const state = this.tabs.get(tabId);
+		const press = state && this.attribution(tabId, state);
+		return (press?.dispatches ?? 0) > 0;
+	}
+
 	/**
 	 * Whether something the page does NOW is the person's doing rather than the
 	 * agent's. The caller first checks Take over against the current owner.

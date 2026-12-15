@@ -69,6 +69,7 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	define: { "import.meta.env": "{}" },
 	jsx: "automatic",
 	/*
 	 * EVERYTHING IS BUNDLED EXCEPT THE REACT FAMILY. The drawer reads the shared

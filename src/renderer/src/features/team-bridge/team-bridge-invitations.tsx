@@ -214,12 +214,12 @@ export function TeamBridgeInvitationsView({
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.invitations.title")}
 		>
-			<h2 className="text-lg font-medium text-ink">
+			<h2 className="text-heading font-semibold text-ink">
 				{t("ui.teamBridge.invitations.title")}
 			</h2>
 			{hasHumanInvitations && (
 				<div className="flex flex-col gap-2">
-					<h3 className="text-sm font-medium text-ink">
+					<h3 className="text-body-sm font-medium text-ink">
 						{t("ui.teamBridge.invitations.for_you")}
 					</h3>
 					<ul className="flex flex-col gap-1">
@@ -230,7 +230,7 @@ export function TeamBridgeInvitationsView({
 								<li key={`${row.tenant_id}:${row.id}`}>
 									<button
 										type="button"
-										className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm text-ink hover:bg-row-hover"
+										className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-body-sm text-ink hover:bg-row-hover"
 										onClick={() => onOpenHuman?.(row)}
 									>
 										<Kind
@@ -244,12 +244,12 @@ export function TeamBridgeInvitationsView({
 													t("ui.teamBridge.list.untitled")}
 											</span>
 											{organization && (
-												<span className="truncate text-xs text-ink-muted">
+												<span className="truncate text-meta text-ink-muted">
 													{organization}
 												</span>
 											)}
 										</span>
-										<span className="shrink-0 text-xs text-ink-muted">
+										<span className="shrink-0 text-meta text-ink-muted">
 											{t("ui.teamBridge.scope.invited")}
 										</span>
 									</button>
@@ -260,13 +260,13 @@ export function TeamBridgeInvitationsView({
 				</div>
 			)}
 			{showAgentConsent && (
-				<p className="max-w-prose text-sm text-ink-muted">
+				<p className="max-w-prose text-body-sm text-ink-muted">
 					{t(TEAM_BRIDGE_AGENT_PARTICIPATION_CONSENT_KEY)}
 				</p>
 			)}
 			{/* Disabled answers state their reason once, not per card (design D6). */}
 			{readOnly && invitations.length > 0 && (
-				<p className="max-w-prose text-sm text-ink-muted">
+				<p className="max-w-prose text-body-sm text-ink-muted">
 					{t("ui.teamBridge.invitations.read_only")}
 				</p>
 			)}
@@ -278,7 +278,7 @@ export function TeamBridgeInvitationsView({
 				invitations.length === 0 &&
 				!hasHumanInvitations ? (
 				<div role="alert" className="flex flex-col items-start gap-2">
-					<p className="text-sm text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{t("ui.teamBridge.invitations.load_failed")}
 					</p>
 					{onRetry && (
@@ -289,7 +289,7 @@ export function TeamBridgeInvitationsView({
 				</div>
 			) : invitations.length === 0 ? (
 				!hasHumanInvitations && (
-					<p className="text-sm text-ink-muted">
+					<p className="text-body-sm text-ink-muted">
 						{humanInvitations === undefined
 							? t("ui.teamBridge.invitations.empty")
 							: t("ui.teamBridge.invitations.none_waiting")}
@@ -354,7 +354,7 @@ function TeamBridgeInvitationRow({
 		(failed !== null && invitationRetryable(failed));
 	return (
 		<li className="flex flex-col gap-1.5 rounded-lg bg-elevated p-3 text-ink">
-			<p className="flex min-w-0 items-center gap-2 text-sm font-medium">
+			<p className="flex min-w-0 items-center gap-2 text-body-sm font-medium">
 				<Icon size={14} aria-hidden="true" className="shrink-0 text-ink-dim" />
 				<span className="truncate">
 					{invitation.conversationName ?? t("ui.teamBridge.list.untitled")}
@@ -365,7 +365,7 @@ function TeamBridgeInvitationRow({
 					</span>
 				)}
 			</p>
-			<p className="text-sm text-ink-muted">
+			<p className="text-body-sm text-ink-muted">
 				{t(
 					"ui.teamBridge.invitations.agent_line",
 					agent
@@ -410,13 +410,13 @@ function TeamBridgeInvitationRow({
 					<p
 						role="alert"
 						title={invitationFailureCopy(failed)}
-						className="min-w-0 flex-1 truncate text-sm text-danger"
+						className="min-w-0 flex-1 truncate text-body-sm text-danger"
 					>
 						{invitationFailureCopy(failed)}
 					</p>
 				)}
 				{state.phase === "done" && (
-					<p aria-live="polite" className="text-sm text-ink-muted">
+					<p aria-live="polite" className="text-body-sm text-ink-muted">
 						{state.decision === "accept"
 							? agent
 								? t("ui.teamBridge.invitations.accepted", { agent })

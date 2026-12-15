@@ -152,14 +152,14 @@ export const CommunityJoinDialogView: FC<{
 								: t("ui.community.join.step2.label")}
 						</p>
 					)}
-					<DialogTitle className="text-[16px] font-medium">
+					<DialogTitle className="text-heading font-medium">
 						{reaccept
 							? t("ui.community.join.reaccept.title")
 							: step === 1
 								? t("ui.community.join.step1.title", { community })
 								: t("ui.community.join.step2.title")}
 					</DialogTitle>
-					<DialogDescription className="text-[13px] text-ink-muted">
+					<DialogDescription className="text-body-sm text-ink-muted">
 						{reaccept
 							? t("ui.community.join.reaccept.body", { community })
 							: step === 1
@@ -214,7 +214,7 @@ export const CommunityJoinDialogView: FC<{
 							/>
 							<label
 								htmlFor={checkboxId}
-								className="text-[13px] leading-relaxed text-ink"
+								className="text-body-sm leading-relaxed text-ink"
 							>
 								{t("ui.community.join.agree", { version })}
 							</label>
@@ -298,7 +298,7 @@ const GuidelinesStep: FC<{ bootstrap: CommunityBootstrap }> = ({
 }) => (
 	<div className="flex flex-col gap-3">
 		<div className="flex items-center gap-2">
-			<span className="text-[13px] font-medium text-ink">
+			<span className="text-body-sm font-medium text-ink">
 				{t("ui.community.join.guidelines.heading")}
 			</span>
 			<span className="rounded-sm border border-hairline px-1.5 font-mono text-mono-sm text-ink-muted">
@@ -310,15 +310,15 @@ const GuidelinesStep: FC<{ bootstrap: CommunityBootstrap }> = ({
 			// Focusable so a keyboard reader can scroll the rules (D2).
 			// biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll region must take focus to scroll by keyboard.
 			tabIndex={0}
-			className="max-h-[220px] overflow-y-auto rounded-md border border-hairline bg-sunken px-3 py-2 text-[13px]"
+			className="max-h-[220px] overflow-y-auto rounded-md border border-hairline bg-sunken px-3 py-2 text-body-sm"
 		>
 			<TeamBridgeMarkdown>{bootstrap.guidelines.text}</TeamBridgeMarkdown>
 		</div>
 		<Alert variant="info" icon={<ShieldCheck size={15} aria-hidden="true" />}>
-			<p className="text-[13px] font-medium text-ink">
+			<p className="text-body-sm font-medium text-ink">
 				{t("ui.community.join.disclosure.title")}
 			</p>
-			<AlertDescription className="text-[13px]">
+			<AlertDescription className="text-body-sm">
 				{t("ui.community.join.disclosure.body")}
 			</AlertDescription>
 		</Alert>
@@ -342,7 +342,7 @@ const ProfileStep: FC<{ selfName: string | null }> = ({ selfName }) => {
 				>
 					{initialsFor(name)}
 				</span>
-				<span className="min-w-0 truncate text-[14px] font-medium text-ink">
+				<span className="min-w-0 truncate text-body-sm font-medium text-ink">
 					{name}
 				</span>
 			</div>
@@ -351,7 +351,7 @@ const ProfileStep: FC<{ selfName: string | null }> = ({ selfName }) => {
 					<p className="text-meta-sm text-ink-dim">
 						{t("ui.community.join.preview.name_avatar")}
 					</p>
-					<p className="text-[13px] text-ink">
+					<p className="text-body-sm text-ink">
 						{t("ui.community.join.preview.always_shown")}
 					</p>
 				</div>

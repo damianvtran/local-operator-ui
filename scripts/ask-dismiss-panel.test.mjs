@@ -79,6 +79,7 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	define: { "import.meta.env": "{}" },
 	write: false,
 	mainFields: ["module", "main"],
 	conditions: ["import"],

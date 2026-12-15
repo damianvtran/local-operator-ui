@@ -250,6 +250,7 @@ for (const format of ["cjs", "esm"]) {
 				return parent;
 			}
 		};
+		rig.electron.BaseWindow = rig.electron.BrowserWindow;
 		rig.electron.webContents.fromId = (id) => (id === tab.id ? tab : undefined);
 		rig.instance.addTab(tab, parent);
 		rig.ses.extensions.emit("extension-loaded", {}, rig.extension);
@@ -823,5 +824,179 @@ for (const format of ["cjs", "esm"]) {
 		answer(true);
 		assert.equal(await connecting, undefined);
 		assert.equal(rig.hostAccess(), 0);
+	});
+
+	test(`${format}: background addTab re-entrancy preserves active tab, multi-window onActivated is window-scoped, and removeWindow/removeTab recover lastFocusedWindowId`, async () => {
+		const activatedBroadcasts = [];
+		const makeWindow = (id) => {
+			let destroyed = false;
+			return Object.assign(new EventEmitter(), {
+				id,
+				isDestroyed: () => destroyed,
+				destroy() {
+					destroyed = true;
+				},
+				close() {
+					destroyed = true;
+				},
+				isFocused: () => !destroyed,
+				getSize: () => [1280, 720],
+				getBounds: () => ({ x: 0, y: 0, width: 1280, height: 720 }),
+				getPosition: () => [0, 0],
+				isAlwaysOnTop: () => false,
+				isFullScreen: () => false,
+				isMinimized: () => false,
+				isMaximized: () => false,
+			});
+		};
+		const makeTab = (id, url, ses) => {
+			let destroyed = false;
+			return Object.assign(new EventEmitter(), {
+				id,
+				session: ses,
+				isDestroyed: () => destroyed,
+				destroy() {
+					destroyed = true;
+				},
+				isCurrentlyAudible: () => false,
+				isLoading: () => false,
+				getTitle: () => `Tab ${id}`,
+				getURL: () => url,
+				getType: () => "window",
+			});
+		};
+		const mainWin = makeWindow(100);
+		const popupWin = makeWindow(200);
+		let currentActiveMainTab;
+		const ref = { instance: null };
+		const rig = await adapter(format, undefined, ["tabs"], {
+			// Mirrors `adapter.ts` selectTab: popup windows are ignored; background
+			// agent tabs in mainWin re-entrantly restore the real active tab.
+			selectTab: (contents, win) => {
+				if (win && win !== mainWin) return;
+				if (contents.id !== currentActiveMainTab.id) {
+					ref.instance.selectTab(currentActiveMainTab);
+				}
+			},
+			removeWindow: () => {},
+		});
+		const { instance } = rig;
+		ref.instance = instance;
+		const userTab1 = makeTab(10, "https://user1.example/", rig.ses);
+		const userTab2 = makeTab(11, "https://user2.example/", rig.ses);
+		const bgAgentTab = makeTab(12, "https://agent.example/", rig.ses);
+		const popupTab = makeTab(20, "https://oauth.example/", rig.ses);
+		currentActiveMainTab = userTab1;
+		const allTabs = [userTab1, userTab2, bgAgentTab, popupTab];
+		rig.electron.BrowserWindow = {
+			getAllWindows() {
+				return [mainWin, popupWin].filter((w) => !w.isDestroyed());
+			},
+			getFocusedWindow() {
+				return mainWin;
+			},
+			fromWebContents(wc) {
+				return wc === popupTab ? popupWin : mainWin;
+			},
+		};
+		rig.electron.BaseWindow = rig.electron.BrowserWindow;
+		rig.electron.webContents.fromId = (id) =>
+			allTabs.find((t) => t.id === id && !t.isDestroyed());
+		const origBroadcast = instance.ctx.router.broadcastEvent.bind(
+			instance.ctx.router,
+		);
+		instance.ctx.router.broadcastEvent = (name, ...args) => {
+			if (name === "tabs.onActivated") activatedBroadcasts.push(args[0]);
+			return origBroadcast(name, ...args);
+		};
+		const queryTabs = (queryInfo) =>
+			rig.handlers.handlers.get("crx-msg")(
+				{
+					type: "frame",
+					sender: {
+						session: rig.ses,
+						getURL: () => `${rig.extension.url}popup/index.html`,
+					},
+					senderFrame: { url: `${rig.extension.url}popup/index.html` },
+				},
+				extensionId,
+				"tabs.query",
+				queryInfo,
+			);
+
+		// 1. Add userTab1 as the active tab of mainWin, then add a background agent tab.
+		instance.addTab(userTab1, mainWin);
+		activatedBroadcasts.length = 0;
+		instance.addTab(bgAgentTab, mainWin);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(userTab1.id)?.active,
+			true,
+			"userTab1 remains active after background agent addTab",
+		);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(bgAgentTab.id)?.active,
+			false,
+			"background agent tab is NOT marked active in tabDetailsCache",
+		);
+		assert.equal(
+			activatedBroadcasts.some((evt) => evt.tabId === bgAgentTab.id),
+			false,
+			"no stale tabs.onActivated broadcast for rejected background tab",
+		);
+		const activeAfterBg = await queryTabs({ active: true });
+		assert.deepEqual(
+			Array.from(activeAfterBg, (t) => t.id),
+			[userTab1.id],
+		);
+
+		// 2. Add a popup window tab and activate userTab2 in mainWin: popupTab stays active in its own window.
+		instance.addTab(popupTab, popupWin);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(popupTab.id)?.active,
+			true,
+		);
+		instance.addTab(userTab2, mainWin);
+		currentActiveMainTab = userTab2;
+		instance.selectTab(userTab2);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(userTab2.id)?.active,
+			true,
+		);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(userTab1.id)?.active,
+			false,
+		);
+		assert.equal(
+			instance.ctx.store.tabDetailsCache.get(popupTab.id)?.active,
+			true,
+			"activating a main-window tab must not clear active on popup window's tab",
+		);
+
+		// 3. Focus popupWin, then close it (destroyed tab first, then closed window): lastFocusedWindowId recovers to mainWin.
+		popupWin.emit("focus");
+		assert.equal(instance.ctx.store.lastFocusedWindowId, popupWin.id);
+		popupTab.destroy();
+		popupWin.destroy();
+		popupTab.emit("destroyed");
+		popupWin.emit("closed");
+		assert.equal(
+			instance.ctx.store.lastFocusedWindowId,
+			mainWin.id,
+			"lastFocusedWindowId recovers to mainWin after popup closes",
+		);
+		const currentTabs = await queryTabs({ currentWindow: true, active: true });
+		assert.deepEqual(
+			Array.from(currentTabs, (t) => t.id),
+			[userTab2.id],
+		);
+
+		// 4. Direct removeWindow path also recovers lastFocusedWindowId.
+		const popupWin2 = makeWindow(201);
+		const popupTab2 = makeTab(21, "https://oauth2.example/", rig.ses);
+		instance.addTab(popupTab2, popupWin2);
+		popupWin2.emit("focus");
+		assert.equal(instance.ctx.store.lastFocusedWindowId, popupWin2.id);
+		await instance.ctx.store.removeWindow(popupWin2);
+		assert.equal(instance.ctx.store.lastFocusedWindowId, mainWin.id);
 	});
 }

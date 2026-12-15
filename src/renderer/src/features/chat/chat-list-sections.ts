@@ -115,19 +115,30 @@ export const CHAT_LIST_SECTION_LABEL: Record<ChatListSection, WithoutParams> = {
 };
 
 /**
- * The status codes that put a row under RUNNING.
+ * The status codes that put a row under RUNNING (or elevate to Needs you when
+ * the Needs you section is shown).
  *
- * `busy` and `delegating` are a live turn. `approval` and `answer` are a turn
- * that has STOPPED ON THE READER - it is the one thing in the list they must act
- * on, so it belongs at the top rather than wherever its last write sorted it.
- * `wedged` is a turn that claims to be live and has gone quiet: the row carries
- * its own remedy, and hiding it under TODAY would bury the one conversation the
- * reader is waiting on.
+ * `busy`, `waiting`, and `delegating` are active work. `approval` and `answer`
+ * are turns stopped on the reader (Needs you Lane 0; fall back to Running when
+ * Needs you is hidden). `wedged` is a runtime failing its health check, not a
+ * turn error or user gate, so it stays in Running (or Pinned when pinned)
+ * rather than elevating into Needs you.
  *
  * NOT `active`: the catalogue's `active` flag is its own partition, and in the
  * AFTER frames it held ten rows with completion ticks - "active" there means
  * "recently in play", not "running".
  */
+export const NEEDS_YOU_STATUS_CODES: ReadonlySet<string> = new Set([
+	"approval",
+	"answer",
+]);
+
+export const ACTIVE_WORK_CODES: ReadonlySet<string> = new Set([
+	"waiting",
+	"busy",
+	"delegating",
+]);
+
 export const RUNNING_CODES = new Set([
 	"waiting",
 	"busy",
@@ -136,6 +147,20 @@ export const RUNNING_CODES = new Set([
 	"answer",
 	"wedged",
 ]);
+
+/**
+ * Active work (excluding blocking gates and wedged): a local first-send
+ * reservation, a working status code, or running background children.
+ * Used to suppress Lane 3 unread-error elevation while a resumed session is
+ * actively running (`catalog.py:443-463`).
+ */
+export function isBusyWork(row: SidebarRow): boolean {
+	return (
+		!!row[FIRST_SEND] ||
+		ACTIVE_WORK_CODES.has(row.status?.code ?? "") ||
+		hasBackgroundWork(row)
+	);
+}
 
 /**
  * Running = a local first-send reservation, a live code or work still running after the turn.
@@ -291,12 +316,102 @@ export function hasQueuedAsk(row: CanonicalSessionRow): boolean {
 	return Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0;
 }
 
+/**
+ * Direct unread error: either a named direct error receipt (`human_unread.kind === "error"`),
+ * or on legacy owners predating `human_unread`, `unseen && kind === "error"`.
+ * Ambient background errors (`human_unread === null`) intentionally return false.
+ */
+export function isDirectUnreadError(
+	row: Pick<CanonicalSessionRow, "attention">,
+): boolean {
+	const attention = row.attention;
+	if (attention?.unseen !== true) return false;
+	if (attention.human_unread !== undefined) {
+		return (
+			Boolean(sidebarReadToken(attention)) &&
+			attention.human_unread?.kind === "error"
+		);
+	}
+	return attention.kind === "error";
+}
+
+export type NeedsYouLane = 0 | 1 | 2 | 3;
+
+/**
+ * The priority lane a row occupies in the `Needs you` section, or `null` when
+ * the row does not require user action:
+ *   - Lane 0: blocking gate (`approval` / `answer`, after queued-ask derivation)
+ *   - Lane 1: open queued ask (`asks_open > 0`)
+ *   - Lane 2: unread high-priority agent notice (`agent_urgent_at_ms > 0`)
+ *   - Lane 3: direct unread error while not actively working or wedged
+ */
+export function needsYouLane(row: SidebarRow): NeedsYouLane | null {
+	if (isStoppedOnReader(row)) return 0;
+	if (hasQueuedAsk(row)) return 1;
+	if ((row.agent_urgent_at_ms ?? 0) > 0) return 2;
+	// A wedged runtime is failing its health check rather than reporting a turn
+	// error; keep it in Running/Pinned even if a stale prior unread error sits
+	// on the row (matching TUI `and not sidebar_entry.running`).
+	if (
+		!isBusyWork(row) &&
+		row.status?.code !== "wedged" &&
+		isDirectUnreadError(row)
+	) {
+		return 3;
+	}
+	return null;
+}
+
+export function isNeedsYouRow(row: SidebarRow): boolean {
+	return needsYouLane(row) !== null;
+}
+
+/** Lane-specific newest-first ordering clock for rows in `Needs you`. */
+export function needsYouOrderMs(row: SidebarRow): number | null {
+	const lane = needsYouLane(row);
+	if (lane === 0) return runningOrderMs(row);
+	if (lane === 1) {
+		const at = row.ask_opened_at_ms ?? 0;
+		return at > 0 ? at : runningOrderMs(row);
+	}
+	if (lane === 2) {
+		const at = row.agent_urgent_at_ms ?? 0;
+		return at > 0 ? at : runningOrderMs(row);
+	}
+	if (lane === 3) {
+		const at = row.attention?.human_unread?.at_ms ?? 0;
+		return at > 0 ? at : runningOrderMs(row);
+	}
+	return null;
+}
+
+/**
+ * Partition `Needs you` rows out of a list while preserving relative order in
+ * each half. When `enabled` is false (the section is hidden in View Options),
+ * elevation is disabled and all rows pass through untouched.
+ */
+export function partitionNeedsYou<T extends SidebarRow>(
+	rows: readonly T[],
+	enabled: boolean,
+): { needsYou: T[]; rest: T[] } {
+	if (!enabled) return { needsYou: [], rest: [...rows] };
+	const needsYou: T[] = [];
+	const rest: T[] = [];
+	for (const row of rows) {
+		if (isNeedsYouRow(row)) needsYou.push(row);
+		else rest.push(row);
+	}
+	return { needsYou, rest };
+}
+
 /** One decision per chat, regardless of how many questions or notices it holds. */
 export function needsSidebarAttention(row: CanonicalSessionRow): boolean {
 	return (
 		// Questions and callouts still belong here; neither is a chat receipt.
 		Boolean(sidebarReadToken(row.attention)) ||
+		isDirectUnreadError(row) ||
 		(row.agent_unread_at_ms ?? 0) > 0 ||
+		(row.agent_urgent_at_ms ?? 0) > 0 ||
 		hasQueuedAsk(row) ||
 		isStoppedOnReader(row)
 	);
@@ -307,6 +422,7 @@ export function attentionOrderMs(row: CanonicalSessionRow): number | null {
 	const at = Math.max(
 		row.attention?.human_unread?.at_ms ?? 0,
 		row.ask_opened_at_ms ?? 0,
+		row.agent_urgent_at_ms ?? 0,
 		row.agent_unread_at_ms ?? 0,
 	);
 	if (at > 0) return at;

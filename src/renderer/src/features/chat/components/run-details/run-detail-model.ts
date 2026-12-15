@@ -368,7 +368,7 @@ export const LABEL_SEAM = " — ";
  * Not UI copy: it is only COMPARED against the wire's phase name (to hide the
  * implicit phase's header), never painted, so it stays the wire's English.
  */
-const IMPLICIT_PHASE_NAME = "Todos";
+export const IMPLICIT_PHASE_NAME = "Todos";
 
 /* ------------------------------------------------------------------ */
 /* Derived rows                                                        */
@@ -875,6 +875,8 @@ export type MonitorRow = {
 	disabled: boolean;
 };
 export type TodoItemView = {
+	/** Optional working-set hint, not another lifecycle status. */
+	active?: boolean;
 	text: string;
 	status: TodoItemStatus;
 	reason: string | null;
@@ -1619,6 +1621,9 @@ const deriveTodoItem = (item: unknown): TodoItemView => {
 		rawStatus === "dropped";
 	return {
 		text: wireText(record.text),
+		...(rawStatus === "pending" && record.active === true
+			? { active: true }
+			: {}),
 		// An unrecognised status falls back to the OPEN rendering, never the
 		// settled one (`todo_panel.py:1785-1788`): a future status must not
 		// silently read as finished work. The child roster now makes the same
@@ -1629,7 +1634,7 @@ const deriveTodoItem = (item: unknown): TodoItemView => {
 	};
 };
 
-const deriveTodoPhase = (phase: unknown): TodoPhaseView => {
+export const deriveTodoPhase = (phase: unknown): TodoPhaseView => {
 	const record = isRecord(phase) ? phase : {};
 	const rawItems = Array.isArray(record.items) ? record.items : [];
 	return {
@@ -2348,13 +2353,11 @@ export function deriveRunDetails(input: RunDetailsInput): RunDetails {
 	// The implicit phase is folded per PHASE (`§6.2`), which is `deriveTodoPhase`'s
 	// own rule now: it needs no whole-plan flag.
 	const todos = rawTodos.map(deriveTodoPhase);
-	const items = todos.flatMap((phase) => phase.items);
-
 	return {
 		subagents: roster,
 		lineage,
 		jobs: jobRows,
-		todos,
+		...todoPlan(todos),
 		wakes: deriveWakes(toWireList(input?.wakes), nowMs),
 		monitors: deriveMonitors(toWireList(input?.monitors), nowMs),
 		openChildren: roster.filter(isOpenRow).length,
@@ -2362,11 +2365,6 @@ export function deriveRunDetails(input: RunDetailsInput): RunDetails {
 		failedChildIds: roster
 			.filter((row) => row.status === "failed")
 			.map((row) => row.id),
-		openTodos: items.filter((item) => OPEN_TODO_STATUSES.includes(item.status))
-			.length,
-		doneTodos: items.filter((item) => item.status === "done").length,
-		droppedTodos: items.filter((item) => item.status === "dropped").length,
-		totalTodos: items.length,
 		measuredAtMs: nowMs,
 		measuredAtRealMs: Date.now(),
 	};
@@ -2460,6 +2458,20 @@ const retimeRows = (rows: SubagentRow[], nowMs: number): SubagentRow[] => {
 	});
 	return moved ? next : rows;
 };
+
+/** The transcript and Run details count the whole plan, never its visible slice. */
+export function todoPlan(todos: TodoPhaseView[]) {
+	const items = todos.flatMap((phase) => phase.items);
+	return {
+		todos,
+		openTodos: items.filter((item) => OPEN_TODO_STATUSES.includes(item.status))
+			.length,
+		doneTodos: items.filter((item) => item.status === "done").length,
+		droppedTodos: items.filter((item) => item.status === "dropped").length,
+		totalTodos: items.length,
+	};
+}
+export type TodoPlan = ReturnType<typeof todoPlan>;
 
 /** Whether a phase carries a name of its own rather than the implicit default. */
 const isNamedPhase = (phase: unknown): boolean => {
@@ -3848,7 +3860,7 @@ export function subagentTally(
  * it.
  */
 export function todoTally(
-	details: RunDetails | null | undefined,
+	details: TodoPlan | null | undefined,
 	maxChars?: number,
 ): string {
 	if (!details) return "";
@@ -3872,7 +3884,7 @@ export function todoTally(
  * How much of the plan is finished with, in the one sense of "finished with"
  * this surface uses: done plus dropped. The TUI's `RESOLVED_STATUSES`.
  */
-export function closedTodos(details: RunDetails): number {
+export function closedTodos(details: TodoPlan): number {
 	return details.doneTodos + details.droppedTodos;
 }
 

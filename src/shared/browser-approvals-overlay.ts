@@ -105,6 +105,8 @@ export interface ApprovalsCardModel {
 	 * static block for `palette` (or the mode default) is the whole theme.
 	 */
 	paletteVars: Record<string, string> | null;
+	/** Global proportional font scale multiplier (0.85..1.35, default 1). */
+	fontScale?: number;
 	view: "request" | "list";
 	/** Ask the document to focus its dialog after painting (explicit open only). */
 	focus: boolean;

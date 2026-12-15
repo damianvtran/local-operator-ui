@@ -42,6 +42,8 @@ import { installConversationInputSync } from "./shared/store/conversation-input-
 import { installRightSlotMemoryFollower } from "./shared/store/right-slot-follower";
 import { useUiPreferencesStore } from "./shared/store/ui-preferences-store";
 import { appearanceOf, applyAppearance } from "./shared/themes/appearance";
+import { applyFontFamilyToDocument } from "./shared/themes/font-family";
+import { applyFontScaleToDocument } from "./shared/themes/font-scale";
 import { ThemeProvider } from "./shared/themes/theme-provider";
 import { isDevelopmentMode } from "./shared/utils/env-utils";
 
@@ -83,6 +85,8 @@ installDevDriver();
  * no-op write) and owns every later change.
  */
 applyAppearance(appearanceOf(useUiPreferencesStore.getState()));
+applyFontScaleToDocument(useUiPreferencesStore.getState().fontScale);
+applyFontFamilyToDocument(useUiPreferencesStore.getState().fontFamily);
 
 /*
  * THE CHOSEN LANGUAGE BEFORE THE SERVER ANSWERS (fr census, row 2). Until

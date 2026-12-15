@@ -1267,3 +1267,62 @@ test("native host grants: malformed or hostile entries are dropped on read", asy
 		{ name: "com.no.description", description: "" },
 	]);
 });
+
+test("S1-5: ExtensionManager presents popup window when mayPresentExtensionPopup() authorizes a focused OAuth popup while main window is unfocused", async (t) => {
+	const { root, manager, state } = await fixture(t);
+	manager.state.extensions[id] = {
+		enabled: true,
+		installedAt: 1,
+		version: "1.0.0",
+		name: "1Password",
+		icon: null,
+		consented: { permissions: [], hosts: [], allSites: false },
+	};
+	manager.runtimes.set(id, {
+		status: "enabled",
+		error: null,
+		prepared: {
+			id,
+			version: "1.0.0",
+			name: "1Password",
+			manifest: {},
+			dir: root,
+			dispose: async () => {},
+		},
+		popupPath: "popup/index.html",
+		optionsPath: null,
+		operation: new AbortController(),
+		pending: null,
+		deferred: [],
+	});
+
+	// Main window is NOT focused (OS focus is in a focused OAuth popup window),
+	// so `mayPresentExtensionPopup()` returns true under `show === "focus"`.
+	state.focused = false;
+	state.visible = true;
+	state.show = "focus";
+	state.foregroundHuman = true;
+	const popupUrl = `${scope}popup/index.html`;
+	const win = await state.options.createWindow({ url: popupUrl });
+	assert.equal(
+		win.isVisible(),
+		true,
+		"extension popup must present visibly when authorized by a focused OAuth popup",
+	);
+	assert.equal(win.isFocused(), true);
+	win.close();
+
+	// Under `show === "never"` (headless), popup stays hidden even if authorized.
+	state.show = "never";
+	const hiddenWin = await state.options.createWindow({ url: popupUrl });
+	assert.equal(hiddenWin.isVisible(), false);
+	hiddenWin.close();
+
+	// With main unfocused AND `mayPresentExtensionPopup()` false, popup is refused.
+	state.show = "focus";
+	state.foregroundHuman = false;
+	await assert.rejects(
+		state.options.createWindow({ url: popupUrl }),
+		/Extension popup requires the app's user action/,
+	);
+});

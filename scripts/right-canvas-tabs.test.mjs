@@ -857,8 +857,8 @@ test("overview card and sidebar headers use calm low-cognitive-load muted tones"
 	);
 
 	assert.ok(
-		overviewCardSrc.includes("font-medium text-ink-dim text-label"),
-		"Overview header title steps down to calm text-ink-dim",
+		overviewCardSrc.includes("font-medium text-ink-dim text-body-sm"),
+		"Overview header title steps down to calm text-ink-dim at text-body-sm",
 	);
 	assert.ok(
 		!projectsAsksSrc.includes("ProjectStatusBadge"),
@@ -877,7 +877,7 @@ test("overview card and sidebar headers use calm low-cognitive-load muted tones"
 		"Sidebar section headers use quiet normal weight and text-ink-dim",
 	);
 	assert.ok(
-		sidebarSrc.includes("text-body-sm text-ink-muted leading-5"),
+		sidebarSrc.includes("text-body-sm text-ink-muted hover:bg-row-hover"),
 		"Resting unselected sidebar rows sit calmly in text-ink-muted until hovered or selected",
 	);
 });

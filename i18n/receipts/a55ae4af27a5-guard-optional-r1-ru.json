@@ -1,0 +1,48 @@
+{
+	"schema": 1,
+	"locale": "ru",
+	"namespace": "ui.guard",
+	"reviewed_head": "28029a8ee6f5784cf6f08c71a58615e51feee948",
+	"round": 1,
+	"scope": "Second independent audit, R1: all 18 new ui.guard.optional_* values in ru against the frozen English working delta vs HEAD. No unchanged keys or rendered UI sign-off.",
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"target_path": "src/i18n/catalogues/ru/ui.guard.json",
+	"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+	"context_sha256": "6424eaee4b04870f376cfa3bd92d26d9eb182b1d8787bc34bc251326df82e328",
+	"target_sha256": "992e8e5b42fcd499eb0a1ab675a4d72e77b9d5a26150b51191b7d9e6070b90cf",
+	"core_reference_head": "428148634d699ab07735c8d6ff000d43a9963fab",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "i18n/style-guides/ru.md",
+	"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5",
+	"style_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0f861a9fc876",
+		"job": "f060be78ef17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": null
+	},
+	"instance": "a55ae4af27a5-guard-optional-r1-ru",
+	"auditor": "i18n-auditor",
+	"session": "a55ae4af27a5",
+	"model": "openai/gpt-6.3-astra",
+	"date": "2026-12-15",
+	"fallback": null,
+	"validation": "English and target JSON, context, glossary and style, meaning, consent boundaries, RTL and static fit; check-coverage, context-parity and IntlMessageFormat with fixed route and synthetic workspace. No app, generated output or native frames.",
+	"findings": [
+		{
+			"severity": "MAJOR",
+			"key": "ui.guard.optional_stop",
+			"id": "RU-UI-01",
+			"detail": "«Новые данные» qualifies the age of the data, not when it is uploaded. This leaves previously collected but unsent data in doubt. Deselecting a team stops subsequent uploads for it from this computer, including pending data; only prior uploads remain subject to retention.",
+			"disposition": "Open — translation change requested; verify this key in round 2.",
+			"current": "В настройках Guard можно отключить любую из двух опций, не отключая сам Guard. Если снять отметку с команды, новые данные с этого компьютера отправляться не будут. Уже отправленные данные хранятся, пока вы не отзовёте разрешение на передачу, не удалите данные Guard или пока не истечёт срок хранения — 14 дней. При удалении данных Guard локальные транскрипты не удаляются.",
+			"replacement": "В настройках Guard можно отключить любую из двух опций, не отключая сам Guard. Если снять отметку с команды, этот компьютер перестанет отправлять данные о работе в ней. Уже отправленные данные хранятся, пока вы не отзовёте разрешение на передачу, не удалите данные Guard или пока не истечёт срок хранения — 14 дней. При удалении данных Guard локальные транскрипты не удаляются."
+		}
+	],
+	"result": "changes_requested",
+	"status": "changes_requested"
+}

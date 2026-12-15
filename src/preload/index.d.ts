@@ -227,6 +227,7 @@ declare global {
 					theme?: "light" | "dark";
 					palette?: string | null;
 					paletteVars?: Record<string, string> | null;
+					fontScale?: number;
 				}) => Promise<unknown>;
 				closeApprovalsCard: () => Promise<unknown>;
 				setApprovalsCardContext: (input: {
@@ -235,6 +236,7 @@ declare global {
 					theme?: "light" | "dark";
 					palette?: string | null;
 					paletteVars?: Record<string, string> | null;
+					fontScale?: number;
 					requesterLabels?: Readonly<Record<string, string>>;
 				}) => Promise<unknown>;
 				onChord: (

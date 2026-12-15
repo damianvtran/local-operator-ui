@@ -69,7 +69,8 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	const hatchId = `${id.replace(/:/g, "")}-hatch`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
-	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
+	const [measureRef, width, font, fontEpoch] =
+		useMeasuredWidth<HTMLDivElement>();
 	const columns = value.columns.length;
 	const rowCount = value.rows.length;
 	// Left/Right walk columns, Up/Down walk rows (spec section 5).
@@ -94,6 +95,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		};
 	}, [value.rows]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates cached canvas label measurements when font family/scale or loaded webfont faces change.
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const pitch = heatmapRowHeight(width);
@@ -147,7 +149,15 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				anchor,
 			})),
 		};
-	}, [width, font, value.rowLabels, value.columns, columns, rowCount]);
+	}, [
+		width,
+		font,
+		fontEpoch,
+		value.rowLabels,
+		value.columns,
+		columns,
+		rowCount,
+	]);
 
 	const locate = (event: ReactPointerEvent<Element>) => {
 		if (!layout) return null;

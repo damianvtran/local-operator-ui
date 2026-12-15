@@ -454,6 +454,22 @@
 	color: var(--md-ink, var(--lo-ink));
 }
 
+/* Slack-calibrated conversational prose density for TeamBridge messages:
+ * tighter 1.45 line-height (21.75px at 15px default) and 6px paragraph gaps
+ * while inheriting --text-body and scaling cleanly with --lo-font-scale. */
+.lo-markdown.team-bridge-message-body {
+	--md-line-height: 1.45;
+}
+.lo-markdown.team-bridge-message-body p {
+	margin: 0.375rem 0;
+}
+.lo-markdown.team-bridge-message-body p:first-child {
+	margin-top: 0;
+}
+.lo-markdown.team-bridge-message-body p:last-child {
+	margin-bottom: 0;
+}
+
 /* An avatar photo arriving over its initials (sidebar account row, design
  * review round 1, D5): the same opacity-only keyframe as the transcript, at
  * `--duration-fast` because the plate is 28px and the swap should read as
@@ -1674,6 +1690,107 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 }
 
 /*
+ * STICKY SIDEBAR HEADINGS + HARMONIZED SCROLL FADE.
+ *
+ * The chat sidebar carries `sticky top-0` section headings inside its single
+ * scroller, so a top `mask-image` on the scroller would dim the stuck heading
+ * itself at `y = 0`. Opting into `data-lo-sidebar-edge-cues="sticky"` keeps
+ * `[data-lo-sidebar-edge-cues]` matching (preserving both scroll-driven custom
+ * properties and `isolation: isolate` on glass) while narrowing the scroller
+ * mask to bottom-only and hanging the opaque 16px top dissolve skirt off each
+ * stuck heading's own `[data-sidebar-sticky-backdrop]::after` (`top: 100%`).
+ * Anchoring the skirt to the stuck heading tracks 24px (`h-6`) and 28px (`h-7`)
+ * headings automatically, stays invisible at rest, disappears in flat mode when
+ * no sticky headings mount, and lets later `z-20` headings paint cleanly above
+ * an outgoing stuck heading's skirt.
+ */
+[data-lo-sidebar-edge-cues="sticky"] {
+	mask-image: linear-gradient(
+		to bottom,
+		black 0,
+		black calc(100% - var(--lo-sidebar-bottom-fade)),
+		transparent 100%
+	);
+	scroll-padding-top: calc(var(--lo-sidebar-sticky-h, 24px) + 4px);
+}
+
+[data-sidebar-sticky-heading] {
+	background-color: var(--color-surface);
+	container-type: scroll-state;
+}
+
+/* Preserve `@container/chatheading` inline-size queries alongside scroll-state
+ * when a sticky section heading carries an inline action (e.g. Mark all read). */
+[data-sidebar-sticky-heading][data-sidebar-heading-has-action] {
+	container-type: inline-size;
+	container-type: inline-size scroll-state;
+}
+
+[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+	content: "";
+	position: absolute;
+	top: 100%;
+	inset-inline: 0;
+	height: 16px;
+	pointer-events: none;
+	opacity: 0;
+	background: linear-gradient(to bottom, var(--color-surface), transparent);
+	transition: opacity 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+		transition: none;
+	}
+}
+
+/* Keep focus outlines on interactive controls inside sticky headings inset so
+ * they never clip at `y = 0` against the scroller's top edge. */
+html [data-sidebar-sticky-heading] :focus-visible {
+	outline-offset: -2px;
+}
+
+/* Chromium's compositor disables `backdrop-filter: blur(12px)` on all
+ * descendants of an ancestor carrying `mask-image`, so clearing `mask-image`
+ * on Window Glass restores real frosted-glass occlusion under stuck headings
+ * while keeping the scroll-driven `--lo-sidebar-*-fade` animations active. */
+html[data-glass~="sidebar"] [data-lo-sidebar-edge-cues="sticky"] {
+	mask-image: none;
+}
+
+html[data-glass~="sidebar"]
+	[data-sidebar-sticky-heading]
+	> [data-sidebar-sticky-backdrop]::after {
+	display: none;
+}
+
+html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
+	background-color: transparent;
+}
+
+/* biome-ignore format: scroll-state() is a CSS functional query, not a container name */
+@container scroll-state(stuck: top) {
+	[data-sidebar-sticky-heading] > [data-sidebar-sticky-backdrop]::after {
+		opacity: 1;
+	}
+
+	html[data-glass~="sidebar"]
+		[data-sidebar-sticky-heading]
+		> [data-sidebar-sticky-backdrop] {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-elevated)
+				calc(
+					max(var(--lo-glass-a-elevated), var(--lo-glass-a-band-floor, 1)) *
+					100%
+				),
+			transparent
+		);
+		backdrop-filter: blur(12px);
+	}
+}
+
+/*
  * TWO CUES THAT A MASK CANNOT DRAW: THE EDIT FOOTER'S AND THE RUN DETAILS' (UX
  * review round 2 U1; design review round 2 D2).
  *
@@ -1838,6 +1955,10 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  */
 :root {
 	--lo-chat-measure: 810px;
+	/* Centralized proportional font-size multiplier (0.85..1.35 in 0.05 steps,
+	   default 1). Published by `applyFontScaleToDocument`; spacing (`--spacing`)
+	   stays fixed so panel geometry never drifts while text scales smoothly. */
+	--lo-font-scale: 1;
 }
 
 /*
@@ -1988,47 +2109,49 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	 * steps removed and the body steps kept — the app's largest routine text
 	 * is a page title, not a headline.
 	 *
-	 * Sizes are rem against a 16px root. Line-heights are unitless.
+	 * Sizes are rem against a 16px root multiplied by `--lo-font-scale` (default
+	 * 1; range 0.85..1.35) so every semantic step scales proportionally without
+	 * disturbing `--spacing`. Line-heights are unitless.
 	 */
-	--text-display: 1.75rem;
+	--text-display: calc(1.75rem * var(--lo-font-scale, 1));
 	--text-display--line-height: 1.2;
 	--text-display--letter-spacing: -0.02em;
 	--text-display--font-weight: 600;
 
-	--text-title: 1.25rem;
+	--text-title: calc(1.25rem * var(--lo-font-scale, 1));
 	--text-title--line-height: 1.3;
 	--text-title--letter-spacing: -0.012em;
 	--text-title--font-weight: 600;
 
-	--text-heading: 1rem;
-	--text-heading--line-height: 1.4;
+	--text-heading: calc(1rem * var(--lo-font-scale, 1));
+	--text-heading--line-height: 1.35;
 	--text-heading--letter-spacing: -0.006em;
 	--text-heading--font-weight: 600;
 
-	--text-body: 0.875rem;
-	--text-body--line-height: 1.55;
+	--text-body: calc(0.9375rem * var(--lo-font-scale, 1));
+	--text-body--line-height: 1.47;
 
-	--text-body-sm: 0.8125rem;
-	--text-body-sm--line-height: 1.5;
+	--text-body-sm: calc(0.875rem * var(--lo-font-scale, 1));
+	--text-body-sm--line-height: 1.42;
 
-	--text-meta: 0.75rem;
-	--text-meta--line-height: 1.45;
+	--text-meta: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-meta--line-height: 1.38;
 
 	/* One step below `meta`, for the counted mark: a numeral inside a 16px circle
 	   needs the air this step buys, or the digit fills the ring (the "janky
 	   bubble" the operator reported, 2026-09-30). `ink-dim` is the register it
-	   pairs with (its own doc: captions, metadata, 11-13px), so the pair is the
-	   quiet count family rather than a fourth weight of attention. */
-	--text-meta-sm: 0.6875rem;
-	--text-meta-sm--line-height: 1.45;
+	   pairs with (its own doc: captions, metadata), so the pair is the quiet
+	   count family rather than a fourth weight of attention. */
+	--text-meta-sm: calc(0.6875rem * var(--lo-font-scale, 1));
+	--text-meta-sm--line-height: 1.35;
 
 	/* Machine voice: paths, code, counts, timestamps, trace labels. The one
 	   place monospace is permitted, and the reason it reads as machine output
 	   without needing a box drawn around it. */
-	--text-mono: 0.8125rem;
+	--text-mono: calc(0.875rem * var(--lo-font-scale, 1));
 	--text-mono--line-height: 1.5;
-	--text-mono-sm: 0.75rem;
-	--text-mono-sm--line-height: 1.45;
+	--text-mono-sm: calc(0.8125rem * var(--lo-font-scale, 1));
+	--text-mono-sm--line-height: 1.4;
 
 	/*
 	 * Only name faces this app actually ships or the OS actually has.
@@ -2041,9 +2164,10 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	 * Mono", so machine voice rendered in two unrelated faces on the same
 	 * screen, and on Windows the non-CodeMirror half landed on Courier New.
 	 *
-	 * Sans is deliberately the OS UI font. This is a desktop app, that is what
-	 * it has always actually rendered, and bundling a webfont to change it
-	 * would add weight to restate a decision the platform already makes well.
+	 * Sans defaults to the OS UI font (`System`). Users can also choose from
+	 * five bundled SIL OFL 1.1 variable faces in Settings -> Appearance, which
+	 * override `--font-sans` on `:root` via `applyFontFamilyToDocument` while
+	 * keeping this literal fallback inside `@theme`.
 	 */
 	--font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 	--font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -2538,8 +2662,9 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		background-color: var(--color-canvas);
 		color: var(--color-ink);
 		font-family: var(--font-sans);
+		font-optical-sizing: auto;
 		font-size: var(--text-body);
-		line-height: 1.55;
+		line-height: 1.47;
 		-webkit-font-smoothing: antialiased;
 		text-rendering: optimizeLegibility;
 	}
@@ -2695,6 +2820,10 @@ html .Mui-focusVisible:not([data-lo-floating]) {
 @media (forced-colors: active) {
 	[data-lo-floating] {
 		border: 1px solid CanvasText;
+	}
+
+	[data-font-option][aria-checked="true"] {
+		border: 1px solid Highlight;
 	}
 }
 
@@ -6200,6 +6329,120 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 
 	.lo-dialog-scrim {
 		background-color: color-mix(in srgb, var(--lo-scrim), black 30%);
+	}
+
+	/*
+	 * Subtle accent-tinted jump pill shown when `Needs you` scrolls above the
+	 * sidebar sticky header band. Uses `--tw-inset-shadow` (same convention as
+	 * `.lo-dialog-surface`) so it composes with `shadow-overlay` without
+	 * declaring a `border` (O-1/O-4/O-7 compliant).
+	 */
+	.lo-needs-you-jump {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 12%,
+			var(--lo-elevated)
+		);
+		color: var(--lo-ink);
+		--tw-inset-shadow: inset 0 0 0 1px
+			color-mix(in srgb, var(--lo-accent) 32%, transparent);
+		opacity: 1;
+		transform: translateY(0);
+		transition: background-color var(--duration-fast) var(--ease-out-quart),
+			box-shadow var(--duration-fast) var(--ease-out-quart), opacity 150ms
+			var(--ease-out-quart), transform 150ms var(--ease-out-quart);
+		@starting-style {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
+	}
+
+	.lo-needs-you-jump:hover {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 18%,
+			var(--lo-elevated)
+		);
+		--tw-inset-shadow: inset 0 0 0 1px
+			color-mix(in srgb, var(--lo-accent) 48%, transparent);
+	}
+
+	.lo-needs-you-jump:active {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 22%,
+			var(--lo-elevated)
+		);
+	}
+
+	/* Floor the Window Glass pill alpha against both the elevated role and the
+	 * moving-content band floor so Light Window Glass isolates scrolling row
+	 * copy cleanly behind the pill margins. */
+	html[data-glass~="sidebar"] .lo-needs-you-jump {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 14%, var(--lo-elevated))
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
+			transparent
+		);
+		backdrop-filter: blur(12px);
+	}
+
+	html[data-glass~="sidebar"] .lo-needs-you-jump:hover {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 20%, var(--lo-elevated))
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
+			transparent
+		);
+	}
+
+	html[data-glass~="sidebar"] .lo-needs-you-jump:active {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 24%, var(--lo-elevated))
+				calc(
+					max(
+						var(--lo-glass-a-overlay, 1),
+						var(--lo-glass-a-elevated, 1),
+						var(--lo-glass-a-band-floor, 1)
+					) *
+					100%
+				),
+			transparent
+		);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.lo-needs-you-jump {
+			transition: background-color var(--duration-fast) var(--ease-out-quart);
+			@starting-style {
+				opacity: 1;
+				transform: none;
+			}
+		}
+	}
+
+	@media (forced-colors: active) {
+		.lo-needs-you-jump {
+			background-color: Canvas;
+			color: CanvasText;
+			--tw-inset-shadow: 0 0 #0000;
+		}
 	}
 
 	/*

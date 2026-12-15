@@ -1,3 +1,10 @@
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	type FontFamilyId,
+	ensureFontFamilyLoaded,
+	readFontFamilyFromDocument,
+} from "@shared/themes/font-family";
+import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import { useResolvedAppearance } from "@shared/themes/use-resolved-appearance";
 import type { Mermaid } from "mermaid";
 import type { FC } from "react";
@@ -304,17 +311,26 @@ const buildThemeVariables = (): Record<string, unknown> => {
 // on first use and the promise memoised at module scope.
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 
-// The theme the singleton is currently configured for.
+/** Base diagram font size in px at 100% scale (matches `--text-body`). */
+const MERMAID_BASE_FONT_SIZE = 15;
+
+const scaledMermaidFontSize = (scale: number): number =>
+	Math.round(MERMAID_BASE_FONT_SIZE * scale);
+
+// The theme + scaled font size the singleton is currently configured for.
 //
 // initialize() is not per-render setup — mermaid is a singleton and this call
 // used to sit inside renderDiagram, reconfiguring it for every diagram on every
 // render. But it is not one-time setup either: buildThemeVariables() resolves
-// its seed colours off the document, so a given config is only correct for the
-// theme that was active when it ran. Keying it on the theme id re-themes
-// diagrams on a switch while still importing the module exactly once.
-let configuredThemeName: string | null = null;
+// its seed colours off the document and `fontSize` scales with `--lo-font-scale`,
+// so a given config is only correct for the active theme + font-size pair.
+let configuredMermaidKey: string | null = null;
 
-const getMermaid = async (themeName: string): Promise<Mermaid> => {
+const getMermaid = async (
+	themeName: string,
+	fontSize: number,
+	fontFamily: FontFamilyId,
+): Promise<Mermaid> => {
 	if (!mermaidModulePromise) {
 		mermaidModulePromise = import("mermaid").then(
 			({ default: mermaid }) => mermaid,
@@ -322,7 +338,8 @@ const getMermaid = async (themeName: string): Promise<Mermaid> => {
 	}
 	const mermaid = await mermaidModulePromise;
 
-	if (configuredThemeName !== themeName) {
+	const configKey = `${themeName}@${fontSize}@${fontFamily}`;
+	if (configuredMermaidKey !== configKey) {
 		mermaid.initialize({
 			startOnLoad: true,
 			// `base` is the only built-in theme that takes an override table;
@@ -330,13 +347,13 @@ const getMermaid = async (themeName: string): Promise<Mermaid> => {
 			theme: "base",
 			securityLevel: "loose",
 			fontFamily: "var(--font-sans)",
-			fontSize: 14,
+			fontSize,
 			// Prevents mermaid inserting global error elements into the DOM;
 			// this component renders its own error state.
 			suppressErrorRendering: true,
 			themeVariables: buildThemeVariables(),
 		});
-		configuredThemeName = themeName;
+		configuredMermaidKey = configKey;
 	}
 
 	return mermaid;
@@ -351,8 +368,11 @@ export const renderMermaidSvg = async (
 	themeName: string,
 	chart: string,
 	id?: string,
+	fontSize: number = scaledMermaidFontSize(readFontScaleFromDocument()),
+	fontFamily: FontFamilyId = readFontFamilyFromDocument(),
 ): Promise<string> => {
-	const mermaid = await getMermaid(themeName);
+	const mermaid = await getMermaid(themeName, fontSize, fontFamily);
+	await ensureFontFamilyLoaded(fontFamily, chart);
 	const diagramId =
 		id || `mermaid-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
 	const { svg } = await mermaid.render(diagramId, chart);
@@ -371,12 +391,16 @@ const MermaidDiagramCore: FC<MermaidDiagramProps> = memo(({ chart, id }) => {
 	/* Keyed on the PAINTED id - the built-in's, or `lo-<hash>` for a contrast
 		   preset or custom accent - not on `themeName`: a contrast change keeps the
 		   name and changes every colour, and a name key left the previous
-		   composition's colours baked into the SVG. */
+		   composition's colours baked into the SVG. Also tracks `fontScale` and
+		   `fontFamily` so diagram labels re-measure when typography changes. */
 	const themeName = useResolvedAppearance().id;
+	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
+	const fontSize = scaledMermaidFontSize(fontScale);
 	const renderSvg = useCallback(
 		(source: string, diagramId?: string) =>
-			renderMermaidSvg(themeName, source, diagramId),
-		[themeName],
+			renderMermaidSvg(themeName, source, diagramId, fontSize, fontFamily),
+		[themeName, fontSize, fontFamily],
 	);
 
 	return (

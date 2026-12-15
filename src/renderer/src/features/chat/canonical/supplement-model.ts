@@ -792,6 +792,7 @@ export const THEME_VARIABLE_NAMES: readonly string[] = [
 	"--lo-sunken",
 	"--lo-surface",
 	"--lo-warning",
+	"--lo-font-scale",
 	"--font-mono",
 	"--font-sans",
 ];
@@ -850,7 +851,12 @@ export function subscribeSupplementTheme(
 	const observer = new MutationObserver(() => onChange(readSupplementTheme()));
 	observer.observe(document.documentElement, {
 		attributes: true,
-		attributeFilter: ["data-theme", "class"],
+		attributeFilter: [
+			"data-theme",
+			"class",
+			"data-font-scale",
+			"data-font-family",
+		],
 	});
 	return () => observer.disconnect();
 }

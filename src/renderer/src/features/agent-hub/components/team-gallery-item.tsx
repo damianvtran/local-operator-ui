@@ -2,7 +2,7 @@ import type { HubTeam } from "@shared/api/radient/types";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { type ReactNode, useMemo, useState } from "react";
-import { hubDisplayName } from "../display-name";
+import { hubDisplayName, orgTeamDisplayName } from "../display-name";
 import { hubArt } from "./hub-art";
 import { GalleryItem } from "./hub-directory";
 import {
@@ -15,13 +15,14 @@ import {
 	teamVersion,
 } from "./org-team-summary";
 import { TeamRosterOrgChart } from "./team-roster-org-chart";
-import { buildTeamRosterTree } from "./team-roster-tree";
+import { type OrgTeamCatalogue, buildTeamRosterTree } from "./team-roster-tree";
 
 /** List data is sufficient for identity and roles in both scopes. Only the public
  * collaboration brief needs a detail fetch; never add a private read here. */
 export function TeamGalleryItem({
 	team,
 	catalogueTeams,
+	orgCatalogue,
 	featured,
 	actions,
 	feedback,
@@ -29,8 +30,9 @@ export function TeamGalleryItem({
 	onPreview,
 }: {
 	team: HubTeam;
-	/** Already-loaded catalogue teams used client-side to expand nested sub-team branches. */
+	/** The public listing or the already-indexed private listing, never a local lookup. */
 	catalogueTeams?: readonly HubTeam[];
+	orgCatalogue?: OrgTeamCatalogue;
 	featured?: boolean;
 	actions: ReactNode;
 	feedback?: ReactNode;
@@ -40,8 +42,9 @@ export function TeamGalleryItem({
 	useI18nLocale();
 	const [open, setOpen] = useState(false);
 	const rosterTree = useMemo(
-		() => (open ? buildTeamRosterTree(team, catalogueTeams) : null),
-		[open, team, catalogueTeams],
+		() =>
+			open ? buildTeamRosterTree(team, catalogueTeams, orgCatalogue) : null,
+		[open, team, catalogueTeams, orgCatalogue],
 	);
 	const manager = team.manager?.trim();
 	const managerLabel =
@@ -75,12 +78,15 @@ export function TeamGalleryItem({
 		.join(" · ");
 	return (
 		<GalleryItem
-			name={hubDisplayName(team.name)}
+			name={orgCatalogue ? orgTeamDisplayName(team) : hubDisplayName(team.name)}
 			art={hubArt("team", team.name)}
 			featured={featured}
 			description={teamDescription(team) ?? t("ui.hub.teams.no_description")}
 			byline={byline}
-			facts={[managerLabel, [count, slotList(team)].filter(Boolean).join(" ")]
+			facts={[
+				managerLabel,
+				[count, slotList(team, orgCatalogue)].filter(Boolean).join(" "),
+			]
 				.filter(Boolean)
 				.join(" · ")}
 			open={open}

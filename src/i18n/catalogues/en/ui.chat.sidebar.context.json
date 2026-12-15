@@ -564,6 +564,13 @@
 		"note": "English uses a comma because list punctuation differs by locale. Translate the joining punctuation and spacing into the locale's normal form; it follows the status line in the row's hover tooltip and is not a standalone sentence.",
 		"placeholders": {}
 	},
+	"ui.chat.sidebar.row.urgent_notice_aria": {
+		"role": "accessible name (aria-label) for the high-priority notification signal-bars icon on a chat sidebar row",
+		"tone": "short noun phrase, sentence case, no trailing punctuation",
+		"length": "Two or three words.",
+		"note": "Spoken for the PriorityBars glyph shown on a conversation row elevated to Needs you by an unread high-priority agent notification.",
+		"placeholders": {}
+	},
 	"ui.chat.sidebar.row.silent_remedy": {
 		"role": "remedy clause for a row whose backend has gone silent",
 		"tone": "imperative clause, sentence case, trailing period",
@@ -669,6 +676,13 @@
 		"tone": "short instruction, sentence case, full stop at the end",
 		"length": "One sentence.",
 		"note": "Notifications is the name of the destination where users can read updates from agents. These are separate from chat results. The bulk action does not mark these updates as read or resolve pending decisions.",
+		"placeholders": {}
+	},
+	"ui.chat.sidebar.mark_all_read.needs_you_scope": {
+		"role": "second tooltip sentence and accessible description for the bulk Mark all read button when Needs you items exist",
+		"tone": "plain declarative sentence, sentence case, full stop at the end",
+		"length": "One short sentence.",
+		"note": "Explains that bulk Mark all read clears only passive unread completions and leaves items in the Needs you section (approvals, open asks, high-priority notifications, wedged runs, and unread errors) untouched until handled. Keep the section name consistent with ui.chat.sidebar_view.section.needs_you.",
 		"placeholders": {}
 	},
 	"ui.chat.sidebar.mark_all_read.scope_chats": {
@@ -781,6 +795,15 @@
 		"placeholders": {
 			"source": "Hub source display name (e.g., Public hub or organization name); keep verbatim",
 			"state": "already-translated short Hub link state (e.g., up to date, update available, needs review, failed)"
+		}
+	},
+	"ui.chat.sidebar.needs_you_jump": {
+		"role": "accessible name (aria-label) for the floating scroll-up pill that returns to the Needs you sidebar section",
+		"tone": "concise imperative action plus count, sentence case, no trailing punctuation",
+		"length": "Six to eight words.",
+		"note": "Spoken when the user has scrolled below the Needs you section in the chat sidebar and the floating jump button appears. Match the localized heading name of ui.chat.sidebar_view.section.needs_you exactly; select the locale's CLDR plural categories and keep ::group-off.",
+		"placeholders": {
+			"count": "Number of conversations currently in the Needs you section."
 		}
 	}
 }

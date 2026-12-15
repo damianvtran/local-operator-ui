@@ -330,6 +330,7 @@ export type CanonicalSessionRow = {
 	attention?: CompletionAttention;
 	/** Sidebar projection only: the existing inbox and open-question clocks. */
 	agent_unread_at_ms?: number;
+	agent_urgent_at_ms?: number;
 	ask_opened_at_ms?: number;
 	live_state?: string;
 	link_down?: boolean;
@@ -3246,6 +3247,10 @@ export function noteAdmissionFailed(
 	// row existed yet (out-of-order early SSE frame). Once applied to a draft,
 	// clear any cached verdict so a subsequent user Retry (`replay`) dispatches.
 	if (appliedToDraft) {
+		// A post-receipt refusal bypasses admitChatDraft's catch. It ends
+		// the same pending claim, including protection from a recovery reset.
+		if (rowIdentity && saved?.key.startsWith("draft:"))
+			settlePendingSend(rowIdentity, requestId);
 		earlyAdmissionVerdicts.delete(requestId);
 	} else {
 		recordEarlyVerdict(requestId, verdict);
@@ -3824,6 +3829,7 @@ export async function admitChatDraft(
 	if (paintIdentity)
 		paintPendingSend(paintIdentity, {
 			id: admissionRequestId,
+			opening: !sessionId && !draft.sessionId,
 			submittedAt,
 			busy: mode === "steer",
 			text,
@@ -4431,16 +4437,25 @@ export async function admitChatDraft(
 }
 
 export type SidebarCallout = {
-	atMs: number;
+	atMs?: number;
 	authority: string;
-	itemKeys: readonly string[];
+	itemKeys?: readonly string[];
+	/** High-priority notice clock & item revisions tracked independently from normal notices. */
+	urgentAtMs?: number;
+	urgentItemKeys?: readonly string[];
 };
 /** Per session, keep each exact aggregate stamp and its observed item revisions.
  * A visit is not a high-water mark: older unseen notices can surface later. */
-export type SidebarCalloutVisits = ReadonlyMap<
+export type SidebarCalloutVisitMap = ReadonlyMap<
 	string,
 	ReadonlyMap<number, ReadonlySet<string>>
 >;
+export type SidebarCalloutVisits =
+	| SidebarCalloutVisitMap
+	| {
+			bySession?: SidebarCalloutVisitMap;
+			urgentBySession?: SidebarCalloutVisitMap;
+	  };
 
 /**
  * One press of a conversation, as the read receipt's re-arm reads it.
@@ -4812,9 +4827,8 @@ export function placementHeldIds(
  * plus the row's own wire fields: the placement fact a peers-inclusive page
  * settled (`PlacementFact`), and `locality` on a row that a listing carried it
  * for. Both are consulted HERE, where `placementHeldIds` needs only the first,
- * because the bulk receipt's `unknown` bucket names ids that may no longer be
- * rows at all - a fact outlives the row it was written for - and a row can
- * carry a `locality` without a fact that the settle never wrote for it.
+ * because a held placement can outlive a page, while a newly listed row
+ * can already carry locality before the placement map settles.
  */
 export function remoteOwnedIds(
 	sessions: CanonicalSessionRow[],
@@ -5288,6 +5302,12 @@ type CanonicalSessionsState = {
 	 * with no skew to reason about.
 	 */
 	loading: boolean;
+	/**
+	 * The unscoped first page's failure until the next fetchSessions starts.
+	 * New Chat can clear the pane's `error` without requesting a page, and
+	 * `head.error` belongs to the tail extension, not this read.
+	 */
+	catalogueError: string | null;
 	truncated: boolean;
 	/**
 	 * The unscoped catalogue's own paging state (see `CatalogueHeadState`).
@@ -5583,7 +5603,13 @@ type CanonicalSessionsState = {
 		sessionId: string,
 	) => Promise<{ ok: true } | { ok: false; detail: string; guarded: boolean }>;
 	requestSessionDelete: (sessionId: string | null) => void;
-	fetchSessions: (limit?: number, withCounts?: boolean) => Promise<void>;
+	/** Passive startup readers may share an equivalent first head. The default
+	 * remains a freshness barrier for mutations, feed events and explicit retries. */
+	fetchSessions: (
+		limit?: number,
+		withCounts?: boolean,
+		intent?: "refresh" | "ensure",
+	) => Promise<void>;
 	/**
 	 * Extend the UNSCOPED list by one page, along the extension's own frontier
 	 * (`head.tailCursor`, not `head.nextCursor` - see that field's note for the
@@ -5742,7 +5768,8 @@ type CanonicalSessionsState = {
 	/** Window-local only. The Inbox remains the authority on notification reads. */
 	visitedCallouts: {
 		authority: string;
-		bySession: SidebarCalloutVisits;
+		bySession: SidebarCalloutVisitMap;
+		urgentBySession?: SidebarCalloutVisitMap;
 	} | null;
 	/**
 	 * Stamp one press of a conversation for the read receipt's re-arm.
@@ -5827,14 +5854,14 @@ type CanonicalSessionsState = {
 	 */
 	applyAttentionMany: (states: CompletionAttention[]) => void;
 	/**
-	 * Clear the unread marks THIS CLIENT holds, in one call.
+	 * Clear the rendered reply marks in one gesture, routed by owner.
 	 *
 	 * The set is enumerated from the store's own rows and is TOKEN-bound: a row
 	 * is sent only when it is DRAWING an outstanding completion mark
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
 	 * the render is not in it and stays unread. A legacy watermark is excluded.
-	 * A direct reply alongside a gate has its own token; reading it leaves the gate alone.
+	 * Protected Needs you rows stay out of the batch.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -5844,15 +5871,13 @@ type CanonicalSessionsState = {
 	 * counters are returned rather than toasted here so the SURFACE decides the
 	 * copy, and it can name the remainder instead of claiming everything cleared.
 	 *
-	 * `deferred` IS CARVED OUT OF `unknown`, not added beside it: a conversation on
-	 * another device has no completion in THIS root's attention store, so its item
-	 * can only answer `unknown` - the truthful bucket, and the wrong sentence, since
-	 * the surface's remainder copy would report a deferral as a failure ("could not
-	 * be cleared"). `deferred` therefore names the subset of `unknown` this client
-	 * knows lives on another device (`remoteOwnedIds`), so the copy can say those
-	 * clear when that device updates (operator report, 2026-10-05).
+	 * A peer owns its own watermark. Only a receipt refusal indicating
+	 * build skew counts as deferred, never an unknown item in a local batch.
 	 */
-	markAllRead: () => Promise<{
+	markAllRead: (
+		excludedSessionIds?: ReadonlySet<string>,
+		renderedRows?: CanonicalSessionRow[],
+	) => Promise<{
 		attempted: number;
 		cleared: number;
 		superseded: number;
@@ -6220,6 +6245,13 @@ export type UnreadMarkKind = UnreadCompletionKind;
 
 export const unreadMarkKind = sidebarUnreadKind;
 
+/** Only called for a named unread reply; a later wake may own the head. */
+const sidebarReceiptItem = (row: CanonicalSessionRow) => ({
+	sessionId: row.session_id,
+	completionToken: sidebarReadToken(row.attention) as string,
+	...retainedReceipt(row.attention),
+});
+
 /**
  * The rows a bulk acknowledgement can NAME, in the store's own terms.
  *
@@ -6241,11 +6273,48 @@ export const unreadMarkKind = sidebarUnreadKind;
  * it: sending that would only inflate the batch, and counting it would put a
  * number in the label that no click can honour.
  */
-export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
+const NEEDS_YOU_BULK_EXCLUDED_CODES = new Set(["approval", "answer"]);
+
+/**
+ * Whether a row belongs to `Needs you` (blocking gate, open queued ask,
+ * high-priority agent notice, or unread error) and must therefore never be
+ * swept away by bulk "Mark all read". Individual row-level "Mark as read"
+ * (`markSessionRead`) intentionally remains allowed on errors.
+ */
+const isBulkExcludedNeedsYouRow = (
+	row: CanonicalSessionRow,
+	excludedSessionIds?: ReadonlySet<string>,
+): boolean => {
+	// When the caller passes the projected Needs-you set (derived over
+	// `withQueuedAskStatuses`), trust that set instead of re-reading raw wire
+	// `status.code === "answer"` / `asks_open` fields that can transiently lag
+	// behind fleet-asks clearance before the next catalogue refresh.
+	if (excludedSessionIds !== undefined) {
+		return excludedSessionIds.has(row.session_id);
+	}
+	if (NEEDS_YOU_BULK_EXCLUDED_CODES.has(row.status?.code ?? "")) return true;
+	if (Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) return true;
+	if ((row.agent_urgent_at_ms ?? 0) > 0) return true;
+	if (row.attention?.human_unread?.kind === "error") return true;
+	if (
+		row.attention?.human_unread === undefined &&
+		row.attention?.kind === "error"
+	) {
+		return true;
+	}
+	return false;
+};
+
+export const classifyUnreadAckableRows = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+) => {
 	const ackable: CanonicalSessionRow[] = [];
 	let unsupported = 0;
 	for (const row of rows) {
-		if (!unreadMarkKind(row) || !sidebarReadToken(row.attention)) continue;
+		const mark = unreadMarkKind(row);
+		if (!mark || mark === "error" || !sidebarReadToken(row.attention)) continue;
+		if (isBulkExcludedNeedsYouRow(row, excludedSessionIds)) continue;
 		// Discovery can draw these marks, but naming one would refuse the entire
 		// batch. Report them separately from both eligibility and backend outcomes.
 		if (bulkReceiptSessionIdPattern.test(row.session_id)) ackable.push(row);
@@ -6254,12 +6323,16 @@ export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
 	return { ackable, unsupported };
 };
 
-export const unreadAckableRows = (rows: CanonicalSessionRow[]) =>
-	classifyUnreadAckableRows(rows).ackable;
+export const unreadAckableRows = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+) => classifyUnreadAckableRows(rows, excludedSessionIds).ackable;
 
 /** How many rows a click would name; zero hides the control entirely. */
-export const unreadAckableCount = (rows: CanonicalSessionRow[]): number =>
-	unreadAckableRows(rows).length;
+export const unreadAckableCount = (
+	rows: CanonicalSessionRow[],
+	excludedSessionIds?: ReadonlySet<string>,
+): number => unreadAckableRows(rows, excludedSessionIds).length;
 
 /**
  * Merge one attention state into the row it names, in one commit.
@@ -6862,44 +6935,35 @@ export function replaceSessionRows(
 	];
 }
 let refreshGeneration = 0;
-/*
- * Mount, transition, poll and focus triggers can overlap while every caller reads
- * the same catalogue. Serialize those reads to preserve the store's global
- * generation ordering. Calls in flight invalidate that answer and collapse into
- * one trailing read using the most recently requested page limit.
- */
-let sessionRefresh: {
+// A passive reader (mount, restored conversation) needs the same first page,
+// not an answer newer than its render. A real invalidation still supersedes
+// the in-flight answer and coalesces into one trailing read. Compare the wire
+// choices too: a new sort, temporary scope or census cannot join an older read.
+type CatalogueRead = {
 	limit: number;
-	/**
-	 * Whether the collapsed read asks for the per-scope census.
-	 *
-	 * Carried beside `limit` because it is the second half of the same question:
-	 * the flight resumes "the most recently requested read", and a read is its page
-	 * size AND whether it wanted the counts. Collapsing them would let a caller that
-	 * did not ask for a census silently determine what the resuming caller's answer
-	 * carries - and the sidebar's own refresh always wants it.
-	 */
 	withCounts: boolean;
+	activityHead: boolean;
+	temporaryChats: boolean;
+};
+let sessionRefresh: {
+	read: CatalogueRead;
 	invalidated: boolean;
 	promise: Promise<unknown>;
 } | null = null;
 
 function coalesceSessionCatalogueRequest<T>(
-	limit: number,
-	withCounts: boolean,
-	request: (limit: number, withCounts: boolean) => Promise<T>,
+	read: CatalogueRead,
+	request: (read: CatalogueRead) => Promise<T>,
 ): Promise<T> {
 	const active = sessionRefresh;
 	if (active) {
 		active.invalidated = true;
-		active.limit = limit;
-		active.withCounts = withCounts;
+		active.read = read;
 		return active.promise as Promise<T>;
 	}
 
 	const flight = {
-		limit,
-		withCounts,
+		read,
 		invalidated: false,
 		promise: null as unknown as Promise<T>,
 	};
@@ -6910,7 +6974,7 @@ function coalesceSessionCatalogueRequest<T>(
 				flight.invalidated = false;
 				let answer: T;
 				try {
-					answer = await request(flight.limit, flight.withCounts);
+					answer = await request(flight.read);
 				} catch (error) {
 					if (flight.invalidated) continue;
 					throw error;
@@ -7541,6 +7605,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			// "nothing to say" rather than as a state they should draw.
 			readAckNotice: null,
 			loading: false,
+			catalogueError: null,
 			truncated: false,
 			// No page has been read yet, so there is no window, no cursor and nothing
 			// to extend. `complete: false` rather than true: a catalogue whose head has
@@ -7625,7 +7690,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				limit = cataloguePageDefault(get().cataloguePageable),
 				withCounts = false,
+				intent = "refresh",
 			) => {
+				const currentState = get();
+				const active = sessionRefresh;
+				const read = {
+					limit,
+					// A real invalidation during startup still needs to answer the
+					// sidebar's pending census. Never add it to a legacy/wider read.
+					withCounts:
+						withCounts ||
+						(currentState.head.at === 0 &&
+							currentState.cataloguePageable &&
+							limit === CATALOGUE_HEAD_PAGE &&
+							active?.read.withCounts === true),
+					activityHead: currentState.catalogueActivityHead,
+					temporaryChats: currentState.temporaryChats,
+				};
+				if (
+					intent === "ensure" &&
+					currentState.head.at === 0 &&
+					active &&
+					active.read.limit === limit &&
+					(!withCounts || active.read.withCounts) &&
+					active.read.activityHead === read.activityHead &&
+					active.read.temporaryChats === read.temporaryChats
+				) {
+					// The owner publishes success OR failure to the store. Don't even
+					// advance answerSeq here: a join after a pin is not a newer read.
+					await Promise.allSettled([active.promise]);
+					return;
+				}
 				const generation = ++refreshGeneration;
 				/*
 				 * The page is an answer too, so it carries the same currency for BOTH
@@ -7633,20 +7728,23 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * across a press cannot supersede that press - the pin's (`PinFact`) or
 				 * the archive's (`archiveFacts`).
 				 */
-				const currentState = get();
 				const answerAt = currentState.answerSeq + 1;
-				// Fold answerSeq and loading/error into a single transition (skipping
-				// redundant loading/error writes when already loading with no error).
-				set(
-					currentState.loading && currentState.error === null
-						? { answerSeq: answerAt }
-						: { answerSeq: answerAt, loading: true, error: null },
-				);
+				// Retire the failure in the same transition that starts its retry.
+				set({
+					answerSeq: answerAt,
+					loading: true,
+					catalogueError: null,
+					error: null,
+				});
 				try {
 					const result = await coalesceSessionCatalogueRequest(
-						limit,
-						withCounts,
-						(pageLimit, pageCounts) =>
+						read,
+						({
+							limit: pageLimit,
+							withCounts: pageCounts,
+							temporaryChats,
+							activityHead,
+						}) =>
 							desktopResult<{
 								sessions: BackendSessionRow[];
 								truncated?: boolean;
@@ -7730,7 +7828,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * group and the open chat's own countdown, and every normal list
 								 * partitions them out (`chat-temporary.ts`'s `partition`).
 								 */
-								...(get().temporaryChats ? { include_temporary: true } : {}),
+								...(temporaryChats ? { include_temporary: true } : {}),
 								/*
 								 * Omitted rather than sent as `false`, on the rule
 								 * `sessions.search`'s own query states: the pre-change request is
@@ -7752,9 +7850,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * sent. `fetchCatalogueTail` sends the same value, which its own
 								 * comment owns: the two must agree with the cursor.
 								 */
-								...(get().catalogueActivityHead
-									? { sort: CATALOGUE_SORT_ACTIVITY }
-									: {}),
+								...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 							}),
 					);
 					if (generation !== refreshGeneration) return;
@@ -8048,22 +8144,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						};
 					});
 				} catch (error) {
-					if (generation === refreshGeneration)
-						set({
-							loading: false,
-							/*
-							 * THROUGH THE APP'S OWN SENTENCE, not the transport's. This stored
-							 * `error.message` raw, so a daemon-authored refusal - the 503 whose
-							 * prose the operator photographed - reached the sidebar and the pane
-							 * as this app's diagnosis for the whole window a re-pair takes
-							 * (measured at 18.3 s; UX round 2, U1). The send path already
-							 * composed ours; this is the store's error value doing the same.
-							 */
-							error: storeErrorMessage(
-								error,
-								t("ui.common.errors.chats_refresh"),
-							),
-						});
+					if (generation !== refreshGeneration) return;
+					// The pane and sidebar share the app's localized refusal, not the
+					// daemon's raw message, but each owns its dismissal independently.
+					const message = storeErrorMessage(
+						error,
+						t("ui.common.errors.chats_refresh"),
+					);
+					set({ loading: false, catalogueError: message, error: message });
 				}
 			},
 			/*
@@ -9175,57 +9263,99 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return sessions === state.sessions ? state : { ...state, sessions };
 				});
 			},
-			markAllRead: async () => {
-				/*
-				 * Enumerated from the STORE rather than from the rendered list, which is
-				 * what makes the control's own count and this batch the same fact: a
-				 * search filter over the sidebar cannot make a visible count disagree
-				 * with the set that is sent. The same classification drives the sidebar
-				 * explanation, so skipped marks cannot drift into the count or batch.
-				 */
+			markAllRead: async (
+				excludedSessionIds,
+				renderedRows = get().sessions,
+			) => {
+				// Freeze the label's observations, not a second listing after a peer
+				// round trip. Never substitute a result that arrived after the press.
 				const { ackable, unsupported } = classifyUnreadAckableRows(
-					get().sessions,
+					renderedRows,
+					excludedSessionIds,
 				);
-				const items = ackable.map((row) => ({
-					sessionId: row.session_id,
-					completionToken: sidebarReadToken(row.attention) as string,
-					...retainedReceipt(row.attention),
-				}));
-				/*
-				 * Nothing unread is not an empty request: `items` has a 1-item floor on
-				 * the wire, and a batch of zero would clear nothing while still costing
-				 * a round trip and a store write. Resolving without a request is also
-				 * what keeps the caller's receipt honest — zero attempted, zero cleared.
-				 */
-				if (items.length === 0)
-					return {
-						attempted: 0,
-						cleared: 0,
-						superseded: 0,
-						unknown: 0,
-						deferred: 0,
-						unsupported,
-					};
-				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
-					op: "attention.seen",
-					items,
-				});
-				// A malformed 2xx must not count as a successful read here any
-				// more than on the single-item path. Match by identity, never by
-				// response order, and accept at most one answer per observation.
-				const answers = new Map(
-					receipt.read.map((state) => [state?.conversation_id, state]),
-				);
+				const remote = remoteOwnedIds(renderedRows, get().placementFacts);
+				const local: CanonicalSessionRow[] = [];
+				const owners = new Map<string, CanonicalSessionRow[]>();
+				for (const row of ackable) {
+					if (!remote.has(row.session_id)) {
+						local.push(row);
+						continue;
+					}
+					const owner = row.owner_device ?? "";
+					const group = owners.get(owner) ?? [];
+					group.push(row);
+					owners.set(owner, group);
+				}
+
+				// The batch endpoint only knows this machine. Like a row press, use
+				// sessions.seen for peers, with one in flight per device so one slow
+				// link neither floods its relay nor blocks another owner's write.
+				let deferred = 0;
+				let superseded = 0;
+				const answers = new Map<string, CompletionAttention>();
+				const readLocal = async () => {
+					if (!local.length) return;
+					let receipt: CompletionAttentionAckReceipt;
+					try {
+						receipt = await desktopResult<CompletionAttentionAckReceipt>({
+							op: "attention.seen",
+							items: local.map(sidebarReceiptItem),
+						});
+					} catch (error) {
+						// Keep the actionable whole-call refusal for a local batch. In a
+						// mixed batch the other owners may already have succeeded.
+						if (!owners.size) throw error;
+						return;
+					}
+					const read = new Map<string, CompletionAttention>();
+					if (Array.isArray(receipt?.read)) {
+						for (const state of receipt.read) {
+							if (state?.conversation_id)
+								read.set(state.conversation_id, state);
+						}
+					}
+					const newer = new Set(
+						Array.isArray(receipt?.superseded) ? receipt.superseded : [],
+					);
+					for (const { session_id: id } of local) {
+						const state = read.get(`session/${id}`);
+						if (state) answers.set(id, state);
+						else if (newer.has(id)) superseded++;
+					}
+				};
+				const readOwner = async (rows: CanonicalSessionRow[]) => {
+					for (const row of rows) {
+						try {
+							const state = await desktopResult<CompletionAttention>({
+								op: "sessions.seen",
+								...sidebarReceiptItem(row),
+							});
+							answers.set(row.session_id, state);
+						} catch (error) {
+							if (
+								error instanceof DesktopControlError &&
+								error.remoteReceiptDeferred
+							)
+								deferred++;
+						}
+					}
+				};
+				await Promise.all([
+					readLocal(),
+					...Array.from(owners.values(), readOwner),
+				]);
+
+				// Match each owner's answer to its original target AND the latest
+				// observation. Missing or invalid answers stay unread, once per chat.
 				const latest = new Map(
 					get().sessions.map((row) => [row.session_id, row.attention]),
 				);
 				const settled: CompletionAttention[] = [];
-				let rejected = 0;
 				for (const row of ackable) {
-					const state = answers.get(`session/${row.session_id}`);
-					if (!state) continue;
+					const state = answers.get(row.session_id);
 					const token = sidebarReadToken(row.attention);
 					if (
+						state &&
 						row.attention &&
 						token &&
 						receiptSettled(
@@ -9235,26 +9365,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							row.attention,
 							latest.get(row.session_id),
 						)
-					) {
+					)
 						settled.push(state);
-					} else rejected += 1;
 				}
-				get().applyAttentionMany(settled);
-				/*
-				 * WHY THE UNKNOWN BUCKET IS SPLIT: see the action's own docblock above
-				 * (`deferred`) - the subset of `unknown` whose ids this client's state
-				 * calls remote, which the surface's copy names separately so a deferral
-				 * does not read as a failure.
-				 */
-				const remote = remoteOwnedIds(get().sessions, get().placementFacts);
-				const deferred = receipt.unknown.filter((id) => remote.has(id)).length;
+				if (settled.length) get().applyAttentionMany(settled);
 				return {
-					attempted: items.length,
+					attempted: ackable.length,
 					cleared: settled.length,
-					superseded: receipt.superseded.length,
-					// Reject only purported successes; leave the owner's deferral
-					// and superseded buckets intact.
-					unknown: receipt.unknown.length + rejected,
+					superseded,
+					unknown: ackable.length - settled.length - superseded,
 					deferred,
 					unsupported,
 				};
@@ -9273,11 +9392,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}
 				// The batch route is local. Only sessions.seen routes a named
 				// remote reply to its owner, like an active view receipt.
-				const request = {
-					sessionId,
-					completionToken,
-					...retainedReceipt(target.attention),
-				};
+				const request = sidebarReceiptItem(target);
 				const state = remoteOwnedId(
 					get().sessions,
 					get().placementFacts,

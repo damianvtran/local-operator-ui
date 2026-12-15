@@ -433,6 +433,7 @@ export class TabRegistry {
 		 * predates it still installs, and absent means "nothing present". */
 		quarantine?(webContentsId: number, action: QuarantinedAction): Error | null;
 		promptPresent?(webContentsId: number): boolean;
+		inlineMenuPresent?(webContentsId: number): boolean;
 		presenceEpoch?(webContentsId: number): number;
 	} | null = null;
 
@@ -482,6 +483,13 @@ export class TabRegistry {
 	 * an unreadable answer, inside the gate). */
 	authPromptPresent(webContentsId: number): boolean {
 		return this.authRequests?.promptPresent?.(webContentsId) ?? false;
+	}
+
+	/** Whether a password manager's inline autofill menu (`menu.html`) is
+	 * present in this view (fail closed on an unreadable answer, inside the
+	 * gate). */
+	inlineMenuPresent(webContentsId: number): boolean {
+		return this.authRequests?.inlineMenuPresent?.(webContentsId) ?? false;
 	}
 
 	/** The view's provider-frame admission epoch; a capture compares it across

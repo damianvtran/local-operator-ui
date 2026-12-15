@@ -103,7 +103,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
-	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
+	const [measureRef, width, font, fontEpoch] =
+		useMeasuredWidth<HTMLDivElement>();
 	const slices = useMemo(
 		() =>
 			pieSlices(value.data, (count) =>
@@ -118,6 +119,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	const colours = useSlotColours(marks.rootRef, width > 0 && !wide);
 	const total = value.data.reduce((sum, [, amount]) => sum + amount, 0);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates cached canvas label measurements when font family/scale or loaded webfont faces change.
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const diameter = donutDiameter(width);
@@ -184,7 +186,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			}
 		}
 		return { diameter, outer, inner, svgWidth, height, cx, cy, labels };
-	}, [width, wide, font, slices, numbers]);
+	}, [width, wide, font, fontEpoch, slices, numbers]);
 
 	const small = wide
 		? slices
@@ -252,7 +254,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	const centre = layout && (
 		<div
 			aria-hidden="true"
-			className="pointer-events-none absolute flex flex-col items-center justify-center text-center text-meta leading-4"
+			className="pointer-events-none absolute flex flex-col items-center justify-center text-center text-meta leading-snug"
 			style={{
 				left: (wide ? layout.cx : width / 2) - layout.inner * 0.8,
 				top: layout.cy - layout.inner,

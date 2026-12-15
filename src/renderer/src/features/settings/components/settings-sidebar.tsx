@@ -89,7 +89,7 @@ export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 					data-settings-rail-row={panel.id}
 					data-tour-tag={panel.tourTag}
 					className={cn(
-						"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink",
+						"relative flex min-h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 py-1 text-start text-body-sm hover:bg-row-hover hover:text-ink",
 						"transition-colors duration-fast ease-out-quart",
 						isActive ? "font-semibold text-ink" : "text-ink-muted",
 					)}

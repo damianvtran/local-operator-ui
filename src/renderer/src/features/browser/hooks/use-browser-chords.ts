@@ -236,7 +236,8 @@ export function useBrowserChords(
 				!latest.current.controlsBlocked?.();
 			if (replaced) {
 				if (presentation) {
-					const after = await current.chrome.refresh();
+					// closeTab publishes the refreshed projection before resolving.
+					const after = readBrowserProjection().state;
 					if (
 						after?.handoffLayoutFence !== previousFence ||
 						!after?.presentation ||
@@ -335,20 +336,25 @@ export function useBrowserChords(
 				await new Promise((resolve) => setTimeout(resolve, 5));
 			}
 		};
-		const execute = async ({
-			intent,
-			origin,
-			presentation,
-		}: BrowserChordMessage) => {
+		// Only older hosts omit presentation altogether. A null receipt is
+		// a current host withholding authority, not a legacy invocation.
+		const acceptsChord = (
+			state: BrowserChrome["state"],
+			presentation?: BrowserPresentationIdentity,
+		) =>
+			!state?.handoffPending &&
+			(presentation
+				? samePresentation(state?.presentation, presentation)
+				: state?.presentation === undefined);
+		const execute = async (
+			{ intent, origin, presentation }: BrowserChordMessage,
+			trusted: boolean,
+		) => {
 			const current = latest.current;
 			if (!alive || current.controlsBlocked?.()) return;
 			const c = current.chrome;
 			const latestProjection = readBrowserProjection().state ?? c.state;
-			if (
-				presentation &&
-				!samePresentation(latestProjection?.presentation, presentation)
-			)
-				return;
+			if (!acceptsChord(latestProjection, presentation)) return;
 			const projected = c.state?.activeTabId ?? null;
 			if (projected !== projectedCursor) {
 				cursor = projected;
@@ -415,29 +421,34 @@ export function useBrowserChords(
 				const target = chordTarget(current.tabs, cursor, intent);
 				if (target !== null) {
 					cursor = target;
-					await c.activateTab(target, undefined, presentation);
+					await c.activateTab(target, trusted, presentation);
 					chosen = target;
 				}
 			}
 			if (origin === "page" && alive && !latest.current.controlsBlocked?.()) {
 				if (!presentation) await api.focusPage();
 				else if (chosen !== undefined) {
-					const after = await c.refresh();
+					// Activation already awaited the store refresh; React may still
+					// show the old page. A later selection, even of this tab, wins.
+					const after = readBrowserProjection().state;
 					if (
-						alive &&
-						!latest.current.controlsBlocked?.() &&
 						after?.presentation?.tabId === chosen &&
-						after.handoffLayoutFence === latestProjection?.handoffLayoutFence
+						latestProjection?.handoffSelection !== undefined &&
+						after.handoffSelection === latestProjection.handoffSelection + 1 &&
+						after.handoffLayoutFence === latestProjection.handoffLayoutFence
 					)
 						await api.focusPage(after.presentation);
 				}
 			}
 		};
-		const enqueue = (message: BrowserChordMessage) => {
-			// Drop guarded presses at arrival as well as at execution: a press must
-			// not wait in the queue for an attach it was never authorized against.
-			if (latest.current.controlsBlocked?.()) return;
-			chain = chain.then(() => execute(message)).catch(() => {});
+		const enqueue = (message: BrowserChordMessage, trusted: boolean) => {
+			// A blocked press must not wait in the queue for an attach it was
+			// never authorized against. Never re-stamp a delayed IPC message.
+			if (!alive || latest.current.controlsBlocked?.()) return;
+			const state =
+				readBrowserProjection().state ?? latest.current.chrome.state;
+			if (!acceptsChord(state, message.presentation)) return;
+			chain = chain.then(() => execute(message, trusted)).catch(() => {});
 		};
 		const key = (event: KeyboardEvent) => {
 			if (
@@ -519,10 +530,16 @@ export function useBrowserChords(
 			event.preventDefault();
 			event.stopPropagation();
 			if (latest.current.controlsBlocked?.()) return;
+			// DOM keys, unlike IPC chords, have no main-issued envelope. Bind
+			// the current receipt at keydown, never when the queue drains.
+			const presentation = (
+				readBrowserProjection().state ?? latest.current.chrome.state
+			)?.presentation;
+			if (presentation === null) return;
 			// Main clears its report on restart/teardown; a real accepted DOM press
 			// reasserts the derived owner, never an OS/window focus override.
 			report(true, true);
-			enqueue({ intent, origin: "chrome" });
+			enqueue({ intent, origin: "chrome", presentation }, event.isTrusted);
 		};
 		const reconcile = (force = false) =>
 			report(chordOwner(document) !== null, force);
@@ -588,7 +605,7 @@ export function useBrowserChords(
 					candidates.length === 1 &&
 					candidates[0] === root)
 			)
-				enqueue(message);
+				enqueue(message, true);
 		});
 		return () => {
 			alive = false;

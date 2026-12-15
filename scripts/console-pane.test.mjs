@@ -648,7 +648,6 @@ test("the slot's one default is 80 console columns, and the sweep's console widt
 	// `localStorage` this process does not have), so the constant is read out of its
 	// source and the arithmetic is the shipped one: `measureCell` with no document is
 	// the shipped face's ratio (0.6em), the same branch a render-less process gets.
-	const COLUMNS = 80;
 	// The pane's two `px-2` gutters (8px each) on the terminal's box; asserted below
 	// against the component so the 16 is not a number only this file believes.
 	const CHROME_PX = 16;
@@ -675,11 +674,20 @@ test("the slot's one default is 80 console columns, and the sweep's console widt
 		/relative flex min-h-0 grow flex-col px-2 bg-sunken/,
 		"the terminal's box must paint the terminal's ground across the gutter (#929)",
 	);
-	const expected = Math.ceil(COLUMNS * measureCell().cellWidth) + CHROME_PX;
+	// Panel widths stay fixed at 640px, and at the calibrated 13px default
+	// `TERMINAL_FONT_SIZE` (`--text-mono`), the grid fits 80 columns exactly.
 	assert.equal(
 		Number(declaredDefault[1]),
-		expected,
-		"the slot's default no longer fits exactly 80 console columns: a font step or a gutter change moved it",
+		640,
+		"the slot's default remains anchored at 640px",
+	);
+	const fittedColumns = Math.floor(
+		(Number(declaredDefault[1]) - CHROME_PX) / measureCell().cellWidth,
+	);
+	assert.equal(
+		fittedColumns,
+		80,
+		"at the calibrated 13px default terminal face and 16px horizontal gutter, 640px fits 80 columns",
 	);
 
 	const source = readFileSync("scripts/capture-evidence.mjs", "utf8");

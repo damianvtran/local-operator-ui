@@ -32,7 +32,16 @@ const bundle = await build({
 				AUDIO_RELEASE,
 				INITIAL_AUDIO_LEVEL_STATE,
 				advanceAudioLevel,
-			} from "./src/renderer/src/features/chat/components/audio-recording-levels";`,
+			} from "./src/renderer/src/features/chat/components/audio-recording-levels";
+			export {
+				WAVEFORM_DEFAULT_BAR_COUNT,
+				WAVEFORM_DEFAULT_BUFFER_CAPACITY,
+				WAVEFORM_MIN_DRAW_WIDTH,
+				computeWaveformBarLayout,
+				levelToBarHeight,
+				resolveWaveformBufferCapacity,
+				sliceNewestSamples,
+			} from "./src/renderer/src/features/chat/components/audio-recording-waveform-layout";`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -47,7 +56,14 @@ const {
 	AUDIO_REFERENCE_FLOOR,
 	AUDIO_RELEASE,
 	INITIAL_AUDIO_LEVEL_STATE,
+	WAVEFORM_DEFAULT_BAR_COUNT,
+	WAVEFORM_DEFAULT_BUFFER_CAPACITY,
+	WAVEFORM_MIN_DRAW_WIDTH,
 	advanceAudioLevel,
+	computeWaveformBarLayout,
+	levelToBarHeight,
+	resolveWaveformBufferCapacity,
+	sliceNewestSamples,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -197,4 +213,97 @@ test("the reducer is pure: same inputs, same outputs, no mutation", () => {
 	// The reference is strictly positive by construction, so the gain can
 	// never divide by zero however quiet the room is.
 	assert.ok(first.state.reference > 0);
+});
+
+test("responsive bar layout scales cleanly from ultra-narrow to wide panes", () => {
+	assert.equal(
+		resolveWaveformBufferCapacity({ barPitch: 5 }),
+		WAVEFORM_DEFAULT_BUFFER_CAPACITY,
+	);
+	assert.equal(
+		resolveWaveformBufferCapacity({ barCount: 120 }),
+		WAVEFORM_DEFAULT_BAR_COUNT,
+	);
+
+	// Ultra-narrow (< 12px) and degenerate boxes skip drawing cleanly.
+	assert.equal(
+		computeWaveformBarLayout({
+			width: WAVEFORM_MIN_DRAW_WIDTH - 1,
+			height: 24,
+			barPitch: 5,
+			bufferCapacity: 240,
+		}),
+		null,
+	);
+	assert.equal(
+		computeWaveformBarLayout({
+			width: 300,
+			height: 0,
+			barPitch: 5,
+			bufferCapacity: 240,
+		}),
+		null,
+	);
+
+	// Minimum drawable width (12px) paints crisp bars rather than skipping.
+	const tiny = computeWaveformBarLayout({
+		width: WAVEFORM_MIN_DRAW_WIDTH,
+		height: 24,
+		barPitch: 5,
+		bufferCapacity: 240,
+	});
+	assert.ok(tiny);
+	assert.equal(tiny.visibleCount, 2);
+
+	// Narrow Team Bridge pane: fewer crisp bars instead of squashing 120 bars.
+	const narrow = computeWaveformBarLayout({
+		width: 180,
+		height: 24,
+		barPitch: 5,
+		bufferCapacity: 240,
+	});
+	assert.ok(narrow);
+	assert.equal(narrow.visibleCount, 36);
+	assert.equal(narrow.slotWidth, 5);
+	assert.equal(narrow.barWidth, 3);
+	assert.equal(narrow.barSpacing, 2);
+	assert.equal(narrow.radius, 1.5);
+
+	// Wide desktop pane: fills edge-to-edge up to buffer capacity without stretching.
+	const wide = computeWaveformBarLayout({
+		width: 1500,
+		height: 24,
+		barPitch: 5,
+		bufferCapacity: 240,
+	});
+	assert.ok(wide);
+	assert.equal(wide.visibleCount, 240);
+	assert.equal(wide.slotWidth, 1500 / 240);
+
+	// Fixed-count mode preserves AudioRecordingIndicator's 120-bar geometry.
+	const fixed = computeWaveformBarLayout({
+		width: 600,
+		height: 36,
+		barCount: 120,
+		bufferCapacity: 120,
+	});
+	assert.ok(fixed);
+	assert.equal(fixed.visibleCount, 120);
+	assert.equal(fixed.barWidth, 3);
+	assert.equal(fixed.barSpacing, 2);
+});
+
+test("bar height bounds and newest-samples slicing keep newest speech on the right", () => {
+	assert.equal(levelToBarHeight(0, 2, 22), 2);
+	assert.equal(levelToBarHeight(1, 2, 22), 22);
+	assert.equal(levelToBarHeight(0.5, 2, 22), 12);
+	// Out-of-range and NaN values stay strictly within [minBarHeight, maxBarHeight].
+	assert.equal(levelToBarHeight(-0.5, 2, 22), 2);
+	assert.equal(levelToBarHeight(4, 2, 22), 22);
+	assert.equal(levelToBarHeight(Number.NaN, 2, 22), 2);
+
+	const history = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+	assert.deepEqual(sliceNewestSamples(history, 3), [0.4, 0.5, 0.6]);
+	assert.deepEqual(sliceNewestSamples(history, 10), history);
+	assert.deepEqual(sliceNewestSamples(history, 0), []);
 });

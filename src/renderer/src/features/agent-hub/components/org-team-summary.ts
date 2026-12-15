@@ -1,6 +1,7 @@
 import type { HubTeam, HubTeamMember } from "@shared/api/radient/types";
 import { formatDate, t } from "@shared/i18n";
 import { commentAge } from "../comment-age";
+import type { OrgTeamCatalogue } from "./team-roster-tree";
 
 /**
  * The facts the Teams roster prints about a team, derived from one `HubTeam`.
@@ -27,17 +28,23 @@ export const memberCount = (team: HubTeam): number =>
 	team.members.reduce((total, slot) => total + slot.count, 0);
 
 /**
- * One roster slot, spelled the way the document stores it.
+ * Only resolved private sub-teams have a catalogue name. A role with the
+ * same spelling must still be announced as the document stores it.
  *
  * A slot of one is the common case, which is why `1` is dropped: "screener ×3,
  * analyst" reads as a roster, "screener ×3, analyst ×1" as a spreadsheet.
  */
-export const slotLabel = (slot: HubTeamMember): string =>
-	slot.count > 1 ? `${slot.role} ×${slot.count}` : slot.role;
+export const slotLabel = (
+	slot: HubTeamMember,
+	catalogue?: OrgTeamCatalogue,
+): string => {
+	const name = catalogue?.slotName(slot) ?? slot.role;
+	return slot.count > 1 ? `${name} ×${slot.count}` : name;
+};
 
 /** The member slots as one comma-joined tail: the elastic part of the composition line. */
-export const slotList = (team: HubTeam): string =>
-	team.members.map(slotLabel).join(", ");
+export const slotList = (team: HubTeam, catalogue?: OrgTeamCatalogue): string =>
+	team.members.map((slot) => slotLabel(slot, catalogue)).join(", ");
 
 /**
  * The version without its `v`, or null when there is nothing to show.

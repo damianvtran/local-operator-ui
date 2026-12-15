@@ -274,7 +274,11 @@ export function extensionsAdapter(session: Session): AdapterBinding {
 		createTab: (details) => open(details.url ?? "about:blank", "tab"),
 		// Native destroyed/closed events can arrive after the host detached hooks.
 		// They release adapter bookkeeping only; never call a dead registry.
-		selectTab: (contents) => {
+		selectTab: (contents, win) => {
+			// Popup windows (e.g. OAuth sign-in windows registered via `wirePopup`)
+			// own their own per-window active tab; never let them fight the main
+			// browser window's active tab in the registry or adapter.
+			if (win && binding.hooks?.window && win !== binding.hooks.window) return;
 			if (binding.mayActivateTab?.()) binding.hooks?.selectTab(contents);
 			else {
 				// Correct the dependency's internal active mirror without presenting

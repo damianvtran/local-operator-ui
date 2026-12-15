@@ -21,7 +21,7 @@
 
 .lo-markdown {
 	font-size: var(--md-font-size, var(--text-body));
-	line-height: var(--md-line-height, 1.6);
+	line-height: var(--md-line-height, 1.47);
 	/* Overridable like the two above it. Prose is the answer's register by
 	   default, but markdown also renders in places that must not compete with
 	   an answer - the reasoning panel most of all, where full-strength ink at
@@ -65,7 +65,7 @@
  * rules are one device and a later reader should not have to reconstruct the pair.
  */
 .lo-markdown--row-grid p {
-	margin: calc(1em * var(--md-line-height, 1.6)) 0;
+	margin: calc(1em * var(--md-line-height, 1.47)) 0;
 }
 
 .lo-markdown--row-grid p:first-child {

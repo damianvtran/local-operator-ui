@@ -26,8 +26,10 @@ const bundle = await build({
 					namespace: "test",
 				}));
 				b.onLoad({ filter: /.*/, namespace: "test" }, () => ({
-					contents:
-						"export function browserBridge(){return window.api.browser}",
+					contents: `
+						export function browserBridge(){return window.api.browser}
+						export function readBrowserProjection(){return {state: browserBridge().projection ?? null}}
+					`,
 				}));
 			},
 		},
@@ -59,6 +61,7 @@ async function rig({
 	sessionId = "a",
 	platform = "MacIntel",
 	ownState = false,
+	controlsBlocked,
 } = {}) {
 	const dom = new JSDOM(
 		'<div id="mount"></div><button id="chat">Chat</button><input id="chat-editor" aria-label="Chat editor">',
@@ -85,6 +88,7 @@ async function rig({
 		value: platform,
 	});
 	const events = [];
+	const activateCalls = [];
 	const incoming = new Set();
 	let nextId = 10;
 	let tabs = tabIds.map((tabId) => ({ tabId, sessionId: "a" }));
@@ -153,8 +157,9 @@ async function rig({
 			timers.add(timer);
 			return true;
 		},
-		activateTab: async (id) => {
+		activateTab: async (id, trusted) => {
 			events.push(["activate", id]);
+			activateCalls.push([id, trusted]);
 			active = id;
 			redraw();
 		},
@@ -184,7 +189,14 @@ async function rig({
 			closeTab,
 			openFind,
 			findReturnToPage,
-		} = useBrowserChords(chrome, tabs, sessionId, address, ownState);
+		} = useBrowserChords(
+			chrome,
+			tabs,
+			sessionId,
+			address,
+			ownState,
+			controlsBlocked,
+		);
 		closeFromStrip = closeTab;
 		returnRef = findReturnToPage;
 		const surface = React.createElement(
@@ -280,6 +292,7 @@ async function rig({
 		dom,
 		returnToPage: () => returnRef.current,
 		events,
+		activateCalls,
 		root,
 		flush,
 		key,
@@ -1466,16 +1479,107 @@ test("S5: the surface hands the chords the same own-state as the menu", () => {
 		"src/renderer/src/features/browser/hooks/use-browser-chords.ts",
 		"utf8",
 	);
-	assert.match(surface, /browserOwnState,\s*\);/, "the surface passes it in");
 	assert.match(
 		surface,
-		/canControlPage=\{!browserOwnState && activeTab !== null\}/,
-		"the menu reads the same fact",
+		/browserOwnState,\s*controlsBlocked,\s*\);/,
+		"the surface passes both guards in",
 	);
-	assert.equal(
-		(chords.match(/if \(latest\.current\.browserOwnState\) return;/g) ?? [])
-			.length,
-		2,
-		"Find and zoom both take the shared guard",
+	assert.match(
+		surface,
+		/canControlPage=\{\s*!controlsDisabled && !browserOwnState && activeTab !== null\s*\}/,
+		"the menu reads the same fact and also blocks pending handoffs",
 	);
+	assert.match(
+		chords,
+		/if \(latest\.current\.browserOwnState \|\| latest\.current\.controlsBlocked\?\.\(\)\)\s*return;/,
+		"Find takes both guards",
+	);
+	assert.match(
+		chords,
+		/intent\.startsWith\("zoom-"\)\) \{\s*if \(latest\.current\.browserOwnState\) return;/,
+		"zoom takes the shared guard",
+	);
+});
+
+test("D5: useBrowserChords forwards trusted=true for main IPC chords and event.isTrusted for DOM keydown", async () => {
+	const r = await rig({ tabIds: [1, 3], activeId: 1 });
+	try {
+		await r.focus("toolbar");
+		// Main-process IPC chord (`onChord`) is authenticated by main -> trusted = true.
+		await act(async () => r.incoming({ intent: "next-tab", origin: "chrome" }));
+		await r.flush(20);
+		assert.deepEqual(r.activateCalls.at(-1), [3, true]);
+		// Synthetic jsdom KeyboardEvent has `event.isTrusted === false` -> trusted = false.
+		await r.key("1", { metaKey: true });
+		assert.deepEqual(r.activateCalls.at(-1), [1, false]);
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
+});
+
+test("a queued tab chord needs both a live presentation and its own input provenance", async () => {
+	let blocked = false;
+	const r = await rig({ controlsBlocked: () => blocked });
+	try {
+		await r.focus("toolbar");
+		const api = r.dom.window.api.browser;
+		const origin = "https://example.test";
+		const a = { tabId: 1, generation: 7, origin };
+		const b = { tabId: 3, generation: 8, origin };
+		const before = {
+			presentation: a,
+			handoffLayoutFence: 4,
+			handoffSelection: 2,
+		};
+		const after = { ...before, presentation: b, handoffSelection: 3 };
+		const message = { intent: "tab-2", origin: "page", presentation: a };
+		const focused = [];
+		api.focusPage = async (receipt) => focused.push(receipt);
+		api.projection = before;
+		// Flip the guard within one turn so only the arrival or execution
+		// check, respectively, can reject this press.
+		await act(async () => {
+			blocked = true;
+			r.incoming(message);
+			blocked = false;
+		});
+		await act(async () => {
+			r.incoming(message);
+			blocked = true;
+		});
+		blocked = false;
+		await act(async () => {
+			const newer = { ...a, generation: 8 };
+			// One mismatches at arrival, the other only at execution.
+			r.incoming({ ...message, presentation: newer });
+			r.incoming(message);
+			api.projection = { ...before, presentation: newer };
+		});
+		assert.deepEqual(r.activateCalls, []);
+		assert.deepEqual(focused, []);
+
+		// Store publication precedes the React update. A later handoff or
+		// deliberate reselection of the same target must not inherit focus.
+		for (const next of [
+			{ ...after, handoffLayoutFence: 5 },
+			{ ...after, handoffSelection: 4 },
+			after,
+		]) {
+			api.projection = before;
+			r.chrome.activateTab = async (...args) => {
+				r.activateCalls.push(args);
+				api.projection = next;
+			};
+			await act(async () => r.incoming(message));
+			assert.deepEqual(r.activateCalls.splice(0), [[3, true, a]]);
+			assert.deepEqual(focused, next === after ? [b] : []);
+		}
+		await r.key("1");
+		assert.deepEqual(r.activateCalls, [[1, false, b]]);
+		assert.deepEqual(focused, [b]);
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
 });

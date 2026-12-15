@@ -357,6 +357,25 @@ const paintDelta = (
 ): number | null =>
 	sample === null || !read ? null : Math.max(0, read() - sample);
 
+const onPixelGrid = (top: number, scale: number) =>
+	Number.isInteger(top) && Number.isInteger(top * scale);
+
+/**
+ * Also stay strictly inside the device pixel. A float32 conversion at large
+ * offsets can round an apparent interior point to a tie, or erase the move
+ * itself and teach a false no-op. Require exact targets on both paths.
+ */
+function interiorDeviceStep(before: number, target: number, scale: number) {
+	return (
+		scale > 0 &&
+		Math.fround(scale) === scale &&
+		onPixelGrid(before, scale) &&
+		(target - before) * scale < 0.5 &&
+		Math.fround(target) === target &&
+		Math.fround(target * scale) === target * scale
+	);
+}
+
 export function useScrollPaging({
 	containerRef,
 	onJumpToLatest,
@@ -956,15 +975,56 @@ export function useScrollPaging({
 	}, [containerRef, hasWallHold]);
 
 	const navigating = useRef(false);
+	const layoutNoop = useRef<{
+		el: HTMLDivElement;
+		scale: number;
+		step: number;
+	} | null>(null);
 	const writeLayout = useCallback(
-		(drift: number | "tail") => {
+		(drift: number | "tail", transaction = false) => {
 			const el = containerRef.current;
 			if (!el) return;
 			const before = el.scrollTop;
 			// Even assigning the current value can cancel a native departure.
 			if (drift === "tail" && before === 0) return;
-			el.scrollTop = drift === "tail" ? 0 : before + drift;
-			acknowledgeOwnWrite(before, el.scrollTop);
+			const target = drift === "tail" ? 0 : before + drift;
+			// Only a positive step short of the zero tail rules out a wall clamp.
+			// Electron page zoom is in DPR; the transcript has no CSS zoom.
+			const numeric = transaction && drift !== "tail";
+			const step = target - before;
+			const small = numeric && target < 0 && step > 0 && step < 0.5;
+			const scale = small
+				? el.ownerDocument.defaultView?.devicePixelRatio
+				: undefined;
+			const eligible =
+				scale !== undefined && interiorDeviceStep(before, target, scale);
+			const known = layoutNoop.current;
+			// DPR alone doesn't prove rounding. Reuse only an observed unchanged
+			// interval on this scroller, in the same direction and on both grids.
+			// Never rebase the sample: the next commit sees the entire drift.
+			if (
+				eligible &&
+				known?.el === el &&
+				known.scale === scale &&
+				step <= known.step
+			)
+				return;
+
+			el.scrollTop = target;
+			const after = el.scrollTop;
+			if (small) {
+				layoutNoop.current =
+					eligible && after === before ? { el, scale, step } : null;
+			} else if (
+				numeric &&
+				known &&
+				(known.el !== el ||
+					!onPixelGrid(before, known.scale) ||
+					!onPixelGrid(after, known.scale))
+			) {
+				layoutNoop.current = null;
+			}
+			acknowledgeOwnWrite(before, after);
 		},
 		[containerRef, acknowledgeOwnWrite],
 	);
@@ -1154,7 +1214,7 @@ export function useScrollPaging({
 				// The policy's 24px epsilon grants ownership; it is not permission
 				// to undo a reader's deliberate small scroll away from the tail.
 				following: followingLayout,
-				write: writeLayout,
+				write: (drift) => writeLayout(drift, true),
 				rebase: refreshReaderHold,
 				replaceHeld: (sample) => {
 					anchor.current.sample = sample;

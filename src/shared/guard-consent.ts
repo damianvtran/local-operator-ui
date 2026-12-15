@@ -123,8 +123,8 @@ export const guardOrgNameSchema = z
 /** A scope name this build has copy for; anything else fails the whole block. */
 const scopeName = z.enum(GUARD_SCOPE_ORDER);
 
-/** What the member is agreeing to, as the host's `consent_op.disclosure` wrote it. */
-export const guardConsentDisclosureSchema = z
+/** Keep the original scope vocabulary closed, including on a widening. */
+const baseDisclosure = z
 	.object({
 		version: z.literal(1),
 		operation: z.literal(GUARD_CONSENT_OPERATION),
@@ -145,9 +145,56 @@ export const guardConsentDisclosureSchema = z
 		signing_principal: z.string().max(160).nullable().optional(),
 	})
 	.strict();
+// A v2 card adds ONE purpose to an existing trace grant. The sorted replacement
+// list is a witness, not a menu: the sibling may already be held. Only the host
+// can compare it to live grants or sign it. Never accept a withdrawal as an add.
+const safety = "work_safety_signals";
+const processor = "advisory_processor";
+const witnessScope = z.enum([...GUARD_SCOPE_ORDER, safety, processor]);
+const optionalDisclosure = baseDisclosure.extend({
+	version: z.literal(2),
+	reason: z.literal("optional"),
+	tenant: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+	collection_rev: z.number().int().positive().safe(),
+	revocation_gen: z.number().int().nonnegative().safe(),
+	expires_at: z.number().finite().nonnegative().nullable(),
+	signing_principal: z.string().max(160).nullable(),
+	grant_scopes: z.array(witnessScope).max(witnessScope.options.length),
+});
+const optionalChoice = z
+	.discriminatedUnion("item", [
+		optionalDisclosure.extend({
+			item: z.literal(safety),
+			asked_scopes: z.tuple([z.literal(safety)]),
+		}),
+		optionalDisclosure.extend({
+			item: z.literal(processor),
+			asked_scopes: z.tuple([z.literal(processor)]),
+			// New routes or terms require a new, reviewed disclosure, not just
+			// substituting a different model name into today's copy.
+			processor_id: z.literal(
+				"openrouter_inferencenet_deepseek_v41_flash_1214_fp8",
+			),
+			route_region: z.literal("global_gateway_us_inference"),
+			processor_terms_version: z.literal("guard-openrouter-1214-v1"),
+			processing_consent_gen: z.number().int().positive().safe(),
+		}),
+	])
+	.refine(
+		({ item, grant_scopes: scopes }) =>
+			scopes.includes("trace_detail") &&
+			scopes.includes(item) &&
+			scopes.every((scope, index) => index === 0 || scopes[index - 1] < scope),
+	);
+
+export const guardConsentDisclosureSchema = z.union([
+	baseDisclosure,
+	optionalChoice,
+]);
 export type GuardConsentDisclosure = z.infer<
 	typeof guardConsentDisclosureSchema
 >;
+export type GuardOptionalItem = z.infer<typeof optionalChoice>["item"];
 
 /**
  * The `typed_approval` block a `guard_consent` row carries

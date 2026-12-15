@@ -30,8 +30,45 @@ import { t } from "@shared/i18n";
 import {
 	CATALOGUE_GROUP_PAGE,
 	type CatalogueScopeCounts,
+	type CatalogueScopeKind,
 	type CatalogueScopeState,
 } from "../../shared/store/canonical-sessions-store";
+
+/**
+ * Restored disclosures compete with the first page for the same catalogue.
+ * Let that page settle (success OR error) first. A reader opening a group now
+ * shouldn't wait for restoration, and closing one must still discard its page.
+ */
+export function scopePageChanges({
+	expanded,
+	scopes,
+	headAt,
+	headError,
+	openedHere,
+}: {
+	expanded: Readonly<Record<string, boolean>>;
+	scopes: Readonly<Record<string, CatalogueScopeState>>;
+	headAt: number;
+	headError: string | null;
+	openedHere: ReadonlySet<string>;
+}) {
+	const changes: { kind: CatalogueScopeKind; name: string; open: boolean }[] =
+		[];
+	for (const [key, open] of Object.entries(expanded)) {
+		if (open === (scopes[key] !== undefined)) continue;
+		if (open && !headAt && !headError && !openedHere.has(key)) continue;
+		const kind = key.startsWith("team:")
+			? "team"
+			: key.startsWith("agent:")
+				? "agent"
+				: null;
+		if (!kind) continue;
+		// Names can contain colons, e.g. team:op:dev is the team "op:dev".
+		const name = key.slice(kind.length + 1);
+		if (name) changes.push({ kind, name, open });
+	}
+	return changes;
+}
 
 /**
  * How close to the bottom of the chat region a scroll has to come before the

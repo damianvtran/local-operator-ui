@@ -259,6 +259,7 @@ type CodeRequestHoverCardBaseProps = {
 	parsed?: ParsedCodeRequestUrl;
 	onIntent?: () => void;
 	row: DesktopCodeRequestRow | null;
+	sourceRow?: DesktopCodeRequestRow | null;
 	side?: HoverCardContentProps["side"];
 	align?: HoverCardContentProps["align"];
 	sideOffset?: number;
@@ -280,7 +281,8 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 	identity,
 	parsed,
 	onIntent,
-	row: initialRow,
+	row,
+	sourceRow = row,
 	side = "top",
 	align = "start",
 	sideOffset = 6,
@@ -465,10 +467,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 		[handleOpenChange],
 	);
 
-	const renderPreview = (
-		row: DesktopCodeRequestRow | null,
-		waiting: boolean,
-	) => {
+	const renderPreview = (waiting: boolean) => {
 		const summary = row && !row.link_only ? (row.summary ?? null) : null;
 		const pillBadge = row && !row.link_only && summary ? statePill(row) : null;
 		const numberDisplay = `${forgeSigil(identity)}${identity.number}`;
@@ -708,7 +707,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 					onBlur={handleContentBlur}
 					onKeyDown={handleContentKeyDown}
 				>
-					<CodeRequestPreview parsed={parsed} row={initialRow}>
+					<CodeRequestPreview parsed={parsed} row={sourceRow}>
 						{renderPreview}
 					</CodeRequestPreview>
 				</HoverCardContent>
@@ -796,7 +795,11 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 	onOpenChange,
 }) => {
 	useI18nLocale();
-	const { row: detail, intent } = useInlineCodeRequest(parsed, compact);
+	const {
+		row: detail,
+		sourceRow,
+		intent,
+	} = useInlineCodeRequest(parsed, compact);
 	const state = codeRequestPillState(detail);
 	// A former draft can retain its draft flag after closing. The card badge
 	// and accessible name must agree with the terminal state of the glyph.
@@ -841,6 +844,7 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 			parsed={parsed}
 			onIntent={intent}
 			row={row}
+			sourceRow={sourceRow}
 			side="top"
 			align="start"
 			sideOffset={6}

@@ -254,6 +254,8 @@ export type DisclosureProps = {
 	triggerTitle?: string;
 	/** Optional element pinned to the trailing edge outside the button. */
 	trailing?: ReactNode;
+	/** Let an independent action follow a natural-width trigger and wrap on narrow rows. */
+	wrapTrailing?: boolean;
 	/** With an inline chevron, place a second action between the summary
 	 * and the mark. The main button's hit area still spans the whole row;
 	 * a positioned sibling control owns only its own box. */
@@ -346,6 +348,7 @@ export const Disclosure = ({
 	triggerTooltip,
 	tooltipClassName,
 	trailing,
+	wrapTrailing,
 	inlineAction,
 	onOpenChange,
 }: DisclosureProps) => {
@@ -755,7 +758,12 @@ export const Disclosure = ({
 					{trailingMark}
 				</div>
 			) : trailing ? (
-				<div className="group flex items-center">
+				<div
+					className={cn(
+						"group flex items-center",
+						wrapTrailing && "flex-wrap gap-x-4",
+					)}
+				>
 					{trigger}
 					{trailing}
 				</div>

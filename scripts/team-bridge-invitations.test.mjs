@@ -548,7 +548,7 @@ test("each coded refusal has its own sentence; retry only where it can help", ()
 	// D8: the failure line truncates instead of wrapping, and the whole reason
 	// is one hover/focus away.
 	assert.equal(retryable.includes('role="alert"'), true);
-	assert.equal(retryable.includes("truncate text-sm text-danger"), true);
+	assert.equal(retryable.includes("truncate text-body-sm text-danger"), true);
 	assert.equal(
 		retryable.includes(
 			`title="${ui.invitationFailureCopy("agent_unavailable")}"`,

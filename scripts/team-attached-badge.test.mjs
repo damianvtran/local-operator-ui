@@ -168,7 +168,7 @@ const render = (props) =>
  * that THIS change moved nothing on an attached or unreported row.
  */
 const TODAY =
-	'<span data-team-bubble="true" data-team-slug="lopdev" tabindex="0" role="img" aria-label="Local Operator Development" class="inline-flex w-fit shrink-0 items-center gap-1 py-0.5 whitespace-nowrap [&amp;_svg]:pointer-events-none [&amp;_svg]:size-3 [&amp;_svg]:shrink-0 border-0 bg-elevated font-normal text-ink-dim text-meta-sm rounded-full h-4 min-w-4 justify-center px-1 tabular-nums" data-state="closed"><span class="relative flex size-8 shrink-0 overflow-hidden rounded-full h-4 w-fit"><span class="flex size-full items-center justify-center rounded-full h-full w-auto bg-transparent font-normal text-inherit text-meta-sm">LD</span></span></span>';
+	'<span data-team-bubble="true" data-team-slug="lopdev" tabindex="0" role="img" aria-label="Local Operator Development" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap [&amp;_svg]:pointer-events-none [&amp;_svg]:size-3 [&amp;_svg]:shrink-0 border-0 bg-elevated font-normal text-ink-dim text-meta-sm rounded-full min-h-4 min-w-4 justify-center px-1 py-0.5 leading-none tabular-nums" data-state="closed"><span class="relative flex size-8 shrink-0 overflow-hidden rounded-full h-4 w-fit"><span class="flex size-full items-center justify-center rounded-full h-full w-auto bg-transparent font-normal text-inherit text-meta-sm">LD</span></span></span>';
 const TEAM = { name: "Local Operator Development", slug: "lopdev" };
 /** The detached mark's description reference (a `useId` value, so matched). */
 const DESCRIBED_BY = / aria-describedby="([^"]+)"/;

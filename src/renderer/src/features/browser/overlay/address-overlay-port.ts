@@ -67,6 +67,7 @@ export interface AddressOverlayPost {
 	label: string;
 	dir: "ltr" | "rtl";
 	theme?: AddressOverlayTheme;
+	fontScale?: number;
 }
 
 /** A hide is the one projection that carries no geometry. */

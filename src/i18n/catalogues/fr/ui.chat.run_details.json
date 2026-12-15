@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "Annulée",
 	"ui.chat.run_details.monitors.cancel_refused": "Annulation refusée",
 	"ui.chat.run_details.todos.title": "Plan",
+	"ui.chat.run_details.todos.progress": "{total, plural, one {{closed, number, ::group-off}/{total, number, ::group-off} tâche} many {{closed, number, ::group-off}/{total, number, ::group-off} de tâches} other {{closed, number, ::group-off}/{total, number, ::group-off} tâches}}",
 	"ui.chat.run_details.todos.dropped": "— abandonnée",
 	"ui.chat.run_details.todos.blocked": "— bloquée",
 	"ui.chat.run_details.todos.blocked_reason": "— bloquée : {reason}",

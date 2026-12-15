@@ -1423,7 +1423,7 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 									variant="ghost"
 									size="sm"
 									className={cn(
-										"min-w-0 shrink whitespace-nowrap px-1 text-xs",
+										"min-w-0 shrink whitespace-nowrap px-1 text-meta",
 										/* THE AT-LIMIT STATE IS VISIBLE (design round 2, D10): at
 										 * live >= limit a new terminal will be refused, so the ink
 										 * steps up to `warning` (a design role, not a hex) and the

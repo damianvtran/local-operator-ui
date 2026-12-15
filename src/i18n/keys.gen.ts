@@ -184,6 +184,8 @@ import enUiSchedules from "./catalogues/en/ui.schedules.json";
 import enUiSchedulesMonitors from "./catalogues/en/ui.schedules.monitors.json";
 import enUiSettingsAccount from "./catalogues/en/ui.settings.account.json";
 import enUiSettingsAppearanceEditor from "./catalogues/en/ui.settings.appearance.editor.json";
+import enUiSettingsAppearanceFontFamily from "./catalogues/en/ui.settings.appearance.font_family.json";
+import enUiSettingsAppearanceFontSize from "./catalogues/en/ui.settings.appearance.font_size.json";
 import enUiSettingsAppearance from "./catalogues/en/ui.settings.appearance.json";
 import enUiSettingsAppearanceWindowGlass from "./catalogues/en/ui.settings.appearance.window_glass.json";
 import enUiSettingsConfiguration from "./catalogues/en/ui.settings.configuration.json";
@@ -387,6 +389,8 @@ import esUiSchedules from "./catalogues/es/ui.schedules.json";
 import esUiSchedulesMonitors from "./catalogues/es/ui.schedules.monitors.json";
 import esUiSettingsAccount from "./catalogues/es/ui.settings.account.json";
 import esUiSettingsAppearanceEditor from "./catalogues/es/ui.settings.appearance.editor.json";
+import esUiSettingsAppearanceFontFamily from "./catalogues/es/ui.settings.appearance.font_family.json";
+import esUiSettingsAppearanceFontSize from "./catalogues/es/ui.settings.appearance.font_size.json";
 import esUiSettingsAppearance from "./catalogues/es/ui.settings.appearance.json";
 import esUiSettingsAppearanceWindowGlass from "./catalogues/es/ui.settings.appearance.window_glass.json";
 import esUiSettingsConfiguration from "./catalogues/es/ui.settings.configuration.json";
@@ -590,6 +594,8 @@ import frUiSchedules from "./catalogues/fr/ui.schedules.json";
 import frUiSchedulesMonitors from "./catalogues/fr/ui.schedules.monitors.json";
 import frUiSettingsAccount from "./catalogues/fr/ui.settings.account.json";
 import frUiSettingsAppearanceEditor from "./catalogues/fr/ui.settings.appearance.editor.json";
+import frUiSettingsAppearanceFontFamily from "./catalogues/fr/ui.settings.appearance.font_family.json";
+import frUiSettingsAppearanceFontSize from "./catalogues/fr/ui.settings.appearance.font_size.json";
 import frUiSettingsAppearance from "./catalogues/fr/ui.settings.appearance.json";
 import frUiSettingsAppearanceWindowGlass from "./catalogues/fr/ui.settings.appearance.window_glass.json";
 import frUiSettingsConfiguration from "./catalogues/fr/ui.settings.configuration.json";
@@ -793,6 +799,8 @@ import hiUiSchedules from "./catalogues/hi/ui.schedules.json";
 import hiUiSchedulesMonitors from "./catalogues/hi/ui.schedules.monitors.json";
 import hiUiSettingsAccount from "./catalogues/hi/ui.settings.account.json";
 import hiUiSettingsAppearanceEditor from "./catalogues/hi/ui.settings.appearance.editor.json";
+import hiUiSettingsAppearanceFontFamily from "./catalogues/hi/ui.settings.appearance.font_family.json";
+import hiUiSettingsAppearanceFontSize from "./catalogues/hi/ui.settings.appearance.font_size.json";
 import hiUiSettingsAppearance from "./catalogues/hi/ui.settings.appearance.json";
 import hiUiSettingsAppearanceWindowGlass from "./catalogues/hi/ui.settings.appearance.window_glass.json";
 import hiUiSettingsConfiguration from "./catalogues/hi/ui.settings.configuration.json";
@@ -996,6 +1004,8 @@ import ruUiSchedules from "./catalogues/ru/ui.schedules.json";
 import ruUiSchedulesMonitors from "./catalogues/ru/ui.schedules.monitors.json";
 import ruUiSettingsAccount from "./catalogues/ru/ui.settings.account.json";
 import ruUiSettingsAppearanceEditor from "./catalogues/ru/ui.settings.appearance.editor.json";
+import ruUiSettingsAppearanceFontFamily from "./catalogues/ru/ui.settings.appearance.font_family.json";
+import ruUiSettingsAppearanceFontSize from "./catalogues/ru/ui.settings.appearance.font_size.json";
 import ruUiSettingsAppearance from "./catalogues/ru/ui.settings.appearance.json";
 import ruUiSettingsAppearanceWindowGlass from "./catalogues/ru/ui.settings.appearance.window_glass.json";
 import ruUiSettingsConfiguration from "./catalogues/ru/ui.settings.configuration.json";
@@ -1199,6 +1209,8 @@ import urUiSchedules from "./catalogues/ur/ui.schedules.json";
 import urUiSchedulesMonitors from "./catalogues/ur/ui.schedules.monitors.json";
 import urUiSettingsAccount from "./catalogues/ur/ui.settings.account.json";
 import urUiSettingsAppearanceEditor from "./catalogues/ur/ui.settings.appearance.editor.json";
+import urUiSettingsAppearanceFontFamily from "./catalogues/ur/ui.settings.appearance.font_family.json";
+import urUiSettingsAppearanceFontSize from "./catalogues/ur/ui.settings.appearance.font_size.json";
 import urUiSettingsAppearance from "./catalogues/ur/ui.settings.appearance.json";
 import urUiSettingsAppearanceWindowGlass from "./catalogues/ur/ui.settings.appearance.window_glass.json";
 import urUiSettingsConfiguration from "./catalogues/ur/ui.settings.configuration.json";
@@ -1402,6 +1414,8 @@ import viUiSchedules from "./catalogues/vi/ui.schedules.json";
 import viUiSchedulesMonitors from "./catalogues/vi/ui.schedules.monitors.json";
 import viUiSettingsAccount from "./catalogues/vi/ui.settings.account.json";
 import viUiSettingsAppearanceEditor from "./catalogues/vi/ui.settings.appearance.editor.json";
+import viUiSettingsAppearanceFontFamily from "./catalogues/vi/ui.settings.appearance.font_family.json";
+import viUiSettingsAppearanceFontSize from "./catalogues/vi/ui.settings.appearance.font_size.json";
 import viUiSettingsAppearance from "./catalogues/vi/ui.settings.appearance.json";
 import viUiSettingsAppearanceWindowGlass from "./catalogues/vi/ui.settings.appearance.window_glass.json";
 import viUiSettingsConfiguration from "./catalogues/vi/ui.settings.configuration.json";
@@ -1605,6 +1619,8 @@ import zhCNUiSchedules from "./catalogues/zh-CN/ui.schedules.json";
 import zhCNUiSchedulesMonitors from "./catalogues/zh-CN/ui.schedules.monitors.json";
 import zhCNUiSettingsAccount from "./catalogues/zh-CN/ui.settings.account.json";
 import zhCNUiSettingsAppearanceEditor from "./catalogues/zh-CN/ui.settings.appearance.editor.json";
+import zhCNUiSettingsAppearanceFontFamily from "./catalogues/zh-CN/ui.settings.appearance.font_family.json";
+import zhCNUiSettingsAppearanceFontSize from "./catalogues/zh-CN/ui.settings.appearance.font_size.json";
 import zhCNUiSettingsAppearance from "./catalogues/zh-CN/ui.settings.appearance.json";
 import zhCNUiSettingsAppearanceWindowGlass from "./catalogues/zh-CN/ui.settings.appearance.window_glass.json";
 import zhCNUiSettingsConfiguration from "./catalogues/zh-CN/ui.settings.configuration.json";
@@ -1811,6 +1827,8 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSchedulesMonitors,
 	...enUiSettingsAccount,
 	...enUiSettingsAppearanceEditor,
+	...enUiSettingsAppearanceFontFamily,
+	...enUiSettingsAppearanceFontSize,
 	...enUiSettingsAppearance,
 	...enUiSettingsAppearanceWindowGlass,
 	...enUiSettingsConfiguration,
@@ -2022,6 +2040,8 @@ export const bundledCatalogues: Readonly<
 		...esUiSchedulesMonitors,
 		...esUiSettingsAccount,
 		...esUiSettingsAppearanceEditor,
+		...esUiSettingsAppearanceFontFamily,
+		...esUiSettingsAppearanceFontSize,
 		...esUiSettingsAppearance,
 		...esUiSettingsAppearanceWindowGlass,
 		...esUiSettingsConfiguration,
@@ -2227,6 +2247,8 @@ export const bundledCatalogues: Readonly<
 		...frUiSchedulesMonitors,
 		...frUiSettingsAccount,
 		...frUiSettingsAppearanceEditor,
+		...frUiSettingsAppearanceFontFamily,
+		...frUiSettingsAppearanceFontSize,
 		...frUiSettingsAppearance,
 		...frUiSettingsAppearanceWindowGlass,
 		...frUiSettingsConfiguration,
@@ -2432,6 +2454,8 @@ export const bundledCatalogues: Readonly<
 		...hiUiSchedulesMonitors,
 		...hiUiSettingsAccount,
 		...hiUiSettingsAppearanceEditor,
+		...hiUiSettingsAppearanceFontFamily,
+		...hiUiSettingsAppearanceFontSize,
 		...hiUiSettingsAppearance,
 		...hiUiSettingsAppearanceWindowGlass,
 		...hiUiSettingsConfiguration,
@@ -2637,6 +2661,8 @@ export const bundledCatalogues: Readonly<
 		...ruUiSchedulesMonitors,
 		...ruUiSettingsAccount,
 		...ruUiSettingsAppearanceEditor,
+		...ruUiSettingsAppearanceFontFamily,
+		...ruUiSettingsAppearanceFontSize,
 		...ruUiSettingsAppearance,
 		...ruUiSettingsAppearanceWindowGlass,
 		...ruUiSettingsConfiguration,
@@ -2842,6 +2868,8 @@ export const bundledCatalogues: Readonly<
 		...urUiSchedulesMonitors,
 		...urUiSettingsAccount,
 		...urUiSettingsAppearanceEditor,
+		...urUiSettingsAppearanceFontFamily,
+		...urUiSettingsAppearanceFontSize,
 		...urUiSettingsAppearance,
 		...urUiSettingsAppearanceWindowGlass,
 		...urUiSettingsConfiguration,
@@ -3047,6 +3075,8 @@ export const bundledCatalogues: Readonly<
 		...viUiSchedulesMonitors,
 		...viUiSettingsAccount,
 		...viUiSettingsAppearanceEditor,
+		...viUiSettingsAppearanceFontFamily,
+		...viUiSettingsAppearanceFontSize,
 		...viUiSettingsAppearance,
 		...viUiSettingsAppearanceWindowGlass,
 		...viUiSettingsConfiguration,
@@ -3252,6 +3282,8 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiSchedulesMonitors,
 		...zhCNUiSettingsAccount,
 		...zhCNUiSettingsAppearanceEditor,
+		...zhCNUiSettingsAppearanceFontFamily,
+		...zhCNUiSettingsAppearanceFontSize,
 		...zhCNUiSettingsAppearance,
 		...zhCNUiSettingsAppearanceWindowGlass,
 		...zhCNUiSettingsConfiguration,
@@ -8535,6 +8567,7 @@ export type MessageParams = {
 	"ui.chat.run_details.todos.dropped": undefined;
 	"ui.chat.run_details.todos.hidden": { count: string };
 	"ui.chat.run_details.todos.hidden_summary": { count: number };
+	"ui.chat.run_details.todos.progress": { total: number; closed: number };
 	"ui.chat.run_details.todos.tally_closed": { closed: number; total: number };
 	"ui.chat.run_details.todos.tally_dropped": { count: number };
 	"ui.chat.run_details.todos.title": undefined;
@@ -8796,6 +8829,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.list.truncated_legacy": undefined;
 	"ui.chat.sidebar.mark_all_read.label": { count: number };
 	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": { elsewhere: number };
+	"ui.chat.sidebar.mark_all_read.needs_you_scope": undefined;
 	"ui.chat.sidebar.mark_all_read.results_label": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": {
@@ -8808,6 +8842,7 @@ export type MessageParams = {
 	};
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": { count: number };
 	"ui.chat.sidebar.nav.chats": undefined;
+	"ui.chat.sidebar.needs_you_jump": { count: number };
 	"ui.chat.sidebar.notice_read_scope": undefined;
 	"ui.chat.sidebar.pins.drag_title": undefined;
 	"ui.chat.sidebar.pins.failure": { action: string; title: string };
@@ -8825,6 +8860,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.row.silent_remedy": undefined;
 	"ui.chat.sidebar.row.unarchive_label": { title: string };
 	"ui.chat.sidebar.row.unread_suffix": undefined;
+	"ui.chat.sidebar.row.urgent_notice_aria": undefined;
 	"ui.chat.sidebar.row_menu.actions_for": { title: string };
 	"ui.chat.sidebar.row_menu.archive": undefined;
 	"ui.chat.sidebar.row_menu.copy_id": undefined;
@@ -8896,6 +8932,8 @@ export type MessageParams = {
 	"ui.chat.sidebar_view.relative_created": { unit: string; count: number };
 	"ui.chat.sidebar_view.relative_short": { unit: string; count: number };
 	"ui.chat.sidebar_view.section.agents": undefined;
+	"ui.chat.sidebar_view.section.needs_you": undefined;
+	"ui.chat.sidebar_view.section.needs_you_count": { count: number };
 	"ui.chat.sidebar_view.section.older": undefined;
 	"ui.chat.sidebar_view.section.pinned": undefined;
 	"ui.chat.sidebar_view.section.running": undefined;
@@ -10477,6 +10515,29 @@ export type MessageParams = {
 	"ui.guard.indicator_sharing_pending": { org: string };
 	"ui.guard.indicator_waiting": { org: string };
 	"ui.guard.indicator_will_ask": { org: string };
+	"ui.guard.optional_ai_accept": undefined;
+	"ui.guard.optional_ai_decline": undefined;
+	"ui.guard.optional_ai_details": undefined;
+	"ui.guard.optional_ai_saved": undefined;
+	"ui.guard.optional_ai_skipped": undefined;
+	"ui.guard.optional_ai_summary": {
+		model: string;
+		gateway: string;
+		provider: string;
+		precision: string;
+	};
+	"ui.guard.optional_ai_title": undefined;
+	"ui.guard.optional_context": { org: string };
+	"ui.guard.optional_details": undefined;
+	"ui.guard.optional_safety_accept": undefined;
+	"ui.guard.optional_safety_decline": undefined;
+	"ui.guard.optional_safety_details": undefined;
+	"ui.guard.optional_safety_saved": undefined;
+	"ui.guard.optional_safety_skipped": undefined;
+	"ui.guard.optional_safety_summary": undefined;
+	"ui.guard.optional_safety_title": undefined;
+	"ui.guard.optional_stop": undefined;
+	"ui.guard.optional_stop_title": undefined;
 	"ui.guard.prompt_background": undefined;
 	"ui.guard.prompt_never_sent": undefined;
 	"ui.guard.prompt_reason_new_device": undefined;
@@ -14000,6 +14061,26 @@ export type MessageParams = {
 	"ui.settings.appearance.editor.saved": undefined;
 	"ui.settings.appearance.editor.validation_pass": undefined;
 	"ui.settings.appearance.editor.validation_summary": { count: number };
+	"ui.settings.appearance.font_family.announced": { font: string };
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": undefined;
+	"ui.settings.appearance.font_family.description": undefined;
+	"ui.settings.appearance.font_family.geist_description": undefined;
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": undefined;
+	"ui.settings.appearance.font_family.inter_description": undefined;
+	"ui.settings.appearance.font_family.label": undefined;
+	"ui.settings.appearance.font_family.literata_description": undefined;
+	"ui.settings.appearance.font_family.reset": undefined;
+	"ui.settings.appearance.font_family.system_description": undefined;
+	"ui.settings.appearance.font_family.system_label": undefined;
+	"ui.settings.appearance.font_size.aria_value": { value: string };
+	"ui.settings.appearance.font_size.aria_value_default": { value: string };
+	"ui.settings.appearance.font_size.description": undefined;
+	"ui.settings.appearance.font_size.end": undefined;
+	"ui.settings.appearance.font_size.label": undefined;
+	"ui.settings.appearance.font_size.reset": undefined;
+	"ui.settings.appearance.font_size.start": undefined;
+	"ui.settings.appearance.font_size.value": { value: string };
+	"ui.settings.appearance.font_size.value_default": { value: string };
 	"ui.settings.appearance.accent.add": undefined;
 	"ui.settings.appearance.accent.adjusted": undefined;
 	"ui.settings.appearance.accent.custom_swatch": { name: string };

@@ -207,9 +207,7 @@ export const WakeRowView = ({
 						<>
 							<span
 								aria-hidden={true}
-								className={cn(
-									"line-clamp-2 text-ink-muted text-meta leading-4",
-								)}
+								className={cn("line-clamp-2 text-ink-muted text-meta")}
 								title={row.message}
 							>
 								{row.message}
@@ -281,7 +279,7 @@ export const WakeManagedState = ({ name }: { name: string }) => (
 export const WakeManagedNote = ({ name }: { name: string }) => (
 	<span
 		data-wake-managed-note=""
-		className={cn("text-meta text-ink-dim leading-4 text-pretty")}
+		className={cn("text-meta text-ink-dim text-pretty")}
 	>
 		{managedWakeNote(name)}
 	</span>
@@ -513,7 +511,7 @@ export const RunDetailWakes = ({
 									<output
 										data-wake-cancel-note=""
 										className={cn(
-											"block pt-0.5 text-danger text-meta leading-4 text-pretty",
+											"block pt-0.5 text-danger text-meta text-pretty",
 										)}
 									>
 										{state.detail}

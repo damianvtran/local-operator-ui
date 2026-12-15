@@ -61,31 +61,54 @@ export const ENTER = "lo-chart-enter";
 /**
  * The chart's content-box width, measured BEFORE the first paint (layout
  * effect) and kept current with a ResizeObserver, so the SVG is drawn at its
- * real pixel size rather than a fixed viewBox stretched flat. The font family
- * is read once with it, for measuring axis labels.
+ * real pixel size rather than a fixed viewBox stretched flat. Also observes
+ * root `data-font-family` / `data-font-scale` mutations and `document.fonts`
+ * `loadingdone` so axis label measurements re-run after font switches or async
+ * webfont decode.
  */
 export function useMeasuredWidth<T extends HTMLElement>() {
 	const ref = useRef<T>(null);
-	const [state, setState] = useState({ width: 0, font: "" });
+	const [state, setState] = useState({ width: 0, font: "", fontEpoch: 0 });
 	useIsomorphicLayoutEffect(() => {
 		const node = ref.current;
 		if (!node) return;
-		const read = () => {
+		const read = (bumpEpoch = false) => {
 			const width = Math.floor(node.clientWidth);
 			const font = getComputedStyle(node).fontFamily;
-			setState((previous) =>
-				previous.width === width && previous.font === font
-					? previous
-					: { width, font },
-			);
+			setState((previous) => {
+				if (!bumpEpoch && previous.width === width && previous.font === font) {
+					return previous;
+				}
+				return {
+					width,
+					font,
+					fontEpoch: bumpEpoch ? previous.fontEpoch + 1 : previous.fontEpoch,
+				};
+			});
 		};
 		read();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(read);
-		observer.observe(node);
-		return () => observer.disconnect();
+		const resizeObserver =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(() => read(false))
+				: null;
+		resizeObserver?.observe(node);
+		const onFontChange = () => read(true);
+		const rootObserver =
+			typeof MutationObserver !== "undefined" && typeof document !== "undefined"
+				? new MutationObserver(onFontChange)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		document.fonts?.addEventListener?.("loadingdone", onFontChange);
+		return () => {
+			resizeObserver?.disconnect();
+			rootObserver?.disconnect();
+			document.fonts?.removeEventListener?.("loadingdone", onFontChange);
+		};
 	}, []);
-	return [ref, state.width, state.font] as const;
+	return [ref, state.width, state.font, state.fontEpoch] as const;
 }
 
 /** One stable callback ref feeding several ref objects (measure + focus root). */
@@ -275,10 +298,7 @@ export function shownRangeNote(
 /** Visible outside the focus/pointer geometry; also read when the plot gains focus. */
 export function ChartRangeNote({ id, text }: { id: string; text: string }) {
 	return (
-		<div
-			id={id}
-			className="mt-1 wrap-anywhere text-ink-muted text-meta leading-4"
-		>
+		<div id={id} className="mt-1 wrap-anywhere text-ink-muted text-meta">
 			<bdi>{text}</bdi>
 		</div>
 	);
@@ -914,7 +934,7 @@ export function ChartHeader({
 				{title}
 			</figcaption>
 			{(start || end) && (
-				<div className="mt-1 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta leading-4">
+				<div className="mt-1 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta">
 					<div className="min-w-0 wrap-anywhere">{start}</div>
 					{end && (
 						<div className="flex min-w-0 flex-wrap justify-end gap-x-3 gap-y-1">

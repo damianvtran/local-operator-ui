@@ -24,7 +24,7 @@ import { installedElectronBinary } from "./electron-runtime-path.mjs";
 import { buildReceipt } from "./model-uncertainty-native.mjs";
 
 // Same-lock, pre-feature UX control only; not a historical R4 reproduction.
-const CONTROL = "2e2bb10c12c8079c54ff41000d47996ba14a3904";
+const CONTROL = "d1ef3fab5a9582754b4caa06e32b0c9e579abfa4";
 const SHA = /^[0-9a-f]{40}$/;
 const BROWSER_HANDOFF_KEY = /^[0-9a-f]{64}$/;
 const SESSION = ASK_SESSION_IDS[0];

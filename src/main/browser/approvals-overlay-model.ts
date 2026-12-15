@@ -163,8 +163,16 @@ export interface ApprovalsCardModelInput {
 	palette?: unknown;
 	/** A composed palette's role values; see `ApprovalsCardModel.paletteVars`. */
 	paletteVars?: unknown;
+	/** Global font-size scale multiplier (0.85..1.35, default 1). */
+	fontScale?: unknown;
 	/** The non-deciding notice, if any; see `ApprovalsCardModel.notice`. */
 	notice?: unknown;
+}
+
+export function sanitizeApprovalsFontScale(value: unknown): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return 1;
+	const clamped = Math.min(1.35, Math.max(0.85, value));
+	return Number((Math.round(clamped * 20) / 20).toFixed(2));
 }
 
 function modelDirection(value: unknown): "ltr" | "rtl" {
@@ -195,6 +203,7 @@ export function approvalsCardModelFrom(
 		theme: input.theme === "light" ? "light" : "dark",
 		palette: paletteName(input.palette),
 		paletteVars: sanitizePaletteVars(input.paletteVars),
+		fontScale: sanitizeApprovalsFontScale(input.fontScale),
 		view: input.view === "list" ? "list" : "request",
 		focus: input.focus === true,
 		count: pending.length,
@@ -268,6 +277,7 @@ export function sanitizeApprovalsCardModel(
 		theme: input.theme === "light" ? "light" : "dark",
 		palette: paletteName(input.palette),
 		paletteVars: sanitizePaletteVars(input.paletteVars),
+		fontScale: sanitizeApprovalsFontScale(input.fontScale),
 		view: input.view === "list" ? "list" : "request",
 		focus: input.focus === true,
 		count: pending.length,

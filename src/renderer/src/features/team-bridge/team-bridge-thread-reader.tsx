@@ -65,7 +65,7 @@ export function TeamBridgeThreadReader({
 		>
 			<PanelEdge side="start" />
 			<header className="flex h-12 shrink-0 items-center justify-between px-4">
-				<h2 className="font-semibold text-[15px] text-ink">
+				<h2 className="font-semibold text-heading text-ink">
 					{t("ui.teamBridge.replies.title")}
 				</h2>
 				<Button

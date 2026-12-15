@@ -14,6 +14,7 @@ import { currentLocale, resolveLanguage, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { useResolvedAppearance } from "@shared/themes/use-resolved-appearance";
 import {
 	AlertTriangle,
@@ -536,6 +537,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * Null on the identity path, where the static block for the name suffices.
 	 */
 	const appearance = useResolvedAppearance();
+	const cardFontScale = useUiPreferencesStore((s) => s.fontScale);
 	/* The id the provider publishes as `data-theme`, taken from the resolution
 	   rather than read off the document at render: in the commit that changes
 	   the appearance, render runs BEFORE the provider's layout effect writes the
@@ -580,6 +582,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			theme: cardTheme,
 			palette: cardPalette,
 			paletteVars: cardPaletteVars,
+			fontScale: cardFontScale,
 			requesterLabels,
 		});
 	}, [
@@ -588,6 +591,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		cardTheme,
 		cardPalette,
 		cardPaletteVars,
+		cardFontScale,
 		requesterLabels,
 	]);
 	/*
@@ -1117,6 +1121,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				void window.api?.browser.openApprovalsCard({
 					locale: cardLocale,
 					dir: resolveLanguage(cardLocale).dir,
+					fontScale: cardFontScale,
 				});
 				return false;
 			}
@@ -1133,6 +1138,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			nativeApprovalsCard?.open,
 			queue.count,
 			dockOpen,
+			cardFontScale,
 		],
 	);
 
@@ -2060,6 +2066,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					void window.api?.browser.openApprovalsCard({
 						locale: cardLocale,
 						dir: resolveLanguage(cardLocale).dir,
+						fontScale: cardFontScale,
 					});
 				}}
 				approvals={state?.approvals ?? []}

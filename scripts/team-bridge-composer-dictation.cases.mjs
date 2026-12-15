@@ -63,6 +63,10 @@ globalThis.ResizeObserver ??= class {
 	disconnect() {}
 };
 globalThis.getComputedStyle = dom.window.getComputedStyle;
+// JSDOM ships no canvas backend; default `getContext` to null so non-canvas
+// dictation cases do not emit "Not implemented: HTMLCanvasElement.prototype.getContext"
+// on stderr. Canvas-metering tests override and restore this per test.
+dom.window.HTMLCanvasElement.prototype.getContext = () => null;
 globalThis.requestAnimationFrame = (callback) =>
 	setTimeout(() => callback(0), 0);
 globalThis.cancelAnimationFrame = clearTimeout;
@@ -75,6 +79,8 @@ class FileShim {
 	constructor(parts, name, options = {}) {
 		this.name = name;
 		this.type = options.type ?? "";
+		// Keep the source Blob identity so Retry can prove it reused the take.
+		this.take = parts[0];
 		const blob = new dom.window.Blob(parts, options);
 		this.size = blob.size;
 	}
@@ -105,6 +111,8 @@ const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
+ export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
+ export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
  export {useConversationInputStore} from "./src/renderer/src/shared/store/conversation-input-store";
  export {QueryClient, QueryClientProvider} from "@tanstack/react-query";
  export {setLocale} from "./src/i18n";
@@ -193,6 +201,7 @@ const mic = () =>
 
 const controls = () => container.querySelector("[data-composer-controls]");
 const strip = () => container.querySelector("[data-dictation-strip]");
+const waveform = () => container.querySelector("[data-dictation-waveform]");
 const bar = () => container.querySelector("[data-composer-bar]");
 
 /*
@@ -295,6 +304,53 @@ test("cancel discards the take: no transcription, no text, strip gone", async ()
 	await click(container.querySelector('button[aria-label="Cancel recording"]'));
 	assert.equal(strip(), null, "the strip is gone");
 	assert.equal(requests, 0, "a cancelled take is never sent");
+});
+
+test("Retry keeps the failed take through both a cancelled and a too-short replacement", async (t) => {
+	const outcome = { kind: "transient-failure" };
+	await mount(outcome);
+	const sent = [];
+	const transcribe = m.TranscriptionApi.createTranscriptionWithRetry;
+	t.mock.method(
+		m.TranscriptionApi,
+		"createTranscriptionWithRetry",
+		(url, params, options) => {
+			sent.push(params.file.take);
+			// Exercise the actual 503 retry policy without its backoff delays.
+			return transcribe(url, params, { ...options, sleep: async () => {} });
+		},
+	);
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const endTake = async (action) => {
+		await click(
+			container.querySelector(`button[aria-label="${action} recording"]`),
+		);
+		// Deliver the fixture recorder's queued final data and stop events.
+		await act(async () => t.mock.timers.runAll());
+	};
+	const retry = () =>
+		container.querySelector("[data-dictation-failure] button");
+	await pressMic();
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await endTake("Confirm");
+	assert.ok(retry(), "503 offers the original take");
+	assert.ok(sent[0].size > 0);
+	await pressMic();
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await endTake("Cancel");
+	assert.ok(retry(), "cancel restores Retry");
+	await pressMic();
+	await endTake("Confirm");
+	assert.ok(retry(), "a short clip restores Retry");
+	assert.equal(sent.length, 1);
+	Object.assign(outcome, { kind: "text", text: "Recovered" });
+	await click(retry());
+	assert.equal(sent.length, 2);
+	assert.equal(sent[1], sent[0], "the exact original Blob was resent");
+	assert.equal(container.querySelector("textarea").value, "Recovered");
+	assert.equal(retry(), null);
 });
 
 test("confirm transcribes the take and fills the field", async () => {
@@ -565,5 +621,378 @@ test("width-only resize remeasures, widens back, caps, and disconnects on unmoun
 		if (originalHeight)
 			Object.defineProperty(proto, "scrollHeight", originalHeight);
 		else Reflect.deleteProperty(proto, "scrollHeight");
+	}
+});
+
+test("live waveform mounts only while recording (absent in idle, preparing, and transcribing)", async () => {
+	await mount({ kind: "pending" });
+	assert.equal(waveform(), null, "idle bar mounts no waveform");
+
+	// Hold `getUserMedia` pending so the preparing state is observed before handover.
+	let resolveStream;
+	const pendingStream = new Promise((resolve) => {
+		resolveStream = resolve;
+	});
+	const originalMediaDevices = navigator.mediaDevices;
+	Object.defineProperty(navigator, "mediaDevices", {
+		configurable: true,
+		value: { getUserMedia: () => pendingStream },
+	});
+	try {
+		await pressMic();
+		const preparingStrip = strip();
+		assert.ok(preparingStrip, "preparing strip is mounted while acquiring mic");
+		assert.equal(preparingStrip.tagName.toLowerCase(), "div");
+		assert.ok(
+			(preparingStrip.textContent ?? "").includes("Starting recording"),
+			"preparing strip shows starting copy",
+		);
+		assert.equal(
+			waveform(),
+			null,
+			"preparing state must not mount the live waveform canvas before a stream exists",
+		);
+		assert.equal(bar().children.length, 2);
+
+		// Hand over to live recording.
+		await act(async () => {
+			resolveStream({ getTracks: () => [{ stop: () => {} }] });
+			await pendingStream;
+		});
+		const liveStrip = strip();
+		const liveWaveform = waveform();
+		assert.ok(liveStrip, "recording strip stays mounted");
+		assert.equal(liveStrip.tagName.toLowerCase(), "div");
+		assert.equal(liveStrip.parentElement, controls());
+		assert.ok(liveWaveform, "recording mounts [data-dictation-waveform]");
+		assert.equal(liveWaveform.parentElement, liveStrip);
+		assert.equal(liveWaveform.getAttribute("aria-hidden"), "true");
+		assert.ok(
+			liveWaveform.querySelector("canvas"),
+			"[data-dictation-waveform] renders a canvas",
+		);
+		assert.equal(
+			bar().children.length,
+			2,
+			"[data-composer-bar] retains its 2-child invariant while recording",
+		);
+
+		// Confirm -> transcribing retires the waveform while keeping the 2-child bar.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await click(
+			container.querySelector('button[aria-label="Confirm recording"]'),
+		);
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 60));
+		});
+		assert.ok(
+			container.querySelector("[data-dictation-transcribing]"),
+			"transcribing state is active",
+		);
+		assert.equal(
+			waveform(),
+			null,
+			"transcribing must not keep the live waveform mounted",
+		);
+		assert.equal(bar().children.length, 2);
+	} finally {
+		Object.defineProperty(navigator, "mediaDevices", {
+			configurable: true,
+			value: originalMediaDevices,
+		});
+	}
+});
+
+for (const exitPath of ["cancel", "confirm", "unmount"]) {
+	test(`waveform borrows the recorder's single stream, reacts to speech RMS, and cleans up on ${exitPath}`, async () => {
+		const canvasProto = dom.window.HTMLCanvasElement.prototype;
+		const originalGetContext = canvasProto.getContext;
+		const originalGetRect = canvasProto.getBoundingClientRect;
+		const originalAudioContext = dom.window.AudioContext;
+		const originalRaf = globalThis.requestAnimationFrame;
+		const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+		const stopped = [];
+		const stream = {
+			getTracks: () => [
+				{
+					stop() {
+						stopped.push("track");
+					},
+				},
+			],
+		};
+		let getUserMediaCalls = 0;
+		let meteredStream;
+		let audioContextCloses = 0;
+		let sampleAmplitude = 0;
+		const drawnFrames = [];
+		let currentFrame = null;
+
+		canvasProto.getBoundingClientRect = () => ({ width: 320, height: 24 });
+		canvasProto.getContext = () => {
+			const ctx = {
+				fillStyle: "",
+				scale() {},
+				clearRect() {
+					currentFrame = [];
+					drawnFrames.push(currentFrame);
+				},
+				beginPath() {},
+				roundRect(_x, _y, _w, h) {
+					currentFrame?.push({ h, fillStyle: ctx.fillStyle });
+				},
+				fill() {},
+			};
+			return ctx;
+		};
+		dom.window.AudioContext = class {
+			state = "running";
+			createAnalyser() {
+				return {
+					fftSize: 0,
+					getFloatTimeDomainData(target) {
+						target.fill(sampleAmplitude);
+					},
+				};
+			}
+			createMediaStreamSource(input) {
+				meteredStream = input;
+				return { connect() {} };
+			}
+			async close() {
+				audioContextCloses += 1;
+				this.state = "closed";
+			}
+		};
+
+		let nextRafId = 1;
+		const pendingRafs = new Map();
+		globalThis.requestAnimationFrame = (cb) => {
+			const id = nextRafId++;
+			pendingRafs.set(id, cb);
+			return id;
+		};
+		globalThis.cancelAnimationFrame = (id) => {
+			pendingRafs.delete(id);
+		};
+		const stepFrames = (count) => {
+			for (let i = 0; i < count; i++) {
+				const callbacks = [...pendingRafs.values()];
+				pendingRafs.clear();
+				for (const cb of callbacks) cb(0);
+			}
+		};
+
+		try {
+			await mount({ kind: "text", text: "Live waveform verified." });
+			Object.defineProperty(navigator, "mediaDevices", {
+				configurable: true,
+				value: {
+					getUserMedia: async () => {
+						getUserMediaCalls += 1;
+						return stream;
+					},
+				},
+			});
+
+			await pressMic();
+			// Let acquireAudioMeterStream's async microtask wire the analyser and paint frame 0.
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+
+			assert.equal(getUserMediaCalls, 1, "microphone acquired exactly once");
+			assert.equal(
+				meteredStream,
+				stream,
+				"waveform meters the recorder's exact stream",
+			);
+			assert.deepEqual(stopped, [], "nothing stops the stream while live");
+			assert.ok(
+				drawnFrames.length >= 1,
+				"baseline frame paints immediately on analyser attach",
+			);
+			const baselineFrame = drawnFrames[0];
+			// 320px / 5px pitch = 64 visible bars.
+			assert.equal(baselineFrame.length, 64);
+			assert.ok(
+				baselineFrame.every((barItem) => barItem.h === 2),
+				"frame-0 baseline paints every bar at minBarHeight (2px)",
+			);
+			assert.ok(
+				baselineFrame.every((barItem) => barItem.fillStyle.includes("30%")),
+				"frame-0 silence bars use the muted 30% accent tint",
+			);
+
+			// Feed silence ticks: bars stay at floor.
+			sampleAmplitude = 0;
+			stepFrames(6);
+			const silenceFrame = drawnFrames.at(-1);
+			assert.ok(
+				silenceFrame.every((barItem) => barItem.h === 2),
+				"silence keeps every bar at floor height",
+			);
+
+			// Feed speech RMS: newest bar on the right rises cleanly within [2, 22].
+			sampleAmplitude = 0.35;
+			stepFrames(6);
+			const speechFrame = drawnFrames.at(-1);
+			const newestBar = speechFrame.at(-1);
+			assert.ok(
+				newestBar.h > 8 && newestBar.h <= 22,
+				`speech RMS must raise the newest bar visibly within [2, 22], got ${newestBar.h}`,
+			);
+			assert.ok(
+				!newestBar.fillStyle.includes("30%"),
+				"active speech bar uses full accent fill rather than muted floor tint",
+			);
+			assert.equal(
+				speechFrame[0].h,
+				2,
+				"older silence stays on the left while speech enters on the right",
+			);
+
+			if (exitPath === "cancel") {
+				await click(
+					container.querySelector('button[aria-label="Cancel recording"]'),
+				);
+			} else if (exitPath === "confirm") {
+				await act(async () => {
+					await new Promise((resolve) => setTimeout(resolve, 300));
+				});
+				await click(
+					container.querySelector('button[aria-label="Confirm recording"]'),
+				);
+			} else {
+				await act(async () => {
+					root.unmount();
+				});
+				root = undefined;
+			}
+
+			// Wait for FixtureMediaRecorder's async onstop to stop the recorder's tracks.
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 60));
+			});
+			assert.equal(
+				audioContextCloses,
+				1,
+				`AudioContext closes once on ${exitPath}`,
+			);
+			assert.deepEqual(
+				stopped,
+				["track"],
+				`only the recorder stops the stream tracks on ${exitPath}`,
+			);
+			assert.equal(
+				pendingRafs.size,
+				0,
+				`animation frame loop cancels cleanly on ${exitPath}`,
+			);
+		} finally {
+			canvasProto.getContext = originalGetContext;
+			canvasProto.getBoundingClientRect = originalGetRect;
+			dom.window.AudioContext = originalAudioContext;
+			globalThis.requestAnimationFrame = originalRaf;
+			globalThis.cancelAnimationFrame = originalCancelRaf;
+		}
+	});
+}
+
+test("dictation fixture synthesizes a silent-to-speakers speech stream and closes its AudioContext on stop and restore", async () => {
+	const originalAudioContext = dom.window.AudioContext;
+	const created = [];
+	class FakeWebAudioContext {
+		sampleRate = 8000;
+		state = "running";
+		destination = { kind: "speakers" };
+		closed = 0;
+		connectedTargets = [];
+		sourceStopped = 0;
+		channelData = null;
+
+		constructor() {
+			created.push(this);
+		}
+		createBuffer(_channels, length) {
+			const data = new Float32Array(length);
+			this.channelData = data;
+			return { getChannelData: () => data };
+		}
+		createBufferSource() {
+			return {
+				buffer: null,
+				loop: false,
+				connect: (target) => {
+					this.connectedTargets.push(target);
+				},
+				start: () => {},
+				stop: () => {
+					this.sourceStopped += 1;
+				},
+				disconnect: () => {},
+			};
+		}
+		createMediaStreamDestination() {
+			const track = {
+				stopCalls: 0,
+				stop() {
+					this.stopCalls += 1;
+				},
+			};
+			this.track = track;
+			return {
+				kind: "media-stream-destination",
+				stream: { getTracks: () => [track] },
+			};
+		}
+		async close() {
+			this.closed += 1;
+			this.state = "closed";
+		}
+	}
+	dom.window.AudioContext = FakeWebAudioContext;
+	try {
+		const fixtureRestore = m.installDictationFixture({ kind: "pending" });
+		const firstStream = await navigator.mediaDevices.getUserMedia({
+			audio: true,
+		});
+		assert.equal(created.length, 1);
+		const firstCtx = created[0];
+		assert.ok(
+			firstCtx.connectedTargets.every(
+				(target) => target !== firstCtx.destination,
+			),
+			"synthetic speech source must never connect to speakers",
+		);
+		assert.ok(
+			firstCtx.channelData.some((sample) => Math.abs(sample) > 0.2),
+			"synthetic buffer carries active speech amplitude",
+		);
+		// Stopping the returned stream's track closes the synthetic AudioContext once.
+		firstStream.getTracks()[0].stop();
+		assert.equal(firstCtx.closed, 1);
+		assert.equal(firstCtx.sourceStopped, 1);
+
+		// A second stream left running is still closed cleanly when fixture restore runs.
+		await navigator.mediaDevices.getUserMedia({ audio: true });
+		assert.equal(created.length, 2);
+		assert.equal(created[1].closed, 0);
+		fixtureRestore();
+		assert.equal(
+			created[0].closed,
+			1,
+			"already-disposed context is not closed twice",
+		);
+		assert.equal(
+			created[1].closed,
+			1,
+			"restore closes any active synthetic context",
+		);
+	} finally {
+		dom.window.AudioContext = originalAudioContext;
 	}
 });

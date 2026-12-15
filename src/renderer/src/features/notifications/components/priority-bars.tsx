@@ -30,7 +30,7 @@ export const PriorityBars: FC<{
 			aria-hidden="true"
 			data-priority-bars={priority}
 			className={cn(
-				"shrink-0",
+				"shrink-0 forced-colors:text-[CanvasText]",
 				priority === "high" ? "text-warning" : "text-ink-dim",
 				className,
 			)}

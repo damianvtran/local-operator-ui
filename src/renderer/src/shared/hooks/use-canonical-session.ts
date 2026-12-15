@@ -83,6 +83,7 @@ import {
 	applyPeerSourceFacts,
 	applyPeerSourcePayload,
 	clearTranscript,
+	collapsedSegmentId,
 	isDurableOwnerRow,
 	isStaleTurnOwner,
 	labelGapCandidates,
@@ -1911,6 +1912,8 @@ export function resyncCanonicalSession(sessionId: string): boolean {
  */
 
 export type PendingSend = {
+	/** Set by the new-chat press, before the draft is re-keyed to a session. */
+	opening?: boolean;
 	/** The press can fall between two live rows, when neither looks active. */
 	busy?: boolean;
 	/** The identity this entry is addressed by right now. */
@@ -2005,6 +2008,32 @@ const pendingSends = new Map<string, Map<string, PendingSend>>();
 const MAX_PENDING_SENDS_PER_IDENTITY = 4;
 const MAX_PENDING_SEND_IDENTITIES = 16;
 
+// Both the press and a fresh mount must identify the same opening request.
+// Keep just the id with the transcript: message_start releases the registry
+// entry before a recovery delta can supply its durable row.
+function withPendingSend(
+	state: TranscriptState,
+	entry: PendingSend,
+): TranscriptState {
+	const next = appendPendingUser(
+		state,
+		entry.id,
+		entry.text,
+		entry.images,
+		undefined,
+		entry.documents,
+		entry.busy,
+	);
+	// A follow-up can be pressed before the opener reaches history. Only
+	// the opening request itself may claim or release its recovery hold.
+	if (!entry.opening || (entry.settled && next.openingSendId !== entry.id))
+		return next;
+	const openingSendId = entry.settled ? undefined : entry.id;
+	return next.openingSendId === openingSendId
+		? next
+		: { ...next, openingSendId };
+}
+
 /**
  * Put one entry's row into a registered transcript's state, and let the entry
  * say it painted the first time.
@@ -2018,19 +2047,7 @@ function applyPendingSend(
 	target: (mutate: (state: TranscriptState) => TranscriptState) => void,
 	entry: PendingSend,
 ): void {
-	target((state) =>
-		appendPendingUser(
-			state,
-			entry.id,
-			entry.text,
-			entry.images,
-			// `now` is the fifth positional parameter; the echo's document blocks
-			// follow it, so the client stamp stays where callers already put it.
-			undefined,
-			entry.documents,
-			entry.busy,
-		),
-	);
+	target((state) => withPendingSend(state, entry));
 	if (!entry.painted) {
 		entry.painted = true;
 		entry.onPainted?.();
@@ -2106,6 +2123,7 @@ export function paintPendingSend(
 		onPainted?: () => void;
 		/** Only `resynthesisePendingSend`'s resolved arm passes this; see `settled`. */
 		settled?: boolean;
+		opening?: boolean;
 		busy?: boolean;
 		/** The press's clock anchor; see `PendingSend.submittedAt`. */
 		submittedAt?: number;
@@ -2135,6 +2153,9 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
+		// Binding changes the pane's address, not which request opened it.
+		// A same-id retry inherits that fact, never the failed attempt's settlement.
+		opening: entries.get(send.id)?.opening ?? send.opening,
 		busy: send.busy,
 		submittedAt: send.submittedAt,
 	};
@@ -2197,7 +2218,15 @@ export function resolvePendingSend(identity: string, id: string): void {
  */
 export function settlePendingSend(identity: string, id: string): void {
 	const entry = pendingSends.get(identity)?.get(id);
-	if (entry) entry.settled = true;
+	if (!entry) return;
+	entry.settled = true;
+	// Keep the failed row for Edit, but stop protecting it from replacement.
+	if (entry.opening)
+		echoTargets.get(identity)?.((state) =>
+			state.openingSendId === id
+				? { ...state, openingSendId: undefined }
+				: state,
+		);
 }
 
 /**
@@ -2390,27 +2419,7 @@ export function seedPendingSends(
 	const entries = pendingSends.get(identity);
 	if (!entries) return state;
 	let seeded = state;
-	for (const entry of entries.values()) {
-		/*
-		 * The files travel with the row here for the same reason `applyPendingSend`
-		 * passes them: the seed is what a freshly mounted pane paints FIRST, so a
-		 * seed that dropped them would show the message without its card until the
-		 * owner's durable row arrived - the exact window this function exists to
-		 * close for the row's text.
-		 */
-		seeded = appendPendingUser(
-			seeded,
-			entry.id,
-			entry.text,
-			entry.images,
-			// The clock stays the default (`now` = `Date.now()`); `documents` is the
-			// sixth parameter, after it, so passing the list here must not be read as
-			// a stamp - the sibling `applyPendingSend` says the same at its own call.
-			undefined,
-			entry.documents,
-			entry.busy,
-		);
-	}
+	for (const entry of entries.values()) seeded = withPendingSend(seeded, entry);
 	return seeded;
 }
 
@@ -2796,7 +2805,15 @@ function pageIsJournalTail(snapshot: DesktopSnapshot): boolean {
 		 */
 		"cold_reason" in snapshot &&
 		!snapshot.history.cursor_missing &&
-		snapshot.history.entries.length > 0
+		(snapshot.history.entries.length > 0 ||
+			// A cold run can spend the entire window on one collapsed span. It
+			// still owns the journal tail: read BEFORE it, not a second, differently
+			// sized suffix of the same work while the index is building.
+			(snapshot.history.condensed === true &&
+				(snapshot.history.condensed_state === "streaming" ||
+					snapshot.history.condensed_state === "indexed") &&
+				!snapshot.history.reconcile &&
+				(snapshot.history.collapsed_segments?.length ?? 0) > 0))
 	);
 }
 
@@ -3381,6 +3398,15 @@ export function useCanonicalSessionStream(
 	 * it - which is not theoretical: it is what left released labels held in round 8.
 	 */
 	const viewRef = useRef(view);
+	// Only this visit owns the requests. Page folds consult their exact bounds
+	// synchronously; neither pending flags nor promises enter the paint cache.
+	type SpanFlight = {
+		spanEndId: string;
+		afterId?: string;
+		promise: Promise<DesktopHistorySpanPage | null>;
+		beforeCommit: Set<() => void>;
+	};
+	const spanInflightRef = useRef(new Map<string, SpanFlight>());
 	/*
 	 * The flush loop's handle on `settleHeldEchoes`, which is declared after it;
 	 * always the latest closure, so a settle asked for by a snapshot runs for
@@ -3395,6 +3421,15 @@ export function useCanonicalSessionStream(
 		): CanonicalSessionView => {
 			const next = update(viewRef.current);
 			if (next === viewRef.current) return next;
+			const previous = viewRef.current.transcript;
+			// Building -> ready is the same journal learning its coordinates, not
+			// a rotation. A replacement view or a different known domain is not.
+			if (
+				previous.viewEpoch !== next.transcript.viewEpoch ||
+				(previous.journalGeneration !== undefined &&
+					previous.journalGeneration !== next.transcript.journalGeneration)
+			)
+				spanInflightRef.current.clear();
 			viewRef.current = next;
 			setView(next);
 			return next;
@@ -4760,6 +4795,7 @@ export function useCanonicalSessionStream(
 					if (currentOrderRevision(state.transcript) !== orderAtDispatch)
 						return state;
 					const transcript = applyHistoryPage(state.transcript, page, {
+						expandingSpans: spanInflightRef.current,
 						authoritative: true,
 						orderRead,
 						peerSource: streamDeclaredNow(),
@@ -5290,7 +5326,11 @@ export function useCanonicalSessionStream(
 						segments.some((seg) => heldIds.has(seg.id))
 					)
 						return true;
-					return openFrameCoversHeld(history, heldInstants, carried);
+					// A segment-only page with no shared id must still repair a held
+					// seam. Timestamp proximity alone cannot connect two sparse cuts.
+					return (
+						!!newest && openFrameCoversHeld(history, heldInstants, carried)
+					);
 				}
 				if (!newest) {
 					const newestSeg = segments.at(-1);
@@ -5954,6 +5994,7 @@ export function useCanonicalSessionStream(
 									streamBindingScopeRef.current !== null,
 								);
 								transcript = applyHistoryPage(transcript, snapshot.history, {
+									expandingSpans: spanInflightRef.current,
 									authoritative: true,
 									orderRead: source?.orderRead,
 									peerSource: streamDeclaredNow(),
@@ -8224,6 +8265,7 @@ export function useCanonicalSessionStream(
 				: new AbortController();
 		sessionAbortRef.current = abortController;
 		return () => {
+			spanInflightRef.current.clear();
 			abortController.abort();
 			if (sessionAbortRef.current === abortController) {
 				sessionAbortRef.current = null;
@@ -9034,6 +9076,7 @@ export function useCanonicalSessionStream(
 			// that promise to the returning reader would answer their ask with a dropped
 			// page instead of one for the transcript they are looking at.
 			const outcome = await loader.load(`${requested}#${authority.key}`, {
+				expandingSpans: spanInflightRef.current,
 				getTranscript: () => viewRef.current.transcript,
 				readPage: (beforeId) => {
 					// Read once: the page is judged under the flag it was ASKED with.
@@ -9295,6 +9338,7 @@ export function useCanonicalSessionStream(
 								 * mentioned-files scan's paging (R3-5).
 								 */
 								transcript: applyHistoryPage(current.transcript, page, {
+									expandingSpans: spanInflightRef.current,
 									keepPaging: true,
 									peerSource: streamDeclaredNow(),
 									// The receipt when this refresh was dispatched; see
@@ -9485,18 +9529,9 @@ export function useCanonicalSessionStream(
 		return () => window.clearTimeout(timer);
 	}, [commitView, view.pendingModel]);
 
-	const spanInflightRef = useRef(
-		new Map<
-			string,
-			{
-				promise: Promise<DesktopHistorySpanPage | null>;
-				beforeCommit: Set<() => void>;
-			}
-		>(),
-	);
 	/*
 	 * Lazy expand for one collapsed segment span (`sessions.historySpan`).
-	 * Single-flight per `(sessionId, epoch, spanStartId, afterId)` so rapid double
+	 * Single-flight per visit, exact span and continuation so rapid double
 	 * clicks or concurrent jump+click coalesce onto one request, and fenced on
 	 * both session epoch and `/clear` viewEpoch so a slow response never splices
 	 * into another conversation or a cleared pane. `onBeforeCommit` runs right
@@ -9517,21 +9552,38 @@ export function useCanonicalSessionStream(
 			const requested = sessionId;
 			const epoch = epochRef.current.epoch;
 			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
-			const key = `${requested}#${epoch}#${spanStartId}#${afterId ?? ""}`;
-			const existing = spanInflightRef.current.get(key);
-			if (existing) {
+			const key = collapsedSegmentId(spanStartId);
+			const holdsSpan = (state: TranscriptState) => {
+				const row = state.records[state.index.get(key) ?? -1];
+				return (
+					row?.kind === "collapsed_segment" &&
+					row.spanStartId === spanStartId &&
+					row.spanEndId === spanEndId &&
+					row.continuationAfterId === afterId
+				);
+			};
+			if (!holdsSpan(viewRef.current.transcript)) return Promise.resolve(null);
+			const existing = spanInflightRef.current.get(spanStartId);
+			if (existing?.spanEndId === spanEndId && existing.afterId === afterId) {
 				if (onBeforeCommit) existing.beforeCommit.add(onBeforeCommit);
 				return existing.promise;
 			}
 			const beforeCommit = new Set<() => void>();
 			if (onBeforeCommit) beforeCommit.add(onBeforeCommit);
-			const inflight: {
-				promise: Promise<DesktopHistorySpanPage | null>;
-				beforeCommit: Set<() => void>;
-			} = {
+			const inflight: SpanFlight = {
+				spanEndId,
+				afterId,
 				promise: Promise.resolve(null),
 				beforeCommit,
 			};
+			// Register before dispatch so even a synchronous failure unwinds it.
+			spanInflightRef.current.set(spanStartId, inflight);
+			const ownsSpan = (state: TranscriptState) =>
+				spanInflightRef.current.get(spanStartId) === inflight &&
+				epochRef.current.epoch === epoch &&
+				sessionRef.current === requested &&
+				state.viewEpoch === viewEpochAtDispatch &&
+				holdsSpan(state);
 			const task = (async (): Promise<DesktopHistorySpanPage | null> => {
 				try {
 					const page = await desktopResult<DesktopHistorySpanPage>(
@@ -9546,19 +9598,11 @@ export function useCanonicalSessionStream(
 						},
 						{ signal: getSessionSignal() },
 					);
-					if (
-						epochRef.current.epoch !== epoch ||
-						sessionRef.current !== requested ||
-						viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
-					) {
-						return null;
-					}
+					if (!ownsSpan(viewRef.current.transcript)) return null;
 					admitProjectedDiffBindings(page.entries ?? [], requested);
 					for (const notify of beforeCommit) notify();
 					commitView((current) => {
-						if (current.transcript.viewEpoch !== viewEpochAtDispatch) {
-							return current;
-						}
+						if (!ownsSpan(current.transcript)) return current;
 						const transcript = applyHistorySpan(
 							current.transcript,
 							spanStartId,
@@ -9572,13 +9616,12 @@ export function useCanonicalSessionStream(
 					markPageBorn(pageBornIds.current, page.entries);
 					return page;
 				} finally {
-					if (spanInflightRef.current.get(key) === inflight) {
-						spanInflightRef.current.delete(key);
+					if (spanInflightRef.current.get(spanStartId) === inflight) {
+						spanInflightRef.current.delete(spanStartId);
 					}
 				}
 			})();
 			inflight.promise = task;
-			spanInflightRef.current.set(key, inflight);
 			return task;
 		},
 		[commitView, sessionId, getSessionSignal],
@@ -9640,6 +9683,7 @@ export function useCanonicalSessionStream(
 						return current;
 					}
 					const transcript = applyHistoryPage(current.transcript, page, {
+						expandingSpans: spanInflightRef.current,
 						keepPaging: true,
 						peerSource: streamDeclaredNow(),
 					});
@@ -9844,6 +9888,7 @@ export function useCanonicalSessionStream(
 						if (current.transcript.viewEpoch !== viewEpochAtDispatch)
 							return current;
 						const transcript = applyHistoryPage(current.transcript, carried, {
+							expandingSpans: spanInflightRef.current,
 							keepPaging: true,
 							peerSource: streamDeclaredNow(),
 							readWitness,
@@ -9984,6 +10029,7 @@ export function useCanonicalSessionStream(
 				}
 				commitView((current) => {
 					const transcript = applyHistoryPage(current.transcript, page, {
+						expandingSpans: spanInflightRef.current,
 						keepPaging: true,
 						replaceCollapsed: true,
 						peerSource: streamDeclaredNow(),

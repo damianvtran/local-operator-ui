@@ -1365,6 +1365,7 @@ const api = {
 			theme?: "light" | "dark";
 			palette?: string | null;
 			paletteVars?: Record<string, string> | null;
+			fontScale?: number;
 		}): Promise<unknown> =>
 			ipcRenderer.invoke("browser-approvals-card-open", input),
 		closeApprovalsCard: (): Promise<unknown> =>
@@ -1375,6 +1376,7 @@ const api = {
 			theme?: "light" | "dark";
 			palette?: string | null;
 			paletteVars?: Record<string, string> | null;
+			fontScale?: number;
 			requesterLabels?: Readonly<Record<string, string>>;
 		}): Promise<unknown> =>
 			ipcRenderer.invoke("browser-approvals-card-context", input),

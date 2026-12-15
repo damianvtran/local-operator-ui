@@ -167,6 +167,8 @@ const {
 	ENTITY_SECTIONS,
 	SIDEBAR_SECTIONS,
 	SIDEBAR_SECTION_LABEL,
+	foldedLiveCue,
+	isChatSection,
 	isEntitySection,
 	isSectionShown,
 	canMoveSection,
@@ -1678,7 +1680,10 @@ test("every chat-list section has a place in the view's canonical order", () => 
 		assert.ok(SIDEBAR_SECTION_LABEL[key], `${key} has no label`);
 		assert.equal(isEntitySection(key), false);
 	}
-	assert.equal(SIDEBAR_SECTIONS[0], "pinned");
+	assert.equal(SIDEBAR_SECTIONS[0], "needs_you");
+	assert.equal(SIDEBAR_SECTIONS[1], "pinned");
+	assert.equal(isChatSection("needs_you"), false);
+	assert.equal(isEntitySection("needs_you"), false);
 	assert.deepEqual(
 		ENTITY_SECTIONS.slice(),
 		["agents", "teams"],
@@ -1706,6 +1711,7 @@ test("reordering moves the section the reader can see, past a hidden one", () =>
 	assert.deepEqual(
 		shownSections(moved),
 		[
+			"needs_you",
 			"pinned",
 			"unread",
 			"running",
@@ -1725,7 +1731,7 @@ test("reordering moves the section the reader can see, past a hidden one", () =>
 });
 
 test("reordering at an end is a no-op rather than a wrap", () => {
-	const first = moveSection(DEFAULT_SIDEBAR_VIEW, "pinned", -1);
+	const first = moveSection(DEFAULT_SIDEBAR_VIEW, "needs_you", -1);
 	assert.deepEqual(first.order, DEFAULT_SIDEBAR_VIEW.order);
 	const last = moveSection(DEFAULT_SIDEBAR_VIEW, "teams", 1);
 	assert.deepEqual(last.order, DEFAULT_SIDEBAR_VIEW.order);
@@ -1743,9 +1749,9 @@ test("a stored view is normalised, never trusted", () => {
 	});
 	assert.deepEqual(parsed.hidden, ["week"], "duplicates and non-sections drop");
 	assert.deepEqual(
-		parsed.order.slice(0, 2),
-		["teams", "agents"],
-		"the stored order leads",
+		parsed.order.slice(0, 3),
+		["needs_you", "teams", "agents"],
+		"missing needs_you splices ahead of stored sections rather than after teams",
 	);
 	assert.deepEqual(
 		parsed.order.slice().sort(),
@@ -1771,9 +1777,9 @@ test("a stored order from before YESTERDAY inserts it after Today", () => {
 		hidden: ["today"],
 	});
 	assert.deepEqual(
-		stored.order.slice(0, 6),
-		["pinned", "unread", "running", "today", "yesterday", "week"],
-		"the new section joins its neighbour rather than the end of the column",
+		stored.order.slice(0, 7),
+		["needs_you", "pinned", "unread", "running", "today", "yesterday", "week"],
+		"the new sections join their neighbours rather than the end of the column",
 	);
 	assert.deepEqual(
 		stored.hidden,
@@ -1786,7 +1792,8 @@ test("a stored order from before YESTERDAY inserts it after Today", () => {
 	 * the nearest section that did survive, rather than nowhere.
 	 */
 	const lost = parseSidebarView({ order: ["running", "week"] });
-	assert.deepEqual(lost.order.slice(0, 4), [
+	assert.deepEqual(lost.order.slice(0, 5), [
+		"needs_you",
 		"unread",
 		"running",
 		"yesterday",
@@ -1794,7 +1801,8 @@ test("a stored order from before YESTERDAY inserts it after Today", () => {
 	]);
 	// An order that never existed gets the canonical order, migration included.
 	assert.deepEqual(parseSidebarView({}).order, DEFAULT_SIDEBAR_VIEW.order);
-	assert.deepEqual(DEFAULT_SIDEBAR_VIEW.order.slice(0, 6), [
+	assert.deepEqual(DEFAULT_SIDEBAR_VIEW.order.slice(0, 7), [
+		"needs_you",
 		"pinned",
 		"unread",
 		"running",
@@ -1813,7 +1821,8 @@ test("a stored order that already has YESTERDAY keeps the place the reader put i
 	const placed = parseSidebarView({
 		order: ["pinned", "yesterday", "running", "today", "week", "older"],
 	});
-	assert.deepEqual(placed.order.slice(0, 8), [
+	assert.deepEqual(placed.order.slice(0, 9), [
+		"needs_you",
 		"pinned",
 		"yesterday",
 		"unread",
@@ -1839,7 +1848,8 @@ test("duplicates and unknown keys are dropped before YESTERDAY is inserted", () 
 	const noisy = parseSidebarView({
 		order: ["pinned", "nonsense", "today", "today", "week", 7],
 	});
-	assert.deepEqual(noisy.order.slice(0, 6), [
+	assert.deepEqual(noisy.order.slice(0, 7), [
+		"needs_you",
 		"pinned",
 		"unread",
 		"today",
@@ -1852,9 +1862,11 @@ test("duplicates and unknown keys are dropped before YESTERDAY is inserted", () 
 	 * And an order with NEITHER anchor - no `today`, no `running` - has no
 	 * neighbour to join, so the canonical append takes it: the section lands in
 	 * its canonical place in the appended tail, behind every section the reader
-	 * kept. Recorded here rather than left unstated.
+	 * kept, while `needs_you` still splices ahead of the list rather than after
+	 * `teams`.
 	 */
 	assert.deepEqual(parseSidebarView({ order: ["week", "older"] }).order, [
+		"needs_you",
 		"week",
 		"older",
 		"pinned",
@@ -1961,7 +1973,7 @@ test("a reorder pair is offered only where a press can land (D1)", () => {
 	 * alone, and enabled only when the adjacent SHOWN section in that direction is
 	 * another chat section.
 	 */
-	for (const key of ["pinned", "agents", "teams"]) {
+	for (const key of ["needs_you", "pinned", "agents", "teams"]) {
 		assert.equal(
 			canMoveSection(DEFAULT_SIDEBAR_VIEW, key, -1),
 			false,
@@ -2375,11 +2387,13 @@ test("the AGENTS/TEAMS region draws each entity row behind the view's own gate",
  * given).
  */
 test("a grouped list is the page plus the pinned rows, never the page alone", () => {
-	const source = readFileSync(SIDEBAR, "utf8");
+	const source = readFileSync(SIDEBAR, "utf8").replace(/\s+/g, " ");
 	assert.ok(
-		// `orderedPinned` since issue #1733: the same pinned rows, in manual order.
-		source.includes("groupRows([...orderedPinned, ...pagedRows], groupBy)"),
-		"the grouped arrangement drops the pinned rows, so grouping acts as a filter",
+		// `needsYouRows` lead, followed by `orderedPinned`, then `ordinaryPagedRows`.
+		source.includes(
+			"groupRows( [...needsYouRows, ...orderedPinned, ...ordinaryPagedRows], groupBy, )",
+		),
+		"the grouped arrangement drops the needs_you or pinned rows, so grouping acts as a filter",
 	);
 });
 
@@ -2612,7 +2626,7 @@ test("tag mode: the page starts on the held 50-row head without rewriting loads"
 	assert.match(source, /setChatSidebarView\(\{ \.\.\.view, loads: next \}\)/);
 	assert.match(
 		source,
-		/const \{ next, add \} = pageReveal\(arranged, loads, heldIds, unreadFirst\)/,
+		/const \{ next, add \} = pageReveal\(\s*arranged,\s*loads,\s*heldIds,\s*unreadFirst,\s*needsYouEnabled,\s*\)/,
 	);
 	assert.equal(
 		pageLimit(effectiveLoads({ groupBy: "tag", loads: 0 }) + 1),
@@ -2722,15 +2736,158 @@ test("tag mode: pins lead their tag in manual order, then the lift, then the clo
 	// The sidebar hands the mode exactly that list, and the agent grouping now
 	// reads the same manual order (design §2.4 note).
 	const source = readFileSync(SIDEBAR, "utf8");
-	// `tagModeRows` memoizes `[...orderedPinned, ...pagedRows]` and passes pre-bucketed groups.
+	// `tagModeRows` memoizes `[...needsYouRows, ...orderedPinned, ...ordinaryPagedRows]` and passes pre-bucketed groups.
 	assert.match(
 		source,
-		/const tagModeRows = useMemo\(\s*\(\) => \(groupBy === "tag" \? \[\.\.\.orderedPinned, \.\.\.pagedRows\] : \[\]\)/,
+		/const tagModeRows = useMemo\(\s*\(\) =>\s*groupBy === "tag"\s*\?\s*\[\.\.\.needsYouRows, \.\.\.orderedPinned, \.\.\.ordinaryPagedRows\]\s*:\s*\[\]/,
 	);
 	assert.match(source, /taggedRows\(tagModeRows, "tag", true, tagModeGroups\)/);
 	assert.match(
 		source,
-		/groupRows\(\[\.\.\.orderedPinned, \.\.\.pagedRows\], groupBy\)/,
+		/groupRows\(\s*\[\.\.\.needsYouRows, \.\.\.orderedPinned, \.\.\.ordinaryPagedRows\],\s*groupBy,\s*\)/,
 	);
 	assert.equal(groupRows(rest, "tag"), null, "one bucketing implementation");
+});
+
+test("Needs you: parseSidebarView migrates pre-Needs-you views before Pinned, never after Teams", () => {
+	const legacy = parseSidebarView({
+		order: [
+			"pinned",
+			"unread",
+			"running",
+			"today",
+			"yesterday",
+			"week",
+			"older",
+			"agents",
+			"teams",
+		],
+	});
+	assert.equal(legacy.order[0], "needs_you");
+	assert.equal(legacy.order[1], "pinned");
+	assert.equal(isSectionShown(legacy, "needs_you"), true);
+	// Even when `pinned` sits mid-order, `needs_you` splices directly before `pinned`.
+	const shifted = parseSidebarView({
+		order: ["agents", "pinned", "unread", "teams"],
+	});
+	assert.equal(
+		shifted.order.indexOf("needs_you"),
+		shifted.order.indexOf("pinned") - 1,
+	);
+	assert.ok(
+		shifted.order.indexOf("needs_you") < shifted.order.indexOf("teams"),
+	);
+});
+
+test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all past the cut, and foldedLiveCue surfaces them", () => {
+	const approvalOld = {
+		...row("gate-old", SECONDS(10), "approval"),
+		last_user_at: SECONDS(10),
+	};
+	const approvalNew = {
+		...row("gate-new", SECONDS(2), "approval"),
+		last_user_at: SECONDS(2),
+	};
+	const askRow = {
+		...row("ask", SECONDS(20), "idle"),
+		asks_open: 1,
+		ask_opened_at_ms: NOW - 30_000,
+	};
+	const urgentRow = {
+		...row("urgent", SECONDS(30), "idle"),
+		agent_urgent_at_ms: NOW - 20_000,
+	};
+	const errorRow = {
+		...row("err", SECONDS(40), "complete"),
+		attention: {
+			unseen: true,
+			completion_token: "tok-err",
+			human_unread: {
+				sequence: 1,
+				at_ms: NOW - 15_000,
+				completion_token: "tok-err",
+				anchor_id: "a",
+				kind: "error",
+			},
+		},
+	};
+	const wedgedRow = {
+		...row("wedged", SECONDS(1), "wedged"),
+		last_user_at: SECONDS(50),
+	};
+	const busyRow = {
+		...row("busy", SECONDS(0.5), "busy"),
+		last_user_at: SECONDS(0.5),
+	};
+	const fillers = Array.from({ length: 12 }, (_, idx) =>
+		row(`quiet-${idx}`, SECONDS(0.1 * (idx + 1)), "idle"),
+	);
+	const ordered = pageOrder(
+		[
+			...fillers,
+			busyRow,
+			wedgedRow,
+			errorRow,
+			urgentRow,
+			askRow,
+			approvalOld,
+			approvalNew,
+		],
+		"active-first",
+		"active",
+		true,
+		true,
+	);
+	assert.deepEqual(
+		ordered.slice(0, 7).map((entry) => entry.session_id),
+		["gate-new", "gate-old", "ask", "urgent", "err", "busy", "wedged"],
+	);
+	// Even under `recent` ordering where 12 newer quiet rows sit ahead of older Needs-you rows,
+	// `pageRows` keeps every Needs-you row (all 4 lanes) and active running rows (including wedged)
+	// visible past the 10-row page cut.
+	const olderAsk = { ...askRow, ask_opened_at_ms: NOW - 20 * 3_600_000 };
+	const olderUrgent = {
+		...urgentRow,
+		agent_urgent_at_ms: NOW - 30 * 3_600_000,
+	};
+	const olderError = {
+		...errorRow,
+		attention: {
+			...errorRow.attention,
+			human_unread: {
+				...errorRow.attention.human_unread,
+				at_ms: NOW - 40 * 3_600_000,
+			},
+		},
+	};
+	const recentOrdered = pageOrder(
+		[...fillers, approvalOld, olderAsk, olderUrgent, olderError, wedgedRow],
+		"recent",
+		"active",
+		false,
+		false,
+	);
+	assert.deepEqual(
+		recentOrdered.slice(0, 12).map((entry) => entry.session_id),
+		fillers.map((entry) => entry.session_id),
+		"all 12 quiet fillers sort ahead of the 4 older Needs-you rows and wedged running row under recent order",
+	);
+	const visible = pageRows(recentOrdered, { limit: 10, needsYouFirst: true });
+	const visibleIds = new Set(visible.rows.map((entry) => entry.session_id));
+	for (const id of ["gate-old", "ask", "urgent", "err", "wedged"]) {
+		assert.ok(visibleIds.has(id), `${id} stays visible past the 10-row cut`);
+	}
+	assert.equal(
+		visible.remaining,
+		2,
+		"remaining counts only the 2 hidden quiet fillers past the 10-row cut",
+	);
+	// Folded tag group live cue surfaces idle Needs-you rows in lane priority order,
+	// and still represents wedged rows as live running rows when no Needs-you row outranks them.
+	const cue = foldedLiveCue([busyRow, errorRow, urgentRow, askRow], true);
+	assert.equal(cue?.row.session_id, "ask");
+	assert.equal(cue?.count, 4);
+	const wedgedCue = foldedLiveCue([fillers[0], wedgedRow], true);
+	assert.equal(wedgedCue?.row.session_id, "wedged");
+	assert.equal(wedgedCue?.count, 1);
 });

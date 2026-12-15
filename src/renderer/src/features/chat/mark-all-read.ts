@@ -54,7 +54,7 @@ export { unreadAckableCount, unreadAckableRows, unreadMarkKind };
  */
 export type MarkAllReadCopy = {
 	count: number;
-	/** The visible label: the number IS the set the request will send. */
+	/** The visible label counts chats, not transport requests. */
 	label: string;
 	/**
 	 * The tooltip explains which replies fall outside the batch and where
@@ -71,10 +71,19 @@ export type MarkAllReadCopy = {
 export const markAllReadCopy = (
 	rows: CanonicalSessionRow[],
 	hasNotices = false,
+	hasNeedsYou = false,
+	excludedSessionIds?: ReadonlySet<string>,
+	calloutOnly: readonly CanonicalSessionRow[] = [],
 ): MarkAllReadCopy => {
-	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
-	const count = ackable.length;
-	const elsewhere = ackable.filter((row) => !row.active).length;
+	const { ackable, unsupported } = classifyUnreadAckableRows(
+		rows,
+		excludedSessionIds,
+	);
+	// A chat with both a reply and a sidebar promotion counts just once.
+	const count = ackable.length + calloutOnly.length;
+	const elsewhere =
+		ackable.filter((row) => !row.active).length +
+		calloutOnly.filter((row) => !row.active).length;
 
 	/*
 	 * Every sentence is a CATALOGUE message with its own plural and its own full
@@ -98,6 +107,14 @@ export const markAllReadCopy = (
 					tokenless: staysUnread(unsupported),
 				})
 			: chats;
+	// Needs you rows (gates, asks, high-priority notices, unread errors) stay
+	// untouched until handled.
+	const withNeedsYou = hasNeedsYou
+		? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+				chats: receiptScope,
+				tokenless: t("ui.chat.sidebar.mark_all_read.needs_you_scope"),
+			})
+		: receiptScope;
 	return {
 		count,
 		// Keep the count with its verb: a bare catalogue total beside Unread
@@ -105,10 +122,10 @@ export const markAllReadCopy = (
 		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
 		scope: hasNotices
 			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-					chats: receiptScope,
+					chats: withNeedsYou,
 					tokenless: t("ui.chat.sidebar.notice_read_scope"),
 				})
-			: receiptScope,
+			: withNeedsYou,
 		nameSuffix:
 			elsewhere > 0
 				? t("ui.chat.sidebar.mark_all_read.name_suffix_elsewhere", {
@@ -178,13 +195,7 @@ export type MarkAllReadReceipt = {
 	cleared: number;
 	superseded: number;
 	unknown: number;
-	/**
-	 * The subset of `unknown` this client knows lives on another device
-	 * (`canonical-sessions-store`'s `remoteOwnedIds`): a remote conversation's
-	 * item can only answer `unknown` here - its receipt is on its owner - and
-	 * the sentence for it must say it clears when that device updates rather
-	 * than reporting a failure (operator report, 2026-10-05).
-	 */
+	/** Owner receipt refusals indicating version skew, included in unknown. */
 	deferred: number;
 	/** Token-bearing marks omitted before sending; not part of `unknown`. */
 	unsupported: number;
@@ -193,18 +204,7 @@ export type MarkAllReadReceipt = {
 const staysUnread = (count: number): string =>
 	t("ui.notices.chat.mark_all_read_unknown", { count });
 
-/**
- * The deferral sentence: marks that live on another device.
- *
- * ITS OWN SENTENCE, never the unknown remainder's (the "must not read as a
- * failure" rule, operator report 2026-10-05): a remote conversation's item can
- * only answer `unknown` - this root has no completion of its own to compare -
- * and "could not be cleared" is the wrong tense for a mark that clears on its
- * own when the owning device updates. Singular and plural spell their own verb
- * off the same count, like every other clause in the receipt, and the failure
- * arm one control up reuses this sentence for the whole-call class so the two
- * paths cannot say two different things about one fact.
- */
+/** Only an owner compatibility refusal warrants promising an update will help. */
 export const markAllReadDeferredSentence = (count: number): string =>
 	t("ui.notices.chat.mark_all_read_deferred", { count });
 

@@ -774,7 +774,7 @@ function dayLabel(
  * pane on every palette, so the pill occludes the text it floats over.
  */
 const DayPill: FC<{ label: string }> = ({ label }) => (
-	<span className="flex h-6 items-center rounded-full bg-elevated px-2.5 font-medium text-[12px] text-ink-muted">
+	<span className="flex h-6 items-center rounded-full bg-elevated px-2.5 font-medium text-meta text-ink-muted">
 		{label}
 	</span>
 );
@@ -986,10 +986,10 @@ const UnreadDivider: FC<{ count: number; windowItem?: string }> = ({
 	<li
 		data-unread-divider=""
 		data-window-item={windowItem}
-		className="relative mx-5 mt-3 mb-1 flex h-4 items-center"
+		className="relative mx-5 mt-3 mb-1 flex min-h-4 items-center"
 	>
 		<span aria-hidden="true" className="h-px flex-1 bg-accent" />
-		<span className="shrink-0 rounded-xs bg-accent px-1.5 font-semibold text-[11px] text-on-accent leading-4">
+		<span className="shrink-0 rounded-xs bg-accent px-1.5 py-0.5 font-semibold text-meta-sm text-on-accent leading-none">
 			{t("ui.teamBridge.notify.count", { count })}
 		</span>
 	</li>
@@ -1367,7 +1367,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(message.attachments?.length ?? 0) === 0 &&
 			!hasVaultItems &&
 			decoration.attachments === undefined) ? (
-			<p className="text-[14px] text-ink-dim italic">
+			<p className="text-body text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
 		) : message.body.trim() === "" &&
@@ -1404,7 +1404,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 						   TRANSITION (only its `color` is unlayered). Design round 3 measured the
 						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
 						   not read as motion, which is what a 150 ms colour fade gives. */
-						className="team-bridge-message-body text-[14px] transition-colors duration-fast"
+						className="team-bridge-message-body text-body transition-colors duration-fast"
 						style={{
 							...(delivery?.status === "pending"
 								? { "--md-ink": "var(--lo-ink-muted)" }
@@ -1512,7 +1512,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 								   (`text-meta-sm`) is the gutter's own register: it shows only
 								   under the pointer, beside the header row's 12px clock.
 								   Dropping the meridiem is not locale-safe, so it stays. */
-								className="flex justify-end whitespace-nowrap pt-0.5 text-meta-sm text-ink-dim leading-5 tabular-nums opacity-0 group-hover/message:opacity-100"
+								className="flex justify-end whitespace-nowrap pt-0.5 text-meta-sm text-ink-dim tabular-nums opacity-0 group-hover/message:opacity-100"
 							>
 								{clock}
 							</time>
@@ -1574,7 +1574,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					forceVisible={forceToolbar}
 				/>
 				{!continuation && (
-					<div className="flex items-baseline gap-2 leading-5">
+					<div className="flex items-baseline gap-2">
 						{member ? (
 							<TeamBridgeProfileCard
 								member={member}
@@ -1586,7 +1586,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 								<button
 									type="button"
 									data-sender={known === null ? "unknown" : "known"}
-									className="min-w-0 truncate rounded-sm text-start font-semibold text-[14px] text-ink"
+									className="min-w-0 truncate rounded-sm text-start font-semibold text-body text-ink"
 								>
 									{label}
 								</button>
@@ -1595,7 +1595,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 							<span
 								data-sender={known === null ? "unknown" : "known"}
 								className={cn(
-									"truncate text-[14px]",
+									"truncate text-body",
 									known === null
 										? "text-ink-muted italic"
 										: "font-semibold text-ink",
@@ -1615,7 +1615,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 							<Badge
 								variant="neutral"
 								data-sender-badge="app"
-								className="shrink-0 self-center py-0 leading-4"
+								className="shrink-0 self-center py-0 leading-snug"
 							>
 								{t("ui.teamBridge.sender.app_badge")}
 							</Badge>
@@ -1680,7 +1680,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 				{/* A run's continuation has no header for the label to follow the
 				    clock in, so it closes the body instead (Slack's placement). */}
 				{continuation && !showEditor && editedLabel && (
-					<div className="flex leading-4">{editedLabel}</div>
+					<div className="flex leading-snug">{editedLabel}</div>
 				)}
 				{/* THE STATE IN WORDS, for a reader who cannot see the ink: the row is
 				    otherwise only quieter, and a screen reader announces status changes when
@@ -1737,7 +1737,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					<div
 						role="alert"
 						data-delivery-failed=""
-						className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]"
+						className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta"
 					>
 						<span className="text-danger">
 							{t("ui.chat.canonical.send_failure.generic")}

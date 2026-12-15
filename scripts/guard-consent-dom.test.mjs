@@ -132,7 +132,7 @@ const bundle = await build({
 			export { desktopEndpoint, desktopRequestSchema, desktopRequestDeadlineMs } from "./src/shared/desktop-contract";
 			export { guardStatus, guardNonTeamCard } from "./src/shared/guard-status";
 			export { meshApprovalKeys } from "./src/renderer/src/features/mesh/mesh-approvals";
-			export { setLocale, textDirectionFor } from "./src/renderer/src/shared/i18n";
+			export { setLocale, textDirectionFor, registerCatalogue, clearRegisteredCatalogues } from "./src/renderer/src/shared/i18n";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -199,6 +199,8 @@ const {
 	meshRowsWithoutProfileProposals,
 	setLocale,
 	textDirectionFor,
+	registerCatalogue,
+	clearRegisteredCatalogues,
 	desktopEndpoint,
 	desktopRequestSchema,
 	guardStatus,
@@ -621,6 +623,464 @@ test("every guard op is a /v1/desktop/guard path, and none can carry a grant", (
 		desktopRequestSchema.safeParse({ op: "guard.grant", tenant: "t" }).success,
 		false,
 	);
+});
+
+/* --- Optional add-one cards: a full signed witness is not a bundled choice. --- */
+const SAFETY = "work_safety_signals";
+const AI = "advisory_processor";
+const route = {
+	processor_id: "openrouter_inferencenet_deepseek_v41_flash_1214_fp8",
+	route_region: "global_gateway_us_inference",
+	processor_terms_version: "guard-openrouter-1214-v1",
+	processing_consent_gen: 7,
+};
+const optionalRow = (item, disclosure = {}, typed = {}, id = ID) =>
+	guardRow(
+		{ approval_id: id, kind: undefined },
+		{
+			approval_id: id,
+			version: 2,
+			reason: "optional",
+			item,
+			asked_scopes: [item],
+			grant_scopes: ["decisions", "trace_detail", item].sort(),
+			...(item === AI ? route : {}),
+			...disclosure,
+		},
+		typed,
+	);
+const asRow = (raw) => approvalRows({ approvals: [raw] })[0];
+const choicesSent = () =>
+	sent.filter(
+		(r) => r.op.startsWith("approvals.") && r.op !== "approvals.list",
+	);
+const acceptRequest = {
+	op: "approvals.approveOperation",
+	approvalId: ID,
+	operation: "guard_consent",
+	requestDigest: sha("a"),
+	disclosureDigest: sha("b"),
+};
+
+test("v2: accept is only an echo of the two digests, with or without a prior sibling grant", () => {
+	for (const item of [SAFETY, AI]) {
+		for (const scopes of [
+			[item, "trace_detail"].sort(),
+			[AI, "decisions", "trace_detail", SAFETY],
+		]) {
+			const row = asRow(optionalRow(item, { grant_scopes: scopes }));
+			assert.equal(guardPromptView(row).optional, item);
+			assert.deepEqual(guardShareRequest(row), acceptRequest);
+			assert.deepEqual(guardApplyRequest(guardPromptView(row)), {
+				...acceptRequest,
+				op: "approvals.applyOperation",
+			});
+			assert.deepEqual(desktopEndpoint(acceptRequest).body, {
+				operation: "guard_consent",
+				request_digest: sha("a"),
+				disclosure_digest: sha("b"),
+			});
+			assert.equal(approvalDecisionRequest(row, "approve"), null);
+			assert.equal(approvalDecisionRequest(row, "apply"), null);
+			assert.deepEqual(meshRowsWithoutProfileProposals([row], true), []);
+		}
+		for (const typed of [
+			{ signable_here: false },
+			{ disclosure_digest: undefined },
+			{ request_digest: sha("z") },
+		]) {
+			assert.equal(
+				guardShareRequest(asRow(optionalRow(item, {}, typed))),
+				null,
+			);
+		}
+		assert.equal(
+			guardShareRequest(asRow(optionalRow(item, { approval_id: "ap_other" }))),
+			null,
+		);
+	}
+});
+
+test("v2: malformed, mixed, unrecognized, missing and future disclosures stay opaque, including to generic approval", () => {
+	const bad = [
+		...[
+			{ version: 1 },
+			{ version: 3 },
+			{ reason: "widened" },
+			{ item: "trace_detail" },
+			{ asked_scopes: [] },
+			{ asked_scopes: [SAFETY] },
+			{ asked_scopes: [AI, SAFETY] },
+			{ grant_scopes: [] },
+			{ grant_scopes: [AI] },
+			{ grant_scopes: ["trace_detail"] },
+			{ grant_scopes: [AI, AI, "trace_detail"] },
+			{ grant_scopes: ["trace_detail", AI] },
+			{ grant_scopes: [AI, "team_attribution", "trace_detail"] },
+			{ tenant: "" },
+			{ org_display_name: "\u202e" },
+			{ collection_rev: 0 },
+			{ revocation_gen: -1 },
+			{ expires_at: undefined },
+			{ expires_at: -1 },
+			{ signing_principal: undefined },
+			{ rendered_terms_digest: "" },
+			{ prompt_digest: "" },
+			{ processor_id: "different" },
+			{ route_region: "us" },
+			{ processor_terms_version: "v0" },
+			...[0, -1, 1.1, "1", true, Number.MAX_SAFE_INTEGER + 1].map(
+				(processing_consent_gen) => ({ processing_consent_gen }),
+			),
+			...Object.keys(route).map((field) => ({ [field]: undefined })),
+			{ grant_gen: "unexpected" },
+			{ processor_grant_gen: "unexpected" },
+			{ extra: true },
+		].map((block) => optionalRow(AI, block)),
+		...Object.entries(route).map(([k, v]) => optionalRow(SAFETY, { [k]: v })),
+		guardRow({}, { reason: "optional" }),
+		guardRow({}, { grant_scopes: [AI] }),
+		guardRow({}, { asked_scopes: [SAFETY] }),
+	];
+	for (const raw of bad) {
+		// Match IPC wire absence, not an own property whose JS value is undefined.
+		const row = asRow(JSON.parse(JSON.stringify(raw)));
+		assert.equal(row.kind, "guard");
+		assert.equal(row.guard, undefined);
+		assert.equal(guardShareRequest(row), null);
+		assert.equal(approvalDecisionRequest(row, "approve"), null);
+		assert.deepEqual(guardWaitingViews([row]), []);
+	}
+});
+
+test("v2: no grant on fallback or a disclosure that cannot render the approved destination", () => {
+	const ai = asRow(optionalRow(AI));
+	const alreadySigned = guardPromptView(ai);
+	try {
+		setLocale("fr-x-source-fallback");
+		assert.equal(guardApplyRequest(alreadySigned), null);
+		assert.equal(guardShareRequest(ai), null);
+		assert.deepEqual(guardWaitingViews([ai]), []);
+		assert.ok(
+			guardShareRequest(asRow(guardRow())),
+			"v1 retains ordinary catalogue fallback",
+		);
+		setLocale("en");
+		registerCatalogue("en", { "ui.guard.optional_ai_summary": "{model}" });
+		assert.equal(guardShareRequest(ai), null);
+		assert.ok(guardShareRequest(asRow(optionalRow(SAFETY))));
+	} finally {
+		clearRegisteredCatalogues();
+		setLocale("en");
+	}
+});
+
+async function openOptional(t, raw) {
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(raw),
+		"guard.status": ok(status({ this_computer: "Studio\u202e Mac" })),
+		"approvals.approveOperation": ok(SIGNED_AND_SENT),
+		"approvals.deny": ok({ state: "denied" }),
+	};
+	await render(createElement(GuardPromptEntries));
+	await until(() => q('[data-testid="guard-review"]'), "optional review");
+	assert.equal(q('[role="dialog"]'), null);
+	await click(q('[data-testid="guard-review"]'));
+	focusIs(q('[data-testid="guard-no"]'));
+	return () => {
+		now += 501;
+	};
+}
+
+function checkOptionalStop() {
+	const stop = q('[data-testid="guard-body"] details:last-of-type');
+	assert.equal(stop.querySelector("code").textContent, "/guard");
+	assert.ok(
+		stop.textContent.includes(
+			"use /guard in the Local Operator terminal or open Guard settings in Console",
+		),
+	);
+	assert.ok(
+		stop.textContent.includes(
+			"Deselecting a team stops future uploads for that team from this computer.",
+		),
+	);
+	assert.ok(stop.textContent.includes("14-day"));
+}
+
+for (const item of [SAFETY, AI]) {
+	const ai = item === AI;
+	test(`v2: ${item} is a separate, non-default, digest-bound choice with a scoped receipt`, async (t) => {
+		const advance = await openOptional(
+			t,
+			optionalRow(item, { org_display_name: "North\u202e Star" }),
+		);
+		const card = q('[role="dialog"]');
+		const yes = q('[data-testid="guard-yes"]');
+		const no = q('[data-testid="guard-no"]');
+		assert.equal(
+			no.textContent,
+			ai ? "Skip AI summaries" : "Keep current settings",
+		);
+		assert.equal(
+			yes.textContent,
+			ai ? "Also allow AI summaries" : "Share safety signals",
+		);
+		assert.equal(no.className, yes.className);
+		assert.deepEqual(
+			Array.from(card.querySelectorAll("bdi"), (node) => node.textContent),
+			["North Star", "Studio Mac"],
+		);
+		assert.equal(card.querySelector("[data-scope]"), null);
+		assert.equal(card.querySelectorAll("details[open]").length, 0);
+		assert.equal(card.querySelectorAll("summary").length, 2);
+		// The question itself must distinguish zero content retention from
+		// Radient's usage records, even if the user never opens the details.
+		if (ai) {
+			const question = document.getElementById(
+				card.getAttribute("aria-describedby"),
+			).textContent;
+			for (const phrase of [
+				"Both safety signal sharing and AI summaries must be on for this computer.",
+				"Only new activity after you opt in is included, even in eligible work sessions that are already open.",
+				"If your workspace allows global processing, Guard sends rounded counts and percentages from selected eligible work",
+				"DeepSeek V4.1 Flash 1214",
+				"global OpenRouter gateway",
+				"InferenceNet runs the model in the US at FP8",
+				"zero data retention for request and response content",
+				"does not allow training",
+				"Radient pays, not your workspace, and keeps separate usage and cost records such as token counts.",
+			])
+				assert.ok(question.includes(phrase), phrase);
+		}
+		for (const label of card.querySelectorAll("summary")) await click(label);
+		assert.equal(card.querySelectorAll("details[open]").length, 2);
+		const disclosure = ai
+			? card.querySelector("details[open] p").textContent
+			: card.textContent;
+		for (const phrase of ai
+			? [
+					"Guard rounds counts and percentages separately, so they may not match.",
+					"No identifying details, transcripts, prompts, code, file paths or secrets go to the model.",
+					"It cannot approve anything, act or change policy.",
+					"Turning off AI summaries stops future requests for this computer’s work and hides any current summary for this workspace.",
+					"You cannot recall requests already sent.",
+				]
+			: [
+					"selected work sessions",
+					"credentials seen in plain text",
+					"Private and temporary sessions are excluded",
+					"not OS sandboxing",
+				])
+			assert.ok(disclosure.includes(phrase), phrase);
+		assert.equal(card.textContent.includes("OpenRouter"), ai);
+		checkOptionalStop();
+		await click(yes);
+		await click(no);
+		assert.deepEqual(choicesSent(), []);
+		advance();
+		script["approvals.list"] = list();
+		await click(yes);
+		await until(() => q('[data-testid="guard-outcome"]'), "scoped outcome");
+		assert.deepEqual(choicesSent(), [acceptRequest]);
+		assert.equal(
+			q('[data-testid="guard-outcome"]').textContent,
+			ai
+				? "You allowed AI summaries for new activity from now on, even in eligible work sessions that are already open."
+				: "You chose to share safety signals.",
+		);
+		checkOptionalStop();
+		focusIs(q('[data-testid="guard-done"]'));
+	});
+	test(`v2: ${item} decline never signs or implies base sharing stopped`, async (t) => {
+		const advance = await openOptional(
+			t,
+			optionalRow(item, {}, { signable_here: false }),
+		);
+		assert.equal(q('[data-testid="guard-yes"]'), null);
+		advance();
+		script["approvals.list"] = list();
+		await click(q('[data-testid="guard-no"]'));
+		await until(() => q('[data-testid="guard-outcome"]'), "skipped outcome");
+		assert.deepEqual(choicesSent(), [{ op: "approvals.deny", approvalId: ID }]);
+		assert.equal(
+			q('[data-testid="guard-outcome"]').textContent,
+			ai
+				? "You skipped AI summaries. Your other choices are unchanged."
+				: "You kept your current safety signal settings.",
+		);
+		checkOptionalStop();
+	});
+}
+
+test("v2: an expired card cannot be answered, even as a skip", async (t) => {
+	const advance = await openOptional(
+		t,
+		optionalRow(AI, { expires_at: Date.now() / 1000 + 0.1 }),
+	);
+	advance();
+	await click(q('[data-testid="guard-no"]'));
+	assert.deepEqual(choicesSent(), []);
+	assert.equal(q('[data-testid="guard-yes"]'), null);
+	assert.ok(q('[data-testid="guard-outcome"]'));
+});
+
+test("v2: Escape, a replacement sibling and loss of signing never answer the card", async (t) => {
+	await openOptional(t, optionalRow(SAFETY));
+	await press("Escape");
+	focusIs(q('[data-testid="guard-review"]'));
+	for (const raw of [
+		optionalRow(AI, {}, {}, "ap_next"),
+		optionalRow(AI, {}, { signable_here: false }, "ap_next"),
+	]) {
+		await click(q('[data-testid="guard-review"]'));
+		q('[data-testid="guard-yes"]').focus();
+		script["approvals.list"] = list(raw);
+		await act(async () => {
+			await client.invalidateQueries();
+		});
+		await until(() => !q('[role="dialog"]'), "explicit review required again");
+		assert.ok(
+			q('[data-testid="guard-entry"]').textContent.includes(
+				"Also allow AI summaries?",
+			),
+		);
+	}
+	assert.deepEqual(choicesSent(), []);
+});
+
+test("v2: base sharing does not confirm a failed optional apply; retry echoes the same digests without signing again", async (t) => {
+	const advance = await openOptional(t, optionalRow(AI));
+	advance();
+	script["approvals.list"] = list();
+	script["approvals.approveOperation"] = ok(SIGNED_NOT_SENT());
+	script["approvals.applyOperation"] = ok({ applied: { ok: true } });
+	await click(q('[data-testid="guard-yes"]'));
+	await until(() => q('[data-testid="guard-not-applied"]'), "apply failed");
+	await click(q('[data-testid="guard-done"]'));
+	script["guard.status"] = ok(status({ backup_days: 32 }));
+	await act(async () => {
+		await client.invalidateQueries();
+	});
+	await settle();
+	await click(q('[data-testid="guard-review"]'));
+	advance();
+	await click(q('[data-testid="guard-retry"]'));
+	await until(() => q('[data-testid="guard-outcome"]'), "retry succeeded");
+	assert.deepEqual(choicesSent(), [
+		acceptRequest,
+		{ ...acceptRequest, op: "approvals.applyOperation" },
+	]);
+});
+
+async function pollOptional(...rows) {
+	script["approvals.list"] = list(...rows);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+	});
+	await settle();
+}
+
+test("v2: a refused card cannot reappear after its replacement succeeds and the list refreshes", async (t) => {
+	const advance = await openOptional(t, optionalRow(AI));
+	const reason = "The change was refused.";
+	script["approvals.approveOperation"] = ok(
+		SIGNED_NOT_SENT({
+			code: "guard_grant_failed",
+			retryable: false,
+			reason,
+			remedy: "",
+		}),
+	);
+	script["approvals.list"] = list();
+	advance();
+	await click(q('[data-testid="guard-yes"]'));
+	assert.ok(
+		q('[data-testid="guard-not-applied"]').textContent.includes(reason),
+	);
+	assert.equal(q('[data-testid="guard-retry"]'), null);
+	await click(q('[data-testid="guard-done"]'));
+
+	const next = "ap_reissued";
+	await pollOptional(
+		optionalRow(
+			AI,
+			{},
+			{ request_digest: sha("e"), disclosure_digest: sha("f") },
+			next,
+		),
+	);
+	await click(q('[data-testid="guard-review"]'));
+	focusIs(q('[data-testid="guard-no"]'));
+	advance();
+	script["approvals.list"] = list();
+	script["approvals.approveOperation"] = ok({
+		...SIGNED_AND_SENT,
+		approval_id: next,
+	});
+	await click(q('[data-testid="guard-yes"]'));
+	assert.ok(
+		q('[data-testid="guard-outcome"]').textContent.includes(
+			"You allowed AI summaries",
+		),
+	);
+	await click(q('[data-testid="guard-done"]'));
+	await pollOptional();
+	assert.deepEqual(choicesSent(), [
+		acceptRequest,
+		{
+			...acceptRequest,
+			approvalId: next,
+			requestDigest: sha("e"),
+			disclosureDigest: sha("f"),
+		},
+	]);
+	assert.equal(
+		text().includes(reason),
+		false,
+		"obsolete refusal after refetch",
+	);
+	assert.equal(q('[data-testid="guard-entry"]'), null);
+});
+
+test("v2: only a replacement for the same tenant and purpose retires a signed retry", async (t) => {
+	const advance = await openOptional(t, optionalRow(AI));
+	script["approvals.list"] = list();
+	script["approvals.approveOperation"] = ok(SIGNED_NOT_SENT());
+	advance();
+	await click(q('[data-testid="guard-yes"]'));
+	await click(q('[data-testid="guard-done"]'));
+	const sibling = optionalRow(SAFETY, {}, {}, "ap_sibling");
+	const other = optionalRow(AI, { tenant: "ten_other" }, {}, "ap_other");
+	await pollOptional(sibling, other);
+	const count = () =>
+		document.querySelectorAll('[data-testid="guard-entry"]').length;
+	assert.equal(
+		count(),
+		3,
+		"same name or same workspace is not the same choice",
+	);
+	// A same-ID echo hides the duplicate row; it is not a replacement.
+	await pollOptional(optionalRow(AI));
+	assert.equal(count(), 1);
+	await pollOptional();
+	assert.equal(count(), 1, "the original signature is still retryable");
+	await click(q('[data-testid="guard-review"]'));
+	assert.ok(q('[data-testid="guard-retry"]'));
+	await pollOptional(optionalRow(AI, {}, {}, "ap_reissued"));
+	assert.equal(count(), 1, "only the new offer is actionable");
+	assert.equal(q('[data-testid="guard-retry"]'), null);
+	await click(q('[data-testid="guard-done"]'));
+	await pollOptional();
+	assert.equal(
+		count(),
+		0,
+		"a withdrawn replacement cannot resurrect the old retry",
+	);
+	assert.deepEqual(choicesSent(), [acceptRequest]);
 });
 
 /* ------------------------------------------------- arrival and the dialog */

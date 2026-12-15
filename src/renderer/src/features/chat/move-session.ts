@@ -539,6 +539,8 @@ export function pendingAfterStream(
  */
 export function useSessionMove(input: {
 	sessionId: string | undefined;
+	/** This pane's local create input, for display only until its first read. */
+	creationCwd?: string;
 	canonical: CanonicalSessionHandle;
 	capabilities: DesktopCapabilities | null | undefined;
 }): {
@@ -577,7 +579,10 @@ export function useSessionMove(input: {
 	const streamCwd =
 		liveStreamCwd ??
 		canonical.heldFrontend?.cwd ??
-		canonical.cachedFrontend?.cwd;
+		canonical.cachedFrontend?.cwd ??
+		(canonical.awaitingHydration && !canonical.missing
+			? input.creationCwd
+			: undefined);
 
 	/*
 	 * The write path reads the latch through a REF, not through the render's value.

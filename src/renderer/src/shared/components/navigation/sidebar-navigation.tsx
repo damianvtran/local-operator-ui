@@ -175,7 +175,7 @@ import { t } from "../../../../../i18n/messages";
  *
  * 260px docked (user-resizable 220-320), 56px collapsed, and the thresholds live
  * in `chat-sidebar-layout.ts` where they can be asserted. Expanded navigation
- * rows are 30px: 16px glyph, inherited body label, 8px of inline padding.
+ * rows are 30px: 16px glyph, `text-body-sm` label, 8px of inline padding.
  */
 
 type SidebarNavigationProps = Record<string, never>;
@@ -352,27 +352,35 @@ export const StripFeedKeeper: FC = () => {
 		desktopFeatureState(capabilities.data, "session_catalogue", 2) ===
 		"enabled";
 	const refreshCatalogue = useCallback(
-		() =>
+		(intent: "refresh" | "ensure" = "refresh") =>
 			fetchSessions(
 				pageable ? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE,
 				pageable,
+				intent,
 			),
 		[fetchSessions, pageable],
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: catalogueRevision is a trigger, not a read
+	const lastRevision = useRef(feed.catalogueRevision);
 	useEffect(() => {
+		const changed = lastRevision.current !== feed.catalogueRevision;
+		lastRevision.current = feed.catalogueRevision;
 		if (!ready) return;
-		void refreshCatalogue();
+		void refreshCatalogue(changed ? "refresh" : "ensure");
 	}, [ready, refreshCatalogue, feed.catalogueRevision]);
 	return null;
 };
 
 // Destinations split the row and button to leave room for a sibling menu.
-// New chat and More are their own rows. All three inherit the same body type.
+// New chat and More are their own rows. Both carry `text-body-sm` explicitly
+// so primary nav matches `ChatSidebar` conversation rows (14px / 30px pitch)
+// and `docs/branding.md` § 4 rather than silently inheriting `body`'s `--text-body`.
 const DESTINATION_ROW =
-	"flex h-[30px] w-full items-center rounded-md transition-colors duration-fast ease-out-quart";
+	"flex min-h-[30px] w-full items-stretch rounded-md text-body-sm transition-colors duration-fast ease-out-quart";
 const EXPANDED_BUTTON_SPACING = "gap-2 px-2";
-const STANDALONE_ROW = cn("group", DESTINATION_ROW, EXPANDED_BUTTON_SPACING);
+const STANDALONE_ROW = cn(
+	"group flex min-h-[30px] w-full items-center rounded-md py-1 text-body-sm transition-colors duration-fast ease-out-quart",
+	EXPANDED_BUTTON_SPACING,
+);
 
 export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	useI18nLocale();
@@ -1653,8 +1661,10 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					expanded && markLabel === item.label ? undefined : markLabel
 				}
 				className={cn(
-					"flex h-full min-w-0 flex-1 items-center rounded-md",
-					expanded ? EXPANDED_BUTTON_SPACING : "justify-center gap-2 px-0",
+					"flex min-h-[30px] min-w-0 flex-1 items-center rounded-md text-body-sm",
+					expanded
+						? cn("py-1", EXPANDED_BUTTON_SPACING)
+						: "justify-center gap-2 px-0",
 				)}
 			>
 				{expanded ? (
@@ -1739,7 +1749,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 								name: item.label,
 							})}
 							className={cn(
-								"me-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm",
+								"me-0.5 flex size-6 shrink-0 self-center items-center justify-center rounded-sm",
 								"text-ink-muted opacity-0 transition-opacity duration-fast ease-out-quart",
 								"hover:bg-row-hover hover:text-ink",
 								"group-hover/row:opacity-100 group-focus-within/row:opacity-100",
