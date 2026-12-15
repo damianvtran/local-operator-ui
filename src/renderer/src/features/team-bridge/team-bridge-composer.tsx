@@ -725,7 +725,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						 * reserved for anything - dictation included. `relative` so the field
 						 * paints above the mention overlay `MentionField` positions under it.
 						 */
-						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-body leading-normal text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
+						className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-body-sm leading-normal text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"
 					/>
 				</MentionField>
 				{/*

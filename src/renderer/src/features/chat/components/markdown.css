@@ -20,7 +20,7 @@
  */
 
 .lo-markdown {
-	font-size: var(--md-font-size, var(--text-body));
+	font-size: var(--md-font-size, var(--text-body-sm));
 	line-height: var(--md-line-height, 1.6);
 	/* Overridable like the two above it. Prose is the answer's register by
 	   default, but markdown also renders in places that must not compete with
@@ -106,7 +106,7 @@
  */
 .lo-markdown code {
 	font-family: var(--font-mono);
-	font-size: var(--text-mono);
+	font-size: var(--text-mono-sm);
 	color: var(--lo-ink);
 	white-space: pre-wrap;
 	word-break: break-word;
@@ -124,7 +124,7 @@
 	max-width: 100%;
 	overflow-x: auto;
 	font-family: var(--font-mono);
-	font-size: var(--text-mono);
+	font-size: var(--text-mono-sm);
 }
 
 /* The <pre> already carries the ground; a second one on the nested <code>
@@ -203,8 +203,8 @@
 .lo-markdown h4,
 .lo-markdown h5,
 .lo-markdown h6 {
-	font-size: var(--text-body);
-	line-height: var(--text-body--line-height);
+	font-size: var(--text-body-sm);
+	line-height: var(--text-body-sm--line-height);
 	margin: 0.75rem 0 0.25rem;
 }
 
@@ -244,22 +244,25 @@
    #1458 r1, D2). Every level steps down to the body size at 600 and is told
    apart by space; the h1 rule is dropped. Chat and Projects are untouched:
    they own their whole column, so their h1 is the top of the page. */
-[data-read-markdown] .lo-markdown :is(h1, h2, h3, h4, h5, h6) {
+[data-read-markdown] .lo-markdown h1 {
 	font-size: var(--text-body);
 	line-height: var(--text-body--line-height);
 	letter-spacing: normal;
-}
-
-/* The h1/h2 code steps above were sized for a 20/16px heading; at the body
-   step they would be LARGER than the heading's own words. */
-[data-read-markdown] .lo-markdown :is(h1, h2) code {
-	font-size: var(--text-body-sm);
-}
-
-[data-read-markdown] .lo-markdown h1 {
 	padding-bottom: 0;
 	border-bottom: 0;
 	margin: 1rem 0 0.25rem;
+}
+
+[data-read-markdown] .lo-markdown :is(h2, h3, h4, h5, h6) {
+	font-size: var(--text-body-sm);
+	line-height: var(--text-body-sm--line-height);
+	letter-spacing: normal;
+}
+
+/* The h1/h2 code steps above were sized for a 20/16px heading; at the embedded
+   15px/14px heading steps they would be LARGER than the heading's own words. */
+[data-read-markdown] .lo-markdown :is(h1, h2) code {
+	font-size: var(--text-mono-sm);
 }
 
 /* LOGICAL, NOT PHYSICAL (i18n census N2): every list carries the direction of

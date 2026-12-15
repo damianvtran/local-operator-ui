@@ -3704,8 +3704,8 @@ test("SideConversationPane matches parent conversation typography via isSmallVie
 	assert.ok(userBubble, "user bubble rendered");
 	assert.equal(
 		assistantMarkdown.style.getPropertyValue("--md-font-size"),
-		"var(--text-body)",
-		"side conversation assistant prose uses --text-body (14px) matching parent",
+		"var(--text-body-sm)",
+		"side conversation assistant prose uses --text-body-sm (14px) matching parent",
 	);
 	assert.ok(
 		userBubble.className.includes("max-w-[85%]"),

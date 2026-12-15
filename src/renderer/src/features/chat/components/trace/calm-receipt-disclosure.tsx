@@ -3,9 +3,9 @@
  * revealed inside a group. Only details use machine typography.
  *
  * Visual contract (matching `<TurnSummary>`):
- * - Quiet 13px sans-serif text (`text-meta font-normal text-[var(--lo-activity-ink)]`),
- *   no leading icon, no monospace voice, and no body snippet on the collapsed
- *   line.
+ * - Quiet 14px sans-serif text (`text-body-sm font-normal text-[var(--lo-activity-ink)]`,
+ *   matching user and agent message prose size), no leading icon, no monospace
+ *   voice, and no body snippet on the collapsed line.
  * - Full-width 32px hover/click target (`ACTIVITY_ROW_HEIGHT`,
  *   `ACTIVITY_ROW_MEASURE`, `rounded-md hover:bg-row-hover-surface`) with a
  *   trailing inline 14x14 chevron directly beside the label.
@@ -110,7 +110,7 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 				summary={(mark) => (
 					<span
 						className={cn(
-							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-sans font-normal text-meta text-[var(--lo-activity-ink)] transition-colors group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-sans font-normal text-[var(--lo-activity-ink)] text-body-sm transition-colors group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 						)}
 					>
 						<span

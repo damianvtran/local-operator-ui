@@ -2170,6 +2170,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => buildAskSteps(openAskRows).length,
 			[openAskRows],
 		);
+		// The minimized bar still owns the space above the composer: its whole
+		// row is the control for reopening the questions.
+		const showAskBar =
+			!!sessionId &&
+			!guardWork.readOnly &&
+			sessionAsksView.published &&
+			openAskStepsCount > 0;
 		/*
 		 * Per-conversation expanded/minimized policy + screen-reader announcements
 		 * for the above-composer Session `<AskBar>` (`redesign-spec.md` §5.5).
@@ -3510,55 +3517,52 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									</div>
 								)}
 							{/* Above-composer Sequential Ask Bar (strictly below QuestionDock & StoppedTurn) */}
-							{sessionId &&
-								!guardWork.readOnly &&
-								sessionAsksView.published &&
-								openAskStepsCount > 0 && (
-									<div
-										/*
-										 * At high zoom the pane row can clip the 480px chat column.
-										 * Fit the Ask Bar (including its insets) to the visible row
-										 * from inline start so its controls stay reachable in either
-										 * direction, without changing the chat floor or dock sizing.
-										 */
-										style={
-											paneRowWidth > 0 && paneRowWidth < CHAT_PANE_MIN_PX
-												? { maxInlineSize: paneRowWidth }
-												: undefined
+							{showAskBar && (
+								<div
+									/*
+									 * At high zoom the pane row can clip the 480px chat column.
+									 * Fit the Ask Bar (including its insets) to the visible row
+									 * from inline start so its controls stay reachable in either
+									 * direction, without changing the chat floor or dock sizing.
+									 */
+									style={
+										paneRowWidth > 0 && paneRowWidth < CHAT_PANE_MIN_PX
+											? { maxInlineSize: paneRowWidth }
+											: undefined
+									}
+									className={cn(
+										CHAT_COLUMN_CONTAINER,
+										CHAT_COLUMN_INSET,
+										"w-full shrink-0 pt-2",
+									)}
+								>
+									<AskBar
+										key={sessionId}
+										className={CHAT_MEASURE}
+										sessionId={sessionId}
+										openRows={openAskRows}
+										expanded={askBarExpanded}
+										onSetExpanded={handleSetAskBarExpanded}
+										drafts={canonical?.askDrafts ?? EMPTY_ASK_DRAFTS}
+										onDraftChange={
+											canonical?.onAskDraftChange ?? NOOP_ASK_DRAFT_CHANGE
 										}
-										className={cn(
-											CHAT_COLUMN_CONTAINER,
-											CHAT_COLUMN_INSET,
-											"w-full shrink-0 pt-2",
-										)}
-									>
-										<AskBar
-											key={sessionId}
-											className={CHAT_MEASURE}
-											sessionId={sessionId}
-											openRows={openAskRows}
-											expanded={askBarExpanded}
-											onSetExpanded={handleSetAskBarExpanded}
-											drafts={canonical?.askDrafts ?? EMPTY_ASK_DRAFTS}
-											onDraftChange={
-												canonical?.onAskDraftChange ?? NOOP_ASK_DRAFT_CHANGE
-											}
-											onAnswer={canonical?.onAnswerAsk}
-											onDecline={canonical?.onDeclineAsk}
-											onDismiss={canonical?.onDismissAsk}
-											onConfirm={canonical?.onConfirmAsk}
-											answering={Boolean(canonical?.admitting)}
-											outcomes={canonical?.askOutcomes}
-											onCommand={handleAskCommand}
-											browserHandoff={askBrowserHandoff}
-											commandPlacementOf={readAskCommandPlacement}
-											approvalSessionIdOf={readAskApprovalSessionId}
-											approvalPlacement={askApprovalPlacement}
-											focusIntent={askBarFocusIntent}
-											onConsumeFocusIntent={clearAskBarFocusIntent}
-										/>
-									</div>
-								)}
+										onAnswer={canonical?.onAnswerAsk}
+										onDecline={canonical?.onDeclineAsk}
+										onDismiss={canonical?.onDismissAsk}
+										onConfirm={canonical?.onConfirmAsk}
+										answering={Boolean(canonical?.admitting)}
+										outcomes={canonical?.askOutcomes}
+										onCommand={handleAskCommand}
+										browserHandoff={askBrowserHandoff}
+										commandPlacementOf={readAskCommandPlacement}
+										approvalSessionIdOf={readAskApprovalSessionId}
+										approvalPlacement={askApprovalPlacement}
+										focusIntent={askBarFocusIntent}
+										onConsumeFocusIntent={clearAskBarFocusIntent}
+									/>
+								</div>
+							)}
 							{/* Message input */}
 							{showComposer && (
 								<MessageInput
@@ -3781,6 +3785,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									asideStreaming={canonical.turnAlive}
 									asideAdoptQueue={asideAdoptQueue}
 									interruptNotice={canonical?.stopNotice ?? null}
+									dockScrollToBottom={showAskBar}
 									isFarFromBottom={isFarFromBottom}
 									hasNewActivity={hasNewActivity}
 									scrollToBottom={scrollToBottom}

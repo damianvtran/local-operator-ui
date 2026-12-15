@@ -9,9 +9,9 @@
  *   agent message owns its own `<TurnTimestamp>`).
  * - Full-width, comfortable 32px row (`min-h-8 py-1.5 -mx-2 w-[calc(100%+1rem)]
  *   px-2 rounded-md hover:bg-row-hover`) clearing WCAG 2.5.8's 24px target size
- *   while keeping typography at `text-meta font-normal` (13px sans) and the
- *   inline `ChevronRight` ⇄ `ChevronDown` directly beside the label/elapsed
- *   clock (`Disclosure` `chevron="inline"`).
+ *   while keeping typography at `text-body-sm font-normal` (14px sans, matching
+ *   user and agent message prose size) and the inline `ChevronRight` ⇄ `ChevronDown`
+ *   directly beside the label/elapsed clock (`Disclosure` `chevron="inline"`).
  * - Active state renders `<IntentShimmer>` (high-contrast `light-dark()` sweep
  *   anchored to the monotonic clock, 150ms dwell, 400ms thinking-gap grace,
  *   200ms exit cross-fade to quiet `text-[var(--lo-activity-ink)]` on settle). Once an active
@@ -173,7 +173,7 @@ const Dot: FC = () => (
 	<span
 		aria-hidden={true}
 		className={cn(
-			"text-[var(--lo-activity-ink)] text-meta transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+			"text-[var(--lo-activity-ink)] text-body-sm transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 		)}
 	>
 		·
@@ -639,7 +639,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							{isError && (
 								<span
 									className={cn(
-										"inline-flex min-w-0 items-center gap-1.5 text-danger text-meta",
+										"inline-flex min-w-0 items-center gap-1.5 text-body-sm text-danger",
 									)}
 								>
 									<CircleAlert
@@ -711,7 +711,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 						<div
 							data-condensed-span-loading=""
 							className={cn(
-								"mt-1 flex min-w-0 items-center gap-2 px-1 py-1 text-ink-muted text-meta",
+								"mt-1 flex min-w-0 items-center gap-2 px-1 py-1 text-body-sm text-ink-muted",
 							)}
 						>
 							<Spinner size="sm" className="border-2" />

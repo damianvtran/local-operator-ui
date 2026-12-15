@@ -528,7 +528,7 @@ function findMountedAnchorIndex(
  * a third constant, never as an inline literal at a call site.
  */
 const ROW_BODY_STYLE: MarkdownStyleProps = {
-	fontSize: "var(--text-body)",
+	fontSize: "var(--text-body-sm)",
 	lineHeight: 1.6,
 };
 const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = {
@@ -1823,7 +1823,7 @@ const UserRow = memo(function UserRow({
 							className={cn(
 								"relative",
 								/*
-								 * Eight lines of `text-body` at 1.6 is 8 x 24.0 = 192px exact (D2);
+								 * Eight lines of `text-body-sm` (14px) at 1.6 is 8 x 22.4 = 179.2px -> 179px (D2);
 								 * `USER_TURN_CLAMP_PX` is the same number, pinned equal by
 								 * `scripts/user-turn-clamp.test.mjs` (Tailwind needs the literal).
 								 *
@@ -1838,7 +1838,7 @@ const UserRow = memo(function UserRow({
 								 * The hidden text stays in the DOM, so selection, copy and
 								 * quoting reach all of it.
 								 */
-								!expanded && "max-h-[192px] overflow-hidden",
+								!expanded && "max-h-[179px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
 							 * attachments above. An alpha mask dissolves the actual ink
@@ -2207,6 +2207,7 @@ const AssistantRow = memo(function AssistantRow({
 	revealOnMount,
 	animateStream,
 	closesTurn,
+	prominentProse = false,
 	answerRail,
 	showResponseStamp,
 	foot = null,
@@ -2221,6 +2222,13 @@ const AssistantRow = memo(function AssistantRow({
 	revealOnMount: boolean;
 	animateStream: boolean;
 	closesTurn: boolean;
+	/**
+	 * Whether this row is prominent prose in its turn (the turn's latest visible
+	 * prose or prose directly introducing an Ask; see `prominentProseIds`).
+	 * Defaults to `false` so standalone mounts keep explicit non-prominent
+	 * behavior.
+	 */
+	prominentProse?: boolean;
 	/**
 	 * Whether the opt-in rail is on, resolved ONCE for the transcript and handed
 	 * down (see `CanonicalTranscript`'s `answerRail`): it is one query answering
@@ -2336,14 +2344,22 @@ const AssistantRow = memo(function AssistantRow({
 	const hasMetaLine = showResponseStamp || hasCaption;
 	const gutterActions = quotable && !hasMetaLine;
 	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
+	const hasInlineUi = Boolean(inserts?.length);
 	// Withhold `data-assistant-kind` while streaming so live prose stays at full
-	// reading ink with zero flash. Key `callsTools` BEFORE `closesTurn` so a
-	// tool-calling message that settles before its tool rows arrive (when
-	// `closesTurn` can momentarily be `true`) already carries
-	// `data-assistant-kind="commentary"` in lockstep with `isMutedCommentary`,
-	// transitioning smoothly to `text-ink-dim` without snapping once tools land.
+	// reading ink with zero flash. Only superseded mid-turn tool commentary
+	// steps down to `text-ink-dim`: streaming rows, non-tool handover responses,
+	// the turn's latest visible prose and Ask introducers (`prominentProse`),
+	// refusals/errors, aborted runs, flagged rows, inline UI widgets, and
+	// truncated notices all stay at full reading contrast (`text-ink`).
 	const isMutedCommentary =
-		!record.streaming && record.callsTools === true && !refused;
+		!record.streaming &&
+		record.callsTools === true &&
+		!prominentProse &&
+		!refused &&
+		record.stopReason !== "aborted" &&
+		flagged === null &&
+		!hasInlineUi &&
+		!record.truncated;
 	const settledKind = record.streaming
 		? undefined
 		: record.callsTools === true
@@ -2362,7 +2378,7 @@ const AssistantRow = memo(function AssistantRow({
 			<div
 				ref={turnRef}
 				className={cn(
-					"relative break-words transition-colors duration-base ease-out-quart",
+					"relative break-words transition-colors duration-slow ease-out-quart motion-reduce:transition-none",
 					isMutedCommentary ? "text-ink-dim" : "text-ink",
 					/*
 					 * THE NARROW GUTTER BAND (design round 1, D2; UX U2). Below the wide
@@ -2394,6 +2410,8 @@ const AssistantRow = memo(function AssistantRow({
 					 */
 					turnAnswerMarkClass(closesTurn, answerRail),
 				)}
+				data-lo-assistant-prose=""
+				data-lo-muted-commentary={isMutedCommentary ? "true" : undefined}
 				data-assistant-kind={settledKind}
 				data-lo-refused={refused || undefined}
 				data-turn-answer={closesTurn || undefined}
@@ -3690,7 +3708,9 @@ const HubRow = memo(function HubRow({
 									: "max-w-[85%] px-3 py-2.5",
 							)}
 						>
-							<p className={cn("whitespace-pre-wrap text-body")}>
+							<p
+								className={cn("whitespace-pre-wrap text-body-sm leading-[1.6]")}
+							>
 								{receipt.body}
 							</p>
 						</div>
@@ -4563,6 +4583,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					revealOnMount={enter}
 					animateStream={animateStream}
 					closesTurn={row.closesTurn}
+					prominentProse={row.prominentProse}
 					answerRail={answerRail}
 					showResponseStamp={showResponseStamp}
 					foot={foot}
@@ -11428,7 +11449,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												GAP[footGap][isSmallView ? 1 : 0],
 												ACTIVITY_ROW_MIN_HEIGHT,
 											],
-									"flex shrink-0 flex-col justify-center text-meta",
+									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
 								{todos.current && (

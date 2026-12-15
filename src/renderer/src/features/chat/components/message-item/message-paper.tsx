@@ -28,7 +28,7 @@
  * length. `markdown.css`'s measure comment carries both reports and the
  * measured numbers.
  *
- * The type size is separate and unchanged: `text-body` on the § 4 ramp, not
+ * The type size is separate and unchanged: `text-body-sm` (14px) on the § 4 ramp, not
  * the hardcoded `1.05rem` this once used.
  *
  * The `thinking` field renders through `AgentReasoning`, behind its closed
@@ -120,15 +120,14 @@ export const MessagePaper: FC<MessagePaperProps> = React.memo(
 			[content, isUser],
 		);
 
-		// Both values are § 4 steps rather than the former hardcoded rems: the
-		// compact column drops one step, exactly like every other dense surface
-		// in the app.
+		// Both widths render conversation prose at `var(--text-body-sm)` (14px)
+		// with `1.6` leading to match canonical transcript messages.
 		const markdownStyleProps = useMemo(
 			() => ({
-				fontSize: isSmallView ? "var(--text-body-sm)" : "var(--text-body)",
+				fontSize: "var(--text-body-sm)",
 				lineHeight: 1.6,
 			}),
-			[isSmallView],
+			[],
 		);
 		const resolvedConversationId = message?.conversation_id ?? agentId;
 

@@ -889,7 +889,7 @@ export function TeamBridgeScheduledRow({
 					</p>
 				)}
 				{message.body.trim() !== "" && (
-					<TeamBridgeMarkdown className="team-bridge-message-body text-body">
+					<TeamBridgeMarkdown className="team-bridge-message-body text-body-sm">
 						{message.body}
 					</TeamBridgeMarkdown>
 				)}

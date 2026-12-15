@@ -4975,7 +4975,7 @@ test("tool and statement disclosures use the same muted 32px activity row, never
 		assert.match(markup, /min-h-8/);
 		assert.match(
 			markup,
-			/font-sans font-normal text-meta text-\[var\(--lo-activity-ink\)\]/,
+			/font-sans font-normal text-\[var\(--lo-activity-ink\)\] text-body-sm/,
 		);
 		assert.doesNotMatch(
 			markup,

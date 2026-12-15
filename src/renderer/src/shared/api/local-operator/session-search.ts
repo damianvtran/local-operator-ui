@@ -32,7 +32,11 @@ import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
  *   read as legal (review round 7, R37).
  */
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { SESSION_SEARCH_DEFAULT_LIMIT } from "../../../../../shared/desktop-contract";
 import type { SessionSearchResult } from "../../../../../shared/desktop-session-contract";
 import { desktopResult } from "./desktop-api";
@@ -48,6 +52,7 @@ import { desktopResult } from "./desktop-api";
  * fast reads as sluggish.
  */
 export const CHAT_SEARCH_DEBOUNCE_MS = 150;
+const HIT_FRESH_MS = 30_000;
 
 /**
  * One cache entry per question, so a repeated question is not re-asked.
@@ -66,10 +71,9 @@ export function useChatSearch(
 	enabled: boolean,
 	includeArchived = false,
 ) {
-	// The DEBOUNCED query is what is asked for and what keys the cache; the raw
-	// box value stays with the caller so the list can still narrow on a local
-	// match while the request is in flight.
-	const debounced = useDebouncedValue(query.trim(), CHAT_SEARCH_DEBOUNCE_MS);
+	const client = useQueryClient();
+	const current = query.trim();
+	const debounced = useDebouncedValue(current, CHAT_SEARCH_DEBOUNCE_MS);
 	/*
 	 * The one string this hook acts on, resolved from both inputs: the debounced
 	 * value, except where the box has already left an over-limit string behind
@@ -78,7 +82,22 @@ export function useChatSearch(
 	 * read the box and the request carried the debounced value (review round 7,
 	 * R37).
 	 */
-	const asked = effectiveSearchQuery(query, debounced);
+	const settled = effectiveSearchQuery(current, debounced);
+	// Debounce requests, not a backspace into a known answer. Only observe a
+	// fresh, positive entry for this exact question (including archive scope).
+	// Probing does not allocate a cache entry per keystroke or start a request.
+	const cached =
+		enabled && current && current !== settled
+			? client.getQueryState<SessionSearchResult>(
+					chatSearchKey(current, includeArchived),
+				)
+			: undefined;
+	const asked =
+		cached?.data?.sessions.length &&
+		!cached.isInvalidated &&
+		Date.now() - cached.dataUpdatedAt < HIT_FRESH_MS
+			? current
+			: settled;
 	/*
 	 * Whether that string is refused, computed HERE rather than left to the caller:
 	 * a surface that re-derives it from the box can only re-derive the old answer,
@@ -87,7 +106,12 @@ export function useChatSearch(
 	const refused = searchQueryExceedsLimit(asked);
 	const result = useQuery({
 		queryKey: chatSearchKey(asked, includeArchived),
-		enabled: enabled && asked.length > 0 && !refused,
+		enabled:
+			enabled &&
+			asked === current &&
+			asked === settled &&
+			asked.length > 0 &&
+			!refused,
 		queryFn: async () => {
 			/*
 			 * THE ANSWER'S CURRENCY, taken here rather than where the answer is read. The
@@ -118,10 +142,10 @@ export function useChatSearch(
 				.applySearchAnswer(seq, answer.sessions ?? []);
 			return answer;
 		},
-		// Long enough that re-typing the same query during a session is free,
-		// short enough that a conversation finished a moment ago appears when its
-		// name is typed without waiting for a refetch.
-		staleTime: 30_000,
+		// An empty result can mean the incremental index has not reached a
+		// conversation yet. Recheck on the next settled visit, never poll.
+		staleTime: (entry) =>
+			entry.state.data?.sessions.length ? HIT_FRESH_MS : 0,
 		// Keeps the previous answer visible while the next request runs, so the
 		// list does not flash empty between keystrokes. It is USED only when the
 		// echoed query is EXACTLY the box's (`hitsAnswerQuery`), which is the rule
@@ -138,5 +162,14 @@ export function useChatSearch(
 		placeholderData: keepPreviousData,
 		retry: false,
 	});
-	return { settled: asked, refused, ...result };
+	// An old miss isn't an answer while its replacement is in flight: in
+	// particular it must not let the palette offer fallback bridge channels.
+	const refreshingMiss =
+		result.isFetching && result.data?.sessions.length === 0;
+	return {
+		settled,
+		refused,
+		...result,
+		data: refreshingMiss ? undefined : result.data,
+	};
 }

@@ -969,6 +969,8 @@ export type MessageInputProps = {
 	currentJobId?: string | null;
 	onCancelJob?: (jobId: string) => void;
 	isFarFromBottom?: boolean;
+	/** Keep Jump in the shelf when a host control occupies the floating strip. */
+	dockScrollToBottom?: boolean;
 	/**
 	 * The user entered, pasted, or attached non-empty composer input.
 	 *
@@ -2121,6 +2123,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onCancelJob,
 			onComposerInput,
 			isFarFromBottom = false,
+			dockScrollToBottom = false,
 			hasNewActivity = false,
 			scrollToBottom: scrollToBottomOverride,
 			shelfStart,
@@ -10495,6 +10498,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			textareaRef.current?.focus({ preventScroll: true });
 		}, [rolesKey]);
 
+		// Mount one jump action, never a covered but still focusable copy behind
+		// the Ask Bar. Composer menus keep their existing precedence in either slot.
+		const jumpToLatest = !transcriptless &&
+			!slash.open &&
+			!at.open &&
+			!skills.open && (
+				<ScrollToBottomButton
+					docked={dockScrollToBottom}
+					visible={isFarFromBottom}
+					onClick={scrollToBottom}
+					hasNewActivity={hasNewActivity}
+				/>
+			);
+
 		const inputContent = (
 			<form
 				onSubmit={handleSubmit}
@@ -10946,13 +10963,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * already at the newest row (`isFarFromBottom`), so the two states that
 					 * own this strip are never drawn together.
 					 */}
-					{!transcriptless && !slash.open && !at.open && !skills.open && (
-						<ScrollToBottomButton
-							visible={isFarFromBottom}
-							onClick={scrollToBottom}
-							hasNewActivity={hasNewActivity}
-						/>
-					)}
+					{!dockScrollToBottom && jumpToLatest}
 					{/*
 					 * The capture's own sentence, in the `<output>` register the interrupt notice
 					 * above the composer already uses: the result of a user action, said politely.
@@ -11234,6 +11245,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
 						>
 							{shelfStart}
+							{dockScrollToBottom && jumpToLatest}
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
 							 * truthy, and not on the session being idle.
