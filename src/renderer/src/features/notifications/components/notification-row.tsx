@@ -338,7 +338,9 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				<div className="flex min-w-0 items-center gap-1 text-ink-dim text-meta">
 					{!hideSource && (
 						<>
-							<span className="truncate text-ink-muted">{source}</span>
+							<span className="max-w-[45%] shrink-0 truncate text-ink-muted">
+								{source}
+							</span>
 							<span aria-hidden="true">·</span>
 						</>
 					)}

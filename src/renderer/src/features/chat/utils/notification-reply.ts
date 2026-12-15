@@ -92,3 +92,35 @@ export function notificationReplyDisplay(
 		return null;
 	}
 }
+
+// The sidebar sees the textarea marker while editing and the reply payload
+// during admission or recovery. Keep both out of the label. A follow-up is
+// usually the most useful title, with the notification as the chip-only title.
+export const NOTICE_MARKER_PREFIX = "[Notice\u00a0#"; // i18n: ignore stored cross-locale marker grammar, never interface copy
+const NOTICE_SPACE = /\u00a0/g;
+const NOTICE_HYPHEN = /\u2011/g;
+const DRAFT_NOTICE = /\[Notice\u00a0#\d+:\u00a0“([^”]*)”\]/g;
+const SENT_NOTICE = /<reply-to>(\{"notification":\{"title":[^<]*)<\/reply-to>/g;
+
+export function notificationDraftPreview(line: string): string {
+	if (
+		!line.includes(NOTICE_MARKER_PREFIX) &&
+		!line.includes(`<reply-to>${NOTIFICATION_HEADER}`)
+	)
+		return line;
+	let firstTitle = "";
+	const words = line
+		.replace(DRAFT_NOTICE, (_, title: string) => {
+			firstTitle ||= title
+				.replace(NOTICE_SPACE, " ")
+				.replace(NOTICE_HYPHEN, "-");
+			return "";
+		})
+		.replace(SENT_NOTICE, (block, text: string) => {
+			const notice = notificationReplyDisplay(text);
+			if (!notice) return block;
+			firstTitle ||= notice.title;
+			return "";
+		});
+	return words.trim() || firstTitle;
+}

@@ -148,6 +148,7 @@ const bundle = await build({
 			export * from "./src/renderer/src/features/chat/components/quote-composer.ts";
 			export * from "./src/renderer/src/features/chat/utils/reply-utils.ts";
 			export * from "./src/renderer/src/features/chat/utils/notification-reply.ts";
+			export { draftRowTitle } from "./src/renderer/src/features/chat/draft-rows.ts";
 			export * from "./src/renderer/src/features/chat/components/quote-citation-remark.ts";
 			export { CREDENTIAL_MARKER } from "./src/renderer/src/features/chat/components/credential-capture.ts";
 			export { atTokenSpans } from "./src/renderer/src/features/chat/components/at-token.ts";
@@ -753,6 +754,15 @@ test("notification replies snapshot only the chosen report, with inert wire deli
 	const reply = { id: "r1", index: 1, text };
 	const marker = mod.formatQuoteMarker(1, text);
 	assert.notEqual(marker, mod.formatQuoteMarker(1, notice.title));
+	// Both the live draft and the pending-send fallback feed the sidebar.
+	for (const prefix of [marker, `<reply-to>${text}</reply-to>`]) {
+		assert.equal(mod.draftRowTitle(prefix), notice.title);
+		assert.equal(mod.draftRowTitle(`${prefix} Compare dates`), "Compare dates");
+	}
+	assert.equal(
+		mod.draftRowTitle("<reply-to>ordinary</reply-to>"),
+		"<reply-to>ordinary</reply-to>",
+	);
 	assert.equal(mod.nextQuoteIndex(marker, []), 2);
 	const conversation = "notice-history";
 	mod.rememberQuoteGraveyard(conversation, [reply]);

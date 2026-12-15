@@ -20,7 +20,10 @@
 
 import { v4 as uuidv4 } from "uuid";
 import { displayTextOf } from "../canonical/skill-row";
-import { notificationReplyDisplay } from "../utils/notification-reply";
+import {
+	NOTICE_MARKER_PREFIX,
+	notificationReplyDisplay,
+} from "../utils/notification-reply";
 import {
 	QUOTE_SNIPPET_BUDGET,
 	parseInlineReplies,
@@ -45,7 +48,6 @@ export const QUOTE_DRAG_MIME = "application/x-lo-quote-drag";
  */
 export const QUOTE_MARKER_PREFIX = `[Quote${QUOTE_NBSP}#`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
 
-const NOTICE_MARKER_PREFIX = `[Notice${QUOTE_NBSP}#`; // i18n: ignore locale-invariant internal marker grammar, shared by stored drafts and clipboard recovery
 const hasQuoteMarker = (text: string) =>
 	text.includes(QUOTE_MARKER_PREFIX) || text.includes(NOTICE_MARKER_PREFIX);
 
