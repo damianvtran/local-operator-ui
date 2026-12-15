@@ -123,6 +123,18 @@ export function preferToolResultDetails(
 			const path = fileTarget(raw);
 			if (path) return previous?.path === path ? previous : { path };
 		}
+		// A condensed page may keep the settlement but drop the assistant's
+		// arguments. Only the target and reason identify a chat withdrawal;
+		// never carry the answer payload or infer it from the displayed result.
+		if (
+			toolName === "ask_withdraw" &&
+			typeof raw.ask_id === "string" &&
+			raw.ask_id &&
+			(raw.reason === "answered_in_chat" || raw.reason === "moot")
+		)
+			return previous?.ask_id === raw.ask_id && previous.reason === raw.reason
+				? previous
+				: { ask_id: raw.ask_id, reason: raw.reason };
 		if (toolName === "video_status") {
 			const status = videoStatusDetails(raw);
 			if (

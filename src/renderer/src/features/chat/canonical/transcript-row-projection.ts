@@ -1,9 +1,14 @@
+import { type SentAsk, withAskReplies } from "./inline-asks";
 import type { TranscriptRecord } from "./transcript-reducer";
 import { type Row, type TurnRun, buildRows } from "./transcript-rows";
 import { windowTopRun } from "./turn-collapse-model";
 
 export type TranscriptRows = {
 	records: TranscriptRecord[];
+	/** Acceptance can reclassify a receipt without a single journal change. */
+	sent?: SentAsk;
+	/** Reader-only rows; raw identity above still proves a streaming prefix. */
+	shown: TranscriptRecord[];
 	rows: Row[];
 	/** Shared only by projections that differ in the streaming tail alone. */
 	turnPartition: { top?: { size: number; run: TurnRun | null } };
@@ -20,11 +25,13 @@ export type TranscriptRows = {
 export function projectTranscriptRows(
 	records: TranscriptRecord[],
 	previous: TranscriptRows | null,
+	sent?: SentAsk,
 ): TranscriptRows {
 	const tail = records.at(-1);
 	const prior = previous?.rows.at(-1);
 	if (
 		previous &&
+		previous.sent === sent &&
 		previous.records.length === records.length &&
 		tail?.kind === "assistant" &&
 		tail.streaming &&
@@ -41,12 +48,27 @@ export function projectTranscriptRows(
 			const rows = previous.rows.slice();
 			if (prior.record !== tail)
 				rows[rows.length - 1] = { ...prior, record: tail };
-			return { records, rows, turnPartition: previous.turnPartition };
+			// No need to classify a single older Ask on a streaming tick.
+			let shown = records;
+			if (previous.shown !== previous.records) {
+				shown = previous.shown.slice();
+				shown[shown.length - 1] = tail;
+			}
+			return {
+				records,
+				sent,
+				shown,
+				rows,
+				turnPartition: previous.turnPartition,
+			};
 		}
 	}
+	const shown = withAskReplies(records, sent);
 	return {
 		records,
-		rows: buildRows(records, previous?.rows ?? []),
+		sent,
+		shown,
+		rows: buildRows(shown, previous?.rows ?? []),
 		turnPartition: {},
 	};
 }

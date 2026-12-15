@@ -240,7 +240,11 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import { extractInlineQuotes, parseReplies } from "../utils/reply-utils";
+import {
+	extractInlineQuotes,
+	parseReplies,
+	quoteSnippet,
+} from "../utils/reply-utils";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
 import { CheckpointRail } from "./checkpoint-rail";
@@ -262,6 +266,7 @@ import {
 	type InlineAskCard,
 	type InlineAskLayout,
 	type InlineAskReveal,
+	type SentAsk,
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
@@ -761,6 +766,7 @@ export type CanonicalTranscriptProps = {
 	inlineAskFeed?: {
 		sessionId: string | null;
 		items: readonly InlineAsk[];
+		sent?: SentAsk;
 		onAnswer?: (request: InlineAskReveal) => void;
 	};
 	gate: PendingDesktopGate | null;
@@ -1857,6 +1863,19 @@ const UserRow = memo(function UserRow({
 									    post-`</skill>` request), render any leading quotes as inline
 									    chips above the disclosure. Ordinary user turns render their
 									    quotes inline inside `MarkdownRenderer` below. */}
+								{record.askReply && (
+									<div
+										className="mb-1.5"
+										data-ask-reply={record.askReply.askId}
+										dir="auto"
+									>
+										<QuoteChip
+											mode="inline"
+											snippet={quoteSnippet(record.askReply.question)}
+											fullText={record.askReply.question}
+										/>
+									</div>
+								)}
 								{seal && inlineQuotes.length > 0 && (
 									<div className="mb-1.5 flex flex-wrap gap-1.5">
 										{inlineQuotes.map((quote) => (
@@ -5606,6 +5625,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		feedReady: boolean;
 		/** Survives promotion of a local echo to an owner row with the same id. */
 		sentPrompt: string | null;
+		checkedAsk?: SentAsk;
 	} | null>(null);
 	/*
 	 * Whether this session/epoch has already committed painted rows to the DOM.
@@ -5715,15 +5735,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * for one fact (agent review round 1, R4).
 	 */
 	const answerRail = useTurnAnswerRail();
-	const shownRecords = useMemo(
+	const visibleJournal = useMemo(
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
+	// Scope the acknowledgement before projecting: it may distinguish a
+	// real Other submission from a chat settlement even on an unchanged page.
+	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const accepted = inlineAskFeed?.sent;
+	const sentAsk =
+		accepted &&
+		accepted.sessionId === askSession &&
+		accepted.sessionId === conversation &&
+		accepted.viewEpoch === transcript.viewEpoch
+			? accepted
+			: undefined;
+	const previousRows = useRef<TranscriptRows | null>(null);
+	const { projection, previous } = useMemo(() => {
+		const previous = previousRows.current;
+		const projection = projectTranscriptRows(visibleJournal, previous, sentAsk);
+		previousRows.current = projection;
+		return { projection, previous };
+	}, [visibleJournal, sentAsk]);
+	const { rows, shown: shownRecords } = projection;
 	// Use the full loaded history, before paging or relocating a live Ask card:
 	// its durable receipt still belongs to the original exchange.
 	const selectResponseStamps = useMemo(createResponseStampSelector, []);
-	const responseStamps = selectResponseStamps(shownRecords, painted.records);
-	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const responseStamps = selectResponseStamps(visibleJournal, painted.records);
 	const askRoute = conversationId ?? askSession;
 	const committedAsks = useRef<{
 		route: string | null;
@@ -5793,10 +5831,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
 	useCompletionView(frontend, status === "live", containerRef, waiting);
-	const previousRows = useRef<TranscriptRows | null>(null);
-	const { projection, rowsArePureAssistantDelta } = useMemo(() => {
-		const previous = previousRows.current;
-		const projection = projectTranscriptRows(shownRecords, previous);
+	const rowsArePureAssistantDelta = useMemo(() => {
 		const prev = previous?.rows ?? [];
 		const next = projection.rows;
 		let pureDelta = prev.length > 0 && prev.length === next.length;
@@ -5815,10 +5850,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				}
 			}
 		}
-		previousRows.current = projection;
-		return { projection, rowsArePureAssistantDelta: pureDelta };
-	}, [shownRecords]);
-	const { rows } = projection;
+		return pureDelta;
+	}, [previous, projection]);
 	// First Send paints before create, and create can name the pane before its
 	// snapshot. Those echoes belong to this pane but cannot authorize a read.
 	// A peer or a snapshot for a different selection owns neither input.
@@ -9189,7 +9222,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		spanStatus,
 	});
 	// Decorate the existing measured slot. The live list follows the working
-	// line; a receipt stays with the last tool of its own user turn. Neither
+	// line; a receipt stays with its last plan mutation. Neither
 	// changes record order, work counts, nor the audit behind the disclosure.
 	const chatEntries = useMemo(() => {
 		if (!todos.current && !todos.receipts.size) return foldedEntries;
@@ -9752,7 +9785,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// Validate even when the snapshot was seeded as known. A prose delta
 	// cannot change which user is newest; don't walk a long turn per token.
 	if (sentPrompt && !rowsArePureAssistantDelta)
-		sentPrompt = retainedSentPrompt(transcript.records, sentPrompt);
+		sentPrompt = retainedSentPrompt(shownRecords, sentPrompt);
 	if (rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
@@ -9780,6 +9813,25 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (next !== null) arriving = next;
 		}
 	}
+	// The journal can win the race with sessions.answer. Match the newest
+	// painted prompt even when the ledger already knows its id. Never promote
+	// a historical reply over a subsequent user message.
+	if (
+		sentAsk &&
+		(!rowsArePureAssistantDelta || sentAsk !== ledger.checkedAsk)
+	) {
+		for (let i = rows.length - 1; i > 0; i--) {
+			const { record } = rows[i];
+			if (record.kind !== "user") continue;
+			if (
+				!record.sourcePrecedes &&
+				record.askReply?.askId === sentAsk.askId &&
+				(sentAsk.createdAt === undefined || record.ts >= sentAsk.createdAt)
+			)
+				sentPrompt = record.id;
+			break;
+		}
+	}
 	// Prune the session-owned view-state map only when record count or session
 	// changes, rather than rebuilding a full `new Set(rawRecords)` on every
 	// streaming token commit.
@@ -9797,6 +9849,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
 		ledger.sentPrompt = sentPrompt;
+		ledger.checkedAsk = sentAsk;
 		const first = rows[0]?.record;
 		ledger.openingEcho =
 			pagingNewSession &&
@@ -9849,6 +9902,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		ledger,
 		known,
 		sentPrompt,
+		sentAsk,
 		pagingNewSession,
 		motionFeedReady,
 		foldKey,

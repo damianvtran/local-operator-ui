@@ -736,6 +736,145 @@ const groupedAskRows = (card, count) => {
 	return rows;
 };
 
+test("typed Ask: replay preserves the request and paints the public answer once at its journal position", async (t) => {
+	const user = userEntry();
+	const question = {
+		id: "choice",
+		question: "Which report?",
+		secret: false,
+		options: [{ label: "Summary" }, { label: "All" }, { label: "None" }],
+	};
+	const call = requestEntry("export", [question]);
+	const ask = askRow("reports", call.ts * 1000 + 1, [question]);
+	const result = requestResult("export", ask.ask_id);
+	const final = answerEntry();
+	const prior = [user, call, result, final];
+	const text = "Only the report from Friday.";
+	const answered = {
+		...ask,
+		status: "answered",
+		answered_at: final.ts * 1000 + 1,
+		answers: { choice: [text] },
+	};
+	const response = durableAsk(answered, { tool_call_id: "export" });
+	const pending = askOptions([ask]);
+	const { container, render } = await mount(t, replay(prior).records, pending);
+	assert.ok(openCard(container, ask.ask_id));
+	const history = replay([...prior, response]);
+	const delivered = askOptions([{ ...answered, delivered: true }]);
+	const cold = { mountKey: "cold" };
+	for (const options of [pending, askOptions([answered]), delivered, cold]) {
+		await render(history.records, options);
+		const reply = cardFor(container, response.id);
+		assert.equal(reply.dataset.recordKind, "user");
+		assert.ok(before(cardFor(container, final.id), reply));
+		assert.ok(reply.textContent.includes(question.question));
+		assert.equal(container.textContent.split(text).length, 2);
+		assert.equal(openCard(container, ask.ask_id), null);
+		assert.equal(history.records.at(-1).kind, "ask_response");
+		assert.equal(container.querySelectorAll("[data-ask-reply]").length, 1);
+	}
+	const actual = userEntry();
+	actual.payload.content = [{ text }];
+	const chatReceipt = durableAsk(answered, { tool_call_id: "export" });
+	await render(replay([...prior, actual, chatReceipt]).records);
+	assert.equal(cardFor(container, actual.id).dataset.recordKind, "user");
+	const kind = () => cardFor(container, chatReceipt.id).dataset.recordKind;
+	assert.equal(kind(), "ask_response", "answered_in_chat is already visible");
+	// The model may settle from an earlier message. Neither the latest words
+	// nor the tool's display text identify which Ask it successfully settled.
+	const after = userEntry();
+	const withdrawal = { ask_id: ask.ask_id, reason: "answered_in_chat" };
+	for (const [label, fields, failed, expected] of [
+		["arguments only", withdrawal, false, "ask_response"],
+		["result only", withdrawal, false, "ask_response"],
+		["failed", withdrawal, true, "user"],
+		["unrelated", { ...withdrawal, ask_id: askId("other") }, false, "user"],
+		["moot", { ...withdrawal, reason: "moot" }, false, "user"],
+	]) {
+		const withdraw = entry({
+			kind: "message",
+			role: "assistant",
+			tool_calls: [
+				{
+					id: "settle",
+					name: "ask_withdraw",
+					arguments: { ...fields, answers: answered.answers },
+				},
+			],
+			stop_reason: "toolUse",
+		});
+		const verdict = entry({
+			kind: "message",
+			role: "tool",
+			tool_call_id: "settle",
+			tool_name: "ask_withdraw",
+			content: [{ text: "Tool result" }],
+			is_error: failed,
+			provider_payload: {
+				details:
+					failed || label === "arguments only"
+						? {}
+						: { ...fields, unrelated: "not retained" },
+			},
+		});
+		const receipt = durableAsk(answered, { tool_call_id: "export" });
+		const { records } = replay([
+			...prior,
+			actual,
+			after,
+			...(label === "result only" ? [] : [withdraw]),
+			verdict,
+			receipt,
+		]);
+		if (label === "result only") {
+			const result = records.find((row) => row.toolName === "ask_withdraw");
+			assert.deepEqual(result.details, withdrawal);
+			assert.equal(result.args, null);
+		}
+		await render(records, { mountKey: label });
+		assert.equal(kind(), expected, label);
+		assert.equal(
+			container.querySelectorAll("[data-ask-reply]").length,
+			expected === "user" ? 1 : 0,
+			label,
+		);
+	}
+	const earlier = replay([
+		{ ...actual, ts: user.ts },
+		call,
+		result,
+		final,
+		chatReceipt,
+	]);
+	assert.equal(earlier.records[0].id, actual.id, "ordered by journal stamp");
+	await render(earlier.records);
+	assert.equal(kind(), "user", "identical text before the request");
+	for (const change of [
+		{ answers: { choice: ["Summary"] } },
+		{ questions: [{ ...question, options: undefined }] },
+		{ questions: [{ ...question, options: [null] }] },
+		{ questions: [{ ...question, secret: true }] },
+		{ questions: [question, { id: "second", question: "How?" }] },
+		{ status: "declined" },
+		{ status: "late" },
+		{ status: "dismissed" },
+		{ status: undefined },
+		{ secret_lost: true },
+		{ by: { surface: "chat" } },
+	]) {
+		const receipt = durableAsk(answered, { tool_call_id: "export", ...change });
+		const { records } = replay([...prior, receipt]);
+		await render(records);
+		assert.equal(kind(), "ask_response");
+		assert.equal(container.querySelector("[data-ask-reply]"), null);
+		if (change.questions?.[0]?.secret) {
+			assert.equal(container.textContent.includes(text), false);
+			assert.deepEqual(records.at(-1).answers.choice, ["[CHOICE]"]);
+		}
+	}
+});
+
 test("Ask cards stay at their requests through delayed receipts and a queue-free reload", async (t) => {
 	const user = userEntry();
 	const prose = (text) =>

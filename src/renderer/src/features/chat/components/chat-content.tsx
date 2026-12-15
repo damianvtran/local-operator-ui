@@ -124,6 +124,7 @@ import { CanonicalTranscript } from "../canonical/canonical-transcript";
 import type { UndeliveredTurn } from "../canonical/canonical-transcript";
 import {
 	type InlineAskReveal,
+	type SentAsk,
 	inlineAsks,
 	matchesInlineAsk,
 } from "../canonical/inline-asks";
@@ -833,6 +834,7 @@ type ChatContentProps = {
 		 * the same defect the gate's per-question hold exists to avoid.
 		 */
 		askOutcomes?: Record<string, AskOutcome | undefined>;
+		sentAsk?: SentAsk;
 		/*
 		 * THE ASKS DRAWER'S LANE. `askExpanded` is the one flag the status-row chip, the
 		 * asks door and the drawer all read, and the page owns it rather than the ask
@@ -2342,9 +2344,16 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => ({
 				sessionId: sessionId ?? null,
 				items: inlineAskItems,
+				sent: canonical.sentAsk,
 				onAnswer: canonical.onAnswerAsk ? handleInlineAskReveal : undefined,
 			}),
-			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems, sessionId],
+			[
+				canonical.onAnswerAsk,
+				canonical.sentAsk,
+				handleInlineAskReveal,
+				inlineAskItems,
+				sessionId,
+			],
 		);
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
