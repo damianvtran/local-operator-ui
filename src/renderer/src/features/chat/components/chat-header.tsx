@@ -947,7 +947,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 									data-header-rename-input=""
 									className={cn(
 										"min-w-0 max-w-full border-0 bg-transparent p-0 outline-none",
-										"font-medium text-ink text-label",
+										"font-medium text-ink text-body",
 									)}
 									style={
 										renameWidth === null ? undefined : { width: renameWidth }
@@ -977,7 +977,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 										data-header-title=""
 										onDoubleClick={renameSessionId ? startRename : undefined}
 										className={cn(
-											"min-w-0 max-w-full truncate text-label",
+											"min-w-0 max-w-full truncate text-body",
 											isFreshDraftTitle
 												? "font-normal text-ink-muted"
 												: "font-medium text-ink",

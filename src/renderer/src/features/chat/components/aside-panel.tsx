@@ -103,12 +103,12 @@ export type AsidePanelProps = {
  * The answer's own type step, in ONE place, because the exchange's cap is derived
  * from it (see `asideExchangeCap`).
  *
- * `lineHeight: 1.6` is the transcript's own leading, and `var(--text-body)` its
+ * `lineHeight: 1.5` is the transcript's own leading, and `var(--text-body)` its
  * own size at the wide step — the aside reads as the agent's answer, not as a
  * second kind of prose, and a surface that picked its own step would be the
  * second typography this panel exists to avoid.
  */
-const ASIDE_ANSWER_LINE_HEIGHT = 1.6;
+const ASIDE_ANSWER_LINE_HEIGHT = 1.5;
 
 /** The whole number of the answer's line boxes the exchange shows before it scrolls. */
 const ASIDE_EXCHANGE_LINES = 10;
@@ -173,13 +173,13 @@ const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
  * block boundary is a whole number of line boxes, so the aside states the gap as one
  * line box and the property holds at any number of paragraphs.
  *
- * `calc(1em * var(--md-line-height, 1.6))` rather than a length: the line box is
+ * `calc(1em * var(--md-line-height, 1.5))` rather than a length: the line box is
  * the answer's own font size times the leading `MarkdownRenderer` is painting it
- * with, so the two steps this panel uses (14px at 1.6 and 13px at 1.6) both get
- * their own exact box, and a caller that moves the leading moves the gap with it
- * instead of silently breaking the cut. The rule itself lives in `markdown.css`,
- * where the rest of this renderer's descendant rules are - the same reason that file
- * exists rather than forty `[&_p]:...` variants.
+ * with, so the two steps this panel uses (14px at 1.5 = 21.0px and 13px at 1.5 =
+ * 19.5px) both get their own exact box, and a caller that moves the leading moves
+ * the gap with it instead of silently breaking the cut. The rule itself lives in
+ * `markdown.css`, where the rest of this renderer's descendant rules are - the
+ * same reason that file exists rather than forty `[&_p]:...` variants.
  */
 const ASIDE_ANSWER_ROW_GRID = "lo-markdown--row-grid";
 

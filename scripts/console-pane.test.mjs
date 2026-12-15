@@ -674,9 +674,8 @@ test("the slot's one default is 80 console columns, and the sweep's console widt
 		/relative flex min-h-0 grow flex-col px-2 bg-sunken/,
 		"the terminal's box must paint the terminal's ground across the gutter (#929)",
 	);
-	// Panel widths stay fixed at 640px even after lifting `TERMINAL_FONT_SIZE`
-	// from 13px to 14px (`--text-mono`), so typography changes never shove the
-	// right-slot layout; the grid dynamically refits to 74 columns at 100% scale.
+	// Panel widths stay fixed at 640px, and at the calibrated 13px default
+	// `TERMINAL_FONT_SIZE` (`--text-mono`), the grid fits 80 columns exactly.
 	assert.equal(
 		Number(declaredDefault[1]),
 		640,
@@ -687,8 +686,8 @@ test("the slot's one default is 80 console columns, and the sweep's console widt
 	);
 	assert.equal(
 		fittedColumns,
-		74,
-		"at the lifted 14px default terminal face and 16px horizontal gutter, 640px fits 74 columns",
+		80,
+		"at the calibrated 13px default terminal face and 16px horizontal gutter, 640px fits 80 columns",
 	);
 
 	const source = readFileSync("scripts/capture-evidence.mjs", "utf8");

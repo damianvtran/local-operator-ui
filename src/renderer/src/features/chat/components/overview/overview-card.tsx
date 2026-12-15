@@ -511,7 +511,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 		>
 			<div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="truncate font-medium text-ink-dim text-label">
+					<span className="truncate font-medium text-ink-dim text-body-sm">
 						{t("ui.chat.overview.title")}
 					</span>
 					{summary.activeCount > 0 && (
