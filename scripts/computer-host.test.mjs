@@ -115,6 +115,72 @@ function withTempDir(fn) {
 	return run();
 }
 
+/**
+ * Poll `predicate` every `intervalMs` until it returns a truthy value or
+ * `timeoutMs` elapses. Avoids fragile fixed sleeps on loaded CI runners.
+ */
+async function waitUntil(
+	predicate,
+	timeoutMs = 5_000,
+	label = "condition",
+	intervalMs = 20,
+) {
+	const deadline = Date.now() + timeoutMs;
+	let lastError = null;
+	while (true) {
+		try {
+			const value = await predicate();
+			if (value) return value;
+			lastError = null;
+		} catch (error) {
+			lastError = error;
+		}
+		if (Date.now() >= deadline) {
+			const detail = lastError
+				? ` (last error: ${lastError instanceof Error ? lastError.message : String(lastError)})`
+				: "";
+			throw new Error(
+				`Timed out after ${timeoutMs} ms waiting for ${label}${detail}`,
+			);
+		}
+		await new Promise((r) => setTimeout(r, intervalMs));
+	}
+}
+
+/**
+ * Bound a one-shot promise with a clear timeout error so a missed event can
+ * never hang the test runner indefinitely.
+ */
+async function withTimeout(promise, timeoutMs = 5_000, label = "operation") {
+	let timer = null;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise((_, reject) => {
+				timer = setTimeout(() => {
+					reject(
+						new Error(`Timed out after ${timeoutMs} ms waiting for ${label}`),
+					);
+				}, timeoutMs);
+				timer.unref?.();
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+/**
+ * Close a Node HTTP server without hanging on Node 22 HTTP/1.1 keep-alive
+ * sockets left open by `fetch()` or SSE streams.
+ */
+async function closeServer(server) {
+	if (!server) return;
+	server.closeIdleConnections?.();
+	server.closeAllConnections?.();
+	await new Promise((ok) => server.close(ok));
+}
+
 test("computer-use shared defaults, validation, and Mini View conflict rules", async () => {
 	const { shared, cleanup } = await loadModules();
 	try {
@@ -440,8 +506,8 @@ test("ComputerHostManager enforces private control-key isolation, never leaks co
 			);
 		});
 	} finally {
-		if (companionServer) await new Promise((ok) => companionServer.close(ok));
-		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		await closeServer(companionServer);
+		await closeServer(backendServer);
 		cleanup();
 	}
 });
@@ -594,7 +660,9 @@ const server = createServer((req, res) => {
       okWrap({ accepted: true, old_instance_id: instanceId });
       res.on("finish", () => {
         try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+        server.closeAllConnections?.();
         server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 100).unref();
       });
       return;
     }
@@ -769,14 +837,15 @@ server.listen(0, "127.0.0.1", () => {
 			assert.equal(started, true);
 
 			// Wait for sequential /direct/events polls to submit direct_submit -> voice_utterance -> direct_cancel
-			const pollDeadline = Date.now() + 2_000;
-			while (Date.now() < pollDeadline) {
-				const rawLog = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
-				if (rawLog.includes("55555555-5555-4555-8555-555555555555")) {
-					break;
-				}
-				await new Promise((r) => setTimeout(r, 40));
-			}
+			await waitUntil(
+				() =>
+					existsSync(logFile) &&
+					readFileSync(logFile, "utf8").includes(
+						"55555555-5555-4555-8555-555555555555",
+					),
+				5_000,
+				"sequential direct_submit -> voice_utterance -> direct_cancel ack",
+			);
 
 			// U1: Fresh startup MUST NOT have called /shortcut/configure automatically!
 			const preSaveEntries = readFileSync(logFile, "utf8")
@@ -886,7 +955,7 @@ server.listen(0, "127.0.0.1", () => {
 		});
 	} finally {
 		if (manager) await manager.stop({ force: true });
-		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		await closeServer(backendServer);
 		cleanup();
 	}
 });
@@ -895,6 +964,7 @@ test("U2 + U3: SSE assistant answer streaming, immutable binding across A->B ses
 	const { host, cleanup } = await loadModules();
 	let backendServer = null;
 	let manager = null;
+	let slowSseRes = null;
 	try {
 		await withTempDir(async (dir) => {
 			const configDir = join(dir, "config");
@@ -1001,7 +1071,7 @@ server.listen(0, "127.0.0.1", () => {
 			let activeSessionId = "session-A";
 			let sessionsOrder = ["session-A", "session-B"];
 			let holdSlowTurnA = false;
-			let slowSseRes = null;
+			let slowSseOpened = false;
 			const backendRequests = [];
 			const playbackCancelledFor = [];
 
@@ -1106,13 +1176,18 @@ server.listen(0, "127.0.0.1", () => {
 						);
 						if (holdSlowTurnA) {
 							// Keep SSE stream open until direct_cancel aborts it!
+							// Use `res.on("close")` (not `req.on("close")`): in Node 22,
+							// `req` emits "close" as soon as the empty GET body ends while
+							// the SSE response socket is still open.
+							slowSseOpened = true;
 							slowSseRes = res;
-							req.on("close", () => {
-								slowSseRes = null;
+							res.on("close", () => {
+								if (slowSseRes === res) slowSseRes = null;
 							});
 							return;
 						}
 						setTimeout(() => {
+							if (res.writableEnded || res.destroyed) return;
 							res.write(
 								`data: ${JSON.stringify({
 									type: "event",
@@ -1139,7 +1214,7 @@ server.listen(0, "127.0.0.1", () => {
 								})}\n\n`,
 							);
 							res.end();
-						}, 40);
+						}, 40).unref?.();
 						return;
 					}
 
@@ -1201,6 +1276,15 @@ server.listen(0, "127.0.0.1", () => {
 
 			assert.equal(await manager.start(), true);
 
+			const readLogEntries = () => {
+				if (!existsSync(logFile)) return [];
+				return readFileSync(logFile, "utf8")
+					.trim()
+					.split("\n")
+					.filter(Boolean)
+					.map((l) => JSON.parse(l));
+			};
+
 			// 1. Typed direct_submit with placeholder binding_id "direct-binding-1" while active = session-A.
 			//    Immediately flip activeSessionId & sessionsOrder to session-B -> immutable binding stays on A!
 			pushCompanionEvent({
@@ -1210,16 +1294,18 @@ server.listen(0, "127.0.0.1", () => {
 				text: "What is on my Friday calendar?",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 150));
+			const displays1 = await waitUntil(
+				() => {
+					const found = readLogEntries().filter(
+						(e) => e.kind === "rpc" && e.url === "/hud/display",
+					);
+					return found.length >= 1 ? found : null;
+				},
+				5_000,
+				"U2+U3 typed submit /hud/display",
+			);
 
 			// Verify typed submit went to session-A and displayed ACTUAL assistant SSE answer (not user prompt).
-			let entries = readFileSync(logFile, "utf8")
-				.trim()
-				.split("\n")
-				.map((l) => JSON.parse(l));
-			const displays1 = entries.filter(
-				(e) => e.kind === "rpc" && e.url === "/hud/display",
-			);
 			assert.equal(displays1.length, 1);
 			assert.equal(displays1[0].params.binding_id, "direct-binding-1");
 			assert.equal(
@@ -1243,26 +1329,30 @@ server.listen(0, "127.0.0.1", () => {
 				text: "check my calendar for Friday",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 150));
-
-			entries = readFileSync(logFile, "utf8")
-				.trim()
-				.split("\n")
-				.map((l) => JSON.parse(l));
-			const voiceAck = entries.find(
-				(e) =>
-					e.kind === "rpc" &&
-					e.url === "/direct/ack" &&
-					e.params.request_id === "77777777-7777-4777-8777-777777777777",
+			const { voiceAck, displays2 } = await waitUntil(
+				() => {
+					const entries = readLogEntries();
+					const ack = entries.find(
+						(e) =>
+							e.kind === "rpc" &&
+							e.url === "/direct/ack" &&
+							e.params.request_id === "77777777-7777-4777-8777-777777777777",
+					);
+					const displays = entries.filter(
+						(e) => e.kind === "rpc" && e.url === "/hud/display",
+					);
+					return ack && displays.length >= 2
+						? { voiceAck: ack, displays2: displays }
+						: null;
+				},
+				5_000,
+				"U2+U3 voice_utterance ack and /hud/display",
 			);
 			assert.ok(voiceAck);
 			assert.equal(voiceAck.params.accepted, true);
 			assert.equal(
 				voiceAck.params.partial_transcript,
 				"check my calendar for Friday",
-			);
-			const displays2 = entries.filter(
-				(e) => e.kind === "rpc" && e.url === "/hud/display",
 			);
 			assert.equal(displays2.length, 2);
 			assert.equal(
@@ -1286,7 +1376,11 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Run a long audit",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 80));
+			await waitUntil(
+				() => slowSseOpened,
+				5_000,
+				"U2+U3 slow turn SSE stream open",
+			);
 
 			pushCompanionEvent({
 				kind: "direct_cancel",
@@ -1295,7 +1389,16 @@ server.listen(0, "127.0.0.1", () => {
 				reason: "user_escape",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 80));
+			await waitUntil(
+				() =>
+					backendRequests.some(
+						(r) =>
+							r.method === "POST" &&
+							r.url === "/v1/desktop/sessions/session-A/interrupt",
+					) && playbackCancelledFor.length >= 1,
+				5_000,
+				"U2+U3 direct_cancel interrupt on session-A and playback abort",
+			);
 
 			// Assert: interrupt went STRICTLY to session-A, NEVER session-B, and NEVER queried session list!
 			assert.ok(
@@ -1317,7 +1420,7 @@ server.listen(0, "127.0.0.1", () => {
 				"Must NEVER re-resolve binding from mutable /v1/desktop/sessions list",
 			);
 			assert.deepEqual(playbackCancelledFor, ["session-A"]);
-			if (slowSseRes) slowSseRes.end();
+			if (slowSseRes && !slowSseRes.writableEnded) slowSseRes.end();
 
 			// 4. U3 fail-closed: placeholder "direct-local" when getActiveSessionId() returns null
 			//    MUST fail closed with no_active_session and NEVER hit /sessions/direct-local/messages!
@@ -1329,17 +1432,16 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Keep my draft safe",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 80));
-
-			entries = readFileSync(logFile, "utf8")
-				.trim()
-				.split("\n")
-				.map((l) => JSON.parse(l));
-			const rejectedAck = entries.find(
-				(e) =>
-					e.kind === "rpc" &&
-					e.url === "/direct/ack" &&
-					e.params.request_id === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			const rejectedAck = await waitUntil(
+				() =>
+					readLogEntries().find(
+						(e) =>
+							e.kind === "rpc" &&
+							e.url === "/direct/ack" &&
+							e.params.request_id === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					),
+				5_000,
+				"U3 fail-closed direct-local rejected /direct/ack",
 			);
 			assert.ok(rejectedAck);
 			assert.equal(rejectedAck.params.accepted, false);
@@ -1351,8 +1453,13 @@ server.listen(0, "127.0.0.1", () => {
 			);
 		});
 	} finally {
+		if (slowSseRes && !slowSseRes.writableEnded) {
+			try {
+				slowSseRes.end();
+			} catch {}
+		}
 		if (manager) await manager.stop({ force: true });
-		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		await closeServer(backendServer);
 		cleanup();
 	}
 });
@@ -1447,7 +1554,9 @@ server.listen(0, "127.0.0.1", () => {
         { mode: 0o600 },
       );
       try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+      server.closeAllConnections?.();
       server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 100).unref();
     }, 150);
   }
 });
@@ -1475,18 +1584,18 @@ server.listen(0, "127.0.0.1", () => {
 			const firstInstanceId = manager.getStatusSnapshot().instanceId;
 
 			// Wait for simulated OS TCC quit + durable intent consumption + single respawn.
-			const deadline = Date.now() + 5_000;
-			while (Date.now() < deadline) {
-				const curId = manager.getStatusSnapshot().instanceId;
-				if (
-					curId &&
-					curId !== firstInstanceId &&
-					manager.getStatusSnapshot().running
-				) {
-					break;
-				}
-				await new Promise((r) => setTimeout(r, 80));
-			}
+			await waitUntil(
+				() => {
+					const snap = manager.getStatusSnapshot();
+					return Boolean(
+						snap.instanceId &&
+							snap.instanceId !== firstInstanceId &&
+							snap.running,
+					);
+				},
+				5_000,
+				"U4 durable restart-intent single respawn",
+			);
 			// Give a brief grace period to prove zero double-spawn occurs.
 			await new Promise((r) => setTimeout(r, 250));
 
@@ -1527,6 +1636,7 @@ test("R3-1 + R3-2: durable exclude_defaults text blocks, real SSE nested streami
 	const { host, cleanup } = await loadModules();
 	let manager = null;
 	let backendServer = null;
+	let releaseStreamingDeltas = null;
 	try {
 		// Unit checks on extractTextFromContent for durable `exclude_defaults=True` blocks (no `type` field).
 		assert.equal(
@@ -1632,7 +1742,6 @@ server.listen(0, "127.0.0.1", () => {
 			chmodSync(fakeCompPath, 0o755);
 
 			let sseMode = "durable-snapshot";
-			let releaseStreamingDeltas = null;
 			const sseSnapshotSent = () =>
 				new Promise((resolveWait) => {
 					releaseStreamingDeltas = resolveWait;
@@ -1789,8 +1898,10 @@ server.listen(0, "127.0.0.1", () => {
 									},
 								})}\n\n`,
 							);
+							const waitForRelease = sseSnapshotSent();
 							onStreamingSnapshotSent?.();
-							void sseSnapshotSent().then(() => {
+							void waitForRelease.then(() => {
+								if (res.writableEnded || res.destroyed) return;
 								res.write(
 									`data: ${JSON.stringify({
 										type: "event",
@@ -1883,8 +1994,14 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Check durable snapshot",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 120));
-			let displays = readDisplays();
+			let displays = await waitUntil(
+				() => {
+					const found = readDisplays();
+					return found.length >= 1 ? found : null;
+				},
+				5_000,
+				"R3-1 durable SSE snapshot /hud/display",
+			);
 			assert.equal(displays.length, 1);
 			assert.equal(displays[0].params.text, "Final reply");
 
@@ -1897,8 +2014,14 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Check durable history",
 			});
 			await manager.pollDirectEventsOnce();
-			await new Promise((r) => setTimeout(r, 150));
-			displays = readDisplays();
+			displays = await waitUntil(
+				() => {
+					const found = readDisplays();
+					return found.length >= 2 ? found : null;
+				},
+				5_000,
+				"R3-1 durable /history fallback /hud/display",
+			);
 			assert.equal(displays.length, 2);
 			assert.equal(displays[1].params.text, "Final reply");
 
@@ -1912,7 +2035,11 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Stream chunks with spaces",
 			});
 			await manager.pollDirectEventsOnce();
-			await waitForStreamingSnapshot;
+			await withTimeout(
+				waitForStreamingSnapshot,
+				5_000,
+				"R3-2 streaming-deltas SSE snapshot",
+			);
 			await new Promise((r) => setTimeout(r, 60));
 			assert.equal(
 				readDisplays().length,
@@ -1920,8 +2047,14 @@ server.listen(0, "127.0.0.1", () => {
 				"snapshot with frontend.snapshot.streaming=true MUST NOT prematurely display interim narration",
 			);
 			releaseStreamingDeltas();
-			await new Promise((r) => setTimeout(r, 120));
-			displays = readDisplays();
+			displays = await waitUntil(
+				() => {
+					const found = readDisplays();
+					return found.length >= 3 ? found : null;
+				},
+				5_000,
+				"R3-2 streaming-deltas final /hud/display",
+			);
 			assert.equal(displays.length, 3);
 			assert.equal(
 				displays[2].params.text,
@@ -1930,8 +2063,9 @@ server.listen(0, "127.0.0.1", () => {
 			);
 		});
 	} finally {
+		if (releaseStreamingDeltas) releaseStreamingDeltas();
 		if (manager) await manager.stop({ force: true });
-		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		await closeServer(backendServer);
 		cleanup();
 	}
 });
@@ -2103,17 +2237,30 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Will be cancelled before submit",
 			});
 			await manager.pollDirectEventsOnce();
-			await stalledGetHit;
+			await withTimeout(stalledGetHit, 5_000, "U2 stalled initial session GET");
 
 			// 2. Emit direct_cancel while initial GET is stalled and measure exact latency.
+			// Guard against a concurrent background poll tick causing pollDirectEventsOnce()
+			// to return early on its re-entrancy lock before dispatching direct_cancel.
 			pushCompanionEvent({
 				kind: "direct_cancel",
 				request_id: "22222222-2222-4222-8222-222222222202",
 				binding_id: "direct-stalled-binding",
 				reason: "user_escape",
 			});
-			const cancelStart = performance.now();
-			await manager.pollDirectEventsOnce();
+			let cancelStart = performance.now();
+			const cancelDispatched = await manager.pollDirectEventsOnce();
+			if (!cancelDispatched && playbackCancelAt === null) {
+				await waitUntil(
+					async () => {
+						if (playbackCancelAt !== null) return true;
+						cancelStart = performance.now();
+						return await manager.pollDirectEventsOnce();
+					},
+					5_000,
+					"U2 direct_cancel poll dispatch",
+				);
+			}
 			const cancelElapsedMs = performance.now() - cancelStart;
 
 			assert.notEqual(
@@ -2158,7 +2305,7 @@ server.listen(0, "127.0.0.1", () => {
 			} catch {}
 		}
 		if (manager) await manager.stop({ force: true });
-		if (backendServer) await new Promise((ok) => backendServer.close(ok));
+		await closeServer(backendServer);
 		cleanup();
 	}
 });
@@ -2508,6 +2655,7 @@ const server = createServer((req, res) => {
 process.on("SIGTERM", () => {
   log({ kind: "sigterm", pid: process.pid, instanceId });
   try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+  server.closeAllConnections?.();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 100).unref();
 });
@@ -2536,7 +2684,9 @@ server.listen(0, "127.0.0.1", () => {
         { mode: 0o600 },
       );
       try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+      server.closeAllConnections?.();
       server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 100).unref();
     }, 30);
     quitPoll.unref();
   }
@@ -2679,18 +2829,18 @@ server.listen(0, "127.0.0.1", () => {
 			// Simulate macOS TCC quit: trigger restart-intent.json + exit on real ownedPid.
 			// Health/PID monitor MUST detect dead ownedPid and respawn ONCE via /usr/bin/open!
 			writeFileSync(triggerQuitFile, "quit", "utf8");
-			const respawnDeadline = Date.now() + 5_000;
-			while (Date.now() < respawnDeadline) {
-				const curId = macManager.getStatusSnapshot().instanceId;
-				if (
-					curId &&
-					curId !== firstInstanceId &&
-					macManager.getStatusSnapshot().running
-				) {
-					break;
-				}
-				await new Promise((r) => setTimeout(r, 60));
-			}
+			await waitUntil(
+				() => {
+					const snap = macManager.getStatusSnapshot();
+					return Boolean(
+						snap.instanceId &&
+							snap.instanceId !== firstInstanceId &&
+							snap.running,
+					);
+				},
+				5_000,
+				"macOS LaunchServices TCC restart-intent respawn",
+			);
 			assert.equal(macManager.getStatusSnapshot().running, true);
 			assert.notEqual(
 				macManager.getStatusSnapshot().instanceId,
@@ -2828,8 +2978,16 @@ server.listen(0, "127.0.0.1", () => {
 			);
 		});
 	} finally {
-		if (standaloneManager) await standaloneManager.stop({ force: true });
-		if (macManager) await macManager.stop({ force: true });
+		if (standaloneManager) {
+			try {
+				await standaloneManager.stop({ force: true });
+			} catch {}
+		}
+		if (macManager) {
+			try {
+				await macManager.stop({ force: true });
+			} catch {}
+		}
 		for (const child of launchedRealChildren) {
 			try {
 				child.kill("SIGKILL");
