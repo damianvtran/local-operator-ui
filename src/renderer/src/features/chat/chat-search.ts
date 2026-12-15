@@ -46,6 +46,8 @@ export const SESSION_RANK_LABEL = SESSION_RANK_NAME;
 export type ChatSearchOutcome = {
 	/** Rows admitted by the query, best first; every row unchanged when it is empty. */
 	rows: CanonicalSessionRow[];
+	/** Best local/wire tier per admitted id. Empty for browse, which has no query. */
+	ranks: Map<string, number>;
 	/**
 	 * Ids on screen because the CONVERSATION matched rather than the visible
 	 * name or label. Drives the row marker — without it a highlighted row with
@@ -78,23 +80,46 @@ function labelHaystack(
 }
 
 /**
- * Whether the LOCAL fields answer the query — a case-insensitive substring of
- * the title, agent or team (the team's label counts when the caller resolves
- * one; the slug always does).
- *
- * Deliberately exact substring and deliberately not folded into the backend
- * search: those fields are what the sidebar shows, the backend does not know a
- * row's agent or team, and this is the half of the search that must keep working
- * when the backend cannot answer at all (an older backend, a failed request).
+ * Prepare once per query, not per row. Keep literal labels (including agents
+ * and teams), but also admit whole title words in any order and a regular
+ * plural like `icons` for `Icon settings` before the conversation scan lands.
+ * No loose letters, dropping punctuation, or stemming arbitrary prefixes:
+ * `icons` must not find `silicon` or `iconography`. Typos and topic inference
+ * belong to the backend, which can actually see the conversation.
  */
+const TITLE_WORDS = /[\p{L}\p{N}]+/gu;
+const PLAIN_WORDS = /^[\p{L}\p{N}]+(?:\s+[\p{L}\p{N}]+)*$/u;
+// A local guess outranks real conversation hits. Require a word-like stem
+// (at least four letters with a vowel), not `ios` → `io`, `news` → `new` or
+// `https` → `http`. Leave ambiguous endings like class/status/analysis intact.
+const REGULAR_PLURAL = /^(?=.*[aeiou])(?!.*(?:ss|us|is)$)([a-z]{4,})s$/;
+const titleRoot = (word: string) => REGULAR_PLURAL.exec(word)?.[1] ?? word;
+
+function labelMatcher(query: string, teamLabelFor?: (slug: string) => string) {
+	const needle = query.trim().toLocaleLowerCase();
+	const words = PLAIN_WORDS.test(needle)
+		? (needle.match(TITLE_WORDS) ?? [])
+		: [];
+	const roots = words.map(titleRoot);
+	const checkWords = words.length > 1 || roots[0] !== words[0];
+	return (row: CanonicalSessionRow) => {
+		if (!needle) return false;
+		if (labelHaystack(row, teamLabelFor).includes(needle)) return true;
+		if (!checkWords || !row.title) return false;
+		const title = row.title
+			.toLocaleLowerCase()
+			.match(TITLE_WORDS)
+			?.map(titleRoot);
+		return Boolean(title && roots.every((root) => title.includes(root)));
+	};
+}
+
 export function matchesLabel(
 	row: CanonicalSessionRow,
 	query: string,
 	teamLabelFor?: (slug: string) => string,
 ): boolean {
-	const needle = query.trim().toLocaleLowerCase();
-	if (!needle) return false;
-	return labelHaystack(row, teamLabelFor).includes(needle);
+	return labelMatcher(query, teamLabelFor)(row);
 }
 
 /**
@@ -161,12 +186,10 @@ const NO_FORGOTTEN: ReadonlySet<string> = new Set<string>();
  * control is off), because a row's state is already on screen and a hit's is
  * not.
  *
- * Ordering is `(tier, recency)` — the tiers above, then the order the rows
- * arrived in, which the catalogue already ranks newest-first. The sort is
- * stable in every engine we target (ECMAScript 2019 required it), so a group of
- * equally-relevant rows keeps the catalogue's order instead of shuffling
- * between two identical renders. Nothing else is reordered: an empty query
- * returns the input array untouched.
+ * Visible labels come first, newest first on a tie. For the rest, the
+ * answer's order carries finer evidence than the coarse wire tiers: only
+ * the backend can tell a sustained discussion from a passing mention.
+ * An empty query keeps the original order.
  */
 export function searchChats(
 	rows: CanonicalSessionRow[],
@@ -228,9 +251,11 @@ export function searchChats(
 		hits === null || forgotten.size === 0
 			? hits
 			: hits.filter((hit) => !forgotten.has(hit.id));
+	const ranks = new Map<string, number>();
 	if (!needle) {
 		return {
 			rows: liveRows,
+			ranks,
 			conversationMatches: new Set(),
 			synthesized: new Set(),
 		};
@@ -242,30 +267,29 @@ export function searchChats(
 	 */
 	const archivedOf = (id: string, fromWire: boolean | undefined): boolean =>
 		archive.facts[id] ?? fromWire === true;
-	const byId = new Map((liveHits ?? []).map((hit) => [hit.id, hit]));
+	const byId = new Map(
+		(liveHits ?? []).map((hit, index) => [hit.id, { hit, index }]),
+	);
 	const conversationMatches = new Set<string>();
-	const admitted: { row: CanonicalSessionRow; rank: number }[] = [];
-	const seen = new Set<string>();
+	const admitted: { row: CanonicalSessionRow; order: number }[] = [];
+	const matches = labelMatcher(needle, teamLabelFor);
 	for (const row of liveRows) {
-		const hit = byId.get(row.session_id);
-		const labelMatch = matchesLabel(row, needle, teamLabelFor);
-		if (!hit && !labelMatch) continue;
-		seen.add(row.session_id);
+		const entry = byId.get(row.session_id);
+		const labelMatch = matches(row);
+		if (!entry && !labelMatch) continue;
 		// The marker explains a row the query cannot be seen to match. A row whose
 		// OWN label contains the query is already explained by what is on screen,
 		// so it is not marked -- the same rule the backend applies before it sets
 		// `body_match` (it sets it only when the visible name did not match), and
 		// the same rule the CLI picker applies. Without it a name match reads
 		// "· in conversation" under a title that visibly contains the query.
-		if (hit?.body_match && !labelMatch) conversationMatches.add(row.session_id);
+		if (entry?.hit.body_match && !labelMatch)
+			conversationMatches.add(row.session_id);
+		const rank = !entry || labelMatch ? SESSION_RANK_LABEL : entry.hit.rank;
+		ranks.set(row.session_id, rank);
 		admitted.push({
 			row,
-			// A local label hit and a backend name hit are the same tier, so a row
-			// that is both keeps the lower number rather than being promoted.
-			rank: Math.min(
-				hit?.rank ?? SESSION_RANK_LABEL,
-				labelMatch ? SESSION_RANK_LABEL : Number.POSITIVE_INFINITY,
-			),
+			order: entry && rank !== SESSION_RANK_NAME ? entry.index : -1,
 		});
 	}
 	/*
@@ -287,8 +311,8 @@ export function searchChats(
 	 * follow the same rules as every other admitted row.
 	 */
 	const synthesized = new Set<string>();
-	for (const hit of liveHits ?? []) {
-		if (seen.has(hit.id)) continue;
+	for (const { hit, index } of byId.values()) {
+		if (ranks.has(hit.id)) continue;
 		/*
 		 * AN ARCHIVED HIT IS DROPPED WHILE THE CONTROL IS OFF, whatever the answer
 		 * in hand says. Two different states are covered by this one line, and both
@@ -351,28 +375,18 @@ export function searchChats(
 			archived,
 		};
 		if (hit.body_match) conversationMatches.add(hit.id);
-		admitted.push({ row, rank: hit.rank });
+		ranks.set(hit.id, hit.rank);
+		admitted.push({ row, order: hit.rank === SESSION_RANK_NAME ? -1 : index });
 	}
 	return {
 		rows: admitted
-			// Three keys, in this order: the tier; then recency, newest first; and
-			// only then the order the rows arrived in, which is the tie-break of
-			// last resort for rows the first two keys cannot separate (the
-			// catalogue is already newest-first, and a table-stable sort keeps it).
-			// Recency is read from `updated_at` rather than from the array position
-			// because a row the client does not list — a synthesized search hit —
-			// has no position to inherit, and appending it would have made "newest
-			// first" a lie for exactly the rows this branch added (review round 2,
-			// R12; the wording here was ambiguous about the precedence until review
-			// round 3, R20).
-			.map((entry, index) => ({ entry, index }))
 			.sort(
 				(a, b) =>
-					a.entry.rank - b.entry.rank ||
-					(b.entry.row.updated_at ?? 0) - (a.entry.row.updated_at ?? 0) ||
-					a.index - b.index,
+					a.order - b.order ||
+					(b.row.updated_at ?? 0) - (a.row.updated_at ?? 0),
 			)
-			.map(({ entry }) => entry.row),
+			.map(({ row }) => row),
+		ranks,
 		conversationMatches,
 		synthesized,
 	};
