@@ -231,6 +231,19 @@ test("Windows and renderer ICO directories address complete native-size PNGs", a
 	}
 });
 
+test("npm and app.asar ship the PNG loaded by the main process", () => {
+	// electron-vite retains a path relative to out/main, not the PNG bytes.
+	// Without the file, the Dock override loads an empty image even with a valid ICNS.
+	const asset = "resources/icon.png";
+	const main = readFileSync(join(REPO, "src/main/index.ts"), "utf8");
+	assert.ok(main.includes(`from "../../${asset}?asset"`));
+	const { files, build } = JSON.parse(
+		readFileSync(join(REPO, "package.json"), "utf8"),
+	);
+	assert.ok(files.includes(asset), `npm files must include ${asset}`);
+	assert.ok(build.files.includes(asset), `build.files must include ${asset}`);
+});
+
 test("the runtime Dock, tray, installer and fallback reuse the matching launcher art", () => {
 	for (const [file, size] of [
 		["resources/icon.png", 1024],

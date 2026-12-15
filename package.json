@@ -42,6 +42,7 @@
   "files": [
     "out",
     "bin",
+    "resources/icon.png",
     "LICENSE",
     "README.md",
     "THIRD_PARTY_NOTICES.md"
@@ -285,6 +286,7 @@
     "files": [
       "out/**/*",
       "bin/**/*",
+      "resources/icon.png",
       "LICENSE",
       "README.md",
       "THIRD_PARTY_NOTICES.md",
