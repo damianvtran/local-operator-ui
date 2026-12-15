@@ -69,6 +69,7 @@ function mountHook(options = {}) {
 	const row = scroller.querySelector("[data-record-id]");
 	let scrollTop = options.scrollTop ?? -50;
 	let scrollTopReads = 0;
+	let rectReads = 0;
 	const writes = [];
 	let clientHeight = options.clientHeight ?? 800;
 	let scrollHeight = options.scrollHeight ?? 1000;
@@ -90,15 +91,18 @@ function mountHook(options = {}) {
 			},
 			set: (value) => {
 				writes.push(value);
-				scrollTop = value;
+				scrollTop = options.applyScrollTop?.(value) ?? value;
 			},
 		},
 	});
-	scroller.getBoundingClientRect = () => ({ top: 100, bottom: 900 });
-	row.getBoundingClientRect = () => ({
-		top: anchorTop,
-		bottom: anchorTop + 30,
-	});
+	scroller.getBoundingClientRect = () => {
+		rectReads++;
+		return { top: 100, bottom: 900 };
+	};
+	row.getBoundingClientRect = () => {
+		rectReads++;
+		return { top: anchorTop, bottom: anchorTop + 30 };
+	};
 	window.CSS = { escape: (value) => String(value).replaceAll('"', '\\"') };
 	window.Element.prototype.scrollIntoView = () => {};
 	const resizeCallbacks = new Set();
@@ -429,6 +433,9 @@ function mountHook(options = {}) {
 		bumpRowCount: (delta = 1) => {
 			rowCount += delta;
 			render();
+		},
+		get rectReads() {
+			return rectReads;
 		},
 		get scrollTopReads() {
 			return scrollTopReads;
@@ -926,6 +933,222 @@ test("a stationary reader keeps genuine layout displacement, even at equal exten
 	hook.setRowTop(142);
 	hook.layout.commit();
 	assert.deepEqual(hook.writes, [-28]);
+});
+
+// Model a float scroll offset rounded to a device pixel. Keep the fixture's
+// exact setter as a control: DPR alone cannot establish rounding behavior.
+function roundToPixel(value, scale = window.devicePixelRatio) {
+	return Math.round(Math.fround(Math.fround(value) * scale)) / scale;
+}
+
+function mountLayout(t, applyScrollTop = roundToPixel) {
+	const hook = mountHook({ ...START_OPTIONS, scrollTop: -80, applyScrollTop });
+	t.after(hook.close);
+	hook.layout.begin();
+	return {
+		hook,
+		commit(drift) {
+			hook.setRowTop(120 + drift);
+			assert.equal(hook.layout.commit(true), true);
+		},
+	};
+}
+
+test("layout rounding: retained equal-extent motion skips only witnessed no-ops", (t) => {
+	const { hook, commit } = mountLayout(t);
+	const rects = hook.rectReads;
+	hook.resetScrollTopReads();
+	// An ordinary write establishes a no-op, then 1/32 px steps build up
+	// against the ORIGINAL row position. At a half pixel still ask the engine.
+	commit(15 / 32);
+	for (let step = 1; step <= 16; step++) commit(step / 32);
+	const counts = {
+		setters: hook.writes.length,
+		getters: hook.scrollTopReads,
+		rects: hook.rectReads - rects,
+	};
+	t.diagnostic(JSON.stringify(counts));
+	assert.equal(hook.scrollTop, -79);
+	assert.deepEqual(counts, { setters: 2, getters: 36, rects: 34 });
+	assert.deepEqual(hook.writes, [-80 + 15 / 32, -79.5]);
+	assert.equal(hook.layout.heldId(), "held-row");
+	assert.equal(hook.asked + hook.widenCalls, 0);
+});
+
+test("layout rounding: bounds track physical and CSS pixels at page zoom", async (t) => {
+	for (const scale of [0.75, 1, 1.25, 1.5, 2]) {
+		await t.test(`${scale}x`, (t) => {
+			const { hook, commit } = mountLayout(t);
+			window.devicePixelRatio = scale;
+			commit(0.125);
+			commit(0.0625);
+			commit(0.1875); // beyond the observation, still below the bound
+			commit(0.1875);
+			assert.deepEqual(hook.writes, [-79.875, -79.8125]);
+			commit(0.5 / Math.max(1, scale));
+			assert.equal(hook.writes.length, 3, "the tie is not ours to decide");
+		});
+	}
+});
+
+test("layout rounding: page zoom and unknown scale invalidate prior evidence", (t) => {
+	const { hook, commit } = mountLayout(t, Math.round);
+	for (const scale of [1, 2, 1, undefined, 0, Number.NaN, 1]) {
+		window.devicePixelRatio = scale;
+		const before = hook.writes.length;
+		commit(0.125);
+		commit(0.0625);
+		assert.equal(hook.writes.length - before, scale ? 1 : 2, String(scale));
+	}
+});
+
+test("layout rounding: exact subpixels and effective fractional moves stay writable", (t) => {
+	const { hook, commit } = mountLayout(t, (value) => value);
+	commit(0.125);
+	commit(0.0625);
+	commit(-0.03125);
+	assert.deepEqual(hook.writes, [-79.875, -79.8125, -79.84375]);
+	assert.equal(hook.scrollTop, -79.84375);
+});
+
+test("layout rounding: a clamped history wall does not teach the opposite direction", (t) => {
+	const { hook, commit } = mountLayout(t, (value) => Math.max(-80, value));
+	hook.setScrollHeight(880);
+	commit(-0.375);
+	commit(-0.25);
+	commit(0.125);
+	assert.deepEqual(hook.writes, [-80.375, -80.25, -79.875]);
+	assert.equal(hook.scrollTop, -79.875);
+});
+
+test("layout rounding: use the witnessed interval across whole pixels, never off-grid", async (t) => {
+	for (const [scale, offGrid] of [
+		[1.25, -79],
+		[2, -79.5],
+	]) {
+		await t.test(`${scale}x`, (t) => {
+			const { hook, commit } = mountLayout(t);
+			window.devicePixelRatio = scale;
+			commit(0.1875);
+			hook.setScrollTop(-84);
+			commit(0.125);
+			assert.deepEqual(hook.writes, [-79.8125]);
+			hook.setScrollTop(offGrid);
+			commit(0.125);
+			hook.setScrollTop(-80);
+			commit(0.125);
+			assert.deepEqual(hook.writes, [-79.8125, offGrid + 0.125, -79.875]);
+		});
+	}
+});
+
+test("layout rounding: an effective subpixel correction invalidates the interval", (t) => {
+	const { hook, commit } = mountLayout(t, (value) => roundToPixel(value, 2));
+	commit(0.125);
+	commit(0.375);
+	assert.equal(hook.scrollTop, -79.5);
+	hook.setScrollTop(-80);
+	commit(0.0625);
+	assert.deepEqual(hook.writes, [-79.875, -79.625, -79.9375]);
+});
+
+test("layout rounding: even unchanged ties cannot establish an interval", async (t) => {
+	for (const scale of [0.5, 1, 2]) {
+		await t.test(`${scale}x`, (t) => {
+			const { hook, commit } = mountLayout(
+				t,
+				(value) => -Math.round(-value * scale) / scale,
+			);
+			window.devicePixelRatio = scale;
+			commit(0.5 / Math.max(scale, 1));
+			commit(0.125);
+			assert.equal(hook.scrollTop, -80);
+			assert.equal(hook.writes.length, 2);
+		});
+	}
+});
+
+test("layout rounding: large float32 targets neither borrow nor teach a no-op", (t) => {
+	const { hook, commit } = mountLayout(t);
+	hook.setScrollHeight(20_000_000);
+	commit(0.4375);
+	// At this magnitude 3/8 rounds to 1/2, which can move a whole pixel.
+	hook.setScrollTop(-4_194_306);
+	commit(0.375);
+	assert.equal(hook.scrollTop, -4_194_305);
+	// Here 1/4 vanishes in conversion. That says nothing about small offsets.
+	hook.setScrollTop(-16_777_216);
+	commit(0.25);
+	hook.setScrollTop(-80);
+	commit(0.125);
+	assert.deepEqual(
+		hook.writes,
+		[-79.5625, -4_194_305.625, -16_777_215.75, -79.875],
+	);
+	// Exact in CSS pixels but a float tie only AFTER the scale conversion.
+	window.devicePixelRatio = 1.5;
+	commit(0.25);
+	hook.setScrollTop(-2_000_000);
+	commit(0.25);
+	assert.equal(hook.scrollTop, -2_999_999 / 1.5);
+});
+
+test("layout rounding: no scale reads for other writes or ordinary commits", (t) => {
+	const { hook, commit } = mountLayout(t, Math.round);
+	let reads = 0;
+	Object.defineProperty(window, "devicePixelRatio", {
+		get() {
+			reads++;
+			return 1;
+		},
+	});
+	commit(0.25);
+	commit(0.125);
+	assert.equal(reads, 2);
+	commit(-0.125);
+	commit(0.5);
+	hook.layout.drop();
+	hook.setScrollTop(0);
+	hook.layout.begin();
+	hook.layout.commit();
+	hook.bumpRowCount();
+	assert.equal(reads, 2);
+	assert.deepEqual(hook.writes, [-79.75, -80.125, -79.5]);
+});
+
+test("layout rounding: click, navigation and native key travel keep ownership without paging", (t) => {
+	const hook = mountHook({
+		applyScrollTop: roundToPixel,
+		scrollTop: -3000,
+		scrollHeight: 10204,
+		hiddenRows: 120,
+	});
+	t.after(hook.close);
+	hook.scroller.tabIndex = 0;
+	hook.scroller.focus();
+	hook.layout.begin();
+	hook.setRowTop(120.375);
+	hook.layout.commit(true);
+	hook.setRowTop(120.125);
+	hook.layout.commit(true);
+	const release = hook.layout.retainNavigation();
+	hook.setRowTop(144);
+	hook.layout.commit();
+	release();
+	hook.pointerDown();
+	hook.pointerUp();
+	assert.equal(hook.keyDown("PageUp"), true);
+	reach(hook, -3024);
+	hook.layout.begin();
+	hook.setRowTop(168);
+	hook.layout.commit();
+	assert.equal(hook.layout.nativeKeyActive(), true);
+	reach(hook, -3600);
+	hook.emitInput("scrollend");
+	hook.flushFrames(4);
+	assert.equal(hook.scrollTop, -3600);
+	assert.deepEqual(hook.writes, [-2999.625]);
+	assert.equal(hook.asked + hook.widenCalls, 0);
 });
 
 test("continued travel releases a hard-wall reveal, not its first real layout correction", (t) => {
