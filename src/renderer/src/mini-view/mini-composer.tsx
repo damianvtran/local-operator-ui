@@ -88,6 +88,7 @@ import { useCanvasStore } from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { appearanceOf, applyAppearance } from "@shared/themes/appearance";
+import { applyFontFamilyToDocument } from "@shared/themes/font-family";
 import { applyFontScaleToDocument } from "@shared/themes/font-scale";
 import {
 	useCallback,
@@ -697,6 +698,7 @@ export function MiniComposer() {
 			const preferences = useUiPreferencesStore.getState();
 			applyAppearance(appearanceOf(preferences));
 			applyFontScaleToDocument(preferences.fontScale);
+			applyFontFamilyToDocument(preferences.fontFamily);
 			update((current) => miniFrameTransitions.summoned(current));
 			closeSheet();
 			/*

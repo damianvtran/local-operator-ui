@@ -1,4 +1,9 @@
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	type FontFamilyId,
+	ensureFontFamilyLoaded,
+	readFontFamilyFromDocument,
+} from "@shared/themes/font-family";
 import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import { useResolvedAppearance } from "@shared/themes/use-resolved-appearance";
 import type { Mermaid } from "mermaid";
@@ -324,6 +329,7 @@ let configuredMermaidKey: string | null = null;
 const getMermaid = async (
 	themeName: string,
 	fontSize: number,
+	fontFamily: FontFamilyId,
 ): Promise<Mermaid> => {
 	if (!mermaidModulePromise) {
 		mermaidModulePromise = import("mermaid").then(
@@ -332,7 +338,7 @@ const getMermaid = async (
 	}
 	const mermaid = await mermaidModulePromise;
 
-	const configKey = `${themeName}@${fontSize}`;
+	const configKey = `${themeName}@${fontSize}@${fontFamily}`;
 	if (configuredMermaidKey !== configKey) {
 		mermaid.initialize({
 			startOnLoad: true,
@@ -363,8 +369,10 @@ export const renderMermaidSvg = async (
 	chart: string,
 	id?: string,
 	fontSize: number = scaledMermaidFontSize(readFontScaleFromDocument()),
+	fontFamily: FontFamilyId = readFontFamilyFromDocument(),
 ): Promise<string> => {
-	const mermaid = await getMermaid(themeName, fontSize);
+	const mermaid = await getMermaid(themeName, fontSize, fontFamily);
+	await ensureFontFamilyLoaded(fontFamily, chart);
 	const diagramId =
 		id || `mermaid-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
 	const { svg } = await mermaid.render(diagramId, chart);
@@ -383,15 +391,16 @@ const MermaidDiagramCore: FC<MermaidDiagramProps> = memo(({ chart, id }) => {
 	/* Keyed on the PAINTED id - the built-in's, or `lo-<hash>` for a contrast
 		   preset or custom accent - not on `themeName`: a contrast change keeps the
 		   name and changes every colour, and a name key left the previous
-		   composition's colours baked into the SVG. Also tracks `fontScale` so
-		   diagram labels re-render when the global font size changes. */
+		   composition's colours baked into the SVG. Also tracks `fontScale` and
+		   `fontFamily` so diagram labels re-measure when typography changes. */
 	const themeName = useResolvedAppearance().id;
 	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 	const fontSize = scaledMermaidFontSize(fontScale);
 	const renderSvg = useCallback(
 		(source: string, diagramId?: string) =>
-			renderMermaidSvg(themeName, source, diagramId, fontSize),
-		[themeName, fontSize],
+			renderMermaidSvg(themeName, source, diagramId, fontSize, fontFamily),
+		[themeName, fontSize, fontFamily],
 	);
 
 	return (

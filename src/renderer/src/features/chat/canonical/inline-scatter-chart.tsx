@@ -46,7 +46,8 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
-	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
+	const [measureRef, width, font, fontEpoch] =
+		useMeasuredWidth<HTMLDivElement>();
 	/* Keyboard order runs left to right (then bottom to top), so arrow keys
 	   walk the cloud the way the eye reads it, whatever the authored order. */
 	const order = useMemo(
@@ -63,6 +64,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const rootRef = useMergedRef(measureRef, marks.rootRef);
 	const activePoint = marks.active ? order[marks.active.category] : null;
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates cached canvas label measurements when font family/scale or loaded webfont faces change.
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const height = plotHeight(width);
@@ -130,7 +132,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			toY,
 			points,
 		};
-	}, [width, font, value.data, value.xLabel, value.yLabel, numbers]);
+	}, [width, font, fontEpoch, value.data, value.xLabel, value.yLabel, numbers]);
 
 	const locate = (event: ReactPointerEvent<Element>) => {
 		if (!layout) return null;

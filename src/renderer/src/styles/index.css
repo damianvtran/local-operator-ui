@@ -2047,9 +2047,10 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	 * Mono", so machine voice rendered in two unrelated faces on the same
 	 * screen, and on Windows the non-CodeMirror half landed on Courier New.
 	 *
-	 * Sans is deliberately the OS UI font. This is a desktop app, that is what
-	 * it has always actually rendered, and bundling a webfont to change it
-	 * would add weight to restate a decision the platform already makes well.
+	 * Sans defaults to the OS UI font (`System`). Users can also choose from
+	 * five bundled SIL OFL 1.1 variable faces in Settings -> Appearance, which
+	 * override `--font-sans` on `:root` via `applyFontFamilyToDocument` while
+	 * keeping this literal fallback inside `@theme`.
 	 */
 	--font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 	--font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -2544,6 +2545,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		background-color: var(--color-canvas);
 		color: var(--color-ink);
 		font-family: var(--font-sans);
+		font-optical-sizing: auto;
 		font-size: var(--text-body);
 		line-height: 1.55;
 		-webkit-font-smoothing: antialiased;
@@ -2701,6 +2703,10 @@ html .Mui-focusVisible:not([data-lo-floating]) {
 @media (forced-colors: active) {
 	[data-lo-floating] {
 		border: 1px solid CanvasText;
+	}
+
+	[data-font-option][aria-checked="true"] {
+		border: 1px solid Highlight;
 	}
 }
 

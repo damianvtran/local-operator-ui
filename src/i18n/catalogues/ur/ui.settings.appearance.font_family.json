@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "فونٹ",
+	"ui.settings.appearance.font_family.description": "پوری ایپ میں پڑھنے اور انٹرفیس کا فونٹ طے کرتا ہے۔ کوڈ اور ٹرمینل آؤٹ پٹ مونو اسپیس رہتے ہیں۔",
+	"ui.settings.appearance.font_family.reset": "ڈیفالٹ بحال کریں",
+	"ui.settings.appearance.font_family.system_label": "سسٹم",
+	"ui.settings.appearance.font_family.system_description": "ڈیوائس کا ڈیفالٹ",
+	"ui.settings.appearance.font_family.inter_description": "متوازن اسکرین سینس",
+	"ui.settings.appearance.font_family.geist_description": "کوڈ فونٹ سے ہم آہنگ",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "نرم تکنیکی سینس",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "واضح اور الگ حروف",
+	"ui.settings.appearance.font_family.literata_description": "مطالعے کا سیرف",
+	"ui.settings.appearance.font_family.announced": "{font} فونٹ منتخب ہو گیا"
+}

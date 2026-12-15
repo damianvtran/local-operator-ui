@@ -1102,7 +1102,13 @@ export function useTranscriptDomWindow({
 			)
 				theme.observe(ancestor, {
 					attributes: true,
-					attributeFilter: ["class", "style", "data-theme", "data-font-scale"],
+					attributeFilter: [
+						"class",
+						"style",
+						"data-theme",
+						"data-font-scale",
+						"data-font-family",
+					],
 				});
 		}
 		return () => {

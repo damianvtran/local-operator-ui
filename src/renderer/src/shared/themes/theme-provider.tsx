@@ -5,6 +5,7 @@ import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { FC, ReactNode } from "react";
 import { useLayoutEffect } from "react";
 import { applyAppearance } from "./appearance";
+import { applyFontFamilyToDocument } from "./font-family";
 import { applyFontScaleToDocument } from "./font-scale";
 import { useSavedAppearance } from "./use-resolved-appearance";
 
@@ -36,6 +37,7 @@ export const ThemeProvider: FC<ThemeProviderProps> = ({ children }) => {
 	const { appearance, resolved, savedPalette, savedBase } =
 		useSavedAppearance();
 	const fontScale = useUiPreferencesStore((state) => state.fontScale);
+	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 
 	/*
 	 * Publish the font scale in its own layout effect so slider adjustments
@@ -45,6 +47,15 @@ export const ThemeProvider: FC<ThemeProviderProps> = ({ children }) => {
 	useLayoutEffect(() => {
 		applyFontScaleToDocument(fontScale);
 	}, [fontScale]);
+
+	/*
+	 * Publish the UI/reading font family in its own layout effect so switching
+	 * faces updates `--font-sans` / `data-font-family` synchronously without
+	 * re-running theme composition, chrome reporting, or font-scale writes.
+	 */
+	useLayoutEffect(() => {
+		applyFontFamilyToDocument(fontFamily);
+	}, [fontFamily]);
 
 	/*
 	 * Publish the theme id to the document element on mount and on every

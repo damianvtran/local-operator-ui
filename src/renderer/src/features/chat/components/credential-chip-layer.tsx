@@ -246,6 +246,7 @@ export const CredentialChipLayer = ({
 	small = false,
 }: CredentialChipLayerProps) => {
 	const plan = paintPlan(text, payloads.values(), capture);
+	const hasRuns = plan.some((segment) => segment.kind !== "plain");
 	const [boxes, setBoxes] = useState<ChipBox[]>([]);
 	/**
 	 * The plane the chips sit on, which the field's scroll translates.
@@ -435,12 +436,27 @@ export const CredentialChipLayer = ({
 		 */
 		const observer = new ResizeObserver(onScroll);
 		observer.observe(field);
+		const rootObserver =
+			hasRuns && typeof MutationObserver !== "undefined"
+				? new MutationObserver(onScroll)
+				: null;
+		rootObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-font-family", "data-font-scale"],
+		});
+		if (hasRuns) {
+			document.fonts?.addEventListener?.("loadingdone", onScroll);
+		}
 		return () => {
 			field.removeEventListener("scroll", onScroll);
 			observer.disconnect();
+			rootObserver?.disconnect();
+			if (hasRuns) {
+				document.fonts?.removeEventListener?.("loadingdone", onScroll);
+			}
 			syncPlaneRef.current = null;
 		};
-	}, [fieldRef, mirrorRef, text, capture, payloads]);
+	}, [fieldRef, mirrorRef, text, capture, payloads, hasRuns]);
 
 	/*
 	 * PRIME THE PLANE ON THE COMMIT THAT MOUNTS IT. The plane only exists while a

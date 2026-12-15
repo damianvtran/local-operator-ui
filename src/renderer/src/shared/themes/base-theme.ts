@@ -446,8 +446,7 @@ export const createBaseTheme = (palette: ThemePalette): Theme => {
 		 * marketing-page size that no screen in this app has a use for.
 		 */
 		typography: {
-			fontFamily:
-				'"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+			fontFamily: "var(--font-sans)",
 			fontSize: 16,
 
 			h1: {

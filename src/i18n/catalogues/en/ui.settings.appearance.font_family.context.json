@@ -1,0 +1,71 @@
+{
+	"ui.settings.appearance.font_family.label": {
+		"role": "Group label for the font-family radio picker in Settings > Appearance",
+		"tone": "Neutral noun in sentence case.",
+		"length": "One word beside the optional Reset link; English is 4 characters.",
+		"note": "Controls the global reading and interface font family across the application."
+	},
+	"ui.settings.appearance.font_family.description": {
+		"role": "Help paragraph under the Font label",
+		"tone": "Plain, concise present tense.",
+		"length": "One or two short sentences wrapping in the settings column.",
+		"note": "Explains that this sets the reading and interface font across the app while code and terminal output remain monospace."
+	},
+	"ui.settings.appearance.font_family.reset": {
+		"role": "Quiet link action button beside the Font label when non-default",
+		"tone": "Concise imperative in sentence case.",
+		"length": "Short link label; English is 16 characters.",
+		"note": "Rendered only when a non-system font is active; clicking resets the font to the System default and returns focus to the System option."
+	},
+	"ui.settings.appearance.font_family.system_label": {
+		"role": "Primary label on the default font option card",
+		"tone": "Neutral single word in sentence case.",
+		"length": "One word inside a radio card; English is 6 characters.",
+		"note": "Represents the operating system's native interface font stack (default)."
+	},
+	"ui.settings.appearance.font_family.system_description": {
+		"role": "Short descriptor line under the System font option",
+		"tone": "Compact noun phrase in sentence case, no trailing period.",
+		"length": "2-3 short words fitting under the card label; English is 14 characters.",
+		"note": "Clarifies that System uses the operating system's default UI typeface."
+	},
+	"ui.settings.appearance.font_family.inter_description": {
+		"role": "Short descriptor line under the Inter font option",
+		"tone": "Compact typographic descriptor in sentence case, no trailing period.",
+		"length": "2-4 short words fitting under the card label; English is 20 characters.",
+		"note": "Describes Inter as a clean, balanced sans-serif designed for screens."
+	},
+	"ui.settings.appearance.font_family.geist_description": {
+		"role": "Short descriptor line under the Geist font option",
+		"tone": "Compact phrase in sentence case, no trailing period.",
+		"length": "2-4 short words fitting under the card label; English is 17 characters.",
+		"note": "Explains that Geist pairs directly with the app's Geist Mono code font."
+	},
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": {
+		"role": "Short descriptor line under the IBM Plex Sans font option",
+		"tone": "Compact typographic descriptor in sentence case, no trailing period.",
+		"length": "2-4 short words fitting under the card label; English is 19 characters.",
+		"note": "Describes IBM Plex Sans as a humanist, slightly warm technical sans-serif."
+	},
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": {
+		"role": "Short descriptor line under the Atkinson Hyperlegible Next font option",
+		"tone": "Compact phrase in sentence case, no trailing period.",
+		"length": "2-4 short words fitting under the card label; English is 22 characters.",
+		"note": "Highlights Atkinson Hyperlegible Next's high-legibility, unambiguous letterforms (such as distinct I, l, 1, 0, O)."
+	},
+	"ui.settings.appearance.font_family.literata_description": {
+		"role": "Short descriptor line under the Literata font option",
+		"tone": "Compact typographic descriptor in sentence case, no trailing period.",
+		"length": "2-3 short words fitting under the card label; English is 13 characters.",
+		"note": "Identifies Literata as a serif face designed for long-form reading."
+	},
+	"ui.settings.appearance.font_family.announced": {
+		"role": "Screen-reader polite live-region announcement when the user selects or resets a font",
+		"tone": "Brief factual confirmation.",
+		"length": "Short spoken phrase.",
+		"note": "Announced in an aria-live polite region only after user interaction (empty on initial render).",
+		"placeholders": {
+			"font": "Display name of the selected font (either the localized System label or the proper typeface name such as Inter or Literata)"
+		}
+	}
+}

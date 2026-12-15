@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Шрифт",
+	"ui.settings.appearance.font_family.description": "Задаёт шрифт для чтения и интерфейса во всём приложении. Код и вывод терминала остаются моноширинными.",
+	"ui.settings.appearance.font_family.reset": "Сбросить по умолчанию",
+	"ui.settings.appearance.font_family.system_label": "Системный",
+	"ui.settings.appearance.font_family.system_description": "По умолчанию на устройстве",
+	"ui.settings.appearance.font_family.inter_description": "Ровный экранный гротеск",
+	"ui.settings.appearance.font_family.geist_description": "В пару к шрифту кода",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Тёплый технический гротеск",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Различимые формы букв",
+	"ui.settings.appearance.font_family.literata_description": "С засечками для чтения",
+	"ui.settings.appearance.font_family.announced": "Выбран шрифт: {font}"
+}
