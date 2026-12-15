@@ -711,7 +711,7 @@
 		"role": "Expanded stop instructions for either choice and its receipt",
 		"tone": "Calm, factual, neutral. No pressure to share.",
 		"width": "Wraps in a narrow desktop dialog.",
-		"note": "Distinguish future uploads, withdrawing a choice, erasure and the 14-day limit. Guard is a product name.",
+		"note": "Keep /guard verbatim as a Local Operator terminal command. Guard settings are in Console. Deselecting one team stops future uploads for that team only, on this computer. Distinguish withdrawal, erasure and the 14-day limit.",
 		"placeholders": {}
 	},
 	"ui.guard.optional_safety_title": {
@@ -774,7 +774,7 @@
 		"role": "AI disclosure before either button is pressed",
 		"tone": "Calm, factual, neutral. No pressure to share.",
 		"width": "Wraps in a narrow desktop dialog.",
-		"note": "Preserve all four names exactly via placeholders. Only inference is in the US, not all transit. Guard requires zero retention of request and response content and forbids training on it. Not an audit or a promise about all data.",
+		"note": "Only new activity after opt-in qualifies, even in eligible selected work sessions already open. Preserve all four names via placeholders. Only inference is in the US, not all transit. Guard requires zero retention of request and response content and forbids training on it. Do not imply no transient processing, an audit or a promise about all data.",
 		"placeholders": {
 			"model": "DeepSeek V4.1 Flash 1214, exact model and version.",
 			"gateway": "OpenRouter, global gateway.",
@@ -807,7 +807,7 @@
 		"role": "Confirmation after the AI choice was signed and applied",
 		"tone": "Calm, factual, neutral. No pressure to share.",
 		"width": "Wraps in a narrow desktop dialog.",
-		"note": "Future eligibility only. No claim that summaries have already been produced.",
+		"note": "The cutoff is new activity after opt-in, not session creation. Include eligible work sessions already open. Do not imply summaries have already been produced.",
 		"placeholders": {}
 	},
 	"ui.guard.optional_ai_skipped": {

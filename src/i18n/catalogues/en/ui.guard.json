@@ -139,7 +139,7 @@
 	"ui.guard.optional_context": "Workspace: {org} · This computer",
 	"ui.guard.optional_details": "Details",
 	"ui.guard.optional_stop_title": "How to stop",
-	"ui.guard.optional_stop": "Turn off either choice in Guard settings without turning off Guard. Unselecting a team stops future uploads from this computer. Earlier uploads remain until you revoke sharing, erase Guard data, or their 14-day limit expires. Erasing Guard data does not delete local transcripts.",
+	"ui.guard.optional_stop": "To turn off either choice without turning off Guard, use /guard in the Local Operator terminal or open Guard settings in Console. Deselecting a team stops future uploads for that team from this computer. Earlier uploads remain until you revoke sharing, erase Guard data, or their 14-day limit expires. Erasing Guard data does not delete local transcripts.",
 	"ui.guard.optional_safety_title": "Share safety signals?",
 	"ui.guard.optional_safety_summary": "Share counts from selected work sessions on this computer: approval pauses, repeated blocks, risky actions that ran, and credentials seen in plain text.",
 	"ui.guard.optional_safety_details": "Private and temporary sessions are excluded. Manual work sessions count only after you finish them. No code, commands, file paths, credentials or transcript text are uploaded. Only you see these signals unless you also share with workspace admins. Guard can miss activity. It is not OS sandboxing.",
@@ -148,10 +148,10 @@
 	"ui.guard.optional_safety_saved": "You chose to share safety signals.",
 	"ui.guard.optional_safety_skipped": "You kept your current safety signal settings.",
 	"ui.guard.optional_ai_title": "Also allow AI summaries?",
-	"ui.guard.optional_ai_summary": "Let Guard send grouped counts from new, eligible work sessions to {model} through the global {gateway} gateway. {provider} runs the model in the US at {precision}. Guard requires zero data retention for request and response content and does not allow training on it.",
+	"ui.guard.optional_ai_summary": "Let Guard send grouped counts to {model} through the global {gateway} gateway. Only new activity after you opt in is included, even in eligible work sessions that are already open. {provider} runs the model in the US at {precision}. Guard requires zero data retention for request and response content and does not allow training on it.",
 	"ui.guard.optional_ai_details": "Only counts grouped into ranges from selected work are sent. No identifying details, transcripts, prompts, code, file paths or secrets go to the model. Radient pays. Guard can privately suggest what to check first or make no suggestion. AI cannot approve anything, take action or change policy. You can stop future requests, but you cannot recall requests already sent.",
 	"ui.guard.optional_ai_accept": "Also allow AI summaries",
 	"ui.guard.optional_ai_decline": "Skip AI summaries",
-	"ui.guard.optional_ai_saved": "You allowed AI summaries for new work sessions.",
+	"ui.guard.optional_ai_saved": "You allowed AI summaries for new activity from now on, even in eligible work sessions that are already open.",
 	"ui.guard.optional_ai_skipped": "You skipped AI summaries. Your other choices are unchanged."
 }

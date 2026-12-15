@@ -139,7 +139,7 @@
 	"ui.guard.optional_context": "工作区：{org} · 这台电脑",
 	"ui.guard.optional_details": "详情",
 	"ui.guard.optional_stop_title": "如何停止",
-	"ui.guard.optional_stop": "你可以在Guard设置中单独关闭其中任一选项，无需关闭Guard。取消选择某个团队后，这台电脑将停止后续上传。已上传的数据会一直保留，直到你撤销共享授权、清除Guard数据或14天的保留期届满。清除Guard数据不会删除本地会话记录。",
+	"ui.guard.optional_stop": "要单独关闭其中任一选项而不关闭Guard，请在Local Operator终端中运行/guard，或在Console中打开Guard设置。取消选择某个团队后，这台电脑只会停止上传该团队的数据。已上传的数据会一直保留，直到你撤销共享授权、清除Guard数据或14天的保留期届满。清除Guard数据不会删除本地会话记录。",
 	"ui.guard.optional_safety_title": "共享安全信号？",
 	"ui.guard.optional_safety_summary": "共享这台电脑上所选工作会话的以下统计数据：暂停等待审批、反复被拦截、实际执行高风险操作以及检测到明文凭据的次数。",
 	"ui.guard.optional_safety_details": "不包括私密会话和临时会话。手动启动的工作会话只有在你结束后才计入统计。不会上传代码、命令、文件路径、凭据或会话记录中的文字。这些信号只有你能看到，除非你也与工作区管理员共享。Guard可能会漏掉某些活动，并不提供操作系统级的沙箱隔离。",
@@ -148,10 +148,10 @@
 	"ui.guard.optional_safety_saved": "你已选择共享安全信号。",
 	"ui.guard.optional_safety_skipped": "你保留了现有的安全信号设置。",
 	"ui.guard.optional_ai_title": "也允许AI生成摘要？",
-	"ui.guard.optional_ai_summary": "允许Guard将符合条件的新工作会话中的事件次数分组汇总后发送给{model}，数据经由{gateway}的全球网关传输。{provider}在美国以{precision}精度运行该模型。Guard要求完全不留存请求和响应的内容，也不允许将这些内容用于训练模型。",
+	"ui.guard.optional_ai_summary": "允许Guard将事件次数按区间汇总后发送给{model}，数据经由{gateway}的全球网关传输。只计入你同意后发生的新活动，包括已打开且符合条件的工作会话中的新活动。{provider}在美国以{precision}精度运行该模型。Guard要求完全不留存请求和响应的内容，也不允许将这些内容用于训练模型。",
 	"ui.guard.optional_ai_details": "只发送所选工作中按区间汇总的事件次数。模型不会收到身份信息、会话记录、提示词、代码、文件路径或密钥等机密信息。费用由Radient承担。Guard可以私下向你建议先检查哪些内容，也可能不提供任何建议。AI不能批准任何事项、执行操作或更改策略。你可以停止发送后续请求，但无法撤回已发送的请求。",
 	"ui.guard.optional_ai_accept": "也允许AI生成摘要",
 	"ui.guard.optional_ai_decline": "跳过AI摘要",
-	"ui.guard.optional_ai_saved": "你已允许AI为新的工作会话生成摘要。",
+	"ui.guard.optional_ai_saved": "你已允许AI仅为从现在起发生的新活动生成摘要，包括已打开且符合条件的工作会话中的新活动。",
 	"ui.guard.optional_ai_skipped": "你已跳过AI摘要，其他选择不变。"
 }

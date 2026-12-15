@@ -795,6 +795,22 @@ async function openOptional(t, raw) {
 	};
 }
 
+function checkOptionalStop() {
+	const stop = q('[data-testid="guard-body"] details:last-of-type');
+	assert.equal(stop.querySelector("code").textContent, "/guard");
+	assert.ok(
+		stop.textContent.includes(
+			"use /guard in the Local Operator terminal or open Guard settings in Console",
+		),
+	);
+	assert.ok(
+		stop.textContent.includes(
+			"Deselecting a team stops future uploads for that team from this computer.",
+		),
+	);
+	assert.ok(stop.textContent.includes("14-day"));
+}
+
 for (const item of [SAFETY, AI]) {
 	const ai = item === AI;
 	test(`v2: ${item} is a separate, non-default, digest-bound choice with a scoped receipt`, async (t) => {
@@ -821,6 +837,15 @@ for (const item of [SAFETY, AI]) {
 		assert.equal(card.querySelector("[data-scope]"), null);
 		assert.equal(card.querySelectorAll("details[open]").length, 0);
 		assert.equal(card.querySelectorAll("summary").length, 2);
+		// The cutoff belongs in the question, not just the collapsed details.
+		if (ai)
+			assert.ok(
+				document
+					.getElementById(card.getAttribute("aria-describedby"))
+					.textContent.includes(
+						"Only new activity after you opt in is included, even in eligible work sessions that are already open.",
+					),
+			);
 		for (const label of card.querySelectorAll("summary")) await click(label);
 		assert.equal(card.querySelectorAll("details[open]").length, 2);
 		for (const phrase of ai
@@ -842,8 +867,7 @@ for (const item of [SAFETY, AI]) {
 				])
 			assert.ok(card.textContent.includes(phrase), phrase);
 		assert.equal(card.textContent.includes("OpenRouter"), ai);
-		assert.ok(card.textContent.includes("14-day"));
-		assert.equal(card.querySelector("code").textContent, "/guard");
+		checkOptionalStop();
 		await click(yes);
 		await click(no);
 		assert.deepEqual(choicesSent(), []);
@@ -855,9 +879,10 @@ for (const item of [SAFETY, AI]) {
 		assert.equal(
 			q('[data-testid="guard-outcome"]').textContent,
 			ai
-				? "You allowed AI summaries for new work sessions."
+				? "You allowed AI summaries for new activity from now on, even in eligible work sessions that are already open."
 				: "You chose to share safety signals.",
 		);
+		checkOptionalStop();
 		focusIs(q('[data-testid="guard-done"]'));
 	});
 	test(`v2: ${item} decline never signs or implies base sharing stopped`, async (t) => {
@@ -877,6 +902,7 @@ for (const item of [SAFETY, AI]) {
 				? "You skipped AI summaries. Your other choices are unchanged."
 				: "You kept your current safety signal settings.",
 		);
+		checkOptionalStop();
 	});
 }
 
@@ -938,6 +964,113 @@ test("v2: base sharing does not confirm a failed optional apply; retry echoes th
 		acceptRequest,
 		{ ...acceptRequest, op: "approvals.applyOperation" },
 	]);
+});
+
+async function pollOptional(...rows) {
+	script["approvals.list"] = list(...rows);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+	});
+	await settle();
+}
+
+test("v2: a refused card cannot reappear after its replacement succeeds and the list refreshes", async (t) => {
+	const advance = await openOptional(t, optionalRow(AI));
+	const reason = "The change was refused.";
+	script["approvals.approveOperation"] = ok(
+		SIGNED_NOT_SENT({
+			code: "guard_grant_failed",
+			retryable: false,
+			reason,
+			remedy: "",
+		}),
+	);
+	script["approvals.list"] = list();
+	advance();
+	await click(q('[data-testid="guard-yes"]'));
+	assert.ok(
+		q('[data-testid="guard-not-applied"]').textContent.includes(reason),
+	);
+	assert.equal(q('[data-testid="guard-retry"]'), null);
+	await click(q('[data-testid="guard-done"]'));
+
+	const next = "ap_reissued";
+	await pollOptional(
+		optionalRow(
+			AI,
+			{},
+			{ request_digest: sha("e"), disclosure_digest: sha("f") },
+			next,
+		),
+	);
+	await click(q('[data-testid="guard-review"]'));
+	focusIs(q('[data-testid="guard-no"]'));
+	advance();
+	script["approvals.list"] = list();
+	script["approvals.approveOperation"] = ok({
+		...SIGNED_AND_SENT,
+		approval_id: next,
+	});
+	await click(q('[data-testid="guard-yes"]'));
+	assert.ok(
+		q('[data-testid="guard-outcome"]').textContent.includes(
+			"You allowed AI summaries",
+		),
+	);
+	await click(q('[data-testid="guard-done"]'));
+	await pollOptional();
+	assert.deepEqual(choicesSent(), [
+		acceptRequest,
+		{
+			...acceptRequest,
+			approvalId: next,
+			requestDigest: sha("e"),
+			disclosureDigest: sha("f"),
+		},
+	]);
+	assert.equal(
+		text().includes(reason),
+		false,
+		"obsolete refusal after refetch",
+	);
+	assert.equal(q('[data-testid="guard-entry"]'), null);
+});
+
+test("v2: only a replacement for the same tenant and purpose retires a signed retry", async (t) => {
+	const advance = await openOptional(t, optionalRow(AI));
+	script["approvals.list"] = list();
+	script["approvals.approveOperation"] = ok(SIGNED_NOT_SENT());
+	advance();
+	await click(q('[data-testid="guard-yes"]'));
+	await click(q('[data-testid="guard-done"]'));
+	const sibling = optionalRow(SAFETY, {}, {}, "ap_sibling");
+	const other = optionalRow(AI, { tenant: "ten_other" }, {}, "ap_other");
+	await pollOptional(sibling, other);
+	const count = () =>
+		document.querySelectorAll('[data-testid="guard-entry"]').length;
+	assert.equal(
+		count(),
+		3,
+		"same name or same workspace is not the same choice",
+	);
+	// A same-ID echo hides the duplicate row; it is not a replacement.
+	await pollOptional(optionalRow(AI));
+	assert.equal(count(), 1);
+	await pollOptional();
+	assert.equal(count(), 1, "the original signature is still retryable");
+	await click(q('[data-testid="guard-review"]'));
+	assert.ok(q('[data-testid="guard-retry"]'));
+	await pollOptional(optionalRow(AI, {}, {}, "ap_reissued"));
+	assert.equal(count(), 1, "only the new offer is actionable");
+	assert.equal(q('[data-testid="guard-retry"]'), null);
+	await click(q('[data-testid="guard-done"]'));
+	await pollOptional();
+	assert.equal(
+		count(),
+		0,
+		"a withdrawn replacement cannot resurrect the old retry",
+	);
+	assert.deepEqual(choicesSent(), [acceptRequest]);
 });
 
 /* ------------------------------------------------- arrival and the dialog */

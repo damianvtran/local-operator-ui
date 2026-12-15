@@ -139,7 +139,7 @@
 	"ui.guard.optional_context": "Espacio de trabajo: {org} · Esta máquina",
 	"ui.guard.optional_details": "Detalles",
 	"ui.guard.optional_stop_title": "Cómo detenerlo",
-	"ui.guard.optional_stop": "En los ajustes de Guard puedes desactivar cualquiera de las dos opciones sin desactivar Guard. Si desmarcas un equipo, se detienen los envíos futuros desde esta máquina. Los datos ya enviados se conservan hasta que revoques el permiso para compartirlos, borres los datos de Guard o venza el plazo de 14 días. Borrar los datos de Guard no elimina las transcripciones locales.",
+	"ui.guard.optional_stop": "Para desactivar cualquiera de las dos opciones sin desactivar Guard, usa /guard en el terminal de Local Operator o abre los ajustes de Guard en Console. Si desmarcas un equipo, solo se detendrán los envíos futuros de esta máquina correspondientes a ese equipo. Los datos ya enviados se conservan hasta que revoques el permiso para compartirlos, borres los datos de Guard o venza el plazo de 14 días. Borrar los datos de Guard no elimina las transcripciones locales.",
 	"ui.guard.optional_safety_title": "¿Compartir señales de seguridad?",
 	"ui.guard.optional_safety_summary": "Comparte los recuentos de las sesiones de trabajo seleccionadas en esta máquina: pausas en espera de aprobación, bloqueos repetidos, acciones de riesgo ejecutadas y credenciales detectadas en texto claro.",
 	"ui.guard.optional_safety_details": "Se excluyen las sesiones privadas y temporales. Las sesiones de trabajo manuales solo cuentan cuando las finalizas. No se suben código, comandos, rutas de archivos, credenciales ni texto de las transcripciones. Solo tú ves estas señales, salvo que también las compartas con los administradores del espacio de trabajo. Guard puede pasar por alto parte de la actividad. No proporciona el aislamiento de un entorno restringido del sistema operativo.",
@@ -148,10 +148,10 @@
 	"ui.guard.optional_safety_saved": "Decidiste compartir señales de seguridad.",
 	"ui.guard.optional_safety_skipped": "Mantuviste los ajustes actuales de las señales de seguridad.",
 	"ui.guard.optional_ai_title": "¿Permitir también los resúmenes con IA?",
-	"ui.guard.optional_ai_summary": "Permite que Guard envíe los recuentos agrupados de las nuevas sesiones de trabajo que cumplan los requisitos a {model} a través de la puerta de enlace global de {gateway}. {provider} ejecuta el modelo en EE. UU. con precisión {precision}. Guard exige que no se conserve nada del contenido de las solicitudes ni de las respuestas y prohíbe usarlo para entrenar modelos.",
+	"ui.guard.optional_ai_summary": "Permite que Guard envíe los recuentos agrupados por rangos a {model} a través de la puerta de enlace global de {gateway}. Solo se incluye la actividad que tenga lugar después de que des tu permiso, incluso en las sesiones de trabajo ya abiertas que cumplan los requisitos. {provider} ejecuta el modelo en EE. UU. con precisión {precision}. Guard exige que no se conserve nada del contenido de las solicitudes ni de las respuestas y prohíbe usarlo para entrenar modelos.",
 	"ui.guard.optional_ai_details": "Solo se envían los recuentos del trabajo seleccionado, agrupados por rangos. El modelo no recibe datos que te identifiquen, transcripciones, prompts, código, rutas de archivos ni secretos. Radient cubre el coste. Guard puede sugerirte en privado qué revisar primero o no hacer ninguna sugerencia. La IA no puede aprobar nada, realizar acciones ni cambiar la política. Puedes detener las solicitudes futuras, pero no retirar las que ya se enviaron.",
 	"ui.guard.optional_ai_accept": "Permitir también los resúmenes con IA",
 	"ui.guard.optional_ai_decline": "Omitir los resúmenes con IA",
-	"ui.guard.optional_ai_saved": "Permitiste los resúmenes con IA para las nuevas sesiones de trabajo.",
+	"ui.guard.optional_ai_saved": "Permitiste que la IA resuma solo la actividad que se produzca a partir de ahora, incluso en las sesiones de trabajo ya abiertas que cumplan los requisitos.",
 	"ui.guard.optional_ai_skipped": "Omitiste los resúmenes con IA. Tus demás decisiones no cambiaron."
 }

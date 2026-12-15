@@ -139,7 +139,7 @@
 	"ui.guard.optional_context": "Espace de travail : {org} · Cet ordinateur",
 	"ui.guard.optional_details": "Détails",
 	"ui.guard.optional_stop_title": "Comment arrêter",
-	"ui.guard.optional_stop": "Dans les paramètres de Guard, vous pouvez désactiver l’une ou l’autre option sans désactiver Guard. Si vous désélectionnez une équipe, les envois depuis cet ordinateur cessent. Les données déjà envoyées sont conservées jusqu’à ce que vous retiriez votre autorisation de partage, que vous effaciez les données de Guard ou que le délai de 14 jours expire. Effacer les données de Guard ne supprime pas les transcriptions locales.",
+	"ui.guard.optional_stop": "Pour désactiver l’une ou l’autre option sans désactiver Guard, utilisez /guard dans le terminal de Local Operator ou ouvrez les paramètres de Guard dans Console. Si vous désélectionnez une équipe, les envois depuis cet ordinateur cesseront uniquement pour cette équipe. Les données déjà envoyées sont conservées jusqu’à ce que vous retiriez votre autorisation de partage, que vous effaciez les données de Guard ou que le délai de 14 jours expire. Effacer les données de Guard ne supprime pas les transcriptions locales.",
 	"ui.guard.optional_safety_title": "Partager les signaux de sécurité ?",
 	"ui.guard.optional_safety_summary": "Pour les sessions de travail sélectionnées sur cet ordinateur, partagez le nombre de pauses en attente d’approbation, de blocages répétés, d’actions à risque exécutées et d’identifiants détectés en clair.",
 	"ui.guard.optional_safety_details": "Les sessions privées et temporaires sont exclues. Les sessions de travail manuelles ne comptent qu’une fois que vous les avez terminées. Aucun code, aucune commande, aucun chemin de fichier, aucun identifiant ni aucun extrait de transcription n’est envoyé. Ces signaux ne sont visibles que par vous, sauf si vous les partagez aussi avec les administrateurs de l’espace de travail. Certaines activités peuvent échapper à Guard. Il n’assure pas l’isolation en bac à sable du système d’exploitation.",
@@ -148,10 +148,10 @@
 	"ui.guard.optional_safety_saved": "Vous avez choisi de partager les signaux de sécurité.",
 	"ui.guard.optional_safety_skipped": "Vous avez gardé vos paramètres actuels pour les signaux de sécurité.",
 	"ui.guard.optional_ai_title": "Autoriser aussi les résumés par IA ?",
-	"ui.guard.optional_ai_summary": "Autorisez Guard à envoyer les décomptes regroupés des nouvelles sessions de travail éligibles à {model} via la passerelle mondiale d’{gateway}. {provider} exécute le modèle aux États-Unis avec une précision de {precision}. Guard exige qu’aucun contenu des requêtes et des réponses ne soit conservé et interdit de l’utiliser pour entraîner des modèles.",
+	"ui.guard.optional_ai_summary": "Autorisez Guard à envoyer les décomptes par tranches à {model} via la passerelle mondiale d’{gateway}. Seules les activités qui ont lieu après votre accord sont prises en compte, y compris dans les sessions de travail éligibles déjà ouvertes. {provider} exécute le modèle aux États-Unis avec une précision de {precision}. Guard exige qu’aucun contenu des requêtes et des réponses ne soit conservé et interdit de l’utiliser pour entraîner des modèles.",
 	"ui.guard.optional_ai_details": "Seuls les décomptes par tranches des activités sélectionnées sont envoyés. Le modèle ne reçoit aucune donnée permettant de vous identifier, ni transcription, ni prompt, ni code, ni chemin de fichier, ni secret. Radient prend en charge les frais. Guard peut vous suggérer en privé quoi vérifier en priorité ou ne rien suggérer. L’IA ne peut ni approuver quoi que ce soit, ni agir, ni modifier les règles. Vous pouvez bloquer les prochaines requêtes, mais pas rappeler celles déjà envoyées.",
 	"ui.guard.optional_ai_accept": "Autoriser aussi les résumés par IA",
 	"ui.guard.optional_ai_decline": "Ignorer les résumés par IA",
-	"ui.guard.optional_ai_saved": "Vous avez autorisé les résumés par IA pour les nouvelles sessions de travail.",
+	"ui.guard.optional_ai_saved": "Vous avez autorisé les résumés par IA uniquement pour les activités à venir, y compris dans les sessions de travail éligibles déjà ouvertes.",
 	"ui.guard.optional_ai_skipped": "Vous avez ignoré les résumés par IA. Vos autres choix restent inchangés."
 }

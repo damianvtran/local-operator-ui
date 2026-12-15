@@ -314,6 +314,24 @@ export const GuardPromptEntries: FC = () => {
 		if (session === null) moveFocusAfterClose();
 	}, [session, moveFocusAfterClose]);
 
+	// A fresh offer for the same workspace and choice supersedes the old signed
+	// card. Retire it from state, not just the rendered list: once the replacement
+	// is answered it too disappears from the poll. Neither an empty poll nor a
+	// sibling choice says anything about whether a retry is still possible.
+	if (prompts.isSuccess && unsentCards.length) {
+		const remaining = unsentCards.filter(
+			({ view }) =>
+				!view.optional ||
+				!views.some(
+					(live) =>
+						live.tenant === view.tenant &&
+						live.optional === view.optional &&
+						live.approvalId !== view.approvalId,
+				),
+		);
+		if (remaining.length !== unsentCards.length) setUnsentCards(remaining);
+	}
+
 	// An unsent card whose list row came back (the host re-queued it) is one row, not two.
 	const unsentOnly = unsentCards.filter(
 		(card) => !views.some((v) => v.approvalId === card.view.approvalId),
@@ -553,7 +571,13 @@ export const GuardPromptEntries: FC = () => {
 					unsent={session.unsent}
 					retrying={session.retrying}
 					onRetry={
-						session.phase === "not_applied" && guardApplyRequest(session.view)
+						// Leave an open refusal readable, but never reapply a retired choice.
+						session.phase === "not_applied" &&
+						(!session.view.optional ||
+							unsentCards.some(
+								(c) => c.view.approvalId === session.view.approvalId,
+							)) &&
+						guardApplyRequest(session.view)
 							? retry
 							: undefined
 					}
