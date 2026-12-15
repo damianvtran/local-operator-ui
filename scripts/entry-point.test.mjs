@@ -445,6 +445,15 @@ function cases(root) {
 			stderr: /RELEASE_TAG must match vX\.Y\.Z/,
 		},
 		{
+			script: "verify-computer-companion.mjs",
+			args: ["--help"],
+			cwd: plain,
+			env: {},
+			status: 0,
+			stdout: /^verify-computer-companion: --dist <dir>/,
+			stderr: /^$/,
+		},
+		{
 			script: "validate-release.mjs",
 			args: [],
 			cwd: plain,

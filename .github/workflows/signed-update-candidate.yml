@@ -485,8 +485,24 @@ jobs:
       # The dist is removed between passes rather than left in place:
       # `ensure-electron.js`'s fast path keys on `dist/version`, so pass two would
       # otherwise silently reuse pass one's runtime and reintroduce the bug.
+      - name: Build Local Operator Computer companion (macOS arm64 + x64)
+        run: |
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/darwin-arm64" "$RUNNER_TEMP/computer-prebuilt/darwin-x64"
+          bash native/computer/macos/build-app.sh \
+            --arch arm64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --out "$RUNNER_TEMP/computer-prebuilt/darwin-arm64/Local Operator Computer.app"
+          bash native/computer/macos/build-app.sh \
+            --arch x64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --out "$RUNNER_TEMP/computer-prebuilt/darwin-x64/Local Operator Computer.app"
+
       - name: Build signed candidate (arm64)
         env:
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
           # The app bundle this pass builds is notarised by `scripts/notarize.js`
           # from `afterSign`, so these three are the credential half of what the
@@ -550,6 +566,7 @@ jobs:
 
       - name: Build signed candidate (x64)
         env:
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
           # Same credential binding as the arm64 pass above, for the same reason.
           APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8

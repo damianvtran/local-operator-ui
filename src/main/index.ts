@@ -41,6 +41,7 @@ import {
 	BACKEND_STATUS_CHANNEL,
 	BACKEND_STATUS_EVENT,
 } from "../shared/backend-status";
+import { COMPUTER_IPC_CHANNELS } from "../shared/computer-use";
 import {
 	type DirectoryListing,
 	EXTERNAL_OPEN_REFUSED_CHANNEL,
@@ -127,6 +128,7 @@ import {
 } from "./browser/consent-click";
 import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
+import { ComputerHostManager, registerComputerHostIPC } from "./computer-host";
 import { consoleCaptureUrlFor } from "./console/capture-url";
 import {
 	guardForegroundReceipts,
@@ -2364,6 +2366,7 @@ registerSupplementScheme();
  */
 let miniView: MiniView | null = null;
 let miniViewRegistrar: MiniViewRegistrar | null = null;
+let computerHost: ComputerHostManager | null = null;
 let quickSendWatcher: QuickSendWatcher | null = null;
 let localConfigWatcher: QuickSendWatcher | null = null;
 
@@ -4310,6 +4313,64 @@ app
 				reason: `window mode ${windowLaunch.mode} registers no global shortcuts`,
 			};
 		});
+
+		/*
+		 * Local Operator Computer companion lifecycle and Settings/HUD IPC bridge.
+		 *
+		 * Strictly guarded behind `hotkeysAllowed(windowLaunch.mode)` for startup
+		 * so headless QA and `--lo-launch-probe` runs spawn zero native companions,
+		 * touch zero hotkeys, and open zero microphones. IPC handlers remain
+		 * registered (main-window mainFrame only) so Settings can always query
+		 * honest status even in non-interactive modes.
+		 */
+		computerHost = new ComputerHostManager({
+			isPackaged: app.isPackaged,
+			appRoot: app.getAppPath(),
+			resourcesPath: process.resourcesPath,
+			appVersion: app.getVersion(),
+			getBackendRelay: () => ({
+				url: backendService.getBackendUrl(),
+				token: backendService.getDesktopToken(),
+			}),
+			log: {
+				info: (line) => logger.info(line, LogFileType.BACKEND),
+				warn: (line) => logger.warn(line, LogFileType.BACKEND),
+				error: (line, err) => logger.error(line, LogFileType.BACKEND, err),
+			},
+			onStatusChange: (status) => {
+				for (const window of BrowserWindow.getAllWindows()) {
+					if (window.isDestroyed()) continue;
+					window.webContents.send(COMPUTER_IPC_CHANNELS.statusChanged, status);
+				}
+			},
+			onShortcutChange: (state) => {
+				for (const window of BrowserWindow.getAllWindows()) {
+					if (window.isDestroyed()) continue;
+					window.webContents.send(COMPUTER_IPC_CHANNELS.shortcutChanged, state);
+				}
+			},
+		});
+		registerComputerHostIPC({
+			ipcMain,
+			manager: computerHost,
+			isAuthorizedSender: (event) => {
+				const owner = mainWindow;
+				return Boolean(
+					owner &&
+						!owner.isDestroyed() &&
+						event.sender === owner.webContents &&
+						event.senderFrame === owner.webContents.mainFrame,
+				);
+			},
+		});
+		if (hotkeysAllowed(windowLaunch.mode)) {
+			void computerHost.start().catch((error) => {
+				logger.warn(
+					`computer-host: startup deferred/failed: ${String(error)}`,
+					LogFileType.BACKEND,
+				);
+			});
+		}
 
 		/*
 		 * The `lo-supplement:` protocol handler, installed BEFORE the first window
@@ -7214,6 +7275,7 @@ app.on("before-quit", async (event) => {
 	// quit that re-entered after the hold.
 	disposeAllRecordingEncoders();
 	void stopBrowserHost();
+	void computerHost?.stop();
 	/*
 	 * The synchronous tail is done. What remains is the window close Electron
 	 * runs as this listener's synchronous part ends, and the `will-quit` pass
@@ -7246,6 +7308,15 @@ process.on("exit", () => {
 		qwenVoice.stopNow();
 	} catch (error) {
 		logger.error("Voice rig emergency stop failed", LogFileType.BACKEND, error);
+	}
+	try {
+		computerHost?.stopNow();
+	} catch (error) {
+		logger.error(
+			"Computer companion emergency stop failed",
+			LogFileType.BACKEND,
+			error,
+		);
 	}
 	try {
 		backendService.emergencyStopOwned();

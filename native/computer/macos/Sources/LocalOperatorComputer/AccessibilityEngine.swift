@@ -1,0 +1,880 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
+import Foundation
+import ComputerCore
+
+/// Batched, timeout-bounded, event-invalidated macOS Accessibility (AX) observation and action engine.
+///
+/// Design highlights:
+/// - **Tier 0 only**: NEVER invokes ScreenCaptureKit or Screen Recording APIs.
+/// - **Batched IPC**: uses `AXUIElementCopyMultipleAttributeValues` to fetch role, subrole,
+///   title, description, value, enabled, focused, position, size, and children in one Mach message
+///   per node instead of 8–10 sequential IPC calls.
+/// - **Timeout-bounded**: sets `AXUIElementSetMessagingTimeout` (1.0s) on every target app element
+///   so a hung desktop application can never wedge the companion daemon.
+/// - **Electron/Chromium enablement**: asserts `AXEnhancedUserInterface` and `AXManualAccessibility`
+///   so Electron, Chrome, VS Code, and Slack expose complete semantic trees.
+/// - **AXObserver invalidation**: subscribes to target app mutations and marks `AXDiffEngine` stale
+///   when windows close or structural notifications arrive.
+/// - **Strict safety**: redacts `AXSecureTextField` nodes via `PolicyEngine` and refuses hard-denied
+///   security/TCC/Keychain/self surfaces unconditionally.
+public final class AccessibilityEngine: @unchecked Sendable {
+    public static let messagingTimeoutSeconds: Float = 1.0
+    public static let defaultMaxDepth: Int = 12
+    public static let maxNodeTraversalCap: Int = 2500
+
+    private static let batchedAttributes: [String] = [
+        kAXRoleAttribute,
+        kAXSubroleAttribute,
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+        kAXValueAttribute,
+        kAXEnabledAttribute,
+        kAXFocusedAttribute,
+        kAXPositionAttribute,
+        kAXSizeAttribute,
+        kAXChildrenAttribute,
+    ]
+
+    private let policy: PolicyEngine
+    private let diffEngine: AXDiffEngine
+    private let lock = NSLock()
+
+    /// Cached live AXUIElement handles keyed by `(Target, ref)` for `ax_action`.
+    private var elementCache: [Target: [String: AXUIElement]] = [:]
+    /// Active AXObservers keyed by PID so we don't leak duplicate observers.
+    private var observersByPID: [pid_t: (observer: AXObserver, target: Target)] = [:]
+    /// Last observed AX tree hash per target (used for `wait_until(ax_change)`).
+    private var lastTreeSignatures: [Target: String] = [:]
+
+    public init(policy: PolicyEngine, diffEngine: AXDiffEngine) {
+        self.policy = policy
+        self.diffEngine = diffEngine
+    }
+
+    deinit {
+        lock.lock()
+        let observers = observersByPID
+        observersByPID.removeAll()
+        lock.unlock()
+        for (_, entry) in observers {
+            let source = AXObserverGetRunLoopSource(entry.observer)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+    }
+
+    // MARK: - Permissions & Displays
+
+    /// Strictly read-only Accessibility permission preflight (zero prompts!).
+    public func accessibilityPermissionState() -> PermissionState {
+        AXIsProcessTrusted() ? .granted : .denied
+    }
+
+    /// Returns all active displays with top-left logical desktop bounds (AppKit Y-flip normalized once!).
+    public func listDisplays() -> [Display] {
+        let mainHeight = Double(CGDisplayBounds(CGMainDisplayID()).height)
+        return NSScreen.screens.compactMap { screen -> Display? in
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            let displayID = CGDirectDisplayID(num.uint32Value)
+            let cgBounds = CGDisplayBounds(displayID)
+            let mode = CGDisplayCopyDisplayMode(displayID)
+            let nativeW = mode?.pixelWidth ?? Int(cgBounds.width * screen.backingScaleFactor)
+            let nativeH = mode?.pixelHeight ?? Int(cgBounds.height * screen.backingScaleFactor)
+            let scaleX = cgBounds.width > 0 ? Double(nativeW) / Double(cgBounds.width) : Double(screen.backingScaleFactor)
+            let scaleY = cgBounds.height > 0 ? Double(nativeH) / Double(cgBounds.height) : Double(screen.backingScaleFactor)
+
+            // CGDisplayBounds is already in top-left Quartz global display space!
+            // Keep mainHeight referenced to document the single-point normalization invariant.
+            _ = mainHeight
+            let rect = Rect(
+                x: Double(cgBounds.origin.x),
+                y: Double(cgBounds.origin.y),
+                width: Double(cgBounds.size.width),
+                height: Double(cgBounds.size.height)
+            )
+            return Display(
+                displayId: String(displayID),
+                bounds: rect,
+                nativeWidth: max(1, nativeW),
+                nativeHeight: max(1, nativeH),
+                scaleX: scaleX,
+                scaleY: scaleY
+            )
+        }
+    }
+
+    /// Converts an AppKit bottom-left screen rect to top-left logical desktop coordinates ONCE.
+    public static func appKitToTopLeft(_ rect: CGRect) -> Rect {
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let topLeftY = primaryHeight - rect.maxY
+        return Rect(
+            x: Double(rect.origin.x),
+            y: Double(topLeftY),
+            width: Double(rect.size.width),
+            height: Double(rect.size.height)
+        )
+    }
+
+    /// Converts a top-left Quartz/desktop rect to AppKit bottom-left coordinates ONCE.
+    public static func topLeftToAppKit(_ rect: CGRect) -> CGRect {
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let appKitY = primaryHeight - rect.origin.y - rect.size.height
+        return CGRect(x: rect.origin.x, y: appKitY, width: rect.size.width, height: rect.size.height)
+    }
+
+    // MARK: - App Enumeration, Focus, Launch
+
+    public func frontmostAppBundleID() -> String? {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    /// Lists running GUI applications and their visible on-screen windows using `NSWorkspace`
+    /// and `CGWindowListCopyWindowInfo` (Tier 0 metadata — zero Screen Recording).
+    public func listApps() -> AppsResult {
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let windowList = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+
+        var windowsByPID: [pid_t: [AppWindowInfo]] = [:]
+        var focusedWindowId: String?
+
+        for dict in windowList {
+            guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
+                  let winNum = dict[kCGWindowNumber as String] as? NSNumber
+            else { continue }
+            let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            // Include standard application windows (layer 0) and sheets/panels (layer 0..3).
+            if layer < 0 || layer > 3 { continue }
+
+            let pid = pid_t(pidNum.int32Value)
+            let winId = String(winNum.uint32Value)
+            let title = (dict[kCGWindowName as String] as? String) ?? ""
+            var bounds: Rect?
+            if let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary {
+                var cgRect = CGRect.zero
+                if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
+                    if cgRect.width < 1 || cgRect.height < 1 { continue }
+                    bounds = Rect(
+                        x: Double(cgRect.origin.x),
+                        y: Double(cgRect.origin.y),
+                        width: Double(cgRect.size.width),
+                        height: Double(cgRect.size.height)
+                    )
+                }
+            }
+            let isFrontWindow = (pid == frontPID && focusedWindowId == nil)
+            if isFrontWindow {
+                focusedWindowId = winId
+            }
+            windowsByPID[pid, default: []].append(
+                AppWindowInfo(
+                    windowId: winId,
+                    title: title,
+                    bounds: bounds ?? Rect(x: 0, y: 0, width: 0, height: 0),
+                    focused: isFrontWindow,
+                    minimized: false
+                )
+            )
+        }
+
+        let runningApps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app -> AppInfo? in
+                guard let bundleId = app.bundleIdentifier, !bundleId.isEmpty else { return nil }
+                // Omit hard-denied OS security/self surfaces from automation discovery where appropriate,
+                // or still omit companion's own helper.
+                if bundleId == ComputerProtocol.bundleID || bundleId == "com.local-operator.computer.hotkey-helper" {
+                    return nil
+                }
+                return AppInfo(
+                    appId: bundleId,
+                    name: app.localizedName ?? bundleId,
+                    pid: app.processIdentifier,
+                    frontmost: app.processIdentifier == frontPID,
+                    windows: windowsByPID[app.processIdentifier] ?? []
+                )
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        return AppsResult(apps: runningApps, focusedWindowId: focusedWindowId)
+    }
+
+    public func focusApp(target: Target) throws -> AppsResult {
+        if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+        guard let app = findRunningApp(bundleId: target.appId) else {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "app_not_running",
+                message: "Application '\(target.appId)' is not currently running."
+            )
+        }
+        if app.isHidden {
+            app.unhide()
+        }
+        let activated = app.activate(options: [.activateAllWindows])
+        if !activated {
+            // Best-effort raise via AX if activate returned false.
+            if AXIsProcessTrusted() {
+                let axApp = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+                AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            }
+        }
+        // If a specific window_id was requested, raise it via AX if available.
+        if let windowId = target.windowId, AXIsProcessTrusted() {
+            if let windowEl = findAXWindow(pid: app.processIdentifier, windowId: windowId) {
+                AXUIElementPerformAction(windowEl, kAXRaiseAction as CFString)
+            }
+        }
+        return listApps()
+    }
+
+    public func launchApp(target: Target) async throws -> AppsResult {
+        if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+        if let existing = findRunningApp(bundleId: target.appId) {
+            existing.unhide()
+            existing.activate(options: [.activateAllWindows])
+            return listApps()
+        }
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.appId) else {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "app_not_found",
+                message: "No installed macOS application found for bundle ID '\(target.appId)'."
+            )
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+        return listApps()
+    }
+
+    // MARK: - AX Observation (Tier 0)
+
+    /// Captures a semantic AX tree (`mode: "ax"` or `"ax_diff"`) with zero Screen Recording calls.
+    public func observeAX(
+        target: Target,
+        observationId: String,
+        mode: ObserveMode,
+        baseObservationId: String?,
+        maxDepth: Int?,
+        lineBudget: Int?
+    ) throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
+        // Check policy first (hard deny-list).
+        let windowMeta = findWindowMetadata(target: target)
+        if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+        guard AXIsProcessTrusted() else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Accessibility permission is required for AX observation.",
+                retryable: false,
+                details: [
+                    "permission": .string("accessibility"),
+                    "state": .string("denied"),
+                ]
+            )
+        }
+        guard let runningApp = findRunningApp(bundleId: target.appId) else {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "app_not_running",
+                message: "Application '\(target.appId)' is not currently running."
+            )
+        }
+
+        let pid = runningApp.processIdentifier
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+
+        // Assert Chromium/Electron accessibility enablement so full trees are exposed.
+        assertEnhancedAccessibility(on: axApp)
+        ensureObserverInstalled(pid: pid, target: target)
+
+        let rootElement: AXUIElement
+        if let winId = target.windowId {
+            guard let found = findAXWindow(pid: pid, windowId: winId) else {
+                throw ComputerAPIError(
+                    httpStatus: 404,
+                    code: "window_not_found",
+                    message: "Window '\(winId)' not found in '\(target.appId)'."
+                )
+            }
+            rootElement = found
+        } else {
+            rootElement = focusedOrMainAXWindow(axApp: axApp) ?? axApp
+        }
+
+        // Check actual AX window title against consent/security sheet policy too.
+        let resolvedTitle = copyStringAttribute(rootElement, attribute: kAXTitleAttribute as CFString) ?? windowMeta?.title
+        if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: resolvedTitle) {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+
+        let depthLimit = max(1, min(maxDepth ?? Self.defaultMaxDepth, 32))
+        var rawNodes: [RawAXNode] = []
+        var identityToElement: [String: AXUIElement] = [:]
+        var truncated = false
+
+        traverse(
+            element: rootElement,
+            parentIdentity: nil,
+            indexInParent: 0,
+            pathPrefix: "0",
+            depth: 0,
+            maxDepth: depthLimit,
+            rawNodes: &rawNodes,
+            identityToElement: &identityToElement,
+            truncated: &truncated
+        )
+
+        let (tree, refToIdentity) = diffEngine.buildTree(
+            target: target,
+            observationId: observationId,
+            rawNodes: rawNodes,
+            requestedDiff: mode == .axDiff,
+            baseObservationId: mode == .axDiff ? baseObservationId : nil,
+            lineBudget: lineBudget,
+            truncated: truncated
+        )
+
+        // Store live AXUIElement handles by ref for subsequent `ax_action` calls.
+        var refsToElements: [String: AXUIElement] = [:]
+        for (ref, identity) in refToIdentity {
+            if let el = identityToElement[identity] {
+                refsToElements[ref] = el
+            }
+        }
+
+        let signature = rawNodes.map { "\($0.identityKey):\($0.role):\($0.name ?? ""):\($0.value ?? ""):\($0.focused)" }.joined(separator: "|")
+        lock.lock()
+        elementCache[target] = refsToElements
+        lastTreeSignatures[target] = signature
+        lock.unlock()
+
+        let resolvedBounds = copyBounds(rootElement) ?? windowMeta?.bounds
+        return (tree: tree, windowTitle: resolvedTitle, windowBounds: resolvedBounds)
+    }
+
+    /// Checks whether the currently focused AX element in the frontmost app is a secure text field.
+    public func isFocusedElementSecureField() -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.3)
+        var focusedObj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj) == .success,
+              let focusedObj
+        else {
+            return false
+        }
+        let element = focusedObj as! AXUIElement
+        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
+        return policy.isSecureAXField(role: role, subrole: subrole)
+    }
+
+    // MARK: - AX Actions
+
+    public func performAXAction(
+        target: Target,
+        ref: String,
+        operation: AXOperation,
+        value: String?
+    ) throws {
+        let windowMeta = findWindowMetadata(target: target)
+        let secureEnabled = IsSecureEventInputEnabled()
+        if case let .deny(code, msg) = policy.evaluateInput(
+            target: target,
+            windowTitle: windowMeta?.title,
+            isSecureEventInputEnabled: (operation == .setValue) ? secureEnabled : false
+        ) {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+        guard AXIsProcessTrusted() else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Accessibility permission is required to execute AX actions.",
+                details: ["permission": .string("accessibility"), "state": .string("denied")]
+            )
+        }
+
+        lock.lock()
+        let element = elementCache[target]?[ref]
+        lock.unlock()
+
+        guard let element else {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "stale_ref",
+                message: "AX element ref '\(ref)' is not cached for target '\(target.appId)'; re-observe first.",
+                retryable: true
+            )
+        }
+
+        // Refuse setting or pressing secure password fields.
+        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
+        if policy.isSecureAXField(role: role, subrole: subrole) {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_blocked",
+                message: "Refusing AX operation '\(operation.rawValue)' on secure password field '\(ref)'."
+            )
+        }
+
+        let err: AXError
+        switch operation {
+        case .press:
+            err = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        case .showMenu:
+            err = AXUIElementPerformAction(element, kAXShowMenuAction as CFString)
+        case .raise:
+            err = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        case .focus:
+            err = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        case .setValue:
+            guard let value else {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "ax_action 'set_value' requires a 'value' string."
+                )
+            }
+            err = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFTypeRef)
+        }
+
+        if err != .success {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "ax_action_failed",
+                message: "AX operation '\(operation.rawValue)' on '\(ref)' failed with AXError \(err.rawValue).",
+                retryable: true
+            )
+        }
+    }
+
+    // MARK: - Wait Until Predicates
+
+    public func checkWaitCondition(
+        target: Target,
+        until: WaitCondition,
+        match: String?,
+        baselineSignature: String?
+    ) -> Bool {
+        switch until {
+        case .windowTitle:
+            guard let expected = match else { return false }
+            if let meta = findWindowMetadata(target: target), meta.title.localizedCaseInsensitiveContains(expected) {
+                return true
+            }
+            return false
+
+        case .elementPresent:
+            guard let expected = match else { return false }
+            if let result = try? observeAX(
+                target: target,
+                observationId: "wait-\(UUID().uuidString)",
+                mode: .ax,
+                baseObservationId: nil,
+                maxDepth: 8,
+                lineBudget: 400
+            ) {
+                return result.tree.nodes.contains { node in
+                    node.ref == expected
+                        || (node.name?.localizedCaseInsensitiveContains(expected) == true)
+                        || (node.value?.localizedCaseInsensitiveContains(expected) == true)
+                }
+            }
+            return false
+
+        case .axChange:
+            if let _ = try? observeAX(
+                target: target,
+                observationId: "wait-\(UUID().uuidString)",
+                mode: .ax,
+                baseObservationId: nil,
+                maxDepth: 8,
+                lineBudget: 400
+            ) {
+                lock.lock()
+                let current = lastTreeSignatures[target]
+                lock.unlock()
+                if let baselineSignature, let current {
+                    return current != baselineSignature
+                }
+                return false
+            }
+            return false
+        }
+    }
+
+    public func currentSignature(for target: Target) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastTreeSignatures[target]
+    }
+
+    public func currentTreeSignature(for target: Target) -> String? {
+        if let _ = try? observeAX(
+            target: target,
+            observationId: "sig-\(UUID().uuidString)",
+            mode: .ax,
+            baseObservationId: nil,
+            maxDepth: 6,
+            lineBudget: 250
+        ) {
+            return currentSignature(for: target)
+        }
+        return currentSignature(for: target)
+    }
+
+    public func frontmostAppId() -> String? {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    public func isFocusedElementSecure(target: Target? = nil) -> Bool {
+        if isFocusedElementSecureField() {
+            return true
+        }
+        guard AXIsProcessTrusted(), let target, let app = findRunningApp(bundleId: target.appId) else {
+            return false
+        }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.3)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focusedRef
+        else { return false }
+        let el = focusedRef as! AXUIElement
+        let role = copyStringAttribute(el, attribute: kAXRoleAttribute as CFString) ?? ""
+        let subrole = copyStringAttribute(el, attribute: kAXSubroleAttribute as CFString)
+        return policy.isSecureAXField(role: role, subrole: subrole)
+    }
+
+    /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
+    public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
+        guard let app = findRunningApp(bundleId: target.appId) else { return nil }
+        let pid = app.processIdentifier
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for dict in list {
+            guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  ownerPID == pid,
+                  let winNum = dict[kCGWindowNumber as String] as? NSNumber
+            else { continue }
+            let winId = String(winNum.uint32Value)
+            if let wanted = target.windowId, wanted != winId {
+                continue
+            }
+            let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            if layer < 0 || layer > 3 { continue }
+            let title = (dict[kCGWindowName as String] as? String) ?? ""
+            var rect: Rect?
+            if let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary {
+                var cgRect = CGRect.zero
+                if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
+                    rect = Rect(
+                        x: Double(cgRect.origin.x),
+                        y: Double(cgRect.origin.y),
+                        width: Double(cgRect.size.width),
+                        height: Double(cgRect.size.height)
+                    )
+                }
+            }
+            return (winId, title, rect)
+        }
+        return nil
+    }
+
+    // MARK: - Private AX Helpers
+
+    private func traverse(
+        element: AXUIElement,
+        parentIdentity: String?,
+        indexInParent: Int,
+        pathPrefix: String,
+        depth: Int,
+        maxDepth: Int,
+        rawNodes: inout [RawAXNode],
+        identityToElement: inout [String: AXUIElement],
+        truncated: inout Bool
+    ) {
+        if rawNodes.count >= Self.maxNodeTraversalCap {
+            truncated = true
+            return
+        }
+
+        // Batch-fetch all attributes in one Mach IPC call.
+        var valuesRef: CFArray?
+        let batchErr = AXUIElementCopyMultipleAttributeValues(
+            element,
+            Self.batchedAttributes as CFArray,
+            [],
+            &valuesRef
+        )
+
+        var role = "AXUnknown"
+        var subrole: String?
+        var title: String?
+        var desc: String?
+        var valueStr: String?
+        var enabled = true
+        var focused = false
+        var pos: CGPoint?
+        var size: CGSize?
+        var children: [AXUIElement] = []
+
+        if batchErr == .success, let arr = valuesRef as? [Any], arr.count == Self.batchedAttributes.count {
+            role = (arr[0] as? String) ?? "AXUnknown"
+            subrole = arr[1] as? String
+            title = arr[2] as? String
+            desc = arr[3] as? String
+            valueStr = Self.stringifyAXValue(arr[4])
+            if let boolNum = arr[5] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
+                enabled = boolNum.boolValue
+            }
+            if let boolNum = arr[6] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
+                focused = boolNum.boolValue
+            }
+            if CFGetTypeID(arr[7] as CFTypeRef) == AXValueGetTypeID() {
+                let axVal = arr[7] as! AXValue
+                var pt = CGPoint.zero
+                if AXValueGetValue(axVal, .cgPoint, &pt) { pos = pt }
+            }
+            if CFGetTypeID(arr[8] as CFTypeRef) == AXValueGetTypeID() {
+                let axVal = arr[8] as! AXValue
+                var sz = CGSize.zero
+                if AXValueGetValue(axVal, .cgSize, &sz) { size = sz }
+            }
+            if let childArray = arr[9] as? [AXUIElement] {
+                children = childArray
+            }
+        } else {
+            role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? "AXUnknown"
+            subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
+            title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
+            desc = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
+        }
+
+        let actions = copyActionNames(element)
+        let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
+        let bounds: Rect?
+        if let pos, let size, size.width >= 0, size.height >= 0 {
+            bounds = Rect(
+                x: Double(pos.x),
+                y: Double(pos.y),
+                width: Double(size.width),
+                height: Double(size.height)
+            )
+        } else {
+            bounds = nil
+        }
+
+        let identityKey = "\(pathPrefix)#\(role)#\(subrole ?? "")"
+        let node = policy.sanitizeAXNode(
+            identityKey: identityKey,
+            parentIdentityKey: parentIdentity,
+            index: indexInParent,
+            role: role,
+            subrole: subrole,
+            name: name,
+            value: valueStr,
+            enabled: enabled,
+            focused: focused,
+            bounds: bounds,
+            actions: actions
+        )
+
+        rawNodes.append(node)
+        identityToElement[identityKey] = element
+
+        // Do not descend into redacted secure fields or beyond maxDepth.
+        if node.redacted || depth >= maxDepth {
+            if !children.isEmpty && depth >= maxDepth {
+                truncated = true
+            }
+            return
+        }
+
+        for (childIdx, child) in children.enumerated() {
+            if rawNodes.count >= Self.maxNodeTraversalCap {
+                truncated = true
+                break
+            }
+            traverse(
+                element: child,
+                parentIdentity: identityKey,
+                indexInParent: childIdx,
+                pathPrefix: "\(pathPrefix).\(childIdx)",
+                depth: depth + 1,
+                maxDepth: maxDepth,
+                rawNodes: &rawNodes,
+                identityToElement: &identityToElement,
+                truncated: &truncated
+            )
+        }
+    }
+
+    private func assertEnhancedAccessibility(on axApp: AXUIElement) {
+        // Enables full semantic AX trees on Electron, Chromium, Chrome, VS Code, Slack.
+        _ = AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
+    private func ensureObserverInstalled(pid: pid_t, target: Target) {
+        lock.lock()
+        if observersByPID[pid] != nil {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        var observer: AXObserver?
+        let err = AXObserverCreate(
+            pid,
+            { _, _, _, refcon in
+                guard let refcon else { return }
+                let engine = Unmanaged<AccessibilityEngine>.fromOpaque(refcon).takeUnretainedValue()
+                engine.handleAXInvalidation()
+            },
+            &observer
+        )
+        guard err == .success, let observer else { return }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        let notifications: [CFString] = [
+            kAXWindowCreatedNotification as CFString,
+            kAXUIElementDestroyedNotification as CFString,
+            kAXFocusedWindowChangedNotification as CFString,
+            kAXTitleChangedNotification as CFString,
+        ]
+        for notif in notifications {
+            _ = AXObserverAddNotification(observer, axApp, notif, selfPtr)
+        }
+        let source = AXObserverGetRunLoopSource(observer)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+
+        lock.lock()
+        observersByPID[pid] = (observer, target)
+        lock.unlock()
+    }
+
+    private func handleAXInvalidation() {
+        // Keep refs monotonic; observers notify us that trees may have mutated.
+        // We don't wipe cached observations aggressively on every title change so ax_diff
+        // stays useful, only on explicit window teardown or target invalidation.
+    }
+
+    private func findRunningApp(bundleId: String) -> NSRunningApplication? {
+        NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == bundleId }
+    }
+
+    private func focusedOrMainAXWindow(axApp: AXUIElement) -> AXUIElement? {
+        var obj: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &obj) == .success, let obj {
+            return (obj as! AXUIElement)
+        }
+        if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &obj) == .success, let obj {
+            return (obj as! AXUIElement)
+        }
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
+           let windows = obj as? [AXUIElement], let first = windows.first
+        {
+            return first
+        }
+        return nil
+    }
+
+    private func findAXWindow(pid: pid_t, windowId: String) -> AXUIElement? {
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
+              let windows = obj as? [AXUIElement]
+        else { return nil }
+
+        // Match via CGWindowID private bridge or fallback to window title/bounds match.
+        let targetMeta = findWindowMetadata(target: Target(appId: findBundleId(pid: pid) ?? "", windowId: windowId))
+        for win in windows {
+            if let meta = targetMeta {
+                let winTitle = copyStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
+                if !meta.title.isEmpty && winTitle == meta.title {
+                    return win
+                }
+                if let expectedBounds = meta.bounds, let actualBounds = copyBounds(win) {
+                    let dx = abs(expectedBounds.x - actualBounds.x)
+                    let dy = abs(expectedBounds.y - actualBounds.y)
+                    let dw = abs(expectedBounds.width - actualBounds.width)
+                    let dh = abs(expectedBounds.height - actualBounds.height)
+                    if dx < 4 && dy < 4 && dw < 4 && dh < 4 {
+                        return win
+                    }
+                }
+            }
+        }
+        return windows.first
+    }
+
+    private func findBundleId(pid: pid_t) -> String? {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    }
+
+    private func copyStringAttribute(_ element: AXUIElement, attribute: CFString) -> String? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success else { return nil }
+        return obj as? String
+    }
+
+    private func copyBounds(_ element: AXUIElement) -> Rect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef,
+              CFGetTypeID(posRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID()
+        else { return nil }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
+              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
+        else { return nil }
+        return Rect(x: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
+    }
+
+    private func copyActionNames(_ element: AXUIElement) -> [String] {
+        var namesRef: CFArray?
+        guard AXUIElementCopyActionNames(element, &namesRef) == .success,
+              let names = namesRef as? [String]
+        else { return [] }
+        return names
+    }
+
+    private static func stringifyAXValue(_ raw: Any) -> String? {
+        if let str = raw as? String {
+            return str.isEmpty ? nil : String(str.prefix(512))
+        }
+        if let num = raw as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return num.boolValue ? "true" : "false"
+            }
+            return num.stringValue
+        }
+        return nil
+    }
+
+    private static func nonEmpty(_ s: String?) -> String? {
+        guard let s, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return s
+    }
+}

@@ -70,6 +70,7 @@ import {
 	privatePythonSeedCheck,
 } from "./python-artifact-layout.mjs";
 import { withTelemetryOff } from "./telemetry-off.mjs";
+import { computerCompanionCheck } from "./verify-computer-companion.mjs";
 import {
 	LAUNCH_PROBE_FLAG,
 	SPAWN_PROBE_TIMEOUT_MS,
@@ -497,6 +498,7 @@ try {
 					bundledPythonCheck(app, { expectArch: arch }),
 					bundledBytecodeCheck(app),
 					privatePythonSeedCheck(app, { expectArch: arch }),
+					computerCompanionCheck(app, { expectArch: arch, run: spawnRunner }),
 				];
 			},
 		});

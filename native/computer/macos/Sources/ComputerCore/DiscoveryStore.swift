@@ -1,0 +1,210 @@
+import Foundation
+import Security
+
+/// Atomic discovery record (`<config_dir>/run/computer-use/host.json`) and
+/// TCC restart onboarding checkpoint (`wizard-resume.json`).
+///
+/// Permissions enforced on disk:
+/// - Directory `<config_dir>/run/computer-use`: `0700`
+/// - `host.json` & `wizard-resume.json`: `0600` written via atomic temp file + `rename(2)`
+public final class DiscoveryStore: @unchecked Sendable {
+    public let configDir: URL
+    public let runDir: URL
+    public let hostFileURL: URL
+    public let wizardResumeURL: URL
+
+    private let lock = NSLock()
+    private var heartbeatTimer: DispatchSourceTimer?
+    private let timerQueue = DispatchQueue(label: "com.local-operator.computer.discovery-heartbeat")
+    private var currentRecord: DiscoveryRecord?
+
+    public init(configDir: URL) {
+        self.configDir = configDir
+        self.runDir = configDir
+            .appendingPathComponent("run", isDirectory: true)
+            .appendingPathComponent("computer-use", isDirectory: true)
+        self.hostFileURL = runDir.appendingPathComponent("host.json")
+        self.wizardResumeURL = runDir.appendingPathComponent("wizard-resume.json")
+    }
+
+    /// Resolves the default Local Operator config directory (`$LOCAL_OPERATOR_CONFIG_DIR`
+    /// or `~/.local-operator`).
+    public static func defaultConfigDir(overridePath: String? = nil) -> URL {
+        if let overridePath, !overridePath.isEmpty {
+            return URL(fileURLWithPath: (overridePath as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        if let envDir = ProcessInfo.processInfo.environment["LOCAL_OPERATOR_CONFIG_DIR"], !envDir.isEmpty {
+            return URL(fileURLWithPath: (envDir as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent(".local-operator", isDirectory: true)
+    }
+
+    /// Generates a cryptographically random 64-lowercase-hex-character session key (32 bytes).
+    public static func generateHexKey(byteCount: Int = 32) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        let status = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
+        if status != errSecSuccess {
+            // Fallback to Swift SystemRandomNumberGenerator if SecRandom fails unexpectedly.
+            var rng = SystemRandomNumberGenerator()
+            for idx in 0..<byteCount {
+                bytes[idx] = UInt8.random(in: 0...255, using: &rng)
+            }
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Ensures `<config_dir>/run/computer-use` exists with strict `0700` permissions.
+    public func ensureRunDirectory() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(
+            at: runDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: Int16(0o700))]
+        )
+        // Re-apply 0700 in case directory pre-existed with looser umask permissions.
+        try fm.setAttributes([.posixPermissions: NSNumber(value: Int16(0o700))], ofItemAtPath: runDir.path)
+    }
+
+    /// Writes `host.json` atomically (`0600`) and starts the 15s heartbeat updater.
+    public func publish(record: DiscoveryRecord) throws {
+        try writeAtomicJSON(record, to: hostFileURL)
+        lock.lock()
+        currentRecord = record
+        startHeartbeatLocked()
+        lock.unlock()
+    }
+
+    /// Updates `heartbeat_at` immediately on disk.
+    public func refreshHeartbeat(now: Double = Date().timeIntervalSince1970) throws {
+        lock.lock()
+        guard let existing = currentRecord else {
+            lock.unlock()
+            return
+        }
+        let updated = existing.withHeartbeat(now)
+        currentRecord = updated
+        lock.unlock()
+        try writeAtomicJSON(updated, to: hostFileURL)
+    }
+
+    /// Stops heartbeat and cleanly removes `host.json` if it still belongs to this instance.
+    public func removeIfOwned(instanceId: String) {
+        lock.lock()
+        heartbeatTimer?.cancel()
+        heartbeatTimer = nil
+        currentRecord = nil
+        lock.unlock()
+
+        guard let data = try? Data(contentsOf: hostFileURL),
+              let onDisk = try? JSONDecoder().decode(DiscoveryRecord.self, from: data)
+        else {
+            return
+        }
+        if onDisk.instanceId == instanceId {
+            try? FileManager.default.removeItem(at: hostFileURL)
+        }
+    }
+
+    /// Reads the current `host.json` record, if present and decodable.
+    public func readHostRecord() throws -> DiscoveryRecord {
+        let data = try Data(contentsOf: hostFileURL)
+        return try JSONDecoder().decode(DiscoveryRecord.self, from: data)
+    }
+
+    // MARK: - TCC Restart Wizard Checkpoint
+
+    /// Persists ONLY the onboarding wizard step before a Screen Recording TCC quit-and-reopen.
+    /// Explicitly NEVER saves active listening or desktop lease state.
+    public struct WizardResumeCheckpoint: Codable, Equatable, Sendable {
+        public let step: String
+        public let savedAt: Double
+        public let previousPID: Int32
+
+        enum CodingKeys: String, CodingKey {
+            case step
+            case savedAt = "saved_at"
+            case previousPID = "previous_pid"
+        }
+
+        public init(step: String, savedAt: Double = Date().timeIntervalSince1970, previousPID: Int32 = ProcessInfo.processInfo.processIdentifier) {
+            self.step = step
+            self.savedAt = savedAt
+            self.previousPID = previousPID
+        }
+    }
+
+    public func saveWizardCheckpoint(step: String) throws {
+        let checkpoint = WizardResumeCheckpoint(step: step)
+        try writeAtomicJSON(checkpoint, to: wizardResumeURL)
+    }
+
+    /// Consumes (reads and deletes) a saved wizard checkpoint once on `--after-tcc-restart`.
+    public func consumeWizardCheckpoint() -> WizardResumeCheckpoint? {
+        guard let data = try? Data(contentsOf: wizardResumeURL),
+              let checkpoint = try? JSONDecoder().decode(WizardResumeCheckpoint.self, from: data)
+        else {
+            return nil
+        }
+        try? FileManager.default.removeItem(at: wizardResumeURL)
+        return checkpoint
+    }
+
+    // MARK: - Atomic 0600 File Helper
+
+    private func writeAtomicJSON<T: Encodable>(_ value: T, to destination: URL) throws {
+        try ensureRunDirectory()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(value)
+
+        let tmpName = ".\(destination.lastPathComponent).tmp.\(UUID().uuidString.lowercased())"
+        let tmpURL = runDir.appendingPathComponent(tmpName)
+
+        // Create file with mode 0600 directly via POSIX open(2) so it is NEVER world-readable even briefly.
+        let fd = open(tmpURL.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        do {
+            try data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                var written = 0
+                while written < rawBuf.count {
+                    let n = write(fd, base.advanced(by: written), rawBuf.count - written)
+                    if n <= 0 {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    written += n
+                }
+            }
+            _ = fchmod(fd, mode_t(0o600))
+            _ = fsync(fd)
+            close(fd)
+        } catch {
+            close(fd)
+            try? FileManager.default.removeItem(at: tmpURL)
+            throw error
+        }
+
+        if rename(tmpURL.path, destination.path) != 0 {
+            let err = errno
+            try? FileManager.default.removeItem(at: tmpURL)
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+        }
+    }
+
+    private func startHeartbeatLocked() {
+        heartbeatTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(
+            deadline: .now() + ComputerProtocol.heartbeatIntervalSeconds,
+            repeating: ComputerProtocol.heartbeatIntervalSeconds
+        )
+        timer.setEventHandler { [weak self] in
+            try? self?.refreshHeartbeat()
+        }
+        timer.resume()
+        heartbeatTimer = timer
+    }
+}

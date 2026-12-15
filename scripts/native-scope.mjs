@@ -128,6 +128,7 @@ export const NATIVE_PREFIXES = [
 	"resources/",
 	"bin/",
 	"patches/",
+	"native/",
 ];
 
 /**

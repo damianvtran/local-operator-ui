@@ -1,0 +1,2072 @@
+import Foundation
+
+// MARK: - Protocol Constants
+
+public enum ComputerProtocol {
+    public static let version: Int = 1
+    public static let hostName: String = "computer"
+    public static let bundleID: String = "com.local-operator.computer"
+    public static let defaultAppVersion: String = "0.1.0"
+    public static let maxEnvelopeBytes: Int = 16 * 1024 * 1024
+    public static let maxBatchSize: Int = 64
+    public static let maxWaitMs: Int = 60_000
+    public static let minDragMs: Int = 100
+    public static let maxDragMs: Int = 5_000
+    public static let maxTextLength: Int = 100_000
+    public static let heartbeatIntervalSeconds: TimeInterval = 15.0
+    public static let staleThresholdSeconds: TimeInterval = 45.0
+
+    public static let keyHeader = "X-Local-Operator-Computer-Key"
+    public static let instanceHeader = "X-Local-Operator-Computer-Instance"
+    public static let controlKeyHeader = "X-Local-Operator-Computer-Control-Key"
+
+    public static let defaultCapabilities: [String] = [
+        "ax",
+        "ax_diff",
+        "window_screenshot",
+        "input",
+        "batch",
+        "lease",
+        "permissions_guide",
+        "hud",
+        "voice",
+    ]
+}
+
+// MARK: - Strict RFC 8259 JSON Validator
+
+/// Validates raw JSON bytes before Foundation decoding so duplicate keys,
+/// non-finite constants (`NaN`/`Infinity`), trailing garbage, and excessive
+/// nesting are deterministically rejected.
+public enum StrictJSONError: Error, Equatable, Sendable, LocalizedError {
+    case exceedsMaxBytes(Int)
+    case invalidUTF8
+    case duplicateKey(String)
+    case nonFiniteOrInvalidNumber(String)
+    case malformedSyntax(String)
+    case nestingTooDeep
+    case trailingData
+
+    public var errorDescription: String? {
+        switch self {
+        case let .exceedsMaxBytes(limit):
+            return "Payload exceeds maximum size of \(limit) bytes."
+        case .invalidUTF8:
+            return "Payload is not valid UTF-8."
+        case let .duplicateKey(key):
+            return "Duplicate JSON object key: '\(key)'."
+        case let .nonFiniteOrInvalidNumber(token):
+            return "Invalid or non-finite JSON number: '\(token)'."
+        case let .malformedSyntax(msg):
+            return "Malformed JSON: \(msg)."
+        case .nestingTooDeep:
+            return "JSON nesting depth exceeds safety limit."
+        case .trailingData:
+            return "Unexpected trailing data after JSON root value."
+        }
+    }
+}
+
+public struct StrictJSONValidator: Sendable {
+    private static let maxDepth = 64
+
+    public static func validate(_ data: Data, maxBytes: Int = ComputerProtocol.maxEnvelopeBytes) throws {
+        if data.count > maxBytes {
+            throw StrictJSONError.exceedsMaxBytes(maxBytes)
+        }
+        guard String(data: data, encoding: .utf8) != nil else {
+            throw StrictJSONError.invalidUTF8
+        }
+        var parser = Scanner(bytes: Array(data))
+        try parser.parseValue(depth: 0)
+        parser.skipWhitespace()
+        if !parser.isAtEnd {
+            throw StrictJSONError.trailingData
+        }
+    }
+
+    private struct Scanner {
+        let bytes: [UInt8]
+        var idx: Int = 0
+
+        var isAtEnd: Bool { idx >= bytes.count }
+
+        mutating func skipWhitespace() {
+            while idx < bytes.count {
+                switch bytes[idx] {
+                case 0x20, 0x09, 0x0A, 0x0D:
+                    idx += 1
+                default:
+                    return
+                }
+            }
+        }
+
+        mutating func parseValue(depth: Int) throws {
+            if depth > StrictJSONValidator.maxDepth {
+                throw StrictJSONError.nestingTooDeep
+            }
+            skipWhitespace()
+            guard !isAtEnd else {
+                throw StrictJSONError.malformedSyntax("unexpected end of input")
+            }
+            switch bytes[idx] {
+            case 0x7B: // '{'
+                try parseObject(depth: depth + 1)
+            case 0x5B: // '['
+                try parseArray(depth: depth + 1)
+            case 0x22: // '"'
+                _ = try parseString()
+            case 0x74: // 't'
+                try expectLiteral("true")
+            case 0x66: // 'f'
+                try expectLiteral("false")
+            case 0x6E: // 'n'
+                try expectLiteral("null")
+            case 0x2D, 0x30...0x39: // '-', '0'-'9'
+                try parseNumber()
+            case 0x4E, 0x49, 0x2B: // 'N' (NaN), 'I' (Infinity), '+'
+                throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet())
+            default:
+                throw StrictJSONError.malformedSyntax("unexpected byte 0x\(String(bytes[idx], radix: 16))")
+            }
+        }
+
+        mutating func parseObject(depth: Int) throws {
+            idx += 1 // consume '{'
+            skipWhitespace()
+            if !isAtEnd && bytes[idx] == 0x7D { // '}'
+                idx += 1
+                return
+            }
+            var seenKeys = Set<String>()
+            while true {
+                skipWhitespace()
+                guard !isAtEnd && bytes[idx] == 0x22 else {
+                    throw StrictJSONError.malformedSyntax("expected string key in object")
+                }
+                let key = try parseString()
+                if !seenKeys.insert(key).inserted {
+                    throw StrictJSONError.duplicateKey(key)
+                }
+                skipWhitespace()
+                guard !isAtEnd && bytes[idx] == 0x3A else { // ':'
+                    throw StrictJSONError.malformedSyntax("expected ':' after object key")
+                }
+                idx += 1
+                try parseValue(depth: depth)
+                skipWhitespace()
+                guard !isAtEnd else {
+                    throw StrictJSONError.malformedSyntax("unterminated object")
+                }
+                if bytes[idx] == 0x7D { // '}'
+                    idx += 1
+                    return
+                }
+                guard bytes[idx] == 0x2C else { // ','
+                    throw StrictJSONError.malformedSyntax("expected ',' or '}' in object")
+                }
+                idx += 1
+            }
+        }
+
+        mutating func parseArray(depth: Int) throws {
+            idx += 1 // consume '['
+            skipWhitespace()
+            if !isAtEnd && bytes[idx] == 0x5D { // ']'
+                idx += 1
+                return
+            }
+            while true {
+                try parseValue(depth: depth)
+                skipWhitespace()
+                guard !isAtEnd else {
+                    throw StrictJSONError.malformedSyntax("unterminated array")
+                }
+                if bytes[idx] == 0x5D { // ']'
+                    idx += 1
+                    return
+                }
+                guard bytes[idx] == 0x2C else { // ','
+                    throw StrictJSONError.malformedSyntax("expected ',' or ']' in array")
+                }
+                idx += 1
+            }
+        }
+
+        mutating func parseString() throws -> String {
+            idx += 1 // consume opening '"'
+            var scalars: [UInt8] = []
+            while idx < bytes.count {
+                let b = bytes[idx]
+                if b == 0x22 { // closing '"'
+                    idx += 1
+                    guard let s = String(bytes: scalars, encoding: .utf8) else {
+                        throw StrictJSONError.invalidUTF8
+                    }
+                    return s
+                }
+                if b < 0x20 {
+                    throw StrictJSONError.malformedSyntax("unescaped control character in string")
+                }
+                if b == 0x5C { // '\'
+                    idx += 1
+                    guard idx < bytes.count else {
+                        throw StrictJSONError.malformedSyntax("unterminated escape sequence")
+                    }
+                    let esc = bytes[idx]
+                    idx += 1
+                    switch esc {
+                    case 0x22: scalars.append(0x22) // "
+                    case 0x5C: scalars.append(0x5C) // \
+                    case 0x2F: scalars.append(0x2F) // /
+                    case 0x62: scalars.append(0x08) // \b
+                    case 0x66: scalars.append(0x0C) // \f
+                    case 0x6E: scalars.append(0x0A) // \n
+                    case 0x72: scalars.append(0x0D) // \r
+                    case 0x74: scalars.append(0x09) // \t
+                    case 0x75: // \uXXXX
+                        let codeUnit = try parseHex4()
+                        if (0xD800...0xDBFF).contains(codeUnit) {
+                            // High surrogate must be followed by \uXXXX low surrogate.
+                            guard idx + 1 < bytes.count, bytes[idx] == 0x5C, bytes[idx + 1] == 0x75 else {
+                                throw StrictJSONError.malformedSyntax("unpaired UTF-16 high surrogate")
+                            }
+                            idx += 2
+                            let low = try parseHex4()
+                            guard (0xDC00...0xDFFF).contains(low) else {
+                                throw StrictJSONError.malformedSyntax("invalid UTF-16 low surrogate")
+                            }
+                            let scalarVal = 0x10000 + ((UInt32(codeUnit) - 0xD800) << 10) + (UInt32(low) - 0xDC00)
+                            guard let scalar = UnicodeScalar(scalarVal) else {
+                                throw StrictJSONError.malformedSyntax("invalid unicode scalar")
+                            }
+                            scalars.append(contentsOf: String(scalar).utf8)
+                        } else if (0xDC00...0xDFFF).contains(codeUnit) {
+                            throw StrictJSONError.malformedSyntax("unpaired UTF-16 low surrogate")
+                        } else {
+                            guard let scalar = UnicodeScalar(UInt32(codeUnit)) else {
+                                throw StrictJSONError.malformedSyntax("invalid unicode scalar")
+                            }
+                            scalars.append(contentsOf: String(scalar).utf8)
+                        }
+                    default:
+                        throw StrictJSONError.malformedSyntax("invalid escape character")
+                    }
+                } else {
+                    scalars.append(b)
+                    idx += 1
+                }
+            }
+            throw StrictJSONError.malformedSyntax("unterminated string")
+        }
+
+        mutating func parseHex4() throws -> UInt16 {
+            guard idx + 4 <= bytes.count else {
+                throw StrictJSONError.malformedSyntax("truncated \\uXXXX escape")
+            }
+            var value: UInt16 = 0
+            for _ in 0..<4 {
+                let b = bytes[idx]
+                idx += 1
+                value <<= 4
+                switch b {
+                case 0x30...0x39: value |= UInt16(b - 0x30)
+                case 0x41...0x46: value |= UInt16(b - 0x41 + 10)
+                case 0x61...0x66: value |= UInt16(b - 0x61 + 10)
+                default:
+                    throw StrictJSONError.malformedSyntax("non-hex digit in \\uXXXX escape")
+                }
+            }
+            return value
+        }
+
+        mutating func parseNumber() throws {
+            let start = idx
+            if bytes[idx] == 0x2D { // '-'
+                idx += 1
+                if idx < bytes.count && (bytes[idx] == 0x49 || bytes[idx] == 0x4E) {
+                    throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+                }
+            }
+            guard idx < bytes.count else {
+                throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+            }
+            if bytes[idx] == 0x30 {
+                idx += 1
+                if idx < bytes.count && (0x30...0x39).contains(bytes[idx]) {
+                    throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+                }
+            } else if (0x31...0x39).contains(bytes[idx]) {
+                while idx < bytes.count && (0x30...0x39).contains(bytes[idx]) {
+                    idx += 1
+                }
+            } else {
+                throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+            }
+
+            if idx < bytes.count && bytes[idx] == 0x2E { // '.'
+                idx += 1
+                guard idx < bytes.count && (0x30...0x39).contains(bytes[idx]) else {
+                    throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+                }
+                while idx < bytes.count && (0x30...0x39).contains(bytes[idx]) {
+                    idx += 1
+                }
+            }
+
+            if idx < bytes.count && (bytes[idx] == 0x65 || bytes[idx] == 0x45) { // 'e'/'E'
+                idx += 1
+                if idx < bytes.count && (bytes[idx] == 0x2B || bytes[idx] == 0x2D) {
+                    idx += 1
+                }
+                guard idx < bytes.count && (0x30...0x39).contains(bytes[idx]) else {
+                    throw StrictJSONError.nonFiniteOrInvalidNumber(readTokenSnippet(from: start))
+                }
+                while idx < bytes.count && (0x30...0x39).contains(bytes[idx]) {
+                    idx += 1
+                }
+            }
+
+            let token = String(bytes: bytes[start..<idx], encoding: .utf8) ?? ""
+            guard let d = Double(token), d.isFinite else {
+                throw StrictJSONError.nonFiniteOrInvalidNumber(token)
+            }
+        }
+
+        mutating func expectLiteral(_ literal: String) throws {
+            let target = Array(literal.utf8)
+            guard idx + target.count <= bytes.count else {
+                throw StrictJSONError.malformedSyntax("expected '\(literal)'")
+            }
+            for offset in 0..<target.count {
+                if bytes[idx + offset] != target[offset] {
+                    throw StrictJSONError.malformedSyntax("expected '\(literal)'")
+                }
+            }
+            idx += target.count
+        }
+
+        func readTokenSnippet(from start: Int? = nil) -> String {
+            let s = start ?? idx
+            let end = min(bytes.count, s + 24)
+            return String(bytes: bytes[s..<end], encoding: .utf8) ?? "<binary>"
+        }
+    }
+}
+
+// MARK: - Portable JSONValue
+
+/// Dynamic JSON value used for `params` forwarding and structured `error.details`.
+public enum JSONValue: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let i = try? container.decode(Int64.self) {
+            self = .int(i)
+        } else if let d = try? container.decode(Double.self) {
+            guard d.isFinite else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Non-finite number")
+            }
+            self = .double(d)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let arr = try? container.decode([JSONValue].self) {
+            self = .array(arr)
+        } else if let obj = try? container.decode([String: JSONValue].self) {
+            self = .object(obj)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case let .bool(b):
+            try container.encode(b)
+        case let .int(i):
+            try container.encode(i)
+        case let .double(d):
+            guard d.isFinite else {
+                throw EncodingError.invalidValue(
+                    d,
+                    .init(codingPath: encoder.codingPath, debugDescription: "Non-finite float")
+                )
+            }
+            try container.encode(d)
+        case let .string(s):
+            try container.encode(s)
+        case let .array(arr):
+            try container.encode(arr)
+        case let .object(obj):
+            try container.encode(obj)
+        }
+    }
+
+    public var objectValue: [String: JSONValue]? {
+        if case let .object(dict) = self { return dict }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case let .bool(b) = self { return b }
+        return nil
+    }
+
+    public var stringValue: String? {
+        if case let .string(s) = self { return s }
+        return nil
+    }
+
+    /// Re-encodes a JSONValue and decodes into a strict Codable model.
+    public func decode<T: Decodable>(as type: T.Type) throws -> T {
+        let data = try JSONEncoder().encode(self)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    public static func fromEncodable<T: Encodable>(_ value: T) throws -> JSONValue {
+        let data = try JSONEncoder().encode(value)
+        return try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    public static func integer(_ value: Int) -> JSONValue {
+        .int(Int64(value))
+    }
+
+    public static func number(_ value: Double) -> JSONValue {
+        .double(value)
+    }
+}
+
+// MARK: - Canonical Keys
+
+public enum CanonicalKeyError: Error, Equatable, Sendable, LocalizedError {
+    case rejectedAlias(String)
+    case unknownKey(String)
+    case emptyChord
+    case duplicateKey(String)
+    case nonModifier(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .rejectedAlias(key):
+            return "Key '\(key)' is rejected by the protocol; use canonical 'meta'."
+        case let .unknownKey(key):
+            return "Unknown key '\(key)'."
+        case .emptyChord:
+            return "Key chord must contain at least one key."
+        case let .duplicateKey(key):
+            return "Duplicate key '\(key)' in chord."
+        case let .nonModifier(key):
+            return "Key '\(key)' is not a modifier; allowed modifiers are meta, ctrl, alt, shift."
+        }
+    }
+}
+
+public enum CanonicalKeys {
+    public static let modifiers: Set<String> = ["meta", "ctrl", "alt", "shift"]
+
+    public static let namedKeys: Set<String> = {
+        var keys: Set<String> = [
+            "meta", "ctrl", "alt", "shift",
+            "enter", "esc", "tab", "space",
+            "backspace", "delete",
+            "up", "down", "left", "right",
+            "home", "end", "pageup", "pagedown",
+            "insert", "capslock",
+        ]
+        for i in 1...24 {
+            keys.insert("f\(i)")
+        }
+        return keys
+    }()
+
+    /// Validates and canonicalizes one key token per the Locked Shared Contract.
+    /// Explicitly rejects `cmd` and `command`.
+    public static func normalize(_ raw: String) throws -> String {
+        let lower = raw.lowercased()
+        if lower == "cmd" || lower == "command" {
+            throw CanonicalKeyError.rejectedAlias(raw)
+        }
+        if namedKeys.contains(lower) {
+            return lower
+        }
+        // Single printable ASCII character (0x21...0x7E)
+        if raw.utf8.count == 1, let byte = raw.utf8.first, (0x21...0x7E).contains(byte) {
+            return raw
+        }
+        throw CanonicalKeyError.unknownKey(raw)
+    }
+
+    public static func normalizeChord(_ rawKeys: [String]) throws -> [String] {
+        guard !rawKeys.isEmpty else {
+            throw CanonicalKeyError.emptyChord
+        }
+        var result: [String] = []
+        var seen = Set<String>()
+        for key in rawKeys {
+            let canonical = try normalize(key)
+            let dedupKey = canonical.lowercased()
+            if !seen.insert(dedupKey).inserted {
+                throw CanonicalKeyError.duplicateKey(canonical)
+            }
+            result.append(canonical)
+        }
+        return result
+    }
+
+    public static func normalizeModifiers(_ rawMods: [String]) throws -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for mod in rawMods {
+            let canonical = try normalize(mod)
+            guard modifiers.contains(canonical) else {
+                throw CanonicalKeyError.nonModifier(mod)
+            }
+            if !seen.insert(canonical).inserted {
+                throw CanonicalKeyError.duplicateKey(canonical)
+            }
+            result.append(canonical)
+        }
+        return result
+    }
+}
+
+// MARK: - Core Geometry & System Shapes
+
+/// Top-left logical desktop rectangle (Quartz origin; AppKit Y-flip normalized once).
+public struct Rect: Codable, Equatable, Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct DisplayInfo: Codable, Equatable, Sendable {
+    public let displayId: String
+    public let bounds: Rect
+    public let nativeWidth: Int
+    public let nativeHeight: Int
+    public let scaleX: Double
+    public let scaleY: Double
+
+    enum CodingKeys: String, CodingKey {
+        case displayId = "display_id"
+        case bounds
+        case nativeWidth = "native_width"
+        case nativeHeight = "native_height"
+        case scaleX = "scale_x"
+        case scaleY = "scale_y"
+    }
+
+    public init(
+        displayId: String,
+        bounds: Rect,
+        nativeWidth: Int,
+        nativeHeight: Int,
+        scaleX: Double,
+        scaleY: Double
+    ) {
+        self.displayId = displayId
+        self.bounds = bounds
+        self.nativeWidth = nativeWidth
+        self.nativeHeight = nativeHeight
+        self.scaleX = scaleX
+        self.scaleY = scaleY
+    }
+}
+
+public struct Target: Codable, Equatable, Hashable, Sendable {
+    public let appId: String
+    public let windowId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case appId = "app_id"
+        case windowId = "window_id"
+    }
+
+    public init(appId: String, windowId: String? = nil) {
+        self.appId = appId
+        self.windowId = windowId
+    }
+}
+
+public enum PermissionState: String, Codable, Equatable, Sendable {
+    case granted
+    case denied
+    case notDetermined = "not_determined"
+    case restricted
+    case unsupported
+    case unknown
+}
+
+public enum PermissionKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case accessibility
+    case screenRecording = "screen_recording"
+    case microphone
+    case input
+}
+
+public struct PermissionsStatus: Codable, Equatable, Sendable {
+    public let accessibility: PermissionState
+    public let screenRecording: PermissionState
+    public let microphone: PermissionState
+    public let input: PermissionState
+
+    enum CodingKeys: String, CodingKey {
+        case accessibility
+        case screenRecording = "screen_recording"
+        case microphone
+        case input
+    }
+
+    public init(
+        accessibility: PermissionState,
+        screenRecording: PermissionState,
+        microphone: PermissionState,
+        input: PermissionState
+    ) {
+        self.accessibility = accessibility
+        self.screenRecording = screenRecording
+        self.microphone = microphone
+        self.input = input
+    }
+
+    public func state(for kind: PermissionKind) -> PermissionState {
+        switch kind {
+        case .accessibility: return accessibility
+        case .screenRecording: return screenRecording
+        case .microphone: return microphone
+        case .input: return input
+        }
+    }
+}
+
+public struct WindowInfo: Codable, Equatable, Sendable {
+    public let windowId: String
+    public let title: String
+    public let bounds: Rect
+    public let focused: Bool
+    public let minimized: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case windowId = "window_id"
+        case title
+        case bounds
+        case focused
+        case minimized
+    }
+
+    public init(windowId: String, title: String, bounds: Rect, focused: Bool, minimized: Bool) {
+        self.windowId = windowId
+        self.title = title
+        self.bounds = bounds
+        self.focused = focused
+        self.minimized = minimized
+    }
+}
+
+public struct AppInfo: Codable, Equatable, Sendable {
+    public let appId: String
+    public let name: String
+    public let pid: Int32
+    public let frontmost: Bool
+    public let windows: [WindowInfo]
+
+    enum CodingKeys: String, CodingKey {
+        case appId = "app_id"
+        case name
+        case pid
+        case frontmost
+        case windows
+    }
+
+    public init(appId: String, name: String, pid: Int32, frontmost: Bool, windows: [WindowInfo]) {
+        self.appId = appId
+        self.name = name
+        self.pid = pid
+        self.frontmost = frontmost
+        self.windows = windows
+    }
+}
+
+// MARK: - Envelopes & Discovery
+
+public enum InvocationSource: String, Codable, Equatable, Sendable {
+    case agentTool = "agent_tool"
+    case directUI = "direct_ui"
+}
+
+/// Wire request envelope for all `POST` endpoints.
+/// Strictly rejects unknown top-level keys and mismatched `proto`.
+public struct RequestEnvelope: Equatable, Sendable {
+    public let proto: Int
+    public let requestId: String
+    public let invocationSource: InvocationSource
+    public let sessionId: String
+    public let turnId: String?
+    public let workerId: String?
+    public let leaseId: String?
+    public let params: JSONValue
+
+    public static let allowedTopLevelKeys: Set<String> = [
+        "proto",
+        "request_id",
+        "invocation_source",
+        "session_id",
+        "turn_id",
+        "worker_id",
+        "lease_id",
+        "params",
+    ]
+
+    public init(
+        proto: Int = ComputerProtocol.version,
+        requestId: String,
+        invocationSource: InvocationSource,
+        sessionId: String,
+        turnId: String? = nil,
+        workerId: String? = nil,
+        leaseId: String? = nil,
+        params: JSONValue = .object([:])
+    ) {
+        self.proto = proto
+        self.requestId = requestId
+        self.invocationSource = invocationSource
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.workerId = workerId
+        self.leaseId = leaseId
+        self.params = params
+    }
+
+    public static func decodeStrict(from data: Data) throws -> RequestEnvelope {
+        try StrictJSONValidator.validate(data)
+        let root = try JSONDecoder().decode(JSONValue.self, from: data)
+        guard case let .object(dict) = root else {
+            throw RequestValidationError.invalidEnvelope("Root JSON value must be an object.")
+        }
+        for key in dict.keys where !allowedTopLevelKeys.contains(key) {
+            throw RequestValidationError.unknownField(key)
+        }
+
+        guard case let .int(protoInt) = dict["proto"] else {
+            throw RequestValidationError.invalidEnvelope("Missing or non-integer 'proto'.")
+        }
+        guard Int(protoInt) == ComputerProtocol.version else {
+            throw RequestValidationError.unsupportedProto(Int(protoInt))
+        }
+
+        guard case let .string(requestId) = dict["request_id"], !requestId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RequestValidationError.invalidEnvelope("Missing or empty 'request_id'.")
+        }
+
+        guard case let .string(sourceRaw) = dict["invocation_source"],
+              let invocationSource = InvocationSource(rawValue: sourceRaw)
+        else {
+            throw RequestValidationError.invalidEnvelope("Invalid 'invocation_source'; expected 'agent_tool' or 'direct_ui'.")
+        }
+
+        guard case let .string(sessionId) = dict["session_id"], !sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RequestValidationError.invalidEnvelope("Missing or empty 'session_id'.")
+        }
+
+        let turnId = try decodeOptionalString(dict["turn_id"], field: "turn_id")
+        let workerId = try decodeOptionalString(dict["worker_id"], field: "worker_id")
+        let leaseId = try decodeOptionalString(dict["lease_id"], field: "lease_id")
+
+        guard let paramsVal = dict["params"], case .object = paramsVal else {
+            throw RequestValidationError.invalidEnvelope("Missing or non-object 'params'.")
+        }
+
+        return RequestEnvelope(
+            proto: Int(protoInt),
+            requestId: requestId,
+            invocationSource: invocationSource,
+            sessionId: sessionId,
+            turnId: turnId,
+            workerId: workerId,
+            leaseId: leaseId,
+            params: paramsVal
+        )
+    }
+
+    private static func decodeOptionalString(_ val: JSONValue?, field: String) throws -> String? {
+        guard let val else { return nil }
+        switch val {
+        case .null:
+            return nil
+        case let .string(s):
+            return s
+        default:
+            throw RequestValidationError.invalidEnvelope("Field '\(field)' must be a string or null.")
+        }
+    }
+}
+
+public enum RequestValidationError: Error, Equatable, Sendable, LocalizedError {
+    case unknownField(String)
+    case unsupportedProto(Int)
+    case invalidEnvelope(String)
+    case invalidParams(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .unknownField(field):
+            return "Unknown field '\(field)'."
+        case let .unsupportedProto(v):
+            return "Unsupported protocol version \(v); expected \(ComputerProtocol.version)."
+        case let .invalidEnvelope(msg):
+            return msg
+        case let .invalidParams(msg):
+            return msg
+        }
+    }
+}
+
+public struct WireError: Codable, Equatable, Sendable {
+    public let code: String
+    public let message: String
+    public let retryable: Bool
+    public let details: [String: JSONValue]
+
+    public init(code: String, message: String, retryable: Bool = false, details: [String: JSONValue] = [:]) {
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+        self.details = details
+    }
+}
+
+public struct SuccessResponse<ResultPayload: Encodable & Sendable>: Encodable, Sendable {
+    public let proto: Int
+    public let instanceId: String
+    public let requestId: String
+    public let ok: Bool
+    public let result: ResultPayload
+
+    enum CodingKeys: String, CodingKey {
+        case proto
+        case instanceId = "instance_id"
+        case requestId = "request_id"
+        case ok
+        case result
+    }
+
+    public init(proto: Int = ComputerProtocol.version, instanceId: String, requestId: String, result: ResultPayload) {
+        self.proto = proto
+        self.instanceId = instanceId
+        self.requestId = requestId
+        self.ok = true
+        self.result = result
+    }
+}
+
+extension SuccessResponse: Decodable where ResultPayload: Decodable {}
+
+public struct ErrorResponse: Codable, Equatable, Sendable {
+    public let proto: Int
+    public let instanceId: String
+    public let requestId: String
+    public let ok: Bool
+    public let error: WireError
+
+    enum CodingKeys: String, CodingKey {
+        case proto
+        case instanceId = "instance_id"
+        case requestId = "request_id"
+        case ok
+        case error
+    }
+
+    public init(proto: Int = ComputerProtocol.version, instanceId: String, requestId: String, error: WireError) {
+        self.proto = proto
+        self.instanceId = instanceId
+        self.requestId = requestId
+        self.ok = false
+        self.error = error
+    }
+}
+
+public typealias ErrorBody = WireError
+public typealias SuccessEnvelope<T: Encodable & Sendable> = SuccessResponse<T>
+public typealias ErrorEnvelope = ErrorResponse
+public typealias Display = DisplayInfo
+public typealias PermissionsSnapshot = PermissionsStatus
+public typealias App = AppInfo
+public typealias AppWindowInfo = WindowInfo
+public typealias CapturedFrame = FramePayload
+public typealias ActionReceipt = Receipt
+public typealias WaitCondition = WaitUntilCondition
+
+/// Bare JSON returned by `GET /health` (no envelope).
+public struct HealthResponse: Codable, Equatable, Sendable {
+    public let proto: Int
+    public let ok: Bool
+    public let host: String
+    public let instanceId: String
+    public let ready: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case proto
+        case ok
+        case host
+        case instanceId = "instance_id"
+        case ready
+    }
+
+    public init(instanceId: String, ready: Bool = true) {
+        self.proto = ComputerProtocol.version
+        self.ok = true
+        self.host = ComputerProtocol.hostName
+        self.instanceId = instanceId
+        self.ready = ready
+    }
+}
+
+public struct DiscoveryRecord: Codable, Equatable, Sendable {
+    public let host: String
+    public let proto: Int
+    public let instanceId: String
+    public let pid: Int32
+    public let port: UInt16
+    public let sessionKey: String
+    public let platform: String
+    public let arch: String
+    public let appVersion: String
+    public let bundleId: String
+    public let startedAt: Double
+    public let heartbeatAt: Double
+    public let capabilities: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case host
+        case proto
+        case instanceId = "instance_id"
+        case pid
+        case port
+        case sessionKey = "session_key"
+        case platform
+        case arch
+        case appVersion = "app_version"
+        case bundleId = "bundle_id"
+        case startedAt = "started_at"
+        case heartbeatAt = "heartbeat_at"
+        case capabilities
+    }
+
+    public init(
+        instanceId: String,
+        pid: Int32,
+        port: UInt16,
+        sessionKey: String,
+        platform: String = "darwin",
+        arch: String = Self.currentArch,
+        appVersion: String = ComputerProtocol.defaultAppVersion,
+        bundleId: String = ComputerProtocol.bundleID,
+        startedAt: Double,
+        heartbeatAt: Double,
+        capabilities: [String] = ComputerProtocol.defaultCapabilities
+    ) {
+        self.host = ComputerProtocol.hostName
+        self.proto = ComputerProtocol.version
+        self.instanceId = instanceId
+        self.pid = pid
+        self.port = port
+        self.sessionKey = sessionKey
+        self.platform = platform
+        self.arch = arch
+        self.appVersion = appVersion
+        self.bundleId = bundleId
+        self.startedAt = startedAt
+        self.heartbeatAt = heartbeatAt
+        self.capabilities = capabilities
+    }
+
+    public static var currentArch: String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x64"
+        #else
+        return "unknown"
+        #endif
+    }
+
+    public func withHeartbeat(_ newHeartbeatAt: Double) -> DiscoveryRecord {
+        DiscoveryRecord(
+            instanceId: instanceId,
+            pid: pid,
+            port: port,
+            sessionKey: sessionKey,
+            platform: platform,
+            arch: arch,
+            appVersion: appVersion,
+            bundleId: bundleId,
+            startedAt: startedAt,
+            heartbeatAt: newHeartbeatAt,
+            capabilities: capabilities
+        )
+    }
+}
+
+// MARK: - Lease Shapes
+
+public enum LeaseMode: String, Codable, Equatable, Sendable {
+    case input
+    case stream
+}
+
+public enum LeaseState: String, Codable, Equatable, Sendable {
+    case active
+    case released
+    case expired
+    case interrupted = "user_interrupted"
+}
+
+public struct LeaseInfo: Codable, Equatable, Sendable {
+    public let leaseId: String
+    public let mode: LeaseMode
+    public let sessionId: String
+    public let turnId: String?
+    public let workerId: String?
+    public let target: Target
+    public let acquiredAt: Double
+    public let expiresAt: Double
+    public let ttlSeconds: Int
+    public let state: LeaseState
+
+    enum CodingKeys: String, CodingKey {
+        case leaseId = "lease_id"
+        case mode
+        case sessionId = "session_id"
+        case turnId = "turn_id"
+        case workerId = "worker_id"
+        case target
+        case acquiredAt = "acquired_at"
+        case expiresAt = "expires_at"
+        case ttlSeconds = "ttl_s"
+        case state
+    }
+
+    public init(
+        leaseId: String,
+        mode: LeaseMode,
+        sessionId: String,
+        turnId: String?,
+        workerId: String? = nil,
+        target: Target,
+        acquiredAt: Double,
+        expiresAt: Double,
+        ttlSeconds: Int,
+        state: LeaseState = .active
+    ) {
+        self.leaseId = leaseId
+        self.mode = mode
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.workerId = workerId
+        self.target = target
+        self.acquiredAt = acquiredAt
+        self.expiresAt = expiresAt
+        self.ttlSeconds = ttlSeconds
+        self.state = state
+    }
+}
+
+// MARK: - Action Union
+
+public enum MouseButton: String, Codable, Equatable, Sendable {
+    case left
+    case right
+    case middle
+}
+
+public enum SettleMode: String, Codable, Equatable, Sendable {
+    case none
+    case change
+    case idle
+}
+
+public enum AXOperation: String, Codable, Equatable, Sendable {
+    case press
+    case setValue = "set_value"
+    case focus
+    case showMenu = "show_menu"
+    case raise
+}
+
+public enum WaitUntilCondition: String, Codable, Equatable, Sendable {
+    case axChange = "ax_change"
+    case windowTitle = "window_title"
+    case elementPresent = "element_present"
+}
+
+public enum ComputerAction: Decodable, Equatable, Sendable {
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        self = try Self.decode(from: value)
+    }
+
+    case click(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case doubleClick(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case drag(
+        observationId: String,
+        frameId: String,
+        startX: Int,
+        startY: Int,
+        endX: Int,
+        endY: Int,
+        button: MouseButton,
+        durationMs: Int,
+        modifiers: [String]
+    )
+    case scroll(
+        observationId: String,
+        frameId: String,
+        x: Int,
+        y: Int,
+        deltaX: Int,
+        deltaY: Int,
+        modifiers: [String]
+    )
+    case type(observationId: String, text: String)
+    case key(observationId: String, keys: [String])
+    case pasteText(observationId: String, text: String, keys: [String], clipboardPolicy: String)
+    case wait(observationId: String, durationMs: Int)
+    case axAction(observationId: String, ref: String, axOp: AXOperation, value: String?)
+    case waitUntil(observationId: String, until: WaitUntilCondition, match: String?, timeoutMs: Int)
+
+    public var kind: String {
+        switch self {
+        case .click: return "click"
+        case .doubleClick: return "double_click"
+        case .drag: return "drag"
+        case .scroll: return "scroll"
+        case .type: return "type"
+        case .key: return "key"
+        case .pasteText: return "paste_text"
+        case .wait: return "wait"
+        case .axAction: return "ax_action"
+        case .waitUntil: return "wait_until"
+        }
+    }
+
+    public var observationId: String {
+        switch self {
+        case let .click(obs, _, _, _, _, _),
+             let .doubleClick(obs, _, _, _, _, _),
+             let .drag(obs, _, _, _, _, _, _, _, _),
+             let .scroll(obs, _, _, _, _, _, _),
+             let .type(obs, _),
+             let .key(obs, _),
+             let .pasteText(obs, _, _, _),
+             let .wait(obs, _),
+             let .axAction(obs, _, _, _),
+             let .waitUntil(obs, _, _, _):
+            return obs
+        }
+    }
+
+    public var isKeyboardInput: Bool {
+        switch self {
+        case .type, .key, .pasteText:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public static func decode(from value: JSONValue) throws -> ComputerAction {
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("Action must be a JSON object.")
+        }
+        guard case let .string(kind) = dict["kind"] else {
+            throw RequestValidationError.invalidParams("Action missing string 'kind'.")
+        }
+        guard case let .string(observationId) = dict["observation_id"], !observationId.isEmpty else {
+            throw RequestValidationError.invalidParams("Action '\(kind)' missing non-empty 'observation_id'.")
+        }
+
+        func requireFrameId() throws -> String {
+            guard case let .string(fid) = dict["frame_id"], !fid.isEmpty else {
+                throw RequestValidationError.invalidParams("Pointer action '\(kind)' requires non-empty 'frame_id'.")
+            }
+            return fid
+        }
+
+        func requireInt(_ key: String) throws -> Int {
+            guard case let .int(v) = dict[key] else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' requires integer '\(key)'.")
+            }
+            return Int(v)
+        }
+
+        func optionalInt(_ key: String, default defaultValue: Int) throws -> Int {
+            guard let v = dict[key], v != .null else { return defaultValue }
+            guard case let .int(i) = v else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' field '\(key)' must be an integer.")
+            }
+            return Int(i)
+        }
+
+        func optionalButton(default defaultValue: MouseButton = .left, allowed: Set<MouseButton> = [.left, .right, .middle]) throws -> MouseButton {
+            guard let v = dict["button"], v != .null else { return defaultValue }
+            guard case let .string(raw) = v, let btn = MouseButton(rawValue: raw), allowed.contains(btn) else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' has invalid 'button'.")
+            }
+            return btn
+        }
+
+        func optionalModifiers() throws -> [String] {
+            guard let v = dict["modifiers"], v != .null else { return [] }
+            guard case let .array(arr) = v else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' field 'modifiers' must be an array.")
+            }
+            var rawMods: [String] = []
+            for item in arr {
+                guard case let .string(s) = item else {
+                    throw RequestValidationError.invalidParams("Action '\(kind)' modifiers must be strings.")
+                }
+                rawMods.append(s)
+            }
+            return try CanonicalKeys.normalizeModifiers(rawMods)
+        }
+
+        func checkAllowedKeys(_ allowed: Set<String>) throws {
+            for k in dict.keys where !allowed.contains(k) {
+                throw RequestValidationError.unknownField("action.\(k)")
+            }
+        }
+
+        switch kind {
+        case "click":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            return .click(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                button: try optionalButton(),
+                modifiers: try optionalModifiers()
+            )
+        case "double_click":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            return .doubleClick(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                button: try optionalButton(default: .left, allowed: [.left]),
+                modifiers: try optionalModifiers()
+            )
+        case "drag":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y", "button", "duration_ms", "modifiers"])
+            let duration = try optionalInt("duration_ms", default: 500)
+            guard (ComputerProtocol.minDragMs...ComputerProtocol.maxDragMs).contains(duration) else {
+                throw RequestValidationError.invalidParams(
+                    "Drag 'duration_ms' must be in \(ComputerProtocol.minDragMs)...\(ComputerProtocol.maxDragMs)."
+                )
+            }
+            return .drag(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                startX: try requireInt("start_x"),
+                startY: try requireInt("start_y"),
+                endX: try requireInt("end_x"),
+                endY: try requireInt("end_y"),
+                button: try optionalButton(),
+                durationMs: duration,
+                modifiers: try optionalModifiers()
+            )
+        case "scroll":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "delta_x", "delta_y", "modifiers"])
+            let dx = try optionalInt("delta_x", default: 0)
+            let dy = try optionalInt("delta_y", default: 0)
+            guard dx != 0 || dy != 0 else {
+                throw RequestValidationError.invalidParams("Scroll requires non-zero 'delta_x' or 'delta_y'.")
+            }
+            return .scroll(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                deltaX: dx,
+                deltaY: dy,
+                modifiers: try optionalModifiers()
+            )
+        case "type":
+            try checkAllowedKeys(["kind", "observation_id", "text"])
+            guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {
+                throw RequestValidationError.invalidParams("Type action requires non-empty 'text' <= \(ComputerProtocol.maxTextLength) chars.")
+            }
+            return .type(observationId: observationId, text: text)
+        case "key":
+            try checkAllowedKeys(["kind", "observation_id", "keys"])
+            guard case let .array(arr) = dict["keys"] else {
+                throw RequestValidationError.invalidParams("Key action requires string array 'keys'.")
+            }
+            let rawKeys = try arr.map { item -> String in
+                guard case let .string(s) = item else {
+                    throw RequestValidationError.invalidParams("Key action 'keys' elements must be strings.")
+                }
+                return s
+            }
+            return .key(observationId: observationId, keys: try CanonicalKeys.normalizeChord(rawKeys))
+        case "paste_text":
+            try checkAllowedKeys(["kind", "observation_id", "text", "keys", "clipboard_policy"])
+            guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {
+                throw RequestValidationError.invalidParams("paste_text requires non-empty 'text'.")
+            }
+            guard case let .string(policy) = dict["clipboard_policy"], policy == "overwrite" else {
+                throw RequestValidationError.invalidParams("paste_text requires clipboard_policy == 'overwrite'.")
+            }
+            guard case let .array(arr) = dict["keys"] else {
+                throw RequestValidationError.invalidParams("paste_text requires string array 'keys'.")
+            }
+            let rawKeys = try arr.map { item -> String in
+                guard case let .string(s) = item else {
+                    throw RequestValidationError.invalidParams("paste_text 'keys' elements must be strings.")
+                }
+                return s
+            }
+            return .pasteText(
+                observationId: observationId,
+                text: text,
+                keys: try CanonicalKeys.normalizeChord(rawKeys),
+                clipboardPolicy: policy
+            )
+        case "wait":
+            try checkAllowedKeys(["kind", "observation_id", "duration_ms"])
+            let ms = try requireInt("duration_ms")
+            guard (0...ComputerProtocol.maxWaitMs).contains(ms) else {
+                throw RequestValidationError.invalidParams("Wait 'duration_ms' must be in 0...\(ComputerProtocol.maxWaitMs).")
+            }
+            return .wait(observationId: observationId, durationMs: ms)
+        case "ax_action":
+            try checkAllowedKeys(["kind", "observation_id", "ref", "ax_op", "value"])
+            guard case let .string(ref) = dict["ref"], Self.isValidAXRef(ref) else {
+                throw RequestValidationError.invalidParams("ax_action requires valid 'ref' matching e1, e2, ... (no '@' prefix).")
+            }
+            guard case let .string(opRaw) = dict["ax_op"], let op = AXOperation(rawValue: opRaw) else {
+                throw RequestValidationError.invalidParams("ax_action requires valid 'ax_op'.")
+            }
+            let val: String?
+            if let v = dict["value"], v != .null {
+                guard case let .string(s) = v else {
+                    throw RequestValidationError.invalidParams("ax_action 'value' must be a string.")
+                }
+                val = s
+            } else {
+                val = nil
+            }
+            if op == .setValue && val == nil {
+                throw RequestValidationError.invalidParams("ax_action 'set_value' requires 'value'.")
+            }
+            return .axAction(observationId: observationId, ref: ref, axOp: op, value: val)
+        case "wait_until":
+            try checkAllowedKeys(["kind", "observation_id", "until", "match", "timeout_ms"])
+            guard case let .string(untilRaw) = dict["until"], let until = WaitUntilCondition(rawValue: untilRaw) else {
+                throw RequestValidationError.invalidParams("wait_until requires valid 'until'.")
+            }
+            let timeoutMs = try requireInt("timeout_ms")
+            guard (1...ComputerProtocol.maxWaitMs).contains(timeoutMs) else {
+                throw RequestValidationError.invalidParams("wait_until 'timeout_ms' must be in 1...\(ComputerProtocol.maxWaitMs).")
+            }
+            let matchStr: String?
+            if let m = dict["match"], m != .null {
+                guard case let .string(s) = m else {
+                    throw RequestValidationError.invalidParams("wait_until 'match' must be a string.")
+                }
+                matchStr = s
+            } else {
+                matchStr = nil
+            }
+            return .waitUntil(observationId: observationId, until: until, match: matchStr, timeoutMs: timeoutMs)
+        default:
+            throw RequestValidationError.invalidParams("Unsupported action kind '\(kind)'.")
+        }
+    }
+
+    public static func isValidAXRef(_ ref: String) -> Bool {
+        guard ref.hasPrefix("e"), ref.count >= 2 else { return false }
+        let suffix = ref.dropFirst()
+        guard let n = Int(suffix), n >= 1, String(n) == suffix else { return false }
+        return true
+    }
+}
+
+// MARK: - Endpoint Params & Results
+
+public struct StatusParams: Codable, Equatable, Sendable {
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/status params must be a JSON object.")
+        }
+        if let firstUnknown = dict.keys.sorted().first {
+            throw RequestValidationError.unknownField("params.\(firstUnknown)")
+        }
+    }
+}
+
+public struct ActParams: Decodable, Equatable, Sendable {
+    public let action: ComputerAction
+    public let settle: SettleMode?
+
+    public init(action: ComputerAction, settle: SettleMode? = nil) {
+        self.action = action
+        self.settle = settle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/act params must be a JSON object.")
+        }
+        for key in dict.keys where key != "action" && key != "settle" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard let actionVal = dict["action"] else {
+            throw RequestValidationError.invalidParams("/act requires 'action'.")
+        }
+        self.action = try ComputerAction.decode(from: actionVal)
+        if let settleVal = dict["settle"], settleVal != .null {
+            guard case let .string(raw) = settleVal, let mode = SettleMode(rawValue: raw) else {
+                throw RequestValidationError.invalidParams("/act 'settle' must be 'none', 'change', or 'idle'.")
+            }
+            self.settle = mode
+        } else {
+            self.settle = nil
+        }
+    }
+}
+
+public struct BatchParams: Decodable, Equatable, Sendable {
+    public let actions: [ComputerAction]
+    public let settle: SettleMode?
+
+    public init(actions: [ComputerAction], settle: SettleMode? = nil) {
+        self.actions = actions
+        self.settle = settle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/batch params must be a JSON object.")
+        }
+        for key in dict.keys where key != "actions" && key != "settle" {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .array(items) = dict["actions"],
+              !items.isEmpty,
+              items.count <= ComputerProtocol.maxBatchSize
+        else {
+            throw RequestValidationError.invalidParams(
+                "/batch requires 'actions' array with 1...\(ComputerProtocol.maxBatchSize) entries."
+            )
+        }
+        self.actions = try items.map { try ComputerAction.decode(from: $0) }
+        if let settleVal = dict["settle"], settleVal != .null {
+            guard case let .string(raw) = settleVal, let mode = SettleMode(rawValue: raw) else {
+                throw RequestValidationError.invalidParams("/batch 'settle' must be 'none', 'change', or 'idle'.")
+            }
+            self.settle = mode
+        } else {
+            self.settle = nil
+        }
+    }
+}
+
+public struct StatusResult: Codable, Equatable, Sendable {
+    public let platform: String
+    public let arch: String
+    public let appVersion: String
+    public let capabilities: [String]
+    public let permissions: PermissionsStatus
+    public let frontmostAppId: String?
+    public let displays: [DisplayInfo]
+    public let activeLease: LeaseInfo?
+    public let listening: Bool
+    public let captureTier: Int
+
+    enum CodingKeys: String, CodingKey {
+        case platform
+        case arch
+        case appVersion = "app_version"
+        case capabilities
+        case permissions
+        case frontmostAppId = "frontmost_app_id"
+        case displays
+        case activeLease = "active_lease"
+        case listening
+        case captureTier = "capture_tier"
+    }
+
+    public init(
+        platform: String = "darwin",
+        arch: String = DiscoveryRecord.currentArch,
+        appVersion: String = ComputerProtocol.defaultAppVersion,
+        capabilities: [String] = ComputerProtocol.defaultCapabilities,
+        permissions: PermissionsStatus,
+        frontmostAppId: String?,
+        displays: [DisplayInfo],
+        activeLease: LeaseInfo?,
+        listening: Bool,
+        captureTier: Int
+    ) {
+        self.platform = platform
+        self.arch = arch
+        self.appVersion = appVersion
+        self.capabilities = capabilities
+        self.permissions = permissions
+        self.frontmostAppId = frontmostAppId
+        self.displays = displays
+        self.activeLease = activeLease
+        self.listening = listening
+        self.captureTier = captureTier
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(arch, forKey: .arch)
+        try c.encode(appVersion, forKey: .appVersion)
+        try c.encode(capabilities, forKey: .capabilities)
+        try c.encode(permissions, forKey: .permissions)
+        try c.encode(frontmostAppId, forKey: .frontmostAppId)
+        try c.encode(displays, forKey: .displays)
+        try c.encode(activeLease, forKey: .activeLease)
+        try c.encode(listening, forKey: .listening)
+        try c.encode(captureTier, forKey: .captureTier)
+    }
+}
+
+public enum AppsOperation: String, Codable, Equatable, Sendable {
+    case list
+    case focus
+    case launch
+}
+
+public struct AppsParams: Codable, Equatable, Sendable {
+    public let operation: AppsOperation
+    public let target: Target?
+
+    public init(operation: AppsOperation, target: Target? = nil) {
+        self.operation = operation
+        self.target = target
+    }
+}
+
+public struct AppsResult: Codable, Equatable, Sendable {
+    public let apps: [AppInfo]
+    public let focusedWindowId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case apps
+        case focusedWindowId = "focused_window_id"
+    }
+
+    public init(apps: [AppInfo], focusedWindowId: String?) {
+        self.apps = apps
+        self.focusedWindowId = focusedWindowId
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(apps, forKey: .apps)
+        try c.encode(focusedWindowId, forKey: .focusedWindowId)
+    }
+}
+
+public enum ObserveMode: String, Codable, Equatable, Sendable {
+    case ax
+    case axDiff = "ax_diff"
+    case windowScreenshot = "window_screenshot"
+    case screenshot
+}
+
+public struct ObserveParams: Codable, Equatable, Sendable {
+    public let target: Target
+    public let mode: ObserveMode
+    public let baseObservationId: String?
+    public let maxDepth: Int?
+    public let lineBudget: Int?
+    public let scale: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case target
+        case mode
+        case baseObservationId = "base_observation_id"
+        case maxDepth = "max_depth"
+        case lineBudget = "line_budget"
+        case scale
+    }
+
+    public init(
+        target: Target,
+        mode: ObserveMode,
+        baseObservationId: String? = nil,
+        maxDepth: Int? = nil,
+        lineBudget: Int? = nil,
+        scale: Double? = nil
+    ) {
+        self.target = target
+        self.mode = mode
+        self.baseObservationId = baseObservationId
+        self.maxDepth = maxDepth
+        self.lineBudget = lineBudget
+        self.scale = scale
+    }
+}
+
+public struct FramePayload: Codable, Equatable, Sendable {
+    public let frameId: String
+    public let mediaType: String
+    public let geometry: FrameGeometry
+    public let windowBounds: Rect
+    public let sha256: String
+    public let byteCount: Int
+    public let dataBase64: String
+
+    enum CodingKeys: String, CodingKey {
+        case frameId = "frame_id"
+        case mediaType = "media_type"
+        case geometry
+        case windowBounds = "window_bounds"
+        case sha256
+        case byteCount = "byte_count"
+        case dataBase64 = "data_base64"
+    }
+
+    public init(
+        frameId: String,
+        mediaType: String = "image/png",
+        geometry: FrameGeometry,
+        windowBounds: Rect,
+        sha256: String,
+        byteCount: Int,
+        dataBase64: String
+    ) {
+        self.frameId = frameId
+        self.mediaType = mediaType
+        self.geometry = geometry
+        self.windowBounds = windowBounds
+        self.sha256 = sha256
+        self.byteCount = byteCount
+        self.dataBase64 = dataBase64
+    }
+
+    public init(
+        frameId: String,
+        geometry: FrameGeometry,
+        bounds: Rect,
+        mediaType: String = "image/png",
+        sha256: String,
+        byteCount: Int,
+        pngBase64: String
+    ) {
+        self.frameId = frameId
+        self.mediaType = mediaType
+        self.geometry = geometry
+        self.windowBounds = bounds
+        self.sha256 = sha256
+        self.byteCount = byteCount
+        self.dataBase64 = pngBase64
+    }
+}
+
+public struct ObservationResult: Codable, Equatable, Sendable {
+    public let observationId: String
+    public let timestamp: Double
+    public let target: Target
+    public let mode: ObserveMode
+    public let captureTier: Int
+    public let windowBounds: Rect?
+    public let tree: AXTree?
+    public let frame: FramePayload?
+
+    enum CodingKeys: String, CodingKey {
+        case observationId = "observation_id"
+        case timestamp
+        case target
+        case mode
+        case captureTier = "capture_tier"
+        case windowBounds = "window_bounds"
+        case tree
+        case frame
+    }
+
+    public init(
+        observationId: String,
+        timestamp: Double,
+        target: Target,
+        mode: ObserveMode,
+        captureTier: Int,
+        windowBounds: Rect? = nil,
+        tree: AXTree?,
+        frame: FramePayload?
+    ) {
+        self.observationId = observationId
+        self.timestamp = timestamp
+        self.target = target
+        self.mode = mode
+        self.captureTier = captureTier
+        self.windowBounds = windowBounds
+        self.tree = tree
+        self.frame = frame
+    }
+
+    public init(
+        observationId: String,
+        target: Target,
+        mode: ObserveMode,
+        capturedAt: Double,
+        captureTier: Int,
+        windowBounds: Rect? = nil,
+        tree: AXTree?,
+        frame: FramePayload?
+    ) {
+        self.observationId = observationId
+        self.timestamp = capturedAt
+        self.target = target
+        self.mode = mode
+        self.captureTier = captureTier
+        self.windowBounds = windowBounds
+        self.tree = tree
+        self.frame = frame
+    }
+}
+
+public struct Receipt: Codable, Equatable, Sendable {
+    public let kind: String
+    public let observationId: String
+    public let ok: Bool
+    public let elapsedMs: Int
+    public let mappedPoint: PixelPoint?
+    public let settled: Bool
+    public let details: [String: JSONValue]
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case observationId = "observation_id"
+        case ok
+        case elapsedMs = "elapsed_ms"
+        case mappedPoint = "mapped_point"
+        case settled
+        case details
+    }
+
+    public init(
+        kind: String,
+        observationId: String,
+        ok: Bool = true,
+        elapsedMs: Int = 0,
+        mappedPoint: PixelPoint? = nil,
+        settled: Bool = true,
+        details: [String: JSONValue] = [:]
+    ) {
+        self.kind = kind
+        self.observationId = observationId
+        self.ok = ok
+        self.elapsedMs = elapsedMs
+        self.mappedPoint = mappedPoint
+        self.settled = settled
+        self.details = details
+    }
+
+    public init(
+        actionKind: String,
+        observationId: String,
+        ok: Bool = true,
+        elapsedMs: Int = 0,
+        executedAt: Double? = nil,
+        resolvedPoint: PixelPoint? = nil,
+        targetRef: String? = nil,
+        settled: String = "none"
+    ) {
+        var extra: [String: JSONValue] = [:]
+        if let executedAt {
+            extra["executed_at"] = .double(executedAt)
+        }
+        if let targetRef {
+            extra["ref"] = .string(targetRef)
+        }
+        extra["settle"] = .string(settled)
+        self.kind = actionKind
+        self.observationId = observationId
+        self.ok = ok
+        self.elapsedMs = elapsedMs
+        self.mappedPoint = resolvedPoint
+        self.settled = true
+        self.details = extra
+    }
+}
+
+public struct BatchResult: Codable, Equatable, Sendable {
+    public let receipts: [Receipt]
+    public let completed: Int
+    public let failedIndex: Int?
+    public let remaining: Int
+
+    enum CodingKeys: String, CodingKey {
+        case receipts
+        case completed
+        case failedIndex = "failed_index"
+        case remaining
+    }
+
+    public init(receipts: [Receipt], completed: Int, failedIndex: Int?, remaining: Int) {
+        self.receipts = receipts
+        self.completed = completed
+        self.failedIndex = failedIndex
+        self.remaining = remaining
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(receipts, forKey: .receipts)
+        try c.encode(completed, forKey: .completed)
+        try c.encode(failedIndex, forKey: .failedIndex)
+        try c.encode(remaining, forKey: .remaining)
+    }
+}
+
+public enum LeaseOperation: String, Codable, Equatable, Sendable {
+    case acquire
+    case renew
+    case release
+}
+
+public struct LeaseParams: Codable, Equatable, Sendable {
+    public let operation: LeaseOperation
+    public let mode: LeaseMode?
+    public let target: Target?
+    public let ttlSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case operation
+        case mode
+        case target
+        case ttlSeconds = "ttl_s"
+    }
+
+    public init(operation: LeaseOperation, mode: LeaseMode? = nil, target: Target? = nil, ttlSeconds: Int? = nil) {
+        self.operation = operation
+        self.mode = mode
+        self.target = target
+        self.ttlSeconds = ttlSeconds
+    }
+}
+
+public struct LeaseResult: Codable, Equatable, Sendable {
+    public let leaseId: String
+    public let lease: LeaseInfo?
+
+    enum CodingKeys: String, CodingKey {
+        case leaseId = "lease_id"
+        case lease
+    }
+
+    public init(leaseId: String, lease: LeaseInfo?) {
+        self.leaseId = leaseId
+        self.lease = lease
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(leaseId, forKey: .leaseId)
+        try c.encode(lease, forKey: .lease)
+    }
+}
+
+public struct PermissionsGuideParams: Codable, Equatable, Sendable {
+    public let permission: PermissionKind
+    public let open: Bool
+
+    public init(permission: PermissionKind, open: Bool) {
+        self.permission = permission
+        self.open = open
+    }
+}
+
+public struct PermissionsGuideResult: Codable, Equatable, Sendable {
+    public let permission: PermissionKind
+    public let state: PermissionState
+    public let opened: Bool
+    public let restartRequired: Bool
+    public let instructions: String
+
+    enum CodingKeys: String, CodingKey {
+        case permission
+        case state
+        case opened
+        case restartRequired = "restart_required"
+        case instructions
+    }
+
+    public init(
+        permission: PermissionKind,
+        state: PermissionState,
+        opened: Bool,
+        restartRequired: Bool,
+        instructions: String
+    ) {
+        self.permission = permission
+        self.state = state
+        self.opened = opened
+        self.restartRequired = restartRequired
+        self.instructions = instructions
+    }
+}
+
+public struct HUDShowParams: Codable, Equatable, Sendable {
+    public let bindingId: String
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+    }
+
+    public init(bindingId: String) {
+        self.bindingId = bindingId
+    }
+}
+
+public struct HUDHideParams: Codable, Equatable, Sendable {
+    public let bindingId: String
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+    }
+
+    public init(bindingId: String) {
+        self.bindingId = bindingId
+    }
+}
+
+public struct HUDDisplayParams: Codable, Equatable, Sendable {
+    public let bindingId: String
+    public let messageId: String
+    public let text: String
+    public let step: String?
+    public let speaking: Bool?
+    public let state: String?
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+        case messageId = "message_id"
+        case text
+        case step
+        case speaking
+        case state
+    }
+
+    public init(
+        bindingId: String,
+        messageId: String,
+        text: String,
+        step: String? = nil,
+        speaking: Bool? = nil,
+        state: String? = nil
+    ) {
+        self.bindingId = bindingId
+        self.messageId = messageId
+        self.text = text
+        self.step = step
+        self.speaking = speaking
+        self.state = state
+    }
+}
+
+public struct HUDVisibilityResult: Codable, Equatable, Sendable {
+    public let visible: Bool
+
+    public init(visible: Bool) {
+        self.visible = visible
+    }
+}
+
+public struct HUDDisplayResult: Codable, Equatable, Sendable {
+    public let displayed: Bool
+
+    public init(displayed: Bool) {
+        self.displayed = displayed
+    }
+}
+
+public struct VoiceToggleParams: Codable, Equatable, Sendable {
+    public let enabled: Bool
+    public let bindingId: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case bindingId = "binding_id"
+    }
+
+    public init(enabled: Bool, bindingId: String) {
+        self.enabled = enabled
+        self.bindingId = bindingId
+    }
+}
+
+public struct VoiceToggleResult: Codable, Equatable, Sendable {
+    public let enabled: Bool
+    public let sessionId: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case sessionId = "session_id"
+    }
+
+    public init(enabled: Bool, sessionId: String) {
+        self.enabled = enabled
+        self.sessionId = sessionId
+    }
+}
+
+public struct RestartParams: Codable, Equatable, Sendable {
+    public let reason: String
+
+    public init(reason: String) {
+        self.reason = reason
+    }
+}
+
+public struct RestartResult: Codable, Equatable, Sendable {
+    public let accepted: Bool
+    public let oldInstanceId: String
+
+    enum CodingKeys: String, CodingKey {
+        case accepted
+        case oldInstanceId = "old_instance_id"
+    }
+
+    public init(accepted: Bool, oldInstanceId: String) {
+        self.accepted = accepted
+        self.oldInstanceId = oldInstanceId
+    }
+}

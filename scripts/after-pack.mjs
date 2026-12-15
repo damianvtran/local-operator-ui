@@ -34,6 +34,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { LEGACY_RESOURCE_NAMES } from "./bundled-runtime-layout.mjs";
+import { prepareComputerNative } from "./computer-pack.mjs";
 import { prepareConsoleNative } from "./console-pack.mjs";
 import pruneAfterPack from "./prune-bundled-resources.mjs";
 
@@ -241,18 +242,35 @@ export default async function afterPack(context) {
 	 * early when the resources directory cannot be resolved — so the console step
 	 * must run before that decision rather than inside it.
 	 */
+	const platform = context.electronPlatformName ?? process.platform;
+
 	prepareConsoleNative({
 		appOutDir: context.appOutDir,
 		productFilename,
 		arch: context.arch,
-		platform: context.electronPlatformName ?? process.platform,
+		platform,
+		log: (line) => console.log(line),
+	});
+
+	/*
+	 * Local Operator Computer native companion (macOS Swift `.app` under
+	 * `Contents/Helpers/`, Windows/Linux Rust binary under `resources/computer/`).
+	 * Runs across ALL platforms before code signing so `scripts/computer-sign.mjs`
+	 * seals the macOS companion with its minimal hardened entitlements.
+	 */
+	prepareComputerNative({
+		appOutDir: context.appOutDir,
+		productFilename,
+		arch: context.arch,
+		platform,
+		appVersion: context.packager?.appInfo?.version ?? "0.1.0",
 		log: (line) => console.log(line),
 	});
 
 	const stamped = stampBundleIcons({
 		appOutDir: context.appOutDir,
 		productFilename,
-		platform: context.electronPlatformName ?? process.platform,
+		platform,
 	});
 	if (stamped.stamped.length > 0) {
 		console.log(
@@ -267,7 +285,6 @@ export default async function afterPack(context) {
 	// exists to keep them out; on Windows and Linux `python`/`python_aarch64` are
 	// the LIVE names their copy lists write, so refusing them there would fail a
 	// build over the very layout those platforms are supposed to have.
-	const platform = context.electronPlatformName ?? process.platform;
 	if (platform !== "darwin") return pruned;
 
 	const surviving = [];

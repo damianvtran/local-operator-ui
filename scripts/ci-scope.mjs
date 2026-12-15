@@ -282,6 +282,7 @@ export const KNOWN_LIVE_PREFIXES = [
 	"scripts/",
 	"build/",
 	"resources/",
+	"native/",
 ];
 
 /** The table's `tsconfig*.json`. */
@@ -459,7 +460,11 @@ const PARITY_MODEL_PREFIX = "src/renderer/src/features/chat/canonical/";
  * `.github/**` edit (`CAT_CI`), and any non-bump `package.json`/lockfile edit
  * all set `release_contracts = true`.
  */
-export const RELEASE_CONTRACT_PREFIXES = ["scripts/vite-plugins/", "build/"];
+export const RELEASE_CONTRACT_PREFIXES = [
+	"scripts/vite-plugins/",
+	"build/",
+	"native/",
+];
 
 export const RELEASE_CONTRACT_EXACT = new Set([
 	"electron.vite.config.js",
@@ -468,7 +473,7 @@ export const RELEASE_CONTRACT_EXACT = new Set([
 ]);
 
 export const RELEASE_CONTRACT_SCRIPT_RE =
-	/^scripts\/(?:ci-scope|version-bump-guard|test-version-bump-guard|validate-release|test-validate-release|test-release-safety|test-publish-workflow|release-state|release-baseline|release-candidate|upload-release|mac-build-arch|merge-update-feed|notarize|verify-macos-artifacts|render-mac-entitlements|macos-entitlement-policy|check-packaged-closure|verify-bundled-uv|appimage-update-info|native-bytecode-artifact|check-build-env|entry-point|require-report|require-notarized-dmg|desktop-suite-checkpoints|desktop-suite-step|desktop-test-|merge-gate|native-scope|affected-tests|apply-release-bump|incumbent-|signed-update-|verify-signed-update)/;
+	/^scripts\/(?:ci-scope|version-bump-guard|test-version-bump-guard|validate-release|test-validate-release|test-release-safety|test-publish-workflow|release-state|release-baseline|release-candidate|upload-release|mac-build-arch|merge-update-feed|notarize|verify-macos-artifacts|render-mac-entitlements|macos-entitlement-policy|check-packaged-closure|verify-bundled-uv|appimage-update-info|native-bytecode-artifact|check-build-env|entry-point|require-report|require-notarized-dmg|desktop-suite-checkpoints|desktop-suite-step|desktop-test-|merge-gate|native-scope|affected-tests|apply-release-bump|incumbent-|signed-update-|verify-signed-update|computer-|verify-computer-companion)/;
 
 export function isReleaseContractPath(path) {
 	const p = normalise(path);
@@ -680,6 +685,7 @@ export const JOB_COMMANDS = {
 		"node --test scripts/appimage-update-info.test.mjs",
 		"node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs",
 		"node --test scripts/upload-release.test.mjs",
+		"node --test scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs scripts/computer-host.test.mjs",
 		'bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs',
 	],
 	// The guard list, not the suite: a pull request's unit evidence is the

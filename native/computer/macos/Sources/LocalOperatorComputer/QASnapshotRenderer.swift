@@ -1,0 +1,516 @@
+import AppKit
+import Foundation
+import ComputerCore
+
+/// Deterministic offscreen PNG snapshot renderer (`--render-qa-snapshots <dir>`)
+/// for Wave 1 visual QA without creating visible windows or stealing focus.
+///
+/// Renders actual AppKit views (`PillRowView`, `ResponseCardContentView`,
+/// `SystemSettingsAccessoryContentView`, `PermissionGuideArrowView`) at 2× Retina scale
+/// over controlled dark, light, and busy backdrops so contrast, pixel geometry,
+/// brand motif masking, and layout alignment can be inspected directly.
+@MainActor
+public final class QASnapshotRenderer {
+    public struct RenderedArtifact: Codable, Sendable {
+        public let filename: String
+        public let logicalWidth: Int
+        public let logicalHeight: Int
+        public let pixelWidth: Int
+        public let pixelHeight: Int
+        public let scale: Int
+        public let description: String
+    }
+
+    public static func renderAll(to outputDir: URL) throws -> [RenderedArtifact] {
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        var artifacts: [RenderedArtifact] = []
+
+        // 1. Pill — Idle (Dark & Light backdrops)
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-idle-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .off,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            description: "Liquid Glass Pill (352×40, radius 20) in Idle state over dark backdrop"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-idle-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .off,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            description: "Liquid Glass Pill (352×40, radius 20) in Idle state over light backdrop"
+        ))
+
+        // 2. Pill — Listening (Dark & Light backdrops)
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-listening-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            description: "Liquid Glass Pill in Listening state (live #85DBFF tint, mic.fill, 36% figure)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-listening-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            description: "Liquid Glass Pill in Listening state over light backdrop (live #006780 tint)"
+        ))
+
+        // 3. Pill — Speech detected (44% live motif + waveform + partial)
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-speech-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: "Open Calendar and check tomorrow…",
+            draft: nil,
+            description: "Liquid Glass Pill in Speech Detected state (waveform, 44% live motif, partial text)"
+        ))
+
+        // 4. Pill — Thinking / Acting (Stop button appears at 276,4; input contracts to 232; mic stays truthful)
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-thinking-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: "Step 3 · Opening Calendar"),
+            partialSpeech: nil,
+            draft: nil,
+            description: "Liquid Glass Pill in Thinking state (Stop button at x=276, input=232pt, truthful mic.fill)"
+        ))
+
+        // 5. Pill + Direct Response Card (Dark backdrop, Light backdrop, Busy backdrop)
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-dark-backdrop.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .off,
+            taskState: .idle,
+            cardText: "Booked 10:00 AM sync with Alex and sent the invite.",
+            cardStep: nil,
+            speaking: false,
+            description: "Pill + 8pt gap + Direct Response Card (#0D0E11@90%, white 14pt) on dark backdrop"
+        ))
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-light-backdrop.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .off,
+            taskState: .speaking,
+            cardText: "I found three matching invoices in Mail and exported the Q4 summary to Desktop.",
+            cardStep: "Step 3 · Exporting PDF",
+            speaking: true,
+            description: "Pill + 8pt gap + Direct Response Card (speaking + step line) on light backdrop"
+        ))
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-busy-backdrop.png",
+            appearance: .darkAqua,
+            backdrop: .busy,
+            micState: .listening,
+            taskState: .thinking(step: "Step 2 · Reading Messages"),
+            cardText: "Paused. Enter a new instruction to resume.",
+            cardStep: nil,
+            speaking: false,
+            description: "Pill + Direct Response Card contrast validation on high-contrast busy backdrop"
+        ))
+
+        // 6. Drag-to-System-Settings Accessory Window (Accessibility pending, Screen Recording pending, Granted)
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-accessibility-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .accessibility,
+            state: .pending(statusHint: nil),
+            showArrow: true,
+            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (dark)"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-accessibility-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            step: .accessibility,
+            state: .pending(statusHint: nil),
+            showArrow: true,
+            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (light)"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-screen-recording-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .screenRecording,
+            state: .restartingForTCC,
+            showArrow: false,
+            description: "SystemSettingsAccessoryWindow Screen Recording TCC restart notice (dark)"
+        ))
+        artifacts.append(try renderOnboardingSnapshot(
+            to: outputDir,
+            filename: "onboarding-accessibility-granted-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            step: .accessibility,
+            state: .granted,
+            showArrow: false,
+            description: "SystemSettingsAccessoryWindow Accessibility granted state (dark)"
+        ))
+
+        // Write manifest.json for automated QA inspection.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let manifestData = try encoder.encode(artifacts)
+        try manifestData.write(to: outputDir.appendingPathComponent("manifest.json"), options: .atomic)
+
+        return artifacts
+    }
+
+    private enum BackdropStyle {
+        case dark
+        case light
+        case busy
+    }
+
+    private static func renderPillSnapshot(
+        to dir: URL,
+        filename: String,
+        appearance name: NSAppearance.Name,
+        backdrop: BackdropStyle,
+        micState: MicCaptureState,
+        taskState: PillTaskState,
+        partialSpeech: String?,
+        draft: String?,
+        description: String
+    ) throws -> RenderedArtifact {
+        let canvasSize = NSSize(width: 432, height: 120)
+        let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
+        let pillRect = NSRect(x: 40, y: 40, width: 352, height: 40)
+
+        let png = try renderCanvas(size: canvasSize, scale: 2, appearance: appearance, backdrop: backdrop) { container in
+            let cardBg = makeSurfaceContainer(frame: pillRect, cornerRadius: 20, appearance: appearance)
+            let row = PillRowView(frame: NSRect(origin: .zero, size: pillRect.size))
+            row.appearance = appearance
+            if let draft {
+                row.inputField.stringValue = draft
+            }
+            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+            row.layoutSubtreeIfNeeded()
+            cardBg.addSubview(row)
+            container.addSubview(cardBg)
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(canvasSize.width),
+            logicalHeight: Int(canvasSize.height),
+            pixelWidth: Int(canvasSize.width) * 2,
+            pixelHeight: Int(canvasSize.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func renderPillAndCardSnapshot(
+        to dir: URL,
+        filename: String,
+        appearance name: NSAppearance.Name,
+        backdrop: BackdropStyle,
+        micState: MicCaptureState,
+        taskState: PillTaskState,
+        cardText: String,
+        cardStep: String?,
+        speaking: Bool,
+        description: String
+    ) throws -> RenderedArtifact {
+        let cardHeight = ResponseCardContentView.computeHeight(
+            width: 352,
+            text: cardText,
+            step: cardStep,
+            speaking: speaking
+        )
+        let canvasHeight = 40 + 40 + 8 + cardHeight + 40
+        let canvasSize = NSSize(width: 432, height: canvasHeight)
+        let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
+
+        // Flipped canvas: pill at y=40, 8pt gap, card at y=88.
+        let pillRect = NSRect(x: 40, y: 40, width: 352, height: 40)
+        let cardRect = NSRect(x: 40, y: 40 + 40 + 8, width: 352, height: cardHeight)
+
+        let png = try renderCanvas(size: canvasSize, scale: 2, appearance: appearance, backdrop: backdrop) { container in
+            let pillSurface = makeSurfaceContainer(frame: pillRect, cornerRadius: 20, appearance: appearance)
+            let row = PillRowView(frame: NSRect(origin: .zero, size: pillRect.size))
+            row.appearance = appearance
+            row.update(micState: micState, taskState: taskState, partialSpeech: nil)
+            row.layoutSubtreeIfNeeded()
+            pillSurface.addSubview(row)
+            container.addSubview(pillSurface)
+
+            let cardView = ResponseCardContentView(frame: cardRect, forceOpaque: false)
+            cardView.appearance = appearance
+            cardView.configure(text: cardText, step: cardStep, speaking: speaking, forceOpaque: false)
+            container.addSubview(cardView)
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(canvasSize.width),
+            logicalHeight: Int(canvasSize.height),
+            pixelWidth: Int(canvasSize.width) * 2,
+            pixelHeight: Int(canvasSize.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func renderOnboardingSnapshot(
+        to dir: URL,
+        filename: String,
+        appearance name: NSAppearance.Name,
+        backdrop: BackdropStyle,
+        step: OnboardingStep,
+        state: OnboardingStepDisplayState,
+        showArrow: Bool,
+        description: String
+    ) throws -> RenderedArtifact {
+        let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
+        let content = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        content.appearance = appearance
+        let height = content.configure(step: step, state: state)
+        content.frame = NSRect(x: 0, y: 0, width: 304, height: height)
+
+        // Include simulated System Settings edge on the left + 24pt gap (with 16×16 guide arrow) + 304×height accessory panel.
+        let canvasSize = NSSize(width: 440, height: max(324, height + 80))
+        let settingsMockRect = NSRect(x: 24, y: 24, width: 64, height: canvasSize.height - 48)
+        let arrowRect = NSRect(x: 88 + 4, y: 40 + 96 + 24, width: 16, height: 16) // Centered in 24pt gap beside drag tile
+        let panelRect = NSRect(x: 88 + 24, y: 40, width: 304, height: height)
+
+        let png = try renderCanvas(size: canvasSize, scale: 2, appearance: appearance, backdrop: backdrop) { container in
+            // Subtle mock edge of System Settings window so the 24pt gap and arrow alignment are visible.
+            let settingsMock = MockSettingsEdgeView(frame: settingsMockRect, isDark: name == .darkAqua)
+            container.addSubview(settingsMock)
+
+            if showArrow {
+                let arrow = PermissionGuideArrowView(frame: arrowRect)
+                arrow.appearance = appearance
+                arrow.configure(direction: .left)
+                container.addSubview(arrow)
+            }
+
+            let panelSurface = makeSurfaceContainer(frame: panelRect, cornerRadius: 16, appearance: appearance)
+            content.frame = NSRect(origin: .zero, size: panelRect.size)
+            content.layoutSubtreeIfNeeded()
+            panelSurface.addSubview(content)
+            container.addSubview(panelSurface)
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(canvasSize.width),
+            logicalHeight: Int(canvasSize.height),
+            pixelWidth: Int(canvasSize.width) * 2,
+            pixelHeight: Int(canvasSize.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func makeSurfaceContainer(
+        frame: NSRect,
+        cornerRadius: CGFloat,
+        appearance: NSAppearance
+    ) -> NSView {
+        // Offscreen bitmap captures cannot sample the live desktop compositor behind NSVisualEffectView/NSGlassEffectView,
+        // so we render a frosted translucent surface matching the exact spec solid/glass tokens + 1px inner hairline.
+        let view = FrostedOffscreenSurfaceView(frame: frame, cornerRadius: cornerRadius, appearance: appearance)
+        view.appearance = appearance
+        return view
+    }
+
+    private static func renderCanvas(
+        size: NSSize,
+        scale: Int,
+        appearance: NSAppearance,
+        backdrop: BackdropStyle,
+        build: (NSView) -> Void
+    ) throws -> Data {
+        let root = FlippedBackdropView(frame: NSRect(origin: .zero, size: size), backdrop: backdrop)
+        root.appearance = appearance
+        build(root)
+        root.layoutSubtreeIfNeeded()
+
+        let pixelW = Int(size.width) * scale
+        let pixelH = Int(size.height) * scale
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw NSError(domain: "QASnapshotRenderer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create bitmap rep"])
+        }
+        rep.size = size
+
+        appearance.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                root.displayIgnoringOpacity(root.bounds, in: ctx)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "QASnapshotRenderer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+        }
+        return pngData
+    }
+
+    // MARK: - Offscreen Drawing Helpers
+
+    private final class FlippedBackdropView: NSView {
+        private let backdrop: BackdropStyle
+        override var isFlipped: Bool { true }
+
+        init(frame: NSRect, backdrop: BackdropStyle) {
+            self.backdrop = backdrop
+            super.init(frame: frame)
+            wantsLayer = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func draw(_ dirtyRect: NSRect) {
+            switch backdrop {
+            case .dark:
+                let grad = NSGradient(
+                    starting: HUDPalette.hex(0x0E1117),
+                    ending: HUDPalette.hex(0x1B2230)
+                )
+                grad?.draw(in: bounds, angle: 135)
+            case .light:
+                let grad = NSGradient(
+                    starting: HUDPalette.hex(0xF8FAFC),
+                    ending: HUDPalette.hex(0xDFE6F0)
+                )
+                grad?.draw(in: bounds, angle: 135)
+            case .busy:
+                // High-contrast checkerboard / diagonal stripes to stress-test card contrast.
+                let stripeW: CGFloat = 24
+                var x: CGFloat = 0
+                var toggle = false
+                while x < bounds.width {
+                    (toggle ? HUDPalette.hex(0xFFFFFF) : HUDPalette.hex(0x1E293B)).setFill()
+                    NSRect(x: x, y: 0, width: stripeW, height: bounds.height).fill()
+                    x += stripeW
+                    toggle.toggle()
+                }
+            }
+        }
+    }
+
+    private final class FrostedOffscreenSurfaceView: NSView {
+        private let cornerRadius: CGFloat
+        private let tokens: HUDPalette.AppearanceTokens
+        override var isFlipped: Bool { true }
+
+        init(frame: NSRect, cornerRadius: CGFloat, appearance: NSAppearance) {
+            self.cornerRadius = cornerRadius
+            self.tokens = HUDPalette.tokens(for: appearance)
+            super.init(frame: frame)
+            wantsLayer = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(tokens.isDark ? 0.42 : 0.16)
+            shadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadow.shadowBlurRadius = 14
+            shadow.set()
+
+            let path = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
+            tokens.solidGround.withAlphaComponent(tokens.isDark ? 0.84 : 0.88).setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            // Specular inner hairline (1 physical px = 0.5pt at 2x).
+            let inset: CGFloat = 0.25
+            let border = NSBezierPath(
+                roundedRect: bounds.insetBy(dx: inset, dy: inset),
+                xRadius: cornerRadius - inset,
+                yRadius: cornerRadius - inset
+            )
+            border.lineWidth = 0.5
+            tokens.pillInnerHairline.setStroke()
+            border.stroke()
+        }
+    }
+
+    private final class MockSettingsEdgeView: NSView {
+        private let isDark: Bool
+        override var isFlipped: Bool { true }
+
+        init(frame: NSRect, isDark: Bool) {
+            self.isDark = isDark
+            super.init(frame: frame)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let path = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
+            (isDark ? HUDPalette.hex(0x23262D) : HUDPalette.hex(0xFFFFFF)).setFill()
+            path.fill()
+            (isDark ? HUDPalette.hex(0xFFFFFF, alpha: 0.12) : HUDPalette.hex(0x000000, alpha: 0.10)).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            let label = "System\nSettings" as NSString
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            label.draw(
+                in: NSRect(x: 4, y: bounds.height / 2 - 16, width: bounds.width - 8, height: 32),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+                    .foregroundColor: isDark ? HUDPalette.hex(0x9BA1AE) : HUDPalette.hex(0x646A76),
+                    .paragraphStyle: style,
+                ]
+            )
+        }
+    }
+}

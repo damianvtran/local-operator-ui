@@ -55,6 +55,18 @@ import type {
 	CombinedUpdateTargets,
 } from "../shared/combined-update";
 import {
+	COMPUTER_IPC_CHANNELS,
+	type ComputerCompanionStatus,
+	type ComputerPermissionGuideRequest,
+	type ComputerPermissionGuideResponse,
+	type ComputerShortcutState,
+	type ComputerVoiceToggleRequest,
+	type ComputerVoiceToggleResponse,
+	type ComputerVoiceUtteranceRequest,
+	type ComputerVoiceUtteranceResponse,
+	type ValidateComputerShortcutResult,
+} from "../shared/computer-use";
+import {
 	type DesktopMediaRequest,
 	type DesktopRequest,
 	type DesktopStreamEvent,
@@ -2057,6 +2069,80 @@ const api = {
 		syncClaims: (rev: number, claims: unknown): void => {
 			ipcRenderer.send("recording-shortcut:claims", rev, claims);
 		},
+	},
+
+	/** Local Operator Computer companion Settings & direct-control bridge. */
+	computer: {
+		getStatus: (): Promise<ComputerCompanionStatus> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.status),
+		onStatusChanged: (
+			callback: (status: ComputerCompanionStatus) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, status: unknown) => {
+				if (status !== null && typeof status === "object") {
+					callback(status as ComputerCompanionStatus);
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.statusChanged, handler);
+			return () =>
+				ipcRenderer.removeListener(
+					COMPUTER_IPC_CHANNELS.statusChanged,
+					handler,
+				);
+		},
+		getShortcut: (): Promise<ComputerShortcutState> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.shortcutGet),
+		validateShortcut: (
+			chord: string,
+		): Promise<ValidateComputerShortcutResult> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.shortcutValidate, chord),
+		testShortcut: (
+			timeoutMs?: number,
+		): Promise<{ delivered: boolean; state: ComputerShortcutState }> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.shortcutTest, timeoutMs),
+		saveShortcut: (chord: string): Promise<ComputerShortcutState> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.shortcutSave, chord),
+		onShortcutChanged: (
+			callback: (state: ComputerShortcutState) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, state: unknown) => {
+				if (state !== null && typeof state === "object") {
+					callback(state as ComputerShortcutState);
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.shortcutChanged, handler);
+			return () =>
+				ipcRenderer.removeListener(
+					COMPUTER_IPC_CHANNELS.shortcutChanged,
+					handler,
+				);
+		},
+		openPermissionsGuide: (
+			request: ComputerPermissionGuideRequest,
+		): Promise<ComputerPermissionGuideResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.permissionsGuide, request),
+		toggleVoice: (
+			request: ComputerVoiceToggleRequest,
+		): Promise<ComputerVoiceToggleResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceToggle, request),
+		showHud: (bindingId: string): Promise<{ visible: boolean }> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudShow, bindingId),
+		hideHud: (bindingId: string): Promise<{ visible: boolean }> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudHide, bindingId),
+		displayHud: (payload: {
+			bindingId: string;
+			messageId: string;
+			text: string;
+		}): Promise<{ displayed: boolean }> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudDisplay, payload),
+		restart: (
+			reason?: string,
+		): Promise<{ accepted: boolean; old_instance_id: string }> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.restart, reason),
+		relayVoiceUtterance: (
+			request: ComputerVoiceUtteranceRequest,
+		): Promise<ComputerVoiceUtteranceResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceUtterance, request),
 	},
 
 	/** Opens a native dialog to select a directory */

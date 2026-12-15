@@ -80,6 +80,7 @@ import {
 	finalMetadataChecks,
 	privatePythonSeedCheck,
 } from "./python-artifact-layout.mjs";
+import { computerCompanionCheck } from "./verify-computer-companion.mjs";
 
 const CODESIGN = "/usr/bin/codesign";
 const SPCTL = "/usr/sbin/spctl";
@@ -2134,6 +2135,9 @@ function createCheckApp(run) {
 			// architecture each, so this is the one that would catch a foreign-only
 			// component under a name nobody enumerated.
 			nativeComponentsCheck(path, { run }),
+			// Local Operator Computer companion under Contents/Helpers/ (architecture,
+			// minimal hardened entitlements, and --lo-computer-probe contract).
+			computerCompanionCheck(path, { expectArch: arch, run }),
 			// The four halves of the bundled runtime's weight, each asserted where
 			// the build assembled it: the content nothing imports, the execute bits
 			// that mean nothing in a bundle, the venv bootstrap the pruning must not
@@ -2181,6 +2185,7 @@ function verifySingleItem({
 				privatePythonSeedCheck(path),
 				bundledUvToolCheck(path, { run }),
 				nativeComponentsCheck(path, { run }),
+				computerCompanionCheck(path, { run }),
 				prunedSeedCheck(path),
 				seedModeCheck(path),
 				seedBootstrapCheck(path),

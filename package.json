@@ -128,6 +128,7 @@
     "generate-icons": "node scripts/generate-icons.js",
     "notarize-dmg": "node scripts/notarize-artifacts.mjs",
     "verify-macos-artifacts": "node scripts/verify-macos-artifacts.mjs",
+    "verify-computer-companion": "node scripts/verify-computer-companion.mjs",
     "setup-python": "./scripts/setup-python-resource.sh",
     "setup-python:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-python-resource.ps1",
     "storybook": "storybook dev -p 6006",
@@ -360,6 +361,7 @@
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
+      "sign": "scripts/computer-sign.mjs",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "extendInfo": {
