@@ -2562,7 +2562,7 @@ test("inline todos: many blockers and parallel tasks stay within a six-row previ
 	assert.equal(list().querySelectorAll('[data-todo-focus="live"]').length, 6);
 });
 
-test("inline todos: individual clipped phase and task disclosures keep scroll, focus, and work independent", async (t) => {
+function simulateTodoOverflow(t) {
 	// jsdom has no font layout. Give only the long descriptions overflow; the
 	// shipped renderer still measures, elects and toggles its own controls.
 	for (const [name, measure] of [
@@ -2582,6 +2582,10 @@ test("inline todos: individual clipped phase and task disclosures keep scroll, f
 			else delete proto[name];
 		});
 	}
+}
+
+test("inline todos: individual clipped phase and task disclosures keep scroll, focus, and work independent", async (t) => {
+	simulateTodoOverflow(t);
 	const phase =
 		"Verify regional releases and document rollout checks for all desktop environments";
 	const items = [
@@ -2657,6 +2661,78 @@ test("inline todos: individual clipped phase and task disclosures keep scroll, f
 			.dataset.loLayoutAnchor,
 		anchor,
 	);
+});
+
+test("inline todos: a detached reader keeps the visible line and keyboard focus across live slot handoffs", async (t) => {
+	simulateTodoOverflow(t);
+	const items = Array.from(
+		{ length: 21 },
+		(_, i) =>
+			`Region ${i}: check the release notes and signed desktop build before beginning the rollout`,
+	);
+	const records = [
+		userRecord("reader"),
+		todoRecord("plan", { op: "init", items }),
+	];
+	const foot = [...records, answerRecord("note"), peerRecord("peer")];
+	const mounted = await mount(t, records, { waiting: true });
+	const region = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	const list = () => region.querySelector("[data-inline-todos]");
+	const line = () => planRows(list())[13].querySelector("button");
+	await click(list().querySelector("button"));
+	const original = line();
+	original.focus();
+	await click(original);
+
+	// jsdom has no reversed layout. Moving the list below the prose shifts
+	// every task down 140px at a fixed scrollTop. Geometry belongs to the
+	// *current* slot, including newly mounted rows, not the pressed button.
+	const proto = window.Element.prototype;
+	const rect = proto.getBoundingClientRect;
+	proto.getBoundingClientRect = function () {
+		if (this === region) return { top: 40, bottom: 720 };
+		// Show less is expanded too, and the work slot itself has a layout
+		// anchor outside the list. Neither identifies the reader's open line.
+		if (this.matches("[data-inline-todos] > button"))
+			return { top: 90, bottom: 118 };
+		const row = this.closest("[data-todo-index]");
+		if (!row) return rect.call(this);
+		const shift = row.closest("[data-lo-transcript-foot]") ? 140 : 0;
+		const top =
+			Number(row.dataset.todoIndex) * 30 - 300 + shift - region.scrollTop;
+		return {
+			top,
+			bottom: top + (row.querySelector('[aria-expanded="true"]') ? 118 : 30),
+		};
+	};
+	t.after(() => {
+		proto.getBoundingClientRect = rect;
+	});
+	// A clipped disclosure at the very bottom still owns a visible line,
+	// even without a pre-existing record hold for the pager to retarget.
+	region.scrollTop = -599.5;
+	const y = original.getBoundingClientRect().top;
+	assert.equal(y, 689.5);
+	await mounted.render(foot);
+	assert.notEqual(line(), original);
+	assert.equal(line().getBoundingClientRect().top, y);
+	assert.equal(document.activeElement, line());
+	assert.equal(line().getAttribute("aria-expanded"), "true");
+
+	// The next handoff follows where the reader moved, not the last press.
+	region.scrollTop = -240;
+	const moved = line().getBoundingClientRect().top;
+	const other = document.createElement("button");
+	mounted.container.append(other);
+	other.focus();
+	await mounted.render(records);
+	assert.equal(line().getBoundingClientRect().top, moved);
+	assert.equal(document.activeElement, other);
+	region.scrollTop = 0;
+	await mounted.render(foot);
+	assert.equal(region.scrollTop, 0, "a tail follower stays pinned");
 });
 
 test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {

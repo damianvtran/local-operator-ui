@@ -13,6 +13,7 @@ import {
 	Pause,
 } from "lucide-react";
 import {
+	Component,
 	type ReactNode,
 	type RefObject,
 	createRef,
@@ -34,6 +35,7 @@ import {
 	todoPreview,
 } from "./inline-todo-model";
 import type { TranscriptRecord } from "./transcript-reducer";
+import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 
 type ReadyTodos = {
 	root: RefObject<HTMLElement>;
@@ -310,7 +312,9 @@ function TodoLine({
 	const copy = useRef<HTMLSpanElement>(null);
 	const id = useId();
 	const locale = useI18nLocale();
-	const anchor = `todo:${view.owner}:${position}`;
+	// Position always ends in two fixed fields (phase and task or heading),
+	// so even an owner containing colons keeps its own layout identity.
+	const anchor = ["todo", view.owner, position].join(":");
 	const key = JSON.stringify([anchor, view.live, text]);
 	const open = view.expanded.has(key);
 	const [clipped, setClipped] = useState(false);
@@ -464,6 +468,88 @@ function Task({
 			</TodoLine>
 		</li>
 	);
+}
+
+type LiveTodoSlot = {
+	view: ReadyTodos;
+	inFoot: boolean;
+	layout: ScrollLayoutCoordinator;
+	onHandoff: (button: HTMLButtonElement, top: number) => void;
+};
+
+type TodoHandoff = {
+	focus?: string;
+	open?: { id: string; top: number };
+};
+
+// This boundary stays mounted for the live plan even when its list is in the
+// work slot. Only React's before-mutation phase still has the old line, its
+// actual reading position and focus; layout cleanup may already see new prose.
+export class LiveTodoFoot extends Component<LiveTodoSlot> {
+	getSnapshotBeforeUpdate(previous: LiveTodoSlot) {
+		const { inFoot, layout } = this.props;
+		const root = previous.view.root.current;
+		if (!root || previous.inFoot === inFoot) return null;
+		const active = root.ownerDocument.activeElement;
+		const focus = root.contains(active)
+			? active?.closest<HTMLElement>("[data-lo-layout-anchor]")?.dataset
+					.loLayoutAnchor
+			: undefined;
+		// The top record may be prose that moves independently of the list,
+		// or the pager may have no hold at all. Snapshot a visible disclosure
+		// directly, even if only part of its first line is still on screen.
+		const region = root.closest<HTMLElement>("[data-lo-canonical-transcript]");
+		if (region && region.scrollTop < 0 && !layout.nativeKeyActive?.()) {
+			const { top, bottom } = region.getBoundingClientRect();
+			// Scope the ancestor too: the enclosing work slot has its own
+			// layout anchor, which otherwise also matches Show less.
+			for (const button of root.querySelectorAll(
+				':scope [data-lo-layout-anchor] > button[aria-expanded="true"]',
+			)) {
+				const rect = button.getBoundingClientRect();
+				if (rect.bottom <= top || rect.top >= bottom) continue;
+				const id = button.closest<HTMLElement>("[data-lo-layout-anchor]")
+					?.dataset.loLayoutAnchor;
+				if (id) return { focus, open: { id, top: rect.top } };
+			}
+		}
+		// Otherwise leave the reader's actual passage to the normal transaction.
+		layout.begin();
+		return { focus };
+	}
+
+	componentDidUpdate(
+		_prev: LiveTodoSlot,
+		_state: unknown,
+		snapshot: TodoHandoff | null,
+	) {
+		if (!snapshot) return;
+		this.props.layout.commit();
+		const root = this.props.view.root.current;
+		if (!root) return;
+		const find = (id: string) =>
+			[...root.querySelectorAll<HTMLElement>("[data-lo-layout-anchor]")]
+				.find((line) => line.dataset.loLayoutAnchor === id)
+				?.querySelector("button");
+		const { open, focus } = snapshot;
+		if (open) {
+			const button = find(open.id);
+			if (button?.getAttribute("aria-expanded") === "true")
+				this.props.onHandoff(button, open.top);
+		}
+		if (!focus) return;
+		// Closed lines acquire a button only after the new slot measures
+		// overflow. Wait for that layout pass, never stealing another focus.
+		queueMicrotask(() => {
+			const doc = root.ownerDocument;
+			if (!root.isConnected || doc.activeElement !== doc.body) return;
+			find(focus)?.focus({ preventScroll: true });
+		});
+	}
+
+	render() {
+		return this.props.inFoot ? <InlineTodoList view={this.props.view} /> : null;
+	}
 }
 
 export function InlineTodoList({ view }: { view: ReadyTodos }) {
