@@ -1206,6 +1206,11 @@ export function retainedSentPrompt(
 	for (let i = records.length - 1; i >= 0; i--) {
 		const row = records[i];
 		if (row.kind === "user") return row.id === id ? id : null;
+		// The paint holds raw records. A pane may already have authorized this
+		// exact receipt as its typed reply; it revalidates against projected
+		// user rows on mount, before measuring. Never infer a new send here.
+		if (row.kind === "ask_response" && row.id === id)
+			return row.status === "answered" && !row.secretLost ? id : null;
 	}
 	return null;
 }

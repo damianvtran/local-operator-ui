@@ -5785,7 +5785,10 @@ test("the user's echo rises once; passive rows fade in and assistant parents nev
 		css.indexOf(".lo-transcript-arrival-rise {"),
 	);
 	// 5px, ONE keyframe shared with Team Bridge's message row (design D4).
-	assert.match(frames, /from \{\s*opacity: 0;\s*transform: translateY\(5px\);/);
+	assert.match(
+		frames,
+		/from \{\s*opacity: var\(--lo-message-rise-from, 0\);\s*transform: translateY\(5px\);/,
+	);
 	assert.equal(css.match(/@keyframes [a-z-]*rise\b/g)?.length, 1);
 	assert.doesNotMatch(css, /@keyframes lo-team-bridge-arrival\b/);
 	assert.match(

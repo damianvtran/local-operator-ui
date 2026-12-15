@@ -36,6 +36,12 @@ const listeners = new Set<() => void>();
  * shows.
  */
 export function noteConsentAttention(entryId: string): void {
+	// Selection is sticky for the DOM fallback, but opening the native card is
+	// an explicit action on EVERY click, even after dismissing this same request.
+	// Don't wait for navigation: the destination may already be mounted.
+	if (typeof window !== "undefined") {
+		void window.api?.browser?.openApprovalsCard?.({ entryId });
+	}
 	if (entryId === attention) return;
 	attention = entryId;
 	for (const listener of listeners) listener();

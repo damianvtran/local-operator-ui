@@ -131,6 +131,8 @@ const ENTRY = `
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserSurface } from "./src/renderer/src/features/browser/components/browser-surface";
+import { browserAttentionRows, openBrowserAttention } from "@shared/browser-user-attention";
+import { clearConsentAttention, noteConsentAttention } from "@shared/browser-consent-attention";
 
 const TAB = {
 	tabId: 1,
@@ -240,7 +242,12 @@ export function mount(container, options = {}) {
 			state.pendingConsent = list;
 			notify();
 		},
-		unmount: () => root.unmount(),
+		openRow: (index) => openBrowserAttention(browserAttentionRows(state, Date.now())[index], {
+			target: () => ({ kind: "browser" }),
+			noteConsent: noteConsentAttention,
+			navigate: () => {},
+		}),
+		unmount: () => { root.unmount(); clearConsentAttention(); },
 	};
 }
 `;
@@ -386,6 +393,49 @@ test("the toolbar badge shows the live count and falls when an entry expires on 
 		"the expired entry leaves the badge with no new projection",
 	);
 	handle.unmount();
+});
+
+test("repeated sidebar clicks recall the named card on an already-mounted browser, never toggle or answer it", async () => {
+	const handle = mount(freshContainer(), {
+		pending: [pending("a"), pending("b")],
+	});
+	try {
+		await flush();
+		assert.equal(handle.calls().length, 0, "arrival is not an explicit open");
+		for (let click = 0; click < 2; click++) {
+			await act(async () => handle.openRow(1));
+			await flush();
+		}
+		assert.deepEqual(
+			handle.calls().map(([method, input]) => [method, input?.entryId]),
+			[
+				["openApprovalsCard", "b"],
+				["openApprovalsCard", "b"],
+			],
+		);
+	} finally {
+		handle.unmount();
+	}
+});
+
+test("a cold native open leaves an actionable band and the shield still closes it", async () => {
+	const handle = mount(freshContainer(), {
+		pending: [pending("cold")],
+		card: { available: false, open: true },
+	});
+	try {
+		await flush();
+		const band = q('[data-tour-tag="browser-consent-bar"]');
+		assert.ok(band?.querySelector("button:not(:disabled)"));
+		assert.equal(toolbarButton().getAttribute("aria-expanded"), "true");
+		await click(toolbarButton());
+		assert.deepEqual(
+			handle.calls().map(([method]) => method),
+			["closeApprovalsCard"],
+		);
+	} finally {
+		handle.unmount();
+	}
 });
 
 test("the toolbar control opens the card when something is pending and toggles it closed", async () => {

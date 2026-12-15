@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "Fermer les détails",
 	"ui.notifications.detail.back": "Toutes les notifications",
 	"ui.notifications.detail.open_conversation": "Ouvrir la conversation",
+	"ui.notifications.start_chat": "Nouvelle conversation",
 	"ui.notifications.detail.kind.ask": "Demande",
 	"ui.notifications.detail.kind.update": "Mise à jour",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, one {# mise à jour depuis {time}} many {# de mises à jour depuis {time}} other {# mises à jour depuis {time}}}",

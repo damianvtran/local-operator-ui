@@ -76,6 +76,7 @@ import {
 } from "@shared/api/local-operator/desktop-hooks";
 import { fetchMcpList, mcpKeys } from "@shared/api/local-operator/mcp-list";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import { reportMcpConnections } from "@shared/utils/mcp-connection-warning";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import {
@@ -266,6 +267,19 @@ export function useRunPanelMcpServers({
 	// takes one prop instead of re-deriving the read.
 	const rawServers = query.data?.servers;
 	const rawOperations = query.data?.operations;
+	// The active chat already observes startup and live transitions. Don't turn
+	// a cached answer on navigation, a cold session, or a failed read into news.
+	useEffect(() => {
+		if (enabled && sessionId && query.isFetchedAfterMount && query.isSuccess)
+			reportMcpConnections(queryClient, sessionId, query.data);
+	}, [
+		enabled,
+		sessionId,
+		queryClient,
+		query.isFetchedAfterMount,
+		query.isSuccess,
+		query.data,
+	]);
 	const servers = useMemo(
 		() => deriveMcpServers(rawServers, errors, rawOperations),
 		[rawServers, errors, rawOperations],

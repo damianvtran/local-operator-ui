@@ -70,6 +70,7 @@
 	"ui.notifications.detail.close": "关闭详情",
 	"ui.notifications.detail.back": "全部通知",
 	"ui.notifications.detail.open_conversation": "打开对话",
+	"ui.notifications.start_chat": "开始新对话",
 	"ui.notifications.detail.kind.ask": "请求",
 	"ui.notifications.detail.kind.update": "更新",
 	"ui.notifications.detail.meta.updates_since": "{count, plural, other {自{time}起更新#次}}",

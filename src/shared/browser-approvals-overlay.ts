@@ -86,6 +86,8 @@ export interface ApprovalsCardModel {
 	v: 1;
 	/** Monotonic per controller; every action echoes it. */
 	seq: number;
+	/** One explicit sidebar pick for this seq, independent of keyboard focus. */
+	reveal?: boolean;
 	/** The resolved app locale and direction (UX U2: the card follows the app). */
 	locale: string;
 	dir: "ltr" | "rtl";

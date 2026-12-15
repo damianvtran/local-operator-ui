@@ -240,7 +240,11 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import { extractInlineQuotes, parseReplies } from "../utils/reply-utils";
+import {
+	extractInlineQuotes,
+	parseReplies,
+	quoteSnippet,
+} from "../utils/reply-utils";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
 import { CheckpointRail } from "./checkpoint-rail";
@@ -262,6 +266,7 @@ import {
 	type InlineAskCard,
 	type InlineAskLayout,
 	type InlineAskReveal,
+	type SentAsk,
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
@@ -269,6 +274,7 @@ import type { TodoSpan } from "./inline-todo-model";
 import {
 	InlineTodoList,
 	type InlineTodos,
+	LiveTodoFoot,
 	TodoProgress,
 	useInlineTodos,
 } from "./inline-todos";
@@ -523,11 +529,11 @@ function findMountedAnchorIndex(
  */
 const ROW_BODY_STYLE: MarkdownStyleProps = {
 	fontSize: "var(--text-body)",
-	lineHeight: 1.47,
+	lineHeight: 1.6,
 };
 const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = {
 	fontSize: "var(--text-body-sm)",
-	lineHeight: 1.47,
+	lineHeight: 1.6,
 };
 
 /**
@@ -760,6 +766,7 @@ export type CanonicalTranscriptProps = {
 	inlineAskFeed?: {
 		sessionId: string | null;
 		items: readonly InlineAsk[];
+		sent?: SentAsk;
 		onAnswer?: (request: InlineAskReveal) => void;
 	};
 	gate: PendingDesktopGate | null;
@@ -990,6 +997,8 @@ export type CanonicalTranscriptProps = {
 	agentName?: string | null;
 
 	status: CanonicalTranscriptStatus;
+	/** The opening wait line already reports progress during a brief stream handoff. */
+	deferReconnectNotice?: boolean;
 	/** The published failure state: one product sentence and its action. */
 	failure: SessionFailureNotice | null;
 	/**
@@ -1814,7 +1823,7 @@ const UserRow = memo(function UserRow({
 							className={cn(
 								"relative",
 								/*
-								 * Eight lines of `text-body` at 1.47 is 8 x 22.05 = 176.4px -> 176px (D2);
+								 * Eight lines of `text-body` at 1.6 is 8 x 24.0 = 192px exact (D2);
 								 * `USER_TURN_CLAMP_PX` is the same number, pinned equal by
 								 * `scripts/user-turn-clamp.test.mjs` (Tailwind needs the literal).
 								 *
@@ -1829,7 +1838,7 @@ const UserRow = memo(function UserRow({
 								 * The hidden text stays in the DOM, so selection, copy and
 								 * quoting reach all of it.
 								 */
-								!expanded && "max-h-[176px] overflow-hidden",
+								!expanded && "max-h-[192px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
 							 * attachments above. An alpha mask dissolves the actual ink
@@ -1854,6 +1863,19 @@ const UserRow = memo(function UserRow({
 									    post-`</skill>` request), render any leading quotes as inline
 									    chips above the disclosure. Ordinary user turns render their
 									    quotes inline inside `MarkdownRenderer` below. */}
+								{record.askReply && (
+									<div
+										className="mb-1.5"
+										data-ask-reply={record.askReply.askId}
+										dir="auto"
+									>
+										<QuoteChip
+											mode="inline"
+											snippet={quoteSnippet(record.askReply.question)}
+											fullText={record.askReply.question}
+										/>
+									</div>
+								)}
 								{seal && inlineQuotes.length > 0 && (
 									<div className="mb-1.5 flex flex-wrap gap-1.5">
 										{inlineQuotes.map((quote) => (
@@ -2314,6 +2336,21 @@ const AssistantRow = memo(function AssistantRow({
 	const hasMetaLine = showResponseStamp || hasCaption;
 	const gutterActions = quotable && !hasMetaLine;
 	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
+	// Withhold `data-assistant-kind` while streaming so live prose stays at full
+	// reading ink with zero flash. Key `callsTools` BEFORE `closesTurn` so a
+	// tool-calling message that settles before its tool rows arrive (when
+	// `closesTurn` can momentarily be `true`) already carries
+	// `data-assistant-kind="commentary"` in lockstep with `isMutedCommentary`,
+	// transitioning smoothly to `text-ink-dim` without snapping once tools land.
+	const isMutedCommentary =
+		!record.streaming && record.callsTools === true && !refused;
+	const settledKind = record.streaming
+		? undefined
+		: record.callsTools === true
+			? "commentary"
+			: closesTurn
+				? "answer"
+				: "response";
 	const entryId = forkEntryId(record) ?? undefined;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
@@ -2325,7 +2362,8 @@ const AssistantRow = memo(function AssistantRow({
 			<div
 				ref={turnRef}
 				className={cn(
-					"relative break-words text-ink",
+					"relative break-words transition-colors duration-base ease-out-quart",
+					isMutedCommentary ? "text-ink-dim" : "text-ink",
 					/*
 					 * THE NARROW GUTTER BAND (design round 1, D2; UX U2). Below the wide
 					 * breakpoint the action overlay sits INSIDE the column's trailing
@@ -2356,6 +2394,8 @@ const AssistantRow = memo(function AssistantRow({
 					 */
 					turnAnswerMarkClass(closesTurn, answerRail),
 				)}
+				data-assistant-kind={settledKind}
+				data-lo-refused={refused || undefined}
 				data-turn-answer={closesTurn || undefined}
 				aria-busy={record.streaming || undefined}
 				data-lo-streaming={record.streaming || undefined}
@@ -4284,6 +4324,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	row,
 	sessionCwd,
 	enter = false,
+	openingEcho = false,
 	animateStream = false,
 	isSmallView,
 	scope,
@@ -4338,6 +4379,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	/** Primitive session context keeps memoized rows independent of frontend frames. */
 	sessionCwd?: string | null;
 	enter?: boolean;
+	openingEcho?: boolean;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
 	capable: boolean;
@@ -4489,6 +4531,9 @@ const TranscriptRow = memo(function TranscriptRow({
 		);
 	};
 	const entered = useRef(enter);
+	// Keep the same opacity floor through promotion, even if the receipt
+	// replaces the pending row while its entrance is still running.
+	const enteredAsOpener = useRef(enter && openingEcho);
 	let body: JSX.Element | null;
 	switch (record.kind) {
 		case "user":
@@ -4642,6 +4687,7 @@ const TranscriptRow = memo(function TranscriptRow({
 				// verbatim rather than mapped, so a new record kind is identifiable the day it
 				// exists instead of the day someone remembers to extend a list.
 				data-record-kind={record.kind}
+				data-lo-opening-echo={enteredAsOpener.current ? "" : undefined}
 				/*
 				 * MESSAGE-LEVEL ROWS ARE TAB STOPS; every other line is not. The
 				 * affordance and the focusability are the same fact (a message row is
@@ -5124,6 +5170,7 @@ type UnifiedTranscriptSlotProps =
 			slotKind: "group";
 			entry: GroupEntry;
 			enter: boolean;
+			openingEcho: boolean;
 			animateStream: boolean;
 			isSmallView: boolean;
 			mediaScope: AttachmentScope | null;
@@ -5225,6 +5272,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							key={mountKeyOf(group.row.record)}
 							row={group.row}
 							enter={props.enter}
+							openingEcho={props.openingEcho}
 							animateStream={props.animateStream}
 							isSmallView={props.isSmallView}
 							scope={props.mediaScope}
@@ -5428,6 +5476,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	agentMark = null,
 	agentName = null,
 	status,
+	deferReconnectNotice = false,
 	failure,
 	awaitingHydration,
 	hydrationProven = true,
@@ -5576,6 +5625,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		feedReady: boolean;
 		/** Survives promotion of a local echo to an owner row with the same id. */
 		sentPrompt: string | null;
+		checkedAsk?: SentAsk;
 	} | null>(null);
 	/*
 	 * Whether this session/epoch has already committed painted rows to the DOM.
@@ -5685,15 +5735,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * for one fact (agent review round 1, R4).
 	 */
 	const answerRail = useTurnAnswerRail();
-	const shownRecords = useMemo(
+	const visibleJournal = useMemo(
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
+	// Scope the acknowledgement before projecting: it may distinguish a
+	// real Other submission from a chat settlement even on an unchanged page.
+	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const accepted = inlineAskFeed?.sent;
+	const sentAsk =
+		accepted &&
+		accepted.sessionId === askSession &&
+		accepted.sessionId === conversation &&
+		accepted.viewEpoch === transcript.viewEpoch
+			? accepted
+			: undefined;
+	const previousRows = useRef<TranscriptRows | null>(null);
+	const { projection, previous } = useMemo(() => {
+		const previous = previousRows.current;
+		const projection = projectTranscriptRows(visibleJournal, previous, sentAsk);
+		previousRows.current = projection;
+		return { projection, previous };
+	}, [visibleJournal, sentAsk]);
+	const { rows, shown: shownRecords } = projection;
 	// Use the full loaded history, before paging or relocating a live Ask card:
 	// its durable receipt still belongs to the original exchange.
 	const selectResponseStamps = useMemo(createResponseStampSelector, []);
-	const responseStamps = selectResponseStamps(shownRecords, painted.records);
-	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const responseStamps = selectResponseStamps(visibleJournal, painted.records);
 	const askRoute = conversationId ?? askSession;
 	const committedAsks = useRef<{
 		route: string | null;
@@ -5763,10 +5831,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
 	useCompletionView(frontend, status === "live", containerRef, waiting);
-	const previousRows = useRef<TranscriptRows | null>(null);
-	const { projection, rowsArePureAssistantDelta } = useMemo(() => {
-		const previous = previousRows.current;
-		const projection = projectTranscriptRows(shownRecords, previous);
+	const rowsArePureAssistantDelta = useMemo(() => {
 		const prev = previous?.rows ?? [];
 		const next = projection.rows;
 		let pureDelta = prev.length > 0 && prev.length === next.length;
@@ -5785,10 +5850,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				}
 			}
 		}
-		previousRows.current = projection;
-		return { projection, rowsArePureAssistantDelta: pureDelta };
-	}, [shownRecords]);
-	const { rows } = projection;
+		return pureDelta;
+	}, [previous, projection]);
 	// First Send paints before create, and create can name the pane before its
 	// snapshot. Those echoes belong to this pane but cannot authorize a read.
 	// A peer or a snapshot for a different selection owns neither input.
@@ -6203,12 +6266,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * - is stated at the effect that spends them.
 	 */
 	const pressedBar = useRef<{ id: string; top: number } | null>(null);
-	const pressedTodo = useRef<{ button: HTMLButtonElement; top: number } | null>(
-		null,
+	const pressedTodo = useRef<{
+		button: HTMLButtonElement;
+		top: number;
+		handoff: boolean;
+	} | null>(null);
+	const rememberTodoPress = useCallback(
+		(button: HTMLButtonElement, priorTop?: number) => {
+			pressedTodo.current = {
+				button,
+				top: priorTop ?? button.getBoundingClientRect().top,
+				handoff: priorTop !== undefined,
+			};
+		},
+		[],
 	);
-	const rememberTodoPress = useCallback((button: HTMLButtonElement) => {
-		pressedTodo.current = { button, top: button.getBoundingClientRect().top };
-	}, []);
 	/*
 	 * Found by comparing the attribute rather than by a selector: a record id is
 	 * arbitrary text, and escaping it for a selector is a second thing to get wrong
@@ -7243,7 +7315,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		(transcript.hasMore ||
 			hidden > 0 ||
 			(showOlderHistory && !hydrationProven && paintComplete === null));
-	const topAnchor = !partialHistory && paintKeepsTopAnchor(paintComplete);
+	// A new team's first page can be only hidden setup context. A cursor still
+	// needs its pager, but it doesn't turn the prompt we just painted into a
+	// partial tail. Remember the committed opener across owner adoption (which
+	// clears openingSendId), only while it's still this pane's first visible row.
+	const openingAnchor = useRef<{ session: string; id: string } | null>(null);
+	const firstRow = visible[0]?.record;
+	const openerId =
+		pagingNewSession &&
+		hidden === 0 &&
+		firstRow?.kind === "user" &&
+		(firstRow.id === transcript.openingSendId ||
+			(openingAnchor.current?.session === foldKey &&
+				openingAnchor.current.id === firstRow.id))
+			? firstRow.id
+			: null;
+	useLayoutEffect(() => {
+		openingAnchor.current = openerId
+			? { session: foldKey, id: openerId }
+			: null;
+	}, [foldKey, openerId]);
+	const topAnchor =
+		paintKeepsTopAnchor(paintComplete) &&
+		(!partialHistory ||
+			(openerId !== null && restoredScroll?.pinned !== false));
 	const transportDown = olderTransportDown ?? status !== "live";
 	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
 	// pager to the selected pane, and let only its own authoritative rows start
@@ -7429,12 +7524,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		pressedTodo.current = null;
 		const region = containerRef.current;
 		const bar = "button" in pressed ? pressed.button : barFor(pressed.id);
-		if (!region || !bar) return;
+		if (!region || !bar?.isConnected) return;
+		const handoff = "handoff" in pressed && pressed.handoff;
+		if (handoff && region.scrollTop === 0) return;
 		const moved = bar.getBoundingClientRect().top - pressed.top;
 		if (Math.abs(moved) < 1) return;
-		const before = region.scrollTop;
-		region.scrollTop += moved;
-		acknowledgeOwnWrite(before, region.scrollTop);
+		// A handoff can split the old top record from the visible disclosure.
+		// Rebase that hold after correcting the residual or it can undo us.
+		const release = handoff ? scrollLayout.retainNavigation() : null;
+		try {
+			const before = region.scrollTop;
+			region.scrollTop += moved;
+			acknowledgeOwnWrite(before, region.scrollTop);
+		} finally {
+			release?.();
+		}
 	});
 	/*
 	 * §D7's near path, wired to the rail's ticks: ensure the row is reachable
@@ -7793,6 +7897,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * two values that are already computed, and only `paneWorking` costs anything.
 	 */
 	const working = workingLine === undefined ? paneWorking : workingLine;
+	// Only this pane's own responding rung is backed by visible prose. A child
+	// override reports its activity independently of the durable rows we show.
+	const proseTail =
+		workingLine === undefined && working?.phase === "responding"
+			? shownRecords.at(-1)
+			: undefined;
+	const prose =
+		proseTail?.kind === "assistant" && proseTail.streaming
+			? {
+					key: JSON.stringify([foldKey, transcript.viewEpoch, proseTail.id]),
+					length: proseTail.text.length,
+				}
+			: undefined;
 	/* The widen's paint count reads these (see `widenInputs`): the collapse's own
 	 * liveness rule, stated once here and reused by the plan below, the mounted
 	 * size the widen measures from, and the reader's display mode — the same value
@@ -9095,6 +9212,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	);
 	const todos = useInlineTodos({
 		records: shownRecords,
+		motionReady: motionFeedReady,
 		wire: frontend?.todos,
 		proseOnly: rowsArePureAssistantDelta,
 		live: paneActiveTurn && !stopping && !starting,
@@ -9104,7 +9222,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		spanStatus,
 	});
 	// Decorate the existing measured slot. The live list follows the working
-	// line; a receipt stays with the last tool of its own user turn. Neither
+	// line; a receipt stays with its last plan mutation. Neither
 	// changes record order, work counts, nor the audit behind the disclosure.
 	const chatEntries = useMemo(() => {
 		if (!todos.current && !todos.receipts.size) return foldedEntries;
@@ -9667,7 +9785,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// Validate even when the snapshot was seeded as known. A prose delta
 	// cannot change which user is newest; don't walk a long turn per token.
 	if (sentPrompt && !rowsArePureAssistantDelta)
-		sentPrompt = retainedSentPrompt(transcript.records, sentPrompt);
+		sentPrompt = retainedSentPrompt(shownRecords, sentPrompt);
 	if (rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
@@ -9695,6 +9813,25 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (next !== null) arriving = next;
 		}
 	}
+	// The journal can win the race with sessions.answer. Match the newest
+	// painted prompt even when the ledger already knows its id. Never promote
+	// a historical reply over a subsequent user message.
+	if (
+		sentAsk &&
+		(!rowsArePureAssistantDelta || sentAsk !== ledger.checkedAsk)
+	) {
+		for (let i = rows.length - 1; i > 0; i--) {
+			const { record } = rows[i];
+			if (record.kind !== "user") continue;
+			if (
+				!record.sourcePrecedes &&
+				record.askReply?.askId === sentAsk.askId &&
+				(sentAsk.createdAt === undefined || record.ts >= sentAsk.createdAt)
+			)
+				sentPrompt = record.id;
+			break;
+		}
+	}
 	// Prune the session-owned view-state map only when record count or session
 	// changes, rather than rebuilding a full `new Set(rawRecords)` on every
 	// streaming token commit.
@@ -9712,6 +9849,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
 		ledger.sentPrompt = sentPrompt;
+		ledger.checkedAsk = sentAsk;
 		const first = rows[0]?.record;
 		ledger.openingEcho =
 			pagingNewSession &&
@@ -9764,6 +9902,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		ledger,
 		known,
 		sentPrompt,
+		sentAsk,
 		pagingNewSession,
 		motionFeedReady,
 		foldKey,
@@ -9939,6 +10078,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				key={mountKeyOf(group.row.record)}
 				row={group.row}
 				enter={arriving.has(group.row.record.id)}
+				openingEcho={
+					pagingNewSession && transcript.openingSendId === group.row.record.id
+				}
 				animateStream={
 					group.row.record.kind === "assistant" &&
 					group.row.record.streaming &&
@@ -10803,7 +10945,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								)}
 							</div>
 						)}
-						{status === "reconnecting" && (
+						{status === "reconnecting" && !deferReconnectNotice && (
 							// Reading register, not the caption step: during the retry window
 							// this is the pane's only statement, and it has to be perceivable
 							// (design round 1, D3).
@@ -11005,6 +11147,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															onSlotElement={registerSlotElement}
 															entry={entry}
 															enter={arriving.has(rec.id)}
+															openingEcho={
+																pagingNewSession &&
+																transcript.openingSendId === rec.id
+															}
 															animateStream={
 																rec.kind === "assistant" &&
 																rec.streaming &&
@@ -11282,11 +11428,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												GAP[footGap][isSmallView ? 1 : 0],
 												ACTIVITY_ROW_MIN_HEIGHT,
 											],
-									"flex shrink-0 flex-col justify-center text-body-sm",
+									"flex shrink-0 flex-col justify-center text-meta",
 								)}
 							>
-								{footWorking && todos.current && (
-									<InlineTodoList view={todos.current} />
+								{todos.current && (
+									<LiveTodoFoot
+										key={JSON.stringify([
+											foldKey,
+											transcript.viewEpoch,
+											todos.current.owner,
+										])}
+										view={todos.current}
+										inFoot={Boolean(footWorking)}
+										layout={scrollLayout}
+										onHandoff={rememberTodoPress}
+									/>
 								)}
 								{footWorking ? (
 									/*
@@ -11300,6 +11456,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									<WorkingLine
 										activity={footWorking.activity}
 										phase={footWorking.phase}
+										prose={prose}
 										startedAt={footWorking.startedAt}
 										clock={footWorking.clock}
 										enter={

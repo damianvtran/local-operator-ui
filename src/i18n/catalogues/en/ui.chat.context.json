@@ -284,6 +284,14 @@
 		"note": "Dismisses the notice for this conversation; it does not change the quota.",
 		"placeholders": {}
 	},
+	"ui.chat.reply.notification_text": {
+		"role": "screen-reader text for an inline notification chip",
+		"tone": "noun phrase followed by the notification",
+		"note": "Identifies the notification attached as context to a chat message.",
+		"placeholders": {
+			"text": "Notification title and details, or a short excerpt in a preview"
+		}
+	},
 	"ui.chat.reply.quoted_text": {
 		"role": "screen-reader text for an inline quote chip in a sent user message",
 		"tone": "noun phrase with colon and quoted content",
@@ -297,6 +305,14 @@
 		"tone": "verb phrase, sentence case",
 		"note": "The control is an X icon; it removes this quoted reply from the draft, not from the transcript.",
 		"placeholders": {}
+	},
+	"ui.chat.reply.remove_notification": {
+		"role": "accessible name of the remove button on a notification chip",
+		"tone": "verb phrase followed by the title",
+		"note": "Removes the attached notification from this draft only. The original stays in Notifications.",
+		"placeholders": {
+			"snippet": "Short excerpt of the notification title"
+		}
 	},
 	"ui.chat.reply.remove_quote": {
 		"role": "accessible name of the control that removes an inline quote chip from the composer",

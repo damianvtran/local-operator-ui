@@ -9,12 +9,12 @@
  *   agent message owns its own `<TurnTimestamp>`).
  * - Full-width, comfortable 32px row (`min-h-8 py-1.5 -mx-2 w-[calc(100%+1rem)]
  *   px-2 rounded-md hover:bg-row-hover`) clearing WCAG 2.5.8's 24px target size
- *   while keeping typography at `text-body-sm font-normal` (13px sans) and the
+ *   while keeping typography at `text-meta font-normal` (13px sans) and the
  *   inline `ChevronRight` ⇄ `ChevronDown` directly beside the label/elapsed
  *   clock (`Disclosure` `chevron="inline"`).
  * - Active state renders `<IntentShimmer>` (high-contrast `light-dark()` sweep
  *   anchored to the monotonic clock, 150ms dwell, 400ms thinking-gap grace,
- *   200ms exit cross-fade to dimmed `text-ink-dim` on settle). Once an active
+ *   200ms exit cross-fade to quiet `text-[var(--lo-activity-ink)]` on settle). Once an active
  *   group has worked for `>= 10s` (`ACTIVE_ELAPSED_REVEAL_S`), a live 1Hz
  *   elapsed duration sits between the intent and the inline chevron.
  * - Settled tool bars display a past-tense summary (`Worked for <duration>`,
@@ -170,7 +170,12 @@ export type TurnSummaryProps = {
 
 /** Separator dot between headline and optional media cue. */
 const Dot: FC = () => (
-	<span aria-hidden={true} className={cn("text-ink-dim text-meta")}>
+	<span
+		aria-hidden={true}
+		className={cn(
+			"text-[var(--lo-activity-ink)] text-meta transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+		)}
+	>
 		·
 	</span>
 );
@@ -565,7 +570,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 					"hover:bg-row-hover-surface",
 				)}
 				chevronClassName={cn(
-					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+					"text-ink-disabled group-hover/toolgroup:text-ink-dim group-focus-visible/toolgroup:text-ink-dim",
 				)}
 				summary={(mark) => (
 					<IntentShimmer
@@ -586,7 +591,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 									header.text !== header.mediaClause && (
 										<>
 											<Dot />
-											<span className="shrink-0 text-ink-dim group-hover/toolgroup:text-ink-muted">
+											<span className="shrink-0 text-[var(--lo-activity-ink)] transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted">
 												{header.mediaClause}
 											</span>
 										</>

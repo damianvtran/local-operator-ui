@@ -59,6 +59,7 @@ import {
 	useSessionNotifications,
 } from "../notifications-api";
 import { receiptDuration, rowTimeOf, seenMarkOf } from "../notifications-model";
+import { useStartNotificationChat } from "../use-start-notification-chat";
 import {
 	NotificationDetail,
 	copyNotificationLink,
@@ -66,7 +67,7 @@ import {
 	refreshAfterAskSettled,
 	useOpenedDetailRead,
 } from "./notification-detail";
-import { RowAction, rowTimeText } from "./notification-row";
+import { RowAction, StartChatRowAction, rowTimeText } from "./notification-row";
 import { PriorityBars } from "./priority-bars";
 import { useNotificationUndo } from "./use-notification-undo";
 
@@ -390,6 +391,7 @@ export const DrawerUpdates: FC<{
 }) => {
 	useI18nLocale();
 	const navigate = useNavigate();
+	const startChat = useStartNotificationChat();
 	const client = useQueryClient();
 	const [view, setView] = useState<DrawerReadView>(initialView);
 	/* The server's count, the same figure the Updates tab prints (R4-6). */
@@ -935,6 +937,7 @@ export const DrawerUpdates: FC<{
 						/* No conversation-wide dismiss here: see `onDismissSession`. */
 						sessionDismissCount={null}
 						onClose={closeDetail}
+						onStartChat={startChat}
 						backLabel={t("ui.notifications.drawer.back")}
 						onOpenInNotifications={(item) =>
 							navigate(notificationPath(item.id))
@@ -1064,6 +1067,7 @@ export const DrawerUpdates: FC<{
 									nowMs={nowMs}
 									onShow={showInConversation}
 									onOpen={() => openDetail(item)}
+									onStartChat={startChat}
 									onToggleRead={() =>
 										applyWrite(item, item.read ? "unread" : "read")
 									}
@@ -1216,10 +1220,20 @@ const DrawerRow: FC<{
 	onShow: (item: DesktopNotificationItem) => void;
 	/** Open this row's detail in the drawer. */
 	onOpen: () => void;
+	onStartChat: (item: DesktopNotificationItem) => void;
 	onToggleRead: () => void;
 	onDismiss: () => void;
 	paused: boolean;
-}> = ({ item, nowMs, onShow, onOpen, onToggleRead, onDismiss, paused }) => {
+}> = ({
+	item,
+	nowMs,
+	onShow,
+	onOpen,
+	onStartChat,
+	onToggleRead,
+	onDismiss,
+	paused,
+}) => {
 	const seen = seenMarkOf(item);
 	const timeId = useId();
 	return (
@@ -1283,6 +1297,7 @@ const DrawerRow: FC<{
 			 * the letter keys. `E` and the buttons run the same `applyWrite`.
 			 */}
 			<span className="flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/drawer-row:opacity-100 group-hover/drawer-row:opacity-100">
+				<StartChatRowAction onPress={() => onStartChat(item)} />
 				<RowAction
 					label={
 						item.read

@@ -635,6 +635,7 @@ export interface BrowserHostOptions {
 	 */
 	approvalsCard?: {
 		open: (input: {
+			entryId?: string;
 			locale?: string;
 			dir?: "ltr" | "rtl";
 			theme?: "light" | "dark";
@@ -3563,12 +3564,16 @@ export class BrowserHost implements BrowserActionContext {
 			Number.isFinite(request.fontScale)
 				? request.fontScale
 				: undefined;
+		// An invalid named recall is not permission to show a different request.
+		if (request.entryId !== undefined && typeof request.entryId !== "string") {
+			return { ...this.chromeState() };
+		}
 		this.approvalsCard?.open({
+			...(request.entryId === undefined ? {} : { entryId: request.entryId }),
 			locale,
 			dir,
 			theme,
-			palette,
-			paletteVars,
+			...(palette === undefined ? {} : { palette, paletteVars }),
 			fontScale,
 		});
 		// The renderer discards the returned projection for the shield toggle

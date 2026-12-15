@@ -153,6 +153,7 @@ import {
 	notificationSourceLabel,
 	withDeletedOwners,
 } from "../source-label";
+import { useStartNotificationChat } from "../use-start-notification-chat";
 import {
 	NotificationDetail,
 	copyNotificationLink,
@@ -321,6 +322,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const navigate = useNavigate();
 	const location = useLocation();
 	const fleetAsks = useFleetAsks();
+	const startChat = useStartNotificationChat();
 	const capabilities = useDesktopCapabilities();
 	const gate = desktopFeatureState(capabilities.data, "notifications", 1);
 	const enabled = gate === "enabled";
@@ -2335,6 +2337,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 											exitingIds={exitingIds}
 											onExitFinished={finishExit}
 											onOpen={openDetail}
+											onStartChat={startChat}
 											onToggleSelect={toggleSelect}
 											onToggleRead={(item) => toggleRead([item])}
 											onDismiss={(item) => dismiss([item])}
@@ -2416,6 +2419,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 								onClose={closeDetail}
 								onOpenConversation={openSource}
 								onOpenBrowserHandoff={openBrowserRoute}
+								onStartChat={startChat}
 								onToggleRead={(item) => toggleRead([item])}
 								onDismiss={(item) => dismiss([item])}
 								onDismissSession={requestDismissSession}
@@ -2539,6 +2543,7 @@ const GroupBlock: FC<{
 	exitingIds: ReadonlySet<string>;
 	onExitFinished: (id: string) => void;
 	onOpen: (item: DesktopNotificationItem) => void;
+	onStartChat: (item: DesktopNotificationItem) => void;
 	onToggleSelect: (item: DesktopNotificationItem, shift: boolean) => void;
 	onToggleRead: (item: DesktopNotificationItem) => void;
 	onDismiss: (item: DesktopNotificationItem) => void;
@@ -2662,6 +2667,7 @@ const GroupBlock: FC<{
 							focused={row.focusedId === item.id}
 							writesPaused={row.writesPaused}
 							onOpen={row.onOpen}
+							onStartChat={row.onStartChat}
 							onToggleSelect={row.onToggleSelect}
 							onToggleRead={row.onToggleRead}
 							onDismiss={row.onDismiss}

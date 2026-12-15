@@ -300,6 +300,8 @@ type TurnIdentity = { generation: number; ownerEpoch?: string };
 type TranscriptPayloadRecord =
 	| {
 			kind: "user";
+			/** View-only: a typed Ask reply keeps the journal receipt's identity. */
+			askReply?: { askId: string; question: string };
 			id: string;
 			ts: number;
 			text: string;
@@ -1194,6 +1196,8 @@ export type AskResponseQuestion = {
 	id: string;
 	question: string;
 	secret?: boolean;
+	/** Absent on old or malformed receipts; [] positively means free text. */
+	options?: { label: string }[];
 };
 
 export type TranscriptState = {
@@ -3506,16 +3510,28 @@ const ASK_RELAY_CUSTOM_TYPE = "ask_relay";
  * `ask_timeout` durable rows so malformed wire elements are ignored and legacy
  * `ask_timeout` rows without `questions` default cleanly to `[]`.
  */
-function parseAskQuestions(rawQuestions: unknown): AskResponseQuestion[] {
+function parseAskQuestions(
+	rawQuestions: unknown,
+	answered = false,
+): AskResponseQuestion[] {
 	if (!Array.isArray(rawQuestions)) return [];
 	return rawQuestions.flatMap((entry) => {
 		if (!entry || typeof entry !== "object") return [];
 		const question = entry as Record<string, unknown>;
+		const options = question.options;
 		return [
 			{
 				id: String(question.id ?? ""),
 				question: String(question.question ?? ""),
 				secret: question.secret === true,
+				// Dropping an invalid option could turn a selection into a message.
+				...(answered &&
+				rawQuestions.length === 1 &&
+				question.secret === false &&
+				Array.isArray(options) &&
+				options.every((option) => typeof option?.label === "string")
+					? { options: options.map(({ label }) => ({ label })) }
+					: {}),
 			},
 		];
 	});
@@ -4632,7 +4648,10 @@ function durableRecordBody(
 					answers[String(key)] = Array.isArray(values)
 						? values.map((value) => String(value))
 						: [];
-			const questions = parseAskQuestions(details.questions);
+			const questions = parseAskQuestions(
+				details.questions,
+				details.status === "answered",
+			);
 			return {
 				kind: "ask_response",
 				id: entry.id,

@@ -756,6 +756,14 @@ window.__approvalsCard = {
 		return height;
 	},
 	setModel(next: ApprovalsCardModel): void {
+		// A sidebar pick must override Review all even if navigation cancelled
+		// the keyboard handoff. Consume it once: a measurement can replay the
+		// same seq after the user has already made a new local selection.
+		if (next.reveal && next.request && next.seq !== model?.seq) {
+			lastEntryId = shownRequest()?.entryId ?? lastEntryId;
+			selectedEntryId = null;
+			localView = "request";
+		}
 		model = next;
 		// A selected row that left the queue must not keep the request view on a
 		// stale entry; fall back to the controller's current request.

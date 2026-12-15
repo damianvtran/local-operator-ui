@@ -258,6 +258,8 @@ export type SessionStatusStripProps = {
 	 * ask the question without reading the copy.
 	 */
 	held?: boolean;
+	/** Defer only the visible word. Keep held values qualified in tooltips and accessible names. */
+	deferHeldLabel?: boolean;
 	/**
 	 * The CONTEXT reading alone was carried from before a cold/attaching
 	 * snapshot, while the rest of the cluster is live.
@@ -1110,6 +1112,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	pendingModelQueued = false,
 	draft = false,
 	held = false,
+	deferHeldLabel = false,
 	contextHeld = false,
 	onOpenDraftPicker,
 	draftResolution,
@@ -1605,7 +1608,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			 * for (0 of 713 held samples, 4,808px above the reading position), and
 			 * an earlier revision of this comment claimed otherwise.
 			 */}
-			{held && (
+			{held && !deferHeldLabel && (
 				<span className="shrink-0 text-meta text-ink-dim @max-[750px]/chatcol:hidden">
 					{t("ui.chat.session_status.last_reading")}
 				</span>

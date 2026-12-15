@@ -64,6 +64,31 @@
 		"length": "One toast, status line, settings row, or hub update sentence; keep compact.",
 		"note": "English source: Could not reach the server. Check that it is running, then try again."
 	},
+	"ui.common.connection.mcp_failed": {
+		"role": "MCP connection warning toast title",
+		"tone": "Brief and factual. Do not blame the user or provider.",
+		"length": "One short sentence.",
+		"note": "Describes the last failed connection to a remote MCP server. The warning may be shown again without a new request.",
+		"placeholders": {
+			"server": "Configured MCP server name, verbatim."
+		}
+	},
+	"ui.common.connection.mcp_check_status": {
+		"role": "MCP connection warning toast body without an HTTP status",
+		"tone": "Practical advice, not a diagnosis.",
+		"length": "One short sentence.",
+		"note": "The cause may be a network issue. Suggest checking the provider’s service status without claiming an outage or promising an automatic retry.",
+		"placeholders": {}
+	},
+	"ui.common.connection.mcp_provider_http": {
+		"role": "MCP connection warning toast body with an HTTP status",
+		"tone": "Explain the last response in plain language, then suggest what to do.",
+		"length": "One compact explanation and one sentence of advice.",
+		"note": "Show the numeric code before selecting its explanation: 408 request timeout, 429 rate limit, 502 bad gateway, 503 service unavailable, 504 gateway timeout, other for remaining server errors. Keep the advice consistent with mcp_check_status. Do not imply a new request was sent.",
+		"placeholders": {
+			"status": "Numeric HTTP response code from the last failed attempt. Keep the number first for numeric typing and preserve all select arms."
+		}
+	},
 	"ui.common.connection.backend.remedy_outdated": {
 		"role": "Connection error toast",
 		"tone": "Practical and reassuring.",

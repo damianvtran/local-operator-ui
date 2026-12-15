@@ -1360,6 +1360,7 @@ const api = {
 		 * call carries the theme and palette, so lang/dir travel with them rather
 		 * than main re-deriving what the caller already knows. */
 		openApprovalsCard: (input: {
+			entryId?: string;
 			locale?: string;
 			dir?: "ltr" | "rtl";
 			theme?: "light" | "dark";

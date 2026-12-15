@@ -167,6 +167,7 @@ import {
 	openAskBrowserHandoff,
 } from "../ask-browser-handoff";
 import { askBarMinimized } from "../ask-open-policy";
+import { typedAskAnswer } from "../ask-public-answers";
 import {
 	type AskAnswerAttempt,
 	type AskDismissReason,
@@ -179,6 +180,7 @@ import {
 	askWithLocalSettle,
 	effectiveGate,
 } from "../ask-queue";
+import { type SentAsk, rememberSentAsk } from "../canonical/inline-asks";
 import { activityFingerprint } from "../canonical/new-activity";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
@@ -882,6 +884,7 @@ function SessionPanel({
 	const [askOutcomes, setAskOutcomes] = useState<Record<string, AskOutcome>>(
 		{},
 	);
+	const [sentAsk, setSentAsk] = useState<SentAsk>();
 	useLayoutEffect(() => {
 		const previous = handoffSource.current;
 		const next = {
@@ -3756,6 +3759,26 @@ function SessionPanel({
 		 */
 		void queryClient.invalidateQueries({ queryKey: FLEET_ASKS_QUERY_KEY });
 	};
+	// Use the question the operator actually answered, not a possibly newer
+	// frame after the await. Keep only its identity; the public receipt owns
+	// the words. This is a view transition, never a second message dispatch.
+	const followAskReply = (askId: string, answers: Record<string, string[]>) => {
+		const ask = sessionAskFrame?.asks?.find((row) => row.ask_id === askId);
+		if (
+			!sessionId ||
+			!ask ||
+			ask.status !== "open" ||
+			ask.relay ||
+			(ask.session_id != null && ask.session_id !== sessionId) ||
+			!typedAskAnswer(ask.questions, answers)
+		)
+			return;
+		const { viewEpoch } = canonical.transcript;
+		if (streamRef.current.transcript.viewEpoch !== viewEpoch) return;
+		const sent = { sessionId, askId, createdAt: ask.created_at, viewEpoch };
+		setSentAsk((previous) => rememberSentAsk(previous, sent));
+		scrollToBottom("echo");
+	};
 	const answerAsk = async (
 		taskId: string,
 		answers: Record<string, string[]>,
@@ -3784,6 +3807,7 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome);
+		if (outcome.status === "sent") followAskReply(taskId, answers);
 		/*
 		 * RETURNED for the composer's "Put in secret field" door, which has to know
 		 * whether the value landed before it clears the box. The mapping from this
@@ -3856,6 +3880,7 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
+		if (!revise && outcome.status === "sent") followAskReply(taskId, answers);
 	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;
@@ -5643,6 +5668,7 @@ function SessionPanel({
 		() => ({
 			view,
 			asks: sessionAskFrame,
+			sentAsk,
 			turnAlive,
 			busyDefaultMode,
 			stopOutcome,
@@ -5674,6 +5700,7 @@ function SessionPanel({
 		[
 			view,
 			sessionAskFrame,
+			sentAsk,
 			turnAlive,
 			busyDefaultMode,
 			stopOutcome,

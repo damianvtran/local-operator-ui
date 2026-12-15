@@ -1,5 +1,6 @@
 import type { Reply } from "@shared/store/conversation-input-store";
 import { v4 as uuidv4 } from "uuid";
+import { notificationReplyDisplay } from "./notification-reply";
 
 /*
  * One reply block, as `buildSendPayload` writes it: the markup at the START of
@@ -151,8 +152,11 @@ function codePointDisplayUnits(char: string): number {
  * Literal right double quotation marks (`”`) are replaced with ASCII `"` so the
  * composer marker's closing delimiter (`”]`) can never appear inside a snippet.
  */
-export function quoteSnippet(text: string): string {
-	const collapsed = text
+export function quoteSnippet(
+	text: string,
+	notification = notificationReplyDisplay(text),
+): string {
+	const collapsed = (notification?.title ?? text)
 		.trim()
 		.replace(/\s+/g, " ")
 		.replace(/\u201D/g, '"');
@@ -464,7 +468,10 @@ export function extractInlineQuotes(
 			quotes.push({
 				index,
 				text: segment.text,
-				snippet: quoteSnippet(segment.text),
+				snippet: quoteSnippet(
+					segment.text,
+					notificationReplyDisplay(segment.text, options?.truncated),
+				),
 			});
 			markdown += `${sentinelPrefix}${index}${INLINE_QUOTE_SENTINEL_END}`;
 		}

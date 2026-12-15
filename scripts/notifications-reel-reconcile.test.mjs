@@ -29,7 +29,9 @@ const pageBundle = await build({
 		contents: [
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { createNotificationFixture } from "./src/renderer/src/features/notifications/notifications-fixture";',
-			'export { notificationKeys, useNotificationBulkState } from "./src/renderer/src/features/notifications/notifications-api";',
+			'export { notificationForChat, notificationKeys, useNotificationBulkState } from "./src/renderer/src/features/notifications/notifications-api";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
 			'export { NotificationDetail } from "./src/renderer/src/features/notifications/components/notification-detail";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -290,6 +292,7 @@ async function mount(options = {}) {
 					h(
 						Routes,
 						null,
+						h(Route, { path: "/chat", element: h("div", { "data-chat": "" }) }),
 						h(Route, {
 							path: "/notifications",
 							element: h(PAGE.NotificationsPage, { nowMs: NOW }),
@@ -601,5 +604,102 @@ test("R1-2 / D2: a newer row revision refetches the detail once, skeleton meanwh
 		}
 	} finally {
 		if (page.container.isConnected) await page.unmount();
+	}
+});
+
+test("a notification chat uses only the revision clicked, even after a failed or racing read", async () => {
+	const item = { ...row(12), revision: 2, excerpt: "What the reader saw" };
+	const page = await mount({
+		detail: () => detailOf({ ...item, revision: 3 }, "A later update"),
+	});
+	try {
+		const key = PAGE.notificationKeys.detail(item.id);
+		page.client.setQueryData(key, detailOf(row(12), "Old cached body"));
+		const snapshot = () => PAGE.notificationForChat(page.client, item);
+		assert.equal(await snapshot(), item);
+		assert.equal(page.gets(item.id), 1);
+
+		page.client.setQueryData(key, detailOf(item, "The matching body"));
+		assert.equal((await snapshot()).body_md, "The matching body");
+		assert.equal(page.gets(item.id), 1, "reuse matching revision");
+
+		page.client.removeQueries({ queryKey: key });
+		page.transport.down = true;
+		assert.equal(await snapshot(), item);
+	} finally {
+		await page.unmount();
+	}
+});
+
+test("an ask in a new chat includes its questions and folded update without other asks or answers", async () => {
+	const item = { ...row(12), source: "ask", id: "ask:aaaaaaaaaaa1:a-1" };
+	const page = await mount();
+	try {
+		page.client.setQueryData(PAGE.notificationKeys.detail(item.id), {
+			...detailOf(item, "Folded update"),
+			asks: [
+				{ ask_id: "a-2", questions: [{ question: "Unrelated question" }] },
+				{
+					ask_id: "a-1",
+					questions: [{ question: "One?" }, { question: "Two?" }],
+					answers: { one: ["Private answer"] },
+				},
+			],
+		});
+		const snapshot = await PAGE.notificationForChat(page.client, item);
+
+		assert.deepEqual(snapshot, {
+			...item,
+			body_md: "One?\n\nTwo?\n\nFolded update",
+		});
+	} finally {
+		await page.unmount();
+	}
+});
+
+test("only the last notification press opens a chat, preserving the prior draft", async () => {
+	const sessions = () => PAGE.useCanonicalSessionsStore.getState();
+	const inputs = () => PAGE.useConversationInputStore.getState();
+	const old = sessions().stageDraft(undefined, true);
+	inputs().setComposerText(old, "Keep these notes");
+	const page = await mount({
+		items: [row(12), row(11)],
+		detail: (request) =>
+			request.id === row(12).id
+				? holdDetailRequest()
+				: detailOf(row(11), "Second report"),
+	});
+	try {
+		assert.ok(await page.settle(() => page.rows().length === 2));
+		const press = (id) =>
+			act(async () => {
+				page.container
+					.querySelector(
+						`[data-notification-row="${id}"] [data-row-action="start-chat"]`,
+					)
+					.click();
+			});
+		await press(row(12).id);
+		assert.equal(page.gets(row(12).id), 1);
+		await press(row(11).id);
+		assert.ok(
+			await page.settle(() => page.container.querySelector("[data-chat]")),
+		);
+		const next = sessions().activeDraftKey;
+		assert.notEqual(next, old);
+		releaseHeldDetailRequests();
+		await page.settle();
+		assert.equal(sessions().activeDraftKey, next);
+		assert.equal(
+			inputs().inputByConversation[old].currentInput,
+			"Keep these notes",
+		);
+		assert.ok(
+			inputs().inputByConversation[next].replies[0].text.includes(
+				"Second report",
+			),
+		);
+	} finally {
+		await page.unmount();
 	}
 });

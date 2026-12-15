@@ -69,6 +69,7 @@ import {
 	ExternalLink,
 	FolderKanban,
 	MessageCircleQuestion,
+	MessageSquarePlus,
 	MoreHorizontal,
 	X,
 } from "lucide-react";
@@ -150,6 +151,7 @@ export type NotificationDetailProps = {
 	 * plain text rather than a link to where the reader already is.
 	 */
 	onOpenConversation?: (sessionId: string) => void;
+	onStartChat: (item: DesktopNotificationItem) => void;
 	onToggleRead: (item: DesktopNotificationItem) => void;
 	onDismiss: (item: DesktopNotificationItem) => void;
 	/*
@@ -187,6 +189,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 	backLabel,
 	onOpenInNotifications,
 	onOpenConversation,
+	onStartChat,
 	onToggleRead,
 	onDismiss,
 	onDismissSession,
@@ -457,6 +460,18 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						{t("ui.notifications.detail.open_conversation")}
 					</Button>
 				)}
+				{/* The snapshot can seed a draft even if the original conversation is
+				    gone or writes are paused. Prefer the full body already on screen. */}
+				<Button
+					variant="ghost"
+					size="sm"
+					className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
+					onClick={() => onStartChat(item)}
+					data-notification-start-chat=""
+				>
+					<MessageSquarePlus aria-hidden="true" />
+					{t("ui.notifications.start_chat")}
+				</Button>
 				<Button
 					variant="ghost"
 					size="sm"

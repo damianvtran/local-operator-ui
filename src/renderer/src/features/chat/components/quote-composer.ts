@@ -21,6 +21,10 @@
 import { v4 as uuidv4 } from "uuid";
 import { displayTextOf } from "../canonical/skill-row";
 import {
+	NOTICE_MARKER_PREFIX,
+	notificationReplyDisplay,
+} from "../utils/notification-reply";
+import {
 	QUOTE_SNIPPET_BUDGET,
 	parseInlineReplies,
 	quoteSnippet,
@@ -38,11 +42,18 @@ export const QUOTE_CLIPBOARD_MIME = "application/x-lo-quotes";
 /** Custom drag-and-drop MIME identifying an in-composer quote chip drag. */
 export const QUOTE_DRAG_MIME = "application/x-lo-quote-drag";
 
-/** Prefix shared by every inline quote marker; used for O(1) fast-path skips. */
+/**
+ * Keep notices distinct from quotes with the same title and index. Undo and
+ * clipboard recovery look up the exact marker, including its kind.
+ */
 export const QUOTE_MARKER_PREFIX = `[Quote${QUOTE_NBSP}#`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
 
-const QUOTE_MARKER_INDEX_RE = /\[Quote\u00A0#(\d+):/g;
-const QUOTE_MARKER_RE = /\[Quote\u00A0#(\d+):\u00A0\u201C([^\u201D]*)\u201D\]/g;
+const hasQuoteMarker = (text: string) =>
+	text.includes(QUOTE_MARKER_PREFIX) || text.includes(NOTICE_MARKER_PREFIX);
+
+const QUOTE_MARKER_INDEX_RE = /\[(?:Quote|Notice)\u00A0#(\d+):/g;
+const QUOTE_MARKER_RE =
+	/\[(?:Quote|Notice)\u00A0#(\d+):\u00A0\u201C([^\u201D]*)\u201D\]/g;
 const ENDS_WITH_WS_RE = /\s$/;
 
 export type QuoteReply = {
@@ -79,11 +90,13 @@ export type SelectionDirection = "forward" | "backward" | "none";
  * for a backed quote reply.
  */
 export function formatQuoteMarker(index: number, text: string): string {
-	const snippet = quoteSnippet(text);
+	const notification = notificationReplyDisplay(text);
+	const prefix = notification ? NOTICE_MARKER_PREFIX : QUOTE_MARKER_PREFIX;
+	const snippet = quoteSnippet(text, notification);
 	const nbspSnippet = snippet
 		.replace(/ /g, QUOTE_NBSP)
 		.replace(/-/g, QUOTE_NBHYPHEN);
-	return `[Quote${QUOTE_NBSP}#${index}:${QUOTE_NBSP}${QUOTE_OPEN}${nbspSnippet}${QUOTE_CLOSE}]`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
+	return `${prefix}${index}:${QUOTE_NBSP}${QUOTE_OPEN}${nbspSnippet}${QUOTE_CLOSE}]`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
 }
 
 /**
@@ -104,7 +117,7 @@ export function nextQuoteIndex(
 			max = reply.index;
 		}
 	}
-	if (buffer.includes(QUOTE_MARKER_PREFIX)) {
+	if (hasQuoteMarker(buffer)) {
 		QUOTE_MARKER_INDEX_RE.lastIndex = 0;
 		for (
 			let match = QUOTE_MARKER_INDEX_RE.exec(buffer);
@@ -132,11 +145,7 @@ export function findQuoteSpans(
 	buffer: string,
 	replies: readonly QuoteReply[],
 ): QuoteSpan[] {
-	if (
-		replies.length === 0 ||
-		buffer.length === 0 ||
-		!buffer.includes(QUOTE_MARKER_PREFIX)
-	) {
+	if (replies.length === 0 || buffer.length === 0 || !hasQuoteMarker(buffer)) {
 		return [];
 	}
 
@@ -357,12 +366,12 @@ export function stripQuoteMarkers(
 }
 
 /**
- * Find every syntactically complete `[Quote\u00A0#N:\u00A0“...”]` range in
+ * Find every syntactically complete quote or notification marker in
  * `buffer` (even without a backing reply list) so insertion and drag-drop never
  * splice one marker inside another.
  */
 function rawMarkerRanges(buffer: string): { start: number; end: number }[] {
-	if (!buffer.includes(QUOTE_MARKER_PREFIX)) return [];
+	if (!hasQuoteMarker(buffer)) return [];
 	const out: { start: number; end: number }[] = [];
 	QUOTE_MARKER_RE.lastIndex = 0;
 	for (
@@ -742,7 +751,7 @@ export function remapConflictingQuoteIndices<T extends QuoteReply>(
 			if (r.index > maxIdx) maxIdx = r.index;
 		}
 	}
-	if (existingText.includes(QUOTE_MARKER_PREFIX)) {
+	if (hasQuoteMarker(existingText)) {
 		QUOTE_MARKER_INDEX_RE.lastIndex = 0;
 		for (
 			let m = QUOTE_MARKER_INDEX_RE.exec(existingText);
@@ -760,7 +769,7 @@ export function remapConflictingQuoteIndices<T extends QuoteReply>(
 	for (const r of incomingReplies) {
 		if (typeof r.index === "number" && r.index > maxIdx) maxIdx = r.index;
 	}
-	if (incomingText.includes(QUOTE_MARKER_PREFIX)) {
+	if (hasQuoteMarker(incomingText)) {
 		QUOTE_MARKER_INDEX_RE.lastIndex = 0;
 		for (
 			let m = QUOTE_MARKER_INDEX_RE.exec(incomingText);
@@ -921,7 +930,7 @@ export function resurrectQuotesFromGraveyard(
 	currentReplies: readonly QuoteReply[],
 	mintId: () => string = uuidv4,
 ): QuoteReply[] {
-	if (!conversationId || !buffer.includes(QUOTE_MARKER_PREFIX)) {
+	if (!conversationId || !hasQuoteMarker(buffer)) {
 		return currentReplies as QuoteReply[];
 	}
 	const bucket = quoteGraveyard.get(conversationId);
