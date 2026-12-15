@@ -400,6 +400,7 @@ import {
 	HubRowNote,
 	HubSectionLines,
 } from "./hub-update-mark";
+import { NeedsYouJumpPill, isNeedsYouAboveFold } from "./needs-you-jump-pill";
 import { SidebarChatSkeleton } from "./sidebar-chat-skeleton";
 import { SidebarSectionHeading } from "./sidebar-section-heading";
 import { SidebarTemporaryGroup } from "./sidebar-temporary-group";
@@ -4576,7 +4577,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * D1, D2-1).
 			 */
 			className={cn(
-				"shrink-0 text-ink-dim hover:bg-row-hover",
+				"shrink-0 text-ink-dim hover:bg-row-hover focus-visible:-outline-offset-2!",
 				// The ladder estimates average characters. Even wider scripts
 				// must leave the heading its measured 70px plus the 4px gap.
 				noticeScope && "max-w-[calc(100cqi-74px)]",
@@ -8356,6 +8357,122 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * ENTITY rows mounted and renders no list content at all.
 	 */
 	const listShown = showList;
+	const needsYouSectionRef = useRef<HTMLElement | null>(null);
+	const [needsYouAboveFold, setNeedsYouAboveFold] = useState(false);
+	const stickyHeaderHeight = groupBy === "tag" ? 28 : 24;
+	const scrollerStickyStyle = useMemo(
+		() =>
+			({
+				"--lo-sidebar-sticky-h": `${stickyHeaderHeight}px`,
+			}) as CSSProperties,
+		[stickyHeaderHeight],
+	);
+	const updateNeedsYouAboveFold = useCallback(() => {
+		const scroller = listPanelRef.current;
+		const section = needsYouSectionRef.current;
+		if (
+			!scroller ||
+			!section ||
+			!listShown ||
+			!needsYouShown ||
+			needsYouRows.length === 0
+		) {
+			setNeedsYouAboveFold(false);
+			return;
+		}
+		setNeedsYouAboveFold(
+			isNeedsYouAboveFold({
+				needsYouShown,
+				needsYouCount: needsYouRows.length,
+				scrollTop: scroller.scrollTop,
+				scrollerTop: scroller.getBoundingClientRect().top,
+				sectionBottom: section.getBoundingClientRect().bottom,
+				stickyHeaderHeight,
+			}),
+		);
+	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
+	useEffect(() => {
+		updateNeedsYouAboveFold();
+		const scroller = listPanelRef.current;
+		const section = needsYouSectionRef.current;
+		if (
+			!scroller ||
+			!section ||
+			!listShown ||
+			!needsYouShown ||
+			needsYouRows.length === 0
+		) {
+			return;
+		}
+		const intersectionObserver =
+			typeof IntersectionObserver === "function"
+				? new IntersectionObserver(
+						() => {
+							updateNeedsYouAboveFold();
+						},
+						{
+							root: scroller,
+							rootMargin: `-${stickyHeaderHeight}px 0px 0px 0px`,
+							threshold: 0,
+						},
+					)
+				: null;
+		intersectionObserver?.observe(section);
+		const resizeObserver =
+			typeof ResizeObserver === "function"
+				? new ResizeObserver(() => {
+						updateNeedsYouAboveFold();
+					})
+				: null;
+		resizeObserver?.observe(scroller);
+		resizeObserver?.observe(section);
+		return () => {
+			intersectionObserver?.disconnect();
+			resizeObserver?.disconnect();
+		};
+	}, [
+		listShown,
+		needsYouShown,
+		needsYouRows.length,
+		stickyHeaderHeight,
+		updateNeedsYouAboveFold,
+	]);
+	const handleJumpToNeedsYou = useCallback(
+		(event: ReactMouseEvent<HTMLButtonElement>) => {
+			const scroller = listPanelRef.current;
+			const section = needsYouSectionRef.current;
+			if (!scroller || !section) return;
+			const reducedMotion =
+				typeof window !== "undefined" &&
+				typeof window.matchMedia === "function" &&
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			const targetTop = Math.max(
+				0,
+				scroller.scrollTop +
+					section.getBoundingClientRect().top -
+					scroller.getBoundingClientRect().top,
+			);
+			if (typeof scroller.scrollTo === "function") {
+				scroller.scrollTo({
+					top: targetTop,
+					behavior: reducedMotion ? "auto" : "smooth",
+				});
+			} else {
+				scroller.scrollTop = targetTop;
+			}
+			// Hand focus to the first Needs-you row before the jump pill unmounts so
+			// keyboard or focused activation never drops focus onto `<body>`.
+			if (
+				event.detail === 0 ||
+				document.activeElement === event.currentTarget
+			) {
+				section
+					.querySelector<HTMLElement>("[data-chat-row]")
+					?.focus({ preventScroll: true });
+			}
+		},
+		[],
+	);
 	const placeholder = cataloguePlaceholder({
 		negotiating: capabilities.isLoading,
 		ready,
@@ -8858,7 +8975,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											type="button"
 											data-sidebar-create-team-header=""
 											aria-label={t("ui.chat.sidebar.teams.create")}
-											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink focus-visible:-outline-offset-2!"
 											onClick={() => navigate("/agents?create=team")}
 										>
 											<Plus aria-hidden="true" className="size-3.5" />
@@ -9608,7 +9725,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				</div>
 			)}
 			{needsYouShown && needsYouRows.length > 0 && (
-				<section data-chat-section="needs_you">
+				<section ref={needsYouSectionRef} data-chat-section="needs_you">
 					{sectionLabel(t(SIDEBAR_SECTION_LABEL.needs_you))}
 					{needsYouRows.map((row) =>
 						sessionRow(row, false, false, "needs_you"),
@@ -9648,7 +9765,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							ref={pinIndicatorRef}
 							aria-hidden="true"
 							data-session-pin-indicator=""
-							className="pointer-events-none absolute start-1 end-1 h-0.5 rounded-full bg-accent"
+							className="pointer-events-none absolute start-1 end-1 z-10 h-0.5 rounded-full bg-accent"
 						/>
 					)}
 				</section>
@@ -10385,53 +10502,70 @@ export const ChatSidebar = memo(function ChatSidebar({
 				    rig wrote for the list capped the entities too. The list's own
 				    node carries `chats` (see the list region below); this node
 				    answers for the scroll, the clip and the gutter. */}
-				<div
-					ref={bindPanelRef}
-					id={CHAT_REGION_ID}
-					tabIndex={-1}
-					data-sidebar-region="scroller"
-					data-tag-drag-list=""
-					/* The edge cues (issue #845): `index.css` masks on this hook. */
-					data-lo-sidebar-edge-cues
-					onScroll={() => {
-						if (focusedChat.current)
-							focusedChat.current = chatAnchor(
-								document.activeElement,
-								listPanelRef.current,
-							);
-						refreshFocusedInside(entityPanelRef.current, entitySlotRef);
-						refreshFocusedInside(listPanelRef.current, listSlotRef);
-						extendCatalogueTail();
-					}}
-					className={cn(
-						"relative min-h-0 flex-1 overflow-y-auto p-1 [overflow-anchor:none] [scrollbar-gutter:stable]",
-						"sidebar-section-stack",
-						"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
-					)}
-					/*
-					 * The reader's own gesture ends the Tag-mode foot's anchor hold
-					 * (`holdPageAnchor`): from here the scroll is theirs.
-					 */
-					onWheel={() => releasePageAnchor()}
-					onPointerDown={() => releasePageAnchor(true)}
-					onKeyDown={(event) => {
-						hoveredChat.current = null;
-						claimDeadSpace(event);
-					}}
-				>
-					{entityRegion}
-					{pinFailureLine}
-					{listShown && temporaryEnabled && !query.trim() && (
-						<SidebarTemporaryGroup
-							workspaceHeading
-							rows={temporaryRows}
-							// The same current row the normal list marks (`currentSessionRowId`):
-							// a temporary first send lists its row here from the create's answer.
-							currentId={currentRowId}
-							onSelect={onSelectConversation}
-						/>
-					)}
-					{listShown ? listRegion : skeleton}
+				{/* Outer non-scrolling wrapper gives `NeedsYouJumpPill` a stable
+				    positioned overlay frame and moves the 4px top margin outside the
+				    scroller so `sticky top-0` headings sit flush at `y = 0` with zero
+				    peek-through gap. */}
+				<div className="relative mt-1 flex min-h-0 flex-1 flex-col">
+					<div
+						ref={bindPanelRef}
+						id={CHAT_REGION_ID}
+						tabIndex={-1}
+						data-sidebar-region="scroller"
+						data-tag-drag-list=""
+						/* The edge cues (issue #845): `index.css` masks on this hook. */
+						data-lo-sidebar-edge-cues="sticky"
+						style={scrollerStickyStyle}
+						onScroll={() => {
+							if (focusedChat.current)
+								focusedChat.current = chatAnchor(
+									document.activeElement,
+									listPanelRef.current,
+								);
+							refreshFocusedInside(entityPanelRef.current, entitySlotRef);
+							refreshFocusedInside(listPanelRef.current, listSlotRef);
+							extendCatalogueTail();
+							updateNeedsYouAboveFold();
+						}}
+						className={cn(
+							"relative min-h-0 flex-1 overflow-y-auto px-1 pt-0 [overflow-anchor:none] [scrollbar-gutter:stable]",
+							"sidebar-section-stack",
+							"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
+						)}
+						/*
+						 * The reader's own gesture ends the Tag-mode foot's anchor hold
+						 * (`holdPageAnchor`): from here the scroll is theirs.
+						 */
+						onWheel={() => releasePageAnchor()}
+						onPointerDown={() => releasePageAnchor(true)}
+						onKeyDown={(event) => {
+							hoveredChat.current = null;
+							claimDeadSpace(event);
+						}}
+					>
+						{entityRegion}
+						{pinFailureLine}
+						{listShown && temporaryEnabled && !query.trim() && (
+							<SidebarTemporaryGroup
+								workspaceHeading
+								rows={temporaryRows}
+								// The same current row the normal list marks (`currentSessionRowId`):
+								// a temporary first send lists its row here from the create's answer.
+								currentId={currentRowId}
+								onSelect={onSelectConversation}
+							/>
+						)}
+						{listShown ? listRegion : skeleton}
+					</div>
+					{needsYouAboveFold &&
+						listShown &&
+						needsYouShown &&
+						needsYouRows.length > 0 && (
+							<NeedsYouJumpPill
+								count={needsYouRows.length}
+								onClick={handleJumpToNeedsYou}
+							/>
+						)}
 				</div>
 				{/*
 				 * THE FOOT LINE STANDS DOWN WHILE THE SERVER IS UNREACHABLE (§F2).

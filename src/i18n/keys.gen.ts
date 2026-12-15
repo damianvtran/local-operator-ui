@@ -8841,6 +8841,7 @@ export type MessageParams = {
 	};
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": { count: number };
 	"ui.chat.sidebar.nav.chats": undefined;
+	"ui.chat.sidebar.needs_you_jump": { count: number };
 	"ui.chat.sidebar.notice_read_scope": undefined;
 	"ui.chat.sidebar.pins.drag_title": undefined;
 	"ui.chat.sidebar.pins.failure": { action: string; title: string };

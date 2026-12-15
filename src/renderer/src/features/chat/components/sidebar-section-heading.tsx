@@ -7,6 +7,7 @@ export function SidebarSectionHeading({
 	label,
 	action,
 	disclosure,
+	sticky = true,
 }: {
 	label: string;
 	action?: ReactNode;
@@ -16,15 +17,35 @@ export function SidebarSectionHeading({
 		toggle: () => void;
 		glyph: ReactNode;
 	};
+	/** Stick to the top of the sidebar scroller while its section scrolls. */
+	sticky?: boolean;
 }) {
 	return (
 		<div
 			data-sidebar-section-heading=""
+			{...(sticky ? { "data-sidebar-sticky-heading": "" } : {})}
+			{...(sticky && action ? { "data-sidebar-heading-has-action": "" } : {})}
 			className={cn(
-				"flex h-6 min-w-0 items-center gap-1 px-2",
+				/*
+				 * `-mx-1 px-3` (with no `w-full`) extends across the scroller's 4px
+				 * side gutters so scrolled rows never peek past either edge while
+				 * preserving the exact 12px text lead and `@container/chatheading`
+				 * content-box width. `isolate` confines the `-z-10` glass backdrop
+				 * behind heading text and controls.
+				 */
+				sticky
+					? "sticky top-0 z-20 -mx-1 flex h-6 min-w-0 items-center gap-1 px-3 isolate"
+					: "flex h-6 min-w-0 items-center gap-1 px-2",
 				action && "@container/chatheading",
 			)}
 		>
+			{sticky && (
+				<span
+					aria-hidden="true"
+					data-sidebar-sticky-backdrop=""
+					className="pointer-events-none absolute inset-0 -z-10 rounded-sm"
+				/>
+			)}
 			{disclosure ? (
 				<h3 className="min-w-0 flex-1">
 					<button
@@ -33,7 +54,7 @@ export function SidebarSectionHeading({
 						data-chat-section={disclosure.key}
 						aria-expanded={disclosure.open}
 						onClick={disclosure.toggle}
-						className="flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start"
+						className="flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start focus-visible:-outline-offset-2!"
 					>
 						<span className={labelStyle}>{label}</span>
 						{disclosure.glyph}

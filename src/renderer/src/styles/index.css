@@ -1690,6 +1690,102 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 }
 
 /*
+ * STICKY SIDEBAR HEADINGS + HARMONIZED SCROLL FADE.
+ *
+ * The chat sidebar carries `sticky top-0` section headings inside its single
+ * scroller, so a top `mask-image` on the scroller would dim the stuck heading
+ * itself at `y = 0`. Opting into `data-lo-sidebar-edge-cues="sticky"` keeps
+ * `[data-lo-sidebar-edge-cues]` matching (preserving both scroll-driven custom
+ * properties and `isolation: isolate` on glass) while narrowing the scroller
+ * mask to bottom-only and moving the top fade onto an inert sticky `::before`
+ * skirt tucked directly underneath the stuck heading (`z-index: 15`).
+ */
+[data-lo-sidebar-edge-cues="sticky"] {
+	mask-image: linear-gradient(
+		to bottom,
+		black 0,
+		black calc(100% - var(--lo-sidebar-bottom-fade)),
+		transparent 100%
+	);
+	scroll-padding-top: calc(var(--lo-sidebar-sticky-h, 24px) + 4px);
+}
+
+[data-lo-sidebar-edge-cues="sticky"]::before {
+	content: "";
+	display: block;
+	position: sticky;
+	top: var(--lo-sidebar-sticky-h, 24px);
+	z-index: 15;
+	height: 16px;
+	margin-inline: -4px;
+	margin-bottom: -16px;
+	pointer-events: none;
+	opacity: 0;
+	background: linear-gradient(to bottom, var(--color-surface), transparent);
+}
+
+@supports (animation-timeline: scroll()) {
+	[data-lo-sidebar-edge-cues="sticky"]::before {
+		animation: lo-sidebar-sticky-top-cue linear both;
+		animation-timeline: scroll(nearest);
+		animation-range: 0 24px;
+	}
+
+	@keyframes lo-sidebar-sticky-top-cue {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+}
+
+[data-sidebar-sticky-heading] {
+	background-color: var(--color-surface);
+	container-type: scroll-state;
+}
+
+/* Preserve `@container/chatheading` inline-size queries alongside scroll-state
+ * when a sticky section heading carries an inline action (e.g. Mark all read). */
+[data-sidebar-sticky-heading][data-sidebar-heading-has-action] {
+	container-type: inline-size;
+	container-type: inline-size scroll-state;
+}
+
+/* Keep focus outlines on interactive controls inside sticky headings inset so
+ * they never clip at `y = 0` against the scroller's top edge. */
+html [data-sidebar-sticky-heading] :focus-visible {
+	outline-offset: -2px;
+}
+
+html[data-glass~="sidebar"] [data-lo-sidebar-edge-cues="sticky"]::before {
+	display: none;
+}
+
+html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
+	background-color: transparent;
+}
+
+/* biome-ignore format: scroll-state() is a CSS functional query, not a container name */
+@container scroll-state(stuck: top) {
+	html[data-glass~="sidebar"]
+		[data-sidebar-sticky-heading]
+		> [data-sidebar-sticky-backdrop] {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-elevated)
+				calc(
+					max(var(--lo-glass-a-elevated), var(--lo-glass-a-band-floor, 1)) *
+					100%
+				),
+			transparent
+		);
+		backdrop-filter: blur(12px);
+	}
+}
+
+/*
  * TWO CUES THAT A MASK CANNOT DRAW: THE EDIT FOOTER'S AND THE RUN DETAILS' (UX
  * review round 2 U1; design review round 2 D2).
  *
@@ -6228,6 +6324,96 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 
 	.lo-dialog-scrim {
 		background-color: color-mix(in srgb, var(--lo-scrim), black 30%);
+	}
+
+	/*
+	 * Subtle accent-tinted jump pill shown when `Needs you` scrolls above the
+	 * sidebar sticky header band. Uses `--tw-inset-shadow` (same convention as
+	 * `.lo-dialog-surface`) so it composes with `shadow-overlay` without
+	 * declaring a `border` (O-1/O-4/O-7 compliant).
+	 */
+	.lo-needs-you-jump {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 12%,
+			var(--lo-elevated)
+		);
+		color: var(--lo-ink);
+		--tw-inset-shadow: inset 0 0 0 1px
+			color-mix(in srgb, var(--lo-accent) 32%, transparent);
+		opacity: 1;
+		transform: translateY(0);
+		transition: background-color var(--duration-fast) var(--ease-out-quart),
+			box-shadow var(--duration-fast) var(--ease-out-quart), opacity 150ms
+			var(--ease-out-quart), transform 150ms var(--ease-out-quart);
+		@starting-style {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
+	}
+
+	.lo-needs-you-jump:hover {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 18%,
+			var(--lo-elevated)
+		);
+		--tw-inset-shadow: inset 0 0 0 1px
+			color-mix(in srgb, var(--lo-accent) 48%, transparent);
+	}
+
+	.lo-needs-you-jump:active {
+		background-color: color-mix(
+			in srgb,
+			var(--lo-accent) 22%,
+			var(--lo-elevated)
+		);
+	}
+
+	html[data-glass~="sidebar"] .lo-needs-you-jump {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 14%, var(--lo-elevated))
+				calc(var(--lo-glass-a-overlay, 1) * 100%),
+			transparent
+		);
+		backdrop-filter: blur(12px);
+	}
+
+	html[data-glass~="sidebar"] .lo-needs-you-jump:hover {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 20%, var(--lo-elevated))
+				calc(var(--lo-glass-a-overlay, 1) * 100%),
+			transparent
+		);
+	}
+
+	html[data-glass~="sidebar"] .lo-needs-you-jump:active {
+		background-color: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--lo-accent) 24%, var(--lo-elevated))
+				calc(var(--lo-glass-a-overlay, 1) * 100%),
+			transparent
+		);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.lo-needs-you-jump {
+			transition: background-color var(--duration-fast) var(--ease-out-quart);
+			@starting-style {
+				opacity: 1;
+				transform: none;
+			}
+		}
+	}
+
+	@media (forced-colors: active) {
+		.lo-needs-you-jump {
+			background-color: Canvas;
+			color: CanvasText;
+			--tw-inset-shadow: none;
+		}
 	}
 
 	/*

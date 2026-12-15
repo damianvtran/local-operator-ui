@@ -293,9 +293,10 @@ test("the sidebar's column cannot scroll, and its panes contain their own overfl
 	};
 	const scroller = regionTag("scroller");
 	assert.match(scroller, /className=\{cn\(/);
+	assert.match(scroller, /data-lo-sidebar-edge-cues="sticky"/);
 	assert.match(
 		scroller,
-		/\bmin-h-0 flex-1 overflow-y-auto p-1 \[overflow-anchor:none\] \[scrollbar-gutter:stable\]/,
+		/\bmin-h-0 flex-1 overflow-y-auto px-1 pt-0 \[overflow-anchor:none\] \[scrollbar-gutter:stable\]/,
 	);
 	// One rhythm on every route (design round 7, D1): no route-gated spacing.
 	const sharedSpacing = /\n\s*"sidebar-section-stack",\n/;
