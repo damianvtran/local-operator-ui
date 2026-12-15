@@ -641,7 +641,7 @@ const describeRing = (ring) =>
 const mount = async (
 	rows,
 	onSelectConversation = () => undefined,
-	{ proposals, onStageDraft = () => undefined } = {},
+	{ proposals, onStageDraft = () => undefined, selectedConversation } = {},
 ) => {
 	store.setState({ sessions: rows, loading: false, error: null });
 	const container = document.createElement("div");
@@ -663,7 +663,7 @@ const mount = async (
 				QueryClientProvider,
 				{ client: queryClient },
 				React.createElement(ChatSidebar, {
-					selectedConversation: undefined,
+					selectedConversation,
 					onSelectConversation,
 					onStageDraft,
 				}),
@@ -4169,5 +4169,287 @@ test("wedged sessions stay in Running or Pinned (even with a stale unread error)
 		await harness.unmount();
 		globalThis.__sidebarFeatures = undefined;
 		setChatSidebarView(view);
+	}
+});
+
+test("sticky sidebar headers wire sticky edge cues and NeedsYouJumpPill appears when scrolled past Needs you", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	const originalMatchMedia = DOM.window.matchMedia;
+	const tag = { id: "work", name: "Work", order: 0, conversations: 1 };
+	globalThis.__ack = async (request) =>
+		request.op === "tags.list" ? { tags: [tag] } : defaultAck(request);
+	globalThis.__sidebarFeatures = { session_tags: 1 };
+	let reducedMotion = false;
+	DOM.window.matchMedia = (query) => ({
+		media: query,
+		matches:
+			query === "(prefers-reduced-motion: reduce)" ? reducedMotion : false,
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		dispatchEvent: () => false,
+	});
+	const harness = await mount([
+		{
+			...PILE[0],
+			title: "Approval blocker",
+			status: APPROVAL,
+			attention: undefined,
+		},
+		{
+			...PILE[1],
+			title: "Calm today chat",
+			status: COMPLETE,
+			attention: undefined,
+			tags: [tag],
+			primary: tag.id,
+		},
+	]);
+	try {
+		const scroller = harness.container.querySelector(
+			'[data-sidebar-region="scroller"]',
+		);
+		const needsYouSection = harness.container.querySelector(
+			'[data-chat-section="needs_you"]',
+		);
+		assert.ok(scroller, "sidebar scroller mounted");
+		assert.ok(needsYouSection, "Needs you section mounted");
+		assert.equal(
+			scroller.getAttribute("data-lo-sidebar-edge-cues"),
+			"sticky",
+			"scroller opts into sticky edge cues",
+		);
+		assert.equal(
+			scroller.style.getPropertyValue("--lo-sidebar-sticky-h"),
+			"24px",
+			"section mode exposes 24px sticky header height",
+		);
+		assert.ok(
+			needsYouSection.querySelector("[data-sidebar-sticky-heading]"),
+			"Needs you heading carries sticky marker",
+		);
+		assert.equal(
+			harness.container.querySelector("[data-sidebar-needs-you-jump]"),
+			null,
+			"jump pill is unmounted at rest when Needs you is visible",
+		);
+
+		// Simulate scrolling past the Needs you section.
+		const scrollerTop = 40;
+		let sectionTop = -120;
+		let sectionBottom = -20;
+		scroller.getBoundingClientRect = () => ({
+			top: scrollerTop,
+			bottom: 400,
+			left: 0,
+			right: 260,
+			width: 260,
+			height: 360,
+			x: 0,
+			y: scrollerTop,
+			toJSON: () => {},
+		});
+		needsYouSection.getBoundingClientRect = () => ({
+			top: sectionTop,
+			bottom: sectionBottom,
+			left: 0,
+			right: 260,
+			width: 260,
+			height: sectionBottom - sectionTop,
+			x: 0,
+			y: sectionTop,
+			toJSON: () => {},
+		});
+		const scrollCalls = [];
+		scroller.scrollTo = (options) => {
+			scrollCalls.push(options);
+		};
+
+		await act(async () => {
+			scroller.scrollTop = 180;
+			scroller.dispatchEvent(new DOM.window.Event("scroll"));
+		});
+		const jumpButton = harness.container.querySelector(
+			"[data-sidebar-needs-you-jump]",
+		);
+		assert.ok(jumpButton, "jump pill mounts once Needs you scrolls above fold");
+		assert.equal(
+			jumpButton.getAttribute("aria-label"),
+			"Scroll up to Needs you, 1 chat",
+		);
+
+		// Pointer click scrolls smoothly to the Needs you section top.
+		await act(async () => {
+			jumpButton.dispatchEvent(
+				new DOM.window.MouseEvent("click", { bubbles: true, detail: 1 }),
+			);
+		});
+		assert.deepEqual(scrollCalls[0], { top: 20, behavior: "smooth" });
+
+		// Reduced-motion keyboard activation uses behavior: "auto" and hands focus
+		// to the first row inside Needs you so focus never drops to <body>.
+		reducedMotion = true;
+		await act(async () => {
+			jumpButton.focus();
+			jumpButton.dispatchEvent(
+				new DOM.window.MouseEvent("click", { bubbles: true, detail: 0 }),
+			);
+		});
+		assert.deepEqual(scrollCalls[1], { top: 20, behavior: "auto" });
+		assert.equal(
+			document.activeElement,
+			needsYouSection.querySelector("[data-chat-row]"),
+			"keyboard activation hands focus to the first Needs-you row",
+		);
+
+		// Scrolling back up unmounts the jump pill cleanly.
+		sectionTop = 40;
+		sectionBottom = 140;
+		await act(async () => {
+			scroller.scrollTop = 0;
+			scroller.dispatchEvent(new DOM.window.Event("scroll"));
+		});
+		assert.equal(
+			harness.container.querySelector("[data-sidebar-needs-you-jump]"),
+			null,
+			"jump pill unmounts once scrolled back to Needs you",
+		);
+
+		// Nested tag sub-headers inside Time sections stay non-sticky.
+		await act(async () => {
+			setChatSidebarView({ ...view, groupBy: "section", tagsEnabled: true });
+		});
+		assert.equal(
+			harness.container.querySelector(
+				'[data-chat-tag-group="work"] [data-sidebar-sticky-heading]',
+			),
+			null,
+			"nested Time-section tag sub-headers stay non-sticky",
+		);
+
+		// Tag mode updates --lo-sidebar-sticky-h to 28px and marks top-level tag headers sticky.
+		await act(async () => {
+			setChatSidebarView({ ...view, groupBy: "tag" });
+		});
+		assert.equal(
+			scroller.style.getPropertyValue("--lo-sidebar-sticky-h"),
+			"28px",
+			"Tag mode exposes 28px sticky header height",
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="tag"] [data-chat-tag-group="work"] [data-sidebar-sticky-heading]',
+			),
+			"top-level Tag-mode group header carries sticky marker",
+		);
+
+		// Pure flat mode with no sticky entity/temporary/current headings restores
+		// the classic top+bottom scroller fade mask (`data-lo-sidebar-edge-cues=""`),
+		// whereas flat mode with visible Agents/Teams keeps `sticky`.
+		await act(async () => {
+			setChatSidebarView({ ...view, groupBy: "flat", hidden: [] });
+		});
+		assert.equal(
+			scroller.getAttribute("data-lo-sidebar-edge-cues"),
+			"sticky",
+			"flat mode with sticky entity sections keeps sticky edge cues",
+		);
+		await act(async () => {
+			setChatSidebarView({
+				...view,
+				groupBy: "flat",
+				hidden: ["agents", "teams"],
+			});
+		});
+		assert.equal(
+			scroller.getAttribute("data-lo-sidebar-edge-cues"),
+			"",
+			"pure flat mode without sticky sections restores classic edge cues",
+		);
+	} finally {
+		DOM.window.matchMedia = originalMatchMedia;
+		globalThis.__ack = defaultAck;
+		globalThis.__sidebarFeatures = undefined;
+		await harness.unmount();
+		setChatSidebarView(view);
+	}
+});
+
+test("expanded Team lifted Current chat sub-label stays non-sticky inside launcher section (M1)", async () => {
+	const teamName = "pergamondev";
+	globalThis.__sidebarFeatures = { team_catalogue: 1 };
+	globalThis.__sidebarTeams = [{ name: teamName, label: "Pergamon Dev" }];
+	const baseSec = Math.floor(Date.parse("2026-12-15T00:00:00Z") / 1000);
+	const teamRows = Array.from({ length: 12 }, (_, idx) => {
+		const sessionId = `aa00000000${String(idx).padStart(2, "0")}`;
+		const ts = baseSec - idx * 60;
+		return {
+			...PILE[0],
+			session_id: sessionId,
+			title: `Team thread ${idx + 1}`,
+			active: false,
+			attention: undefined,
+			created_at: ts,
+			updated_at: ts,
+			status: COMPLETE,
+			binding: { team: teamName },
+		};
+	});
+	// Select the oldest thread (past the 10-row entity & list page cap) so
+	// `page.lifted` renders the nested "Current chat" heading inside the
+	// expanded team while top-level `[data-chat-section="current"]` stays sticky.
+	const oldestId = teamRows[teamRows.length - 1].session_id;
+	const harness = await mount(teamRows, undefined, {
+		selectedConversation: oldestId,
+	});
+	try {
+		const disclosure = harness.container.querySelector(
+			`[data-entity-row="team:${teamName}"] [data-disclosure]`,
+		);
+		assert.ok(disclosure, "team disclosure button mounted");
+		await act(async () => {
+			disclosure.click();
+		});
+		const launcherSections = [
+			...harness.container.querySelectorAll(
+				"[data-workspace-launcher] > section",
+			),
+		];
+		assert.ok(launcherSections.length > 0, "launcher sections mounted");
+		const headingsInTeams = [
+			...harness.container.querySelectorAll(
+				"[data-workspace-launcher] > section [data-sidebar-section-heading]",
+			),
+		];
+		const liftedHeading = headingsInTeams.find((el) =>
+			el.textContent?.includes("Current chat"),
+		);
+		assert.ok(
+			liftedHeading,
+			"page.lifted renders the Current chat heading inside the expanded team",
+		);
+		assert.equal(
+			liftedHeading.hasAttribute("data-sidebar-sticky-heading"),
+			false,
+			"nested Current chat sub-label inside an expanded Team stays non-sticky",
+		);
+		for (const section of launcherSections) {
+			const stickyHeadings = section.querySelectorAll(
+				"[data-sidebar-sticky-heading]",
+			);
+			assert.ok(
+				stickyHeadings.length <= 1,
+				`expected at most 1 sticky heading inside each launcher section, found ${stickyHeadings.length}`,
+			);
+		}
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="current"] [data-sidebar-sticky-heading]',
+			),
+			"top-level Current chat section keeps its sticky heading",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarTeams = undefined;
+		globalThis.__sidebarFeatures = undefined;
 	}
 });

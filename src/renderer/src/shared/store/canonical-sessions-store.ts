@@ -5302,6 +5302,12 @@ type CanonicalSessionsState = {
 	 * with no skew to reason about.
 	 */
 	loading: boolean;
+	/**
+	 * The unscoped first page's failure until the next fetchSessions starts.
+	 * New Chat can clear the pane's `error` without requesting a page, and
+	 * `head.error` belongs to the tail extension, not this read.
+	 */
+	catalogueError: string | null;
 	truncated: boolean;
 	/**
 	 * The unscoped catalogue's own paging state (see `CatalogueHeadState`).
@@ -5597,7 +5603,13 @@ type CanonicalSessionsState = {
 		sessionId: string,
 	) => Promise<{ ok: true } | { ok: false; detail: string; guarded: boolean }>;
 	requestSessionDelete: (sessionId: string | null) => void;
-	fetchSessions: (limit?: number, withCounts?: boolean) => Promise<void>;
+	/** Passive startup readers may share an equivalent first head. The default
+	 * remains a freshness barrier for mutations, feed events and explicit retries. */
+	fetchSessions: (
+		limit?: number,
+		withCounts?: boolean,
+		intent?: "refresh" | "ensure",
+	) => Promise<void>;
 	/**
 	 * Extend the UNSCOPED list by one page, along the extension's own frontier
 	 * (`head.tailCursor`, not `head.nextCursor` - see that field's note for the
@@ -6923,44 +6935,35 @@ export function replaceSessionRows(
 	];
 }
 let refreshGeneration = 0;
-/*
- * Mount, transition, poll and focus triggers can overlap while every caller reads
- * the same catalogue. Serialize those reads to preserve the store's global
- * generation ordering. Calls in flight invalidate that answer and collapse into
- * one trailing read using the most recently requested page limit.
- */
-let sessionRefresh: {
+// A passive reader (mount, restored conversation) needs the same first page,
+// not an answer newer than its render. A real invalidation still supersedes
+// the in-flight answer and coalesces into one trailing read. Compare the wire
+// choices too: a new sort, temporary scope or census cannot join an older read.
+type CatalogueRead = {
 	limit: number;
-	/**
-	 * Whether the collapsed read asks for the per-scope census.
-	 *
-	 * Carried beside `limit` because it is the second half of the same question:
-	 * the flight resumes "the most recently requested read", and a read is its page
-	 * size AND whether it wanted the counts. Collapsing them would let a caller that
-	 * did not ask for a census silently determine what the resuming caller's answer
-	 * carries - and the sidebar's own refresh always wants it.
-	 */
 	withCounts: boolean;
+	activityHead: boolean;
+	temporaryChats: boolean;
+};
+let sessionRefresh: {
+	read: CatalogueRead;
 	invalidated: boolean;
 	promise: Promise<unknown>;
 } | null = null;
 
 function coalesceSessionCatalogueRequest<T>(
-	limit: number,
-	withCounts: boolean,
-	request: (limit: number, withCounts: boolean) => Promise<T>,
+	read: CatalogueRead,
+	request: (read: CatalogueRead) => Promise<T>,
 ): Promise<T> {
 	const active = sessionRefresh;
 	if (active) {
 		active.invalidated = true;
-		active.limit = limit;
-		active.withCounts = withCounts;
+		active.read = read;
 		return active.promise as Promise<T>;
 	}
 
 	const flight = {
-		limit,
-		withCounts,
+		read,
 		invalidated: false,
 		promise: null as unknown as Promise<T>,
 	};
@@ -6971,7 +6974,7 @@ function coalesceSessionCatalogueRequest<T>(
 				flight.invalidated = false;
 				let answer: T;
 				try {
-					answer = await request(flight.limit, flight.withCounts);
+					answer = await request(flight.read);
 				} catch (error) {
 					if (flight.invalidated) continue;
 					throw error;
@@ -7602,6 +7605,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			// "nothing to say" rather than as a state they should draw.
 			readAckNotice: null,
 			loading: false,
+			catalogueError: null,
 			truncated: false,
 			// No page has been read yet, so there is no window, no cursor and nothing
 			// to extend. `complete: false` rather than true: a catalogue whose head has
@@ -7686,7 +7690,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				limit = cataloguePageDefault(get().cataloguePageable),
 				withCounts = false,
+				intent = "refresh",
 			) => {
+				const currentState = get();
+				const active = sessionRefresh;
+				const read = {
+					limit,
+					// A real invalidation during startup still needs to answer the
+					// sidebar's pending census. Never add it to a legacy/wider read.
+					withCounts:
+						withCounts ||
+						(currentState.head.at === 0 &&
+							currentState.cataloguePageable &&
+							limit === CATALOGUE_HEAD_PAGE &&
+							active?.read.withCounts === true),
+					activityHead: currentState.catalogueActivityHead,
+					temporaryChats: currentState.temporaryChats,
+				};
+				if (
+					intent === "ensure" &&
+					currentState.head.at === 0 &&
+					active &&
+					active.read.limit === limit &&
+					(!withCounts || active.read.withCounts) &&
+					active.read.activityHead === read.activityHead &&
+					active.read.temporaryChats === read.temporaryChats
+				) {
+					// The owner publishes success OR failure to the store. Don't even
+					// advance answerSeq here: a join after a pin is not a newer read.
+					await Promise.allSettled([active.promise]);
+					return;
+				}
 				const generation = ++refreshGeneration;
 				/*
 				 * The page is an answer too, so it carries the same currency for BOTH
@@ -7694,20 +7728,23 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * across a press cannot supersede that press - the pin's (`PinFact`) or
 				 * the archive's (`archiveFacts`).
 				 */
-				const currentState = get();
 				const answerAt = currentState.answerSeq + 1;
-				// Fold answerSeq and loading/error into a single transition (skipping
-				// redundant loading/error writes when already loading with no error).
-				set(
-					currentState.loading && currentState.error === null
-						? { answerSeq: answerAt }
-						: { answerSeq: answerAt, loading: true, error: null },
-				);
+				// Retire the failure in the same transition that starts its retry.
+				set({
+					answerSeq: answerAt,
+					loading: true,
+					catalogueError: null,
+					error: null,
+				});
 				try {
 					const result = await coalesceSessionCatalogueRequest(
-						limit,
-						withCounts,
-						(pageLimit, pageCounts) =>
+						read,
+						({
+							limit: pageLimit,
+							withCounts: pageCounts,
+							temporaryChats,
+							activityHead,
+						}) =>
 							desktopResult<{
 								sessions: BackendSessionRow[];
 								truncated?: boolean;
@@ -7791,7 +7828,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * group and the open chat's own countdown, and every normal list
 								 * partitions them out (`chat-temporary.ts`'s `partition`).
 								 */
-								...(get().temporaryChats ? { include_temporary: true } : {}),
+								...(temporaryChats ? { include_temporary: true } : {}),
 								/*
 								 * Omitted rather than sent as `false`, on the rule
 								 * `sessions.search`'s own query states: the pre-change request is
@@ -7813,9 +7850,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * sent. `fetchCatalogueTail` sends the same value, which its own
 								 * comment owns: the two must agree with the cursor.
 								 */
-								...(get().catalogueActivityHead
-									? { sort: CATALOGUE_SORT_ACTIVITY }
-									: {}),
+								...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 							}),
 					);
 					if (generation !== refreshGeneration) return;
@@ -8109,22 +8144,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						};
 					});
 				} catch (error) {
-					if (generation === refreshGeneration)
-						set({
-							loading: false,
-							/*
-							 * THROUGH THE APP'S OWN SENTENCE, not the transport's. This stored
-							 * `error.message` raw, so a daemon-authored refusal - the 503 whose
-							 * prose the operator photographed - reached the sidebar and the pane
-							 * as this app's diagnosis for the whole window a re-pair takes
-							 * (measured at 18.3 s; UX round 2, U1). The send path already
-							 * composed ours; this is the store's error value doing the same.
-							 */
-							error: storeErrorMessage(
-								error,
-								t("ui.common.errors.chats_refresh"),
-							),
-						});
+					if (generation !== refreshGeneration) return;
+					// The pane and sidebar share the app's localized refusal, not the
+					// daemon's raw message, but each owns its dismissal independently.
+					const message = storeErrorMessage(
+						error,
+						t("ui.common.errors.chats_refresh"),
+					);
+					set({ loading: false, catalogueError: message, error: message });
 				}
 			},
 			/*

@@ -872,7 +872,10 @@ function SessionPanel({
 					muted: answerState.muted,
 				}
 			: null;
-	const lastCatalogueState = useRef("");
+	const lastCatalogueState = useRef<{
+		marker: string;
+		hydrated: boolean;
+	} | null>(null);
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [sendErrorCode, setSendErrorCode] = useState<string | undefined>();
 	/*
@@ -2237,19 +2240,22 @@ function SessionPanel({
 			canonical.frontend?.active_agent,
 			canonical.frontend?.active_team,
 		]);
-		if (!sessionId || marker === lastCatalogueState.current) return;
-		lastCatalogueState.current = marker;
-		/*
-		 * UNNAMED, AND THAT NOW MEANS THE HEAD PAGE (round 3, Q-1). This refresh used to
-		 * take the store's default of `LEGACY_CATALOGUE_PAGE`, so every ordinary
-		 * conversation open fired an unscoped `limit=500&include_archived=true` read - the
-		 * multi-second answer this change exists to remove, and it also replaced the scoped
-		 * membership with 500 rows. The default follows the capability now
-		 * (`cataloguePageDefault`), and nothing else here changes.
-		 */
-		void useCanonicalSessionsStore.getState().fetchSessions();
+		const previous = lastCatalogueState.current;
+		if (!sessionId || marker === previous?.marker) return;
+		lastCatalogueState.current = { marker, hydrated: hasCanonicalFrontend };
+		// On restore the pane first mounts without a snapshot, then receives
+		// its initial state. Neither is evidence the in-flight head is stale.
+		// A later streaming, attention or binding change still invalidates it.
+		void useCanonicalSessionsStore
+			.getState()
+			.fetchSessions(
+				undefined,
+				false,
+				previous?.hydrated ? "refresh" : "ensure",
+			);
 	}, [
 		sessionId,
+		hasCanonicalFrontend,
 		canonical.frontend?.streaming,
 		canonical.frontend?.attention?.unseen,
 		canonical.frontend?.active_agent,

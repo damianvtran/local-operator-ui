@@ -42,6 +42,7 @@ import {
 	ProposalReviewNotice,
 } from "./ask-bounds";
 import { AskCommandRow } from "./ask-command";
+import type { AskDictationScope } from "./ask-dictation";
 import { AskQuestionMarkdown } from "./ask-question-markdown";
 
 /**
@@ -144,6 +145,7 @@ export type AskQuestionFieldProps = {
 	/** The masked field's copy; the host reads `askSecretPlaceholder`, the submit's own rules. */
 	secretPlaceholder: string;
 	disabled: boolean;
+	dictation: AskDictationScope;
 	/** Writes the question's complete next draft cell. */
 	onCell: (cell: string[]) => void;
 	onSecret: (value: string) => void;
@@ -190,6 +192,7 @@ export const AskQuestionField = ({
 	secret,
 	secretPlaceholder,
 	disabled,
+	dictation,
 	onCell,
 	onSecret,
 	onAdvance,
@@ -384,6 +387,7 @@ export const AskQuestionField = ({
 							<AskAnswerField
 								questionId={question.id}
 								fieldRef={otherField}
+								dictation={dictation}
 								value={other.text}
 								disabled={disabled}
 								ariaLabel={t("ui.chat.asks.answer_aria", {
@@ -400,6 +404,7 @@ export const AskQuestionField = ({
 				<AskAnswerField
 					questionId={question.id}
 					fieldRef={otherField}
+					dictation={dictation}
 					value={other.text}
 					disabled={disabled}
 					ariaLabel={t("ui.chat.asks.answer_aria", {

@@ -62,7 +62,7 @@ globalThis.__canonicalEcho = () => {};
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
+			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {cataloguePlaceholder} from "./src/renderer/src/features/chat/sidebar-catalogue-gate"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -158,6 +158,8 @@ const {
 	desktopRequestSchema,
 	desktopEndpoint,
 	t,
+	cataloguePlaceholder,
+	scopePageChanges,
 	groupChatsView,
 	groupBadgeCount,
 	groupBadgeLabel,
@@ -183,6 +185,9 @@ function reset() {
 	answer = async () => ({ sessions: [], truncated: false });
 	store.setState({
 		sessions: [],
+		activeDraftKey: null,
+		drafts: {},
+		catalogueError: null,
 		scopes: {},
 		counts: null,
 		head: { ...EMPTY_HEAD },
@@ -193,6 +198,9 @@ function reset() {
 		truncated: false,
 		error: null,
 		answerSeq: 0,
+		cataloguePageable: false,
+		catalogueActivityHead: false,
+		temporaryChats: false,
 	});
 }
 
@@ -216,6 +224,186 @@ const scopeOf = (kind, name) =>
  * THE WIRE: what a paged request carries, and what the withdrawn one cannot.
  * ---------------------------------------------------------------------------
  */
+
+test("cold-start readers share the original counted head and its request stamp", async () => {
+	reset();
+	store.setState({
+		cataloguePageable: true,
+		catalogueActivityHead: true,
+		temporaryChats: true,
+	});
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const { fetchSessions } = store.getState();
+	const mount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const reopen = fetchSessions(undefined, false, "ensure");
+	const remount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const counts = { total: 75, active: 1, unbound: 1, scopes: [] };
+	first.resolve({
+		sessions: [wire("first")],
+		counts,
+		truncated: true,
+		next_cursor: "next",
+	});
+	await Promise.all([mount, reopen, remount]);
+	assert.deepEqual(ids(), ["first"]);
+	assert.deepEqual(calls, [
+		{
+			op: "sessions.list",
+			limit: CATALOGUE_HEAD_PAGE,
+			include_archived: true,
+			include_temporary: true,
+			sort: "activity",
+			with_counts: true,
+		},
+	]);
+	assert.equal(store.getState().head.at, 1);
+	assert.equal(store.getState().head.nextCursor, "next");
+	assert.deepEqual(store.getState().counts, counts);
+});
+
+test("New Chat keeps a failed first page retryable until a real list read starts", async () => {
+	reset();
+	const { fetchSessions, stageDraft } = store.getState();
+	const placeholder = () => {
+		const { catalogueError, head, sessions } = store.getState();
+		return cataloguePlaceholder({
+			negotiating: false,
+			ready: true,
+			failed: Boolean(catalogueError),
+			headAt: head.at,
+			hasRows: sessions.length > 0,
+			searching: false,
+		});
+	};
+	assert.equal(placeholder(), "loading");
+	answer = async () => {
+		throw new Error("list unavailable");
+	};
+	await fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const failure = store.getState().error;
+	assert.ok(failure);
+	assert.equal(placeholder(), null);
+
+	stageDraft(undefined, true);
+	assert.equal(calls.length, 1);
+	assert.equal(store.getState().loading, false);
+	assert.equal(store.getState().error, null);
+	assert.equal(store.getState().head.error, null);
+	assert.equal(store.getState().catalogueError, failure);
+	assert.equal(placeholder(), null);
+
+	const page = Promise.withResolvers();
+	answer = () => page.promise;
+	const retry = fetchSessions(CATALOGUE_HEAD_PAGE, true);
+	assert.equal(calls.length, 2);
+	assert.equal(store.getState().loading, true);
+	assert.equal(store.getState().catalogueError, null);
+	assert.equal(placeholder(), "loading");
+	page.resolve({ sessions: [wire("recovered")] });
+	await retry;
+	assert.deepEqual(ids(), ["recovered"]);
+	assert.equal(store.getState().loading, false);
+	assert.equal(store.getState().catalogueError, null);
+	assert.equal(placeholder(), null);
+});
+
+test("a real change while the head is loading invalidates the answer but retains its census request", async () => {
+	reset();
+	store.setState({ cataloguePageable: true });
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const { fetchSessions } = store.getState();
+	const mount = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	const refresh = fetchSessions();
+	const join = fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	answer = async () => ({ sessions: [wire("fresh")] });
+	first.resolve({ sessions: [wire("stale")] });
+	await Promise.all([mount, refresh, join]);
+	assert.deepEqual(ids(), ["fresh"]);
+	assert.deepEqual(
+		calls.map((read) => read.with_counts),
+		[true, true],
+	);
+	assert.equal(store.getState().head.at, 2);
+});
+
+test("a different scope, sort, census or page size cannot use the first response", async () => {
+	for (const change of [
+		{ temporaryChats: true },
+		{ catalogueActivityHead: true },
+		{ withCounts: true },
+		{ limit: LEGACY_CATALOGUE_PAGE },
+	]) {
+		reset();
+		const { fetchSessions } = store.getState();
+		const initial = fetchSessions(CATALOGUE_HEAD_PAGE, false, "ensure");
+		const {
+			limit = CATALOGUE_HEAD_PAGE,
+			withCounts = false,
+			...flags
+		} = change;
+		store.setState(flags);
+		const next = fetchSessions(limit, withCounts, "ensure");
+		await Promise.all([initial, next]);
+		assert.equal(calls.length, 2);
+		assert.notDeepEqual(calls[0], calls[1]);
+		assert.equal(store.getState().head.at, 2);
+	}
+});
+
+test("restored groups wait for the first answer or error, while a manual expansion reads immediately", async () => {
+	reset();
+	const expanded = {
+		"team:op:dev": true,
+		"agent:helper": true,
+		"team:design": true,
+		previous: true,
+	};
+	const openedHere = new Set();
+	const plan = () => {
+		const { scopes, head, catalogueError } = store.getState();
+		return scopePageChanges({
+			expanded,
+			scopes,
+			headAt: head.at,
+			headError: catalogueError,
+			openedHere,
+		});
+	};
+	const first = Promise.withResolvers();
+	answer = () => first.promise;
+	const initial = store
+		.getState()
+		.fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure");
+	assert.deepEqual(plan(), []);
+	openedHere.add("team:op:dev");
+	assert.deepEqual(plan(), [{ kind: "team", name: "op:dev", open: true }]);
+	answer = async () => ({ sessions: [wire("manual")] });
+	await store.getState().fetchScopePage("team", "op:dev");
+	assert.deepEqual(plan(), []);
+	expanded["team:op:dev"] = false;
+	assert.deepEqual(plan(), [{ kind: "team", name: "op:dev", open: false }]);
+	store.getState().clearScope("team", "op:dev");
+	first.resolve({ sessions: [] });
+	await initial;
+	const restored = [
+		{ kind: "agent", name: "helper", open: true },
+		{ kind: "team", name: "design", open: true },
+	];
+	assert.deepEqual(plan(), restored);
+	reset();
+	answer = async () => {
+		throw new Error("list unavailable");
+	};
+	await Promise.all([
+		store.getState().fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure"),
+		store.getState().fetchSessions(CATALOGUE_HEAD_PAGE, true, "ensure"),
+	]);
+	assert.equal(calls.length, 1);
+	assert.ok(store.getState().error);
+	assert.deepEqual(plan(), restored);
+});
 
 test("the paging parameters are optional on the request, and unknown ones are refused", () => {
 	const plain = desktopRequestSchema.safeParse({

@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "kind": "independent_i18n_audit",
+  "date": "2026-12-14",
+  "locale": "ru",
+  "namespace": "ui.chat.run_details",
+  "round": 1,
+  "scope_range": "0ddf0ecfb7d8a9d14d9a8621945d2fd846956c61..138e5b7ca6b2fa3e7c5b2eb46961103d6b8f66ee",
+  "head_audited": "138e5b7ca6b2fa3e7c5b2eb46961103d6b8f66ee",
+  "reviewed_keys": [
+    "ui.chat.run_details.todos.progress"
+  ],
+  "scope": "One new transcript disclosure label. No re-audit of unchanged messages.",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "7992a74fd883",
+    "instance": "7992a74fd883-ru",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": false,
+    "independence": "Separate agent and session from the translator. No catalogue edits or translation service."
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "512bd5dfcbb9",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-14",
+    "provenance": "Translator identity and model from the delegation; date from the translation commit."
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.run_details.json",
+    "ru": "src/i18n/catalogues/ru/ui.chat.run_details.json",
+    "context": "src/i18n/catalogues/en/ui.chat.run_details.context.json"
+  },
+  "sha256": {
+    "en": "18c6436b7bbd6e0b32aea7738e64581a35fd3cb380a711fb13b91331c11ed5db",
+    "ru": "9440ae6397a2351f072320916b0adb8b2164d468a999dfd248ea41cffe2be1ae"
+  },
+  "context_sha256": "74d8392093632875ddf4dc5dc129264659a3abdbf393858aa0702a010315c4fb",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "source_guide": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+    },
+    "target_guide": {
+      "path": "i18n/style-guides/ru.md",
+      "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+    }
+  },
+  "checks": {
+    "meaning": "Neutral closed/total plus a counted noun. Done and dropped both count as closed; the label does not assert success.",
+    "language": "Задача is the to-do term, not задание. Total governs задача / задачи / задач, including the teen exception and 21/22/25. The fractional other arm takes задачи.",
+    "plural_selector": "total",
+    "cldr_categories": [
+      "few",
+      "many",
+      "one",
+      "other"
+    ],
+    "mechanical": "204 keys match English. ICU AST: closed then total as ungrouped numbers separated by / in every arm. NFC; no manual bidi controls.",
+    "runtime": "Bundled t() and translateRaw(): 16 integer pairs, including zero closed, unequal counts and large ungrouped values; missing either argument returned the key. Also checked fractional other.",
+    "samples": [
+      "0/1 задача",
+      "1/2 задачи",
+      "3/5 задач",
+      "5/5 задач",
+      "1000/12345 задач",
+      "5/11 задач",
+      "4/21 задача",
+      "4/22 задачи",
+      "4/25 задач"
+    ],
+    "fit": "Compact fraction plus noun; no numeric width cap in the context. Formatter output checked, not a native screenshot or layout sign-off."
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": []
+}

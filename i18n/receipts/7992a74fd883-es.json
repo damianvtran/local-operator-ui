@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "kind": "independent_i18n_audit",
+  "date": "2026-12-14",
+  "locale": "es",
+  "namespace": "ui.chat.run_details",
+  "round": 1,
+  "scope_range": "0ddf0ecfb7d8a9d14d9a8621945d2fd846956c61..138e5b7ca6b2fa3e7c5b2eb46961103d6b8f66ee",
+  "head_audited": "138e5b7ca6b2fa3e7c5b2eb46961103d6b8f66ee",
+  "reviewed_keys": [
+    "ui.chat.run_details.todos.progress"
+  ],
+  "scope": "One new transcript disclosure label. No re-audit of unchanged messages.",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "7992a74fd883",
+    "instance": "7992a74fd883-es",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": false,
+    "independence": "Separate agent and session from the translator. No catalogue edits or translation service."
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "512bd5dfcbb9",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-14",
+    "provenance": "Translator identity and model from the delegation; date from the translation commit."
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.run_details.json",
+    "es": "src/i18n/catalogues/es/ui.chat.run_details.json",
+    "context": "src/i18n/catalogues/en/ui.chat.run_details.context.json"
+  },
+  "sha256": {
+    "en": "18c6436b7bbd6e0b32aea7738e64581a35fd3cb380a711fb13b91331c11ed5db",
+    "es": "09f83f421ea273decc5286288097a8abff22359ca89f0976cd108507436d3945"
+  },
+  "context_sha256": "74d8392093632875ddf4dc5dc129264659a3abdbf393858aa0702a010315c4fb",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "source_guide": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+    },
+    "target_guide": {
+      "path": "i18n/style-guides/es.md",
+      "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+    }
+  },
+  "checks": {
+    "meaning": "Neutral closed/total plus a counted noun. Done and dropped both count as closed; the label does not assert success.",
+    "language": "Tarea matches the list and tarea oculta. Omitting pendientes avoids calling already closed items pending; de tareas fits exact millions.",
+    "plural_selector": "total",
+    "cldr_categories": [
+      "many",
+      "one",
+      "other"
+    ],
+    "mechanical": "204 keys match English. ICU AST: closed then total as ungrouped numbers separated by / in every arm. NFC; no manual bidi controls.",
+    "runtime": "Bundled t() and translateRaw(): 16 integer pairs, including zero closed, unequal counts and large ungrouped values; missing either argument returned the key.",
+    "samples": [
+      "0/1 tarea",
+      "1/2 tareas",
+      "3/5 tareas",
+      "5/5 tareas",
+      "1000/12345 tareas",
+      "123456/1000000 de tareas"
+    ],
+    "fit": "Compact fraction plus noun; no numeric width cap in the context. Formatter output checked, not a native screenshot or layout sign-off."
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": []
+}

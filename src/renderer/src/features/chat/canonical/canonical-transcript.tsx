@@ -265,6 +265,13 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import type { TodoSpan } from "./inline-todo-model";
+import {
+	InlineTodoList,
+	type InlineTodos,
+	TodoProgress,
+	useInlineTodos,
+} from "./inline-todos";
 import { InlineUiProvider } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
@@ -4316,8 +4323,10 @@ const TranscriptRow = memo(function TranscriptRow({
 	placementKnown = false,
 	bridgeRemote = false,
 	sideConversation,
+	todos,
 }: {
 	row: Row;
+	todos?: InlineTodos;
 	animateStream?: boolean;
 	/**
 	 * The conversation's owner epoch, as a PRIMITIVE (these rows are memoised over
@@ -4713,6 +4722,9 @@ const TranscriptRow = memo(function TranscriptRow({
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
 				{body}
+				{/* Expanded transcript mode has a raw tool row instead of a summary. */}
+				{todos && <TodoProgress view={todos} />}
+				{todos?.open && <InlineTodoList view={todos} />}
 			</div>
 		</TranscriptCopyMenu>
 	);
@@ -4817,6 +4829,7 @@ type ChatEntry =
 	  }
 	| {
 			kind: "group";
+			todos?: InlineTodos;
 			group: SectionGroup;
 			suppressClosingLine: boolean;
 			/**
@@ -4841,6 +4854,7 @@ type ChatEntry =
 	  }
 	| {
 			kind: "bar";
+			todos?: InlineTodos;
 			segment: SegmentPlan;
 			/** The whole run's ids: the bar's long-standing `data-run-ids`. */
 			runIds: readonly string[];
@@ -4865,6 +4879,7 @@ type RenderGroupFn = (
 	supplementCondensed?: boolean,
 	opensTurn?: boolean,
 	wakeRhythm?: boolean,
+	todos?: InlineTodos,
 ) => JSX.Element | null;
 
 const GAP_PX = {
@@ -4996,6 +5011,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
 				<TurnSummary
+					todos={entry.todos}
 					recordIds={entry.runIds}
 					segmentIds={segment.segmentIds}
 					anchorRecordId={segment.firstId}
@@ -5203,6 +5219,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 				? [null]
 				: [
 						<TranscriptRow
+							todos={props.entry.todos}
 							sessionCwd={props.sessionCwd}
 							approvalEpoch={props.approvalEpoch}
 							key={mountKeyOf(group.row.record)}
@@ -6186,6 +6203,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * - is stated at the effect that spends them.
 	 */
 	const pressedBar = useRef<{ id: string; top: number } | null>(null);
+	const pressedTodo = useRef<{ button: HTMLButtonElement; top: number } | null>(
+		null,
+	);
+	const rememberTodoPress = useCallback((button: HTMLButtonElement) => {
+		pressedTodo.current = { button, top: button.getBoundingClientRect().top };
+	}, []);
 	/*
 	 * Found by comparing the attribute rather than by a selector: a record id is
 	 * arbitrary text, and escaping it for a selector is a second thing to get wrong
@@ -7400,11 +7423,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the browser clamps to nothing claims nothing either.
 	 */
 	useLayoutEffect(() => {
-		const pressed = pressedBar.current;
+		const pressed = pressedTodo.current ?? pressedBar.current;
 		if (pressed === null) return;
 		pressedBar.current = null;
+		pressedTodo.current = null;
 		const region = containerRef.current;
-		const bar = barFor(pressed.id);
+		const bar = "button" in pressed ? pressed.button : barFor(pressed.id);
 		if (!region || !bar) return;
 		const moved = bar.getBoundingClientRect().top - pressed.top;
 		if (Math.abs(moved) < 1) return;
@@ -8756,7 +8780,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		entries: ChatEntry[];
 		groupEntryById: Map<string, number>;
 	} | null>(null);
-	const chatEntries = useMemo<ChatEntry[]>(() => {
+	const foldedEntries = useMemo<ChatEntry[]>(() => {
 		dbgChatEntriesRebuilds.count += 1;
 		const prev = prevChatEntriesRef.current;
 		// Fast path: when only top-level assistant prose changed (e.g. a streaming
@@ -9045,18 +9069,59 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		return rememberEntries(inline);
 	}, [visible, rowGroups, collapse, askLayout, stale, hide]);
 
-	type ChatEntryOf = (typeof chatEntries)[number];
+	type ChatEntryOf = (typeof foldedEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.
-	let activityBar: ChatEntryOf | undefined;
+	let activityIndex = -1;
 	if (!working || ACTIVE_BAR_CLAIMED_ACTIVITIES.has(working.activity.kind)) {
-		for (let i = chatEntries.length - 1; i >= 0; i -= 1) {
-			const entry = chatEntries[i];
+		for (let i = foldedEntries.length - 1; i >= 0; i -= 1) {
+			const entry = foldedEntries[i];
 			if (entry.kind === "bar" && entry.segment.active) {
-				activityBar = entry;
+				activityIndex = i;
 				break;
 			}
 		}
 	}
+	const loadTodoSpan = useCallback(
+		(span: TodoSpan) => {
+			requestSpanExpand(
+				span.firstId,
+				span.spanStartId,
+				span.spanEndId,
+				span.continuationAfterId,
+				span.continuationAfterId ? "more" : "retry",
+			);
+		},
+		[requestSpanExpand],
+	);
+	const todos = useInlineTodos({
+		records: shownRecords,
+		wire: frontend?.todos,
+		proseOnly: rowsArePureAssistantDelta,
+		live: paneActiveTurn && !stopping && !starting,
+		session: `${foldKey}:${transcript.viewEpoch}`,
+		onPress: rememberTodoPress,
+		loadSpan: onExpandSpan ? loadTodoSpan : undefined,
+		spanStatus,
+	});
+	// Decorate the existing measured slot. The live list follows the working
+	// line; a receipt stays with the last tool of its own user turn. Neither
+	// changes record order, work counts, nor the audit behind the disclosure.
+	const chatEntries = useMemo(() => {
+		if (!todos.current && !todos.receipts.size) return foldedEntries;
+		return foldedEntries.map((entry, index) => {
+			if (entry.kind === "ask") return entry;
+			const anchor =
+				entry.kind === "bar"
+					? entry.segment.segmentIds.find((id) => todos.receipts.has(id))
+					: entry.group.row.record.id;
+			const view =
+				index === activityIndex && todos.current
+					? todos.current
+					: anchor && todos.receipts.get(anchor);
+			return view ? { ...entry, todos: view } : entry;
+		});
+	}, [activityIndex, foldedEntries, todos]);
+	const activityBar = chatEntries[activityIndex];
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
 	const showFootCaption = !working && stale && showStaleCaption;
@@ -9207,6 +9272,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const unsafe =
 				!omitted &&
 				(media ||
+					entry.todos?.open === true ||
+					entry.todos?.live === true ||
 					(entry.kind === "bar"
 						? open
 						: entryRows.some(({ record }) =>
@@ -9234,7 +9301,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				markHeight,
 				// Paging older records can alter clock eligibility without a
 				// new record object. Never reuse its old measured height then.
-				renderSignature: `${
+				renderSignature: `${entry.todos ? `todos:${entryRecordRevision(entry.todos)}:` : ""}${
 					entryRows.length === 1
 						? `${entryRecordRevision(first.record)}:${responseStamps.has(first.record.id)}`
 						: entryRows
@@ -9862,9 +9929,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		opensTurn = false,
 
 		wakeRhythm = false,
+		todos?: InlineTodos,
 	) =>
 		group.row.record.kind === "collapsed_segment" ? null : (
 			<TranscriptRow
+				todos={todos}
 				sessionCwd={frontend?.cwd}
 				approvalEpoch={frontend?.epoch ?? null}
 				key={mountKeyOf(group.row.record)}
@@ -9954,6 +10023,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
 					{entryAvatar}
 					<TurnSummary
+						todos={entry.todos}
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
 						anchorRecordId={entry.segment.firstId}
@@ -10111,6 +10181,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						artifactOwner: entry.group.row.record.anchor,
 					}),
 				entryCarriesTurnHead(entry, turnHeads),
+				false,
+				entry.todos,
 			)
 		);
 	};
@@ -11213,6 +11285,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
+								{footWorking && todos.current && (
+									<InlineTodoList view={todos.current} />
+								)}
 								{footWorking ? (
 									/*
 									 * THE WORKING LINE WINS THE SLOT (UX review, 2026-11-12, U4).

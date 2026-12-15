@@ -90,6 +90,7 @@ import {
 	stepIsAnswered,
 } from "./ask-bar-model";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
+import { useAskDictationScope } from "./ask-dictation";
 import {
 	type AskApprovalPlacementSource,
 	type AskCommandRequest,
@@ -220,6 +221,7 @@ export const AskBar: FC<AskBarProps> = memo(
 	}) => {
 		const locale = useI18nLocale();
 		const textDirection = useTextDirection();
+		const dictation = useAskDictationScope();
 
 		const steps = useMemo(() => buildAskSteps(openRows), [openRows]);
 		const answerableRows = useMemo(
@@ -920,6 +922,7 @@ export const AskBar: FC<AskBarProps> = memo(
 				data-lo-ask-surfaces={expanded ? "" : undefined}
 				data-glass-panel="subtle"
 				aria-label={t("ui.chat.ask_bar.region_label")}
+				onKeyDownCapture={expanded ? dictation.onKeyDownCapture : undefined}
 				onKeyDown={handleKeyDown}
 				className={cn(
 					"rounded-md bg-surface text-ink focus:outline-none",
@@ -1130,6 +1133,7 @@ export const AskBar: FC<AskBarProps> = memo(
 						>
 							<AskQuestionField
 								key={currentStep.stepKey}
+								dictation={dictation}
 								question={currentStep.question}
 								selected={draftFor(currentDraft, currentStep.question.id)}
 								secret={currentSecrets[currentStep.question.id] ?? ""}
@@ -1137,7 +1141,11 @@ export const AskBar: FC<AskBarProps> = memo(
 									currentStep.ask,
 									currentStep.question,
 								)}
-								disabled={busy || !currentStep.presentation.canAnswer}
+								// Collapse keeps the body mounted for the grid transition. Stop
+								// dictation even when the parent, not Minimize, closed it.
+								disabled={
+									!expanded || busy || !currentStep.presentation.canAnswer
+								}
 								onCell={handleCellChange}
 								onSecret={handleSecretChange}
 								onAdvance={handleAdvanceFromField}
@@ -1211,7 +1219,7 @@ export const AskBar: FC<AskBarProps> = memo(
 										variant="tonal"
 										size="sm"
 										data-lo-ask-bar-confirm=""
-										disabled={busy}
+										disabled={busy || dictation.busy}
 										onClick={handleConfirmCurrent}
 									>
 										{confirming
@@ -1227,7 +1235,7 @@ export const AskBar: FC<AskBarProps> = memo(
 									}
 									size="sm"
 									data-lo-ask-bar-primary=""
-									disabled={busy || primaryCta.disabled}
+									disabled={busy || dictation.busy || primaryCta.disabled}
 									onClick={() => {
 										if (primaryCta.kind === "next") {
 											handleNext();

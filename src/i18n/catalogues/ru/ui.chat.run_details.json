@@ -74,6 +74,7 @@
 	"ui.chat.run_details.monitors.cancelled": "Отменено",
 	"ui.chat.run_details.monitors.cancel_refused": "Отмена отклонена",
 	"ui.chat.run_details.todos.title": "Задачи",
+	"ui.chat.run_details.todos.progress": "{total, plural, one {{closed, number, ::group-off}/{total, number, ::group-off} задача} few {{closed, number, ::group-off}/{total, number, ::group-off} задачи} many {{closed, number, ::group-off}/{total, number, ::group-off} задач} other {{closed, number, ::group-off}/{total, number, ::group-off} задачи}}",
 	"ui.chat.run_details.todos.dropped": "— снята",
 	"ui.chat.run_details.todos.blocked": "— заблокирована",
 	"ui.chat.run_details.todos.blocked_reason": "— заблокирована: {reason}",

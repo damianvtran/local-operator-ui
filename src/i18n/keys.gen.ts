@@ -8567,6 +8567,7 @@ export type MessageParams = {
 	"ui.chat.run_details.todos.dropped": undefined;
 	"ui.chat.run_details.todos.hidden": { count: string };
 	"ui.chat.run_details.todos.hidden_summary": { count: number };
+	"ui.chat.run_details.todos.progress": { total: number; closed: number };
 	"ui.chat.run_details.todos.tally_closed": { closed: number; total: number };
 	"ui.chat.run_details.todos.tally_dropped": { count: number };
 	"ui.chat.run_details.todos.title": undefined;
@@ -8841,6 +8842,7 @@ export type MessageParams = {
 	};
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": { count: number };
 	"ui.chat.sidebar.nav.chats": undefined;
+	"ui.chat.sidebar.needs_you_jump": { count: number };
 	"ui.chat.sidebar.notice_read_scope": undefined;
 	"ui.chat.sidebar.pins.drag_title": undefined;
 	"ui.chat.sidebar.pins.failure": { action: string; title: string };
@@ -10513,6 +10515,29 @@ export type MessageParams = {
 	"ui.guard.indicator_sharing_pending": { org: string };
 	"ui.guard.indicator_waiting": { org: string };
 	"ui.guard.indicator_will_ask": { org: string };
+	"ui.guard.optional_ai_accept": undefined;
+	"ui.guard.optional_ai_decline": undefined;
+	"ui.guard.optional_ai_details": undefined;
+	"ui.guard.optional_ai_saved": undefined;
+	"ui.guard.optional_ai_skipped": undefined;
+	"ui.guard.optional_ai_summary": {
+		model: string;
+		gateway: string;
+		provider: string;
+		precision: string;
+	};
+	"ui.guard.optional_ai_title": undefined;
+	"ui.guard.optional_context": { org: string };
+	"ui.guard.optional_details": undefined;
+	"ui.guard.optional_safety_accept": undefined;
+	"ui.guard.optional_safety_decline": undefined;
+	"ui.guard.optional_safety_details": undefined;
+	"ui.guard.optional_safety_saved": undefined;
+	"ui.guard.optional_safety_skipped": undefined;
+	"ui.guard.optional_safety_summary": undefined;
+	"ui.guard.optional_safety_title": undefined;
+	"ui.guard.optional_stop": undefined;
+	"ui.guard.optional_stop_title": undefined;
 	"ui.guard.prompt_background": undefined;
 	"ui.guard.prompt_never_sent": undefined;
 	"ui.guard.prompt_reason_new_device": undefined;

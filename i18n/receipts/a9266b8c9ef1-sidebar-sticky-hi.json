@@ -1,0 +1,36 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"session": "a9266b8c-9ef1-4632-b202-272444d5d8b5",
+	"instance": "a9266b8c9ef1-sidebar-sticky-hi",
+	"locale": "hi",
+	"namespace": "ui.chat.sidebar",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit (conversation a9266b8c-9ef1-4632-b202-272444d5d8b5) of commit fe0856a7ef456b80bd731f8d8cb0c34a7dd7a237 (scope 0ddf0ecfb7d..fe0856a7ef4). Did not author or edit any catalogue or repo file.",
+	"date": "2026-12-15",
+	"head": "fe0856a7ef456b80bd731f8d8cb0c34a7dd7a237",
+	"comparison_base": "0ddf0ecfb7d",
+	"scope": "Delta audit of 1 added key ui.chat.sidebar.needs_you_jump in hi (commit fe0856a7ef456b80bd731f8d8cb0c34a7dd7a237); 102 prior keys unchanged.",
+	"keys_audited": [
+		"ui.chat.sidebar.needs_you_jump"
+	],
+	"context_sha256": "c82cd17067bbfa3ddd1aaeee61664f22197458f36f3dac3947401046ef1f922a",
+	"sha256": {
+		"en": "87719b8c6f6c69a582b03fde154f8fb336db0859315c22d9487fc79d721939b6",
+		"hi": "d08938836a6a87a1bbc56908f9791c2941961982731b61930e7ce080bc9fef67"
+	},
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+	},
+	"checks": "Polite आप register and polite imperative (ऊपर स्क्रॉल करें); typographic “ ” quotes per hi.md; WCAG 2.5.3 Label in Name exact substring match at start with ui.chat.sidebar_view.section.needs_you (आपका ध्यान चाहिए); CLDR one/other with {count, number, ::group-off} and invariant चैट verified via IntlMessageFormat (1, 2, 5, 21, 1000, 1000000); matches needs_you_count; no trailing danda; NFC.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}
