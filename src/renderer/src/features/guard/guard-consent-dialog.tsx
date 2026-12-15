@@ -15,7 +15,7 @@
  * - a button pressed within `GUARD_DEBOUNCE_MS` of the dialog opening is ignored,
  *   so a typed-ahead Enter meant for the composer cannot answer it. A UX
  *   debounce, not a security bound;
- * - the three answers carry EQUAL weight: no fill, no primary variant, so the
+ * - answers carry EQUAL weight: no fill, no primary variant, so the
  *   interface does not lean toward sharing. The one coloured control in the
  *   Guard surface is "Stop sharing", which only goes the safe way;
  * - Share is drawn only when the host says it may sign this exact card
@@ -29,7 +29,7 @@
  * - an outcome this window could not confirm is never worded "nothing changed";
  * - a card whose window ended before Share was pressed sends nothing and says the
  *   request changed (`expired`);
- * - the disclosure scrolls inside the dialog while the header and the three answers
+ * - the disclosure scrolls inside the dialog while the title and the answers
  *   stay pinned, so no viewport can push a button off-screen (design D1);
  * - failures are `role="alert"`, outcomes `role="status"`, and focus moves to a
  *   control the person can act on, never to the document root.
@@ -37,7 +37,8 @@
  * ALL-OR-NOTHING. The buttons grant exactly what the lines above them list. There
  * is no per-scope control because the host's accept body has no scope field
  * (RFC §5.2.2): a member who wants less declines and tells the admin, who can
- * narrow the ceiling.
+ * narrow the ceiling. Each optional choice has its OWN signed card. The separate
+ * sibling is never represented as a switch or an additional change here.
  */
 
 import {
@@ -52,6 +53,7 @@ import {
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
 import { type FC, useCallback, useEffect, useRef, useState } from "react";
 import { GUARD_DEBOUNCE_MS } from "../../../../shared/guard-consent";
 import { ORG_MARK } from "./guard-org-mark";
@@ -93,8 +95,28 @@ export type GuardUnsent = {
 	unconfirmed?: boolean;
 };
 
+type OptionalView = Extract<GuardPromptView, { optional: string }>;
+
+const summaryClass =
+	"cursor-pointer rounded-sm py-1 font-medium text-body-sm text-ink hover:text-ink-muted focus-visible:-outline-offset-2!";
+
+const HowToStop: FC<{ view: OptionalView }> = ({ view }) => (
+	<details>
+		<summary className={summaryClass}>
+			{view.stopLabel}{" "}
+			<code dir="ltr" className="mx-1 inline-block text-ink-muted text-mono-sm">
+				{/* i18n: ignore literal host command; Guard owns until this slash command changes. */}
+				/guard
+			</code>
+		</summary>
+		<p className="text-body-sm text-ink-muted">{view.stop}</p>
+	</details>
+);
+
 export type GuardConsentDialogProps = {
 	view: GuardPromptView;
+	/** Short local name from the existing status read, never sent back. */
+	computer?: string;
 	open: boolean;
 	phase: GuardDialogPhase;
 	/** The surface an elsewhere-answer came from, already worded ("the desktop app"). */
@@ -125,6 +147,7 @@ export type GuardConsentDialogProps = {
 
 export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 	view,
+	computer,
 	open,
 	phase,
 	answeredOn,
@@ -166,6 +189,9 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 		phase === "answered_elsewhere";
 	const unsentShown = phase === "not_applied";
 	const busy = phase === "working";
+	const optionalAction = view.optional
+		? "min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] sm:flex-1"
+		: undefined;
 
 	/*
 	 * A SECOND FAILURE IS ANNOUNCED AGAIN (UX U9). A live region speaks only when its
@@ -214,7 +240,10 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 				// 600 px window. The panel is capped to the viewport, the header and
 				// footer are pinned (`shrink-0`) and the body scrolls; narrow windows
 				// keep a 1 rem gutter instead of touching the edges.
-				className="max-h-[calc(100dvh-2rem)] max-w-[min(32rem,calc(100vw-2rem))]"
+				className={cn(
+					"max-h-[calc(100dvh-2rem)] max-w-[min(32rem,calc(100vw-2rem))]",
+					view.optional && "[overflow-wrap:anywhere] max-sm:p-4",
+				)}
 				// Radix would focus the first tab stop; the RFC puts focus on the
 				// non-sharing answer, so the dialog's own open-focus is replaced.
 				// Reopening a signed-not-sent card (or any outcome) shows ONLY Close: there is
@@ -232,7 +261,11 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 					event.preventDefault();
 					onCloseFocus();
 				}}
-				showClose={false}
+				// The two named choices get equal space. The corner close affordance
+				// (like Escape) defers the choice rather than silently declining it.
+				showClose={Boolean(view.optional) && !settled && !unsentShown}
+				closeDisabled={busy}
+				closeLabel={view.laterLabel}
 			>
 				{/*
 				 * No `dir="auto"` anywhere in Guard's translated text: auto resolves from
@@ -246,22 +279,43 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 					<DialogTitle>
 						<OrgText text={view.title} org={view.org} />
 					</DialogTitle>
-					<DialogDescription>
-						<OrgText text={view.reasonLine} org={view.org} />
-					</DialogDescription>
+					{!view.optional ? (
+						<DialogDescription>
+							<OrgText text={view.reasonLine} org={view.org} />
+						</DialogDescription>
+					) : null}
 				</DialogHeader>
 
 				{/*
 				 * The scrolling region (D1). It is a tab stop so a keyboard user can scroll
 				 * a disclosure taller than the window with the arrow keys (WCAG 2.1.1); the
-				 * three answers below it stay pinned and are the next stops.
+				 * answers below it stay pinned. Even a long workspace name scrolls
+				 * with optional details, rather than crowding out the entire body.
 				 */}
 				<div
-					className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+					className={cn(
+						"flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto",
+						// Overlay scrollbars must not paint over a provider name in either direction.
+						view.optional && "-mx-2.5 overscroll-contain px-2.5 [&>*]:shrink-0",
+					)}
 					data-testid="guard-body"
 					// biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-reachable; the pinned buttons are the next stops, so the walk is not trapped.
 					tabIndex={0}
 				>
+					{view.optional ? (
+						<DialogDescription>
+							<OrgText text={view.reasonLine} org={view.org} />
+							{computer ? (
+								<span className="font-medium">
+									{" "}
+									(<bdi>{computer}</bdi>)
+								</span>
+							) : null}
+							{!settled ? (
+								<span className="mt-3 block text-ink">{view.summary}</span>
+							) : null}
+						</DialogDescription>
+					) : null}
 					{notice && !settled ? (
 						<p className="text-body-sm text-ink" data-testid="guard-notice">
 							<OrgText text={notice} org={view.org} />
@@ -273,7 +327,11 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							className="block text-body-sm text-ink"
 							data-testid="guard-outcome"
 						>
-							{phase === "shared" ? (
+							{view.optional && phase === "shared" ? (
+								view.saved
+							) : view.optional && phase === "declined" ? (
+								view.skipped
+							) : phase === "shared" ? (
 								<OrgText
 									text={t("ui.guard.screen_shared", { org: ORG_MARK })}
 									org={view.org}
@@ -335,18 +393,28 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							) : null}
 						</>
 					) : (
-						<div className="flex flex-col gap-3">
-							<p className="text-body-sm text-ink">{view.wouldSend}</p>
-							<ul className="flex list-disc flex-col gap-1.5 ps-5 text-body-sm text-ink">
-								{view.scopeLines.map((line) => (
-									<li key={line.scope} data-scope={line.scope}>
-										<OrgText text={line.text} org={view.org} />
-									</li>
-								))}
-							</ul>
-							<p className="text-body-sm text-ink-muted">{view.neverSent}</p>
-							<p className="text-body-sm text-ink-muted">{view.visibility}</p>
-							<p className="text-body-sm text-ink-muted">{view.background}</p>
+						<div className="flex flex-col gap-3 empty:hidden">
+							{!view.optional ? (
+								<>
+									<p className="text-body-sm text-ink">{view.wouldSend}</p>
+									<ul className="flex list-disc flex-col gap-1.5 ps-5 text-body-sm text-ink">
+										{view.scopeLines.map((line) => (
+											<li key={line.scope} data-scope={line.scope}>
+												<OrgText text={line.text} org={view.org} />
+											</li>
+										))}
+									</ul>
+									<p className="text-body-sm text-ink-muted">
+										{view.neverSent}
+									</p>
+									<p className="text-body-sm text-ink-muted">
+										{view.visibility}
+									</p>
+									<p className="text-body-sm text-ink-muted">
+										{view.background}
+									</p>
+								</>
+							) : null}
 							{phase === "failed" ? (
 								<Alert
 									variant="warning"
@@ -377,9 +445,16 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							) : null}
 						</div>
 					)}
+					{view.optional && !settled ? (
+						<details>
+							<summary className={summaryClass}>{view.detailsLabel}</summary>
+							<p className="text-body-sm text-ink-muted">{view.details}</p>
+						</details>
+					) : null}
+					{view.optional ? <HowToStop view={view} /> : null}
 				</div>
 
-				<DialogFooter className="shrink-0">
+				<DialogFooter className={cn("shrink-0", view.optional && "flex-col")}>
 					{settled || unsentShown ? (
 						<>
 							<Button
@@ -393,11 +468,17 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							{unsentShown && unsent?.retryable && onRetry ? (
 								<Button
 									variant="secondary"
-									onClick={onRetry}
+									className={optionalAction}
+									onClick={() => {
+										if (view.optional && tooSoon()) return;
+										onRetry();
+									}}
 									disabled={retrying}
 									data-testid="guard-retry"
 								>
-									{t("ui.common.actions.retry_again")}
+									{view.optional
+										? view.yesLabel
+										: t("ui.common.actions.retry_again")}
 								</Button>
 							) : null}
 						</>
@@ -405,6 +486,7 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 						<>
 							<Button
 								ref={noRef}
+								className={optionalAction}
 								variant="secondary"
 								disabled={busy}
 								data-testid="guard-no"
@@ -415,19 +497,22 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							>
 								{view.noLabel}
 							</Button>
-							<Button
-								variant="secondary"
-								disabled={busy}
-								data-testid="guard-later"
-								onClick={() => {
-									if (tooSoon()) return;
-									onLater();
-								}}
-							>
-								{view.laterLabel}
-							</Button>
+							{!view.optional ? (
+								<Button
+									variant="secondary"
+									disabled={busy}
+									data-testid="guard-later"
+									onClick={() => {
+										if (tooSoon()) return;
+										onLater();
+									}}
+								>
+									{view.laterLabel}
+								</Button>
+							) : null}
 							{view.shareRequest ? (
 								<Button
+									className={optionalAction}
 									variant="secondary"
 									disabled={busy}
 									data-testid="guard-yes"

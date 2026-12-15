@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"locale": "fr",
+	"namespace": "ui.guard",
+	"reviewed_head": "28029a8ee6f5784cf6f08c71a58615e51feee948",
+	"scope": "Round 1, independent primary audit of all 18 new ui.guard.optional_* messages, frozen working delta vs HEAD. Consent, disclosure, idiom, terms, markup, ICU, RTL and source-level fit only. No app or native frames.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0f861a9fc876",
+		"job": "f060be78ef17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": "none reported"
+	},
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "6424eaee4b04870f376cfa3bd92d26d9eb182b1d8787bc34bc251326df82e328",
+	"target_path": "src/i18n/catalogues/fr/ui.guard.json",
+	"target_sha256": "d96709370e047e71969072c405ac3f485b3d5e6611337961ab0f2a6ebfdba7da",
+	"reference_repo": "local-operator",
+	"reference_head": "428148634d699ab07735c8d6ff000d43a9963fab",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "i18n/style-guides/fr.md",
+	"style_guide_sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7",
+	"instance": "70eb129a2cfa-guard-optional-r1-fr",
+	"auditor": "i18n-auditor",
+	"session": "70eb129a2cfa",
+	"model": "openai/gpt-6.3-astra",
+	"date": "2026-12-15",
+	"fallback": "none observed",
+	"validation": "check-coverage against HEAD, context-parity, check-duplicates, ICU parse and synthetic interpolation, source review of wrapping and bidi. No generation, app, live data or provider.",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.guard.optional_ai_summary",
+			"id": "FR-D01",
+			"detail": "The fixed gateway value is OpenRouter, so the current sentence renders “de OpenRouter”. Elide de before this vowel, as in the Core wording, without altering the placeholder.",
+			"current": "Autorisez Guard à envoyer les décomptes regroupés des nouvelles sessions de travail éligibles à {model} via la passerelle mondiale de {gateway}. {provider} exécute le modèle aux États-Unis avec une précision de {precision}. Guard exige qu’aucun contenu des requêtes et des réponses ne soit conservé et interdit de l’utiliser pour entraîner des modèles.",
+			"replacement": "Autorisez Guard à envoyer les décomptes regroupés des nouvelles sessions de travail éligibles à {model} via la passerelle mondiale d’{gateway}. {provider} exécute le modèle aux États-Unis avec une précision de {precision}. Guard exige qu’aucun contenu des requêtes et des réponses ne soit conservé et interdit de l’utiliser pour entraîner des modèles.",
+			"disposition": "Non-blocking; suggested for translator polish, not edited."
+		}
+	],
+	"result": "clean-with-findings",
+	"status": "passed"
+}

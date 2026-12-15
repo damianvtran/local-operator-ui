@@ -1,0 +1,65 @@
+{
+	"schema": 1,
+	"locale": "vi",
+	"namespace": "ui.guard",
+	"reviewed_head": "28029a8ee6f5784cf6f08c71a58615e51feee948",
+	"scope": "Round 1, independent primary audit of all 18 new ui.guard.optional_* messages, frozen working delta vs HEAD. Consent, disclosure, idiom, terms, markup, ICU, RTL and source-level fit only. No app or native frames.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "0f861a9fc876",
+		"job": "f060be78ef17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": "none reported"
+	},
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "ab63a264a6d37f74c824f3b6988d042aca2460696086aa96d4f600f39875f8b7",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "6424eaee4b04870f376cfa3bd92d26d9eb182b1d8787bc34bc251326df82e328",
+	"target_path": "src/i18n/catalogues/vi/ui.guard.json",
+	"target_sha256": "a6bac5b75c860b3f2cacabfe13fdfa97f65d09cd980f3a53fbe001f73fe77634",
+	"reference_repo": "local-operator",
+	"reference_head": "428148634d699ab07735c8d6ff000d43a9963fab",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "i18n/style-guides/vi.md",
+	"style_guide_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"instance": "70eb129a2cfa-guard-optional-r1-vi",
+	"auditor": "i18n-auditor",
+	"session": "70eb129a2cfa",
+	"model": "openai/gpt-6.3-astra",
+	"date": "2026-12-15",
+	"fallback": "none observed",
+	"validation": "check-coverage against HEAD, context-parity, check-duplicates, ICU parse and synthetic interpolation, source review of wrapping and bidi. No generation, app, live data or provider.",
+	"findings": [
+		{
+			"severity": "MAJOR",
+			"key": "ui.guard.optional_ai_summary",
+			"id": "VI-D01",
+			"detail": "The visible summary says grouped figures (số liệu đã nhóm), which can include measurements other than counts. Only the collapsed details say how often events occurred. Retain that limit at the point of consent.",
+			"current": "Cho phép Guard gửi số liệu đã nhóm từ các phiên làm việc mới đủ điều kiện đến {model} qua gateway toàn cầu của {gateway}. {provider} chạy mô hình tại Mỹ với độ chính xác {precision}. Guard yêu cầu không lưu lại bất kỳ phần nào trong nội dung yêu cầu và phản hồi, đồng thời cấm dùng nội dung đó để huấn luyện mô hình.",
+			"replacement": "Cho phép Guard nhóm số lần xảy ra sự kiện theo khoảng rồi gửi các khoảng này đến {model} qua gateway toàn cầu của {gateway}. Chỉ tính các phiên làm việc mới đủ điều kiện. {provider} chạy mô hình tại Mỹ với độ chính xác {precision}. Guard yêu cầu không lưu lại bất kỳ phần nào trong nội dung yêu cầu và phản hồi, đồng thời cấm dùng nội dung đó để huấn luyện mô hình.",
+			"disposition": "Unresolved; translator correction and targeted recheck required."
+		},
+		{
+			"severity": "MINOR",
+			"key": "ui.guard.optional_ai_decline",
+			"id": "VI-D02",
+			"detail": "The object bản tóm tắt sounds like an individual summary to dismiss, whereas the question and positive button name the feature. Match their wording to clarify the separate opt-in being skipped.",
+			"current": "Bỏ qua bản tóm tắt của AI",
+			"replacement": "Bỏ qua tính năng tóm tắt bằng AI",
+			"disposition": "Non-blocking; suggested for translator polish, not edited."
+		},
+		{
+			"severity": "MINOR",
+			"key": "ui.guard.optional_ai_skipped",
+			"id": "VI-D03",
+			"detail": "The confirmation reads as skipping an AI-produced summary rather than skipping the option. Name the choice; the other-choices sentence is correct.",
+			"current": "Bạn đã bỏ qua bản tóm tắt của AI. Các lựa chọn khác của bạn không thay đổi.",
+			"replacement": "Bạn đã bỏ qua tùy chọn tóm tắt bằng AI. Các lựa chọn khác của bạn không thay đổi.",
+			"disposition": "Non-blocking; suggested for translator polish, not edited."
+		}
+	],
+	"result": "changes_requested",
+	"status": "changes_requested"
+}
