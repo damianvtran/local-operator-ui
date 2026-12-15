@@ -851,7 +851,12 @@ export function subscribeSupplementTheme(
 	const observer = new MutationObserver(() => onChange(readSupplementTheme()));
 	observer.observe(document.documentElement, {
 		attributes: true,
-		attributeFilter: ["data-theme", "class", "data-font-scale"],
+		attributeFilter: [
+			"data-theme",
+			"class",
+			"data-font-scale",
+			"data-font-family",
+		],
 	});
 	return () => observer.disconnect();
 }

@@ -745,9 +745,11 @@ test("the guard ramp is the one opacity (0.72), above the 0.6 that fell under 3:
 });
 
 test("the field re-measures in the commit that opens the lane, so one press is one height change (design D14)", () => {
-	// Includes `conversationId` so conversation switches reset the append-only autosize cache.
+	// Includes `conversationId`, `emptyIdle`, `fontFamily`, and `fontScale` so
+	// conversation switches, idle-state flips, and typography changes re-measure
+	// alongside recording/preparing transitions.
 	assert.match(
 		ROW_SOURCE,
-		/\}, \[\s*(?:conversationId,\s*)?newMessage,\s*textareaRef,\s*isRecording,\s*isTranscribing,\s*isPreparing,?\s*\]\);/,
+		/\}, \[\s*conversationId,\s*emptyIdle,\s*newMessage,\s*textareaRef,\s*isRecording,\s*isTranscribing,\s*isPreparing,\s*fontFamily,\s*fontScale,?\s*\]\);/,
 	);
 });

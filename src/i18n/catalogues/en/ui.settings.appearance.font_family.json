@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Font",
+	"ui.settings.appearance.font_family.description": "Sets the reading and interface font across the app. Code and terminal output stay monospace.",
+	"ui.settings.appearance.font_family.reset": "Reset to default",
+	"ui.settings.appearance.font_family.system_label": "System",
+	"ui.settings.appearance.font_family.system_description": "Device default",
+	"ui.settings.appearance.font_family.inter_description": "Balanced screen sans",
+	"ui.settings.appearance.font_family.geist_description": "Matches code font",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Warm technical sans",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Distinct letter shapes",
+	"ui.settings.appearance.font_family.literata_description": "Reading serif",
+	"ui.settings.appearance.font_family.announced": "{font} font selected"
+}

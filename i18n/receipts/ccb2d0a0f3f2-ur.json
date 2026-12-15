@@ -1,0 +1,20 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini-4-neon",
+	"instance": "ccb2d0a0f3f2-ur",
+	"status": "passed",
+	"namespace": "ui.settings.appearance.font_family",
+	"sha256": {
+		"en": "3895c9473ae34c980ccd2f6ef3ec8efffc9d118bb90d42300c0448b526d1e876",
+		"ur": "64401b2894bc846d7af9f3b9881adafa2a91e21b02097ad573fea147caa018df"
+	},
+	"findings": [
+		{
+			"severity": "NIT",
+			"key": "ui.settings.appearance.font_family.inter_description",
+			"current": "متوازن اسکرین سینس",
+			"issue": "Bare transliterated 'سینس' is homographic with 'sense' in unvowelled Urdu script, so under 'Inter' (unlike 'IBM Plex Sans') 'اسکرین سینس' can momentarily read as 'screen sense' before the reader sees 'سیرف' on the Literata card.",
+			"suggestion": "متوازن اسکرین سینس سیرف (optional if disambiguation is preferred over matching English's compact 'sans')"
+		}
+	]
+}

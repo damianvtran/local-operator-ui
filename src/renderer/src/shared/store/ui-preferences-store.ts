@@ -53,6 +53,11 @@ import type {
 import { DEFAULT_THEME, isThemeName } from "@shared/themes";
 import type { ThemeName } from "@shared/themes";
 import {
+	DEFAULT_FONT_FAMILY,
+	type FontFamilyId,
+	sanitizeFontFamily,
+} from "@shared/themes/font-family";
+import {
 	DEFAULT_FONT_SCALE,
 	sanitizeFontScale,
 } from "@shared/themes/font-scale";
@@ -905,6 +910,16 @@ type UiPreferencesState = {
 	setFontScale: (scale: number) => void;
 	/** Reset the global font scale back to `DEFAULT_FONT_SCALE` (`1`). */
 	resetFontScale: () => void;
+	/**
+	 * Global UI and reading font family (`"system"` default, or one of the five
+	 * bundled SIL OFL 1.1 variable faces). Applied to `--font-sans` and
+	 * `data-font-family` on `document.documentElement`; `--font-mono` stays fixed.
+	 */
+	fontFamily: FontFamilyId;
+	/** Set the global UI/reading font family (validated against the closed allowlist). */
+	setFontFamily: (fontFamily: FontFamilyId) => void;
+	/** Reset the global UI/reading font family back to `DEFAULT_FONT_FAMILY` (`"system"`). */
+	resetFontFamily: () => void;
 
 	/**
 	 * The appearance layers over `themeName` (v5; see
@@ -2093,6 +2108,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			fontScale: DEFAULT_FONT_SCALE,
 			setFontScale: (scale) => set({ fontScale: sanitizeFontScale(scale) }),
 			resetFontScale: () => set({ fontScale: DEFAULT_FONT_SCALE }),
+			fontFamily: DEFAULT_FONT_FAMILY,
+			setFontFamily: (fontFamily) =>
+				set({ fontFamily: sanitizeFontFamily(fontFamily) }),
+			resetFontFamily: () => set({ fontFamily: DEFAULT_FONT_FAMILY }),
 			contrast: DEFAULT_CONTRAST,
 			accent: DEFAULT_ACCENT,
 			customAccents: [],
@@ -3070,6 +3089,7 @@ export function mergePersistedUiPreferences(
 		),
 		customThemeId: sanitizeCustomThemeId(blob.customThemeId),
 		fontScale: sanitizeFontScale(blob.fontScale),
+		fontFamily: sanitizeFontFamily(blob.fontFamily),
 	};
 }
 

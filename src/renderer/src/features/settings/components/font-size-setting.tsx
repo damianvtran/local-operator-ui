@@ -22,6 +22,13 @@ import {
 	useState,
 } from "react";
 
+import {
+	anchorElementInScroller,
+	findScrollableAncestor,
+} from "./scroll-anchor";
+
+export { findScrollableAncestor };
+
 const MIN_PCT = Math.round(MIN_FONT_SCALE * 100);
 const MAX_PCT = Math.round(MAX_FONT_SCALE * 100);
 const STEP_PCT = Math.round(FONT_SCALE_STEP * 100);
@@ -37,30 +44,6 @@ const RANGE_COMMIT_KEYS = new Set([
 	"PageUp",
 	"PageDown",
 ]);
-
-/**
- * Find the nearest vertically scrollable ancestor so live font-scale changes
- * can compensate `scrollTop` and pin the slider thumb under the pointer.
- */
-export function findScrollableAncestor(
-	element: HTMLElement | null,
-): HTMLElement | null {
-	let node = element?.parentElement ?? null;
-	while (node) {
-		if (typeof getComputedStyle === "function") {
-			const overflowY = getComputedStyle(node).overflowY;
-			if (
-				overflowY === "auto" ||
-				overflowY === "scroll" ||
-				overflowY === "overlay"
-			) {
-				return node;
-			}
-		}
-		node = node.parentElement;
-	}
-	return null;
-}
 
 export type FontSizeSettingProps = {
 	/** Persisted font scale factor (`0.85..1.35`, default `1`). */
@@ -134,28 +117,13 @@ export const FontSizeSetting: FC<FontSizeSettingProps> = ({
 
 	const applyAnchoredPreview = useCallback(
 		(nextScale: number) => {
-			const slider = sliderRef.current;
-			const scroller = findScrollableAncestor(slider);
-			const beforeTop = slider?.getBoundingClientRect().top ?? null;
-			if (onPreview) {
-				onPreview(nextScale);
-			} else {
-				applyFontScaleToDocument(nextScale);
-			}
-			// Check overflow after the preview write so anchoring also covers the
-			// non-overflowing -> overflowing transition when scaling up.
-			if (
-				slider &&
-				scroller &&
-				beforeTop !== null &&
-				scroller.scrollHeight > scroller.clientHeight
-			) {
-				const afterTop = slider.getBoundingClientRect().top;
-				const delta = afterTop - beforeTop;
-				if (delta !== 0) {
-					scroller.scrollTop += delta;
+			anchorElementInScroller(sliderRef.current, () => {
+				if (onPreview) {
+					onPreview(nextScale);
+				} else {
+					applyFontScaleToDocument(nextScale);
 				}
-			}
+			});
 		},
 		[onPreview],
 	);

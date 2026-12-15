@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "字体",
+	"ui.settings.appearance.font_family.description": "设置整个应用的阅读与界面字体。代码和终端输出保持等宽字体。",
+	"ui.settings.appearance.font_family.reset": "恢复默认",
+	"ui.settings.appearance.font_family.system_label": "系统",
+	"ui.settings.appearance.font_family.system_description": "设备默认",
+	"ui.settings.appearance.font_family.inter_description": "均衡屏幕无衬线体",
+	"ui.settings.appearance.font_family.geist_description": "匹配代码字体",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "温暖技术无衬线体",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "字形区分清晰",
+	"ui.settings.appearance.font_family.literata_description": "阅读衬线体",
+	"ui.settings.appearance.font_family.announced": "已选择{font}字体"
+}

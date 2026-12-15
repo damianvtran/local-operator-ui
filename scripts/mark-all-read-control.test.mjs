@@ -1784,7 +1784,8 @@ test("a notice-only row opens Notifications without a dot or a completion write"
 	serve({ read: [], unknown: [], superseded: [] });
 	const harness = await mount([{ ...PILE[0], attention: undefined }]);
 	try {
-		assert.equal(harness.control(), null);
+		// Bulk can retire the sidebar promotion, but there is still no reply to acknowledge.
+		assert.equal(harness.control().textContent, "Mark all 1 read");
 		const button = harness.container.querySelector(
 			`[data-session-row-button="${SESSION}"]`,
 		);
@@ -1831,6 +1832,86 @@ test("a notice-only row opens Notifications without a dot or a completion write"
 	}
 });
 
+test("a local notice and a running peer reply clear together without a local receipt or an Inbox write", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: 211 };
+	const peer = unread(OTHER, { completion_token: "wake", revision: [5, 3] });
+	const rows = [
+		{ ...PILE[0], updated_at: Date.now() / 1000, attention: undefined },
+		{ ...PILE[1], locality: "remote", status: BUSY, attention: peer },
+	];
+	const writes = [];
+	globalThis.__ack = async (request) => {
+		if (request.op === "sessions.list")
+			return {
+				sessions: rows.map((row) => ({
+					...row,
+					id: row.session_id,
+					name: row.title,
+					mtime: row.updated_at,
+					live_state: "attached",
+				})),
+			};
+		if (request.op === "asks.list") return { asks: [] };
+		writes.push(request);
+		if (request.op === "sessions.seen")
+			return { ...peer, human_unread: null, revision: [5, 4] };
+		return { read: [], superseded: [], unknown: [OTHER] };
+	};
+	const harness = await mount(rows);
+	const section = (id) =>
+		harness.container
+			.querySelector(`[data-session-row-button="${id}"]`)
+			.closest("[data-chat-section]").dataset.chatSection;
+	try {
+		assert.equal(section(SESSION), "unread");
+		assert.equal(section(OTHER), "running");
+		assert.equal(harness.control().textContent, "Mark all 2 read");
+		toastCalls.warnings.length = 0;
+		await harness.click(harness.control());
+		assert.deepEqual(writes, [
+			{
+				op: "sessions.seen",
+				sessionId: OTHER,
+				completionToken: TOKEN,
+				human: true,
+			},
+		]);
+		assert.equal(section(SESSION), "today");
+		assert.equal(section(OTHER), "running");
+		assert.equal(harness.control(), null);
+		assert.equal(harness.container.querySelector("[data-unread-dot]"), null);
+		assert.deepEqual(toastCalls.warnings, []);
+		assert.ok(store.getState().visitedCallouts.bySession.get(SESSION).has(211));
+		// An unseen revision at the same timestamp promotes the chat again.
+		globalThis.__noticeItems = [
+			{
+				source: "notify",
+				id: "update",
+				revision: 2,
+				session: { id: SESSION },
+				updated_at: 211,
+				priority: "normal",
+			},
+		];
+		await act(async () =>
+			store.setState({ sessions: [...store.getState().sessions] }),
+		);
+		assert.equal(section(SESSION), "unread");
+		assert.equal(harness.control().textContent, "Mark all 1 read");
+		await harness.click(harness.control());
+		assert.equal(section(SESSION), "today");
+		assert.equal(writes.length, 1);
+	} finally {
+		await harness.unmount();
+		store.setState({ visitedCallouts: null });
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		globalThis.__noticeItems = undefined;
+		globalThis.__ack = defaultAck;
+	}
+});
+
 test("the default sidebar spells out a cross-section action, not a count beside Unread", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1, session_pins: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
@@ -1860,9 +1941,9 @@ test("the default sidebar spells out a cross-section action, not a count beside 
 			5,
 		);
 		// At the 260px default, spell out the action. Below its threshold
-		// shed to the icon, never a bare 7 that could be a section count.
+		// shed to the icon, never a bare 8 that could be a section count.
 		const label = control.querySelector("span.truncate");
-		assert.equal(label.textContent, "Mark all 7 read");
+		assert.equal(label.textContent, "Mark all 8 read");
 		assert.ok(label.className.includes("@max-[200px]/chatheading:sr-only"));
 		assert.equal(control.textContent, label.textContent);
 		assert.equal(control.getAttribute("aria-label"), null);
@@ -1873,7 +1954,7 @@ test("the default sidebar spells out a cross-section action, not a count beside 
 	}
 });
 
-test("mixed replies and notices keep one localized action, explain scope and leave the notice alone", async () => {
+test("mixed replies and notices count promoted chats but leave the Inbox alone", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
 	const rows = Array.from({ length: 12 }, (_, index) => {
@@ -1893,7 +1974,7 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
 	try {
 		const control = harness.control();
-		assert.equal(control.textContent, "Mark all 12 read");
+		assert.equal(control.textContent, "Mark all 13 read");
 		assert.match(control.title, /Read agent updates in Notifications\./);
 		assert.equal(
 			control.getAttribute("aria-description"),
@@ -1913,7 +1994,7 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 		);
 		await act(async () => setLocale("ru"));
 		const label = control.querySelector("span.truncate");
-		assert.equal(label.textContent, "Отметить прочитанными: 12");
+		assert.equal(label.textContent, "Отметить прочитанными: 13");
 		assert.ok(label.className.includes("@max-[268px]/chatheading:sr-only"));
 		assert.equal(control.textContent, label.textContent);
 		assert.ok(control.className.includes("max-w-[calc(100cqi-74px)]"));
@@ -1921,11 +2002,14 @@ test("mixed replies and notices keep one localized action, explain scope and lea
 		await harness.click(control);
 		const sent = requests.find(({ op }) => op === "attention.seen");
 		assert.equal(sent.items.length, 12);
+		assert.ok(store.getState().visitedCallouts.bySession.has(SESSION));
+		assert.ok(!harness.container.querySelector('[data-chat-section="unread"]'));
 		assert.ok(!sent.items.some(({ sessionId }) => sessionId === SESSION));
 		assert.equal(harness.control(), null);
 		assert.ok(!harness.container.querySelector("[data-unread-dot]"));
 	} finally {
 		await act(async () => setLocale("en"));
+		store.setState({ visitedCallouts: null });
 		globalThis.__sidebarFeatures = undefined;
 		globalThis.__agentNotices = undefined;
 		globalThis.__ack = defaultAck;
@@ -3115,15 +3199,7 @@ test("the receipt's own state is drawn on its own row, and the give-up arm is an
 	}
 });
 
-test("the bulk receipt splits a remote deferral out of its failure sentence", async () => {
-	/*
-	 * THE OPERATOR'S THIRD REQUIREMENT, at the bulk path (2026-10-05). A
-	 * conversation on another device has no completion in THIS root's attention
-	 * store, so its item can only answer `unknown` - and the remainder sentence
-	 * that bucket used to carry ("could not be cleared") would report a deferral
-	 * as a failure. The store carves the known-remote subset out
-	 * (`remoteOwnedIds`) and the surface says those clear when that device updates.
-	 */
+test("only an owner compatibility refusal earns the update deferral", async () => {
 	const REMOTE_ROW = "aaaa11112222";
 	const pile = [
 		{
@@ -3152,7 +3228,18 @@ test("the bulk receipt splits a remote deferral out of its failure sentence", as
 					status: 200,
 					body: { result: { sessions: pile, truncated: false } },
 				})
-			: Promise.resolve({ read: [], superseded: [], unknown: [REMOTE_ROW] });
+			: request.op === "sessions.seen"
+				? Promise.reject(
+						new DesktopControlError(
+							409,
+							"old owner",
+							undefined,
+							"session_is_remote",
+							undefined,
+							{ cause: "owner_build_behind" },
+						),
+					)
+				: Promise.resolve({ read: [], superseded: [SESSION], unknown: [] });
 	const harness = await mount(pile);
 	const toastHost = document.createElement("div");
 	document.body.append(toastHost);
@@ -3444,7 +3531,7 @@ test("the label sheds on the section-heading row the control is actually drawn i
 	}
 });
 
-test("Needs you renders above Pinned with count, keeps bulk Mark all read on Unread excluding errors and Needs you, and allows single-row error read", async () => {
+test("Needs you renders above Pinned with standard muted header styling and no count, keeps bulk Mark all read on Unread excluding errors and Needs you, and allows single-row error read", async () => {
 	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
 	const errorId = "e1e2e3e4e5e6";
 	const replyId = "f1f2f3f4f5f6";
@@ -3500,17 +3587,28 @@ test("Needs you renders above Pinned with count, keeps bulk Mark all read on Unr
 		assert.deepEqual(ids("needs_you"), [SESSION, errorId]);
 		assert.deepEqual(ids("pinned"), [pinId]);
 		assert.deepEqual(ids("unread"), [replyId]);
-		// Heading count + pluralized screen-reader aria-label.
+		// Needs you heading matches standard muted section headers with no inline count.
 		const heading = harness.container.querySelector(
 			'[data-chat-section="needs_you"] h3',
 		);
-		assert.equal(heading?.getAttribute("aria-label"), "Needs you, 2 chats");
-		assert.equal(
-			harness.container
-				.querySelector('[data-chat-section="needs_you"] [data-section-count]')
-				?.textContent?.trim(),
-			"2",
+		const unreadHeading = harness.container.querySelector(
+			'[data-chat-section="unread"] h3',
 		);
+		assert.equal(heading?.textContent?.trim(), "Needs you");
+		assert.equal(heading?.getAttribute("aria-label"), null);
+		assert.equal(
+			harness.container.querySelector(
+				'[data-chat-section="needs_you"] [data-section-count]',
+			),
+			null,
+			"Needs you heading renders no inline count",
+		);
+		assert.equal(
+			heading?.className,
+			unreadHeading?.className,
+			"Needs you heading uses the exact same muted class list as Unread",
+		);
+		assert.doesNotMatch(heading?.className ?? "", /font-medium|text-ink-muted/);
 		// Mark all read sits on Unread (NEVER Needs you), counts only calm replyId,
 		// and explains that Needs you items stay until handled.
 		const control = harness.control();
@@ -3928,5 +4026,148 @@ test("idle high-priority notification row includes High-priority notification in
 		globalThis.__agentNotices = undefined;
 		globalThis.__urgentNotices = undefined;
 		globalThis.__noticeItems = undefined;
+	}
+});
+
+test("wedged sessions stay in Running or Pinned (even with a stale unread error), keep their amber wedged mark, and still elevate on open asks", async () => {
+	const { chatSidebarView: view, setChatSidebarView } = preferences.getState();
+	globalThis.__sidebarFeatures = { session_pins: 1 };
+	const wedgedStatus = {
+		code: "wedged",
+		label: "Not answering · process alive",
+	};
+	const staleDirectError = (sessionId) => ({
+		conversation_id: `session/${sessionId}`,
+		completion_token: "tok-stale-err",
+		anchor_id: "err-1",
+		kind: "error",
+		unseen: true,
+		revision: [4, 3],
+		human_unread: {
+			sequence: 4,
+			completion_token: "tok-stale-err",
+			anchor_id: "err-1",
+			kind: "error",
+			at_ms: 100,
+		},
+	});
+	const pinnedFirst = "c3d4e5f6a7b8";
+	const pinnedWedged = "d4e5f6a7b8c9";
+	const pinnedThird = "e5f6a7b8c9d0";
+	const wedgedStaleErr = "f6a7b8c9d0e1";
+	const wedgedWithAsk = "112233445566";
+	const pins = [pinnedFirst, pinnedWedged, pinnedThird];
+	setChatSidebarView({ ...view, pins });
+	const harness = await mount([
+		{
+			...PILE[0],
+			title: "Unpinned wedged",
+			status: wedgedStatus,
+			attention: undefined,
+		},
+		{
+			session_id: pinnedFirst,
+			title: "Pin one",
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+			attention: undefined,
+		},
+		{
+			session_id: pinnedWedged,
+			title: "Pinned wedged",
+			pinned: true,
+			status: wedgedStatus,
+			attention: undefined,
+		},
+		{
+			session_id: pinnedThird,
+			title: "Pin three",
+			pinned: true,
+			status: { code: "idle", label: "Idle" },
+			attention: undefined,
+		},
+		{
+			session_id: wedgedStaleErr,
+			title: "Wedged with stale error",
+			status: wedgedStatus,
+			attention: staleDirectError(wedgedStaleErr),
+		},
+		{
+			session_id: wedgedWithAsk,
+			title: "Wedged with open ask",
+			status: wedgedStatus,
+			attention: undefined,
+		},
+	]);
+	const ids = (section) =>
+		[
+			...harness.container.querySelectorAll(
+				`[data-chat-section="${section}"] [data-session-row-button]`,
+			),
+		].map((button) => button.dataset.sessionRowButton);
+	try {
+		await act(async () => {
+			harness.queryClient.setQueryData(FLEET_ASKS_QUERY_KEY, [
+				{ ask_id: "q-wedged", session_id: wedgedWithAsk, status: "open" },
+			]);
+			await new Promise((resolve) => notifyManager.schedule(resolve));
+		});
+		await settleFrames();
+
+		// Only the wedged row with an independent open queued ask elevates into Needs you.
+		assert.deepEqual(ids("needs_you"), [wedgedWithAsk]);
+		// Pinned wedged stays in Pinned in its exact manual pin slot.
+		assert.deepEqual(ids("pinned"), pins);
+		// Unpinned wedged and wedged-with-stale-error both stay in Running.
+		assert.deepEqual(
+			new Set(ids("running")),
+			new Set([SESSION, wedgedStaleErr]),
+		);
+
+		// Unpinned wedged row keeps its amber `≈` mark, no spinner, no spurious unread dot, and its tooltip + remedy.
+		const unpinnedRow = harness.container.querySelector(
+			`[data-chat-section="running"] [data-session-row-button="${SESSION}"]`,
+		);
+		assert.ok(unpinnedRow, "unpinned wedged row mounted in Running");
+		assert.ok(
+			unpinnedRow.querySelector(".lucide-equal-approximately.text-warning"),
+			"unpinned wedged row renders amber wedged mark",
+		);
+		assert.equal(
+			unpinnedRow.querySelector(".lucide-loader-circle"),
+			null,
+			"wedged row draws no spinner",
+		);
+		assert.equal(
+			unpinnedRow.querySelector("[data-unread-dot]"),
+			null,
+			"wedged row without unread reply draws no spurious unread dot",
+		);
+		const lines = await flyoutLines(unpinnedRow, "Unpinned wedged");
+		assert.ok(lines, "wedged flyout tooltip renders");
+		assert.match(
+			lines[1] ?? "",
+			/Not answering · process alive/,
+			"wedged tooltip keeps backend label",
+		);
+
+		// Pinned wedged row also keeps its amber `≈` mark in Pinned.
+		const pinnedRow = harness.container.querySelector(
+			`[data-chat-section="pinned"] [data-session-row-button="${pinnedWedged}"]`,
+		);
+		assert.ok(pinnedRow, "pinned wedged row mounted in Pinned");
+		assert.ok(
+			pinnedRow.querySelector(".lucide-equal-approximately.text-warning"),
+			"pinned wedged row renders amber wedged mark",
+		);
+		assert.equal(
+			pinnedRow.querySelector("[data-unread-dot]"),
+			null,
+			"pinned wedged row draws no spurious unread dot",
+		);
+	} finally {
+		await harness.unmount();
+		globalThis.__sidebarFeatures = undefined;
+		setChatSidebarView(view);
 	}
 });

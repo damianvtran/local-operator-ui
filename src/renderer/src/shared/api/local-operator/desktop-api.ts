@@ -453,6 +453,15 @@ export class DesktopControlError extends Error {
 		this.retryAfterMs = retryAfterMs;
 		this.detail = detail;
 	}
+
+	/** Single and bulk owner receipts must distinguish version skew from a
+	 * disconnected peer. A legacy daemon supplies only the remote code. */
+	get remoteReceiptDeferred(): boolean {
+		const cause = (this.detail as { cause?: unknown } | undefined)?.cause;
+		if (typeof cause === "string" && cause.length > 0)
+			return cause === SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND;
+		return this.code === SESSION_IS_REMOTE_CODE;
+	}
 }
 
 /**
@@ -859,11 +868,7 @@ export function isServerUnreachable(error: unknown): boolean {
  * not know, or the reverse.
  */
 export function isRemoteReceiptDeferral(error: unknown): boolean {
-	if (!(error instanceof DesktopControlError)) return false;
-	const cause = (error.detail as { cause?: unknown } | undefined)?.cause;
-	if (typeof cause === "string" && cause.length > 0)
-		return cause === SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND;
-	return error.code === SESSION_IS_REMOTE_CODE;
+	return error instanceof DesktopControlError && error.remoteReceiptDeferred;
 }
 
 /**

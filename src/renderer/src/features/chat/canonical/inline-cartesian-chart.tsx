@@ -243,7 +243,8 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
-	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
+	const [measureRef, width, font, fontEpoch] =
+		useMeasuredWidth<HTMLDivElement>();
 	const { labels, series, mode } = value;
 	const percent = mode === "percent";
 	const stacked = mode === "stacked";
@@ -273,6 +274,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		);
 	}, [percent, series, labels]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates cached canvas label measurements when font family/scale or loaded webfont faces change.
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const horizontal = kind === "horizontal";
@@ -628,6 +630,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	}, [
 		width,
 		font,
+		fontEpoch,
 		kind,
 		labels,
 		series,

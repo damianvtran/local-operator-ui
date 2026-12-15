@@ -1280,6 +1280,8 @@ Those need a human and a screenshot.
 
 Every step above multiplies its rem base by `var(--lo-font-scale, 1)` (user-adjustable in Settings -> Appearance from `0.85` / 85% to `1.35` / 135% in `0.05` / 5% steps, default `1` / 100%). Panel widths and spacing (`--spacing: 0.25rem`) stay fixed while text scales proportionally across sidebars, transcripts, composers, code editors, terminals, and diagrams.
 
+**UI and reading faces.** `--font-sans` defaults to the OS UI stack (`System`: `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`) so cold startup decodes zero bundled sans webfonts. Users can choose from six reading/interface faces in Settings -> Appearance: `System` (default), `Inter`, `Geist`, `IBM Plex Sans`, `Atkinson Hyperlegible Next`, and `Literata` (serif). The five bundled faces ship locally as SIL OFL 1.1 variable WOFF2 subsets (`font-display: swap`, with `font-optical-sizing: auto` on `body`). `--font-mono` (`"Geist Mono"`) remains machine voice regardless of the selected UI/reading font.
+
 The site's display steps are deliberately absent. A desktop app has no hero, and
 a 60px headline in a tool is a marketing device applied to a working surface.
 

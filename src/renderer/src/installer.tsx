@@ -3,8 +3,10 @@ import ReactDOM from "react-dom/client";
 import "./assets/fonts/fonts.css";
 import "@renderer/styles/index.css";
 import {
+	DEFAULT_FONT_FAMILY,
 	DEFAULT_FONT_SCALE,
 	DEFAULT_THEME,
+	applyFontFamilyToDocument,
 	applyFontScaleToDocument,
 	applyThemeToDocument,
 } from "@shared/themes";
@@ -22,6 +24,7 @@ import { ErrorBoundary } from "./shared/components/common/error-boundary";
  */
 applyThemeToDocument(DEFAULT_THEME);
 applyFontScaleToDocument(DEFAULT_FONT_SCALE);
+applyFontFamilyToDocument(DEFAULT_FONT_FAMILY);
 
 document.addEventListener("DOMContentLoaded", () => {
 	const root = ReactDOM.createRoot(
