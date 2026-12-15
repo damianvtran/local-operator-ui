@@ -248,6 +248,16 @@ function sessionLiveAskUpdate(id, rows, sequence) {
 	};
 }
 
+async function readJsonBody(req) {
+	const chunks = [];
+	for await (const chunk of req) chunks.push(chunk);
+	try {
+		return JSON.parse(Buffer.concat(chunks).toString());
+	} catch {
+		return null;
+	}
+}
+
 export async function startAsksAppFixture({
 	root,
 	port = 8080,
@@ -270,9 +280,15 @@ export async function startAsksAppFixture({
 	let handoffAsks = [];
 	let handoffLive = null;
 	let expectedAnswer = null;
+	let expectedRead = null;
+	let readAsk = null;
+	const notificationsBase = "/v1/desktop/notifications";
 	const handoffFrames = [];
 	let mode = "populated";
 	let sequence = 1;
+	// Notification writes are not session publications. Sharing this cursor
+	// with SSE would look like a dropped event on the next owner delta.
+	let notificationSequence = 1;
 	const identity = {
 		pid: process.pid,
 		instance_id: instance,
@@ -294,30 +310,9 @@ export async function startAsksAppFixture({
 		cwd: "/synthetic/ci",
 		status: { code: "idle", label: "Idle" },
 	}));
-	/*
-	 * The Radient operations this scene's own reads reach, and the synthetic answer
-	 * each gets. Their shapes are the wire envelopes the renderer's Radient clients
-	 * unwrap - `{msg, result}` inside the desktop result - so the app parses them
-	 * exactly as it would parse the real control plane's.
-	 *
-	 * The set is deliberately this narrow: the fixture models the reads the asks
-	 * scene performs (the model picker's quota notice) and refuses every other
-	 * operation by name, so a new caller is visible as a named refusal rather than
-	 * as an accidental pass. No operation here writes anything upstream.
-	 */
-	const READ_RADIENT_OPERATIONS = new Set(["quota.notice"]);
-	const radientReadResult = (operation) => {
-		if (operation === "quota.notice")
-			return {
-				provider: "radient",
-				state: "ok",
-				credit_balance: 2500,
-				credit_limit: 5000,
-				reset_at: 1_800_000_000,
-				signup_resent_at: null,
-			};
-		throw new Error(`no synthetic radient answer for ${operation}`);
-	};
+	// The shell mounts LowCreditsDialog even when closed. Its public price
+	// catalogue is the only Radient read needed without a signed-in account.
+	const READ_RADIENT_OPERATIONS = new Set(["prices"]);
 
 	const envelope = (result) => ({
 		status: 200,
@@ -371,17 +366,23 @@ export async function startAsksAppFixture({
 		excerpt: row.questions[0].question,
 		created_at: row.created_at,
 		updated_at: row.created_at,
-		seq: sequence,
+		seq: notificationSequence,
 		revision: 1,
-		// Detail explicitly marks an unread item read. Start with a previously
-		// read, still-open Ask so even that PATCH is forbidden in the proof.
-		read: true,
-		read_via: "explicit",
+		read: row === readAsk,
+		read_via: row === readAsk ? "explicit" : null,
 		dismissed: false,
 		repeat_count: 1,
 		session: { id: row.session_id, title: sessions[0].name, live: true },
 		ask: { status: "open", question_count: row.questions.length },
-		actions: { read: false, dismiss: false, answer: true },
+		actions: { read: row !== readAsk, dismiss: false, answer: true },
+	});
+	const countsFor = (waiting) => ({
+		// Updates and pending Asks contribute to separate counters. A read
+		// changes only the latter's unread contribution, never its open status.
+		unread_count: 0,
+		waiting_count: waiting.length,
+		waiting_unread_count: waiting.filter((row) => !row.read).length,
+		high_water: notificationSequence,
 	});
 	const sendJson = (res, body, status = 200) => {
 		if (res.writableEnded || res.destroyed) return;
@@ -536,7 +537,7 @@ export async function startAsksAppFixture({
 			);
 		if (req.headers.authorization !== `Bearer ${token}`)
 			return json({ detail: "Unauthorized synthetic fixture" }, 401);
-		if (req.method === "POST" && path === "/__fixture/state") {
+		if (!handoff && req.method === "POST" && path === "/__fixture/state") {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			const next = JSON.parse(Buffer.concat(chunks).toString()).mode;
@@ -562,37 +563,77 @@ export async function startAsksAppFixture({
 				}),
 			);
 		}
-		/*
-		 * The Radient proxy the renderer actually calls (`POST /v1/desktop/radient`,
-		 * the control plane's narrow door to account/credits/usage/agents). It is a
-		 * READ door for the operations this scene reaches - the quota notice's
-		 * `quota.notice` and the credit census - so it is answered with a synthetic
-		 * envelope rather than refused, which is what the 405 below would have done.
-		 * Still no provider write: only the read operations are modelled, and any
-		 * other operation is refused with the fixture's own words so a new caller
-		 * shows up as a named refusal rather than as a silent success.
-		 */
-		if (req.method === "POST" && path === "/v1/desktop/radient") {
-			const chunks = [];
-			for await (const chunk of req) chunks.push(chunk);
-			const operation = JSON.parse(Buffer.concat(chunks).toString() || "{}")
-				?.control?.operation;
-			if (READ_RADIENT_OPERATIONS.has(operation)) {
+		// desktopEndpoint serializes request.control itself, NOT {control}.
+		// quota.notice is a separate GET. No query, payload, tenant, credential,
+		// confirmation or mutation id belongs on the anonymous prices request.
+		if (
+			req.method === "POST" &&
+			path === "/v1/desktop/radient" &&
+			!url.search
+		) {
+			const body = await readJsonBody(req);
+			const operation = body?.operation;
+			if (
+				READ_RADIENT_OPERATIONS.has(operation) &&
+				isDeepStrictEqual(body, { operation })
+			) {
 				if (handoff) request.acceptedHandoffRead = operation;
 				return json(
 					envelope({
 						data: {
-							msg: "Synthetic radient read.",
-							result: radientReadResult(operation),
+							msg: "Synthetic public prices.",
+							result: {
+								default_new_credits: 0,
+								default_registration_credits: 0,
+							},
 						},
 					}),
 				);
 			}
+			if (handoff)
+				request.refusedRadientRead =
+					operation === "account" ? "signed-out" : "not-public-prices";
+			if (isDeepStrictEqual(body, { operation: "account" }))
+				return json(
+					{ detail: { code: "radient_no_credential", message: "Signed out" } },
+					409,
+				);
 			return json(
-				{
-					detail: `Fixture models no radient operation ${String(operation)}; turns, answers and provider writes stay forbidden`,
-				},
+				{ detail: "Fixture models no radient operation with this body" },
 				405,
+			);
+		}
+		// A GET (including hover prefetch or the row shortcut's freshness
+		// read) cannot arm a write. Spend the expectation before any await so
+		// duplicate, malformed and racing PATCHes cannot use the same press.
+		if (
+			handoff &&
+			req.method === "PATCH" &&
+			path === notificationsBase &&
+			expectedRead
+		) {
+			const { row, token: seen, issued } = expectedRead;
+			expectedRead = null;
+			const body = await readJsonBody(req);
+			if (
+				url.search ||
+				issued !== notificationSequence ||
+				currentAsks().length !== 1 ||
+				currentAsks()[0] !== row ||
+				row.status !== "open" ||
+				readAsk ||
+				!isDeepStrictEqual(body, { op: "read", ids: [seen] })
+			)
+				return json({ detail: "Unexpected synthetic detail read" }, 422);
+			readAsk = row;
+			notificationSequence++;
+			request.acceptedHandoffDetailRead = seen;
+			return json(
+				envelope({
+					...countsFor(currentAsks().map(notificationFor)),
+					changed: [seen.id],
+					skipped: [],
+				}),
 			);
 		}
 		// No HTTP operation can arm this door. Only the hosted driver's explicit
@@ -622,6 +663,7 @@ export async function startAsksAppFixture({
 				return json({ detail: "Unexpected synthetic answer" }, 422);
 			request.acceptedHandoffAnswer = true;
 			handoffAsks = [];
+			notificationSequence++;
 			sessions[0].asks_open = 0;
 			applyMode(mode);
 			handoffFrames.push({
@@ -637,23 +679,29 @@ export async function startAsksAppFixture({
 				405,
 			);
 		if (path === "/v1/desktop/asks") {
+			if (handoff)
+				request.handoffAskIds = currentAsks().map((row) => row.ask_id);
 			answerAsksAggregate(res);
 			return;
 		}
-		const notificationsBase = "/v1/desktop/notifications";
 		if (
 			handoff &&
 			(path === notificationsBase || path.startsWith(`${notificationsBase}/`))
 		) {
 			const waiting = currentAsks().map(notificationFor);
-			const counts = {
-				unread_count: 0,
-				waiting_count: waiting.length,
-				waiting_unread_count: 0,
-				high_water: sequence,
-			};
+			const counts = countsFor(waiting);
 			if (path === `${notificationsBase}/count`) return json(envelope(counts));
-			if (path === notificationsBase)
+			if (path === notificationsBase) {
+				// A shared sidebar may already have populated the All query. Keep
+				// only the facts needed to attest the reel's own Unread refresh.
+				const state = url.searchParams.get("state");
+				request.notificationState =
+					state === "unread" || state === "all" ? state : null;
+				request.notificationWaiting = waiting.map(({ id, revision, read }) => ({
+					id,
+					revision,
+					read,
+				}));
 				return json(
 					envelope({
 						...counts,
@@ -663,6 +711,7 @@ export async function startAsksAppFixture({
 						next_cursor: null,
 					}),
 				);
+			}
 			const item = waiting.find(
 				(row) => path === `${notificationsBase}/${encodeURIComponent(row.id)}`,
 			);
@@ -768,6 +817,25 @@ export async function startAsksAppFixture({
 		...(handoff
 			? {
 					handoffFrames,
+					expectHandoffRead(row, revision) {
+						if (
+							currentAsks().length !== 1 ||
+							currentAsks()[0] !== row ||
+							row.status !== "open" ||
+							revision !== notificationFor(row).revision ||
+							readAsk ||
+							expectedRead ||
+							requests.some((r) => r.method === "PATCH")
+						)
+							throw new Error(
+								"Expected one unread synthetic detail title press",
+							);
+						expectedRead = {
+							row,
+							issued: notificationSequence,
+							token: { id: notificationFor(row).id, revision },
+						};
+					},
 					expectHandoffAnswer(row, text) {
 						if (
 							currentAsks().length !== 1 ||
@@ -819,6 +887,7 @@ export async function startAsksAppFixture({
 								"Handoff fixture requires explicit replace or live delivery",
 							);
 						handoffAsks = rows;
+						notificationSequence++;
 						sessions[0].asks_open = rows.length;
 						sequence++;
 						if (delivery === "live") {

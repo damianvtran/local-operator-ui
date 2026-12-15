@@ -425,29 +425,57 @@ async function runLeg(config) {
 			fixture,
 			pages,
 		});
-		await scene.run(leg);
+		try {
+			await scene.run(leg);
+		} catch (error) {
+			// One last owner frame, not a retry. Keep the original failing gate
+			// even if the renderer itself is no longer available for diagnosis.
+			try {
+				await scene.captureFailure();
+			} catch {
+				measurements.diagnosticUnavailable = true;
+			}
+			throw error;
+		}
 		assert.equal(measurements.frames.length > 0, true, "no frames captured");
 		await close();
 		assert.deepEqual(measurements.cleanup, { stopped: 1, clean: true });
-		// The one allowed answer must have matched the armed synthetic body
-		// exactly. Never exempt the route itself, even on an unsuccessful POST.
+		// Require the actual shell price lookup; an absent caller or a failed
+		// proxy request must not pass by exempting an entire URL.
+		const prices = (r) =>
+			r.authenticated &&
+			r.method === "POST" &&
+			r.path === "/v1/desktop/radient" &&
+			r.acceptedHandoffRead === "prices";
+		assert(fixture.requests.some(prices), "missing public prices receipt");
+		const read = {
+			method: "PATCH",
+			path: "/v1/desktop/notifications",
+			authenticated: true,
+			acceptedHandoffDetailRead: {
+				id: `ask:${SESSION}:handoff-${leg === "control" ? "foreground" : "notifications"}`,
+				revision: 1,
+			},
+		};
+		const answer = {
+			method: "POST",
+			path: `/v1/desktop/sessions/${SESSION}/answers`,
+			authenticated: true,
+			acceptedHandoffAnswer: true,
+		};
 		assert.deepEqual(
 			fixture.requests.filter(
-				({ method, authenticated, acceptedHandoffRead }) =>
-					method !== "GET" &&
-					(!authenticated ||
-						method !== "POST" ||
-						!["watch", "quota.notice"].includes(acceptedHandoffRead)),
+				(r) =>
+					r.method !== "GET" &&
+					!prices(r) &&
+					!(
+						r.authenticated &&
+						r.method === "POST" &&
+						r.acceptedHandoffRead === "watch"
+					),
 			),
-			[
-				{
-					method: "POST",
-					path: `/v1/desktop/sessions/${SESSION}/answers`,
-					authenticated: true,
-					acceptedHandoffAnswer: true,
-				},
-			],
-			"expected only the explicit synthetic Other answer",
+			leg === "control" ? [read, answer] : [answer, read],
+			"expected only the explicit synthetic Other answer and title read",
 		);
 		measurements.verdict = "PASS";
 	} catch (error) {
@@ -785,7 +813,7 @@ async function connectScene({
 		ui(
 			`(()=>{const el=document.querySelector(${q(s)});return !!el&&el.getBoundingClientRect().width>0&&!el.disabled})()`,
 		);
-	const click = async (s) => {
+	const click = async (s, beforePress) => {
 		const target = await until(
 			() =>
 				ui(`(()=>{
@@ -796,6 +824,7 @@ async function connectScene({
 			`control not hit-testable: ${s}`,
 		);
 		for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+			if (type === "mousePressed") beforePress?.();
 			await cdp.send("Input.dispatchMouseEvent", {
 				type,
 				button: type === "mouseMoved" ? "none" : "left",
@@ -804,26 +833,72 @@ async function connectScene({
 			});
 		}
 	};
-	// All/Unread is persisted across visits. Select the actual All segment,
-	// not the unrelated kind filter, and verify the read row before either door.
-	const showWaiting = async (row) => {
+	const unreadTitle = (row) =>
+		`${row}[data-notification-unread][data-notification-revision="1"] [data-notification-title]`;
+	const patches = () => fixture.requests.filter((r) => r.method === "PATCH");
+	let waitingVisit;
+	const showWaiting = async (id) => {
+		const row = `[data-notification-row=${q(id)}]`;
 		await navigate("/notifications");
-		const all =
-			'[role="radiogroup"][aria-label="Read state"] [role="radio"]:last-child';
-		await until(() => painted(all), "Notifications read filter is absent");
-		assert.equal(
-			await ui(`document.querySelector(${q(all)}).innerText.trim()`),
-			"All",
-		);
-		const readAction = `${row}:not([data-notification-unread]) [data-row-action="read"][aria-label="Mark unread"]`;
-		if (!(await painted(`${all}[aria-checked="true"]`))) await click(all);
+		// The sidebar shares the All cache. Fetch fresh Unread facts from the
+		// real toolbar instead of assuming a new route implies a new request.
+		waitingVisit = { id, start: null, response: null, title: false };
+		const refresh =
+			'[data-notifications-refresh]:not(:disabled):not([aria-busy="true"])';
+		await click(refresh, () => {
+			waitingVisit.start = fixture.requests.length;
+		});
+		await until(() => {
+			const index = fixture.requests.findIndex(
+				(r, i) =>
+					i >= waitingVisit.start &&
+					r.authenticated &&
+					r.method === "GET" &&
+					r.notificationState === "unread" &&
+					r.notificationWaiting.some(
+						(item) => item.id === id && item.revision === 1 && !item.read,
+					),
+			);
+			if (index === -1) return false;
+			waitingVisit.response = index;
+			return true;
+		}, "refresh did not serve the exact unread waiting Ask revision");
 		await until(
-			async () =>
-				(await painted(`${all}[aria-checked="true"]`)) &&
-				(await painted(row)) &&
-				(await ui(`!!document.querySelector(${q(readAction)})`)),
-			"All did not show the previously read waiting Ask",
+			() => painted(unreadTitle(row)),
+			"unread waiting Ask title is absent",
 		);
+		waitingVisit.title = true;
+		assert.deepEqual(patches(), [], "notification read before a title press");
+		record(`notification-refresh-${waitingVisit.start}`, waitingVisit);
+		return row;
+	};
+	const openDetail = async (row, ask) => {
+		const id = `ask:${SESSION}:${ask.ask_id}`;
+		const revision = await ui(
+			`Number(document.querySelector(${q(row)})?.dataset.notificationRevision)`,
+		);
+		assert.equal(revision, 1);
+		await click(unreadTitle(row), () =>
+			fixture.expectHandoffRead(ask, revision),
+		);
+		await until(
+			() => patches().length,
+			"title press did not mark its Ask read",
+		);
+		const detail = `[data-notification-detail=${q(id)}]`;
+		await until(
+			() => painted(`${detail} [data-lo-ask-row=${q(ask.ask_id)}]`),
+			"title press did not open the exact Ask detail",
+		);
+		await until(
+			() => patches()[0].acceptedHandoffDetailRead,
+			"detail read was refused",
+		);
+		assert.deepEqual(
+			patches().map((r) => r.acceptedHandoffDetailRead),
+			[{ id, revision }],
+		);
+		return detail;
 	};
 	const frame = async (label, tab = null) => {
 		const result = await cdp.send("Page.captureScreenshot", {
@@ -1034,6 +1109,32 @@ async function connectScene({
 		return { A, B };
 	};
 	return {
+		captureFailure: async () => {
+			// Only the isolated app shell, never another document. Record counts
+			// and boolean preconditions, not response bodies or arbitrary DOM text.
+			if (waitingVisit) record("last-notification-refresh", waitingVisit);
+			assert(
+				await ui('location.pathname.endsWith("/out/renderer/index.html")'),
+			);
+			record(
+				"failure-surface",
+				await ui(`(() => {
+				const count = s => document.querySelectorAll(s).length;
+				return {
+					ready: count('[data-notifications-refresh]:enabled'),
+					refreshError: count('[data-notifications-refresh-error]'),
+					rows: count('[data-notification-row]'),
+					revisionOne: count('[data-notification-row][data-notification-revision="1"]'),
+					unread: count('[data-notification-row][data-notification-unread]'),
+					titles: count('[data-notification-row] [data-notification-title]'),
+					details: count('[data-notification-detail]'),
+					cards: count('[data-notification-detail] [data-lo-ask-row]'),
+					openButtons: count(${q(OPEN)}),
+				};
+			})()`),
+			);
+			await frame("failure-surface");
+		},
 		run: async (leg) => {
 			const { A, B } = await prepare();
 			const proofOfB = (await state()).tabs.find(
@@ -1081,6 +1182,7 @@ async function connectScene({
 				dom,
 				navigate,
 				showWaiting,
+				openDetail,
 				click,
 				frame,
 				record,
@@ -1117,16 +1219,10 @@ async function connectScene({
 				assert.equal((await dom()).canvas, false);
 				assert((await dom()).composerFocus);
 				await frame("ux-control-chat-live-ask");
-				const row = `[data-notification-row=${q(`ask:${SESSION}:${before.ask_id}`)}]`;
-				await showWaiting(row);
+				const row = await showWaiting(`ask:${SESSION}:${before.ask_id}`);
 				assert.equal(await painted(`${row} ${OPEN}`), false);
 				await frame("ux-control-notifications-ask");
-				await click(`${row} [data-notification-title]`);
-				const detail = `[data-notification-detail=${q(`ask:${SESSION}:${before.ask_id}`)}]`;
-				await until(
-					() => painted(`${detail} [data-lo-ask-row="${before.ask_id}"]`),
-					"control notification detail Ask is absent",
-				);
+				const detail = await openDetail(row, before);
 				assert.equal(await painted(`${detail} ${OPEN}`), false);
 				await frame("ux-control-notifications-detail");
 				await drivePending({ A, B, setup });
@@ -1846,9 +1942,17 @@ async function driveCandidate({ A, B, setup }) {
 	const notif = makeAsk("notifications");
 	post(notif, "replace");
 	const notificationId = `ask:${SESSION}:${notif.ask_id}`;
-	const row = `[data-notification-row=${q(notificationId)}]`;
 	await selectRouteA();
-	await setup.showWaiting(row);
+	const row = await setup.showWaiting(notificationId);
+	// The toolbar refreshes the reel, not the independently polled Ask
+	// aggregate. The live button needs both; do not conflate their failures.
+	await until(
+		() =>
+			fixture.requests.some(
+				(r) => r.authenticated && r.handoffAskIds?.includes(notif.ask_id),
+			),
+		"aggregate did not publish the notification Ask",
+	);
 	await until(
 		() => painted(`${row} ${OPEN}`),
 		"notification row handoff door not actionable",
@@ -1885,9 +1989,9 @@ async function driveCandidate({ A, B, setup }) {
 		target: await setup.documentIdentity(B),
 	});
 	await selectRouteA();
-	await setup.showWaiting(row);
-	await click(`${row} [data-notification-title]`);
-	const detailOpen = `[data-notification-detail=${q(notificationId)}] [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
+	await setup.showWaiting(notificationId);
+	const detail = await setup.openDetail(row, notif);
+	const detailOpen = `${detail} [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
 	await until(
 		() => painted(detailOpen),
 		"notification detail handoff door not actionable",

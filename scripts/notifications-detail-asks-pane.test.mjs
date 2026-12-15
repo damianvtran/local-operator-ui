@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { build, stop } from "esbuild";
+import { askFixture, startAsksAppFixture } from "./asks-app-fixture.mjs";
 
 /*
  * THE NOTIFICATIONS DETAIL PANE, MOUNTED - its READ state, layout and secret field.
@@ -22,12 +26,15 @@ import { build, stop } from "esbuild";
  * clears the form). The card's WRITE path is `notifications-detail-asks-card.test.mjs`.
  *
  * WHAT IS STUBBED: the transport (`window.api.desktop.request`), which 404s a settled
- * ask exactly as core does.
+ * ask exactly as core does. The narrow handoff case injects the shipped desktop
+ * transport instead, so its list, detail and read hit the native proof's fixture.
  */
 
 const pageBundle = await build({
 	stdin: {
 		contents: [
+			'export { requestDesktop } from "./src/main/desktop-transport";',
+			'export { desktopEndpoint } from "./src/shared/desktop-contract";',
 			'export { BrowserPage } from "./src/renderer/src/features/browser/components/browser-page";',
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
@@ -292,6 +299,7 @@ async function mount({
 	/** A valid snapshot can include acceptance but still predate a later revision. */
 	holdAnsweredAggregate = false,
 	browser,
+	transport,
 } = {}) {
 	const previousMatchMedia = window.matchMedia;
 	if (wide)
@@ -309,6 +317,7 @@ async function mount({
 		browser,
 		desktop: {
 			request: async (request) => {
+				if (transport) return transport(request);
 				switch (request.op) {
 					case "capabilities":
 						return {
@@ -2870,7 +2879,7 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	}
 });
 
-test("dashboard Ask row and detail independently open the same existing tab in the full Browser route", async (t) => {
+function notificationBrowser(sessionId) {
 	const host = "handoff.example.test:8443";
 	const proof = {
 		surface: "ui:12",
@@ -2879,7 +2888,7 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 	};
 	const tab = {
 		tabId: 12,
-		sessionId: SESSION,
+		sessionId,
 		owner: "agent",
 		title: "Exact synthetic browser page",
 		url: `https://fixture-user@${host}/read?fixture=query#fragment`,
@@ -2897,6 +2906,75 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 		owner: "user",
 		browserHandoff: undefined,
 	};
+	const calls = [];
+	const listeners = new Set();
+	let request;
+	let chrome = {
+		tabs: [neighbor, tab, ordinary],
+		activeTabId: neighbor.tabId,
+		url: neighbor.url,
+		canGoBack: false,
+		canGoForward: false,
+		handoffLayoutFence: 0,
+		handoffSelection: 1,
+	};
+	const noSubscription = () => () => {};
+	const browser = {
+		state: async () => chrome,
+		onStateChanged: (fn) => {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+		onConsentAttention: noSubscription,
+		onConsentChanged: noSubscription,
+		onChord: noSubscription,
+		setChordFocus: async () => {},
+		setContentRect: async () => {},
+		setViewVisible: async () => {},
+		activateTab: async (...args) =>
+			calls.push(["unexpected-activation", ...args]),
+		newTab: async (...args) => calls.push(["unexpected-new-tab", ...args]),
+		focusPage: async () => calls.push(["unexpected-focus"]),
+		beginHandoff: async (value) => {
+			request = value;
+			calls.push(["begin", value.slot, value.sessionId, value.proof]);
+			return {
+				sequence: value.sequence,
+				slot: value.slot,
+				nonce: "fixture-main",
+			};
+		},
+		presentHandoff: async (token, rect) => {
+			calls.push([
+				"present",
+				token.sequence === request.sequence,
+				token.slot,
+				rect.width > 0,
+			]);
+			chrome = { ...chrome, activeTabId: tab.tabId, url: tab.url };
+			return true;
+		},
+		confirmHandoff: async (reservation) => {
+			calls.push(["confirm"]);
+			chrome = {
+				...chrome,
+				handoffLayoutFence: 2,
+				handoffAcknowledgement: reservation,
+			};
+			for (const fn of listeners) fn();
+			return true;
+		},
+		cancelHandoff: async () => {},
+	};
+	const publishTabs = (tabs) =>
+		act(async () => {
+			chrome = { ...chrome, tabs };
+			for (const fn of listeners) fn();
+		});
+	return { browser, calls, host, tab, proof, neighbor, ordinary, publishTabs };
+}
+
+function notificationBrowserContext(url) {
 	const previousBounds = window.HTMLElement.prototype.getBoundingClientRect;
 	const previousApi = window.api;
 	const store = PAGE.useCanonicalSessionsStore;
@@ -2906,75 +2984,34 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 			? { left: 20, top: 40, right: 620, bottom: 450, width: 600, height: 410 }
 			: previousBounds.call(this);
 	};
-	PAGE.setDiscoveredBackendUrl("http://127.0.0.1:1");
-	store.setState({
+	PAGE.setDiscoveredBackendUrl(url);
+	return () => {
+		window.HTMLElement.prototype.getBoundingClientRect = previousBounds;
+		window.api = previousApi;
+		PAGE.setDiscoveredBackendUrl(null);
+		store.setState(saved);
+	};
+}
+
+test("dashboard Ask row and detail independently open the same existing tab in the full Browser route", async (t) => {
+	const restore = notificationBrowserContext("http://127.0.0.1:1");
+	PAGE.useCanonicalSessionsStore.setState({
 		sessions: [{ session_id: SESSION, title: "Owner", locality: "local" }],
 		placementFacts: {},
 	});
 	try {
 		for (const surface of ["row", "detail"])
 			await t.test(surface, async () => {
-				const calls = [];
-				const listeners = new Set();
-				let request;
-				let chrome = {
-					tabs: [neighbor, tab, ordinary],
-					activeTabId: neighbor.tabId,
-					url: neighbor.url,
-					canGoBack: false,
-					canGoForward: false,
-					handoffLayoutFence: 0,
-					handoffSelection: 1,
-				};
-				const noSubscription = () => () => {};
-				const browser = {
-					state: async () => chrome,
-					onStateChanged: (fn) => {
-						listeners.add(fn);
-						return () => listeners.delete(fn);
-					},
-					onConsentAttention: noSubscription,
-					onConsentChanged: noSubscription,
-					onChord: noSubscription,
-					setChordFocus: async () => {},
-					setContentRect: async () => {},
-					setViewVisible: async () => {},
-					activateTab: async (...args) =>
-						calls.push(["unexpected-activation", ...args]),
-					newTab: async (...args) =>
-						calls.push(["unexpected-new-tab", ...args]),
-					focusPage: async () => calls.push(["unexpected-focus"]),
-					beginHandoff: async (value) => {
-						request = value;
-						calls.push(["begin", value.slot, value.sessionId, value.proof]);
-						return {
-							sequence: value.sequence,
-							slot: value.slot,
-							nonce: "fixture-main",
-						};
-					},
-					presentHandoff: async (token, rect) => {
-						calls.push([
-							"present",
-							token.sequence === request.sequence,
-							token.slot,
-							rect.width > 0,
-						]);
-						chrome = { ...chrome, activeTabId: tab.tabId, url: tab.url };
-						return true;
-					},
-					confirmHandoff: async (reservation) => {
-						calls.push(["confirm"]);
-						chrome = {
-							...chrome,
-							handoffLayoutFence: 2,
-							handoffAcknowledgement: reservation,
-						};
-						for (const fn of listeners) fn();
-						return true;
-					},
-					cancelHandoff: async () => {},
-				};
+				const {
+					browser,
+					calls,
+					host,
+					tab,
+					proof,
+					neighbor,
+					ordinary,
+					publishTabs,
+				} = notificationBrowser(SESSION);
 				const itemId = `ask:${SESSION}:a-1111`;
 				const view = await mount({
 					openId: surface === "detail" ? itemId : undefined,
@@ -3029,11 +3066,6 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 					}
 					await act(async () => action().focus());
 					assert.ok(document.activeElement === action());
-					const publishTabs = (tabs) =>
-						act(async () => {
-							chrome = { ...chrome, tabs };
-							for (const fn of listeners) fn();
-						});
 					await publishTabs([
 						{
 							...tab,
@@ -3084,7 +3116,7 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 						view.container.querySelector('[data-tour-tag="browser-route"]'),
 					);
 					assert.equal(view.pane(), null);
-					assert.equal(chrome.activeTabId, tab.tabId);
+					assert.equal((await browser.state()).activeTabId, tab.tabId);
 					const stripTab = (row) =>
 						view.container.querySelector(
 							`[data-tab-id="${row.tabId}"] [role="tab"]`,
@@ -3108,11 +3140,154 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 				}
 			});
 	} finally {
-		window.HTMLElement.prototype.getBoundingClientRect = previousBounds;
-		window.api = previousApi;
-		PAGE.setDiscoveredBackendUrl(null);
-		store.setState(saved);
+		restore();
 	}
+});
+
+// The hosted proof uses this same server, not the pane rig's in-memory rows.
+// Keep the browser IPC stand-in, but let main validate and serialize every
+// desktop call, including the two buttons' independent click-time detail GETs.
+test("narrow Notifications handoff: only the unread title spends a revision-bound read over loopback", async (t) => {
+	const root = await mkdtemp(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "ask-reel-"),
+	);
+	const token = randomUUID();
+	let fixture;
+	t.after(async () => {
+		await fixture?.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	fixture = await startAsksAppFixture({ root, port: 0, token, handoff: true });
+	t.after(notificationBrowserContext(fixture.url));
+	const ask = askFixture();
+	const first = notificationBrowser(ask.session_id);
+	ask.browser_handoff = first.proof;
+	fixture.publishHandoff(ask, "live");
+	const id = `ask:${ask.session_id}:${ask.ask_id}`;
+	const row = `[data-notification-row="${id}"]`;
+	const title = `${row}[data-notification-unread][data-notification-revision="1"] [data-notification-title]`;
+	const card = `[data-notification-detail="${id}"] [data-lo-ask-row="${ask.ask_id}"]`;
+	const open = "[data-lo-ask-browser-handoff]";
+	const base = "/v1/desktop/notifications";
+	const detailPath = `${base}/${encodeURIComponent(id)}`;
+	const traffic = [];
+	const transport = async (request) => {
+		const entry = PAGE.desktopEndpoint(request);
+		traffic.push(entry);
+		const response = await PAGE.requestDesktop(request, fixture.url, token);
+		entry.result = response.body.result;
+		entry.status = response.status;
+		return response;
+	};
+	const writes = () => fixture.requests.filter((r) => r.method !== "GET");
+	const receipt = { id, revision: 1 };
+	const read = {
+		method: "PATCH",
+		path: base,
+		authenticated: true,
+		acceptedHandoffDetailRead: receipt,
+	};
+	for (const detail of [false, true]) {
+		const { browser, calls } = detail
+			? notificationBrowser(ask.session_id)
+			: first;
+		const view = await mount({ browser, transport });
+		const find = (selector) => view.container.querySelector(selector);
+		try {
+			// The actual catalogue supplies the owner. Don't bless a local row by hand.
+			if (!detail)
+				await act(async () =>
+					PAGE.useCanonicalSessionsStore.getState().fetchSessions(),
+				);
+			const refresh =
+				'[data-notifications-refresh]:not(:disabled):not([aria-busy="true"])';
+			assert.ok(
+				await view.settle(() => find(refresh) && !view.client.isFetching()),
+			);
+			const start = fixture.requests.length;
+			const before = traffic.length;
+			await view.press(find(refresh));
+			const refreshed = () =>
+				fixture.requests
+					.slice(start)
+					.find((r) => r.notificationState === "unread");
+			assert.ok(
+				await view.settle(
+					() =>
+						refreshed() &&
+						find(title) &&
+						find(`${row} ${open}`) &&
+						!view.client.isFetching(),
+				),
+			);
+			assert.deepEqual(refreshed(), {
+				method: "GET",
+				path: base,
+				authenticated: true,
+				notificationState: "unread",
+				notificationWaiting: [{ ...receipt, read: false }],
+			});
+			const facts = traffic
+				.slice(before)
+				.find((r) => r.path.startsWith(`${base}?`));
+			assert.equal(
+				new URL(facts.path, fixture.url).searchParams.get("state"),
+				"unread",
+			);
+			assert.equal(facts.result.waiting_unread_count, 1);
+			assert.equal(find(title).textContent, ask.questions[0].question);
+			assert.deepEqual(writes(), []);
+			if (detail) {
+				const revision = Number(find(row).dataset.notificationRevision);
+				fixture.expectHandoffRead(ask, revision);
+				await view.press(find(title));
+				assert.ok(
+					await view.settle(
+						() => find(`${card} ${open}`) && !view.client.isMutating(),
+					),
+				);
+				assert.deepEqual(writes(), [read]);
+				assert.ok(find("[data-notification-detail-back]"));
+				assert.equal(find(row), null, "the narrow detail replaces the reel");
+				const patch = traffic.find((r) => r.method === "PATCH");
+				assert.deepEqual(patch.body, { op: "read", ids: [receipt] });
+				assert.deepEqual(patch.result.changed, [id]);
+				assert.deepEqual(patch.result.skipped, []);
+				assert.equal(patch.result.waiting_count, 1);
+				assert.equal(patch.result.waiting_unread_count, 0);
+				assert.equal(patch.result.unread_count, 0);
+			}
+			const click = traffic.length;
+			await view.press(find(`${detail ? card : row} ${open}`));
+			assert.ok(
+				await view.settle(() => calls.some(([kind]) => kind === "confirm")),
+			);
+			assert.deepEqual(calls[0], [
+				"begin",
+				"route",
+				ask.session_id,
+				first.proof,
+			]);
+			const fresh = traffic.slice(click).find((r) => r.path === detailPath);
+			assert.equal(fresh.method, "GET");
+			assert.equal(fresh.result.item.read, detail);
+			assert.equal(fresh.result.session.id, ask.session_id);
+			assert.deepEqual(fresh.result.asks, [ask]);
+		} finally {
+			await view.unmount();
+		}
+		assert.deepEqual(writes(), detail ? [read] : []);
+	}
+	assert.ok(fixture.requests.every((r) => r.authenticated));
+	const get = (path) =>
+		fixture.requests.find((r) => r.method === "GET" && r.path === path);
+	assert.ok(get("/v1/desktop/sessions"));
+	assert.deepEqual(get("/v1/desktop/asks")?.handoffAskIds, [ask.ask_id]);
+	assert.ok(get(detailPath));
+	assert.deepEqual(
+		traffic.filter((r) => r.status !== 200).map((r) => [r.path, r.status]),
+		[],
+	);
 });
 
 /*
