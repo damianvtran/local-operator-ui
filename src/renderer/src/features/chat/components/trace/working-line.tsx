@@ -37,7 +37,7 @@
 
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workingActivityHeading } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
 import {
@@ -53,6 +53,27 @@ import { formatDuration } from "./tool-row-model";
  */
 const CLOCK_MS = 1000;
 
+// Mounts and same-phase re-seeds inherit the producer's age immediately.
+// A phase change instead shows its own zero until the first elapsed tick.
+function clockOrigin(
+	phase: string,
+	anchor: number | undefined,
+	previousPhase?: string,
+) {
+	const now = Date.now();
+	const start = anchor ?? now;
+	const edge = previousPhase !== undefined && previousPhase !== phase;
+	return {
+		phase,
+		anchor,
+		start,
+		initial: edge ? 0 : Math.floor((now - start) / CLOCK_MS),
+		withdrawn: previousPhase === phase && anchor === undefined,
+	};
+}
+
+type ProseProgress = { key: string; length: number };
+
 export type WorkingLineProps = {
 	/**
 	 * What the agent is doing, as a rung plus its arguments rather than a sentence
@@ -67,6 +88,8 @@ export type WorkingLineProps = {
 	 * one phase however many times its label is re-derived.
 	 */
 	phase: string;
+	/** Only the canonical, streaming assistant row can supply this observation. */
+	prose?: ProseProgress;
 	/**
 	 * When this phase began, when the caller knows it.
 	 *
@@ -101,14 +124,47 @@ export type WorkingLineProps = {
 };
 
 export const WorkingLine = ({
-	activity,
-	phase,
-	startedAt,
+	activity: reportedActivity,
+	phase: reportedPhase,
+	startedAt: reportedStart,
+	prose,
 	clock,
 	enter = true,
 	className,
 }: WorkingLineProps) => {
 	useI18nLocale();
+	// A provider may leave a message open with no boundary or even another
+	// frame while it prepares calls. Sample committed text, not frame/render
+	// counts. A token just before the tick still gets a full quiet interval.
+	const key = prose?.key;
+	const length = prose?.length;
+	const progress = useRef<(ProseProgress & { at: number }) | undefined>();
+	useLayoutEffect(() => {
+		progress.current =
+			key !== undefined && length !== undefined
+				? { key, length, at: Date.now() }
+				: undefined;
+	}, [key, length]);
+	// The first live row can inherit a folded start even when a cached
+	// placeholder mounted the footer earlier. Only a pause or a change away
+	// from prose we've actually seen makes the old responding fold stale.
+	const [span, setSpan] = useState<{
+		key?: string;
+		quietLength?: number;
+		local: boolean;
+	}>({ key, local: false });
+	const changed = span.key !== key;
+	const local = span.local || (changed && span.key !== undefined);
+	if (changed) setSpan({ key, local });
+	const quiet = prose && !changed && span.quietLength === length;
+	const activity: WorkingActivity =
+		quiet && reportedActivity.kind === "responding"
+			? { kind: "thinking" }
+			: reportedActivity;
+	// Consecutive messages can both report responding. They still have
+	// separate phase clocks, even if they start with the same text.
+	const phase = quiet ? "thinking" : (key ?? reportedPhase);
+	const startedAt = prose && local ? undefined : reportedStart;
 	/*
 	 * Seeded from the phase's own start when the caller knows it, so the FIRST
 	 * frame shows the age the phase actually has: the clock below is an interval,
@@ -116,9 +172,18 @@ export const WorkingLine = ({
 	 * phase had been running — which is why this row's frames were a function of
 	 * the shutter's timing rather than of the state (design round 2, D3).
 	 */
-	const [elapsed, setElapsed] = useState(() =>
-		startedAt === undefined ? 0 : Math.floor((Date.now() - startedAt) / 1000),
-	);
+	const [origin, setOrigin] = useState(() => clockOrigin(phase, startedAt));
+	// React can replay a queued tick after a synchronous prose commit. A
+	// reading belongs to one clock, not just a phase name (which can recur).
+	// Until this clock's first reading, show its own edge, never the old age.
+	const [reading, setReading] = useState<{
+		origin: typeof origin;
+		now: number;
+	}>();
+	const elapsed =
+		reading?.origin === origin
+			? Math.floor((reading.now - origin.start) / CLOCK_MS)
+			: origin.initial;
 	/*
 	 * A phase that WITHDRAWS its anchor renders the slot empty rather than
 	 * counting from the reader's arrival. The derivation is all-or-nothing -
@@ -129,22 +194,12 @@ export const WorkingLine = ({
 	 * invented age this row exists not to print. The TUI withholds the number in
 	 * the same state (`_current_activity`'s `dateable`).
 	 *
-	 * Held in state rather than folded into the ref because the cell has to
-	 * RE-RENDER empty; the ref only moves the zero a later tick counts from.
-	 */
-	const [anchorWithdrawn, setAnchorWithdrawn] = useState(false);
-	/*
 	 * A phase that WITHHOLDS its clock (see `clock`) renders the slot empty and
-	 * runs no timer: counting from the phase edge would report the age of the
-	 * label, which is the invented number the phase arms exist to avoid. A WITHDRAWN
-	 * anchor is the second way into that state, and the interval is what has to
-	 * stop for it — a blank cell whose timer still runs is a number nobody sees.
+	 * runs no elapsed clock: counting from the phase edge would report only
+	 * the age of the label. A WITHDRAWN anchor is the second way into that
+	 * state. Only the prose observation can still need a tick then.
 	 */
-	const showsClock = clock !== false && !anchorWithdrawn;
-	// Wall-clock start of the phase, held in a ref so a re-render for a label
-	// change (which happens on every tool settling in a batch) cannot reset it.
-	const started = useRef(startedAt ?? Date.now());
-	const currentPhase = useRef(phase);
+	const showsClock = clock !== false && !origin.withdrawn;
 	/*
 	 * The ANCHOR is re-read when the provider moves it, not only at the phase
 	 * edge, because a running batch's anchor is a MIN over the live cards
@@ -154,34 +209,14 @@ export const WorkingLine = ({
 	 * on the row. A re-seed, not a restart: it moves the zero to the anchor the
 	 * producer states now, which for a shed batch is the survivor's own start.
 	 */
-	const currentAnchor = useRef(startedAt);
-	if (currentPhase.current !== phase) {
-		currentPhase.current = phase;
-		currentAnchor.current = startedAt;
-		started.current = startedAt ?? Date.now();
-		// A phase change states its own zero, so whatever the previous phase's
-		// anchor did is over with it.
-		if (anchorWithdrawn) setAnchorWithdrawn(false);
-		// Render the new phase at 0s rather than one tick late: the first frame
-		// of a phase is the one a reader is most likely to be looking at.
-		setElapsed(0);
-	} else if (currentAnchor.current !== startedAt) {
-		const withdrawn =
-			currentAnchor.current !== undefined && startedAt === undefined;
-		currentAnchor.current = startedAt;
-		setAnchorWithdrawn(withdrawn);
-		if (!withdrawn) {
-			started.current = startedAt as number;
-			// As above: the frame the anchor moved on is the one a reader is
-			// looking at, so it shows the new age rather than one tick late.
-			setElapsed(Math.floor((Date.now() - (startedAt as number)) / 1000));
-		}
+	if (origin.phase !== phase || origin.anchor !== startedAt) {
+		setOrigin(clockOrigin(phase, startedAt, origin.phase));
 	}
 
 	/*
 	 * AND THE STALE NUMBER WHEN THE CLOCK COMES BACK (design round 1, D4/U3).
 	 *
-	 * While the clock is withheld the interval is not running, so `elapsed` holds
+	 * Withholding the clock stops elapsed updates, so `elapsed` holds
 	 * the value it had when the press started; flipping back to counting without
 	 * re-seeding printed `running bash 1s` for up to a second before the next
 	 * tick jumped to the true age - measured across a fired bound as
@@ -207,16 +242,28 @@ export const WorkingLine = ({
 		previousClock.current = counting;
 		previousPhaseForClock.current = phase;
 		if (!wasCounting && counting && phaseHeld)
-			setElapsed(Math.floor((Date.now() - started.current) / 1000));
-	}, [clock, phase]);
+			setReading({ origin, now: Date.now() });
+	}, [clock, phase, origin]);
+	// Sample the committed clock without re-arming the interval on a re-seed.
+	const committed = useRef(origin);
+	useLayoutEffect(() => {
+		committed.current = origin;
+	}, [origin]);
+	// A mismatched/withheld phase clock says nothing about prose progress.
+	// Share the one tick; neither new tokens nor unrelated renders re-arm it.
+	const observing = !!prose && !quiet && reportedActivity.kind === "responding";
 	useEffect(() => {
-		if (!showsClock) return;
-		const timer = window.setInterval(
-			() => setElapsed(Math.floor((Date.now() - started.current) / 1000)),
-			CLOCK_MS,
-		);
+		if (!showsClock && !observing) return;
+		const timer = window.setInterval(() => {
+			const now = Date.now();
+			const last = progress.current;
+			if (observing && last && now - last.at >= CLOCK_MS) {
+				setSpan({ key: last.key, quietLength: last.length, local: true });
+			}
+			if (showsClock) setReading({ origin: committed.current, now });
+		}, CLOCK_MS);
 		return () => window.clearInterval(timer);
-	}, [showsClock]);
+	}, [showsClock, observing]);
 
 	const entered = useRef(enter);
 
