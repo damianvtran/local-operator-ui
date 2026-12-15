@@ -62,8 +62,10 @@ export type DraftDictation = {
 	stop: (reason?: "release" | "abort") => void;
 	/** End the take and transcribe it. */
 	confirm: () => void;
-	/** End the take and discard it, keeping no bytes. */
+	/** Discard this attempt without losing an earlier failed take. */
 	cancel: () => void;
+	/** The draft is no longer available: also forget any retry offer. */
+	reset: () => void;
 	/** Send the retained take again. */
 	retry: () => void;
 };
@@ -73,10 +75,12 @@ export function useDraftDictation(args: {
 	id: string;
 	/** The composer accepts input, and the account can transcribe at all. */
 	canRecord: boolean;
+	/** Synchronously reserve a shared mic until its tracks stop, or refuse. */
+	claimMicrophone?: () => (() => void) | null;
 	/** Where a finished transcript goes: the host's own draft writer. */
 	onTranscript: (text: string) => void;
 }): DraftDictation {
-	const { id, canRecord, onTranscript } = args;
+	const { id, canRecord, claimMicrophone, onTranscript } = args;
 	const [isPreparing, setIsPreparing] = useState(false);
 	const [isRecording, setIsRecording] = useState(false);
 	const [isTranscribing, setIsTranscribing] = useState(false);
@@ -88,7 +92,12 @@ export function useDraftDictation(args: {
 	 * the recorder that attempt produced, its chunks, and the retained bytes a
 	 * failed transcription may offer back.
 	 */
-	const attempt = useRef<{ startedAt: number | null } | null>(null);
+	type Attempt = { startedAt: number | null; release?: () => void };
+	const attempt = useRef<Attempt | null>(null);
+	const endAttempt = useCallback(() => {
+		attempt.current?.release?.();
+		attempt.current = null;
+	}, []);
 	const recorder = useRef<MediaRecorder | null>(null);
 	const retained = useRef<Blob | null>(null);
 	/*
@@ -111,7 +120,10 @@ export function useDraftDictation(args: {
 		burst.current?.abort();
 		const controller = new AbortController();
 		burst.current = controller;
-		retained.current = blob;
+		// Only starting a transcription replaces the last failed take. A
+		// cancelled or too-short recording never reaches this boundary.
+		retained.current = null;
+		setFailure(null);
 		try {
 			setIsTranscribing(true);
 			const response = await TranscriptionApi.createTranscriptionWithRetry(
@@ -144,8 +156,6 @@ export function useDraftDictation(args: {
 				 */
 				showInfoToast(emptyTranscriptionMessage());
 			}
-			retained.current = null;
-			setFailure(null);
 		} catch (error) {
 			// An aborted burst is not a failure to report: the surface that owned
 			// it is gone, or a newer take replaced it.
@@ -158,10 +168,9 @@ export function useDraftDictation(args: {
 			 * re-sending a decision cannot change it.
 			 */
 			if (isTransientTranscriptionFailure(error)) {
+				retained.current = blob;
 				setFailure(transcriptionFailureRowMessage(error));
 			} else {
-				setFailure(null);
-				retained.current = null;
 				showErrorToast(transcriptionFailureMessage(error));
 			}
 		} finally {
@@ -175,7 +184,6 @@ export function useDraftDictation(args: {
 	// stop() queues a final dataavailable and stop event. A change of question
 	// in that gap must release the track *and* invalidate the queued callback.
 	const discard = useCallback(() => {
-		attempt.current = null;
 		const live = recorder.current;
 		recorder.current = null;
 		if (live) {
@@ -183,11 +191,17 @@ export function useDraftDictation(args: {
 			if (live.state !== "inactive") live.stop();
 			for (const track of live.stream?.getTracks() ?? []) track.stop();
 		}
+		endAttempt();
 		burst.current?.abort();
 		burst.current = null;
-		retained.current = null;
-	}, []);
-	useLayoutEffect(() => discard, [discard]);
+	}, [endAttempt]);
+	useLayoutEffect(
+		() => () => {
+			discard();
+			retained.current = null;
+		},
+		[discard],
+	);
 
 	const cancel = useCallback(() => {
 		discard();
@@ -195,14 +209,22 @@ export function useDraftDictation(args: {
 		setIsRecording(false);
 		setStream(null);
 		setIsTranscribing(false);
-		setFailure(null);
 	}, [discard]);
+
+	const reset = useCallback(() => {
+		cancel();
+		retained.current = null;
+		setFailure(null);
+	}, [cancel]);
+	useLayoutEffect(() => {
+		if (!canRecord) reset();
+	}, [canRecord, reset]);
 
 	const settle = useCallback(
 		(reason: "release" | "abort") => {
 			const live = recorder.current;
 			const startedAt = attempt.current?.startedAt;
-			if (!live || startedAt == null) return;
+			if (!live || live.state === "inactive" || startedAt == null) return;
 			if (
 				reason === "abort" ||
 				performance.now() - startedAt < MIN_DICTATION_CLIP_MS
@@ -210,12 +232,12 @@ export function useDraftDictation(args: {
 				cancel();
 				return;
 			}
-			attempt.current = null;
+			// Keep the mic reserved until onstop actually releases the tracks.
 			// Own Enter continuously through the asynchronous stop → request handoff.
 			setIsTranscribing(true);
 			setIsRecording(false);
 			setStream(null);
-			if (live.state !== "inactive") live.stop();
+			live.stop();
 		},
 		[cancel],
 	);
@@ -232,14 +254,14 @@ export function useDraftDictation(args: {
 				 * a cancel that leaves the ring up for another 800 ms reads as a
 				 * key that did not work.
 				 */
-				attempt.current = null;
+				endAttempt();
 				setIsPreparing(false);
 				setStream(null);
 				return;
 			}
 			settle(reason);
 		},
-		[settle],
+		[endAttempt, settle],
 	);
 
 	const start = useCallback(async () => {
@@ -258,7 +280,9 @@ export function useDraftDictation(args: {
 			);
 			return;
 		}
-		const mine: { startedAt: number | null } = { startedAt: null };
+		const release = claimMicrophone?.();
+		if (release === null) return;
+		const mine: Attempt = { startedAt: null, release };
 		attempt.current = mine;
 		/*
 		 * THE PRESS'S OWN FRAME: set before the first `await`, so the
@@ -292,14 +316,12 @@ export function useDraftDictation(args: {
 			live.onstop = () => {
 				if (recorder.current !== live) return;
 				recorder.current = null;
-				attempt.current = null;
 				const take = new Blob(chunks, { type: "audio/webm" });
 				for (const track of mediaStream.getTracks()) track.stop();
+				endAttempt();
 				// The device itself may have ended the recording.
 				setIsRecording(false);
 				setStream(null);
-				// A new take supersedes any offer to resend the last one.
-				setFailure(null);
 				void transcribe(take);
 			};
 			live.start();
@@ -319,7 +341,7 @@ export function useDraftDictation(args: {
 			 */
 			if (attempt.current !== mine) return;
 			recorder.current = null;
-			attempt.current = null;
+			endAttempt();
 			setIsPreparing(false);
 			setStream(null);
 			console.error("Error accessing microphone:", error);
@@ -329,7 +351,7 @@ export function useDraftDictation(args: {
 				),
 			);
 		}
-	}, [canRecord, isTranscribing, transcribe]);
+	}, [canRecord, claimMicrophone, endAttempt, isTranscribing, transcribe]);
 
 	const confirm = useCallback(() => {
 		if (!isRecording) return;
@@ -338,12 +360,9 @@ export function useDraftDictation(args: {
 
 	const retry = useCallback(() => {
 		const take = retained.current;
-		if (!take || isTranscribing) return;
-		// The offer is withdrawn in the same commit, so a second press cannot
-		// queue a send nothing asked for.
-		setFailure(null);
+		if (!canRecord || !take || attempt.current || isTranscribing) return;
 		void transcribe(take);
-	}, [isTranscribing, transcribe]);
+	}, [canRecord, isTranscribing, transcribe]);
 
 	/*
 	 * THE PRESENCE COVERS THE PRESS, NOT THE TAKE, and it is keyed by this
@@ -359,12 +378,13 @@ export function useDraftDictation(args: {
 		isRecording,
 		isPreparing,
 		isTranscribing,
-		failure,
+		failure: isPreparing || isRecording || isTranscribing ? null : failure,
 		stream,
 		start,
 		stop,
 		confirm,
 		cancel,
+		reset,
 		retry,
 	};
 }

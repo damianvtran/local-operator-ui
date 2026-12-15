@@ -399,6 +399,7 @@ function mountDictation(t, asks, { panel = false, allowed = true } = {}) {
 	mod.eligibility.canUseRadientSpeech = allowed;
 	const voice = mod.useVoiceStore.getState();
 	const view = mount(createElement(Harness));
+	if (panel) view.host.setAttribute("data-lo-ask-list", "");
 	t.after(() => {
 		view.unmount();
 		client.clear();
@@ -412,6 +413,8 @@ function mountDictation(t, asks, { panel = false, allowed = true } = {}) {
 	const find = (selector) => view.host.querySelector(selector);
 	return {
 		find,
+		host: view.host,
+		grants,
 		requests,
 		props,
 		field: () => find("textarea[data-ask-other]"),
@@ -538,6 +541,111 @@ test("AskBar cancels preparation, live audio and pending results without collaps
 	assert.equal(rig.field().value, "");
 });
 
+test("Minimize discards the live take; Enter belongs to Expand, not the mounted draft", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [other])]);
+	clickEl(rig.find("[data-ask-option-other]"));
+	setInputValue(rig.field(), "Typed");
+	clickEl(rig.mic());
+	const stopped = await rig.grant();
+	clickEl(rig.find("[data-lo-ask-bar-minimize]"));
+	const [expanded] = rig.props.onSetExpanded.mock.calls[0].arguments;
+	assert.equal(expanded, false);
+	rig.rerender({ expanded });
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(mod.isDictationActive(), false);
+	assert.equal(rig.find("[data-ask-dictation]"), null);
+	assert.equal(rig.mic().disabled, true);
+	const expand = rig.find("[data-lo-ask-bar-expand]");
+	expand.focus();
+	assert.equal(keyDown(expand, "Enter").defaultPrevented, false);
+	assert.equal(document.activeElement, expand);
+	rig.flushStop();
+	assert.equal(rig.requests.length, 0);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+	rig.rerender({ expanded: true });
+	assert.equal(rig.field().value, "Typed");
+	assert.equal(rig.mic().disabled, false);
+});
+
+test("Controlled collapse invalidates permission, a queued stop and a late transcript across re-expansion", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [note])]);
+	setInputValue(rig.field(), "Original");
+	clickEl(rig.mic());
+	rig.rerender({ expanded: false });
+	assert.equal(mod.isDictationActive(), false);
+	rig.rerender({ expanded: true });
+	clickEl(rig.mic());
+	assert.equal((await rig.grant()).callCount(), 1, "stale grant released");
+	const stopped = await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.rerender({ expanded: false });
+	assert.equal(stopped.callCount(), 1);
+	rig.rerender({ expanded: true });
+	rig.flushStop();
+	assert.equal(rig.requests.length, 0);
+	clickEl(rig.mic());
+	await rig.grant();
+	keyDown(rig.field(), "Enter");
+	rig.flushStop();
+	rig.rerender({ expanded: false });
+	assert.equal(rig.requests[0].signal.aborted, true);
+	rig.rerender({ expanded: true });
+	await rig.transcript("Must not appear");
+	assert.equal(rig.field().value, "Original");
+	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+});
+
+test("Mounted Ask surfaces stop recording when covered or switched to Updates", async (t) => {
+	const rig = mountDictation(t, [makeAsk("one", [note])], { panel: true });
+	for (const attr of ["inert", "class"]) {
+		clickEl(rig.mic());
+		const stopped = await rig.grant();
+		await act(async () =>
+			rig.host.setAttribute(attr, attr === "class" ? "hidden" : ""),
+		);
+		assert.equal(stopped.callCount(), 1);
+		assert.equal(mod.isDictationActive(), false);
+		rig.flushStop();
+		rig.host.removeAttribute(attr);
+	}
+	assert.equal(rig.requests.length, 0);
+});
+
+test("Recording re-reveals its lane on a scrollport resize, not a draft render", async (t) => {
+	const original = globalThis.ResizeObserver;
+	const observers = new Map();
+	globalThis.ResizeObserver = class {
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe(node) {
+			observers.set(node, this.callback);
+		}
+		disconnect() {
+			for (const [node, callback] of observers) {
+				if (callback === this.callback) observers.delete(node);
+			}
+		}
+	};
+	t.after(() => {
+		globalThis.ResizeObserver = original;
+	});
+	const rig = mountDictation(t, [makeAsk("one", [note])]);
+	const body = rig.find("[data-lo-ask-bar-body]");
+	clickEl(rig.mic());
+	await rig.grant();
+	const lane = rig.find("[data-ask-dictation]");
+	lane.scrollIntoView = t.mock.fn();
+	setInputValue(rig.field(), "Typing");
+	assert.equal(lane.scrollIntoView.mock.callCount(), 0);
+	observers.get(body)();
+	assert.deepEqual(lane.scrollIntoView.mock.calls[0].arguments, [
+		{ block: "nearest" },
+	]);
+	keyDown(rig.field(), "Escape");
+	assert.equal(observers.has(body), false);
+});
+
 test("Only writable, speech-eligible, non-secret answers accept a take; losing eligibility aborts it", async (t) => {
 	const rig = mountDictation(
 		t,
@@ -572,6 +680,47 @@ test("Only writable, speech-eligible, non-secret answers accept a take; losing e
 	assert.ok(rig.find("[data-ask-secret]"));
 	assert.equal(rig.mic(), null);
 	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
+});
+
+test("Fleet cards share capture through stop, but not their Enter or Send handlers", async (t) => {
+	const rig = mountDictation(
+		t,
+		[makeAsk("one", [note]), makeAsk("two", [note])],
+		{ panel: true },
+	);
+	const first = rig.find('[data-lo-ask-row="one"]');
+	const second = rig.find('[data-lo-ask-row="two"]');
+	const mic = (card) => card.querySelector("[data-ask-recording-start]");
+	const field = (card) => card.querySelector("textarea[data-ask-other]");
+	setInputValue(field(second), "Independent");
+	// Both clicks in one batch also exercise the synchronous start guard.
+	act(() => {
+		mic(first).click();
+		mic(second).click();
+	});
+	assert.equal(rig.grants.length, 1);
+	assert.equal(mic(second).disabled, true);
+	const stopped = await rig.grant();
+	assert.equal(mic(second).disabled, true);
+	keyDown(field(second), "Enter");
+	assert.equal(rig.props.onAnswer.mock.calls[0].arguments[0].ask_id, "two");
+	assert.equal(stopped.callCount(), 0, "other card's Enter cannot confirm");
+	keyDown(field(first), "Enter");
+	assert.equal(mic(second).disabled, true, "tracks are live until stop fires");
+	rig.flushStop();
+	assert.equal(stopped.callCount(), 1);
+	assert.equal(mod.isDictationActive(), false);
+	assert.equal(mic(second).disabled, false);
+	clickEl(mic(second));
+	const next = await rig.grant();
+	await rig.transcript("First take");
+	assert.equal(field(first).value, "First take");
+	assert.equal(field(second).value, "Independent");
+	assert.equal(mic(first).disabled, true);
+	keyDown(field(second), "Escape");
+	assert.equal(next.callCount(), 1);
+	assert.equal(mic(first).disabled, false);
+	assert.equal(rig.props.onAnswer.mock.callCount(), 1);
 });
 
 test("Fleet: dictating Other keeps the whole card unsent and preserves multi-select ticks", async (t) => {

@@ -15,8 +15,19 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { create } from "zustand";
 import { AudioRecordingIndicator } from "../audio-recording-indicator";
 import { WaveformAnimation } from "../waveform-animation";
+
+// Only capture is shared by the session bar, fleet cards and notification
+// details. Claim before getUserMedia, even if a second click beats React's
+// disabled render. The draft, keys and transcription stay local to each card.
+const useAskMicBusy = create<boolean>(() => false);
+function claimAskMicrophone() {
+	if (useAskMicBusy.getState()) return null;
+	useAskMicBusy.setState(true);
+	return () => useAskMicBusy.setState(false);
+}
 
 /**
  * A take belongs to one field, but Enter and Send commit the entire form.
@@ -70,6 +81,7 @@ export function AskDictation({
 	);
 	const voiceBlocked = voiceCapable && voiceActive;
 	const canRecord = !disabled && canUseRadientSpeech && !voiceBlocked;
+	const micBusy = useAskMicBusy();
 	const {
 		start,
 		isPreparing,
@@ -77,19 +89,39 @@ export function AskDictation({
 		isTranscribing,
 		stream,
 		cancel,
+		reset,
 		confirm,
 		failure,
 		retry,
 	} = useDraftDictation({
 		id,
 		canRecord,
+		claimMicrophone: claimAskMicrophone,
 		onTranscript,
 	});
 	const working = isPreparing || isRecording || isTranscribing;
 	const controls = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
-		if (!canRecord) cancel();
-	}, [canRecord, cancel]);
+		// The fleet Updates tab hides (rather than unmounts) its ask list.
+		// Overlay drawers likewise leave the covered chat column mounted but
+		// inert. Observe only this field's ancestors while it owns audio.
+		const field = fieldRef.current;
+		if (!field || (!working && !failure)) return;
+		const check = () => {
+			if (field.closest("[inert], [hidden], [data-lo-ask-list].hidden"))
+				reset();
+		};
+		const observer = new window.MutationObserver(check);
+		for (let node = field.parentElement; node; node = node.parentElement) {
+			observer.observe(node, {
+				attributeFilter: node.hasAttribute("data-lo-ask-list")
+					? ["hidden", "inert", "class"]
+					: ["hidden", "inert"],
+			});
+		}
+		check();
+		return () => observer.disconnect();
+	}, [fieldRef, working, failure, reset]);
 	useLayoutEffect(() => {
 		if (!working) return;
 		// Keyboard activation can move focus to an action that unmounts.
@@ -104,7 +136,17 @@ export function AskDictation({
 	useLayoutEffect(() => {
 		// The stepper has a short, scrolling body. Reveal the new lane, not
 		// just the textarea that was already in view before the mic press.
-		if (working) controls.current?.scrollIntoView?.({ block: "nearest" });
+		const lane = controls.current;
+		if (!working || !lane) return;
+		const reveal = () => lane.scrollIntoView?.({ block: "nearest" });
+		reveal();
+		// A height-only resize shrinks the 28vh body without resizing the
+		// controls. Follow the scrollport, not unrelated draft renders.
+		const viewport = lane.closest("[data-lo-ask-bar-body], [data-lo-ask-list]");
+		if (!viewport || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(reveal);
+		observer.observe(viewport);
+		return () => observer.disconnect();
 	}, [working]);
 
 	const title = !canUseRadientSpeech
@@ -122,7 +164,7 @@ export function AskDictation({
 						size="icon"
 						data-ask-recording-start=""
 						aria-label={t("ui.chat.composer.start_recording")}
-						disabled={!canRecord || busy}
+						disabled={!canRecord || busy || micBusy}
 						onClick={() => {
 							fieldRef.current?.focus();
 							void start();

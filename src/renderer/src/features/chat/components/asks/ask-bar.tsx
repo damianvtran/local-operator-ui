@@ -922,7 +922,7 @@ export const AskBar: FC<AskBarProps> = memo(
 				data-lo-ask-surfaces={expanded ? "" : undefined}
 				data-glass-panel="subtle"
 				aria-label={t("ui.chat.ask_bar.region_label")}
-				onKeyDownCapture={dictation.onKeyDownCapture}
+				onKeyDownCapture={expanded ? dictation.onKeyDownCapture : undefined}
 				onKeyDown={handleKeyDown}
 				className={cn(
 					"rounded-md bg-surface text-ink focus:outline-none",
@@ -1141,7 +1141,11 @@ export const AskBar: FC<AskBarProps> = memo(
 									currentStep.ask,
 									currentStep.question,
 								)}
-								disabled={busy || !currentStep.presentation.canAnswer}
+								// Collapse keeps the body mounted for the grid transition. Stop
+								// dictation even when the parent, not Minimize, closed it.
+								disabled={
+									!expanded || busy || !currentStep.presentation.canAnswer
+								}
 								onCell={handleCellChange}
 								onSecret={handleSecretChange}
 								onAdvance={handleAdvanceFromField}
