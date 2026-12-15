@@ -269,6 +269,7 @@ import type { TodoSpan } from "./inline-todo-model";
 import {
 	InlineTodoList,
 	type InlineTodos,
+	LiveTodoFoot,
 	TodoProgress,
 	useInlineTodos,
 } from "./inline-todos";
@@ -6203,12 +6204,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * - is stated at the effect that spends them.
 	 */
 	const pressedBar = useRef<{ id: string; top: number } | null>(null);
-	const pressedTodo = useRef<{ button: HTMLButtonElement; top: number } | null>(
-		null,
+	const pressedTodo = useRef<{
+		button: HTMLButtonElement;
+		top: number;
+		handoff: boolean;
+	} | null>(null);
+	const rememberTodoPress = useCallback(
+		(button: HTMLButtonElement, priorTop?: number) => {
+			pressedTodo.current = {
+				button,
+				top: priorTop ?? button.getBoundingClientRect().top,
+				handoff: priorTop !== undefined,
+			};
+		},
+		[],
 	);
-	const rememberTodoPress = useCallback((button: HTMLButtonElement) => {
-		pressedTodo.current = { button, top: button.getBoundingClientRect().top };
-	}, []);
 	/*
 	 * Found by comparing the attribute rather than by a selector: a record id is
 	 * arbitrary text, and escaping it for a selector is a second thing to get wrong
@@ -7429,12 +7439,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		pressedTodo.current = null;
 		const region = containerRef.current;
 		const bar = "button" in pressed ? pressed.button : barFor(pressed.id);
-		if (!region || !bar) return;
+		if (!region || !bar?.isConnected) return;
+		const handoff = "handoff" in pressed && pressed.handoff;
+		if (handoff && region.scrollTop === 0) return;
 		const moved = bar.getBoundingClientRect().top - pressed.top;
 		if (Math.abs(moved) < 1) return;
-		const before = region.scrollTop;
-		region.scrollTop += moved;
-		acknowledgeOwnWrite(before, region.scrollTop);
+		// A handoff can split the old top record from the visible disclosure.
+		// Rebase that hold after correcting the residual or it can undo us.
+		const release = handoff ? scrollLayout.retainNavigation() : null;
+		try {
+			const before = region.scrollTop;
+			region.scrollTop += moved;
+			acknowledgeOwnWrite(before, region.scrollTop);
+		} finally {
+			release?.();
+		}
 	});
 	/*
 	 * §D7's near path, wired to the rail's ticks: ensure the row is reachable
@@ -9095,6 +9114,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	);
 	const todos = useInlineTodos({
 		records: shownRecords,
+		motionReady: motionFeedReady,
 		wire: frontend?.todos,
 		proseOnly: rowsArePureAssistantDelta,
 		live: paneActiveTurn && !stopping && !starting,
@@ -11285,8 +11305,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
-								{footWorking && todos.current && (
-									<InlineTodoList view={todos.current} />
+								{todos.current && (
+									<LiveTodoFoot
+										key={JSON.stringify([
+											foldKey,
+											transcript.viewEpoch,
+											todos.current.owner,
+										])}
+										view={todos.current}
+										inFoot={Boolean(footWorking)}
+										layout={scrollLayout}
+										onHandoff={rememberTodoPress}
+									/>
 								)}
 								{footWorking ? (
 									/*

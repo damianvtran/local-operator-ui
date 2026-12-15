@@ -2515,6 +2515,312 @@ const todoRecord = (id, args, overrides) =>
 const planRows = (root) => [...root.querySelectorAll("[data-todo-status]")];
 const statuses = (root) => planRows(root).map((row) => row.dataset.todoStatus);
 
+// Advance a CSS entrance explicitly. An equivalent repaint must not start
+// another one, even after the original animation has already ended.
+const finishTodoFade = (node) =>
+	node.dispatchEvent(new window.Event("animationend", { bubbles: true }));
+const todoFades = (panel) =>
+	[...panel.querySelectorAll("li.lo-tool-state-fade")].map(
+		(node) => node.querySelector("bdi").textContent,
+	);
+
+test("inline todos: many blockers and parallel tasks stay within a six-row preview", async (t) => {
+	const items = Array.from({ length: 21 }, (_, i) => `Area ${i + 1}`);
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", items }),
+	];
+	const blocked = [
+		...records,
+		todoRecord("block", {
+			op: "block",
+			items: items.slice(0, 20),
+			reason: "Still waiting",
+		}),
+	];
+	const mounted = await mount(t, blocked, { waiting: true });
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	assert.equal(planRows(list()).length, 6);
+	assert.equal(
+		list().querySelector('[data-todo-focus="live"] bdi').textContent,
+		items[20],
+	);
+	assert.equal(
+		list().querySelectorAll('[data-todo-status="blocked"]').length,
+		5,
+	);
+	const toggle = list().querySelector("button");
+	assert.ok(toggle.textContent.includes("15"));
+	await click(toggle);
+	assert.equal(planRows(list()).length, 21);
+	await click(toggle);
+	await mounted.render(
+		[...records, todoRecord("start", { op: "start", items })],
+		{ waiting: true },
+	);
+	assert.equal(planRows(list()).length, 6);
+	assert.equal(list().querySelectorAll('[data-todo-focus="live"]').length, 6);
+});
+
+function simulateTodoOverflow(t) {
+	// jsdom has no font layout. Give only the long descriptions overflow; the
+	// shipped renderer still measures, elects and toggles its own controls.
+	for (const [name, measure] of [
+		["clientWidth", () => 160],
+		["scrollWidth", (el) => (el.textContent.length > 75 ? 480 : 120)],
+	]) {
+		const proto = window.HTMLSpanElement.prototype;
+		const original = Object.getOwnPropertyDescriptor(proto, name);
+		Object.defineProperty(proto, name, {
+			configurable: true,
+			get() {
+				return this.hasAttribute("data-todo-copy") ? measure(this) : 0;
+			},
+		});
+		t.after(() => {
+			if (original) Object.defineProperty(proto, name, original);
+			else delete proto[name];
+		});
+	}
+}
+
+test("inline todos: individual clipped phase and task disclosures keep scroll, focus, and work independent", async (t) => {
+	simulateTodoOverflow(t);
+	const phase =
+		"Verify regional releases and document rollout checks for all desktop environments";
+	const items = [
+		"Check deployment",
+		"Read the published build manifest and review the status of release checks before distributing to staging",
+		"Short",
+	];
+	const reason =
+		"Waiting for a new signed build.\nThe existing release cannot be used for these checks.";
+	const records = [
+		userRecord("reader"),
+		todoRecord("plan", { op: "init", phases: [{ phase, items }] }),
+		todoRecord("hold", { op: "block", items: [items[0]], reason }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const list = mounted.container.querySelector("[data-inline-todos]");
+	const [blocked, task, short] = planRows(list);
+	const line = blocked.querySelector("button");
+	assert.ok(line, "a long reason alone makes the row expandable");
+	assert.equal(short.querySelector("button"), null);
+	assert.equal(line.getAttribute("aria-expanded"), "false");
+	const heading = list.querySelector("h3 button");
+	assert.ok(heading);
+	assert.equal(list.querySelectorAll("[data-todo-copy].truncate").length, 4);
+	const region = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	const anchor = line.closest("[data-lo-layout-anchor]").dataset.loLayoutAnchor;
+	assert.notEqual(
+		anchor,
+		task.querySelector("button").closest("[data-lo-layout-anchor]").dataset
+			.loLayoutAnchor,
+	);
+	line.getBoundingClientRect = () => ({
+		top: line.getAttribute("aria-expanded") === "true" ? 120 : 240,
+	});
+	region.scrollTop = -150;
+	line.focus();
+	await click(line);
+	assert.equal(document.activeElement, line);
+	assert.equal(region.scrollTop, -270);
+	assert.equal(line.getAttribute("aria-expanded"), "true");
+	assert.ok(
+		blocked.querySelector("[data-todo-copy]").textContent.includes(reason),
+	);
+	assert.equal(blocked.querySelector(".truncate"), null);
+	assert.equal(
+		task.querySelector("button").getAttribute("aria-expanded"),
+		"false",
+	);
+	assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+	await click(heading);
+	assert.equal(heading.getAttribute("aria-expanded"), "true");
+	assert.equal(line.getAttribute("aria-expanded"), "true");
+	await mounted.render(structuredClone(records), { waiting: true });
+	assert.equal(blocked.querySelector("button"), line);
+	await click(line);
+	assert.equal(line.getAttribute("aria-expanded"), "false");
+	assert.equal(heading.getAttribute("aria-expanded"), "true");
+	await mounted.render([...records, answerRecord("note"), peerRecord("peer")], {
+		waiting: true,
+	});
+	const foot = region.querySelector(
+		"[data-lo-transcript-foot] [data-inline-todos]",
+	);
+	assert.ok(foot);
+	assert.equal(
+		foot.querySelector("h3 button").getAttribute("aria-expanded"),
+		"true",
+	);
+	assert.equal(
+		planRows(foot)[0].querySelector("button").closest("[data-lo-layout-anchor]")
+			.dataset.loLayoutAnchor,
+		anchor,
+	);
+});
+
+test("inline todos: a detached reader keeps the visible line and keyboard focus across live slot handoffs", async (t) => {
+	simulateTodoOverflow(t);
+	const items = Array.from(
+		{ length: 21 },
+		(_, i) =>
+			`Region ${i}: check the release notes and signed desktop build before beginning the rollout`,
+	);
+	const records = [
+		userRecord("reader"),
+		todoRecord("plan", { op: "init", items }),
+	];
+	const foot = [...records, answerRecord("note"), peerRecord("peer")];
+	const mounted = await mount(t, records, { waiting: true });
+	const region = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	const list = () => region.querySelector("[data-inline-todos]");
+	const line = () => planRows(list())[13].querySelector("button");
+	await click(list().querySelector("button"));
+	const original = line();
+	original.focus();
+	await click(original);
+
+	// jsdom has no reversed layout. Moving the list below the prose shifts
+	// every task down 140px at a fixed scrollTop. Geometry belongs to the
+	// *current* slot, including newly mounted rows, not the pressed button.
+	const proto = window.Element.prototype;
+	const rect = proto.getBoundingClientRect;
+	proto.getBoundingClientRect = function () {
+		if (this === region) return { top: 40, bottom: 720 };
+		// Show less is expanded too, and the work slot itself has a layout
+		// anchor outside the list. Neither identifies the reader's open line.
+		if (this.matches("[data-inline-todos] > button"))
+			return { top: 90, bottom: 118 };
+		const row = this.closest("[data-todo-index]");
+		if (!row) return rect.call(this);
+		const shift = row.closest("[data-lo-transcript-foot]") ? 140 : 0;
+		const top =
+			Number(row.dataset.todoIndex) * 30 - 300 + shift - region.scrollTop;
+		return {
+			top,
+			bottom: top + (row.querySelector('[aria-expanded="true"]') ? 118 : 30),
+		};
+	};
+	t.after(() => {
+		proto.getBoundingClientRect = rect;
+	});
+	// A clipped disclosure at the very bottom still owns a visible line,
+	// even without a pre-existing record hold for the pager to retarget.
+	region.scrollTop = -599.5;
+	const y = original.getBoundingClientRect().top;
+	assert.equal(y, 689.5);
+	await mounted.render(foot);
+	assert.notEqual(line(), original);
+	assert.equal(line().getBoundingClientRect().top, y);
+	assert.equal(document.activeElement, line());
+	assert.equal(line().getAttribute("aria-expanded"), "true");
+
+	// The next handoff follows where the reader moved, not the last press.
+	region.scrollTop = -240;
+	const moved = line().getBoundingClientRect().top;
+	const other = document.createElement("button");
+	mounted.container.append(other);
+	other.focus();
+	await mounted.render(records);
+	assert.equal(line().getBoundingClientRect().top, moved);
+	assert.equal(document.activeElement, other);
+	region.scrollTop = 0;
+	await mounted.render(foot);
+	assert.equal(region.scrollTop, 0, "a tail follower stays pinned");
+});
+
+test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {
+	const prompt = userRecord("motion");
+	const before = [prompt, toolRecord("existing")];
+	const live = { waiting: true };
+	const mounted = await mount(t, before, live);
+	const records = [
+		...before,
+		todoRecord("init", { op: "init", items: ["Focus", "Test", "Ship"] }),
+	];
+	await mounted.render(records, live);
+	const panel = mounted.container.querySelector("[data-inline-todos]");
+	assert.ok(
+		panel.classList.contains("lo-transcript-arrival"),
+		"the new list fades as one unit",
+	);
+	assert.deepEqual(todoFades(panel), []);
+	const spinner = panel.querySelector(".animate-spin");
+	finishTodoFade(panel);
+	const added = [
+		...records,
+		todoRecord("add", { op: "add", items: ["Review"] }),
+	];
+	await mounted.render(added, live);
+	assert.deepEqual(todoFades(panel), ["Review"]);
+	finishTodoFade(planRows(panel)[3]);
+	const changed = [
+		...added,
+		todoRecord("done", { op: "done", items: ["Test"] }),
+	];
+	await mounted.render(changed, live);
+	assert.deepEqual(todoFades(panel), ["Test"]);
+	finishTodoFade(planRows(panel)[1]);
+	await mounted.render(structuredClone(changed), live);
+	assert.deepEqual(todoFades(panel), []);
+	assert.equal(panel.classList.contains("lo-transcript-arrival"), false);
+	assert.equal(mounted.container.querySelector("[data-inline-todos]"), panel);
+	assert.equal(panel.querySelector(".animate-spin"), spinner);
+});
+
+test("inline todos: cold history and preview toggles stay still; a deliberate paused reveal fades", async (t) => {
+	const tasks = Array.from({ length: 8 }, (_, i) => `Item ${i}`);
+	const records = [
+		userRecord("motion"),
+		todoRecord("init", { op: "init", items: tasks }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	const initial = list();
+	assert.equal(initial.classList.contains("lo-transcript-arrival"), false);
+	const toggle = initial.querySelector("button");
+	const spinner = initial.querySelector(".animate-spin");
+	toggle.focus();
+	await click(toggle);
+	assert.deepEqual(todoFades(initial), []);
+	assert.equal(initial.querySelector(".animate-spin"), spinner);
+	assert.equal(document.activeElement, toggle);
+	await mounted.render([...records, answerRecord("answer")], {});
+	await click(mounted.container.querySelector("[data-todo-progress]"));
+	assert.ok(list().classList.contains("lo-transcript-arrival"));
+	assert.deepEqual(todoFades(list()), []);
+});
+
+test("inline todos: reduced motion suppresses list, row and paused reveal fades", async (t) => {
+	reduceMotion = true;
+	t.after(() => {
+		reduceMotion = false;
+	});
+	const base = [userRecord("motion"), toolRecord("existing")];
+	const mounted = await mount(t, base, { waiting: true });
+	const records = [
+		...base,
+		todoRecord("init", { op: "init", items: ["First", "Second"] }),
+	];
+	const list = () => mounted.container.querySelector("[data-inline-todos]");
+	await mounted.render(records, { waiting: true });
+	assert.equal(list().classList.contains("lo-transcript-arrival"), false);
+	await mounted.render(
+		[...records, todoRecord("add", { op: "add", items: ["More"] })],
+		{ waiting: true },
+	);
+	assert.deepEqual(todoFades(list()), []);
+	await mounted.render([...records, answerRecord("answer")], {});
+	await click(mounted.container.querySelector("[data-todo-progress]"));
+	assert.equal(list().classList.contains("lo-transcript-arrival"), false);
+});
+
 test("inline todos: latest work only, independent progress disclosure, sent follow-up", async (t) => {
 	__resetTurnCollapseOpen();
 	const items = ["Group rows", "Keep headings", "Check keyboard"];
