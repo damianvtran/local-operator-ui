@@ -520,7 +520,7 @@
 [data-lo-muted-commentary]:not([data-lo-refused])
 	.lo-markdown
 	a:not(.lo-code-request-pill, .lo-session-pill)
-	:is(em, code) {
+	:is(strong, b, em, code, del) {
 	color: inherit;
 }
 [data-lo-muted-commentary]:not([data-lo-refused])

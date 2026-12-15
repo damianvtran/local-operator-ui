@@ -64,7 +64,7 @@ const RE_ASSISTANT_PROSE_PILL_TRANSITION =
 const RE_MUTED_COMMENTARY_DIM_COLOR =
 	/\[data-lo-muted-commentary\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown,\s*\[data-lo-muted-commentary\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+:is\([\s\S]*?strong,[\s\S]*?blockquote,\s*del,[\s\S]*?h6,\s*a\.lo-code-request-pill,\s*a\.lo-session-pill[\s\S]*?\)\s*\{\s*color:\s*var\(--lo-ink-dim\);\s*\}/;
 const RE_MUTED_COMMENTARY_LINK_PRESERVE =
-	/\[data-lo-muted-commentary\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+a:not\(\.lo-code-request-pill,\s*\.lo-session-pill\)\s+:is\(em,\s*code\)\s*\{\s*color:\s*inherit;\s*\}/;
+	/\[data-lo-muted-commentary\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+a:not\(\.lo-code-request-pill,\s*\.lo-session-pill\)\s+:is\(strong,\s*b,\s*em,\s*code,\s*del\)\s*\{\s*color:\s*inherit;\s*\}/;
 const RE_MUTED_COMMENTARY_PILL_HOVER =
 	/\[data-lo-muted-commentary\]:not\(\[data-lo-refused\]\)\s+\.lo-markdown\s+:is\(a\.lo-code-request-pill,\s*a\.lo-session-pill\):hover\s*\{\s*color:\s*var\(--lo-ink\);\s*\}/;
 const RE_ASSISTANT_PROSE_REDUCED_MOTION =
@@ -215,7 +215,10 @@ const bundle = await build({
 				prominentProseIds,
 			} from "./src/renderer/src/features/chat/canonical/transcript-rows";
 			export { projectTranscriptRows } from "./src/renderer/src/features/chat/canonical/transcript-row-projection";
-			export { TodoProgress } from "./src/renderer/src/features/chat/canonical/inline-todos";
+			export {
+				InlineTodoList,
+				TodoProgress,
+			} from "./src/renderer/src/features/chat/canonical/inline-todos";
 			export { CalmReceiptDisclosure } from "./src/renderer/src/features/chat/components/trace/calm-receipt-disclosure";
 			export { IntentShimmer } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";
 			export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
@@ -260,6 +263,7 @@ const {
 	hasVisibleProse,
 	prominentProseIds,
 	projectTranscriptRows,
+	InlineTodoList,
 	TodoProgress,
 	CalmReceiptDisclosure,
 	IntentShimmer,
@@ -1008,7 +1012,7 @@ test("styles/index.css pre-registers smooth 240ms assistant prose transitions, e
 	assert.match(
 		indexCss,
 		RE_MUTED_COMMENTARY_LINK_PRESERVE,
-		"linkified em/code inside non-pill anchors must inherit link --lo-accent inside muted commentary",
+		"linkified strong/b/em/code/del inside non-pill anchors must inherit link --lo-accent inside muted commentary",
 	);
 	assert.match(
 		indexCss,
@@ -1185,6 +1189,99 @@ test("quiet activity bars match message size (text-body-sm, 14px) with --lo-acti
 	assert.match(lazyTodo, RE_ACTIVITY_INK_CLASS);
 	assert.match(lazyTodo, RE_TODO_HOVER_INK_MUTED);
 	assert.match(lazyTodo, RE_TODO_FOCUS_VISIBLE_INK_MUTED);
+
+	const todoListHost = await mountElement(
+		t,
+		h(InlineTodoList, {
+			view: {
+				root: { current: null },
+				id: "todos-expanded-1",
+				owner: "u-1",
+				expanded: new Set(),
+				plan: {
+					totalTodos: 2,
+					todos: [
+						{
+							name: "",
+							items: [
+								{ text: "Verify contrast", status: "done" },
+								{ text: "Check transition", status: "pending" },
+							],
+						},
+					],
+				},
+				live: false,
+				open: true,
+				toggle: () => {},
+			},
+		}),
+	);
+	const todoRows = [...todoListHost.querySelectorAll("[data-todo-status]")];
+	assert.equal(todoRows.length, 2);
+	for (const row of todoRows) {
+		assert.match(row.className, RE_TEXT_BODY_SM);
+		assert.doesNotMatch(row.className, RE_TEXT_BODY_ONLY);
+	}
+
+	const loadingSpanHost = await mountElement(
+		t,
+		h(
+			TurnSummary,
+			{
+				recordIds: ["t-load"],
+				anchorRecordId: "t-load",
+				durationS: 1.2,
+				actionCount: 2,
+				title: null,
+				proseSummary: "Explored 2 files",
+				active: false,
+				open: true,
+				onOpenChange: () => {},
+				spanExpansion: {
+					loading: true,
+					error: false,
+					onRetry: () => {},
+				},
+			},
+			null,
+		),
+	);
+	const loadingStatus = loadingSpanHost.querySelector(
+		"[data-condensed-span-loading]",
+	);
+	assert.ok(loadingStatus, "expected expanded loading status row");
+	assert.match(loadingStatus.className, RE_TEXT_BODY_SM);
+	assert.doesNotMatch(loadingStatus.className, RE_TEXT_META);
+
+	const errorSpanHost = await mountElement(
+		t,
+		h(
+			TurnSummary,
+			{
+				recordIds: ["t-err"],
+				anchorRecordId: "t-err",
+				durationS: 1.2,
+				actionCount: 2,
+				title: null,
+				proseSummary: "Explored 2 files",
+				active: false,
+				open: true,
+				onOpenChange: () => {},
+				spanExpansion: {
+					loading: false,
+					error: true,
+					onRetry: () => {},
+				},
+			},
+			null,
+		),
+	);
+	const errorLabel = errorSpanHost.querySelector(
+		"[data-condensed-span-error] > span",
+	);
+	assert.ok(errorLabel, "expected expanded error status span");
+	assert.match(errorLabel.className, RE_TEXT_BODY_SM);
+	assert.doesNotMatch(errorLabel.className, RE_TEXT_META);
 
 	const fileToolRow = (
 		await mountElement(

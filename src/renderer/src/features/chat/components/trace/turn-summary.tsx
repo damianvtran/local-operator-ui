@@ -639,7 +639,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							{isError && (
 								<span
 									className={cn(
-										"inline-flex min-w-0 items-center gap-1.5 text-danger text-meta",
+										"inline-flex min-w-0 items-center gap-1.5 text-body-sm text-danger",
 									)}
 								>
 									<CircleAlert
@@ -711,7 +711,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 						<div
 							data-condensed-span-loading=""
 							className={cn(
-								"mt-1 flex min-w-0 items-center gap-2 px-1 py-1 text-ink-muted text-meta",
+								"mt-1 flex min-w-0 items-center gap-2 px-1 py-1 text-body-sm text-ink-muted",
 							)}
 						>
 							<Spinner size="sm" className="border-2" />

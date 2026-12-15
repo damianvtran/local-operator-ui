@@ -420,7 +420,7 @@ function Task({
 			data-todo-index={index}
 			data-todo-focus={focus ? (live ? "live" : "paused") : undefined}
 			className={cn(
-				"min-w-0 text-body",
+				"min-w-0 text-body-sm",
 				status === "done" || status === "dropped" ? "text-ink-dim" : "text-ink",
 			)}
 		>

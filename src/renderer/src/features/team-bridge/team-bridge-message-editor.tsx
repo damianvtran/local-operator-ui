@@ -243,7 +243,7 @@ export function TeamBridgeMessageEditor({
 				aria-label={label}
 				aria-describedby={describedBy}
 				aria-invalid={failure ? true : undefined}
-				className="min-h-16 resize-none text-body"
+				className="min-h-16 resize-none text-body-sm"
 			/>
 			{failure && (
 				<p id={errorId} role="alert" className="text-meta text-danger">
@@ -265,7 +265,7 @@ export function TeamBridgeMessageEditor({
 					<figcaption className="text-meta text-ink-dim">
 						<bdi>{t("ui.teamBridge.messageEdit.latest_label")}</bdi>
 					</figcaption>
-					<blockquote className="m-0 whitespace-pre-wrap break-words text-body text-ink-muted">
+					<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm text-ink-muted">
 						{latest}
 					</blockquote>
 				</figure>

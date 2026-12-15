@@ -153,12 +153,8 @@ const ASIDE_ANSWER_STYLE: MarkdownStyleProps = {
 	fontSize: "var(--text-body-sm)",
 	lineHeight: ASIDE_ANSWER_LINE_HEIGHT,
 };
-const ASIDE_ANSWER_STYLE_SMALL: MarkdownStyleProps = {
-	fontSize: "var(--text-body-sm)",
-	lineHeight: ASIDE_ANSWER_LINE_HEIGHT,
-};
-const asideAnswerType = (isSmallView: boolean): MarkdownStyleProps =>
-	isSmallView ? ASIDE_ANSWER_STYLE_SMALL : ASIDE_ANSWER_STYLE;
+const asideAnswerType = (_isSmallView: boolean): MarkdownStyleProps =>
+	ASIDE_ANSWER_STYLE;
 
 /**
  * The class that keeps the answer's BLOCK SPACING on the line grid the cap cuts on.

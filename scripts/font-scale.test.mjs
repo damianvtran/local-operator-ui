@@ -1006,6 +1006,9 @@ const RE_MUI_BUTTON_142 =
 	/button:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42,/;
 const RE_SCHEDULED_MARKDOWN_CLASS =
 	/<TeamBridgeMarkdown className="team-bridge-message-body text-body-sm">/;
+const RE_TB_EDITOR_TEXTAREA = /className="min-h-16 resize-none text-body-sm"/;
+const RE_TB_EDITOR_CONFLICT =
+	/<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm text-ink-muted">/;
 const RE_CARD_CLOSE_FLOOR =
 	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(12px \* var\(--lo-font-scale, 1\)\)\);/;
 const RE_CARD_REVIEW_FLOOR =
@@ -1169,6 +1172,12 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 		),
 		RE_SCHEDULED_MARKDOWN_CLASS,
 	);
+	const tbEditor = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-message-editor.tsx",
+		"utf8",
+	);
+	assert.match(tbEditor, RE_TB_EDITOR_TEXTAREA);
+	assert.match(tbEditor, RE_TB_EDITOR_CONFLICT);
 	const cardCss = readFileSync(
 		"src/renderer/src/approvals-overlay/card.css",
 		"utf8",
