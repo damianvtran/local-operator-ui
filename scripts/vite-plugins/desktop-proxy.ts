@@ -315,11 +315,17 @@ export function desktopProxyPlugin(): Plugin {
 						res.end(JSON.stringify({ detail: "Invalid media operation." }));
 						return;
 					}
+					const uploadLimit =
+						typeof operation === "object" &&
+						operation !== null &&
+						(operation as { op?: unknown }).op === "voice_profile.create"
+							? 20 * 1024 * 1024
+							: 16 * 1024 * 1024;
 					const chunks: Buffer[] = [];
 					let total = 0;
 					for await (const chunk of req) {
 						total += (chunk as Buffer).length;
-						if (total > 16 * 1024 * 1024) {
+						if (total > uploadLimit) {
 							res.statusCode = 413;
 							res.setHeader("Content-Type", "application/json");
 							res.end(JSON.stringify({ detail: "This file is too large." }));

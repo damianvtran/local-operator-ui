@@ -1,14 +1,24 @@
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 import {
-	emptyTranscriptionMessage,
 	isTransientTranscriptionFailure,
 	transcriptionFailureMessage,
 	transcriptionFailureRowMessage,
 } from "@shared/api/local-operator/transcription-failure";
 import { apiConfig } from "@shared/config/api-config";
-import { setDictationActive } from "@shared/hooks/use-speech-to-text-manager";
+import {
+	getVoiceLockConfig,
+	setDictationActive,
+} from "@shared/hooks/use-speech-to-text-manager";
 import { t } from "@shared/i18n";
-import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
+import {
+	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	evaluateTranscriptionVoiceLock,
+} from "@shared/lib/voice-lock-dictation";
+import {
+	showErrorToast,
+	showInfoToast,
+	showWarningToast,
+} from "@shared/utils/toast-manager";
 import {
 	useCallback,
 	useEffect,
@@ -146,15 +156,27 @@ export function useDraftDictation(args: {
 			);
 			// A transport can finish even after a switch or Escape aborted this take.
 			if (controller.signal.aborted) return;
-			if (response.result?.text) {
-				onTranscriptRef.current(response.result.text);
+			const verdict = evaluateTranscriptionVoiceLock(
+				response.result,
+				getVoiceLockConfig(),
+				"attended_composer",
+			);
+			if (verdict.kind === "reject") {
+				showErrorToast(verdict.message);
+			} else if (verdict.kind === "insert") {
+				if (verdict.degradedWarning !== null) {
+					showWarningToast(verdict.degradedWarning);
+				} else if (verdict.hint !== null) {
+					showInfoToast(verdict.hint);
+				}
+				onTranscriptRef.current(verdict.text);
 			} else {
 				/*
-				 * A SUCCESSFUL, EMPTY TRANSCRIPT IS SAID OUT LOUD: the strip
-				 * disappearing in silence reads as a gesture that did not work. Info
-				 * rather than error - the request succeeded, the take held no speech.
+				 * A SUCCESSFUL, EMPTY TRANSCRIPT (including Voice Lock
+				 * `no_target_speech` / `insufficient_audio`) IS SAID OUT LOUD as a
+				 * quiet info hint, never an error.
 				 */
-				showInfoToast(emptyTranscriptionMessage());
+				showInfoToast(verdict.hint);
 			}
 		} catch (error) {
 			// An aborted burst is not a failure to report: the surface that owned
@@ -294,7 +316,7 @@ export function useDraftDictation(args: {
 		let granted: MediaStream | undefined;
 		try {
 			const mediaStream = await navigator.mediaDevices.getUserMedia({
-				audio: true,
+				audio: VOICE_LOCK_AUDIO_CONSTRAINTS,
 			});
 			/*
 			 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT. An identity

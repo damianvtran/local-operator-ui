@@ -2,8 +2,17 @@ import {
 	type BackendSettings,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
+import {
+	DEFAULT_VOICE_LOCK_CONFIG,
+	type VoiceLockConfig,
+	evaluateTranscriptionVoiceLock,
+	voiceLockConfigFromSettings,
+} from "@shared/lib/voice-lock-dictation";
 import { useCallback, useEffect, useRef } from "react";
 import { isClearedShortcut } from "../../../../shared/recording-shortcut";
+
+export { evaluateTranscriptionVoiceLock };
+export type { VoiceLockConfig };
 
 /**
  * Priority levels for speech-to-text handlers
@@ -174,6 +183,31 @@ let resolvedPushToTalk: PushToTalkBinding | null | undefined = undefined;
 let bindingGeneration = 0;
 
 /**
+ * Live Voice Lock config resolved from the daemon settings registry beside
+ * `keymap.push_to_talk`, with its own generation fence so Settings writes
+ * apply immediately on the next dictation take without a stale read reverting
+ * them.
+ */
+let resolvedVoiceLockConfig: VoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
+let voiceLockConfigGeneration = 0;
+
+/** Read the current cached Voice Lock dictation config. */
+export const getVoiceLockConfig = (): VoiceLockConfig =>
+	resolvedVoiceLockConfig;
+
+/** Apply a freshly persisted Voice Lock config update immediately. */
+export const setVoiceLockConfig = (
+	update: Partial<VoiceLockConfig>,
+): VoiceLockConfig => {
+	voiceLockConfigGeneration += 1;
+	resolvedVoiceLockConfig = {
+		...resolvedVoiceLockConfig,
+		...update,
+	};
+	return resolvedVoiceLockConfig;
+};
+
+/**
  * The live binding: `null` when the row is explicitly cleared (no door);
  * otherwise the last resolved binding, or the platform default. TypeScript
  * sees the `| null` so every consumer must handle the cleared door, never
@@ -245,6 +279,7 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 			do {
 				pushToTalkRefreshAgain = false;
 				const generation = bindingGeneration;
+				const voiceLockGen = voiceLockConfigGeneration;
 				try {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
@@ -254,6 +289,11 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 					);
 					if (generation === bindingGeneration) {
 						applyPushToTalkValue(row?.value);
+					}
+					if (voiceLockGen === voiceLockConfigGeneration) {
+						resolvedVoiceLockConfig = voiceLockConfigFromSettings(
+							settings.settings,
+						);
 					}
 				} catch {
 					/* Keep the last resolution (see the doc above). */

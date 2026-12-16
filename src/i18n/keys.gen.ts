@@ -9999,6 +9999,14 @@ export type MessageParams = {
 	"ui.common.speech.speak_control.replay_speech": undefined;
 	"ui.common.speech.speak_control.speak_aloud": undefined;
 	"ui.common.speech.speak_control.stop": undefined;
+	"ui.common.speech.voice_lock.degraded_warning": undefined;
+	"ui.common.speech.voice_lock.error_personal_auth": undefined;
+	"ui.common.speech.voice_lock.error_profile_needed": undefined;
+	"ui.common.speech.voice_lock.error_unacknowledged": undefined;
+	"ui.common.speech.voice_lock.error_unavailable": undefined;
+	"ui.common.speech.voice_lock.ignored_background": undefined;
+	"ui.common.speech.voice_lock.insufficient_audio": undefined;
+	"ui.common.speech.voice_lock.no_target_speech": undefined;
 	"ui.common.time.date_at": { date: string; time: string };
 	"ui.common.time.duration.over_cap": { duration: string };
 	"ui.common.time.duration.under_minimum": { duration: string };
@@ -15301,6 +15309,40 @@ export type MessageParams = {
 	"ui.settings.speech.speech_section.try_again": undefined;
 	"ui.settings.speech.speech_settings_model.no_provider": undefined;
 	"ui.settings.speech.speech_settings_model.radient_pass": undefined;
+	"ui.settings.speech.voice_lock.add_sample": undefined;
+	"ui.settings.speech.voice_lock.calibrate": undefined;
+	"ui.settings.speech.voice_lock.consent_checkbox": { version: string };
+	"ui.settings.speech.voice_lock.delete_profile": undefined;
+	"ui.settings.speech.voice_lock.description": undefined;
+	"ui.settings.speech.voice_lock.enrollment_error": { code: string };
+	"ui.settings.speech.voice_lock.fail_mode_closed": undefined;
+	"ui.settings.speech.voice_lock.fail_mode_label": undefined;
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": undefined;
+	"ui.settings.speech.voice_lock.modal_status": {
+		status: string;
+		seconds: string;
+	};
+	"ui.settings.speech.voice_lock.mode_label": undefined;
+	"ui.settings.speech.voice_lock.mode_option": { mode: string };
+	"ui.settings.speech.voice_lock.no_profile": undefined;
+	"ui.settings.speech.voice_lock.profile_summary": {
+		label: string;
+		samples: number;
+		date: string;
+	};
+	"ui.settings.speech.voice_lock.recalibrate": undefined;
+	"ui.settings.speech.voice_lock.save_voiceprint": undefined;
+	"ui.settings.speech.voice_lock.sensitivity_label": undefined;
+	"ui.settings.speech.voice_lock.sensitivity_option": { preset: string };
+	"ui.settings.speech.voice_lock.step_prompt": { step: string };
+	"ui.settings.speech.voice_lock.test_mic": undefined;
+	"ui.settings.speech.voice_lock.test_result": {
+		verdict: string;
+		score: string;
+		threshold: string;
+		snr: string;
+	};
+	"ui.settings.speech.voice_lock.title": undefined;
 	"ui.settings.speech.provider.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.label": undefined;

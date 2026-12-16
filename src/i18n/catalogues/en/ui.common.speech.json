@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "Checking whether this machine can speak aloud…",
 	"ui.common.speech.settings.sign_in": "Nothing can speak aloud yet: run /login radient to sign in, or store a provider key in the Model providers section",
 	"ui.common.speech.settings.unknown": "Nothing can speak aloud yet. A Radient sign-in or a stored provider key is what changes that",
-	"ui.common.speech.settings.offline": "Local Operator is offline, so nothing can speak aloud right now"
+	"ui.common.speech.settings.offline": "Local Operator is offline, so nothing can speak aloud right now",
+	"ui.common.speech.voice_lock.no_target_speech": "Only background speech detected",
+	"ui.common.speech.voice_lock.insufficient_audio": "Speech too short to verify voice",
+	"ui.common.speech.voice_lock.ignored_background": "Ignored background speech",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock unavailable — unfiltered dictation",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock is temporarily unavailable, so no unfiltered dictation was inserted. Try again, or check Voice Lock settings.",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock could not verify speaker filtering on this response. Check Voice Lock settings or update Local Operator.",
+	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings, or switch Voice Lock mode.",
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech."
 }

@@ -765,7 +765,117 @@ export const ALLOWED_AGENT_CATEGORIES = [
 	"other",
 ];
 
-// --- Transcription API Types ---
+// --- Transcription & Voice Lock API Types ---
+
+/** Voice Lock operating modes (`stt.voice_lock.mode`, RFC §10.1–§10.2). */
+export type VoiceLockMode = "off" | "first_speaker" | "voiceprint";
+
+/** Voice Lock cosine-threshold sensitivity presets (`stt.voice_lock.sensitivity`). */
+export type VoiceLockSensitivity = "relaxed" | "standard" | "strict";
+
+/** Voice Lock failure disposition (`stt.voice_lock.fail_mode`). */
+export type VoiceLockFailMode = "closed" | "degraded_passthrough";
+
+/** Closed wire vocabulary for `speaker_isolation.outcome` (RFC §5.3). */
+export type SpeakerIsolationOutcome =
+	| "matched"
+	| "no_target_speech"
+	| "insufficient_audio"
+	| "degraded_passthrough"
+	| "none"
+	| "first_speaker_kept";
+
+/**
+ * Validated speaker-isolation acknowledgement returned on Stage A Voice Lock
+ * transcription responses (RFC §5.3, §10.1).
+ */
+export type SpeakerIsolationMetadata = {
+	applied: boolean;
+	mode: "none" | "first_speaker" | "voiceprint";
+	profile_id?: string;
+	model_id?: string;
+	sensitivity?: VoiceLockSensitivity;
+	outcome: SpeakerIsolationOutcome;
+	degraded: boolean;
+	speakers_detected: number;
+	target_speakers_kept: string[];
+	target_confidence: number | null;
+	background_words_filtered: number;
+	filter_latency_ms?: number;
+};
+
+/** Metadata-only enrolled voice profile (embeddings are never returned). */
+export type VoiceProfile = {
+	id: string;
+	label: string;
+	sensitivity: VoiceLockSensitivity;
+	is_default: boolean;
+	model_id: string;
+	vector_dim: number;
+	vector_count: number;
+	consent_version: string;
+	consent_accepted_at?: string;
+	created_at: string;
+	updated_at: string;
+	last_used_at?: string;
+	expires_at?: string;
+};
+
+/** Response payload for `GET /v1/stt/voice-profiles`. */
+export type VoiceProfileListResponse = {
+	profiles: VoiceProfile[];
+};
+
+/** Authoritative server-issued privacy and processor retention disclosure (RFC §6.3). */
+export type VoiceProfileConsentDisclosure = {
+	summary: string;
+	enrollment_processing: string;
+	storage_and_encryption: string;
+	retention_and_erasure: string;
+	batch_scratch_handling: string;
+	transcription_vendor_terms: string;
+};
+
+/** Response payload for `GET /v1/stt/voice-profiles/consent`. */
+export type VoiceProfileConsent = {
+	consent_version: string;
+	zero_retention_mode: boolean;
+	inactivity_expiry_months: number;
+	max_profiles: number;
+	max_samples_per_profile: number;
+	disclosure: VoiceProfileConsentDisclosure;
+};
+
+/** Response payload for `POST /v1/stt/voice-profiles/:id/test`. */
+export type VoiceProfileTestResult = {
+	profile_id: string;
+	model_id?: string;
+	sensitivity: VoiceLockSensitivity;
+	score: number;
+	threshold: number;
+	matched: boolean;
+	preset_matches: Record<string, boolean>;
+	snr_db: number;
+	voiced_secs: number;
+	duration_secs: number;
+};
+
+/** Parameters for `POST /v1/stt/voice-profiles` (1–2 memory-only audio clips). */
+export type CreateVoiceProfileParams = {
+	files: File[];
+	consent_accepted: true;
+	consent_version: string;
+	label?: string;
+	sensitivity?: VoiceLockSensitivity;
+	is_default?: boolean;
+};
+
+/** Parameters for `PATCH /v1/stt/voice-profiles/:id`. */
+export type UpdateVoiceProfileParams = {
+	label?: string;
+	sensitivity?: VoiceLockSensitivity;
+	is_default?: boolean;
+};
 
 /**
  * Parameters for creating a transcription.
@@ -783,11 +893,17 @@ export type CreateTranscriptionParams = {
 	temperature?: number;
 	language?: string;
 	provider?: string;
+	speaker_isolation?: "none" | "first_speaker" | "voiceprint";
+	voice_profile_id?: string;
+	isolation_sensitivity?: VoiceLockSensitivity;
+	isolation_fail_mode?: VoiceLockFailMode;
 };
 
 /**
  * Data part of the response when creating a transcription.
- * Matches RadientTranscriptionResponseData from the OpenAPI spec.
+ * Preserves composer `cost`, `spend`, `provider`, and `stt_receipt_id`/`receipt`
+ * dictation attribution fields (local-operator#5334) alongside optional
+ * `speaker_isolation` metadata.
  */
 export type RadientTranscriptionResponseData = {
 	path?: string;
@@ -798,12 +914,18 @@ export type RadientTranscriptionResponseData = {
 	status: string;
 	error?: string | null;
 	duration?: number | null;
+	duration_s?: number | null;
+	cost?: Record<string, unknown> | null;
+	spend?: Record<string, unknown> | null;
+	stt_receipt_id?: string | null;
+	receipt?: string | null;
+	speaker_isolation?: SpeakerIsolationMetadata | null;
 	// The OpenAPI spec indicates `additionalProperties: true`,
 	// so we can allow other properties if needed, though not explicitly defined here.
 	[key: string]: unknown;
 };
 
-// --- End Transcription API Types ---
+// --- End Transcription & Voice Lock API Types ---
 
 // --- Speech API Types ---
 

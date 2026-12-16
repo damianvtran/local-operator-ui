@@ -1,4 +1,12 @@
 import { t } from "../../../../i18n/messages";
+import {
+	type VoiceLockFailureCode,
+	voiceLockFailureCode,
+	voiceLockFailureMessage,
+} from "./voice-lock-dictation";
+
+export { voiceLockFailureCode, voiceLockFailureMessage };
+export type { VoiceLockFailureCode };
 
 /**
  * @file speech-errors.ts
@@ -202,6 +210,8 @@ const DESIGNED_SPEECH_SENTENCES: ReadonlyMap<string, () => string> = new Map([
  * fallback with its rendering kept for the console.
  */
 export function speechFailureCopy(error: unknown): string {
+	const voiceLock = voiceLockFailureMessage(error);
+	if (voiceLock !== null) return voiceLock;
 	const raw = error instanceof Error ? error.message : String(error);
 	const designed = DESIGNED_SPEECH_SENTENCES.get(raw);
 	if (designed) return designed();

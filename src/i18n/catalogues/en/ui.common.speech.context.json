@@ -92,5 +92,53 @@
 		"tone": "Concise, factual and actionable where the state has a next step.",
 		"length": "One compact status line, placeholder, button, or spoken suffix.",
 		"note": "English source: Local Operator is offline, so nothing can speak aloud right now"
+	},
+	"ui.common.speech.voice_lock.no_target_speech": {
+		"role": "Quiet transient dictation hint when Voice Lock filtered out all speech as background",
+		"tone": "Calm, factual, non-error status.",
+		"length": "Short transient toast or status badge; one line. English is 31 characters.",
+		"note": "Shown as an info hint (not an error) when speaker_isolation.outcome is no_target_speech."
+	},
+	"ui.common.speech.voice_lock.insufficient_audio": {
+		"role": "Quiet transient dictation hint when the recorded speech was too short to verify against the voiceprint",
+		"tone": "Calm, factual, non-error status.",
+		"length": "Short transient toast or status badge; one line. English is 32 characters.",
+		"note": "Shown when speaker_isolation.outcome is insufficient_audio (<0.8s voiced speech)."
+	},
+	"ui.common.speech.voice_lock.ignored_background": {
+		"role": "Subtle non-blocking badge/hint after verified dictation when background words were filtered",
+		"tone": "Calm, factual, brief.",
+		"length": "Short inline chip or hint; one line. English is 25 characters.",
+		"note": "Shown when speaker_isolation.outcome is matched and background_words_filtered > 0."
+	},
+	"ui.common.speech.voice_lock.degraded_warning": {
+		"role": "Visible pre-insertion warning banner when attended dictation fell through unfiltered",
+		"tone": "Clear warning; factual, no alarmism.",
+		"length": "Single-line warning banner above/below composer before text is inserted. English is 43 characters.",
+		"note": "Shown only on attended human composers when the user opted into degraded_passthrough and Voice Lock was unavailable. Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.common.speech.voice_lock.error_unavailable": {
+		"role": "Actionable dictation failure message on HTTP 503 isolation_unavailable",
+		"tone": "Factual refusal naming that nothing unfiltered was inserted and what to do next.",
+		"length": "Error toast or composer row sentence; wraps naturally. English is 119 characters.",
+		"note": "Shown when Voice Lock fails closed because radient-voiceprint is unavailable. Keep \"Voice Lock\" as the feature name."
+	},
+	"ui.common.speech.voice_lock.error_unacknowledged": {
+		"role": "Actionable dictation failure message when speaker_isolation metadata is missing or contradicts Voice Lock",
+		"tone": "Factual refusal naming the next step.",
+		"length": "Error toast sentence; wraps naturally. English is 113 characters.",
+		"note": "Fail-closed guard for old servers or malformed speaker_isolation payloads. Keep \"Voice Lock\" and \"Local Operator\" intact."
+	},
+	"ui.common.speech.voice_lock.error_personal_auth": {
+		"role": "Actionable dictation failure message on HTTP 403 personal_auth_required",
+		"tone": "Factual refusal naming the fix (personal Radient sign-in in Settings).",
+		"length": "Error toast sentence; wraps naturally. English is 105 characters.",
+		"note": "Biometric voice profiles require a personal Radient JWT/OAuth sign-in rather than a shared org API key. Keep \"Voice Lock\" and \"Radient\" intact."
+	},
+	"ui.common.speech.voice_lock.error_profile_needed": {
+		"role": "Actionable dictation failure message when no calibrated Voice Lock profile exists or recalibration is required",
+		"tone": "Factual refusal pointing to Settings → Speech.",
+		"length": "Error toast sentence; wraps naturally. English is 86 characters.",
+		"note": "Shown for voice_profile_not_found or voice_profile_recalibration_required. Keep \"Voice Lock\" intact."
 	}
 }
