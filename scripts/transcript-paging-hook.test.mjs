@@ -1271,6 +1271,100 @@ test("a compositor prepend shift can arrive after every synchronous measurement 
 	);
 });
 
+for (const clamped of [false, true]) {
+	test(`consecutive prepends keep the last native wheel step, already clamped=${clamped}`, (t) => {
+		// The two renderer traces: a final partial notch on each page, or
+		// a repeated wheel pulse with zero travel at a fractional limit.
+		const pages = clamped
+			? [
+					[5430, 5429.5, 0, 5753],
+					[11183, 11182.5, 0, 5752.5],
+					[16936, 16935, 0, 5753],
+				]
+			: [
+					[5432, 5432, 8.5, 5753],
+					[11185, 11185, 21, 5753],
+				];
+		const hook = mountHook({
+			...START_OPTIONS,
+			clientHeight: 449,
+			scrollHeight: pages[0][0] + 449,
+			scrollTop: -pages[0][1] + pages[0][2],
+			hiddenRows: 100,
+		});
+		t.after(hook.close);
+		const row = hook.scroller.querySelector("[data-record-id]");
+		// The second page is shorter than the accumulated history. Each wheel
+		// reaches the old wall before React commits, but scroll is still queued.
+		for (const [range, wall, travel, displacement] of pages) {
+			const top = () => 120 - wall - hook.scrollTop;
+			row.getBoundingClientRect = () => ({ top: top(), bottom: top() + 80 });
+			reach(hook, -wall + travel);
+			hook.emitInput("scrollend");
+			hook.readerInput(-41);
+			hook.setScrollTop(-wall);
+			const page = hook.layout.captureMutation(true);
+			hook.layout.begin();
+			hook.setScrollHeight(range + 449 + 5753);
+			hook.setScrollTop(-wall - displacement);
+			page.commit();
+			hook.layout.commit();
+			assert.equal(top(), 120, `before paint at ${range}`);
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+			hook.triggerResize();
+			assert.equal(hook.scrollTop, -wall);
+		}
+		assert.deepEqual(
+			hook.writes,
+			pages.map(([, wall]) => -wall),
+		);
+	});
+}
+
+for (const order of ["scroll", "scrollend", "commit", "resize"]) {
+	test(`a split second wall survives the queued landing, ${order} first`, (t) => {
+		const hook = mountHook({
+			...START_OPTIONS,
+			clientHeight: 449,
+			scrollHeight: 11185 + 449,
+			scrollTop: -11164,
+		});
+		t.after(hook.close);
+		const top = () => 120 - 11185 - hook.scrollTop;
+		hook.scroller.querySelector("[data-record-id]").getBoundingClientRect =
+			() => ({ top: top(), bottom: top() + 80 });
+		hook.readerInput(-41);
+		hook.setScrollTop(-11185);
+		const page = hook.layout.captureMutation(true);
+		hook.layout.begin();
+		// A provisional recut can expose only part of the new extent.
+		hook.setScrollHeight(11185 + 449 + (order === "commit" ? 153 : 5600));
+		page.commit();
+		hook.layout.commit();
+		// The old wall's queued scroll/end can beat the final measurement.
+		if (order === "scroll" || order === "scrollend") {
+			hook.scrollEvent();
+			hook.emitInput("scrollend");
+		}
+		hook.setScrollHeight(16938 + 449);
+		hook.bumpRowCount(0);
+		assert.deepEqual(hook.writes, []);
+		hook.setScrollTop(-16938);
+		if (order === "scroll") hook.scrollEvent();
+		if (order === "scrollend") hook.emitInput("scrollend");
+		if (order === "commit") hook.bumpRowCount(0);
+		if (order === "resize") hook.triggerResize();
+		assert.equal(top(), 120, "before paint");
+		hook.setScrollTop(-11186);
+		hook.scrollEvent();
+		hook.emitInput("scrollend");
+		hook.bumpRowCount(0);
+		assert.equal(top(), 121, "keep a coalesced 1px step");
+		assert.deepEqual(hook.writes, [-11185]);
+	});
+}
+
 // Chromium can commit the new range at the old offset, then report the
 // prepend's origin shift separately, even after the key/wheel has settled.
 function splitPrepend(t, source, delayed, ended = true, growth = 5788) {
@@ -1370,6 +1464,16 @@ for (const [reason, invalidate] of [
 		assert.deepEqual(hook.writes, []);
 	});
 }
+
+test("split prepend: a long coast into the new page is not a wall translation", (t) => {
+	const { hook, top } = splitPrepend(t, "wheel", true);
+	// Longer than the entire old range but short of the new wall. The
+	// original step already settled; there is no active key to translate.
+	reach(hook, -7285);
+	hook.bumpRowCount(0);
+	assert.equal(top(), 5120);
+	assert.deepEqual(hook.writes, []);
+});
 
 test("split prepend: a small insertion cannot own a later step", (t) => {
 	const { hook, top } = splitPrepend(t, "wheel", true, true, 22);

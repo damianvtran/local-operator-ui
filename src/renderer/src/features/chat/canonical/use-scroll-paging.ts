@@ -686,7 +686,7 @@ export function useScrollPaging({
 		/** Native travel already applied before an acknowledged layout write. */
 		pendingStep?: number;
 		/** A prepend can reach the compositor after all React layout effects. */
-		checkOrigin?: () => void;
+		checkOrigin?: (delivered?: boolean) => void;
 		/** A corrected key can emit residual steps after its final scrollend. */
 		correctedOrigin?: boolean;
 	} | null>(null);
@@ -1073,12 +1073,10 @@ export function useScrollPaging({
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */
 	const correctAnchor = useCallback(() => {
-		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
-		// so token-stream commits while no anchor is held force zero layout reads.
-		if (!anchor.current.sample || navigating.current || flying.current) return;
+		if (navigating.current || flying.current) return;
 		const motion = nativeScroll.current;
-		// A commit or resize can see the compositor's new origin before scroll.
-		// Reconcile first: a real residual step can also release the hold.
+		// A commit or resize can see the compositor's new origin before scroll,
+		// even while the wheel step to the old wall has no settled hold yet.
 		motion?.checkOrigin?.();
 		const held = anchor.current.sample;
 		const el = containerRef.current;
@@ -1210,21 +1208,25 @@ export function useScrollPaging({
 							const growth = after.extent - sample.extent;
 							const drift = after.viewportOffset - sample.viewportOffset;
 							const current = el.scrollTop;
+							let correction = drift;
 							if (prepend) {
 								if (growth <= 0) return;
-								// A new key may have moved again during commit. Undo only the
-								// added range, never that real step. Require an impossible trip
-								// across the entire old range, a translated point inside it and
-								// corroboration by the same row (scrollHeight is rounded).
 								const range = sample.extent - clientHeight;
-								if (current === scrollTop && motion) {
-									// An active key can cross several measurement commits and
-									// advance during the shift. For a held reader only this
-									// exact large prepend can explain a later displacement.
-									const activeKey =
-										motion.source === "key" && motion.phase !== "idle";
+								// After the first page, another whole viewport can disappear
+								// without crossing the accumulated range. At the old wall the
+								// sampled offset already includes the final native step. Don't
+								// infer page size from a provisional spacer measurement.
+								const atOldWall = Math.abs(range + scrollTop) <= 1;
+								const activeKey =
+									motion?.source === "key" && motion.phase !== "idle";
+								if (current === scrollTop) {
+									if (!motion) return;
+									// A wall or an animating key can span several synchronous
+									// measurement commits. Else require the original hold and
+									// the exact extent that this prepend established.
+									const requireHold = !activeKey && !atOldWall;
 									if (
-										!activeKey &&
+										requireHold &&
 										(growth <= range ||
 											drift !== 0 ||
 											motion.pendingStep ||
@@ -1232,32 +1234,62 @@ export function useScrollPaging({
 											anchor.current.sample?.id !== sample.id)
 									)
 										return;
-									motion.checkOrigin = () => {
+									motion.checkOrigin = (delivered) => {
 										if (
-											!activeKey &&
-											(el.clientHeight !== clientHeight ||
-												el.scrollHeight !== after.extent ||
-												motion.fromTail !== -scrollTop ||
-												anchor.current.sample?.id !== sample.id)
+											el.clientHeight !== clientHeight ||
+											(requireHold &&
+												(el.scrollHeight !== after.extent ||
+													motion.fromTail !== -scrollTop ||
+													anchor.current.sample?.id !== sample.id))
 										) {
 											motion.checkOrigin = undefined;
 											return;
 										}
 										const displacement = scrollTop - el.scrollTop;
-										if (!displacement) return;
+										// Delivery of the step already in the sample isn't a new
+										// offset. Final measurements can still move the wall.
+										if (!displacement) {
+											if (delivered && !atOldWall)
+												motion.checkOrigin = undefined;
+											return;
+										}
 										motion.checkOrigin = undefined;
-										if (activeKey || Math.abs(displacement - growth) <= 1)
+										// After commit, a short insertion and real travel into it
+										// are indistinguishable. Only reclaim a disjoint viewport.
+										if (atOldWall && !activeKey && displacement < clientHeight)
+											return;
+										if (!requireHold || Math.abs(displacement - growth) <= 1)
 											snapshot.commit();
 									};
 									return;
 								}
+								const displacement = scrollTop - current;
 								if (
-									scrollTop - current <= range ||
-									current + growth > 0 ||
-									current + growth < -range ||
-									Math.abs(drift + current - scrollTop) > 1
+									after.point !== sample.point ||
+									Math.abs(drift - displacement) > 1
 								)
 									return;
+								if (
+									atOldWall &&
+									Math.abs(current + range + growth) <= 1 &&
+									Math.abs(displacement - growth) <= 1
+								) {
+									// Both limits and the same keyed point agree. Use the actual
+									// displacement, not the difference of two rounded heights.
+									correction = displacement;
+								} else {
+									// Away from a proven wall a key may have advanced again.
+									// Require an impossible trip across the old range and undo
+									// only the added range, never that real step.
+									if (
+										(atOldWall && !activeKey) ||
+										displacement <= range ||
+										current + growth > 0 ||
+										current + growth < -range
+									)
+										return;
+									correction = growth;
+								}
 							} else {
 								// This sample already includes the reader's latest step. At
 								// unchanged scrollTop only layout moved the keyed point. A
@@ -1273,9 +1305,9 @@ export function useScrollPaging({
 							}
 							// Credit a real step even when the browser coalesces its scroll
 							// event with this write. Never report the layout delta as input.
-							const nativeTop = prepend ? current + growth : scrollTop;
+							const nativeTop = prepend ? current + correction : scrollTop;
 							const step = motion ? -nativeTop - motion.fromTail : 0;
-							writeLayout(prepend ? growth : drift, !prepend);
+							writeLayout(correction, !prepend);
 							if (prepend && motion?.source === "key")
 								motion.correctedOrigin = true;
 							if (!prepend) {
@@ -2157,6 +2189,9 @@ export function useScrollPaging({
 			// Chromium can deliver the preceding scrollend before the first
 			// scroll of this key, with the *new* offset already in the DOM.
 			const motion = nativeScroll.current;
+			motion?.checkOrigin?.(
+				motion.phase === "moving" && motion.fromTail === Math.abs(el.scrollTop),
+			);
 			if (
 				motion?.phase === "moving" &&
 				motion.fromTail === Math.abs(el.scrollTop)
@@ -2164,7 +2199,6 @@ export function useScrollPaging({
 				// A wheel coast can produce scrollend on *each* step. Rebase now
 				// but keep the offset witness for the next compositor update.
 				motion.phase = "idle";
-				motion.checkOrigin = undefined;
 				window.clearTimeout(scrollSettle.current);
 				scrollSettle.current = 0;
 				refreshReaderHold();
@@ -2383,10 +2417,7 @@ export function useScrollPaging({
 		};
 		const onScroll = () => {
 			let motion = nativeScroll.current;
-			if (motion?.checkOrigin) {
-				motion.checkOrigin();
-				motion.checkOrigin = undefined;
-			}
+			motion?.checkOrigin?.(true);
 			const fromTail = Math.abs(el.scrollTop);
 			const step = motion?.pendingStep ?? 0;
 			if (motion) motion.pendingStep = 0;
@@ -2689,7 +2720,7 @@ export function useScrollPaging({
 		// Short-circuit before touching any DOM layout property (`scrollTop`,
 		// `getBoundingClientRect`) when no anchor sample is held (e.g. tail-pinned
 		// streaming commits).
-		if (anchor.current.sample === null) return;
+		if (anchor.current.sample === null && !motion?.checkOrigin) return;
 		correctAnchor();
 	});
 
