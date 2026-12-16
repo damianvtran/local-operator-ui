@@ -686,6 +686,92 @@ test("create success plus admission failure retries exact same session and paylo
 	assert.equal(store.getState().drafts[key], undefined);
 });
 
+test("dictation receipt IDs freeze on admission, replay unchanged and retire with their own draft", async () => {
+	reset();
+	const mode = { ...input, sttReceipts: true };
+	const id = "222222222222";
+	globalThis.__canonicalRequest = async (request) => {
+		calls.push(request);
+		if (request.op === "sessions.create") return { session_id: id };
+		if (request.op === "sessions.list")
+			return { sessions: [], truncated: false };
+		if (calls.filter((call) => call.op === "sessions.message").length === 1)
+			throw new Error("uncertain response");
+		return { status: "admitted" };
+	};
+	const state = store.getState();
+	const key = state.stageDraft();
+	const takes = [{ receiptId: "first" }, { receiptId: "second" }];
+	state.updateDraft(key, { dictation: takes, warmId: "111111111111" });
+	await assert.rejects(admitChatDraft(key, mode), /uncertain response/);
+	state.updateDraft(key, { dictation: undefined });
+	await admitChatDraft(key, input);
+	const messages = calls.filter((call) => call.op === "sessions.message");
+	assert.equal(messages[0].sessionId, id);
+	assert.deepEqual(messages[0].sttReceiptIds, ["first", "second"]);
+	assert.deepEqual(messages[1], messages[0]);
+	assert.equal(store.getState().drafts[key], undefined);
+	await admitChatDraft(
+		`send:${id}`,
+		{ ...mode, text: "unrelated typed prompt" },
+		id,
+	);
+	assert.ok(
+		!(
+			"sttReceiptIds" in
+			calls.findLast((call) => call.op === "sessions.message")
+		),
+	);
+});
+
+test("refused dictation replays unchanged but never reuses a discarded take", async () => {
+	for (const step of ["retry", "retype", "record"]) {
+		reset();
+		const prompt = { ...input, sttReceipts: true };
+		const id = "222222222222";
+		let refusing = true;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op === "sessions.list")
+				return { sessions: [], truncated: false };
+			if (request.op === "sessions.create") {
+				if (step === "record" && refusing)
+					throw new DesktopControlError(422, "create refused");
+				return { session_id: id };
+			}
+			if (refusing) throw new DesktopControlError(422, "message refused");
+			return { status: "admitted" };
+		};
+		const state = store.getState();
+		const key = state.stageDraft();
+		state.updateDraft(key, { dictation: [{ receiptId: "original" }] });
+		await assert.rejects(admitChatDraft(key, prompt), /refused/);
+		const row = store.getState().drafts[key];
+		assert.equal(row.admissionAttempted, false);
+		assert.equal(row.sessionId, step === "record" ? undefined : id);
+		assert.deepEqual(row.submittedSttReceiptIds, ["original"]);
+		if (step !== "retry") {
+			// Edit and empty the field. Even re-typing the exact same text
+			// isn't a retry after its associated receipt was discarded.
+			state.updateDraft(key, { error: undefined, dictation: undefined });
+			if (step === "record")
+				state.updateDraft(key, { dictation: [{ receiptId: "replacement" }] });
+		}
+		refusing = false;
+		await admitChatDraft(key, prompt, row.sessionId);
+		const last = calls.findLast((call) => call.op === "sessions.message");
+		assert.equal(last.requestId === row.admissionRequestId, step === "retry");
+		assert.deepEqual(
+			last.sttReceiptIds,
+			step === "retry"
+				? ["original"]
+				: step === "record"
+					? ["replacement"]
+					: undefined,
+		);
+	}
+});
+
 test("the admission seam stores against the session the send created, and its answer is what is sent", async () => {
 	reset();
 	const order = [];

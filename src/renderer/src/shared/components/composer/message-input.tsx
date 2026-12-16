@@ -110,6 +110,8 @@ import {
 } from "@features/chat/pickers/picker-registry";
 import type { SessionAskFrame } from "@features/chat/session-asks";
 import { ApprovalModePicker } from "@features/chat/session-status/approval-mode";
+import { dictationCost } from "@features/chat/session-status/dictation-cost";
+import { SessionCostPopover } from "@features/chat/session-status/session-cost-popover";
 import {
 	bandYieldsToRadientIssue,
 	composerModelAccessReading,
@@ -119,6 +121,7 @@ import {
 } from "@features/chat/session-status/session-model";
 import { SessionModelAccessBand } from "@features/chat/session-status/session-model-access";
 import {
+	READING_BUTTON,
 	SessionStatusStrip,
 	type SessionStatusStripProps,
 } from "@features/chat/session-status/session-status-strip";
@@ -127,6 +130,7 @@ import {
 	type SettingsIntentsBand,
 } from "@features/chat/session-status/settings-intent-chips";
 import type { Message } from "@features/chat/types/message";
+import type { ChatDictation } from "@features/chat/use-chat-dictation";
 import {
 	isImageRefsSupported,
 	stageImagePreviewUpload,
@@ -1464,6 +1468,8 @@ export type MessageInputProps = {
 	 * list.
 	 */
 	onCredentialsStored?: (sessionId: string) => void | Promise<void>;
+	/** Only canonical chat has a cascade and local draft ownership. */
+	chatDictation?: ChatDictation;
 	/**
 	 * The credential probe's answer, for the voice-input gate: whether a speech
 	 * surface may be enabled on this machine (`canUseRadientSpeech`, the shared
@@ -2163,6 +2169,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			paneHasSession: propPaneHasSession,
 			reserveConversationChrome = false,
 			recordingProbe = EMPTY_RECORDING_PROBE,
+			chatDictation,
 			onCredentialsStored,
 			onDictationStateChange,
 			placeholderOverride,
@@ -2452,7 +2459,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		/*
 		 * WHAT HAS ALREADY BEEN SENT, and why it is a ref rather than a dependency.
 		 * `handleSendAudio` is re-created whenever the text writer's identity moves
-		 * (`appendTranscriptText` -> `appendToDraft` -> `handleChange`), which happens
+		 * (`appendTranscriptText` follows the conversation), which happens
 		 * on renders this composer does not control. The auto-send effect lists it
 		 * because the send IS that callback's, so identity churn alone used to re-fire
 		 * a send whose take was still in state. Measured on the #1087 rig: one failed
@@ -2555,7 +2562,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * no, never for an outage or an in-flight read.
 		 */
 		const { canUseRadientSpeech, speechBlock } = recordingProbe;
-		const canEnableRecordingFeature = canUseRadientSpeech;
+		const canEnableRecordingFeature =
+			chatDictation?.available ?? canUseRadientSpeech;
+		const draftCost =
+			chatDictation?.takes && dictationCost(chatDictation.takes);
 
 		/*
 		 * ONE MICROPHONE, TWO INPUT MODES (design spec `voice-composer/SPEC.md` §3).
@@ -2610,10 +2620,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * outage, an in-flight read, nor a feature negotiation that has not
 		 * answered (design round 2, D6) does.
 		 */
-		const recordingUnavailableReason = speechUnavailableReason(
-			"recording",
-			speechBlock,
-		);
+		const recordingUnavailableReason = chatDictation?.noProvider
+			? t("ui.chat.session_spend.dictation.unavailable")
+			: speechUnavailableReason("recording", speechBlock);
 
 		/*
 		 * Whether the empty-chat prompt belongs in the band.
@@ -3808,6 +3817,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			textareaRef,
 			sendInFlight,
 			appendTranscriptText,
+			transcriptTail,
 		} = useMessageInput({
 			conversationId,
 			onSubmit,
@@ -8100,6 +8110,22 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			fontFamily,
 			fontScale,
 		]);
+		// Run *after* the autosize effect above. Consume once; neither a later
+		// keystroke nor a resize should undo a reader's scroll or grab focus.
+		useEffect(() => {
+			const tail = transcriptTail.current;
+			if (!tail) return;
+			transcriptTail.current = null;
+			const field = textareaRef.current;
+			if (
+				!field ||
+				tail.conversationId !== conversationId ||
+				tail.value !== newMessage
+			)
+				return;
+			field.setSelectionRange(field.value.length, field.value.length);
+			field.scrollTop = field.scrollHeight;
+		}, [conversationId, newMessage, textareaRef, transcriptTail]);
 		useEffect(
 			() =>
 				// Cold bundled WOFF2 faces decode asynchronously after the initial
@@ -8274,9 +8300,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * release ABANDON the attempt (nulling the ref) instead of marking it, so
 		 * what is left is the one fact the settle path needs: when the take began.
 		 */
-		const recordingAttemptRef = useRef<{ startedAt: number | null } | null>(
-			null,
-		);
+		const takeSeconds = useRef(new WeakMap<Blob, number>());
+		type RecordingAttempt = { startedAt: number | null; seconds?: number };
+		const recordingAttemptRef = useRef<RecordingAttempt | null>(null);
 		/**
 		 * The minimum take, in milliseconds: below it the capture is the tail of a
 		 * press that was never speech (a right-Option tap used as a modifier, a
@@ -8339,11 +8365,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				setIsPreparing(false);
 				const recorder = mediaRecorderRef.current;
 				if (!recorder) return;
-				const startedAt = recordingAttemptRef.current?.startedAt ?? null;
+				const attempt = recordingAttemptRef.current;
+				const startedAt = attempt?.startedAt ?? null;
 				const elapsed =
 					startedAt === null
 						? Number.POSITIVE_INFINITY
 						: performance.now() - startedAt;
+				// Stop time, not the later blob callback or upload completion. This
+				// is a fallback estimate only; core prefers provider metering.
+				if (attempt && Number.isFinite(elapsed) && elapsed > 0)
+					attempt.seconds = elapsed / 1000;
 				recordingAttemptRef.current = null;
 				/*
 				 * A SECOND SETTLE IS A NO-OP (review round 1, m1). One press can reach here
@@ -8483,8 +8514,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 *
 			 * THE REFUSAL TERM IS LOAD-BEARING (review round 1, MAJOR 2), and it is the
 			 * only thing closing the hold path besides `canEnableRecordingFeature`:
-			 * that flag is `canUseRadientSpeech` (the CREDENTIAL PROBE's capability -
-			 * a Radient session or a listed key, and not offline), which is a
+			 * that flag is the online chat transcription path (the Radient credential
+			 * probe for legacy hosts), which is a
 			 * different fact from the composer's refusal. On the `view.missing`
 			 * arm, that capability is true for a configured user, so without
 			 * `isInputDisabled` a press here would write into a box the app has
@@ -8519,7 +8550,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * until the recorder is actually running - the mark a
 				 * release-before-start is read against below.
 				 */
-				const attempt: { startedAt: number | null } = { startedAt: null };
+				const attempt: RecordingAttempt = { startedAt: null };
 				recordingAttemptRef.current = attempt;
 				/*
 				 * THE PRESS'S OWN FRAME. This must stay before the first `await`: the
@@ -8559,6 +8590,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						const completeAudioBlob = new Blob(audioChunksRef.current, {
 							type: "audio/webm",
 						});
+						if (attempt.seconds)
+							takeSeconds.current.set(completeAudioBlob, attempt.seconds);
 						// A new take supersedes any offer to resend the last one.
 						setDictationFailure(null);
 						// Stop all tracks on the stream to release the microphone
@@ -8843,9 +8876,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 
 				try {
 					setIsTranscribingOwn(true);
+					const owner =
+						chatDictation?.sessionId ??
+						chatDictation?.pendingSession?.(controller.signal);
+					const sessionId = owner instanceof Promise ? await owner : owner;
 					const response = await TranscriptionApi.createTranscriptionWithRetry(
 						apiConfig.baseUrl,
 						{
+							...(chatDictation
+								? {
+										composer: true,
+										sessionId,
+										audioDurationS: takeSeconds.current.get(take),
+									}
+								: {}),
 							file: new File([take], "recording.webm", {
 								type: "audio/webm",
 							}),
@@ -8866,9 +8910,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							},
 						},
 					);
+					// Even a successful take with no words may be priced. Publish before
+					// an armed Send Recording can dispatch (including after navigation).
+					if (response.result && !sessionId)
+						chatDictation?.record?.(response.result);
 					if (response.result?.text) {
 						const newText = response.result?.text || "";
-						sawDictationRef.current = true;
+						const destination = sessionId ?? conversationId;
+						if (conversationIdRef.current === destination)
+							sawDictationRef.current = true;
 						const pending = dictatedSendRef.current;
 						/*
 						 * IS THIS MOUNT STILL THE ONE HOLDING THE CONVERSATION? (bug 2) Two facts,
@@ -8908,7 +8958,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						 * text beside them. `appendTranscriptText` carries the wait that makes
 						 * the two writes one (its contract is in `use-message-input`).
 						 */
-						appendTranscriptText(newText);
+						// A first Send can promote this draft while the upload waits.
+						// Follow only its resolved session, never the active pane.
+						appendTranscriptText(newText, Boolean(chatDictation), destination);
 						if (dictatedSendRef.current) {
 							// The words are in (or parked for a send's clear); the check
 							// effect below decides whether the box is exactly what the press
@@ -9024,7 +9076,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					}
 				}
 			},
-			[appendTranscriptText, endDictatedSend],
+			[appendTranscriptText, endDictatedSend, chatDictation, conversationId],
 		);
 		/*
 		 * THE RECORDER'S DOOR TO THE TAKE (bug 2's shape (c)). An `onstop` can fire after
@@ -11286,6 +11338,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									}
 								/>
 							)}
+							{draftCost && (
+								<SessionCostPopover
+									cost={draftCost}
+									className={cn(READING_BUTTON, "composer-dock-dictation")}
+								/>
+							)}
 							{sessionStatus && (
 								<ErrorBoundary
 									fallbackRender={() => null}
@@ -11635,6 +11693,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 * the DOM's change event for a textarea the user is in.
 											 */
 											const next = e.target.value;
+											// A user-cleared draft is not a failed send's optimistic clear.
+											if (!next.trim() && chatDictation?.takes)
+												chatDictation.clear();
 											const at = e.target.selectionStart ?? next.length;
 											/*
 											 * In-composer quote chip drag-move: Chromium dropped the

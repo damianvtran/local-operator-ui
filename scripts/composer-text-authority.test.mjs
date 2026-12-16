@@ -287,6 +287,45 @@ after(async () => {
 
 /* ------------------------------------------------------------------ the box */
 
+// Check what the real writer lands, not whether it inlines joinTranscript.
+// The offscreen destination and a masked capture each own only one side of
+// the usual box/store pair; neither may write through to the other side.
+for (const target of ["current", "away", "masked"]) {
+	test(`transcript boundaries survive the ${target} writer`, async () => {
+		resetStore();
+		const away = target === "away";
+		const masked = target === "masked";
+		const destination = away ? "other-conversation" : identity;
+		const store = useConversationInputStore.getState();
+		store.setCurrentInput(identity, "visible draft");
+		const { holder } = await mount({
+			conversationId: identity,
+			draftHeld: masked,
+			onSubmit: async () => {},
+		});
+		for (const [draft, text, expected] of [
+			["draft", "words", "draft words"],
+			["draft\n", "words", "draft\nwords"],
+			["draft", " words", "draft words"],
+			["", "words", "words"],
+		]) {
+			await act(async () => {
+				if (away) store.setCurrentInput(destination, draft);
+				else holder.handle.setInputValue(draft);
+			});
+			await act(async () => {
+				holder.handle.appendTranscriptText(text, true, destination);
+			});
+			assert.equal(boxText(), away ? "visible draft" : expected);
+			assert.equal(
+				store.getCurrentInput(destination),
+				masked ? "visible draft" : expected,
+			);
+			if (away) assert.equal(store.getCurrentInput(identity), "visible draft");
+		}
+	});
+}
+
 test("Clear empties the BOX, and a store write reaches a box already mounted", async () => {
 	resetStore();
 	const { holder } = await mount({

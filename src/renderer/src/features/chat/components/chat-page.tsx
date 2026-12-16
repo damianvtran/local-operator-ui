@@ -3073,6 +3073,10 @@ function SessionPanel({
 						 * legacy body by construction.
 						 */
 						inputMode: inputModeEnabled ? inputMode : undefined,
+						sttReceipts: desktopFeatureEnabled(
+							capabilities.data,
+							"stt_receipts",
+						),
 						/*
 						 * Resolved above: present only for a busy send whose mode is not
 						 * steer on a backend that advertises `features.busy_delivery`

@@ -1,0 +1,91 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-15",
+	"locale": "ur",
+	"namespace": "ui.chat.session_spend",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "534be335b355",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator_session": true
+	},
+	"instance": "534be335b355-ur",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "12f571d82e58",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"provenance": "Manager translation handoff; no fallback reported."
+	},
+	"base": "484317b9b374c19112e7b1a184a42a7002af4fcf",
+	"scope": "ui.chat.session_spend.dictation.{title,trigger,unavailable} only, including English context. The other 52 keys are unchanged.",
+	"keys_audited": [
+		"ui.chat.session_spend.dictation.title",
+		"ui.chat.session_spend.dictation.trigger",
+		"ui.chat.session_spend.dictation.unavailable"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.session_spend.json",
+		"context": "src/i18n/catalogues/en/ui.chat.session_spend.context.json",
+		"ur": "src/i18n/catalogues/ur/ui.chat.session_spend.json"
+	},
+	"sha256": {
+		"en": "ae58798c430ccbebaa3d55085bf9df33316221ae9ab3ac4d14bc8165128abbad",
+		"context": "5caf17bb8c35c875fa9c353f45db486cbac3d05ff550874e1a781e9c6aa6d6aa",
+		"ur": "b6bb9253141c2413267430ba558b72bcf70bace5c14c1c158c2b6722f9def1c7"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	],
+	"prior_audit": {
+		"receipt": "i18n/receipts/8fbc225bfcd8-tools-ur.json",
+		"receipt_sha256": "6664960ed705e3609be24a7e8a81180453200ae82ec6e942c8489aa19aa0ea75"
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audit_notes": [
+		"ڈکٹیشن کی لاگت reads in logical order. The respectful کریں forms, یا and Urdu full stop preserve both alternatives. Radient is Latin. The renderer, not the catalogue, isolates the trigger value.",
+		"The heading and accessible name describe transcription cost, not a new charge for sending the draft. The disabled microphone tooltip retains both ways to enable dictation."
+	],
+	"checks": {
+		"catalogue": {
+			"namespace": 55,
+			"unchanged": 52,
+			"added": 3
+		},
+		"format": "Parsed ICU: one plain string {amount} on trigger only. No plural/select, markup or manual bidi controls. NFC, key parity and context placeholders verified.",
+		"runtime": "Bundled t() and translateRaw() matched the heading, tooltip and five dictationCost() amounts. Trigger used isolateLtr() on the display path. Omitting amount returned the raw key.",
+		"amount_samples": [
+			"$0.000045",
+			"≈$0.0021",
+			"≥$0.000045",
+			"پلان میں شامل",
+			"$—"
+		],
+		"text_fit": {
+			"method": "CoreText estimates in px: 14 medium system title + 12 gap + widest 13 monospaced amount within 296; 13 system tooltip wrapped at 240. No sidecar limit. Not an Electron render.",
+			"title": 95,
+			"widest_tooltip_line": 233,
+			"header_with_gap": 201,
+			"tooltip_lines": 2
+		}
+	},
+	"manifest": "i18n/audits/evidence/dictation-draft-spend-534be335b355-manifest.json"
+}

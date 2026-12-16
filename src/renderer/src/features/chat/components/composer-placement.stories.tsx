@@ -10,6 +10,7 @@ import type {
 } from "../../../../../../src/shared/desktop-session-contract";
 import type { GlassCoverage } from "../../../../../../src/shared/window-glass";
 import { EMPTY_DRAFTS } from "../ask-queue";
+import type { DraftDictation } from "../session-status/dictation-cost";
 import type { Message } from "../types/message";
 import { AskDrawer } from "./asks/ask-drawer";
 import { RightCanvasSubagentBody } from "./canvas/right-canvas-subagent-body";
@@ -183,12 +184,14 @@ function Placement({
 	activity = "running",
 	initialPane,
 	miniGround = false,
+	dictation,
 }: {
 	width?: number;
 	goalAndLoop?: boolean;
 	activity?: "running" | "pending" | "empty";
 	initialPane?: "asks" | "run";
 	miniGround?: boolean;
+	dictation?: DraftDictation[];
 }) {
 	const [now] = useState(Date.now);
 	const askOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
@@ -234,7 +237,24 @@ function Placement({
 							sentence: "The example does not change directories.",
 						}),
 					}}
-					sessionStatus={{ frontend, onCommand: () => undefined }}
+					sessionStatus={
+						dictation
+							? { frontend, draft: true }
+							: { frontend, onCommand: () => undefined }
+					}
+					chatDictation={
+						dictation
+							? {
+									available: false,
+									noProvider: false,
+									sessionId: undefined,
+									pendingSession: undefined,
+									takes: dictation,
+									record: undefined,
+									clear: () => undefined,
+								}
+							: undefined
+					}
 					recordingProbe={{
 						canUseRadientSpeech: true,
 						speechBlock: "checking",
@@ -358,6 +378,57 @@ export const RunDetailsOpen: Story = {
 
 export const Pending: Story = {
 	render: () => <Placement width={680} activity="pending" initialPane="asks" />,
+};
+
+// Show all price states together without opening a microphone or spending
+// against a provider. The mounted-composer tests drive actual take insertion.
+const sampleTake: DraftDictation = {
+	recordId: "one",
+	path: "provider_stt_radient",
+	provider: "elevenlabs",
+	model: "scribe_v1",
+	seconds: 4,
+	funding: "usage_based",
+	micro: 341,
+	estimated: false,
+};
+export const DictationDraft: Story = {
+	render: () => (
+		<Placement
+			activity="empty"
+			width={393}
+			dictation={[
+				sampleTake,
+				{
+					...sampleTake,
+					recordId: "two",
+					path: "provider_stt_openai",
+					provider: "openai",
+					model: "whisper-1",
+					funding: "api_key",
+					micro: 160,
+					estimated: true,
+				},
+				{
+					...sampleTake,
+					recordId: "three",
+					path: undefined,
+					provider: "",
+					model: "",
+					funding: "subscription",
+				},
+				{
+					...sampleTake,
+					recordId: "four",
+					path: "provider_stt_groq",
+					provider: "groq",
+					model: "whisper-large-v3",
+					funding: "not_tracked",
+					micro: null,
+				},
+			]}
+		/>
+	),
 };
 
 export const Empty: Story = {

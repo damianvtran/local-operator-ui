@@ -103,6 +103,23 @@
 		"role": "context tooltip line when the model's window size is unknown",
 		"tone": "two sentences, ends with a full stop"
 	},
+	"ui.chat.session_spend.dictation.title": {
+		"role": "Heading for itemized speech-to-text usage on an unsent draft. The service has already transcribed the recording. Do not imply a charge for sending.",
+		"tone": "Short, neutral",
+		"placeholders": {}
+	},
+	"ui.chat.session_spend.dictation.trigger": {
+		"role": "Accessible name of the amount button beside the working directory. Opens a breakdown by recording.",
+		"tone": "Short, neutral",
+		"placeholders": {
+			"amount": "Formatted USD amount, an included label or a price unavailable marker."
+		}
+	},
+	"ui.chat.session_spend.dictation.unavailable": {
+		"role": "Tooltip for a disabled chat microphone when no speech-to-text path is available. Radient is a product name.",
+		"tone": "Short, neutral",
+		"placeholders": {}
+	},
 	"ui.chat.session_spend.duration_explanation": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",
