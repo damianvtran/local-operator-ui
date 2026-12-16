@@ -36,6 +36,9 @@ import type {
 	ComputerPermissionGuideResponse,
 	ComputerRestartResponse,
 	ComputerShortcutState,
+	ComputerVoiceLockNotice,
+	ComputerVoiceSampleRequest,
+	ComputerVoiceSampleResponse,
 	ComputerVoiceToggleRequest,
 	ComputerVoiceToggleResponse,
 	ComputerVoiceUtteranceRequest,
@@ -988,6 +991,12 @@ declare global {
 				toggleVoice: (
 					request: ComputerVoiceToggleRequest,
 				) => Promise<ComputerVoiceToggleResponse>;
+				voiceSample: (
+					request: ComputerVoiceSampleRequest,
+				) => Promise<ComputerVoiceSampleResponse>;
+				onVoiceLockNotice: (
+					callback: (notice: ComputerVoiceLockNotice) => void,
+				) => () => void;
 				showHud: (bindingId: string) => Promise<{ visible: boolean }>;
 				hideHud: (bindingId: string) => Promise<{ visible: boolean }>;
 				displayHud: (payload: {

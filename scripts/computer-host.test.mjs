@@ -27,6 +27,8 @@ import * as esbuild from "esbuild";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
+const RE_VOICE_LOCK_LABEL = /Voice Lock/i;
+const RE_NOT_AUTHORIZED = /not authorized/i;
 
 async function loadModules() {
 	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
@@ -4363,5 +4365,518 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		await closeServer(backendServer);
 		cleanupHost();
 		cleanupRenderer();
+	}
+});
+
+test("Skydive Voice Lock: silent bystander drop, quiet short-clip ack, fail-closed notice, and computer:voice-sample IPC", async () => {
+	const { shared, host, cleanup: cleanupHost } = await loadModules();
+	let manager = null;
+	let companionServer = null;
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "vl-config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const instanceId = "88888888-8888-4888-8888-888888888801";
+			const sessionKey = "d".repeat(64);
+
+			let companionCapabilities = ["ax", "hud", "voice", "voice_sample"];
+			const hudDisplayCalls = [];
+			const directAckCalls = [];
+			const voiceSampleCalls = [];
+			const directEventsQueue = [];
+			let nextSeq = 1;
+			let parkedWaiter = null;
+
+			const pushDirectEvent = (event) => {
+				directEventsQueue.push({
+					seq: nextSeq++,
+					timestamp: Date.now() / 1000,
+					request_id: null,
+					binding_id: null,
+					text: null,
+					audio_b64: null,
+					sample_rate: null,
+					reason: null,
+					shortcut: null,
+					delivery_count: null,
+					...event,
+				});
+				if (parkedWaiter) {
+					const wake = parkedWaiter;
+					parkedWaiter = null;
+					wake();
+				}
+			};
+
+			const sampleWavB64 = Buffer.from(
+				"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00",
+				"latin1",
+			).toString("base64");
+
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: "darwin",
+								arch: "arm64",
+								app_version: "0.76.18",
+								capabilities: companionCapabilities,
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: "darwin",
+									arch: "arm64",
+									app_version: "0.76.18",
+									capabilities: companionCapabilities,
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: true,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/direct/events") {
+						const afterSeq = Number(env.params?.after_seq ?? 0);
+						const sendReady = () => {
+							const pending = directEventsQueue.filter((e) => e.seq > afterSeq);
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									proto: 1,
+									instance_id: instanceId,
+									request_id: env.request_id || "r",
+									ok: true,
+									result: {
+										events: pending,
+										latest_seq: nextSeq - 1,
+									},
+								}),
+							);
+						};
+						if (directEventsQueue.some((e) => e.seq > afterSeq)) {
+							sendReady();
+							return;
+						}
+						let settled = false;
+						const finish = () => {
+							if (settled) return;
+							settled = true;
+							clearTimeout(timer);
+							if (parkedWaiter === finish) {
+								parkedWaiter = null;
+							}
+							if (!res.writableEnded) {
+								sendReady();
+							}
+						};
+						const timer = setTimeout(finish, 400);
+						parkedWaiter = finish;
+						res.on("close", () => {
+							settled = true;
+							clearTimeout(timer);
+							if (parkedWaiter === finish) {
+								parkedWaiter = null;
+							}
+						});
+						return;
+					}
+					if (req.url === "/direct/ack") {
+						directAckCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { ok: true, request_id: env.params?.request_id ?? "" },
+							}),
+						);
+						return;
+					}
+					if (req.url === "/hud/display") {
+						hudDisplayCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { displayed: true },
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/sample") {
+						voiceSampleCalls.push(env.params);
+						const action = env.params?.action;
+						const result =
+							action === "start"
+								? { recording: true, sample_id: "sample-coreaudio-1" }
+								: action === "stop"
+									? {
+											recording: false,
+											sample_id: env.params?.sample_id ?? "sample-coreaudio-1",
+											cancelled: false,
+											audio_b64: sampleWavB64,
+											sample_rate: 16000,
+											duration_ms: 5400,
+											peak_rms: 0.145,
+										}
+									: {
+											recording: false,
+											sample_id: env.params?.sample_id ?? "sample-coreaudio-1",
+											cancelled: true,
+										};
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result,
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: {},
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const companionPort = companionServer.address().port;
+
+			let utteranceMode = "filtered";
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (req.url?.includes("/v1/desktop/sessions/")) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { messages: [] } }));
+						return;
+					}
+					if (req.url === "/v1/desktop/voice/utterance") {
+						if (utteranceMode === "filtered") {
+							res.writeHead(422, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "voice_lock_filtered",
+										message: "Only background speech detected.",
+										speaker_isolation: {
+											mode: "voiceprint",
+											applied: true,
+											degraded: false,
+											outcome: "no_target_speech",
+											background_words_filtered: 4,
+										},
+									},
+								}),
+							);
+							return;
+						}
+						if (utteranceMode === "insufficient") {
+							res.writeHead(422, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "voice_lock_insufficient_audio",
+										message: "Speech too short to verify voice.",
+										speaker_isolation: {
+											mode: "voiceprint",
+											applied: true,
+											degraded: false,
+											outcome: "insufficient_audio",
+										},
+									},
+								}),
+							);
+							return;
+						}
+						if (utteranceMode === "profile_missing") {
+							res.writeHead(422, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "voice_profile_not_found",
+										message: '{"raw":"json"}',
+									},
+								}),
+							);
+							return;
+						}
+						if (utteranceMode === "ok_with_isolation") {
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									status: 200,
+									message: "ok",
+									result: {
+										text: "Click save",
+										admission: { admitted: true },
+										speaker_isolation: {
+											mode: "voiceprint",
+											applied: true,
+											degraded: false,
+											outcome: "matched",
+											background_words_filtered: 2,
+										},
+									},
+								}),
+							);
+							return;
+						}
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const fakeCompPath = join(dir, "fake-vl-holder.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${companionPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: "darwin", arch: "arm64", app_version: "0.76.18",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ${JSON.stringify(companionCapabilities)},
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			const voiceLockNotices = [];
+			manager = new host.ComputerHostManager({
+				platform: "linux",
+				arch: process.arch,
+				isPackaged: false,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.18",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "tok-vl-1",
+				}),
+				getActiveSessionId: () => "sess-vl-1",
+				onVoiceLockNotice: (notice) => voiceLockNotices.push(notice),
+			});
+			assert.equal(await manager.start(), true);
+
+			// 1. relayVoiceUtterance parses speaker_isolation on 200 OK.
+			utteranceMode = "ok_with_isolation";
+			const okRes = await manager.relayVoiceUtterance({
+				sessionId: "sess-vl-1",
+				requestId: "11111111-1111-4111-8111-111111111101",
+				text: "",
+				audioBase64: sampleWavB64,
+				sampleRate: 16000,
+			});
+			assert.equal(okRes.ok, true);
+			assert.equal(okRes.speakerIsolation?.outcome, "matched");
+			assert.equal(okRes.speakerIsolation?.background_words_filtered, 2);
+
+			// 2. voice_utterance -> 422 voice_lock_filtered: clean ack, ZERO /hud/display, ZERO notice!
+			utteranceMode = "filtered";
+			pushDirectEvent({
+				kind: "voice_utterance",
+				request_id: "11111111-1111-4111-8111-111111111102",
+				binding_id: "direct-vl-1",
+				audio_b64: sampleWavB64,
+				sample_rate: 16000,
+			});
+			await waitUntil(
+				() => directAckCalls.length >= 1,
+				2000,
+				"voice_lock_filtered ack",
+			);
+			assert.equal(directAckCalls[0].accepted, true);
+			assert.equal(directAckCalls[0].error, null);
+			assert.equal(directAckCalls[0].partial_transcript, null);
+			assert.equal(
+				hudDisplayCalls.length,
+				0,
+				"voice_lock_filtered MUST NEVER call /hud/display",
+			);
+			assert.equal(voiceLockNotices.length, 0);
+			assert.equal(manager.getVoiceLockStats().filteredCount, 1);
+
+			// 3. voice_utterance -> 422 voice_lock_insufficient_audio: clean ack, ZERO /hud/display!
+			utteranceMode = "insufficient";
+			pushDirectEvent({
+				kind: "voice_utterance",
+				request_id: "11111111-1111-4111-8111-111111111103",
+				binding_id: "direct-vl-1",
+				audio_b64: sampleWavB64,
+				sample_rate: 16000,
+			});
+			await waitUntil(
+				() => directAckCalls.length >= 2,
+				2000,
+				"voice_lock_insufficient_audio ack",
+			);
+			assert.equal(directAckCalls[1].accepted, true);
+			assert.equal(directAckCalls[1].error, null);
+			assert.equal(
+				hudDisplayCalls.length,
+				0,
+				"voice_lock_insufficient_audio MUST NEVER pop up /hud/display error card",
+			);
+			assert.equal(voiceLockNotices.length, 0);
+			assert.equal(manager.getVoiceLockStats().insufficientAudioCount, 1);
+
+			// 4. voice_utterance -> fail-closed voice_profile_not_found: emits notice + concise HUD line (never raw JSON)!
+			utteranceMode = "profile_missing";
+			pushDirectEvent({
+				kind: "voice_utterance",
+				request_id: "11111111-1111-4111-8111-111111111104",
+				binding_id: "direct-vl-1",
+				audio_b64: sampleWavB64,
+				sample_rate: 16000,
+			});
+			await waitUntil(
+				() => voiceLockNotices.length >= 1 && hudDisplayCalls.length >= 1,
+				2000,
+				"fail-closed voice_profile_not_found notice and HUD",
+			);
+			assert.equal(voiceLockNotices[0].code, "voice_profile_not_found");
+			assert.equal(voiceLockNotices[0].canOpenSettings, true);
+			assert.equal(
+				hudDisplayCalls[0].text.includes("{"),
+				false,
+				"HUD error status MUST NEVER display raw JSON",
+			);
+			assert.match(hudDisplayCalls[0].text, RE_VOICE_LOCK_LABEL);
+			assert.equal(manager.getVoiceLockStats().failClosedCount, 1);
+
+			// 5. computer:voice-sample IPC handler: trusted sender gate + start/stop/cancel + missing capability rejection.
+			const ipcHandlers = new Map();
+			const unregister = host.registerComputerHostIPC({
+				ipcMain: {
+					handle: (ch, fn) => ipcHandlers.set(ch, fn),
+					removeHandler: (ch) => ipcHandlers.delete(ch),
+				},
+				manager,
+				isAuthorizedSender: (ev) => ev?.trusted === true,
+			});
+			const sampleHandler = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.voiceSample,
+			);
+			assert.equal(
+				shared.COMPUTER_IPC_CHANNELS.voiceSample,
+				"computer:voice-sample",
+			);
+			assert.ok(sampleHandler, "computer:voice-sample IPC must be registered");
+
+			// Untrusted sender MUST be rejected.
+			await assert.rejects(
+				() => sampleHandler({ trusted: false }, { action: "start" }),
+				RE_NOT_AUTHORIZED,
+			);
+
+			// Start (clamps excessive maxDurationMs to 15000) -> Stop -> Cancel.
+			const started = await sampleHandler(
+				{ trusted: true },
+				{ action: "start", maxDurationMs: 99_999 },
+			);
+			assert.equal(started.ok, true);
+			assert.equal(started.recording, true);
+			assert.equal(started.sampleId, "sample-coreaudio-1");
+			assert.equal(voiceSampleCalls[0].max_duration_ms, 15_000);
+
+			const stopped = await sampleHandler(
+				{ trusted: true },
+				{ action: "stop", sampleId: started.sampleId },
+			);
+			assert.equal(stopped.ok, true);
+			assert.equal(stopped.recording, false);
+			assert.equal(stopped.audioB64, sampleWavB64);
+			assert.equal(stopped.sampleRate, 16000);
+			assert.equal(stopped.durationMs, 5400);
+			assert.equal(stopped.peakRms, 0.145);
+
+			const cancelled = await sampleHandler(
+				{ trusted: true },
+				{ action: "cancel", sampleId: started.sampleId },
+			);
+			assert.equal(cancelled.ok, true);
+			assert.equal(cancelled.cancelled, true);
+			assert.equal(voiceSampleCalls.length, 3);
+
+			// Missing "voice_sample" capability -> rejects cleanly with unsupported WITHOUT calling companion /voice/sample!
+			companionCapabilities = ["ax", "hud", "voice"];
+			await manager.refreshStatus();
+			const unsupported = await sampleHandler(
+				{ trusted: true },
+				{ action: "start" },
+			);
+			assert.equal(unsupported.ok, false);
+			assert.equal(unsupported.errorCode, "unsupported");
+			assert.equal(voiceSampleCalls.length, 3);
+
+			unregister();
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		await closeServer(companionServer);
+		await closeServer(backendServer);
+		cleanupHost();
 	}
 });

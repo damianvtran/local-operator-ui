@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "Microphone input level",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {Matched} ignored {Ignored} other {Ignored}} · Score {score} (threshold {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "Save voiceprint",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Loading privacy disclosure…} recording {Recording… {seconds} s} recorded {Recorded ({seconds} s)} saving {Saving voiceprint…} testing {Testing microphone…} other {Ready}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Loading privacy disclosure…} recording {Recording… {seconds} s} recorded {Recorded ({seconds} s)} saving {Saving voiceprint…} testing {Testing microphone…} other {Ready}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Add Computer.app mic sample",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Speak naturally for 5–8 seconds using the Computer.app microphone, then select Stop.",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "Grant Microphone permission to Local Operator Computer in System Settings, then try again.",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Could not record from Local Operator Computer. Check that the companion is running and try again."
 }

@@ -284,5 +284,29 @@
 			"status": "Status token: loading_consent, recording, recorded, saving, or testing.",
 			"seconds": "Formatted elapsed or recorded duration in seconds (e.g. 5.4)."
 		}
+	},
+	"ui.settings.speech.voice_lock.add_computer_sample": {
+		"role": "Secondary button in Settings → Speech → Voice Lock to record a calibration sample directly through the native Computer.app CoreAudio microphone pipeline",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 27 characters.",
+		"note": "Keep \"Computer.app\" intact as the macOS companion app name. Shown only when the native macOS companion reports the voice_sample capability."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": {
+		"role": "Helper instruction shown beneath the active Computer.app sample recording controls",
+		"tone": "Calm, concise instruction.",
+		"length": "One wrapping helper line inside the Voice Lock profile panel. English is 84 characters.",
+		"note": "Keep \"Computer.app\" intact and match the locale's Stop button label."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_permission": {
+		"role": "Inline warning alert shown when Computer.app microphone sample capture fails with permission_denied",
+		"tone": "Helpful, non-blaming guidance naming the exact macOS System Settings step.",
+		"length": "Alert sentence inside the Voice Lock card; wraps naturally. English is 90 characters.",
+		"note": "Keep \"Local Operator Computer\" intact as the companion app name."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_failed": {
+		"role": "Inline warning alert shown when Computer.app microphone sample capture fails unexpectedly",
+		"tone": "Neutral, actionable guidance.",
+		"length": "Alert sentence inside the Voice Lock card; wraps naturally. English is 97 characters.",
+		"note": "Keep \"Local Operator Computer\" intact as the companion app name."
 	}
 }

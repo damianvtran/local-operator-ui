@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "مائیکروفون ان پٹ لیول",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {مطابقت} ignored {نظرانداز} other {نظرانداز}} · اسکور {score} (حد {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "وائس پرنٹ محفوظ کریں",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {رازداری کا بیان لوڈ ہو رہا ہے…} recording {ریکارڈنگ… {seconds} سیکنڈ} recorded {ریکارڈ ہو گیا ({seconds} سیکنڈ)} saving {وائس پرنٹ محفوظ ہو رہا ہے…} testing {مائیکروفون کی جانچ ہو رہی ہے…} other {تیار}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {رازداری کا بیان لوڈ ہو رہا ہے…} recording {ریکارڈنگ… {seconds} سیکنڈ} recorded {ریکارڈ ہو گیا ({seconds} سیکنڈ)} saving {وائس پرنٹ محفوظ ہو رہا ہے…} testing {مائیکروفون کی جانچ ہو رہی ہے…} other {تیار}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Computer.app مائیک کا نمونہ شامل کریں",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Computer.app مائیکروفون سے 5–8 سیکنڈ تک قدرتی انداز میں بولیں، پھر روکیں منتخب کریں۔",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "System Settings میں Local Operator Computer کو مائیکروفون کی اجازت دیں، پھر دوبارہ کوشش کریں۔",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Local Operator Computer سے ریکارڈ نہیں ہو سکا۔ چیک کریں کہ کمپینین ایپ چل رہی ہے اور دوبارہ کوشش کریں۔"
 }

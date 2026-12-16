@@ -1,0 +1,42 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "5586cf725e46",
+	"instance": "5586cf725e46-voice-common-fr",
+	"date": "2026-12-16",
+	"locale": "fr",
+	"namespace": "ui.common.speech",
+	"base": "10b3d364396f2e1c95f0fd0255de6edf03e09829",
+	"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+	"audited_keys": [
+		"ui.common.speech.voice_lock.error_consent_needed",
+		"ui.common.speech.voice_lock.error_unsupported_provider",
+		"ui.common.speech.voice_lock.open_settings"
+	],
+	"sha256": {
+		"en": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+		"fr": "359614fed793ab104210117b1248b875cfe5cb06ee0291b4cbfe4a8c7b35337e"
+	},
+	"context_sha256": "fe993efd71c3cac6265ae4ad2dcc750fe8151dd5223d5b29eb0c4d29e1f3d5bc",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226",
+	"checks": [
+		"English source and context, register, meaning and product names",
+		"ICU literal render, key parity, Unicode and punctuation",
+		"Exact Speech voicing sidebar label"
+	],
+	"status": "passed",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.common.speech.voice_lock.error_consent_needed",
+			"current": "Voice Lock nécessite un consentement de confidentialité à jour. Consultez-le et confirmez dans Paramètres → Voix de l’assistant.",
+			"problem": "The nominal phrase is stiff; naming the notice makes the object of consent clearer.",
+			"replacement": "Pour utiliser Voice Lock, vous devez accepter la dernière version de la notice de confidentialité. Consultez-la et confirmez votre accord dans Paramètres → Voix de l’assistant."
+		}
+	]
+}

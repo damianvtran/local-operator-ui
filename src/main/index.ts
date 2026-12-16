@@ -4420,6 +4420,14 @@ app
 					);
 				}
 			},
+			onVoiceLockNotice: (notice) => {
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.voiceLockNotice,
+						notice,
+					);
+				}
+			},
 		});
 		registerComputerHostIPC({
 			ipcMain,

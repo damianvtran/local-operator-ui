@@ -31,6 +31,7 @@ public enum ComputerProtocol {
         "permissions_guide",
         "hud",
         "voice",
+        "voice_sample",
         "cursor",
     ]
 }
@@ -2123,6 +2124,117 @@ public struct VoiceToggleResult: Codable, Equatable, Sendable {
     public init(enabled: Bool, sessionId: String) {
         self.enabled = enabled
         self.sessionId = sessionId
+    }
+}
+
+public enum VoiceSampleAction: String, Codable, Equatable, Sendable {
+    case start
+    case stop
+    case cancel
+}
+
+public struct VoiceSampleParams: Codable, Equatable, Sendable {
+    public static let minMaxDurationMs: Int = 3_000
+    public static let maxMaxDurationMs: Int = 15_000
+    public static let defaultMaxDurationMs: Int = 10_000
+
+    public let action: VoiceSampleAction
+    public let sampleId: String?
+    public let maxDurationMs: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case sampleId = "sample_id"
+        case maxDurationMs = "max_duration_ms"
+    }
+
+    public var clampedMaxDurationMs: Int {
+        let raw = maxDurationMs ?? Self.defaultMaxDurationMs
+        return Swift.max(Self.minMaxDurationMs, Swift.min(Self.maxMaxDurationMs, raw))
+    }
+
+    public init(action: VoiceSampleAction, sampleId: String? = nil, maxDurationMs: Int? = nil) {
+        self.action = action
+        self.sampleId = sampleId
+        if let maxDurationMs {
+            self.maxDurationMs = Swift.max(Self.minMaxDurationMs, Swift.min(Self.maxMaxDurationMs, maxDurationMs))
+        } else {
+            self.maxDurationMs = nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/voice/sample params must be a JSON object.")
+        }
+        let allowed: Set<String> = ["action", "sample_id", "max_duration_ms"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawAction) = dict["action"],
+              let parsedAction = VoiceSampleAction(rawValue: rawAction)
+        else {
+            throw RequestValidationError.invalidParams("/voice/sample 'action' must be one of: start, stop, cancel.")
+        }
+        self.action = parsedAction
+
+        if let sampleVal = dict["sample_id"], sampleVal != .null {
+            guard case let .string(sid) = sampleVal, !sid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw RequestValidationError.invalidParams("/voice/sample 'sample_id' must be a non-empty string.")
+            }
+            self.sampleId = sid
+        } else {
+            self.sampleId = nil
+        }
+
+        if let durVal = dict["max_duration_ms"], durVal != .null {
+            guard case let .int(v) = durVal, v > 0 else {
+                throw RequestValidationError.invalidParams("/voice/sample 'max_duration_ms' must be a positive integer.")
+            }
+            let clamped = Swift.max(Int64(Self.minMaxDurationMs), Swift.min(Int64(Self.maxMaxDurationMs), v))
+            self.maxDurationMs = Int(clamped)
+        } else {
+            self.maxDurationMs = nil
+        }
+    }
+}
+
+public struct VoiceSampleResult: Codable, Equatable, Sendable {
+    public let recording: Bool
+    public let sampleId: String?
+    public let cancelled: Bool?
+    public let audioB64: String?
+    public let sampleRate: Int?
+    public let durationMs: Int?
+    public let peakRms: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case recording
+        case sampleId = "sample_id"
+        case cancelled
+        case audioB64 = "audio_b64"
+        case sampleRate = "sample_rate"
+        case durationMs = "duration_ms"
+        case peakRms = "peak_rms"
+    }
+
+    public init(
+        recording: Bool,
+        sampleId: String? = nil,
+        cancelled: Bool? = nil,
+        audioB64: String? = nil,
+        sampleRate: Int? = nil,
+        durationMs: Int? = nil,
+        peakRms: Double? = nil
+    ) {
+        self.recording = recording
+        self.sampleId = sampleId
+        self.cancelled = cancelled
+        self.audioB64 = audioB64
+        self.sampleRate = sampleRate
+        self.durationMs = durationMs
+        self.peakRms = peakRms
     }
 }
 

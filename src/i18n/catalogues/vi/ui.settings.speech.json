@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "Mức tín hiệu micro",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {Khớp} ignored {Bỏ qua} other {Bỏ qua}} · Điểm {score} (ngưỡng {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "Lưu vân giọng nói",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Đang tải thông báo quyền riêng tư…} recording {Đang ghi âm… {seconds} giây} recorded {Đã ghi âm ({seconds} giây)} saving {Đang lưu vân giọng nói…} testing {Đang kiểm tra micro…} other {Sẵn sàng}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Đang tải thông báo quyền riêng tư…} recording {Đang ghi âm… {seconds} giây} recorded {Đã ghi âm ({seconds} giây)} saving {Đang lưu vân giọng nói…} testing {Đang kiểm tra micro…} other {Sẵn sàng}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Thêm mẫu micro Computer.app",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Nói tự nhiên trong 5–8 giây bằng micro của Computer.app, rồi chọn Dừng.",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "Cấp quyền Micrô cho Local Operator Computer trong Cài đặt hệ thống rồi thử lại.",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Không thể ghi âm từ Local Operator Computer. Kiểm tra xem ứng dụng đồng hành có đang chạy không rồi thử lại."
 }

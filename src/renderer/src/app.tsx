@@ -136,6 +136,7 @@ import {
 	preloadWhenIdle,
 	preloadableImport,
 } from "@shared/utils/preloadable-import";
+import { showWarningToast } from "@shared/utils/toast-manager";
 
 // The other five routes are split out so a cold start neither downloads nor
 // parses them. They export named components rather than defaults, so each
@@ -723,15 +724,62 @@ const App: FC = () => {
 
 	/*
 	 * Local Operator Computer menu actions (Settings › Shortcuts reachable from
-	 * the app menu even when no global shortcut is opted in — U1).
+	 * the app menu even when no global shortcut is opted in — U1) and fail-closed
+	 * Voice Lock notices with a 1-click jump to Settings › Speech.
 	 */
 	useEffect(() => {
-		const unsubscribe = window.api?.computer?.onMenuAction?.((action) => {
+		const unsubscribeMenu = window.api?.computer?.onMenuAction?.((action) => {
 			if (action === "shortcuts" || action === "permissions") {
 				openSettings({ panel: "shortcuts" });
+			} else if (action === "voice-lock") {
+				openSettings({ panel: "voice" });
 			}
 		});
-		return () => unsubscribe?.();
+		const unsubscribeVoiceLock = window.api?.computer?.onVoiceLockNotice?.(
+			(notice) => {
+				const message = (() => {
+					switch (notice.code) {
+						case "voice_profile_not_found":
+						case "voice_profile_recalibration_required":
+							return t("ui.common.speech.voice_lock.error_profile_needed");
+						case "personal_auth_required":
+							return t("ui.common.speech.voice_lock.error_personal_auth");
+						case "consent_required":
+						case "consent_version_stale":
+							return t("ui.common.speech.voice_lock.error_consent_needed");
+						case "isolation_unavailable":
+							return t("ui.common.speech.voice_lock.error_unavailable");
+						case "isolation_unacknowledged":
+							return t("ui.common.speech.voice_lock.error_unacknowledged");
+						case "speaker_isolation_unsupported_provider":
+						case "speaker_isolation_unsupported_model":
+							return t(
+								"ui.common.speech.voice_lock.error_unsupported_provider",
+							);
+						default:
+							return (
+								notice.message ||
+								t("ui.common.speech.voice_lock.error_unavailable")
+							);
+					}
+				})();
+				showWarningToast(message, {
+					id: `computer-voice-lock-${notice.code}`,
+					...(notice.canOpenSettings
+						? {
+								action: {
+									label: t("ui.common.speech.voice_lock.open_settings"),
+									onClick: () => openSettings({ panel: "voice" }),
+								},
+							}
+						: {}),
+				});
+			},
+		);
+		return () => {
+			unsubscribeMenu?.();
+			unsubscribeVoiceLock?.();
+		};
 	}, []);
 
 	/*

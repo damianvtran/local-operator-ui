@@ -53,6 +53,10 @@ import {
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
 	type ComputerVoiceLatencyMetrics,
+	type ComputerVoiceLockIgnoredReason,
+	type ComputerVoiceLockNotice,
+	type ComputerVoiceSampleRequest,
+	type ComputerVoiceSampleResponse,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
@@ -970,12 +974,61 @@ export function readHostDiscoveryRecord(
 	}
 }
 
+export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
+	"voice_profile_not_found",
+	"voice_profile_recalibration_required",
+	"personal_auth_required",
+	"consent_required",
+	"consent_version_stale",
+	"isolation_unavailable",
+	"isolation_unacknowledged",
+	"speaker_isolation_unsupported_provider",
+	"speaker_isolation_unsupported_model",
+]);
+
+export interface ComputerVoiceLockStats {
+	filteredCount: number;
+	insufficientAudioCount: number;
+	failClosedCount: number;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Concise single-line HUD/notice status for Voice Lock fail-closed errors
+ * (never leaks raw JSON envelopes onto the pill HUD; renderer localizes by `code`).
+ */
+function formatVoiceLockFailClosedStatus(code: string): string {
+	switch (code) {
+		case "voice_profile_not_found":
+		case "voice_profile_recalibration_required":
+			return "Voice Lock requires calibration in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "personal_auth_required":
+			return "Voice Lock requires a personal Radient sign-in."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "consent_required":
+		case "consent_version_stale":
+			return "Voice Lock needs updated consent in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "isolation_unavailable":
+			return "Voice Lock is temporarily unavailable."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "isolation_unacknowledged":
+			return "Voice Lock could not verify speaker filtering."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "speaker_isolation_unsupported_provider":
+		case "speaker_isolation_unsupported_model":
+			return "Voice Lock is not supported by the active speech provider."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		default:
+			return "Voice Lock blocked dictation — check Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+	}
+}
+
 export interface ComputerVoiceDispatchMetrics {
 	seq: number;
 	kind: "voice_onset" | "voice_utterance";
 	queueToHostMs: number | null;
 	hostToDispatchMs: number | null;
 	voiceMetrics: ComputerVoiceLatencyMetrics | null;
+	voiceLockStats?: ComputerVoiceLockStats;
 }
 
 export interface ComputerHostManagerOptions {
@@ -1001,9 +1054,10 @@ export interface ComputerHostManagerOptions {
 		warn: (msg: string) => void;
 		error: (msg: string, err?: unknown) => void;
 	};
-	/** Push callback to broadcast status/shortcut changes to the main window. */
+	/** Push callback to broadcast status/shortcut/Voice Lock notices to the main window. */
 	onStatusChange?: (status: ComputerCompanionStatus) => void;
 	onShortcutChange?: (state: ComputerShortcutState) => void;
+	onVoiceLockNotice?: (notice: ComputerVoiceLockNotice) => void;
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
@@ -1048,6 +1102,9 @@ export class ComputerHostManager {
 	};
 	private readonly onStatusChange?: (status: ComputerCompanionStatus) => void;
 	private readonly onShortcutChange?: (state: ComputerShortcutState) => void;
+	private readonly onVoiceLockNotice?: (
+		notice: ComputerVoiceLockNotice,
+	) => void;
 	private readonly execRunner: ExecRunner;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
@@ -1074,6 +1131,11 @@ export class ComputerHostManager {
 	private lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
 	private lastVoicePrewarmAtMs = 0;
 	private lastVoiceDispatchMetrics: ComputerVoiceDispatchMetrics | null = null;
+	private voiceLockStats: ComputerVoiceLockStats = {
+		filteredCount: 0,
+		insufficientAudioCount: 0,
+		failClosedCount: 0,
+	};
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
 	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
@@ -1111,6 +1173,7 @@ export class ComputerHostManager {
 		};
 		this.onStatusChange = options.onStatusChange;
 		this.onShortcutChange = options.onShortcutChange;
+		this.onVoiceLockNotice = options.onVoiceLockNotice;
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -2361,6 +2424,95 @@ export class ComputerHostManager {
 		};
 	}
 
+	/** Returns numeric-only Voice Lock filter/abstain/fail-closed counters (never audio or transcripts). */
+	getVoiceLockStats(): ComputerVoiceLockStats {
+		return { ...this.voiceLockStats };
+	}
+
+	/**
+	 * Drives bounded, memory-only native CoreAudio (`AUVoiceIO`) calibration sample
+	 * capture on the macOS companion (`POST /voice/sample`). Strictly gated to trusted
+	 * main-frame IPC and fails cleanly with `unsupported` when unavailable.
+	 */
+	async captureVoiceSample(
+		req: ComputerVoiceSampleRequest,
+	): Promise<ComputerVoiceSampleResponse> {
+		const action = req?.action;
+		if (action !== "start" && action !== "stop" && action !== "cancel") {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: "invalid_action",
+				message: "Voice sample action must be start, stop, or cancel.", // i18n: ignore main-process diagnostic
+			};
+		}
+
+		let status = this.lastStatus;
+		if (!status.running || !status.capabilities.includes("voice_sample")) {
+			status = await this.refreshStatus().catch(() => this.lastStatus);
+		}
+		if (!status.running || !status.capabilities.includes("voice_sample")) {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: "unsupported",
+				message: "Computer.app microphone sample capture is not available.", // i18n: ignore main-process diagnostic
+			};
+		}
+
+		const payload: Record<string, unknown> = { action };
+		if (typeof req.sampleId === "string" && req.sampleId.trim().length > 0) {
+			payload.sample_id = req.sampleId.trim();
+		}
+		if (
+			action === "start" &&
+			typeof req.maxDurationMs === "number" &&
+			Number.isFinite(req.maxDurationMs)
+		) {
+			payload.max_duration_ms = Math.max(
+				3_000,
+				Math.min(15_000, Math.round(req.maxDurationMs)),
+			);
+		}
+
+		const res = await this.postDirectControl<{
+			recording?: boolean;
+			sample_id?: string | null;
+			cancelled?: boolean;
+			audio_b64?: string | null;
+			sample_rate?: number | null;
+			duration_ms?: number | null;
+			peak_rms?: number | null;
+		}>("/voice/sample", payload);
+
+		if (!res.ok) {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: res.code,
+				message: res.message,
+			};
+		}
+
+		return {
+			ok: true,
+			recording: Boolean(res.result.recording),
+			sampleId: res.result.sample_id ?? null,
+			cancelled: Boolean(res.result.cancelled),
+			audioB64: res.result.audio_b64 ?? null,
+			sampleRate:
+				typeof res.result.sample_rate === "number"
+					? res.result.sample_rate
+					: null,
+			durationMs:
+				typeof res.result.duration_ms === "number"
+					? res.result.duration_ms
+					: null,
+			peakRms:
+				typeof res.result.peak_rms === "number" ? res.result.peak_rms : null,
+		};
+	}
+
 	async toggleVoice(
 		req: ComputerVoiceToggleRequest,
 	): Promise<ComputerVoiceToggleResponse> {
@@ -2716,6 +2868,7 @@ export class ComputerHostManager {
 					? metrics.hostToDispatchMs
 					: null,
 			voiceMetrics: sanitizeVoiceMetrics(metrics.voiceMetrics),
+			voiceLockStats: { ...this.voiceLockStats },
 		};
 		this.lastVoiceDispatchMetrics = safeMetrics;
 		this.log.info(
@@ -2724,6 +2877,7 @@ export class ComputerHostManager {
 				queueToHostMs: safeMetrics.queueToHostMs,
 				hostToDispatchMs: safeMetrics.hostToDispatchMs,
 				voiceMetrics: safeMetrics.voiceMetrics,
+				voiceLockStats: safeMetrics.voiceLockStats,
 			})}`,
 		);
 		try {
@@ -3433,6 +3587,57 @@ export class ComputerHostManager {
 					);
 					if (!this.isDirectTaskActive(bindingId, task)) return;
 
+					// Silent bystander rejection & quiet short-clip abstention: ack cleanly,
+					// NEVER pop up the response HUD error card, and keep Continuous Listening armed.
+					if (relayRes.ignoredReason === "voice_lock_filtered") {
+						this.voiceLockStats.filteredCount += 1;
+						this.log.info(
+							`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
+						);
+						await this.ackDirectEvent(ackId, true, null, null);
+						return;
+					}
+					if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
+						this.voiceLockStats.insufficientAudioCount += 1;
+						this.log.info(
+							`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+						);
+						await this.ackDirectEvent(ackId, true, null, null);
+						return;
+					}
+
+					// Fail-closed Voice Lock configuration/availability refusal: notify main window
+					// with a 1-click jump to Settings › Speech and show a concise status line on HUD.
+					if (
+						!relayRes.ok &&
+						relayRes.errorCode &&
+						VOICE_LOCK_FAIL_CLOSED_CODES.has(relayRes.errorCode)
+					) {
+						this.voiceLockStats.failClosedCount += 1;
+						const statusLine = formatVoiceLockFailClosedStatus(
+							relayRes.errorCode,
+						);
+						try {
+							this.onVoiceLockNotice?.({
+								code: relayRes.errorCode,
+								message: statusLine,
+								canOpenSettings: true,
+							});
+						} catch {
+							// Renderer notice delivery failure never blocks ack or HUD feedback.
+						}
+						await this.ackDirectEvent(ackId, false, statusLine, null);
+						if (this.isDirectTaskActive(bindingId, task)) {
+							await this.displayHud(
+								bindingId,
+								randomUUID(),
+								statusLine,
+								requestId,
+							).catch(() => {});
+						}
+						return;
+					}
+
 					// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`
 					// — NEVER display the user's own transcript as the assistant answer on `/hud/display`!
 					await this.ackDirectEvent(
@@ -3674,30 +3879,64 @@ export class ComputerHostManager {
 					: AbortSignal.timeout(15_000),
 			});
 			const body = (await res.json().catch(() => ({}))) as {
-				result?: { text?: string; admission?: unknown };
+				result?: {
+					text?: string;
+					admission?: unknown;
+					speaker_isolation?: Record<string, unknown> | null;
+				};
 				text?: string;
 				admission?: unknown;
-				detail?: { code?: string; message?: string } | string;
+				speaker_isolation?: Record<string, unknown> | null;
+				detail?:
+					| {
+							code?: string;
+							message?: string;
+							speaker_isolation?: Record<string, unknown> | null;
+					  }
+					| string;
 			};
 			if (res.ok) {
-				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission } }`.
+				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission, speaker_isolation } }`.
 				const data =
 					body.result && typeof body.result === "object" ? body.result : body;
+				const speakerIsolation = isPlainRecord(data.speaker_isolation)
+					? data.speaker_isolation
+					: null;
 				return {
 					ok: true,
 					status: res.status,
 					text: data.text ?? trimmed,
 					admission: data.admission,
+					...(speakerIsolation ? { speakerIsolation } : {}),
 				};
 			}
 			const detailObj =
 				typeof body.detail === "object" && body.detail !== null
 					? body.detail
 					: null;
+			const errorCode =
+				typeof detailObj?.code === "string" && detailObj.code.trim().length > 0
+					? detailObj.code.trim()
+					: `http_${res.status}`;
+			const speakerIsolation = isPlainRecord(detailObj?.speaker_isolation)
+				? detailObj.speaker_isolation
+				: isPlainRecord(body.speaker_isolation)
+					? body.speaker_isolation
+					: null;
+			let ignoredReason: ComputerVoiceLockIgnoredReason | undefined;
+			if (
+				res.status === 422 &&
+				(errorCode === "voice_lock_filtered" ||
+					errorCode === "voice_lock_insufficient_audio")
+			) {
+				ignoredReason = errorCode;
+			}
 			return {
 				ok: false,
 				status: res.status,
-				errorCode: detailObj?.code ?? `http_${res.status}`,
+				...(ignoredReason ? { ignoredReason } : {}),
+				...(speakerIsolation ? { speakerIsolation } : {}),
+				errorCode,
 				message:
 					detailObj?.message ??
 					(typeof body.detail === "string"
@@ -3871,6 +4110,7 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.permissionsGuide,
 		COMPUTER_IPC_CHANNELS.approveAndGuide,
 		COMPUTER_IPC_CHANNELS.voiceToggle,
+		COMPUTER_IPC_CHANNELS.voiceSample,
 		COMPUTER_IPC_CHANNELS.hudShow,
 		COMPUTER_IPC_CHANNELS.hudHide,
 		COMPUTER_IPC_CHANNELS.hudDisplay,
@@ -3933,6 +4173,13 @@ export function registerComputerHostIPC(options: {
 		async (event, req: ComputerVoiceToggleRequest) => {
 			assertTrusted(event);
 			return await manager.toggleVoice(req);
+		},
+	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.voiceSample,
+		async (event, req: ComputerVoiceSampleRequest) => {
+			assertTrusted(event);
+			return await manager.captureVoiceSample(req);
 		},
 	);
 	ipcMain.handle(

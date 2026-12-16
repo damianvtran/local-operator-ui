@@ -33,7 +33,10 @@
  * reading this folder's source.
  */
 
-import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
+import {
+	navigateOrOpenSettings,
+	openSettings,
+} from "@features/settings/settings-dialog-store";
 import {
 	desktopMedia,
 	desktopResult,
@@ -410,6 +413,44 @@ export type VoiceTakeOutcome =
 			detail?: string;
 	  };
 
+/**
+ * Localized sentence for a fail-closed Voice Lock setup/auth/provider refusal,
+ * or null for non-Voice-Lock codes (including silent drop codes handled above).
+ */
+export function voiceLockRefusalMessage(
+	code: string | undefined,
+): string | null {
+	switch (code) {
+		case "voice_profile_not_found":
+		case "voice_profile_recalibration_required":
+			return t("ui.common.speech.voice_lock.error_profile_needed");
+		case "personal_auth_required":
+			return t("ui.common.speech.voice_lock.error_personal_auth");
+		case "consent_required":
+		case "consent_version_stale":
+			return t("ui.common.speech.voice_lock.error_consent_needed");
+		case "isolation_unavailable":
+			return t("ui.common.speech.voice_lock.error_unavailable");
+		case "isolation_unacknowledged":
+			return t("ui.common.speech.voice_lock.error_unacknowledged");
+		case "speaker_isolation_unsupported_provider":
+		case "speaker_isolation_unsupported_model":
+			return t("ui.common.speech.voice_lock.error_unsupported_provider");
+		default:
+			return null;
+	}
+}
+
+function showVoiceLockRefusalToast(code: string, message: string): void {
+	showWarningToast(message, {
+		id: `voice-lock-refusal:${code}`, // i18n: ignore toast deduplication id, never rendered
+		action: {
+			label: t("ui.common.speech.voice_lock.open_settings"),
+			onClick: () => openSettings({ panel: "voice" }),
+		},
+	});
+}
+
 /** The sentence a refused take owes the reader, per voice code. */
 function utteranceFailure(result: DesktopMediaResponse): string {
 	if (result.kind === "error" && result.voiceCode === "voice_not_enabled")
@@ -418,6 +459,17 @@ function utteranceFailure(result: DesktopMediaResponse): string {
 		return t("ui.chat.voice.card_pending");
 	if (result.kind === "error" && result.voiceCode === "empty_transcript")
 		return t("ui.chat.voice.empty_transcript");
+	if (result.kind === "error" && result.voiceCode === "voice_lock_filtered")
+		return t("ui.common.speech.voice_lock.no_target_speech");
+	if (
+		result.kind === "error" &&
+		result.voiceCode === "voice_lock_insufficient_audio"
+	)
+		return t("ui.common.speech.voice_lock.insufficient_audio");
+	if (result.kind === "error") {
+		const voiceLock = voiceLockRefusalMessage(result.voiceCode);
+		if (voiceLock !== null) return voiceLock;
+	}
 	return t("ui.chat.voice.utterance_failed", {
 		reason: mediaError(result).message,
 	});
@@ -507,10 +559,23 @@ export async function sendVoiceTake(text: string): Promise<VoiceTakeOutcome> {
 	const code =
 		result.kind === "error" ? (result.voiceCode ?? "failed") : "failed";
 	const sentence = utteranceFailure(result);
+	const voiceLockMessage = voiceLockRefusalMessage(code);
 	if (code === "approval_pending") {
 		// The card is on screen and blocking; the take changed nothing (V7, V13).
 		settleExchange(sessionId);
 		showCardToast(sessionId, sentence);
+	} else if (
+		code === "voice_lock_filtered" ||
+		code === "voice_lock_insufficient_audio"
+	) {
+		// Bystander speech or sub-threshold blip dropped silently by Voice Lock —
+		// settle cleanly with zero toast and keep listening.
+		settleExchange(sessionId);
+	} else if (voiceLockMessage !== null) {
+		// Fail-closed Voice Lock setup/auth/availability refusal: show actionable
+		// localized notice with a 1-click jump to Settings › Speech.
+		useVoiceStore.getState().setExchange("error", sessionId, "not_sent");
+		showVoiceLockRefusalToast(code, voiceLockMessage);
 	} else if (code === "empty_transcript") {
 		settleExchange(sessionId);
 		showInfoToast(sentence);
@@ -600,11 +665,23 @@ export function applyByokMessage(message: unknown): void {
 		showErrorToast(words);
 		return;
 	}
+	const voiceLockMessage = voiceLockRefusalMessage(value.code);
+	if (voiceLockMessage !== null) {
+		store.setExchange("error", sessionId, "not_sent");
+		showVoiceLockRefusalToast(value.code ?? "voice_lock", voiceLockMessage);
+		return;
+	}
 	switch (value.code) {
 		case "approval_pending":
 			// The card is on screen and blocking; the take changed nothing (V7, V13).
 			settleExchange(sessionId);
 			showCardToast(sessionId, t("ui.chat.voice.card_pending"));
+			return;
+		case "voice_lock_filtered":
+		case "voice_lock_insufficient_audio":
+			// Bystander speech or sub-threshold blip dropped silently by Voice Lock —
+			// keep Voice Mode listening cleanly with zero toast.
+			settleExchange(sessionId);
 			return;
 		case "empty_transcript":
 			settleExchange(sessionId);
@@ -644,7 +721,14 @@ async function onRigTake(take: { taskId: string; text: string }) {
 	 */
 	const spoken =
 		!outcome.ok &&
-		!["echo", "cancelled", "closed", "paused"].includes(outcome.code);
+		![
+			"echo",
+			"cancelled",
+			"closed",
+			"paused",
+			"voice_lock_filtered",
+			"voice_lock_insufficient_audio",
+		].includes(outcome.code);
 	if (spoken) markPhraseSpoken();
 	await bridge()?.result(
 		outcome.ok

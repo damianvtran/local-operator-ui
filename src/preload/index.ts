@@ -64,6 +64,9 @@ import {
 	type ComputerPermissionGuideResponse,
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
+	type ComputerVoiceLockNotice,
+	type ComputerVoiceSampleRequest,
+	type ComputerVoiceSampleResponse,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
@@ -2148,6 +2151,36 @@ const api = {
 			request: ComputerVoiceToggleRequest,
 		): Promise<ComputerVoiceToggleResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceToggle, request),
+		voiceSample: (
+			request: ComputerVoiceSampleRequest,
+		): Promise<ComputerVoiceSampleResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceSample, request),
+		onVoiceLockNotice: (
+			callback: (notice: ComputerVoiceLockNotice) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, notice: unknown) => {
+				if (
+					notice !== null &&
+					typeof notice === "object" &&
+					typeof (notice as ComputerVoiceLockNotice).code === "string" &&
+					typeof (notice as ComputerVoiceLockNotice).message === "string"
+				) {
+					callback({
+						code: (notice as ComputerVoiceLockNotice).code,
+						message: (notice as ComputerVoiceLockNotice).message,
+						canOpenSettings: Boolean(
+							(notice as ComputerVoiceLockNotice).canOpenSettings,
+						),
+					});
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.voiceLockNotice, handler);
+			return () =>
+				ipcRenderer.removeListener(
+					COMPUTER_IPC_CHANNELS.voiceLockNotice,
+					handler,
+				);
+		},
 		showHud: (bindingId: string): Promise<{ visible: boolean }> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudShow, bindingId),
 		hideHud: (bindingId: string): Promise<{ visible: boolean }> =>
@@ -2171,7 +2204,8 @@ const api = {
 				if (
 					action === "open-pill" ||
 					action === "permissions" ||
-					action === "shortcuts"
+					action === "shortcuts" ||
+					action === "voice-lock"
 				) {
 					callback(action);
 				}
