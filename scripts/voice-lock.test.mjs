@@ -111,8 +111,18 @@ const rendererBundle = await build({
 				voiceLockConfigFromSettings,
 				voiceLockFailureMessage,
 			} from "./src/renderer/src/shared/lib/voice-lock-dictation";
+			export {
+				createSpeechDetector,
+				encodePcm16Wav,
+				evaluateLocalClipQuality,
+				resampleMonoPcm,
+				startGuidedVoiceCapture,
+			} from "./src/renderer/src/shared/lib/voice-lock-recorder";
 			export { VoiceLockCard } from "./src/renderer/src/features/settings/components/voice-lock-card";
-			export { VoiceLockCalibrationModal } from "./src/renderer/src/features/settings/components/voice-lock-calibration-modal";
+			export {
+				VoiceLockCalibrationModal,
+				resolveEnrollmentErrorCode,
+			} from "./src/renderer/src/features/settings/components/voice-lock-calibration-modal";
 			export { useDraftDictation } from "./src/renderer/src/shared/hooks/use-draft-dictation";
 			export {
 				getVoiceLockConfig,
@@ -196,8 +206,13 @@ const {
 	VOICE_LOCK_SETTING_KEYS,
 	evaluateTranscriptionVoiceLock,
 	voiceLockConfigFromSettings,
+	createSpeechDetector,
+	encodePcm16Wav,
+	evaluateLocalClipQuality,
+	resampleMonoPcm,
 	VoiceLockCard,
 	VoiceLockCalibrationModal,
+	resolveEnrollmentErrorCode,
 	useDraftDictation,
 	getVoiceLockConfig,
 	resetVoiceLockConfigForTest,
@@ -1293,6 +1308,8 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 						settings: currentSettings,
 						hasRadientSession: true,
 						onSettingsChanged: async () => {},
+						modalStepAdvanceDelayMs: 0,
+						modalRetryRearmDelayMs: 0,
 					}),
 				),
 			);
@@ -1301,13 +1318,13 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	};
 	await renderCard();
 
-	// Mode selector binds to stt.voice_lock.mode
-	const firstSpeakerInput = container.querySelector(
-		'[data-voice-lock-mode-option="first_speaker"] input[type="radio"]',
+	// Mode selector binds to stt.voice_lock.mode (segmented radio buttons)
+	const firstSpeakerBtn = container.querySelector(
+		'[data-voice-lock-mode-option="first_speaker"]',
 	);
-	assert.ok(firstSpeakerInput);
+	assert.ok(firstSpeakerBtn);
 	await act(async () => {
-		firstSpeakerInput.click();
+		firstSpeakerBtn.click();
 	});
 	await flush();
 	await renderCard();
@@ -1316,7 +1333,7 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		value: "first_speaker",
 	});
 
-	// Sensitivity binds to stt.voice_lock.sensitivity
+	// Sensitivity binds to stt.voice_lock.sensitivity (visible once mode !== "off")
 	const strictBtn = container.querySelector(
 		'[data-voice-lock-sensitivity="strict"]',
 	);
@@ -1331,7 +1348,15 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		value: "strict",
 	});
 
-	// Fail-mode toggle binds to stt.voice_lock.fail_mode
+	// Fail-mode toggle inside Advanced options disclosure binds to stt.voice_lock.fail_mode
+	const advancedToggle = container.querySelector(
+		"[data-voice-lock-advanced-toggle]",
+	);
+	assert.ok(advancedToggle, "Advanced options disclosure toggle rendered");
+	await act(async () => {
+		advancedToggle.click();
+	});
+	await flush();
 	const degradedInput = container.querySelector(
 		'[data-voice-lock-fail-mode="degraded_passthrough"] input[type="radio"]',
 	);
@@ -1346,7 +1371,7 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		value: "degraded_passthrough",
 	});
 
-	// Open 2-step calibration modal -> fetches server consent and displays exact disclosure text
+	// Open 2-step guided walkthrough modal -> fetches server consent without touching mic
 	const calibrateBtn = container.querySelector("[data-voice-lock-calibrate]");
 	assert.ok(calibrateBtn);
 	await act(async () => {
@@ -1354,8 +1379,27 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	});
 	await flush();
 
+	assert.equal(
+		mic.constraintsSeen.length,
+		0,
+		"B4: getUserMedia MUST NOT be called before explicit consent + CTA click",
+	);
+
 	const disclosureEl = document.body.querySelector("[data-voice-lock-consent]");
 	assert.ok(disclosureEl, "server disclosure box is rendered");
+	assert.ok(
+		disclosureEl.textContent.includes(FULL_CONSENT.disclosure.summary),
+		"verbatim disclosure summary visible immediately",
+	);
+	// Expand Disclosure to inspect all 5 remaining verbatim server clauses
+	const termsToggle = document.body.querySelector(
+		"[data-voice-lock-consent-details] button",
+	);
+	assert.ok(termsToggle, "consent terms disclosure trigger rendered");
+	await act(async () => {
+		termsToggle.click();
+	});
+	await flush();
 	assert.ok(
 		disclosureEl.textContent.includes("SERVER_STORAGE_DISCLOSURE_EXACT"),
 	);
@@ -1364,13 +1408,14 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	);
 	assert.ok(disclosureEl.textContent.includes("SERVER_VENDOR_RETENTION_EXACT"));
 
-	// Step 1 record button is disabled before explicit consent opt-in
-	const step1Btn = document.body.querySelector(
-		"[data-voice-lock-record-step1]",
+	// Continue CTA stays disabled until explicit consent opt-in
+	const continueBtn = document.body.querySelector(
+		"[data-voice-lock-consent-continue]",
 	);
-	assert.equal(step1Btn.disabled, true);
+	assert.ok(continueBtn);
+	assert.equal(continueBtn.disabled, true);
 
-	// Accept consent checkbox
+	// Accept consent checkbox -> Continue CTA enables, still 0 getUserMedia calls
 	const checkbox = document.body.querySelector(
 		"[data-voice-lock-consent-checkbox]",
 	);
@@ -1379,50 +1424,58 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		checkbox.click();
 	});
 	await flush();
-	assert.equal(step1Btn.disabled, false);
-
-	// Record Step 1 (start -> stop): D5 requires BOTH Step 1 and Step 2 for enrollment!
-	const step2Btn = document.body.querySelector(
-		"[data-voice-lock-record-step2]",
-	);
-	// D9: Step 1 and Step 2 buttons carry distinct accessible names.
-	assert.notEqual(
-		step1Btn.getAttribute("aria-label"),
-		step2Btn.getAttribute("aria-label"),
-	);
-	await act(async () => {
-		step1Btn.click();
-	});
-	await flush();
-	await act(async () => {
-		step1Btn.click();
-	});
-	await flush();
-
-	const submitBtn = document.body.querySelector("[data-voice-lock-submit]");
+	assert.equal(continueBtn.disabled, false);
 	assert.equal(
-		submitBtn.disabled,
-		true,
-		"D5: Save stays disabled until Step 2 is also recorded",
+		mic.constraintsSeen.length,
+		0,
+		"B4: checking consent alone does not open mic before clicking start CTA",
 	);
 
-	// Record Step 2 (start -> stop)
-	assert.equal(step2Btn.disabled, false);
+	// Click "Agree and start listening" -> enters Step 1 and acquires mic
 	await act(async () => {
-		step2Btn.click();
+		continueBtn.click();
 	});
 	await flush();
-	await act(async () => {
-		step2Btn.click();
-	});
-	await flush();
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"step1",
+	);
+	assert.ok(
+		document.body.querySelector("[data-voice-lock-waveform]"),
+		"live waveform rendered on Step 1",
+	);
+	assert.ok(
+		document.body
+			.querySelector("[data-voice-lock-phrase]")
+			?.textContent.includes("morning schedule"),
+		"Step 1 hero spoken phrase displayed",
+	);
 
-	// First submit triggers enrollment_low_snr -> friendly retry alert shown
-	assert.equal(submitBtn.disabled, false);
+	// Complete Step 1 -> advances to Step 2
 	await act(async () => {
-		submitBtn.click();
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
 	});
-	await flush();
+	await flush(6);
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"step2",
+	);
+	assert.ok(
+		document.body
+			.querySelector("[data-voice-lock-phrase]")
+			?.textContent.includes("Summarize the notes"),
+		"Step 2 hero spoken phrase displayed",
+	);
+
+	// Complete Step 2 -> first submit triggers enrollment_low_snr -> friendly retry coaching shown
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(6);
 
 	const errBanner = document.body.querySelector(
 		'[data-voice-lock-error="enrollment_low_snr"]',
@@ -1430,9 +1483,22 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	assert.ok(errBanner, "friendly low-SNR retry message displayed");
 	assert.match(errBanner.textContent, RE_LOW_SNR);
 
-	// Second submit succeeds -> submits 2 clips + consent_accepted=true + consent_version
+	// Re-speak Step 2 -> second submit succeeds -> enters Done stage & auto-activates Voice Lock!
 	await act(async () => {
-		submitBtn.click();
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(8);
+	await renderCard();
+
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"done",
+	);
+	// Dismiss Done screen
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done]").click();
 	});
 	await flush();
 
@@ -1440,6 +1506,21 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	assert.equal(enrollOp.consentAccepted, true);
 	assert.equal(enrollOp.consentVersion, "2026-12-15.v1");
 	assert.equal(enrollOp.parts.length, 2);
+
+	// Auto-activated stt.voice_lock.mode = "voiceprint" AND profile_id on enroll success!
+	assert.ok(
+		edits.some(
+			(e) => e.key === "stt.voice_lock.mode" && e.value === "voiceprint",
+		),
+		"Enrolling automatically switches stt.voice_lock.mode to voiceprint",
+	);
+	assert.ok(
+		edits.some(
+			(e) =>
+				e.key === "stt.voice_lock.profile_id" && e.value === "vp_calibrated",
+		),
+		"Enrolling persists stt.voice_lock.profile_id",
+	);
 
 	// Verify RFC §10.2 audio constraints were passed to getUserMedia
 	assert.deepEqual(mic.constraintsSeen[0], {
@@ -1458,6 +1539,10 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		testMicBtn.click();
 	});
 	await flush();
+	assert.ok(
+		container.querySelector("[data-voice-lock-waveform]"),
+		"compact waveform rendered inside live Test Mic strip",
+	);
 	await act(async () => {
 		testMicBtn.click();
 	});
@@ -1480,7 +1565,7 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	assert.equal(marker.style.insetInlineStart, "65%");
 	assert.ok(marker.className.includes("bg-surface"));
 
-	// Delete Profile (two-step confirmation: D8 named destructive action + safe Cancel focus + M4 profile_id reset)
+	// Delete Profile (two-step confirmation: D8 named destructive action + safe Cancel focus + M4 profile_id & mode reset)
 	const deleteBtn = container.querySelector("[data-voice-lock-delete]");
 	await act(async () => {
 		deleteBtn.click();
@@ -1508,6 +1593,10 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 			(e) => e.key === "stt.voice_lock.profile_id" && e.value === "default",
 		),
 		"M4: deleting active profile resets stt.voice_lock.profile_id to default",
+	);
+	assert.ok(
+		edits.some((e) => e.key === "stt.voice_lock.mode" && e.value === "off"),
+		"Deleting the last active profile resets stt.voice_lock.mode to off",
 	);
 
 	// VoiceLock config parser handles unknown values by falling back safely
@@ -1688,7 +1777,7 @@ test("D1/M2: late getUserMedia grant after unmount or modal dismiss stops tracks
 	});
 	await flush();
 	await act(async () => {
-		document.body.querySelector("[data-voice-lock-record-step1]").click();
+		document.body.querySelector("[data-voice-lock-consent-continue]").click();
 	});
 	assert.ok(pendingResolve, "modal getUserMedia is pending");
 
@@ -1707,10 +1796,12 @@ test("D1/M2: late getUserMedia grant after unmount or modal dismiss stops tracks
 	assert.deepEqual(testCalls, [], "voice_profile.create never called");
 });
 
-test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds height, and revoking consent cancels active take", async (t) => {
+test("M1/D4/D9/D1: consent_version_stale returns to consent with disclosure open and retains both clips for instant re-save", async (t) => {
 	const mic = installFakeMic();
 	const prevMedia = globalThis.window.api.desktop.media;
 	let consentCalls = 0;
+	let createCalls = 0;
+	const versionsSent = [];
 	globalThis.window.api.desktop.media = async (op) => {
 		if (op.op === "voice_profile.consent") {
 			consentCalls += 1;
@@ -1726,11 +1817,20 @@ test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds he
 			};
 		}
 		if (op.op === "voice_profile.create") {
+			createCalls += 1;
+			versionsSent.push(op.consentVersion);
+			if (createCalls === 1) {
+				return {
+					status: 409,
+					kind: "error",
+					detail: "Consent version stale",
+					refusal: { code: "consent_version_stale" },
+				};
+			}
 			return {
-				status: 409,
-				kind: "error",
-				detail: "Consent version stale",
-				refusal: { code: "consent_version_stale" },
+				status: 200,
+				kind: "json",
+				body: { result: makeProfile({ consent_version: op.consentVersion }) },
 			};
 		}
 		return { status: 200, kind: "json", body: { result: {} } };
@@ -1756,6 +1856,8 @@ test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds he
 				open: true,
 				mode: "enroll",
 				defaultSensitivity: "standard",
+				stepAdvanceDelayMs: 0,
+				retryRearmDelayMs: 0,
 				onOpenChange: () => {},
 				onSuccess: () => {},
 			}),
@@ -1763,7 +1865,7 @@ test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds he
 	});
 	await flush();
 
-	// D4: viewport-bounded scrollable dialog panel
+	// D4: viewport-bounded dialog panel
 	const dialogEl = document.body.querySelector(
 		"[data-voice-lock-calibration-modal]",
 	);
@@ -1773,53 +1875,33 @@ test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds he
 	const checkbox = document.body.querySelector(
 		"[data-voice-lock-consent-checkbox]",
 	);
-	const step1Btn = document.body.querySelector(
-		"[data-voice-lock-record-step1]",
-	);
-	const step2Btn = document.body.querySelector(
-		"[data-voice-lock-record-step2]",
-	);
 	await act(async () => {
 		checkbox.click();
+	});
+	await flush();
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-consent-continue]").click();
 	});
 	await flush();
 
-	// D1: unchecking consent mid-take cancels active recording immediately
+	// Record Step 1 and Step 2 -> submits -> 409 consent_version_stale
 	await act(async () => {
-		step1Btn.click();
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
 	});
-	await flush();
-	assert.equal(step1Btn.disabled, false, "Stop is never disabled while active");
+	await flush(6);
 	await act(async () => {
-		checkbox.click();
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
 	});
-	await flush();
-	assert.ok(
-		step1Btn.textContent.includes("Start recording"),
-		"consent withdrawal cancelled active recording",
-	);
-
-	// Re-consent, record both steps, submit -> 409 consent_version_stale
-	await act(async () => {
-		checkbox.click();
-	});
-	await flush();
-	for (const btn of [step1Btn, step2Btn]) {
-		await act(async () => {
-			btn.click();
-		});
-		await flush();
-		await act(async () => {
-			btn.click();
-		});
-		await flush();
-	}
-	await act(async () => {
-		document.body.querySelector("[data-voice-lock-submit]").click();
-	});
-	await flush();
+	await flush(6);
 
 	assert.equal(consentCalls, 2, "stale consent triggered refresh");
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"consent",
+		"returns to consent stage on consent_version_stale",
+	);
 	const staleAlert = document.body.querySelector(
 		'[data-voice-lock-error="consent_version_stale"]',
 	);
@@ -1828,6 +1910,37 @@ test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds he
 		"M1/D9: consent_version_stale alert banner stays visible after consent reload",
 	);
 	assert.ok(staleAlert.textContent.includes("Privacy disclosure updated"));
+	// Terms disclosure is auto-opened on stale consent return
+	const disclosureBox = document.body.querySelector(
+		"[data-voice-lock-consent]",
+	);
+	assert.ok(
+		disclosureBox?.textContent.includes("SERVER_STORAGE_DISCLOSURE_EXACT"),
+		"full disclosure terms auto-expanded after consent_version_stale",
+	);
+	// Primary CTA reflects retained clips ("Agree and save voiceprint")
+	const saveContinue = document.body.querySelector(
+		"[data-voice-lock-consent-continue]",
+	);
+	assert.ok(saveContinue?.textContent.includes("Agree and save voiceprint"));
+	assert.equal(saveContinue.disabled, true);
+
+	// Re-accept checkbox and click CTA -> submits immediately with v2 and retained clips!
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-consent-checkbox]").click();
+	});
+	await flush();
+	await act(async () => {
+		saveContinue.click();
+	});
+	await flush(6);
+	assert.deepEqual(versionsSent, ["2026-12-16.v1", "2026-12-16.v2"]);
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"done",
+	);
 });
 
 test("D3 & M3 cold-start: useDraftDictation hydrates Voice Lock config and paints warning frame BEFORE unfiltered text insertion", async (t) => {
@@ -2082,9 +2195,8 @@ test("M4/D6/D7/I4: signed-out/older-daemon gating, 403 error alert, live WebAudi
 	});
 	await flush();
 	assert.equal(
-		container.querySelector(
-			'[data-voice-lock-mode-option="voiceprint"] input[type="radio"]',
-		).disabled,
+		container.querySelector('[data-voice-lock-mode-option="voiceprint"]')
+			.disabled,
 		true,
 	);
 	assert.equal(
@@ -2581,7 +2693,7 @@ test("R1/D1, D2, D4: startup Stop cancels late start with 0 uploads, context/dis
 			"h-auto",
 			"min-h-7",
 			"py-1",
-			"text-left",
+			"text-start",
 		]) {
 			assert.ok(
 				btn.className.includes(cls),
@@ -2643,9 +2755,12 @@ test("R1/D1, D2, D4: startup Stop cancels late start with 0 uploads, context/dis
 	});
 	await flush();
 
-	// Advance clock well past 10s and invoke any active intervals (there should be none).
+	// Advance clock well past 10s and invoke any active computer-sample intervals (there should be none).
 	fakeNow += 15_000;
-	for (const { fn } of activeIntervals.values()) {
+	const computerIntervals = [...activeIntervals.values()].filter(
+		(entry) => entry.ms === 100,
+	);
+	for (const { fn } of computerIntervals) {
 		fn();
 	}
 	await flush();
@@ -2657,7 +2772,7 @@ test("R1/D1, D2, D4: startup Stop cancels late start with 0 uploads, context/dis
 		"R1/D1: late start resolution MUST immediately cancel comp-late-1",
 	);
 	assert.equal(
-		activeIntervals.size,
+		computerIntervals.length,
 		0,
 		"R1/D1: auto-stop timer MUST NOT be armed after cancelled startup",
 	);
@@ -2797,6 +2912,528 @@ test("R2: requestDesktopMedia preserves all Voice Lock refusal codes as voiceCod
 	}
 });
 
+test("Voice Lock pure audio helpers: createSpeechDetector, evaluateLocalClipQuality, and encodePcm16Wav", async () => {
+	const makeConstantFrame = (amp, len = 640) => {
+		const buf = new Float32Array(len);
+		buf.fill(amp);
+		return buf;
+	};
+	const makeClippedFrame = (len = 640) => {
+		const buf = new Float32Array(len);
+		buf.fill(0.2);
+		buf[10] = 0.995;
+		buf[11] = 0.996;
+		buf[12] = 0.999;
+		return buf;
+	};
+
+	// 1. Speech detector calibrates ambient floor (350ms), ignores transient clicks (<180ms),
+	//    tolerates mid-phrase breath pauses (<1100ms), and auto-completes after >=2500ms voiced + >=1100ms silence.
+	const detector = createSpeechDetector({ step: "normal" });
+	let now = 0;
+	const frameMs = 50;
+	// 400ms ambient room tone (RMS = 0.005)
+	for (let i = 0; i < 8; i += 1) {
+		now += frameMs;
+		const res = detector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+		assert.equal(res.state, "listening");
+		assert.equal(res.action, "none");
+	}
+	// 100ms transient click (RMS = 0.08) -> rejected, remains listening!
+	for (let i = 0; i < 2; i += 1) {
+		now += frameMs;
+		const res = detector.pushFrame(makeConstantFrame(0.08), now, frameMs);
+		assert.equal(res.state, "listening");
+	}
+	now += frameMs;
+	assert.equal(
+		detector.pushFrame(makeConstantFrame(0.005), now, frameMs).state,
+		"listening",
+	);
+
+	// Sustained normal speech: 1500ms -> 500ms breath pause -> 1300ms more speech = 2800ms voiced
+	for (let i = 0; i < 30; i += 1) {
+		now += frameMs;
+		detector.pushFrame(makeConstantFrame(0.06), now, frameMs);
+	}
+	for (let i = 0; i < 10; i += 1) {
+		now += frameMs;
+		const pause = detector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+		assert.equal(pause.state, "speaking");
+		assert.equal(pause.action, "none", "500ms breath pause never cuts speech");
+	}
+	for (let i = 0; i < 26; i += 1) {
+		now += frameMs;
+		detector.pushFrame(makeConstantFrame(0.06), now, frameMs);
+	}
+	// 1150ms trailing silence triggers auto_complete
+	let finalAction = "none";
+	for (let i = 0; i < 24; i += 1) {
+		now += frameMs;
+		const res = detector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+		if (res.action !== "none") {
+			finalAction = res.action;
+			break;
+		}
+	}
+	assert.equal(finalAction, "auto_complete");
+	const metrics = detector.getMetrics();
+	assert.ok(metrics.voicedMs >= 2500);
+	assert.equal(evaluateLocalClipQuality(metrics, "normal").ok, true);
+
+	// 2. Early pause retry: <2000ms voiced + >=1400ms trailing silence -> early_short
+	const shortDetector = createSpeechDetector({ step: "normal" });
+	now = 0;
+	for (let i = 0; i < 8; i += 1) {
+		now += frameMs;
+		shortDetector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+	}
+	for (let i = 0; i < 20; i += 1) {
+		now += frameMs;
+		shortDetector.pushFrame(makeConstantFrame(0.06), now, frameMs); // 1000ms voiced
+	}
+	let shortAction = "none";
+	for (let i = 0; i < 32; i += 1) {
+		now += frameMs;
+		const res = shortDetector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+		if (res.action !== "none") {
+			shortAction = res.action;
+			break;
+		}
+	}
+	assert.equal(shortAction, "early_short");
+	assert.equal(
+		evaluateLocalClipQuality(shortDetector.getMetrics(), "normal").issue,
+		"too_short",
+	);
+
+	// 3. Step 2 ("quiet") relaxed quality check prevents false positives on soft speech (0.006 RMS)
+	const softMetrics = {
+		voicedMs: 2600,
+		medianVoicedRms: 0.006,
+		p75VoicedRms: 0.0095,
+		noiseFloor: 0.004,
+		clippedFrameRatio: 0,
+	};
+	assert.equal(
+		evaluateLocalClipQuality(softMetrics, "normal").issue,
+		"too_quiet",
+		"normal step flags 0.006 median RMS as too_quiet",
+	);
+	assert.equal(
+		evaluateLocalClipQuality(softMetrics, "quiet").ok,
+		true,
+		"Step 2 quiet step accepts soft 0.006 median RMS without false positive",
+	);
+	assert.equal(
+		evaluateLocalClipQuality(
+			{ ...softMetrics, medianVoicedRms: 0.003 },
+			"quiet",
+		).issue,
+		"too_quiet",
+	);
+	assert.equal(
+		evaluateLocalClipQuality(
+			{ ...softMetrics, medianVoicedRms: 0.05, clippedFrameRatio: 0.02 },
+			"normal",
+		).issue,
+		"clipped",
+	);
+	assert.equal(
+		evaluateLocalClipQuality(
+			{
+				voicedMs: 2600,
+				medianVoicedRms: 0.02,
+				p75VoicedRms: 0.022,
+				noiseFloor: 0.015, // ~3.3 dB SNR (< 6 dB)
+				clippedFrameRatio: 0,
+			},
+			"normal",
+		).issue,
+		"noisy",
+	);
+
+	// Clipping detector counts sustained >=3 consecutive samples at >=0.992
+	const clipDetector = createSpeechDetector({ step: "normal" });
+	now = 0;
+	for (let i = 0; i < 8; i += 1) {
+		now += frameMs;
+		clipDetector.pushFrame(makeConstantFrame(0.005), now, frameMs);
+	}
+	for (let i = 0; i < 50; i += 1) {
+		now += frameMs;
+		clipDetector.pushFrame(makeClippedFrame(), now, frameMs);
+	}
+	assert.equal(
+		evaluateLocalClipQuality(clipDetector.getMetrics(), "normal").issue,
+		"clipped",
+	);
+
+	// 4. encodePcm16Wav builds valid 44-byte RIFF/WAVE PCM16 mono blob + resampleMonoPcm downsamples cleanly
+	const pcm48k = new Float32Array(4800);
+	for (let i = 0; i < pcm48k.length; i += 1) {
+		pcm48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48_000) * 0.5;
+	}
+	const pcm16k = resampleMonoPcm(pcm48k, 48_000, 16_000);
+	assert.equal(pcm16k.length, 1600);
+	const wavBlob = encodePcm16Wav(pcm16k, 16_000);
+	assert.equal(wavBlob.type, "audio/wav");
+	const bytes = new Uint8Array(await wavBlob.arrayBuffer());
+	assert.equal(bytes.byteLength, 44 + 1600 * 2);
+	const view = new DataView(bytes.buffer);
+	assert.equal(String.fromCharCode(...bytes.slice(0, 4)), "RIFF");
+	assert.equal(String.fromCharCode(...bytes.slice(8, 12)), "WAVE");
+	assert.equal(String.fromCharCode(...bytes.slice(12, 16)), "fmt ");
+	assert.equal(view.getUint16(20, true), 1, "PCM format = 1");
+	assert.equal(view.getUint16(22, true), 1, "mono channel = 1");
+	assert.equal(view.getUint32(24, true), 16_000, "sampleRate = 16000");
+	assert.equal(view.getUint16(34, true), 16, "bitsPerSample = 16");
+	assert.equal(String.fromCharCode(...bytes.slice(36, 40)), "data");
+	assert.equal(view.getUint32(40, true), 1600 * 2);
+});
+
+test("VoiceLock walkthrough: sample_index jump-back preserves other clip, add-sample skips consent, and auto-selects Radient speech provider + ElevenLabs mismatch note", async (t) => {
+	const mic = installFakeMic();
+	const prevReq = globalThis.window.api.desktop.request;
+	const prevMedia = globalThis.window.api.desktop.media;
+	t.after(() => {
+		mic.restore();
+		globalThis.window.api.desktop.request = prevReq;
+		globalThis.window.api.desktop.media = prevMedia;
+	});
+
+	// Verify resolveEnrollmentErrorCode handles new codes + VoiceProfileRequestError sampleIndex
+	assert.equal(
+		resolveEnrollmentErrorCode(
+			new VoiceProfileRequestError(
+				422,
+				"too long",
+				undefined,
+				"enrollment_too_long",
+				1,
+			),
+		),
+		"enrollment_too_long",
+	);
+	assert.equal(
+		resolveEnrollmentErrorCode(
+			new VoiceProfileRequestError(
+				422,
+				"invalid",
+				undefined,
+				"enrollment_audio_invalid",
+			),
+		),
+		"enrollment_audio_invalid",
+	);
+
+	// 1. sample_index=0 rejection jumps directly to step1, preserves step2 clip, and auto-submits once step1 passes!
+	const edits = [];
+	let currentProvider = null;
+	let profiles = [];
+	let createAttempt = 0;
+	let currentSettings = makeVoiceLockSettings({ mode: "off" });
+
+	globalThis.window.api.desktop.request = async (req) => {
+		if (req.op === "capabilities") {
+			return {
+				status: 200,
+				body: {
+					status: 200,
+					result: {
+						desktop_contract: 1,
+						desktop_available: true,
+						desktop_auth: "bearer",
+						features: { settings: 1, auth: 1, voice: 2, tts: 1, radient: 1 },
+					},
+				},
+			};
+		}
+		if (req.op === "voice.status") {
+			return {
+				status: 200,
+				body: {
+					status: 200,
+					result: {
+						active: null,
+						provider: currentProvider,
+						providers: {
+							radient: { ready: true, reason: null },
+							elevenlabs: { ready: true, reason: null },
+						},
+					},
+				},
+			};
+		}
+		if (req.op === "settings.edit") {
+			edits.push({ key: req.key, value: req.value });
+			if (req.key === "speech.provider") {
+				currentProvider = req.value;
+			}
+			currentSettings = currentSettings.map((row) =>
+				row.key === req.key ? { ...row, value: req.value } : row,
+			);
+			return { status: 200, body: { status: 200, result: {} } };
+		}
+		return { status: 200, body: { status: 200, result: {} } };
+	};
+
+	let consentRequests = 0;
+	let addSampleCalls = 0;
+	globalThis.window.api.desktop.media = async (op) => {
+		if (op.op === "voice_profile.list") {
+			return { status: 200, kind: "json", body: { result: { profiles } } };
+		}
+		if (op.op === "voice_profile.consent") {
+			consentRequests += 1;
+			return { status: 200, kind: "json", body: { result: FULL_CONSENT } };
+		}
+		if (op.op === "voice_profile.create") {
+			createAttempt += 1;
+			if (createAttempt === 1) {
+				return {
+					status: 422,
+					kind: "error",
+					detail: "Clip 0 clipped",
+					refusal: {
+						code: "enrollment_clipped",
+						params: { sample_index: 0 },
+					},
+				};
+			}
+			const created = makeProfile({ id: "vp_auto_1" });
+			profiles = [created];
+			return { status: 200, kind: "json", body: { result: created } };
+		}
+		if (op.op === "voice_profile.add_sample") {
+			addSampleCalls += 1;
+			const updated = makeProfile({ id: "vp_auto_1", vector_count: 3 });
+			profiles = [updated];
+			return { status: 200, kind: "json", body: { result: updated } };
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+
+	const renderCard = async () => {
+		await act(async () => {
+			root.render(
+				createElement(
+					QueryClientProvider,
+					{ client },
+					createElement(VoiceLockCard, {
+						settings: currentSettings,
+						hasRadientSession: true,
+						onSettingsChanged: async () => {},
+						modalStepAdvanceDelayMs: 0,
+						modalRetryRearmDelayMs: 0,
+					}),
+				),
+			);
+		});
+		await flush();
+	};
+	await renderCard();
+
+	// Clicking "Set up Voice Lock" starts walkthrough
+	await act(async () => {
+		container.querySelector("[data-voice-lock-calibrate]").click();
+	});
+	await flush();
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-consent-checkbox]").click();
+	});
+	await flush();
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-consent-continue]").click();
+	});
+	await flush();
+
+	// Finish Step 1 -> Step 2 -> server returns enrollment_clipped with sample_index: 0
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(6);
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(6);
+
+	const modalEl = document.body.querySelector(
+		"[data-voice-lock-calibration-modal]",
+	);
+	assert.equal(
+		modalEl?.getAttribute("data-voice-lock-step"),
+		"step1",
+		"sample_index=0 jumps back to step1",
+	);
+	assert.ok(
+		modalEl?.textContent.includes("Your other recording is still saved."),
+		"reassures user that Step 2 recording is preserved",
+	);
+	assert.ok(
+		document.body.querySelector('[data-voice-lock-error="enrollment_clipped"]'),
+	);
+
+	// Re-speak ONLY Step 1 -> auto-submits immediately with preserved Step 2 clip -> Done!
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(8);
+	await renderCard();
+
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"done",
+	);
+	// Auto-selected Radient speech provider when provider was null and radient was ready!
+	assert.ok(
+		edits.some((e) => e.key === "speech.provider" && e.value === "radient"),
+		"Auto-selects speech.provider = radient when unset and ready",
+	);
+	assert.ok(
+		document.body.querySelector("[data-voice-lock-radient-selected]"),
+		"Done view confirms Radient speech was also selected",
+	);
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done]").click();
+	});
+	await flush();
+
+	// 2. Add mic sample skips consent directly to stage="sample" and does NOT force mode when mode is "off"
+	currentSettings = makeVoiceLockSettings({
+		mode: "off",
+		profileId: "vp_auto_1",
+	});
+	await renderCard();
+	const consentBefore = consentRequests;
+	const editsBefore = edits.length;
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-sample]").click();
+	});
+	await flush();
+	assert.equal(
+		consentRequests,
+		consentBefore,
+		"Add mic sample skips consent fetch",
+	);
+	assert.equal(
+		document.body
+			.querySelector("[data-voice-lock-calibration-modal]")
+			?.getAttribute("data-voice-lock-step"),
+		"sample",
+	);
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done-speaking]").click();
+	});
+	await flush(8);
+	assert.equal(addSampleCalls, 1);
+	assert.equal(
+		edits.slice(editsBefore).some((e) => e.key === "stt.voice_lock.mode"),
+		false,
+		"Add mic sample must NOT override stt.voice_lock.mode when user had mode off",
+	);
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-done]").click();
+	});
+	await flush();
+
+	// 3. ElevenLabs mismatch alert renders when provider=elevenlabs & mode=voiceprint + 1-click Switch to Radient
+	currentProvider = "elevenlabs";
+	currentSettings = makeVoiceLockSettings({
+		mode: "voiceprint",
+		profileId: "vp_auto_1",
+	});
+	await client.invalidateQueries({ queryKey: ["desktop", "voice"] });
+	await renderCard();
+	const mismatchAlert = container.querySelector(
+		"[data-voice-lock-provider-note]",
+	);
+	assert.ok(mismatchAlert, "ElevenLabs mismatch info alert rendered");
+	const switchBtn = container.querySelector("[data-voice-lock-switch-radient]");
+	assert.ok(switchBtn, "1-click Switch to Radient button rendered");
+	await act(async () => {
+		switchBtn.click();
+	});
+	await flush();
+	assert.equal(currentProvider, "radient");
+
+	// 4. Multi-device hint and 8-sample default cap (honoring consent.max_samples_per_profile when returned)
+	const hintEl = container.querySelector("[data-voice-lock-multi-device-hint]");
+	assert.ok(hintEl, "multi-device sample hint rendered on calibrated profile");
+	assert.ok(
+		hintEl.textContent.includes("mobile device") &&
+			hintEl.textContent.includes("4"),
+		"multi-device hint reflects server-reported consent.max_samples_per_profile",
+	);
+	// Fresh card without prior consent fetch defaults to 8-sample cap (enabled at 4, disabled at 8)
+	const freshClient = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const freshContainer = document.createElement("div");
+	document.body.appendChild(freshContainer);
+	const freshRoot = createRoot(freshContainer);
+	t.after(async () => {
+		await act(async () => {
+			freshRoot.unmount();
+		});
+		freshClient.clear();
+		freshContainer.remove();
+	});
+	profiles = [makeProfile({ id: "vp_multi", vector_count: 4 })];
+	await act(async () => {
+		freshRoot.render(
+			createElement(
+				QueryClientProvider,
+				{ client: freshClient },
+				createElement(VoiceLockCard, {
+					settings: makeVoiceLockSettings({
+						mode: "voiceprint",
+						profileId: "vp_multi",
+					}),
+					hasRadientSession: true,
+					onSettingsChanged: async () => {},
+				}),
+			),
+		);
+	});
+	await flush();
+	assert.equal(
+		freshContainer.querySelector("[data-voice-lock-add-sample]")?.disabled,
+		false,
+		"Add mic sample stays enabled at 4 samples under the 8-sample default cap",
+	);
+	assert.ok(
+		freshContainer
+			.querySelector("[data-voice-lock-multi-device-hint]")
+			?.textContent.includes("8"),
+		"multi-device hint defaults to 8 total samples before consent override",
+	);
+	profiles = [makeProfile({ id: "vp_multi", vector_count: 8 })];
+	await freshClient.invalidateQueries({ queryKey: ["voice-lock", "profiles"] });
+	await flush();
+	assert.equal(
+		freshContainer.querySelector("[data-voice-lock-add-sample]")?.disabled,
+		true,
+		"Add mic sample disables at 8 samples",
+	);
+});
+
 test("Voice Lock files introduce zero client-side ML weights or runtimes", () => {
 	const voiceLockFiles = [
 		"src/renderer/src/shared/api/local-operator/speech-api.ts",
@@ -2805,6 +3442,7 @@ test("Voice Lock files introduce zero client-side ML weights or runtimes", () =>
 		"src/renderer/src/shared/lib/voice-lock-recorder.ts",
 		"src/renderer/src/features/settings/components/voice-lock-card.tsx",
 		"src/renderer/src/features/settings/components/voice-lock-calibration-modal.tsx",
+		"src/renderer/src/features/settings/components/voice-lock-waveform.tsx",
 	];
 	for (const file of voiceLockFiles) {
 		const source = readFileSync(file, "utf8");
