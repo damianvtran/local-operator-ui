@@ -34,6 +34,7 @@ const bundle = await build({
 				advanceAudioLevel,
 			} from "./src/renderer/src/features/chat/components/audio-recording-levels";
 			export {
+				DICTATION_WAVEFORM_LAYOUT,
 				WAVEFORM_DEFAULT_BAR_COUNT,
 				WAVEFORM_DEFAULT_BUFFER_CAPACITY,
 				WAVEFORM_MIN_DRAW_WIDTH,
@@ -56,6 +57,7 @@ const {
 	AUDIO_REFERENCE_FLOOR,
 	AUDIO_RELEASE,
 	INITIAL_AUDIO_LEVEL_STATE,
+	DICTATION_WAVEFORM_LAYOUT,
 	WAVEFORM_DEFAULT_BAR_COUNT,
 	WAVEFORM_DEFAULT_BUFFER_CAPACITY,
 	WAVEFORM_MIN_DRAW_WIDTH,
@@ -171,12 +173,12 @@ test("silence draws at the floor rather than at the recent loudness", () => {
 	);
 });
 
-test("after a loud passage quiet speech is visible again within the strip's window", () => {
+test("after a loud passage quiet speech becomes visible again", () => {
 	/*
 	 * The recovery claim, in the shape the strip actually shows: a burst, then
 	 * a quiet speaker. Right after the burst the level must DROP (the loud
-	 * bars and quiet bars must not merge), and within the strip's ~8 s window
-	 * quiet speech must climb back to a readable height.
+	 * bars and quiet bars must not merge), then quiet speech must climb
+	 * back to a readable height over the following ticks.
 	 */
 	const { levels } = run(
 		[0.6, 0.6, 0.6, 0.6, 0.6].concat(Array(50).fill(0.03)),
@@ -204,6 +206,18 @@ test("the level falls with the release rate rather than snapping", () => {
 	assert.ok(AUDIO_RELEASE > 0 && AUDIO_RELEASE <= 1);
 });
 
+test("skipping unsampled slots ages both gain and release like silence", () => {
+	const { state } = run([0.6]);
+	for (const gap of [1, 5, 100]) {
+		for (const raw of [0, 0.03]) {
+			const expected = run([...Array(gap).fill(0), raw], state).state;
+			const actual = advanceAudioLevel(state, raw, gap).state;
+			assert.ok(Math.abs(actual.shown - expected.shown) < 1e-12);
+			assert.ok(Math.abs(actual.reference - expected.reference) < 1e-12);
+		}
+	}
+});
+
 test("the reducer is pure: same inputs, same outputs, no mutation", () => {
 	const frozen = Object.freeze({ ...INITIAL_AUDIO_LEVEL_STATE });
 	const first = run([0.02, 0.3, 0.05].concat(Array(5).fill(0.1)), frozen);
@@ -213,6 +227,29 @@ test("the reducer is pure: same inputs, same outputs, no mutation", () => {
 	// The reference is strictly positive by construction, so the gain can
 	// never divide by zero however quiet the room is.
 	assert.ok(first.state.reference > 0);
+});
+
+test("dictation keeps slim, evenly spaced bars from a narrow field to a full canvas pane", () => {
+	for (const [width, count] of [
+		[180, 45],
+		[898, 224], // Reported lane: 120 fixed bars used to stretch to 4.49px each.
+		[1200, 300],
+		[1201, 300], // Crossing capacity shouldn't lose 60 bars at once.
+		[1499.5, 300],
+	]) {
+		const layout = computeWaveformBarLayout({
+			...DICTATION_WAVEFORM_LAYOUT,
+			bufferCapacity: resolveWaveformBufferCapacity(DICTATION_WAVEFORM_LAYOUT),
+			width,
+			height: 36,
+		});
+		assert.ok(layout);
+		assert.equal(layout.visibleCount, count);
+		assert.equal(layout.slotWidth, Math.max(4, width / 300));
+		assert.equal(layout.barWidth, 2);
+		assert.equal(layout.barSpacing, layout.slotWidth - 2);
+		assert.equal(layout.radius, layout.barWidth / 2);
+	}
 });
 
 test("responsive bar layout scales cleanly from ultra-narrow to wide panes", () => {
@@ -279,8 +316,9 @@ test("responsive bar layout scales cleanly from ultra-narrow to wide panes", () 
 	assert.ok(wide);
 	assert.equal(wide.visibleCount, 240);
 	assert.equal(wide.slotWidth, 1500 / 240);
+	assert.equal(wide.barWidth, 3);
 
-	// Fixed-count mode preserves AudioRecordingIndicator's 120-bar geometry.
+	// Without a pitch, the fixed count still takes precedence over lane width.
 	const fixed = computeWaveformBarLayout({
 		width: 600,
 		height: 36,

@@ -97,6 +97,9 @@ const bundle = await build({
  export {agentMessagesApi} from "./src/renderer/src/shared/api/local-operator/agent-messages-api";
  export {draftAccountEpoch} from "./src/renderer/src/shared/store/team-bridge-draft-account";
  export {TeamBridgePageView} from "./src/renderer/src/features/team-bridge/team-bridge-page";
+export {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+export {radientUserKeys,beginRadientAuthorityTransition} from "./src/renderer/src/shared/hooks/radient-account-authority";
+export {teamBridgeKeys} from "./src/renderer/src/features/team-bridge/use-team-bridge";
  export * from "./src/renderer/src/features/team-bridge/team-bridge-drafts";
  export * from "./src/renderer/src/features/team-bridge/use-team-bridge-drafts";
  export * from "./src/renderer/src/features/team-bridge/team-bridge-scheduling";
@@ -1769,6 +1772,236 @@ const r12SendButton = (element) =>
 		'button[aria-label="Send"], button[aria-label="Send message"]',
 	);
 
+test("Scheduled quick view preserves the original threaded intent through loss, an in-flight retry and a matching receipt", async (t) => {
+	localStorage.clear();
+	t.mock.method(
+		dom.window.HTMLCanvasElement.prototype,
+		"getContext",
+		() => null,
+	);
+	const client = new model.QueryClient({
+		defaultOptions: {
+			queries: { retry: false },
+			mutations: { retry: false, gcTime: 0 },
+		},
+	});
+	client.setQueryData(model.radientUserKeys.user(), {
+		account: { id: "acct_r12" },
+	});
+	client.setQueryData(model.teamBridgeKeys.statusFor("acct_r12"), {
+		account_id: "acct_r12",
+		state: "ready",
+		local: { enabled: true },
+		read_only: false,
+	});
+	const element = document.createElement("div");
+	document.body.append(element);
+	const root = createRoot(element);
+	const message = {
+		id: "bcmsg_root0001",
+		conversation_id: r12Conversation.id,
+		seq: 1,
+		sender: { account_id: "acct_a", kind: "human", display_label: "Ada" },
+		body: "Thread question",
+		origin: "human",
+		created_at: "2026-10-21T10:00:00Z",
+	};
+	const messages = [
+		message,
+		{ ...message, id: "bcmsg_root0002", seq: 2, body: "Another question" },
+	];
+	const props = r12Props({
+		messages,
+		threadsCapabilityState: "enabled",
+		onSchedule: async () => assert.fail("channel schedule"),
+		attachmentCapability: { max_count: 4, max_bytes: 4096 },
+	});
+	const creates = [];
+	let resolveRetry;
+	t.mock.method(model.TeamBridgeApi, "listReplies", async (...args) => ({
+		root: messages.find((m) => args.includes(m.id)) ?? message,
+		replies: [],
+		has_more: false,
+	}));
+	t.mock.method(model.TeamBridgeApi, "scheduledList", async () => ({
+		scheduled: [],
+	}));
+	t.mock.method(model.TeamBridgeApi, "markRead", async () => ({
+		last_read_seq: 2,
+		unread_count: 0,
+	}));
+	t.mock.method(model.TeamBridgeApi, "uploadAttachment", async () => ({
+		id: "att_r12",
+		mime: "image/png",
+		width: 1,
+		height: 1,
+		size: 68,
+	}));
+	t.mock.method(model.TeamBridgeApi, "scheduledCreate", async (input) => {
+		creates.push(input);
+		if (creates.length === 1 || creates.length === 4)
+			throw new Error("response lost");
+		if (creates.length === 3) return { ...input, status: "scheduled" };
+		return new Promise((resolve) => {
+			resolveRetry = resolve;
+		});
+	});
+	const findButton = (label, scope = element) =>
+		[...scope.querySelectorAll("button")].find(
+			(b) =>
+				b.textContent.trim() === label ||
+				b.getAttribute("aria-label") === label,
+		);
+	const click = async (button, label) => {
+		assert.ok(button && !button.disabled, label);
+		await act(async () => button.click());
+		await act(r12Tick);
+	};
+	const thread = () => element.querySelector('[data-bridge-composer="thread"]');
+	const reply = () => thread()?.querySelector("textarea");
+	const open = async (index = 0) => {
+		const row = element.querySelector(
+			`[data-message-id="${messages[index].id}"]`,
+		);
+		assert.ok(row, "timeline root");
+		await click(findButton("Reply in thread", row), "thread action");
+		await act(r12Tick);
+		assert.ok(reply() && !reply().readOnly, "reply field");
+	};
+	const roundTrip = async (index = 0) => {
+		await click(findButton("Scheduled"), "Scheduled");
+		assert.ok(!thread(), "quick view unmounts the pane");
+		await click(
+			[...element.querySelectorAll("button")].find(
+				(b) => b.textContent.trim() === r12Conversation.name,
+			),
+			"return to group",
+		);
+		await open(index);
+	};
+	const review = async () => {
+		await click(findButton("Schedule message", thread()), "clock");
+		const dialog = document.querySelector('[role="dialog"]');
+		const when = dialog.querySelector('input[type="datetime-local"]');
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			).set.call(
+				when,
+				model.scheduledLocalInput(
+					new Date(Date.now() + 86400000).toISOString(),
+				),
+			);
+			when.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		});
+		await click(findButton("Review schedule", dialog), "review");
+		return findButton("Confirm schedule", dialog);
+	};
+	const render = async (selfAccountId = "acct_r12") => {
+		await act(async () =>
+			root.render(
+				React.createElement(
+					model.QueryClientProvider,
+					{ client },
+					React.createElement(model.TeamBridgePageView, {
+						...props,
+						selfAccountId,
+						key: selfAccountId,
+					}),
+				),
+			),
+		);
+	};
+	try {
+		await render();
+		await open();
+		await r12Type(reply(), "  later reply  ");
+		const picker = thread().querySelector('input[type="file"]');
+		const png = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=",
+			"base64",
+		);
+		Object.defineProperty(picker, "files", {
+			value: [new File([png], "one.png", { type: "image/png" })],
+		});
+		await act(async () => {
+			picker.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+			await r12Tick();
+		});
+		assert.ok(
+			thread().querySelector('[data-attachment-chip="ready"]'),
+			"staged image",
+		);
+		await click(await review(), "confirm");
+		assert.equal(creates.length, 1);
+		assert.deepEqual(creates[0].attachment_ids, ["att_r12"]);
+		await roundTrip(1);
+		assert.equal(reply().value, "");
+		assert.equal(reply().disabled, false, "a different root is not locked");
+		// A target switch remounts the whole view. Even reused ids must never
+		// populate another account's editor, nor destroy the first account's lock.
+		await render("acct_other");
+		await open();
+		assert.equal(reply().value, "");
+		assert.ok(!thread().querySelector("[data-attachment-chip]"));
+		await render();
+		await open();
+		assert.equal(reply().value, "  later reply  ");
+		assert.equal(reply().disabled, true);
+		assert.ok(thread().querySelector('[data-attachment-chip="ready"]'));
+		await click(findButton("Retry previous schedule"), "retry");
+		assert.deepEqual(creates, [creates[0], creates[0]]);
+		await roundTrip();
+		assert.equal(reply().disabled, true);
+		assert.equal(
+			findButton("Retry previous schedule").disabled,
+			true,
+			"cannot post twice",
+		);
+		await act(async () => resolveRetry({ ...creates[0], status: "scheduled" }));
+		assert.equal(reply().value, "");
+		assert.equal(reply().disabled, false);
+		assert.ok(!thread().querySelector("[data-attachment-chip]"));
+		await roundTrip();
+		assert.equal(reply().value, "");
+		await r12Type(reply(), "Second reply");
+		await click(await review(), "confirm");
+		assert.equal(reply().value, "");
+		assert.ok(
+			document.activeElement === reply(),
+			`clock disabled; focus on ${document.activeElement.tagName}`,
+		);
+		await r12Type(reply(), "Discard should keep this");
+		await click(await review(), "confirm");
+		await roundTrip();
+		assert.equal(reply().disabled, true);
+		await click(
+			[...element.querySelectorAll("button")].find((button) =>
+				button.textContent.includes("I checked Scheduled"),
+			),
+			"discard",
+		);
+		assert.equal(reply().disabled, false);
+		assert.equal(reply().value, "Discard should keep this");
+		await r12Type(reply(), "Do not dispatch");
+		const confirm = await review();
+		model.beginRadientAuthorityTransition(client);
+		await click(confirm, "confirm under transition");
+		assert.equal(
+			creates.length,
+			4,
+			"pending auth cannot commission a schedule",
+		);
+		assert.equal(reply().value, "Do not dispatch");
+	} finally {
+		await act(async () => root.unmount());
+		await client.cancelQueries();
+		client.clear();
+		element.remove();
+	}
+});
+
 test("r12 B1: text typed while a send is in flight survives the success clear", async () => {
 	localStorage.clear();
 	let release;
@@ -1893,7 +2126,7 @@ test("r12 M1: a scheduled body does not come back as an unsent draft after remou
 	}
 });
 
-test("r12 minor c: a scheduled create forwards thread_root_id only when set", () => {
+test("a scheduled reply requires and forwards the captured author; a plain schedule stays unchanged", () => {
 	const base = {
 		op: "team_bridge.scheduled.create",
 		tenant_id: "tnt_1",
@@ -1902,12 +2135,24 @@ test("r12 minor c: a scheduled create forwards thread_root_id only when set", ()
 		body: "reply later",
 		send_at: "2030-01-02T12:00:00Z",
 	};
-	const plain = model.desktopEndpoint(base);
+	const plain = model.desktopEndpoint(model.desktopRequestSchema.parse(base));
 	assert.equal("thread_root_id" in plain.body, false, "text-only schedule");
-	const reply = model.desktopEndpoint({
-		...base,
-		thread_root_id: "bcmsg_abc123",
-	});
+	assert.equal("expected_account_id" in plain.body, false);
+	const threaded = { ...base, thread_root_id: "bcmsg_abc123" };
+	for (const expected_account_id of [undefined, ""]) {
+		assert.equal(
+			model.desktopRequestSchema.safeParse({ ...threaded, expected_account_id })
+				.success,
+			false,
+		);
+	}
+	const reply = model.desktopEndpoint(
+		model.desktopRequestSchema.parse({
+			...threaded,
+			expected_account_id: "acct_a",
+		}),
+	);
+	assert.equal(reply.body.expected_account_id, "acct_a");
 	assert.equal(reply.body.thread_root_id, "bcmsg_abc123");
 	assert.equal(reply.path, "/v1/desktop/team-bridge/scheduled");
 });

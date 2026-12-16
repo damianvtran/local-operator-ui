@@ -1,0 +1,122 @@
+{
+	"ui.computer.permissions.approve_and_setup": {
+		"role": "primary button label — computer-use permission handoff card",
+		"tone": "Clear, action-oriented",
+		"note": "Approves app access and opens OS System Settings with the drag-to-settings guide. Keep concise."
+	},
+	"ui.computer.permissions.approve_only": {
+		"role": "primary button label — computer-use permission handoff card when OS permissions are already granted",
+		"tone": "Short imperative",
+		"note": "Shown when required OS permissions are already granted and only per-app approval is needed."
+	},
+	"ui.computer.permissions.card_title_default": {
+		"role": "heading — computer-use permission handoff card",
+		"tone": "Factual",
+		"note": "'Local Operator Computer' is the product/companion name; do not translate it."
+	},
+	"ui.computer.permissions.card_title_for_app": {
+		"role": "heading — computer-use permission handoff card naming the target app or task",
+		"tone": "Factual",
+		"note": "'Local Operator Computer' is the companion name (keep untranslated). target = application name or identifier such as Notes or com.apple.Notes."
+	},
+	"ui.computer.permissions.error_generic": {
+		"role": "inline error message — computer-use permission handoff card",
+		"tone": "Calm, factual",
+		"note": "Shown when the approve-and-guide request fails unexpectedly."
+	},
+	"ui.computer.permissions.error_guide_failed": {
+		"role": "inline error message — settings guide failed to open",
+		"tone": "Calm, actionable",
+		"note": "Shown when opening or re-opening the OS permissions settings guide fails."
+	},
+	"ui.computer.permissions.error_hard_denied": {
+		"role": "inline refusal message — computer-use permission handoff card",
+		"tone": "Firm, factual",
+		"note": "Shown when the backend returns HTTP 403 for a hard-denied surface (such as System Settings, Keychain, or a password manager)."
+	},
+	"ui.computer.permissions.error_unavailable": {
+		"role": "inline retryable error message — computer-use permission handoff card",
+		"tone": "Calm, actionable",
+		"note": "Shown when the backend returns a 5xx error, is unreachable, or returns an invalid response during per-app approval."
+	},
+	"ui.computer.permissions.guide_unavailable": {
+		"role": "guide fallback status message — computer-use permission handoff card",
+		"tone": "Calm, actionable",
+		"note": "Shown instead of drag instructions when missing OS permissions remain but the settings guide failed to open, paired with the Re-open Settings Guide button. permission = localized OS permission name."
+	},
+	"ui.computer.permissions.name.accessibility": {
+		"role": "permission badge label",
+		"tone": "OS setting proper noun",
+		"note": "macOS/OS Accessibility permission name; use the OS's official localized name."
+	},
+	"ui.computer.permissions.name.input": {
+		"role": "permission badge label",
+		"tone": "OS setting proper noun",
+		"note": "macOS/OS Input Monitoring permission name; use the OS's official localized name."
+	},
+	"ui.computer.permissions.name.microphone": {
+		"role": "permission badge label",
+		"tone": "OS setting proper noun",
+		"note": "OS Microphone permission name; use the OS's official localized name."
+	},
+	"ui.computer.permissions.name.screen_recording": {
+		"role": "permission badge label",
+		"tone": "OS setting proper noun",
+		"note": "macOS/OS Screen Recording permission name; use the OS's official localized name."
+	},
+	"ui.computer.permissions.ready_message": {
+		"role": "completion status line — computer-use permission handoff card",
+		"tone": "Calm confirmation",
+		"note": "Shown once all required OS permissions are granted and approval is complete. Keep 'Local Operator Computer' untranslated."
+	},
+	"ui.computer.permissions.reopen_guide": {
+		"role": "secondary action button/link label",
+		"tone": "Helpful, concise",
+		"note": "Re-opens OS System Settings and the docked drag-to-settings guide while waiting for the user to grant a permission."
+	},
+	"ui.computer.permissions.scope_persistent": {
+		"role": "approval duration disclosure — persistent per-app approval",
+		"tone": "Clear, factual",
+		"note": "Shown before submission when approving a specific app persistently across sessions. Keep 'Local Operator Computer' untranslated. target = application name or identifier."
+	},
+	"ui.computer.permissions.scope_session": {
+		"role": "approval duration disclosure — session-only per-app approval",
+		"tone": "Clear, factual",
+		"note": "Shown before submission when approving a specific app for the current session only. Keep 'Local Operator Computer' untranslated. target = application name or identifier."
+	},
+	"ui.computer.permissions.setup_only": {
+		"role": "primary button label — OS-only permissions setup without app approval",
+		"tone": "Clear, action-oriented",
+		"note": "Shown when only OS permissions need setup and no per-app approval is required (for example in Settings)."
+	},
+	"ui.computer.permissions.status_granted": {
+		"role": "permission badge state",
+		"tone": "Factual, compact",
+		"note": "Short status label indicating an OS permission is currently granted."
+	},
+	"ui.computer.permissions.status_missing": {
+		"role": "permission badge state",
+		"tone": "Factual, compact",
+		"note": "Short status label indicating an OS permission still needs to be granted."
+	},
+	"ui.computer.permissions.status_waiting": {
+		"role": "card status badge",
+		"tone": "Factual, compact",
+		"note": "Short badge shown while waiting for the user to finish granting OS permissions in System Settings."
+	},
+	"ui.computer.permissions.subtitle_needs_setup": {
+		"role": "supporting copy under the card heading",
+		"tone": "Helpful, concise",
+		"note": "Explains why OS permissions are needed. Keep 'Local Operator Computer' untranslated."
+	},
+	"ui.computer.permissions.waiting_drag": {
+		"role": "live status instruction while waiting for OS permission grant",
+		"tone": "Clear guidance",
+		"note": "Keep 'Local Operator Computer' untranslated. permission = localized OS permission name such as Accessibility or Screen Recording."
+	},
+	"ui.computer.permissions.waiting_settings": {
+		"role": "live status instruction while waiting for non-drag OS permission grant",
+		"tone": "Clear guidance",
+		"note": "Shown instead of drag-to-settings instructions for permissions that do not use macOS drag-and-drop (such as Microphone or Windows/Linux permissions). Keep 'Local Operator Computer' untranslated. permission = localized OS permission name."
+	}
+}

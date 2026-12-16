@@ -39,6 +39,8 @@ export { createElement } from 'react';`,
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
 	},
+	// The thread microphone loads its renderer config at import time.
+	define: { "import.meta.env": "{}" },
 	packages: "external",
 	jsx: "automatic",
 	loader: { ".css": "empty" },

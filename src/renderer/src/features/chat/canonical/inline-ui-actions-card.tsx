@@ -1,74 +1,29 @@
 /**
  * Inline interactive `actions` generative UI card.
  *
- * Renders an elevated card with a 1–2 column responsive grid of tactile action
- * tiles that either navigate directly into an allowlisted section of Local
- * Operator, open a Settings dialog panel without leaving the conversation, or
- * send a suggested follow-up reply into the active chat.
+ * Keep choices in reading order on the answer's own ground. A single trailing
+ * glyph distinguishes composing a reply from opening Settings or navigating.
  */
 
 import { openSettings } from "@features/settings/settings-dialog-store";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import {
-	ArrowRight,
-	ArrowUpRight,
-	Bell,
-	BookOpen,
-	Bot,
-	CalendarClock,
-	Check,
-	CornerDownLeft,
-	Download,
-	FileText,
-	FolderKanban,
-	Globe,
-	Keyboard,
-	type LucideIcon,
-	MessagesSquare,
-	Mic,
-	Palette,
-	Plug,
-	ShieldCheck,
-	SlidersHorizontal,
-	Sparkles,
-	Store,
-	UserCircle,
-} from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { ArrowRight, ArrowUpRight, Check, CornerDownLeft } from "lucide-react";
+import { useCallback, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
-import { useInlineUiContext } from "./inline-ui-context";
+import { ACTIVITY_ROW_MEASURE } from "../components/trace/intent-shimmer";
+import { InlineKeycap, useInlineCard } from "./inline-reply-controls";
+import { choiceDigit } from "./inline-reply-focus";
 import {
 	type InlineActionItem,
-	type InlineActionTarget,
 	type InlineActions,
 	resolveInlineActionTarget,
 } from "./inline-ui-parts";
 
-const TARGET_ICONS: Readonly<Record<InlineActionTarget, LucideIcon>> = {
-	agents: Bot,
-	"agent-hub": Store,
-	schedules: CalendarClock,
-	projects: FolderKanban,
-	browser: Globe,
-	library: BookOpen,
-	notifications: Bell,
-	"team-bridge": MessagesSquare,
-	"settings:general": SlidersHorizontal,
-	"settings:models": Sparkles,
-	"settings:integrations": Plug,
-	"settings:imports": Download,
-	"settings:instructions": FileText,
-	"settings:notifications": Bell,
-	"settings:appearance": Palette,
-	"settings:voice": Mic,
-	"settings:shortcuts": Keyboard,
-	"settings:account": UserCircle,
-	"settings:privacy": ShieldCheck,
-};
+type ActionProps = { value: InlineActions; slot?: string };
 
-function RouterBackedActionsCard({ value }: { value: InlineActions }) {
+function RouterBackedActionsCard({ value, slot }: ActionProps) {
 	const navigate = useNavigate();
 	const onRoute = useCallback(
 		(path: string) => {
@@ -76,35 +31,33 @@ function RouterBackedActionsCard({ value }: { value: InlineActions }) {
 		},
 		[navigate],
 	);
-	return <InlineActionsCardInner value={value} onRoute={onRoute} />;
+	return <InlineActionsCardInner value={value} slot={slot} onRoute={onRoute} />;
 }
 
-export function InlineActionsCard({ value }: { value: InlineActions }) {
+export function InlineActionsCard({ value, slot }: ActionProps) {
 	const inRouter = useInRouterContext();
 	if (inRouter) {
-		return <RouterBackedActionsCard value={value} />;
+		return <RouterBackedActionsCard value={value} slot={slot} />;
 	}
-	return <InlineActionsCardInner value={value} onRoute={null} />;
+	return <InlineActionsCardInner value={value} slot={slot} onRoute={null} />;
 }
 
 function InlineActionsCardInner({
 	value,
+	slot,
 	onRoute,
-}: {
-	value: InlineActions;
+}: ActionProps & {
 	onRoute: ((path: string) => void) | null;
 }) {
 	useI18nLocale();
-	const titleId = useId();
-	const { onSendPrompt } = useInlineUiContext();
-	const [sentIndices, setSentIndices] = useState<ReadonlySet<number>>(
-		() => new Set(),
-	);
-	const [sendingIndex, setSendingIndex] = useState<number | null>(null);
-	const [sendError, setSendError] = useState<string | null>(null);
+	const { titleId, source, sheet, state, onComposeReply, dismiss, collapsed } =
+		useInlineCard(value, slot);
+	const { sentIndices, sent } = state;
+	const blockedBySend = state.sending || state.rowOwned;
+	const [blocked, setBlocked] = useState(false);
 
 	const handleItemClick = useCallback(
-		async (item: InlineActionItem, index: number) => {
+		(item: InlineActionItem, index: number) => {
 			if (item.target) {
 				const resolved = resolveInlineActionTarget(item.target);
 				if (resolved.kind === "settings") {
@@ -114,74 +67,89 @@ function InlineActionsCardInner({
 				}
 				return;
 			}
-			if (!onSendPrompt || sendingIndex !== null || sentIndices.has(index)) {
+			if (
+				!item.prompt ||
+				!onComposeReply ||
+				blockedBySend ||
+				sentIndices?.has(index)
+			)
 				return;
-			}
-			setSendingIndex(index);
-			setSendError(null);
-			try {
-				const outcome = await onSendPrompt(item.prompt);
-				if (outcome === false) {
-					setSendError(t("ui.chat.canonical.send_failure.generic"));
-					return;
-				}
-				setSentIndices((prev) => {
-					const next = new Set(prev);
-					next.add(index);
-					return next;
-				});
-			} catch {
-				setSendError(t("ui.chat.canonical.send_failure.generic"));
-			} finally {
-				setSendingIndex((current) => (current === index ? null : current));
-			}
+			setBlocked(
+				!onComposeReply({
+					kind: "prompt",
+					index,
+					source,
+					sheet,
+					label: item.label,
+					text: item.prompt,
+					onAccepted: () =>
+						sheet.setState((prev) => ({
+							sent: true,
+							sentIndices: new Set(prev.sentIndices).add(index),
+						})),
+				}),
+			);
 		},
-		[onRoute, onSendPrompt, sendingIndex, sentIndices],
+		[onRoute, onComposeReply, sentIndices, blockedBySend, sheet, source],
 	);
 
+	if (collapsed) return collapsed;
+	let promptIndex = 0;
 	return (
 		<section
+			data-inline-card={slot ?? titleId}
 			aria-labelledby={titleId}
 			data-lo-inline-ui="actions"
-			data-glass-panel="subtle"
-			className={cn(
-				"@container my-1 min-w-0 rounded-xl border border-hairline bg-surface p-4 text-start",
-			)}
+			className={cn("flex min-w-0 flex-col gap-2 text-start")}
 		>
-			<div className={cn("mb-3 flex flex-col gap-1")}>
-				<h3
-					id={titleId}
-					className={cn("wrap-anywhere text-body-sm font-semibold text-ink")}
-				>
-					{value.title}
-				</h3>
-				{value.description ? (
-					<p className={cn("wrap-anywhere text-meta text-ink-muted")}>
-						{value.description}
-					</p>
-				) : null}
+			<div className={cn("flex min-w-0 items-start justify-between gap-3")}>
+				<div className={cn("flex min-w-0 flex-col gap-1")}>
+					<h3
+						id={titleId}
+						className={cn("wrap-anywhere text-heading font-semibold text-ink")}
+					>
+						{value.title}
+					</h3>
+					{value.description ? (
+						<p
+							className={cn(
+								"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
+							)}
+						>
+							{value.description}
+						</p>
+					) : null}
+				</div>
+				{dismiss}
 			</div>
 			<div
-				className={cn(
-					"grid grid-cols-1 gap-2",
-					value.items.length > 1 && "@[460px]:grid-cols-2",
-				)}
+				data-inline-choices={
+					onComposeReply &&
+					!sent &&
+					!blockedBySend &&
+					value.items.some((item) => item.prompt)
+						? ""
+						: undefined
+				}
+				className={cn("group/choices flex min-w-0 flex-col")}
 			>
 				{value.items.map((item, index) => {
 					const isPrompt = item.prompt !== undefined;
 					const isSettings = Boolean(item.target?.startsWith("settings:"));
-					const isSent = sentIndices.has(index);
-					const isSending = sendingIndex === index;
-					const promptUnavailable = isPrompt && !onSendPrompt;
+					const isSent = sentIndices?.has(index) ?? false;
+					const digit =
+						isPrompt && onComposeReply && !sent
+							? choiceDigit(promptIndex++)
+							: undefined;
+					const promptUnavailable = isPrompt && !onComposeReply;
 					const routeUnavailable =
 						item.target !== undefined && !isSettings && !onRoute;
 					const disabled =
 						promptUnavailable ||
 						routeUnavailable ||
 						isSent ||
-						(isPrompt && sendingIndex !== null);
+						(isPrompt && blockedBySend);
 					const disabledResting = disabled && !isSent;
-					const Icon = item.target ? TARGET_ICONS[item.target] : Sparkles;
 					const AffordanceIcon = isSent
 						? Check
 						: isPrompt
@@ -203,44 +171,27 @@ function InlineActionsCardInner({
 							data-inline-action-kind={
 								isPrompt ? "prompt" : isSettings ? "settings" : "route"
 							}
+							data-inline-digit={digit}
 							data-inline-action-target={item.target}
 							data-inline-action-sent={isSent ? "true" : undefined}
-							onClick={() => void handleItemClick(item, index)}
+							onClick={() => handleItemClick(item, index)}
 							className={cn(
-								"group flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 text-start transition-colors",
-								"focus-visible:outline-2 focus-visible:outline-accent",
-								isSent
-									? "cursor-default border-accent bg-accent-wash"
-									: disabledResting
-										? "cursor-default border-hairline bg-sunken text-ink-disabled"
-										: "cursor-pointer border-control bg-canvas hover:border-ink-dim hover:bg-elevated active:bg-sunken",
+								ACTIVITY_ROW_MEASURE,
+								"group flex min-h-11 min-w-0 items-start gap-3 rounded-sm py-2 text-start text-body-sm leading-[1.6]",
+								"focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2!",
+								disabled
+									? "cursor-default"
+									: "cursor-pointer hover:bg-row-hover-surface active:bg-sunken",
+								disabledResting ? "text-ink-disabled" : "text-ink",
 							)}
 						>
-							<Icon
-								aria-hidden="true"
-								className={cn(
-									"mt-0.5 size-4 shrink-0 transition-colors",
-									isSent
-										? "text-accent"
-										: disabledResting
-											? "text-ink-disabled"
-											: "text-ink-muted group-hover:text-ink",
-								)}
-							/>
-							<span className={cn("min-w-0 flex-1")}>
-								<span
-									className={cn(
-										"block wrap-anywhere text-body-sm font-medium",
-										disabledResting ? "text-ink-disabled" : "text-ink",
-									)}
-								>
-									{item.label}
-								</span>
+							<span className={cn("min-w-0 flex-1 wrap-anywhere")}>
+								<span className={cn("block font-medium")}>{item.label}</span>
 								{item.description ? (
 									<span
 										className={cn(
-											"mt-0.5 line-clamp-2 block wrap-anywhere text-meta",
-											disabledResting ? "text-ink-disabled" : "text-ink-muted",
+											"mt-1 block",
+											!disabledResting && "text-ink-muted",
 										)}
 									>
 										{item.description}
@@ -256,26 +207,28 @@ function InlineActionsCardInner({
 									</span>
 								) : null}
 							</span>
+							<InlineKeycap digit={digit} />
 							<AffordanceIcon
 								aria-hidden="true"
 								className={cn(
-									"mt-1 size-3.5 shrink-0 transition-colors",
+									"mt-0.5 size-4 shrink-0",
 									!isSent && "rtl:scale-x-[-1]",
 									isSent
 										? "text-accent"
-										: disabledResting
-											? "text-ink-disabled"
-											: "text-ink-dim group-hover:text-ink",
-									isSending && "animate-pulse motion-reduce:animate-none",
+										: !disabledResting &&
+												"text-ink-muted group-hover:text-ink group-focus-visible:text-ink",
 								)}
 							/>
 						</button>
 					);
 				})}
 			</div>
-			{sendError ? (
-				<p role="alert" className={cn("mt-3 text-meta text-danger")}>
-					{sendError}
+			{blocked ? (
+				<p
+					role="alert"
+					className={cn("wrap-anywhere text-body-sm text-danger")}
+				>
+					{t("ui.chat.canonical.inline_ui.reply.busy")}
 				</p>
 			) : null}
 		</section>

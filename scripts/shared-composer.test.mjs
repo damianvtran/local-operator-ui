@@ -114,6 +114,7 @@ for (const [key, value] of Object.entries({
 		 * userAgent crashed the whole file before a single mount (measured).
 		 */
 		userAgent: window.navigator.userAgent,
+		onLine: window.navigator.onLine,
 		mediaDevices: {
 			getUserMedia: (constraints) => {
 				mic.calls += 1;
@@ -154,6 +155,8 @@ for (const [key, value] of Object.entries({
 	HTMLButtonElement: window.HTMLButtonElement,
 	Element: window.Element,
 	Node: window.Node,
+	NodeFilter: window.NodeFilter,
+	CustomEvent: window.CustomEvent,
 	Event: window.Event,
 	KeyboardEvent: window.KeyboardEvent,
 	InputEvent: window.InputEvent,
@@ -368,13 +371,21 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
+ export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
+ export { useInlineReplyRows } from "./src/renderer/src/features/chat/canonical/inline-reply-delivery";
+ export { UndeliveredLineView } from "./src/renderer/src/features/chat/components/send-recovery-action";
+ export { InlineActionsCard } from "./src/renderer/src/features/chat/canonical/inline-ui-actions-card";
+ export { InlinePreferencesCard } from "./src/renderer/src/features/chat/canonical/inline-ui-preferences-card";
+ export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+			export { useChatDictation, hasTranscriber, recordDictation, pendingDictationSession } from "./src/renderer/src/features/chat/use-chat-dictation";
+			export { draftDictation, dictationCost, dictationName } from "./src/renderer/src/features/chat/session-status/dictation-cost";
 			export {
 				COMPOSER_PLACEHOLDER,
 				composerPlaceholder,
 			} from "./src/renderer/src/shared/hooks/use-message-input";
 			export { resolvePushToTalkBinding, isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
-			export { useCanonicalSessionsStore, paneDraftKey } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export { useCanonicalSessionsStore, paneDraftKey, admitChatDraft, SEND_FAILURE_COPY } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { paintPendingSend, __registerEchoTarget, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export {
 				dictatedSends,
@@ -416,6 +427,20 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	InlineUiProvider,
+	useInlineReplyRows,
+	UndeliveredLineView,
+	InlineActionsCard,
+	InlinePreferencesCard,
+	QueryClient,
+	QueryClientProvider,
+	useChatDictation,
+	hasTranscriber,
+	pendingDictationSession,
+	recordDictation,
+	draftDictation,
+	dictationCost,
+	dictationName,
 	composerPlaceholder,
 	isDictationActive,
 	t,
@@ -426,6 +451,8 @@ const {
 	useDictatedSendStore,
 	resetDictatedSendsForTests,
 	paneDraftKey,
+	admitChatDraft,
+	SEND_FAILURE_COPY,
 	paintPendingSend,
 	__registerEchoTarget,
 	discardPendingSends,
@@ -688,6 +715,42 @@ test("established chat metadata shelf survives rapid empty and populated destina
 				false,
 			);
 		}
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("an Ask above the composer moves the only jump action into the shelf until the Ask leaves", async () => {
+	let jumps = 0;
+	const { container, rerender } = await mount({
+		isFarFromBottom: true,
+		cwd: "/synthetic/chat",
+		scrollToBottom: () => jumps++,
+	});
+	const jump = "[data-lo-scroll-to-bottom]";
+	const shelf = container.querySelector("[data-lo-composer-shelf]");
+	try {
+		for (const hasNewActivity of [false, true]) {
+			await rerender({ dockScrollToBottom: true, hasNewActivity });
+			assert.equal(container.querySelectorAll(jump).length, 1);
+			const button = shelf.querySelector(`button${jump}`);
+			assert.ok(button, "no floating control over the Ask actions");
+			assert.equal(button.tabIndex, 0);
+			assert.equal(
+				button.getAttribute("aria-label"),
+				hasNewActivity
+					? t("ui.chat.scroll_to_bottom.label_new_activity")
+					: t("ui.chat.scroll_to_bottom.label"),
+			);
+			await act(async () => button.click());
+		}
+		assert.equal(jumps, 2);
+		assert.ok(shelf.querySelector("[data-lo-cwd-chip]"));
+		await rerender({ dockScrollToBottom: true, isFarFromBottom: false });
+		assert.equal(container.querySelector(jump), null);
+		await rerender({ dockScrollToBottom: false });
+		assert.equal(shelf.querySelector(jump), null);
+		assert.equal(container.querySelector(`${jump} button`)?.tabIndex, 0);
 	} finally {
 		await act(async () => root.unmount());
 	}
@@ -1846,8 +1909,9 @@ test("the waveform meters the recorder's one stream and only the recorder stops 
 		scale() {},
 		clearRect() {},
 		beginPath() {},
-		roundRect() {},
-		fill() {},
+		moveTo() {},
+		lineTo() {},
+		stroke() {},
 	});
 	window.AudioContext = class {
 		createAnalyser() {
@@ -3332,6 +3396,1033 @@ function spySends() {
 	};
 	return { calls, spy };
 }
+
+const speechResult = {
+	text: "A long sentence. ".repeat(120),
+	provider: "elevenlabs",
+	path: "provider_stt_radient",
+	stt_receipt_id: "take-1",
+	spend: {
+		channel: "stt",
+		record_id: "r1",
+		provider: "elevenlabs",
+		model: "scribe",
+		units: 2,
+		unit: "seconds",
+		amount_micro: 341,
+		billing_basis: "billed",
+		funding: "usage_based",
+	},
+};
+
+test("STT paths require a transcriber, and unpriced, estimated and covered takes stay distinct", () => {
+	assert.equal(hasTranscriber({ path: "none" }), false);
+	assert.equal(
+		hasTranscriber({
+			path: "model_audio_sidecar",
+			rungs: [{ path: "provider_stt_openai", available: false }],
+		}),
+		false,
+	);
+	assert.equal(hasTranscriber({ path: "provider_stt_groq" }), true);
+	assert.equal(draftDictation({ text: "legacy" }), null);
+	assert.equal(dictationCost([]), null);
+	const billed = draftDictation(speechResult);
+	assert.match(dictationName(billed), /Radient → ElevenLabs/);
+	const direct = draftDictation({
+		...speechResult,
+		path: "provider_stt_elevenlabs",
+		spend: {
+			...speechResult.spend,
+			units: 0,
+			amount_micro: null,
+			funding: "api_key",
+		},
+	});
+	assert.equal(dictationName(direct), "ElevenLabs · scribe");
+	assert.equal(dictationCost([direct]).text, "$—");
+	assert.equal(dictationCost([billed, direct]).text, "≥$0.000341");
+	const estimated = draftDictation({
+		...speechResult,
+		spend: {
+			...speechResult.spend,
+			amount_micro: 1,
+			billing_basis: "estimated",
+			funding: "api_key",
+		},
+	});
+	assert.equal(dictationCost([estimated]).text, "≈$0.000001");
+	const plan = draftDictation({
+		...speechResult,
+		spend: {
+			...speechResult.spend,
+			billing_basis: "subscription_api_equivalent",
+			funding: "subscription",
+		},
+	});
+	assert.equal(dictationCost([plan]).text, "Included");
+	assert.equal(dictationCost([plan, billed]).text, "$0.000341");
+	assert.equal(dictationCost([estimated, direct]).text, "$—");
+	assert.equal(
+		dictationCost([billed, plan, estimated, direct]).text,
+		"≥$0.000341",
+	);
+});
+
+test("New Chat: Insert transcript follows the tail once and prices the draft without a Send", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.next = async () => fakeStream();
+	const { calls, spy } = spySends();
+	transcription.install([
+		{ kind: "json", status: 200, body: { result: speechResult } },
+	]);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	state.updateDraft(key, { warmId: "111111111111" });
+	const chatDictation = {
+		available: true,
+		record: (result) => recordDictation(key, result),
+		clear: () => state.updateDraft(key, { dictation: undefined }),
+	};
+	const frame = await mountAt(key, { onSendMessage: spy, chatDictation });
+	try {
+		const field = frame.textarea();
+		Object.defineProperty(field, "scrollHeight", {
+			configurable: true,
+			get: () => (field.value.length ? 1400 : 36),
+		});
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls.length, 1);
+		const { request } = transcription.calls[0];
+		assert.equal(request.op, "stt.transcribe");
+		assert.ok(Number(request.fields.audio_duration_s) > 0);
+		assert.equal(request.fields.session_id, undefined);
+		assert.equal(field.value, speechResult.text);
+		assert.equal(field.scrollTop, 1400);
+		assert.equal(field.selectionEnd, field.value.length);
+		assert.equal(calls.length, 0);
+		assert.equal(useCanonicalSessionsStore.getState().activeDraftKey, key);
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[key].sessionId,
+			undefined,
+		);
+		recordDictation(key, speechResult);
+		const takes = useCanonicalSessionsStore.getState().drafts[key].dictation;
+		assert.equal(takes.length, 1);
+		field.scrollTop = 30;
+		await frame.rerender({ chatDictation: { ...chatDictation, takes } });
+		const cost = frame.container.querySelector(
+			".composer-dock-readings .composer-dock-context + .composer-dock-cost",
+		);
+		assert.equal(cost?.textContent, "$0.000341");
+		assert.ok(
+			cost.getAttribute("aria-label").startsWith("Estimated usage value"),
+		);
+		assert.equal(
+			field.scrollTop,
+			30,
+			"spend and layout changes do not steal the reader’s position",
+		);
+		await editField(field, "");
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[key].dictation,
+			undefined,
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("a priced draft forwards pending resolution and the pane's retry through the shelf", async () => {
+	useConversationInputStore.setState(RESET);
+	const draft = { draft: true, frontend: null };
+	const frame = await mountAt("draft:resolution", {
+		chatDictation: { available: true, takes: [draftDictation(speechResult)] },
+		sessionStatus: { ...draft, draftResolution: { status: "pending" } },
+	});
+	try {
+		assert.ok(frame.container.textContent.includes("Resolving the model"));
+		let retries = 0;
+		await frame.rerender({
+			sessionStatus: {
+				...draft,
+				draftResolution: { status: "failed", retry: () => retries++ },
+			},
+		});
+		const retry = frame.container.querySelector('button[aria-label^="Model:"]');
+		assert.equal(retry.textContent, "Retry");
+		await act(async () => retry.click());
+		assert.equal(retries, 1);
+		assert.ok(frame.container.querySelector(".composer-dock-cost"));
+	} finally {
+		await frame.unmount();
+	}
+});
+
+// jsdom parses container queries but has no layout. Match the compact rules
+// against the real changing trigger, including :focus after Radix closes.
+const COMPACT_SHELF =
+	/@container composer-dock \(width <= 360px\) \{[\s\S]*?\n\}/;
+function compactShelfStyle() {
+	const sheet = window.document.createElement("style");
+	sheet.textContent = readFileSync(
+		"src/renderer/src/styles/index.css",
+		"utf8",
+	).match(COMPACT_SHELF)[0];
+	window.document.head.append(sheet);
+	const rules = [...sheet.sheet.cssRules[0].cssRules];
+	sheet.remove();
+	return (element, property) =>
+		rules.findLast(
+			({ selectorText, style }) =>
+				style[property] && element.matches(selectorText),
+		)?.style[property];
+}
+
+test("one usage button follows the empty wheel through preview, admission and the live reading", async () => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	const id = "555555555555";
+	const takes = [draftDictation(speechResult)];
+	const openingRequestId = "opening-claim";
+	const draft = { available: true, takes };
+	const frame = await mountAt(key, {
+		cwd: "~/example",
+		chatDictation: draft,
+		onSlashCommand: async () => assert.fail("commands not advertised"),
+	});
+	const shelf = frame.container.querySelector("[data-lo-composer-shelf]");
+	const reading = () => {
+		const buttons = shelf.querySelectorAll("button[aria-haspopup=dialog]");
+		const costs = [...buttons].filter((button) =>
+			button.textContent.includes("$"),
+		);
+		assert.equal(costs.length, 1);
+		assert.ok(
+			costs[0].matches(
+				".composer-dock-readings .composer-dock-context + .composer-dock-cost",
+			),
+		);
+		return costs[0];
+	};
+	try {
+		const button = reading();
+		assert.equal(
+			button.previousElementSibling.querySelectorAll("svg circle").length,
+			1,
+		);
+		assert.equal(button.textContent, "$0.000341");
+		const compact = compactShelfStyle();
+		const folder = shelf.querySelector("[data-lo-cwd-chip]");
+		assert.equal(compact(folder, "flex"), "1 0 calc(var(--spacing) * 7)");
+		assert.equal(compact(button, "flex-shrink"), "1");
+		assert.equal(
+			compact(button.firstElementChild, "text-overflow"),
+			"ellipsis",
+		);
+		assert.notEqual(compact(button, "display"), "none");
+		await act(async () => button.click());
+		const panel = window.document.querySelector(
+			'[role="dialog"][data-lo-floating]',
+		);
+		assert.ok(panel.textContent.includes("Breakdown"));
+		assert.ok(!panel.textContent.includes("View usage"));
+		const preview = { context_window: 10000 };
+		for (const frontend of [null, preview]) {
+			await frame.rerender({
+				openingRequestId,
+				sessionStatus: { draft: true, frontend },
+			});
+			assert.equal(reading(), button, "preview must not remount the trigger");
+		}
+		// The store drops the staged row on admission, even if the stream
+		// hasn't connected or the first snapshot has no priced usage yet.
+		const promoted = {
+			conversationId: id,
+			openingRequestId,
+			chatDictation: { available: true, sessionId: id },
+		};
+		for (const frontend of [null, { session_id: id }]) {
+			await frame.rerender({
+				...promoted,
+				openingPreview: frontend ? null : preview,
+				sessionStatus: { frontend },
+			});
+			assert.equal(reading(), button);
+			assert.equal(button.textContent, "$0.000341");
+		}
+		const disclosure = panel.querySelector("button[aria-expanded]");
+		await act(async () => {
+			disclosure.focus();
+			disclosure.click();
+		});
+		assert.ok(window.document.activeElement === disclosure);
+		const live = {
+			frontend: {
+				session_id: id,
+				cumulative_parent_cost: 3,
+				cost_knowledge: "exact",
+				active_duration_s: 21,
+				context_tokens: 4500,
+				context_window: 10000,
+			},
+		};
+		for (const receipts of [takes, undefined]) {
+			await frame.rerender({
+				...promoted,
+				sessionStatus: live,
+				chatDictation: { ...promoted.chatDictation, takes: receipts },
+			});
+			assert.equal(reading(), button);
+			assert.equal(
+				button.textContent,
+				"$3.00",
+				"never add receipts to the published total",
+			);
+			assert.ok(button.nextElementSibling.matches("[data-lo-duration]"));
+			assert.ok(panel.isConnected && panel.textContent.includes("$3.00"));
+			assert.ok(!panel.textContent.includes("$0.000341"));
+			assert.notEqual(compact(button, "display"), "none", "retain the anchor");
+			assert.equal(compact(button.nextElementSibling, "display"), "none");
+			assert.ok(
+				window.document.activeElement === panel,
+				"Breakdown was removed",
+			);
+		}
+		await act(async () => {
+			panel.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(button.getAttribute("aria-expanded"), "false");
+		assert.ok(window.document.activeElement === button);
+		assert.notEqual(compact(button, "display"), "none", "visible focus return");
+		await act(async () => frame.textarea().focus());
+		assert.equal(
+			compact(button, "display"),
+			"none",
+			"closed live policy resumes",
+		);
+		await frame.rerender({
+			...promoted,
+			openingRequestId: "different-claim",
+			sessionStatus: { frontend: null },
+		});
+		assert.equal(shelf.querySelector(".composer-dock-cost"), null);
+	} finally {
+		await frame.unmount();
+		state.discardDraft(key);
+	}
+});
+
+test("dictation across an earlier first Send follows creation, never a prewarm or another draft", async () => {
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	state.updateDraft(key, { warmId: "111111111111", pending: true });
+	const controller = new AbortController();
+	const session = pendingDictationSession(key, controller.signal);
+	const other = state.stageDraft();
+	state.updateDraft(other, { sessionId: "333333333333" });
+	state.updateDraft(key, { sessionId: "222222222222" });
+	assert.equal(await session, "222222222222");
+	state.updateDraft(key, { pending: true, sessionId: undefined });
+	const cancelled = pendingDictationSession(key, controller.signal);
+	controller.abort();
+	assert.equal(await cancelled, undefined);
+	state.updateDraft(key, { pending: false });
+	assert.equal(
+		pendingDictationSession(key, new AbortController().signal),
+		undefined,
+	);
+});
+
+// The native setter bypasses React's value tracker, just like a keystroke.
+async function editField(field, value) {
+	const setter = Object.getOwnPropertyDescriptor(
+		window.HTMLTextAreaElement.prototype,
+		"value",
+	).set;
+	await act(async () => {
+		setter.call(field, value);
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+}
+
+// Exercise the shipped cards, their real composer, and the recorder/relay
+// seam. No direct writes into the composer or synthetic "sent" states.
+function mountReplyFixture(onSendMessage, receipt) {
+	const key = `send:${A}`;
+	const actions = {
+		type: "actions",
+		title: "Next",
+		items: [
+			{ label: "Plan", prompt: "/help $research" },
+			{ label: "Plan", prompt: "/help $research" },
+		],
+	};
+	const prefs = {
+		type: "preferences",
+		title: "Working style",
+		fields: [
+			{ kind: "text", id: "role", label: "Role" },
+			{ kind: "text", id: "notes", label: "Notes" },
+			{
+				kind: "single",
+				id: "pace",
+				label: "Pace",
+				options: ["Weekly", "Daily"],
+			},
+			{
+				kind: "multi",
+				id: "topics",
+				label: "Topics",
+				options: ["Design", "Research"],
+			},
+		],
+	};
+	const component = ({ withdrawn, delivered, ...props }) => {
+		const [failure, setFailure] = React.useState(null);
+		const rows = useInlineReplyRows(
+			props.conversationId,
+			failure?.id,
+			false,
+			delivered,
+		);
+		const { endpoint } = rows;
+		React.useEffect(
+			() => __registerEchoTarget(props.conversationId, () => {}),
+			[props.conversationId],
+		);
+		// Only the desktop relay is synthetic: use the store's actual paint,
+		// classification and idempotent replay, plus the page's handoff hook.
+		const send = receipt
+			? async (...args) => {
+					const [text, attachments, onPainted, , , inputMode, options] = args;
+					const previousApi = window.api;
+					window.api = {
+						desktop: {
+							request: async (request) => {
+								if (request.op !== "sessions.message")
+									return { status: 200, body: { result: {} } };
+								receipt.ids.push(request.requestId);
+								return (await onSendMessage(...args))
+									? { status: 200, body: { result: { ok: true } } }
+									: {
+											status: receipt.status,
+											body: { detail: "fixture refusal" },
+										};
+							},
+						},
+					};
+					try {
+						const admitted = await admitChatDraft(
+							key,
+							{ text, attachments, images: [], mode: "prompt", inputMode },
+							A,
+							onPainted,
+						);
+						if (admitted) setFailure(null);
+						return Boolean(admitted);
+					} catch (error) {
+						const row = useCanonicalSessionsStore.getState().drafts[key];
+						if (!row?.error) throw error;
+						rows.hold(row.admissionRequestId, options.inlineSource);
+						setFailure({
+							id: row.admissionRequestId,
+							message: row.error,
+							unknown: row.admissionAttempted,
+							retry: row.errorRetry,
+							text: row.submittedText,
+							attachments: row.submittedAttachments,
+						});
+						return false;
+					} finally {
+						window.api = previousApi;
+					}
+				}
+			: onSendMessage;
+		return h(
+			React.Fragment,
+			null,
+			h(
+				InlineUiProvider,
+				{
+					conversation: props.conversationId,
+					onComposeReply: withdrawn
+						? undefined
+						: (request) => endpoint.current(request),
+				},
+				h(InlineActionsCard, { value: actions, slot: "actions" }),
+				h(InlinePreferencesCard, { value: prefs, slot: "prefs" }),
+			),
+			failure &&
+				!delivered &&
+				h(UndeliveredLineView, {
+					sentence: failure.message,
+					recovery: null,
+					offerSendAgain: failure.retry !== false,
+					onSendAgain: () =>
+						rows.retry(send, failure.text, failure.attachments),
+					onEdit: failure.unknown
+						? undefined
+						: () => {
+								if (rows.edit()) setFailure(null);
+							},
+				}),
+			h(MessageInput, {
+				...props,
+				onSendMessage: send,
+				inlineReplyRef: withdrawn ? undefined : endpoint,
+			}),
+		);
+	};
+	return mountAt(A, {
+		component,
+		onSendMessage,
+		chatDictation: { available: true, sessionId: A },
+		messages: [{ id: "canonical", role: "system", timestamp: new Date(0) }],
+	}).then((frame) => ({
+		...frame,
+		unmount: async () => {
+			await frame.unmount();
+			if (receipt) {
+				useCanonicalSessionsStore.getState().discardDraft(key);
+				discardPendingSends(A);
+			}
+		},
+		query: (selector) => frame.container.querySelector(selector),
+		click: async (selector) => {
+			await act(async () => frame.container.querySelector(selector).click());
+		},
+		press: async (key, options = {}) => {
+			await act(async () => {
+				frame.textarea().dispatchEvent(
+					new window.KeyboardEvent("keydown", {
+						key,
+						...options,
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+		},
+	}));
+}
+
+const inlinePrompt = '[data-inline-action-kind="prompt"]';
+const answerRole = '[data-inline-answer="role"]';
+const sendReply = '[data-composer-slot="b"][type="submit"]';
+
+test("inline reply: edited and dictated prompts survive dismissal and Ask without switching owners", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("on Tuesday")]);
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		const field = frame.textarea();
+		await frame.click(inlinePrompt);
+		await editField(field, "Plan this");
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		const edited = "Plan this on Tuesday";
+		assert.equal(field.value, edited);
+		await frame.press("Escape", { keyCode: 229 });
+		assert.equal(field.value, edited);
+		await frame.click('[data-lo-inline-ui="actions"] [data-inline-dismiss]');
+		assert.equal(field.value, "");
+		await frame.click("[data-inline-reopen]");
+		// Identical labels AND prompts must not alias this action's draft.
+		await frame.click(`${inlinePrompt}:nth-child(2)`);
+		assert.equal(field.value, "/help $research");
+		await editField(field, "second action");
+		await frame.press("Escape");
+		await frame.click(`${inlinePrompt}:nth-child(2)`);
+		assert.equal(field.value, "/help $research");
+		await frame.press("Escape");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, edited);
+		await frame.rerender({ withdrawn: true });
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		assert.equal(field.value, "");
+		await frame.rerender({ conversationId: B });
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "/help $research");
+		await frame.rerender({ conversationId: A });
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, edited);
+		assert.equal(calls.length, 0);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.press("Enter");
+		assert.equal(calls[0].content, edited);
+		assert.equal(calls[0].inputMode, "mixed");
+		assert.equal(
+			calls[0].options.inlineSource.sheet.getState().promptDrafts.size,
+			0,
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("inline reply: after paint only the unknown receipt can retry; acceptance retires the exact action", async () => {
+	useConversationInputStore.setState(RESET);
+	const attempts = [];
+	const result = Promise.withResolvers();
+	const receipt = { status: 504, ids: [] };
+	const frame = await mountReplyFixture(async (...args) => {
+		attempts.push(args);
+		return attempts.length === 1 ? result.promise : attempts.length === 3;
+	}, receipt);
+	try {
+		await frame.click(inlinePrompt);
+		await editField(frame.textarea(), "my edited answer");
+		await frame.press("Enter");
+		assert.equal(
+			frame.textarea().value,
+			"",
+			"paint transfers the editor before settlement",
+		);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await act(async () => result.resolve(false));
+		assert.equal(
+			frame.query("[data-undelivered-sentence]").textContent,
+			SEND_FAILURE_COPY.unconfirmed,
+		);
+		assert.equal(
+			frame.container.textContent.includes(
+				t("ui.chat.canonical.send_failure.generic"),
+			),
+			false,
+		);
+		assert.equal(frame.query(inlinePrompt).disabled, true);
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+		await frame.click(inlinePrompt);
+		await frame.press("Enter");
+		assert.equal(attempts.length, 1);
+		await frame.click("[data-undelivered] button");
+		assert.equal(frame.query(inlinePrompt).disabled, true);
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+		await frame.click("[data-undelivered] button");
+		assert.equal(attempts.length, 3);
+		assert.equal(
+			new Set(receipt.ids).size,
+			1,
+			"the store replays one request id",
+		);
+		for (const attempt of attempts) {
+			assert.equal(attempt[0], "my edited answer");
+			assert.equal(attempt[6].inlineReply, true);
+			assert.equal(attempt[6].inlineSource, attempts[0][6].inlineSource);
+		}
+		assert.equal(frame.query("[data-undelivered]"), null);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, "true");
+		assert.equal(frame.query(`${inlinePrompt}:nth-child(2)`).disabled, false);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: Edit of a known failure hands back only to the guarded inline composer; Cancel releases it", async () => {
+	useConversationInputStore.setState(RESET);
+	const frame = await mountReplyFixture(async () => false, {
+		status: 409,
+		ids: [],
+	});
+	try {
+		await frame.click(inlinePrompt);
+		await editField(frame.textarea(), "/edited $research");
+		await frame.click(sendReply);
+		assert.ok(frame.query("[data-undelivered-sentence]"));
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[`send:${A}`]
+				.admissionAttempted,
+			false,
+		);
+		await frame.rerender({ withdrawn: true });
+		await frame.click("[data-undelivered] button:last-child");
+		assert.equal(frame.textarea().value, "");
+		assert.ok(frame.query("[data-undelivered]"));
+		await frame.rerender({ withdrawn: false });
+		await frame.click("[data-undelivered] button:last-child");
+		assert.equal(frame.query("[data-undelivered]"), null);
+		assert.equal(frame.textarea().value, "/edited $research");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.click("[data-inline-reply] button");
+		await frame.click(inlinePrompt);
+		assert.equal(frame.textarea().value, "/help $research");
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: late confirmation of a painted preference reply retires it without a second send", async () => {
+	useConversationInputStore.setState(RESET);
+	let attempts = 0;
+	const frame = await mountReplyFixture(
+		async () => {
+			attempts++;
+			return false;
+		},
+		{ status: 504, ids: [] },
+	);
+	try {
+		await frame.click('input[value="Daily"]');
+		await frame.click("[data-inline-preferences-review]");
+		await frame.click(sendReply);
+		assert.equal(
+			frame.query("[data-inline-preferences-review]").disabled,
+			true,
+		);
+		assert.equal(frame.query('[data-inline-preferences-state="sent"]'), null);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.rerender({ delivered: true });
+		assert.ok(frame.query('[data-inline-preferences-state="sent"]'));
+		assert.equal(attempts, 1);
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: literal prompt, protected drafts, cancellation and a deliberate retry", async () => {
+	useConversationInputStore.setState(RESET);
+	const attempts = [];
+	const result = Promise.withResolvers();
+	const frame = await mountReplyFixture(async (...args) => {
+		attempts.push(args);
+		if (attempts.length === 1) return false;
+		if (attempts.length === 2) throw new Error("offline");
+		return result.promise;
+	});
+	try {
+		const field = frame.textarea();
+		await editField(field, "keep my draft");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "keep my draft");
+		assert.ok(frame.container.textContent.includes("Finish or clear"));
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await editField(field, "");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "/help $research");
+		assert.equal(document.activeElement, field);
+		assert.equal(attempts.length, 0);
+		await frame.press("Escape");
+		assert.equal(field.value, "");
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.click(inlinePrompt);
+		await editField(field, "/help $research edited");
+		await frame.click(answerRole);
+		assert.equal(field.value, "/help $research edited");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.press("Enter");
+		assert.equal(attempts[0][0], "/help $research edited");
+		assert.deepEqual(attempts[0][1], []);
+		assert.equal(attempts[0][4], undefined);
+		assert.equal(attempts[0][6].inlineReply, true);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		assert.ok(
+			frame
+				.query('[data-inline-reply] [role="alert"]')
+				.textContent.includes("wasn't sent"),
+		);
+		await frame.click(sendReply);
+		assert.equal(field.value, "/help $research edited");
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		await frame.click(sendReply);
+		await frame.press("Enter");
+		assert.equal(attempts.length, 3);
+		assert.equal(
+			frame.query('[data-lo-inline-ui="actions"] [data-inline-dismiss]')
+				.disabled,
+			true,
+		);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		await act(async () => result.resolve(true));
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, "true");
+		assert.equal(field.value, "");
+		// If the pane was unavailable at paint, a later registry drain must not
+		// reclaim the sheet after this successful, no-echo settlement.
+		await act(async () => attempts[2][2]());
+		assert.equal(frame.query(`${inlinePrompt}:nth-child(2)`).disabled, false);
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: one main composer, dictated answers for review and one formatted Send", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("interface research")]);
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		assert.equal(frame.container.querySelectorAll("textarea").length, 1);
+		await frame.click('input[value="Daily"]');
+		await frame.click('[data-lo-inline-ui="preferences"] button[aria-pressed]');
+		await frame.click(answerRole);
+		const field = frame.textarea();
+		await startTake(frame);
+		assert.ok(
+			!frame.record("Send recording") ||
+				frame.record("Send recording").disabled,
+		);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(field.value, "interface research");
+		assert.equal(calls.length, 0);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.click('[data-inline-answer="notes"]');
+		assert.equal(field.value, "");
+		await editField(field, "Use short examples");
+		await frame.click(answerRole);
+		assert.equal(field.value, "interface research");
+		const expected =
+			"Working style:\n- Role: interface research\n- Notes: Use short examples\n- Pace: Daily\n- Topics: Design";
+		await frame.click("[data-inline-preferences-review]");
+		assert.equal(field.value, expected);
+		assert.equal(field.readOnly, true);
+		assert.equal(calls.length, 0);
+		await frame.click(sendReply);
+		assert.deepEqual(
+			calls.map((c) => c.content),
+			[expected],
+		);
+		assert.equal(calls[0].inputMode, "mixed");
+		assert.equal(field.value, "");
+		assert.ok(frame.query('[data-inline-preferences-state="sent"]'));
+		await frame.click("[data-inline-preferences-edit]");
+		assert.equal(field.value, expected);
+		await frame.click('[data-inline-answer="notes"]');
+		await editField(field, "Sometimes");
+		await frame.press("Enter");
+		assert.deepEqual(
+			calls.map((c) => c.content),
+			[expected, expected.replace("Use short examples", "Sometimes")],
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("inline reply: guard mode, source dismissal and a late transcript cannot target a different session", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("stale words")]);
+	const release = transcription.hold();
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		await frame.click(inlinePrompt);
+		await frame.rerender({ awaitingAnswer: true });
+		assert.equal(frame.textarea().value, "");
+		await frame.click(inlinePrompt);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.rerender({ unavailable: true });
+		await frame.click(inlinePrompt);
+		assert.equal(frame.textarea().readOnly, true);
+		assert.equal(frame.textarea().disabled, false);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.press("Enter");
+		assert.equal(calls.length, 0);
+		await frame.rerender({ awaitingAnswer: false });
+		await frame.click(inlinePrompt);
+		await frame.click(
+			'[data-lo-inline-ui="preferences"] [data-inline-dismiss]',
+		);
+		assert.equal(frame.textarea().value, "/help $research");
+		await frame.click("[data-inline-reopen]");
+		await frame.click('[data-lo-inline-ui="actions"] [data-inline-dismiss]');
+		assert.equal(frame.textarea().value, "");
+		assert.ok(frame.query("[data-inline-reopen]"));
+		await frame.click(answerRole);
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls.length, 1);
+		await frame.rerender({ conversationId: B });
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await editField(frame.textarea(), "B only");
+		await act(async () => release());
+		await settle();
+		assert.equal(frame.textarea().value, "B only");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		assert.equal(calls.length, 0);
+	} finally {
+		release();
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+for (const destination of [A, B]) {
+	test(`a delayed Insert follows its promoted draft, not another pane (${destination})`, async () => {
+		useConversationInputStore.setState(RESET);
+		resetDictatedSendsForTests();
+		mic.next = async () => fakeStream();
+		transcription.install([OK_TRANSCRIPT(speechResult.text)]);
+		const release = transcription.hold();
+		const state = useCanonicalSessionsStore.getState();
+		const key = state.stageDraft();
+		state.updateDraft(key, { pending: true });
+		const frame = await mountAt(key, {
+			chatDictation: {
+				available: true,
+				pendingSession: (signal) => pendingDictationSession(key, signal),
+			},
+		});
+		try {
+			const field = frame.textarea();
+			Object.defineProperty(field, "scrollHeight", {
+				configurable: true,
+				get: () => (field.value.length > 50 ? 1400 : 36),
+			});
+			await startTake(frame);
+			await act(async () => frame.record("Insert transcript").click());
+			await settle();
+			assert.equal(transcription.calls.length, 0);
+			state.updateDraft(key, { sessionId: A });
+			state.finishDraft(key, A);
+			await frame.rerender({
+				conversationId: destination,
+				chatDictation: { available: true, sessionId: destination },
+			});
+			assert.equal(transcription.calls[0].request.fields.session_id, A);
+			assert.equal(
+				frame.textarea(),
+				field,
+				"the same mount has changed identity",
+			);
+			const typed = "New text while processing";
+			await editField(field, typed);
+			await act(async () => release());
+			await settle();
+			const here = destination === A;
+			const expected = here
+				? `${typed} ${speechResult.text}`
+				: speechResult.text;
+			assert.equal(field.value, here ? expected : typed);
+			assert.equal(field.scrollTop, here ? 1400 : 0);
+			assert.equal(field.selectionEnd, field.value.length);
+			const box = useConversationInputStore.getState();
+			assert.equal(box.getCurrentInput(key), "");
+			assert.equal(box.getCurrentInput(A), expected);
+			if (!here) assert.equal(box.getCurrentInput(B), typed);
+		} finally {
+			release();
+			await frame.unmount();
+			transcription.restore();
+			mic.next = null;
+		}
+		const back = await mountAt(A);
+		try {
+			assert.ok(back.textarea().value.endsWith(speechResult.text));
+		} finally {
+			await back.unmount();
+		}
+	});
+}
+
+test("Edit after failed admission clears the promoted draft's takes, not the retry pin", async () => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	const id = "444444444444";
+	state.updateDraft(key, {
+		sessionId: id,
+		submittedText: speechResult.text,
+		submittedSttReceiptIds: [speechResult.stt_receipt_id],
+		admissionAttempted: false,
+		dictation: [draftDictation(speechResult)],
+	});
+	useConversationInputStore.getState().returnPayload(id, {
+		text: speechResult.text,
+		attachments: [],
+		replies: [],
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	function Editor(props) {
+		const chatDictation = useChatDictation(id, id, true, RECORDING_PROBE);
+		return h(MessageInput, { ...props, chatDictation });
+	}
+	const frame = await mountAt(id, {
+		component: (props) => h(QueryClientProvider, { client }, h(Editor, props)),
+	});
+	try {
+		const cost = () => frame.container.querySelector(".composer-dock-cost");
+		assert.ok(cost());
+		assert.equal(frame.textarea().value, speechResult.text);
+		await editField(frame.textarea(), "");
+		await editField(frame.textarea(), "unrelated typed message");
+		assert.equal(cost(), null);
+		const row = useCanonicalSessionsStore.getState().drafts[key];
+		assert.equal(row.dictation, undefined);
+		assert.deepEqual(row.submittedSttReceiptIds, [speechResult.stt_receipt_id]);
+	} finally {
+		await frame.unmount();
+		client.clear();
+		state.discardDraft(key);
+	}
+});
+
+test("a transcript parked behind a send reveals the tail only after its text is written", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT(speechResult.text)]);
+	useConversationInputStore.getState().setCurrentInput(A, "first message");
+	let settleSend;
+	const pending = new Promise((resolve) => {
+		settleSend = resolve;
+	});
+	const frame = await mountAt(A, {
+		chatDictation: { available: true, sessionId: A },
+		onSendMessage: () => pending,
+	});
+	try {
+		const field = frame.textarea();
+		Object.defineProperty(field, "scrollHeight", {
+			configurable: true,
+			get: () => (field.value.length > 20 ? 1000 : 36),
+		});
+		await act(async () => frame.record("Send message").click());
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls[0].request.fields.session_id, A);
+		assert.equal(field.value, "first message");
+		assert.notEqual(field.scrollTop, 1000);
+		await act(async () => settleSend(true));
+		await settle();
+		assert.equal(field.value, speechResult.text);
+		assert.equal(field.scrollTop, 1000);
+	} finally {
+		settleSend(false);
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
 
 test("a transcript that lands after the panel was unmounted is sent from the origin's own composer (case 1)", async () => {
 	useConversationInputStore.setState(RESET);

@@ -1440,6 +1440,8 @@ export const teamBridgeScheduledMessageSchema = z
 		id: id,
 		tenant_id: id,
 		conversation_id: id,
+		// A reply keeps its destination through create, list and reschedule.
+		thread_root_id: id.nullish(),
 		body: z.string(),
 		send_at: z.string().datetime({ offset: true }),
 		status: z.enum(["scheduled", "sending"]),

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+  <!--
+    MINIMAL HARDENED ENTITLEMENTS FOR `Local Operator Computer.app`
+    (com.local-operator.computer), applied ONLY to the companion subtree by
+    `scripts/computer-sign.mjs`.
+
+    Deliberately carries ONLY `com.apple.security.device.audio-input`:
+    - NO `com.apple.security.cs.allow-jit` (native Mach-O, no V8/JIT)
+    - NO `com.apple.security.cs.allow-unsigned-executable-memory`
+    - NO `com.apple.security.cs.disable-library-validation` (loads only Apple
+      system frameworks and team-signed code)
+    - NO `com.apple.security.cs.allow-dyld-environment-variables`
+    - NO `keychain-access-groups` (never inherits Electron's WebAuthn group;
+      carries zero profile-backed restricted entitlements so it launches cleanly
+      with no provisioning profile of its own).
+  -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+  </dict>
+</plist>

@@ -370,6 +370,7 @@ const side = mod.createSideCanvasTab(
 test("invisible cuts and reduced tool IDs do not leak inherited turns; pages wholly after the cut stay pageable", () => {
 	const child = { kind: "user", id: "own", journalSeq: 4 };
 	const source = history([...inherited, child], true);
+	source.fork = { at: 100, reached: true };
 	for (const cutEntryId of ["session_state", "result"]) {
 		const { transcript, atCut } = mod.sideTranscript(source, {
 			...side,
@@ -377,9 +378,18 @@ test("invisible cuts and reduced tool IDs do not leak inherited turns; pages who
 		});
 		assert.deepEqual(transcript.records, [child]);
 		assert.equal(transcript.index.get("own"), 0);
+		assert.equal(
+			transcript.fork,
+			undefined,
+			"no inherited history in a side tab",
+		);
 		assert.equal(atCut, true);
 		assert.equal(transcript.hasMore, false);
 	}
+	assert.equal(
+		mod.sideTranscript(source, undefined).transcript.fork,
+		source.fork,
+	);
 	assert.equal(source.records.length, 4);
 	assert.equal(source.index.get("own"), 3);
 	assert.deepEqual(

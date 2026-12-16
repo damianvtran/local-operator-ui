@@ -1273,7 +1273,7 @@ Those need a human and a screenshot.
 | `text-title` | 20px (`1.25rem`) | 1.3 | Section and dialog titles |
 | `text-heading` | 16px (`1rem`) | 1.35 | Group headings, card titles, pane headers |
 | `text-body` | 15px (`0.9375rem`) | 1.5 | Default UI primary body (settings labels, general prose) |
-| `text-body-sm` | 14px (`0.875rem`) | 1.42 (UI) / 1.6 (chat reading prose) / 1.45 (TeamBridge prose) | Conversation messages (`markdown.css`, transcript, composer, aside), TeamBridge messages, quiet activity and trace bars (`TurnSummary`, `CalmReceiptDisclosure`, `TodoProgress`, matching message size), sidebar navigation, buttons, inputs, tabs, descriptions |
+| `text-body-sm` | 14px (`0.875rem`) | 1.42 (UI) / 1.6 (chat & TeamBridge prose and composers) | Conversation messages (`markdown.css`, transcript, composer, aside, Ask free-text input), TeamBridge messages and composers/editors, quiet activity and trace bars (`TurnSummary`, `CalmReceiptDisclosure`, `TodoProgress`, matching message size), sidebar navigation, buttons, inputs, tabs, descriptions |
 | `text-meta` | 13px (`0.8125rem`) | 1.38 | Captions, timestamps, counts |
 | `text-meta-sm` | 11px (`0.6875rem`) | 1.35 | Compact counted marks |
 | `text-mono` / `-sm` | 14px (`0.875rem`) / 13px (`0.8125rem`) | 1.5 / 1.4 | Machine voice only |

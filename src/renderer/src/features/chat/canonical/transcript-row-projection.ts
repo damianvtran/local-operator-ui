@@ -7,6 +7,7 @@ export type TranscriptRows = {
 	records: TranscriptRecord[];
 	/** Acceptance can reclassify a receipt without a single journal change. */
 	sent?: SentAsk;
+	forkedAt?: number;
 	/** Reader-only rows; raw identity above still proves a streaming prefix. */
 	shown: TranscriptRecord[];
 	rows: Row[];
@@ -33,12 +34,14 @@ export function projectTranscriptRows(
 	records: TranscriptRecord[],
 	previous: TranscriptRows | null,
 	sent?: SentAsk,
+	forkedAt?: number,
 ): TranscriptRows {
 	const tail = records.at(-1);
 	const prior = previous?.rows.at(-1);
 	if (
 		previous &&
 		previous.sent === sent &&
+		previous.forkedAt === forkedAt &&
 		previous.records.length === records.length &&
 		tail?.kind === "assistant" &&
 		tail.streaming &&
@@ -64,6 +67,7 @@ export function projectTranscriptRows(
 			return {
 				records,
 				sent,
+				forkedAt,
 				shown,
 				rows,
 				turnPartition: previous.turnPartition,
@@ -74,8 +78,9 @@ export function projectTranscriptRows(
 	return {
 		records,
 		sent,
+		forkedAt,
 		shown,
-		rows: buildRows(shown, previous?.rows ?? []),
+		rows: buildRows(shown, previous?.rows ?? [], forkedAt),
 		turnPartition: {},
 	};
 }

@@ -1,0 +1,107 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 2,
+	"auditor": "i18n-auditor",
+	"model": "google-vertex/gemini-4-neon",
+	"session": "89c3569e8bef",
+	"instance": "89c3569e8bef-zh-CN",
+	"date": "2026-12-16",
+	"locale": "zh-CN",
+	"head": "7761e7cff87c0c7efc13bd12d495e8e45c981353",
+	"base": "c03b6cc490a",
+	"pr_comment": "https://github.com/damianvtran/local-operator-ui/pull/2501#issuecomment-7761401356",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "google-vertex/gemini-4-neon",
+		"commits": ["2697e55c4a7", "7761e7cff87"],
+		"rebased_wave1_commit": "49db6758f97",
+		"date": "2026-12-16"
+	},
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context Wave 2 audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL, 0 BLOCKER / 0 MAJOR / 0 MINOR / 0 NIT) of scope 2697e55c4a7..7761e7cff87 (rebased onto c03b6cc490a). Did not author or edit any catalogue or repo file.",
+	"scope": "Wave 2 independent delta audit of 31 Radient Voice Lock keys across ui.common.speech (8 keys) and ui.settings.speech (23 keys, including mic_input_level) at 7761e7cff87; all prior keys unchanged.",
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"en_style_guide": "i18n/style-guides/en.md",
+		"en_style_guide_sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7",
+		"style_guide": "i18n/style-guides/zh-CN.md",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"checks": [
+		"Verified English source, English context sidecar, and target locale SHA-256 hashes directly from disk at 7761e7cff87c0c7efc13bd12d495e8e45c981353.",
+		"Verified resolution of all Wave 1 i18n findings (I1 IDENTICAL_OK exemption, I3 error_profile_needed Settings path parity, I4 formatDate/formatNumber locale formatting, I5 first_speaker parenthetical casing, I6 fr consent_checkbox biometric verb parity) and audited new Wave 2 key ui.settings.speech.voice_lock.mic_input_level.",
+		"Parsed all 31 Voice Lock keys x 7 locales (217 pairs, 1,519 rendered arm variants) with @formatjs/icu-messageformat-parser and intl-messageformat (0 errors); verified NFC normalization, locale punctuation/bidi rules, and extractStepHeading /[:：]/ split.",
+		"Verified repo i18n gates: generate --check, check-duplicates, context-parity, check-strings, check-added-strings, check-coverage, locale-parity.test, format.test, bidi-isolation.test, rtl-code-tokens.test, voice-lock.test."
+	],
+	"namespaces": {
+		"ui.common.speech": {
+			"status": "passed",
+			"result": "clean",
+			"audited_keys": [
+				"ui.common.speech.voice_lock.no_target_speech",
+				"ui.common.speech.voice_lock.insufficient_audio",
+				"ui.common.speech.voice_lock.ignored_background",
+				"ui.common.speech.voice_lock.degraded_warning",
+				"ui.common.speech.voice_lock.error_unavailable",
+				"ui.common.speech.voice_lock.error_unacknowledged",
+				"ui.common.speech.voice_lock.error_personal_auth",
+				"ui.common.speech.voice_lock.error_profile_needed"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.common.speech.json",
+				"en_context": "src/i18n/catalogues/en/ui.common.speech.context.json",
+				"zh-CN": "src/i18n/catalogues/zh-CN/ui.common.speech.json"
+			},
+			"sha256": {
+				"en": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+				"en_context": "f468cb8cf5d36422f275329b6a478ee45d297704d5e944dea03fa96625c1b587",
+				"zh-CN": "452a7d954adab39d1f920e06612ef7526de66d8b69d8ff0580cae07e2d5b9d2f"
+			},
+			"findings": []
+		},
+		"ui.settings.speech": {
+			"status": "passed",
+			"result": "clean",
+			"audited_keys": [
+				"ui.settings.speech.voice_lock.title",
+				"ui.settings.speech.voice_lock.description",
+				"ui.settings.speech.voice_lock.mode_label",
+				"ui.settings.speech.voice_lock.mode_option",
+				"ui.settings.speech.voice_lock.sensitivity_label",
+				"ui.settings.speech.voice_lock.sensitivity_option",
+				"ui.settings.speech.voice_lock.fail_mode_label",
+				"ui.settings.speech.voice_lock.fail_mode_closed",
+				"ui.settings.speech.voice_lock.fail_mode_passthrough",
+				"ui.settings.speech.voice_lock.profile_summary",
+				"ui.settings.speech.voice_lock.no_profile",
+				"ui.settings.speech.voice_lock.calibrate",
+				"ui.settings.speech.voice_lock.recalibrate",
+				"ui.settings.speech.voice_lock.add_sample",
+				"ui.settings.speech.voice_lock.delete_profile",
+				"ui.settings.speech.voice_lock.consent_checkbox",
+				"ui.settings.speech.voice_lock.step_prompt",
+				"ui.settings.speech.voice_lock.enrollment_error",
+				"ui.settings.speech.voice_lock.test_mic",
+				"ui.settings.speech.voice_lock.mic_input_level",
+				"ui.settings.speech.voice_lock.test_result",
+				"ui.settings.speech.voice_lock.save_voiceprint",
+				"ui.settings.speech.voice_lock.modal_status"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.settings.speech.json",
+				"en_context": "src/i18n/catalogues/en/ui.settings.speech.context.json",
+				"zh-CN": "src/i18n/catalogues/zh-CN/ui.settings.speech.json"
+			},
+			"sha256": {
+				"en": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+				"en_context": "8c0e917b2591b489f776e70df9fd9a2b03b0603605bc4d89dd689932e0a32e2b",
+				"zh-CN": "e1693c1c846eaf49d859b4dccd4069596bc7a9b6118237b23323a478af4d3524"
+			},
+			"findings": []
+		}
+	}
+}

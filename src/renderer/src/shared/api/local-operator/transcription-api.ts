@@ -2,6 +2,7 @@
  * Local Operator API - Transcription Endpoints
  */
 import { UserFacingError, desktopMedia, mediaError } from "./desktop-api";
+import { parseSpeakerIsolation } from "./speech-api";
 import {
 	TranscriptionRequestError,
 	isTransientTranscriptionFailure,
@@ -149,18 +150,35 @@ export const TranscriptionApi = {
 		// Multipart is rebuilt by the relay from bytes plus string fields; the
 		// renderer never assembles an authenticated request itself.
 		const fields: Record<string, string> = {};
-		if (params.model !== undefined) fields.model = params.model;
-		if (params.prompt !== undefined) fields.prompt = params.prompt;
-		if (params.response_format !== undefined)
-			fields.response_format = params.response_format;
-		if (params.temperature !== undefined)
-			fields.temperature = params.temperature.toString();
-		if (params.language !== undefined) fields.language = params.language;
-		if (params.provider !== undefined) fields.provider = params.provider;
+		if (params.composer) {
+			// Never pin a provider or retry a refusal on a different, paid path.
+			fields.composer = "true";
+			if (params.sessionId) fields.session_id = params.sessionId;
+			const seconds = params.audioDurationS;
+			if (seconds && Number.isFinite(seconds) && seconds > 0)
+				fields.audio_duration_s = String(seconds);
+		} else {
+			if (params.model !== undefined) fields.model = params.model;
+			if (params.prompt !== undefined) fields.prompt = params.prompt;
+			if (params.response_format !== undefined)
+				fields.response_format = params.response_format;
+			if (params.temperature !== undefined)
+				fields.temperature = params.temperature.toString();
+			if (params.language !== undefined) fields.language = params.language;
+			if (params.provider !== undefined) fields.provider = params.provider;
+		}
+		if (params.speaker_isolation !== undefined)
+			fields.speaker_isolation = params.speaker_isolation;
+		if (params.voice_profile_id !== undefined)
+			fields.voice_profile_id = params.voice_profile_id;
+		if (params.isolation_sensitivity !== undefined)
+			fields.isolation_sensitivity = params.isolation_sensitivity;
+		if (params.isolation_fail_mode !== undefined)
+			fields.isolation_fail_mode = params.isolation_fail_mode;
 		const bytes = new Uint8Array(await params.file.arrayBuffer());
 		const result = await desktopMedia(
 			{
-				op: "transcription.create",
+				op: params.composer ? "stt.transcribe" : "transcription.create",
 				fileName: params.file.name || "audio",
 				mimeType: params.file.type || "application/octet-stream",
 				fields,
@@ -181,9 +199,33 @@ export const TranscriptionApi = {
 				result.status,
 				failure.message,
 				failure instanceof UserFacingError ? failure.code : undefined,
+				result.kind === "error" ? result.refusal?.code : undefined,
 			);
 		}
-		return result.body as CRUDResponse<RadientTranscriptionResponseData>;
+		const envelope =
+			result.body as CRUDResponse<RadientTranscriptionResponseData>;
+		if (
+			envelope?.result &&
+			typeof envelope.result === "object" &&
+			"speaker_isolation" in envelope.result
+		) {
+			/*
+			 * Validate `speaker_isolation` strictly on entry while preserving all
+			 * attribution fields (`cost`, `spend`, `provider`, `stt_receipt_id`,
+			 * `receipt`, etc.) intact. An unparseable `speaker_isolation` becomes
+			 * `null`, which fail-closed callers reject as `isolation_unacknowledged`.
+			 */
+			return {
+				...envelope,
+				result: {
+					...envelope.result,
+					speaker_isolation: parseSpeakerIsolation(
+						envelope.result.speaker_isolation,
+					),
+				},
+			};
+		}
+		return envelope;
 	},
 
 	/**

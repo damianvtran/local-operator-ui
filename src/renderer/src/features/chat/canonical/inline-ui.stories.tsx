@@ -1,7 +1,10 @@
+import { MessageInput } from "@shared/components/composer/message-input";
+import "../components/story-electron-shim";
 import type { Meta, StoryObj } from "@storybook/react";
 import { waitFor } from "@storybook/test";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CanonicalTranscript } from "./canonical-transcript";
+import type { ComposeInlineReply } from "./inline-ui-context";
 import {
 	EMPTY_TRANSCRIPT,
 	applyEvent,
@@ -311,6 +314,34 @@ const followup =
 	"Compare the regional breakdown before planning next quarter.\n\n";
 const example =
 	'```lop-ui\n{"type":"bar","title":"Literal example","data":[["North",7]]}\n```';
+const promptChoices = {
+	type: "actions",
+	title: "Plan the next workshop",
+	description: "Choose where to start. I’ll draft it here for you to review.",
+	items: [
+		{
+			label: "Turn the meeting notes into a short agenda for the whole group",
+			description:
+				"Set aside time for questions and highlight the decisions we need to make together.",
+			prompt: "Draft a workshop agenda from the meeting notes.",
+		},
+		{
+			label:
+				"Compare the proposed dates and find a time that works across time zones",
+			description:
+				"Show the trade-offs for each location and suggest two alternatives if there’s a conflict.",
+			prompt: "Compare the proposed workshop dates across time zones.",
+		},
+		{
+			label:
+				"Write a follow-up note for people who couldn’t attend the planning session",
+			description:
+				"Include the reading list, open questions and a link to the shared notes.",
+			prompt:
+				"Draft a workshop follow-up for anyone who missed the planning session.",
+		},
+	],
+};
 const aidaActions = {
 	type: "actions",
 	title: "Explore Local Operator",
@@ -377,6 +408,30 @@ const aidaPreferences = {
 		},
 	],
 };
+const projectPreferences = {
+	type: "preferences",
+	title: "Plan the first project",
+	description: "Choose a pace and the parts you want to review.",
+	fields: [
+		{
+			id: "pace",
+			kind: "single",
+			label: "When should I check in?",
+			options: ["Every day", "Each milestone"],
+		},
+		{
+			id: "reviews",
+			kind: "multi",
+			label: "What should I share?",
+			options: ["Designs", "Estimates", "Decisions"],
+		},
+		{
+			id: "constraints",
+			kind: "text",
+			label: "Anything I should keep in mind?",
+		},
+	],
+};
 const scenarios = {
 	catalog: [
 		sample,
@@ -420,15 +475,66 @@ const scenarios = {
 	partial: [sample, bar, followup],
 	settled: [sample, bar, followup, table],
 	legacy: [sample, example],
+	prompts: [promptChoices],
 	actions: [
 		"Here are a few quick places to explore as we get your workspace tailored.\n\n",
 		aidaActions,
+		"\n\nStart with the preferences that will help me most.\n\n",
+		aidaPreferences,
+		"\n\nAnd for our first project:\n\n",
+		projectPreferences,
 	],
 	preferences: [
 		"Share a few quick details below and I will remember them across future sessions.\n\n",
 		aidaPreferences,
 	],
 };
+
+// Keep the production recorder, transcript insertion and Send path. The only
+// substitutes are the audio source, the desktop relay and message admission;
+// interacting with a story must never request access to a real microphone.
+function useStorySpeech(enabled: boolean) {
+	const [ready, setReady] = useState(false);
+	useEffect(() => {
+		if (!enabled || !navigator.mediaDevices || !window.api?.desktop) return;
+		const desktop = window.api.desktop;
+		const getMedia = navigator.mediaDevices.getUserMedia;
+		const media = desktop.media;
+		let context: AudioContext | undefined;
+		navigator.mediaDevices.getUserMedia = async () => {
+			if (context) await context.close();
+			context = new AudioContext();
+			const tone = context.createOscillator();
+			const destination = context.createMediaStreamDestination();
+			tone.connect(destination);
+			tone.start();
+			return destination.stream;
+		};
+		desktop.media = async (request, bytes) => {
+			if (
+				request.op !== "stt.transcribe" &&
+				request.op !== "transcription.create"
+			) {
+				if (media) return media(request, bytes);
+				throw new Error(
+					"Only speech is configured for the inline reply fixture",
+				);
+			}
+			return {
+				kind: "json",
+				status: 200,
+				body: { result: { text: "I research accessible software." } },
+			};
+		};
+		setReady(true);
+		return () => {
+			navigator.mediaDevices.getUserMedia = getMedia;
+			desktop.media = media;
+			void context?.close();
+		};
+	}, [enabled]);
+	return ready;
+}
 
 function Fixture({
 	scenario,
@@ -438,8 +544,10 @@ function Fixture({
 	theme: _theme,
 	glass: _glass,
 	glassCoverage: _coverage,
+	refuseFirst = false,
 }: {
 	scenario: keyof typeof scenarios;
+	refuseFirst?: boolean;
 	width?: number;
 	proseOnly?: boolean;
 	exerciseTransition?: boolean;
@@ -449,6 +557,15 @@ function Fixture({
 	glassCoverage?: "full" | "sidebars";
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const interactive =
+		scenario === "actions" ||
+		scenario === "preferences" ||
+		scenario === "prompts";
+	const replyRef = useRef<ComposeInlineReply>(null);
+	const speech = useStorySpeech(interactive);
+	const [sent, setSent] = useState<string[]>([]);
+	const [attempts, setAttempts] = useState(0);
+	const [storyId] = useState(() => `inline-story-${crypto.randomUUID()}`);
 	const storyRoot = useRef<HTMLElement>(null);
 	const [progress, setProgress] = useState<"append" | "end" | "refresh">();
 	useEffect(() => {
@@ -565,6 +682,9 @@ function Fixture({
 		// and the canvas descendant stays clear under full glass.
 		<main
 			data-glass-region="canvas-backing"
+			data-inline-attempts={attempts}
+			data-inline-sends={sent.length}
+			data-inline-last-send={sent.at(-1)}
 			data-test-phase={
 				exerciseTransition && row?.kind === "assistant"
 					? row.streaming
@@ -587,7 +707,11 @@ function Fixture({
 					starting={false}
 					loadingOlder={false}
 					onLoadOlder={async () => true}
-					onSendPrompt={async () => {}}
+					onComposeReply={
+						interactive
+							? (reply) => replyRef.current?.(reply) ?? false
+							: undefined
+					}
 					containerRef={containerRef}
 					isSmallView={width === 172}
 					status="live"
@@ -595,6 +719,29 @@ function Fixture({
 					awaitingHydration={false}
 					onReconnect={() => {}}
 				/>
+				{interactive && (
+					<MessageInput
+						conversationId={storyId}
+						messages={[
+							{ id: "canonical", role: "system", timestamp: new Date(0) },
+						]}
+						inlineReplyRef={replyRef}
+						isLoading={false}
+						autoFocus={false}
+						isSmallView={width <= 360}
+						recordingProbe={
+							speech
+								? { canUseRadientSpeech: true, speechBlock: "checking" }
+								: undefined
+						}
+						onSendMessage={(text) => {
+							setAttempts((value) => value + 1);
+							if (refuseFirst && !attempts) return false;
+							setSent((previous) => [...previous, text]);
+							return true;
+						}}
+					/>
+				)}
 			</div>
 		</main>
 	);
@@ -816,21 +963,133 @@ export const SharesLight: Story = {
 export const SharesNarrow: Story = {
 	args: { ...SharesDark.args, width: 360 },
 };
+// Measure inside the real Markdown flow: an isolated component misses both
+// the prose heading margins and the chart-sized gap after a paragraph.
+const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
+	const sections = canvasElement.querySelectorAll<HTMLElement>(
+		".lo-markdown > section[data-lo-inline-ui]",
+	);
+	const expected =
+		args.scenario === "actions"
+			? ["actions", "preferences", "preferences"]
+			: [args.scenario === "prompts" ? "actions" : "preferences"];
+	if (sections.length !== expected.length)
+		throw new Error("Missing interactive cards");
+	for (const [index, section] of sections.entries()) {
+		const title = section.querySelector("h3");
+		const helper = title?.nextElementSibling;
+		const dismiss = section.querySelector<HTMLElement>("[data-inline-dismiss]");
+		const header = dismiss?.parentElement;
+		const first = header?.nextElementSibling?.firstElementChild;
+		if (
+			section.dataset.loInlineUi !== expected[index] ||
+			!title ||
+			!helper ||
+			!header ||
+			!dismiss ||
+			!first
+		)
+			throw new Error(
+				`Missing interactive header or choices on card ${index + 1}`,
+			);
+		const box = section.getBoundingClientRect();
+		const heading = title.getBoundingClientRect();
+		const description = helper.getBoundingClientRect();
+		const headerBox = header.getBoundingClientRect();
+		const close = dismiss.getBoundingClientRect();
+		const previous = section.previousElementSibling;
+		const next = section.nextElementSibling;
+		const style = getComputedStyle(section);
+		const inset =
+			Number.parseFloat(style.paddingTop) +
+			Number.parseFloat(style.borderTopWidth);
+		// Only the message edges waive the 12px prose gap. Check the computed
+		// margins too: a neighbouring paragraph can mask a missing margin by collapse.
+		if (
+			style.marginBlockStart !== (previous ? "12px" : "0px") ||
+			style.marginBlockEnd !== (next ? "12px" : "0px") ||
+			(previous && box.top - previous.getBoundingClientRect().bottom !== 12) ||
+			(next && next.getBoundingClientRect().top - box.bottom !== 12) ||
+			heading.top - box.top !== inset ||
+			description.top - heading.bottom !== 4 ||
+			close.top !== heading.top ||
+			headerBox.bottom !== Math.max(description.bottom, close.bottom) ||
+			header.scrollWidth > header.clientWidth ||
+			header.scrollHeight > header.clientHeight
+		)
+			throw new Error(
+				`Unexpected prose spacing or clipping on card ${index + 1}`,
+			);
+		// Dismiss and the heading/helper stack share a row. The first field or
+		// action follows the taller sibling, not just the last line of helper text.
+		if (section.dataset.loInlineUi === "preferences") {
+			if (
+				first.getBoundingClientRect().top - headerBox.bottom !== 12 ||
+				section.scrollWidth > section.clientWidth
+			)
+				throw new Error(
+					`Misaligned or clipped preferences: ${title.textContent}`,
+				);
+			continue;
+		}
+
+		const rows = section.querySelectorAll<HTMLElement>(
+			"[data-inline-action-kind]",
+		);
+		const viewport = section
+			.closest("[data-lo-canonical-transcript]")
+			?.getBoundingClientRect();
+		const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
+		if (!viewport || rows.length !== choices.items.length || inset !== 0)
+			throw new Error("Expected unframed action rows");
+		let top = headerBox.bottom + 8;
+		for (const row of rows) {
+			const rect = row.getBoundingClientRect();
+			// The first span is the reserved keycap column for numbered prompts.
+			const leading = row.querySelector("span")?.getBoundingClientRect();
+			if (
+				rect.top !== top ||
+				rect.width < box.width ||
+				rect.left < viewport.left ||
+				rect.right > viewport.right ||
+				row.scrollWidth > row.clientWidth ||
+				row.scrollHeight > row.clientHeight ||
+				(style.direction === "rtl"
+					? leading?.right !== heading.right
+					: leading?.left !== heading.left)
+			)
+				throw new Error(`Misaligned or clipped action: ${row.textContent}`);
+			top = rect.bottom;
+		}
+	}
+};
+
 export const ActionsDark: Story = {
-	args: { scenario: "actions", theme: "localOperatorDark", glass: "on" },
+	args: { scenario: "prompts", theme: "localOperatorDark", glass: "on" },
+	play: measureInteractive,
 };
 export const ActionsLight: Story = {
 	args: { scenario: "actions", theme: "localOperatorLight", glass: "off" },
+	play: measureInteractive,
 };
 export const ActionsNarrow: Story = {
-	args: { ...ActionsDark.args, width: 360 },
+	args: { ...ActionsDark.args, width: 172 },
+	play: measureInteractive,
 };
 export const PreferencesDark: Story = {
-	args: { scenario: "preferences", theme: "localOperatorDark", glass: "on" },
+	args: {
+		scenario: "preferences",
+		theme: "localOperatorDark",
+		glass: "on",
+		refuseFirst: true,
+	},
+	play: measureInteractive,
 };
 export const PreferencesLight: Story = {
 	args: { scenario: "preferences", theme: "localOperatorLight", glass: "off" },
+	play: measureInteractive,
 };
 export const PreferencesNarrow: Story = {
-	args: { ...PreferencesDark.args, width: 360 },
+	args: { ...PreferencesDark.args, refuseFirst: false, width: 360 },
+	play: measureInteractive,
 };

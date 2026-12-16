@@ -83,6 +83,7 @@ import {
 import { backendSettingsKeys } from "./backend-settings-section";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 import { SpeechProviderSetting } from "./speech-provider-setting";
+import { VoiceLockCard } from "./voice-lock-card";
 import { VoiceSwitchSetting } from "./voice-switch-setting";
 
 type SpeechSectionProps = {
@@ -502,6 +503,11 @@ export const SpeechSection: FC<SpeechSectionProps> = ({
 				 */}
 				<SpeechProviderSetting onOpenProviders={onOpenProviders} />
 				<VoiceSwitchSetting />
+				<VoiceLockCard
+					settings={settings.settings}
+					hasRadientSession={hasRadientSession}
+					onSettingsChanged={() => settingsQuery.refetch()}
+				/>
 				<section className="flex flex-col gap-3">
 					{pathsQuery.isPending && (
 						<p className="flex items-center gap-2 text-body-sm text-ink-muted">

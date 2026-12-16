@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "पेज, डेटाबेस और टीम विकी खोजें।",
 	"ui.plugins.descriptions.pagerduty": "PagerDuty की घटनाएँ, शेड्यूल और ऑन-कॉल अलर्ट जाँचें।",
 	"ui.plugins.descriptions.paypal": "PayPal के लेन-देन, इनवॉइस और ऑर्डर देखें।",
+	"ui.plugins.descriptions.pergamon": "Pergamon के डेटासेट, रिलीज़, वेबहुक, एप्लिकेशन और API कुंजियों पर क्वेरी चलाएँ।",
 	"ui.plugins.descriptions.plaid": "Plaid API का उपयोग, डायग्नोस्टिक्स और सैंडबॉक्स टूल जाँचें।",
 	"ui.plugins.descriptions.posthog": "प्रोडक्ट एनालिटिक्स, फ़नल और प्रयोगों पर क्वेरी चलाएँ।",
 	"ui.plugins.descriptions.salesforce": "CRM रिकॉर्ड, अकाउंट और सेल्स पाइपलाइन पर क्वेरी चलाएँ।",

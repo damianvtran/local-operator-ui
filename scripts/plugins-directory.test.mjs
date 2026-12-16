@@ -46,6 +46,8 @@ const { outputFiles } = await build({
 			export { useMcpRemedy } from './src/renderer/src/features/chat/components/run-details/use-mcp-remedy';
 			export { useRunPanelMcpServers } from './src/renderer/src/features/chat/components/run-details/use-mcp-servers';
 			export { mcpKeys } from './src/renderer/src/shared/api/local-operator/mcp-list';
+			export { desktopKeys } from './src/renderer/src/shared/api/local-operator/desktop-hooks';
+			export { reportMcpConnections } from './src/renderer/src/shared/utils/mcp-connection-warning';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -82,6 +84,7 @@ const {
 	RunDetailMcp,
 	SESSION,
 	catalogue,
+	desktopKeys,
 	makeBridge,
 	managedRow,
 	mcpKeys,
@@ -95,6 +98,7 @@ const {
 	flushComposerDraftPersist,
 	pluginDocsUrl,
 	pluginsQueryKey,
+	reportMcpConnections,
 	useMcpRemedy,
 	useRunPanelMcpServers,
 	useSettingsDialogStore,
@@ -1841,15 +1845,170 @@ test("catalog Retry tracks only its own asynchronous Test, including cancellatio
 });
 
 function LiveInventory() {
+	const sessionId =
+		useCanonicalSessionsStore((state) => state.activeSessionId) ??
+		OUTAGE_SESSION;
 	const inventory = useRunPanelMcpServers({
-		sessionId: OUTAGE_SESSION,
+		sessionId,
 		accelerator: "startup",
 	});
-	const remedy = useMcpRemedy({ sessionId: OUTAGE_SESSION });
+	const remedy = useMcpRemedy({ sessionId });
 	return h(RunDetailMcp, { ...inventory, paneWidth: 360, remedy });
 }
 
-test("active inventory warns once per outage, including startup, and Run Reconnect reuses the same inventory", async (t) => {
+const reminderPeriod = 30 * 60 * 1000;
+
+test("MCP warnings follow the server across chats and inventory eviction, not every session", async (t) => {
+	const calls = warningCalls(t);
+	const failed = liveServer("shared", { connection_failure: badGateway });
+	const inventory = snapshot(failed);
+	const { client, requests } = await mount(t, {
+		features: { mcp: 1 },
+		path: "/chat",
+		withRun: true,
+		legacySession: inventory,
+	});
+	await settle(() => calls().length === 1);
+	inventory.servers = [failed, { ...failed, name: "another" }];
+	await act(async () =>
+		useCanonicalSessionsStore.getState().setActiveSession(AIDA_SESSION),
+	);
+	await settle(() => document.querySelector('li span[title="another"]'));
+	assert.deepEqual(
+		calls().map((call) => call.title),
+		["Couldn’t connect to shared.", "Couldn’t connect to another."],
+	);
+	// Another runtime can be healthy or even have a local server by that name.
+	for (const patch of [{ status: "connected" }, { transport: "stdio" }]) {
+		inventory.servers = [{ ...failed, ...patch }];
+		await act(async () =>
+			client.invalidateQueries({ queryKey: mcpKeys.list(AIDA_SESSION) }),
+		);
+		await settle(
+			() =>
+				document.querySelector('li span[title="shared"] + span')
+					?.textContent === (patch.status ?? "disconnected"),
+		);
+	}
+	client.removeQueries({ queryKey: mcpKeys.list(OUTAGE_SESSION) });
+	inventory.servers = [failed];
+	await act(async () =>
+		useCanonicalSessionsStore.getState().setActiveSession(OUTAGE_SESSION),
+	);
+	await settle(
+		() =>
+			client.getQueryState(mcpKeys.list(OUTAGE_SESSION))?.status === "success",
+	);
+	assert.deepEqual(
+		requests.filter((r) => r.op === "mcp.list").map((r) => r.sessionId),
+		[OUTAGE_SESSION, AIDA_SESSION, AIDA_SESSION, AIDA_SESSION, OUTAGE_SESSION],
+	);
+	assert.equal(calls().length, 2);
+});
+
+test("MCP warnings rearm in the recovered chat without replaying another chat's ongoing failure", (t) => {
+	const calls = warningCalls(t);
+	const client = new QueryClient();
+	t.after(() => client.clear());
+	const failed = liveServer("shared", { connection_failure: badGateway });
+	const down = snapshot(failed);
+	const up = snapshot({ ...failed, status: "connected" });
+	reportMcpConnections(client, OUTAGE_SESSION, down);
+	reportMcpConnections(client, AIDA_SESSION, down);
+	reportMcpConnections(client, OUTAGE_SESSION, up);
+	reportMcpConnections(client, AIDA_SESSION, down);
+	assert.equal(calls().length, 1);
+	reportMcpConnections(client, OUTAGE_SESSION, down);
+	assert.equal(calls().length, 2);
+});
+
+async function mountPersistentOutage(t) {
+	const calls = warningCalls(t);
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const failed = liveServer("persistent", { connection_failure: badGateway });
+	const inventory = snapshot(failed);
+	const { client } = await mount(t, {
+		features: { mcp: 1 },
+		path: "/chat",
+		withRun: true,
+		legacySession: inventory,
+	});
+	const key = mcpKeys.list(OUTAGE_SESSION);
+	const poll = (elapsed = 0) => {
+		now += elapsed;
+		return act(async () => client.invalidateQueries({ queryKey: key }));
+	};
+	await settle(() => calls().length === 1);
+	return { calls, client, key, inventory, failed, poll };
+}
+
+test("MCP warnings recur on an identical successful poll 30 minutes from publication, not the last poll", async (t) => {
+	const { calls, client, key, poll } = await mountPersistentOutage(t);
+	const original = client.getQueryData(key);
+	await poll(reminderPeriod - 1);
+	assert.equal(calls().length, 1);
+	await poll(1);
+	assert.equal(
+		client.getQueryData(key),
+		original,
+		"structural sharing retained the inventory",
+	);
+	await settle(() => calls().length === 2);
+});
+
+test("MCP warnings ignore stale, manually cached and cold inventory after expiry", async (t) => {
+	const { calls, client, key, inventory, failed, poll } =
+		await mountPersistentOutage(t);
+	const request = t.mock.method(window.api.desktop, "request");
+	request.mock.mockImplementationOnce(async () => ({ status: 503, body: {} }));
+	await poll(reminderPeriod);
+	assert.equal(client.getQueryState(key).status, "error");
+	assert.equal(client.getQueryData(key).servers[0].name, failed.name);
+	await act(async () => {
+		client.setQueryData(key, snapshot({ ...failed, name: "cached" }));
+	});
+	await settle(() => document.querySelector('li span[title="cached"]'));
+	assert.equal(calls().length, 1);
+	inventory.cold = true;
+	await poll();
+	assert.equal(client.getQueryData(key).cold, true);
+	assert.equal(calls().length, 1);
+	inventory.cold = false;
+	await poll();
+	await settle(() => calls().length === 2);
+});
+
+test("MCP warnings stay within the current backend and query client", (t) => {
+	const calls = warningCalls(t);
+	const failure = snapshot(
+		liveServer("same", { connection_failure: badGateway }),
+	);
+	const a = new QueryClient();
+	const b = new QueryClient();
+	const previous = window.api;
+	t.after(() => {
+		window.api = previous;
+		a.clear();
+		b.clear();
+	});
+	function report(client) {
+		client.setQueryData(desktopKeys.capabilities, { features: { mcp: 1 } });
+		reportMcpConnections(client, OUTAGE_SESSION, failure);
+	}
+	report(a);
+	report(b);
+	report(a);
+	assert.equal(calls().length, 2);
+	a.clear();
+	report(a);
+	assert.equal(calls().length, 3);
+	window.api = makeBridge().bridge;
+	report(a);
+	assert.equal(calls().length, 4);
+});
+
+test("active inventory warns on startup and re-outage, and Run Reconnect reuses the same inventory", async (t) => {
 	const calls = warningCalls(t);
 	const name = "session-provider";
 	const failed = liveServer(name, { connection_failure: badGateway });
@@ -2819,8 +2978,8 @@ test("direct sign-in starts browser OAuth immediately without a modal, and falls
 	assert.equal(byText("Continue in browser", fallback), undefined);
 });
 
-test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, installs, and Aida setup drafts", async (t) => {
-	assert.equal(newCuratedCatalogue.length, 30);
+test("all 31 newly added curated plugins resolve descriptions, aliases, hosts, installs, and Aida setup drafts", async (t) => {
+	assert.equal(newCuratedCatalogue.length, 31);
 	const hostChecks = [
 		["mcp.cloudflare.com/mcp", "cloudflare"],
 		["workers.mcp.cloudflare.com/mcp", "cloudflare"],
@@ -2858,6 +3017,9 @@ test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, i
 		["mcp.pagerduty.com/mcp", "pagerduty"],
 		["mcp.eu.pagerduty.com/mcp", "pagerduty"],
 		["mcp.amplitude.com/mcp", "amplitude"],
+		["mcp.pergamonhq.com/mcp", "pergamon"],
+		["mcp.pergamonhq.com/mcp/readonly", "pergamon"],
+		["mcp.qa.pergamonhq.com/mcp", "pergamon"],
 	];
 	for (const [host, expectedId] of hostChecks) {
 		const matched = pluginDirectory(expandedCatalogue, [
@@ -2900,6 +3062,14 @@ test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, i
 	);
 	await enterQuery("dd logs metrics");
 	assert.deepEqual(ids(), ["datadog"]);
+	await enterQuery("public records");
+	assert.deepEqual(ids(), ["pergamon"]);
+	await click(byText("Install", row("pergamon")));
+	await settle(() =>
+		requests.some(
+			({ op, id }) => op === "plugins.install" && id === "pergamon",
+		),
+	);
 	await enterQuery("");
 
 	// All 10 new provider_setup plugins expose Set up with Aida and stage drafts.
@@ -3423,7 +3593,7 @@ test("every curated desktop plugin description is concise, single-sentence, and 
 	const entries = Object.entries(bundledCatalogues.en).filter(([key]) =>
 		key.startsWith("ui.plugins.descriptions."),
 	);
-	assert.equal(entries.length, 45);
+	assert.equal(entries.length, 46);
 	for (const [key, value] of entries) {
 		assert.equal(typeof value, "string", key);
 		const trimmed = value.trim();
@@ -3447,4 +3617,86 @@ test("every curated desktop plugin description is concise, single-sentence, and 
 			`${key}: placeholder documentation prefix`,
 		);
 	}
+});
+
+test("Pergamon renders distinct packaged light/dark logos and groups official prod/QA endpoints only", async (t) => {
+	const provider = (server) =>
+		pluginDirectory(expandedCatalogue, [server]).find(
+			(entry) => entry.servers?.length,
+		)?.plugin.id;
+
+	for (const server of [
+		remote("pergamon", "https://mcp.pergamonhq.com/mcp"),
+		remote("pergamon-readonly", "https://mcp.pergamonhq.com/mcp/readonly"),
+		remote("pergamon-qa", "https://mcp.qa.pergamonhq.com/mcp"),
+		remote("custom-alias", "https://mcp.qa.pergamonhq.com/mcp"),
+		local("pergamon"),
+		local("Pergamon_QA"),
+		local("pergamon-mcp"),
+	]) {
+		assert.equal(
+			provider(server),
+			"pergamon",
+			server.endpoint.url ?? server.name,
+		);
+	}
+	for (const server of [
+		local("pergamon-private"),
+		remote("pergamon", "https://mcp.pergamonhq.com.invalid/mcp"),
+		remote("pergamon", "https://mcp.linear.app/mcp"),
+		remote("pergamon", "http://mcp.pergamonhq.com/mcp"),
+		remote("pergamon", "https://user@mcp.pergamonhq.com/mcp"),
+	]) {
+		assert.equal(
+			provider(server),
+			undefined,
+			server.endpoint.url ?? server.name,
+		);
+	}
+
+	const expectedFiles = ["pergamon-on-light.png", "pergamon-on-dark.png"];
+	const expectedDigests = [
+		"2eb20eca465d24df1e78e3758b666fc8589d3f0922910c9fc694d3ec4898522c",
+		"d3ce7739dbb02baebe9eca1da9207329a23ed89979a41d32d9cba7f962efd07a",
+	];
+	await mount(t, { rows: expandedCatalogue });
+	const initialTheme = useUiPreferencesStore.getState().themeName;
+	t.after(() => useUiPreferencesStore.getState().setTheme(initialTheme));
+	await settle(() => row("pergamon"));
+
+	for (const [index, theme] of [
+		"localOperatorLight",
+		"localOperatorDark",
+	].entries()) {
+		await act(async () => useUiPreferencesStore.getState().setTheme(theme));
+		const tile = row("pergamon");
+		assertDiscoveryOnly(tile);
+		const slot = mark(tile);
+		const img = slot.querySelector("img");
+		assert.ok(img, `pergamon/${theme}: missing image`);
+		const png = readFileSync(
+			new URL(
+				`../src/renderer/src/assets/plugin-logos/${expectedFiles[index]}`,
+				import.meta.url,
+			),
+		);
+		assert.equal(
+			png.subarray(0, 8).toString("hex"),
+			"89504e470d0a1a0a",
+			expectedFiles[index],
+		);
+		assert.equal(
+			createHash("sha256").update(png).digest("hex"),
+			expectedDigests[index],
+			theme,
+		);
+		assert.equal(
+			img.getAttribute("src"),
+			`data:image/png;base64,${png.toString("base64")}`,
+			`pergamon/${theme}: expected ${expectedFiles[index]}`,
+		);
+		assert.equal(img.width, 24);
+		assert.equal(img.height, 24);
+	}
+	assert.notEqual(expectedDigests[0], expectedDigests[1]);
 });

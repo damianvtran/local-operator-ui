@@ -1,3 +1,4 @@
+import type { DraftDictation } from "@features/chat/session-status/dictation-cost";
 import {
 	DesktopControlError,
 	UserFacingError,
@@ -982,6 +983,10 @@ export type ChatDraft = {
 	 * pin exists so the first one that does cannot get a 409 from its own retry.
 	 */
 	submittedInputPath?: string;
+	/** Present only for unsent dictation; the admission identity freezes the
+	 * receipt list independently so retrying cannot change a prompt hash. */
+	dictation?: DraftDictation[];
+	submittedSttReceiptIds?: string[];
 	/**
 	 * When the CURRENT attempt was issued, from the press's own clock - the
 	 * anchor the wait line's clock counts from.
@@ -2846,12 +2851,21 @@ function clearPaintedVerdictEcho(
 	retractLocalEcho(composerIdentityFor(draftKey, sessionId), recordId);
 }
 
+function draftReceiptIds(draft: ChatDraft): string[] {
+	return (
+		draft.dictation?.flatMap((take) =>
+			take.receiptId ? [take.receiptId] : [],
+		) ?? []
+	);
+}
+
 /**
  * Whether the payload a composer holds is the one the claim was issued for.
  *
  * The retry rule's one comparison, and it is over the payload the OWNER will
  * see: the normalized text (the composer's `buildSendPayload` output, reply
- * wrappers and all) and the attachment PATHS in order.
+ * wrappers and all), the attachment PATHS in order, and any changed dictation
+ * receipts after a definite refusal.
  *
  * PATHS rather than the encoded images beside them, deliberately. Images travel
  * as re-encoded bytes, and the encoder is not promised to be byte-stable across
@@ -2867,6 +2881,19 @@ function payloadMatchesClaim(
 	attachments: readonly string[],
 ): boolean {
 	if (claim.submittedText !== text) return false;
+	// Identical words can be a new recording. After a definite refusal a
+	// discarded or replaced take changes the body and needs a fresh ID. For
+	// an uncertain admission we must replay the original pin verbatim, even
+	// if the editable copy was cleared or the capability changed meanwhile.
+	if (claim.admissionAttempted === false && claim.submittedSttReceiptIds) {
+		const pinned = claim.submittedSttReceiptIds;
+		const current = draftReceiptIds(claim);
+		if (
+			current.length !== pinned.length ||
+			current.some((id, index) => id !== pinned[index])
+		)
+			return false;
+	}
 	const claimed = claim.submittedAttachments ?? [];
 	if (claimed.length !== attachments.length) return false;
 	return claimed.every((path, index) => path === attachments[index]);
@@ -3581,6 +3608,7 @@ export async function admitChatDraft(
 		 * byte-identical instead of changing the receipt's hash.
 		 */
 		inputPath?: string;
+		sttReceipts?: boolean;
 	},
 	sessionId?: string,
 	/**
@@ -3689,7 +3717,7 @@ export async function admitChatDraft(
 	 * request id for an unchanged re-send. That is the case the id exists to cover:
 	 * the owner de-duplicates by it, and a busy owner that had in fact queued the
 	 * command would answer the re-send as a SECOND message. So the payload decides
-	 * (normalized text and attachment paths, in order - see `payloadMatchesClaim`),
+	 * (text, ordered paths and any replaced takes - see `payloadMatchesClaim`),
 	 * not the class: the same message replays under the id it was first issued with,
 	 * and an edited one is a new message with its own.
 	 */
@@ -3749,6 +3777,11 @@ export async function admitChatDraft(
 		replay && previous ? previous.submittedInputMode : input.inputMode;
 	const inputPath =
 		replay && previous ? previous.submittedInputPath : input.inputPath;
+	const sttReceiptIds = replay
+		? previous?.submittedSttReceiptIds
+		: input.sttReceipts && !draft.peer
+			? draftReceiptIds(draft)
+			: undefined;
 	/*
 	 * THE SAME PINNING RULE GOVERNS `delivery`, FOR THE SAME REASON: it is part
 	 * of the hashed body, so the lost-response case must replay the value the
@@ -3798,6 +3831,7 @@ export async function admitChatDraft(
 		submittedDelivery: delivery,
 		submittedInputMode: inputMode,
 		submittedInputPath: inputPath,
+		submittedSttReceiptIds: sttReceiptIds,
 		/*
 		 * The last attempt's sentence and code go with it: a retry that leaves a
 		 * stale refusal on screen over a request that is now in flight reads as the
@@ -4088,6 +4122,7 @@ export async function admitChatDraft(
 			delivery,
 			inputMode,
 			inputPath,
+			...(sttReceiptIds?.length ? { sttReceiptIds } : {}),
 		});
 		if (admitted.via === "early-accepted") {
 			const settledSessionId = id;
@@ -6684,6 +6719,7 @@ function unboundDraftRow(draft: ChatDraft): ChatDraft {
 		submittedDelivery: undefined,
 		submittedInputMode: undefined,
 		submittedInputPath: undefined,
+		submittedSttReceiptIds: undefined,
 		submittedAt: undefined,
 		admissionAttempted: undefined,
 		undelivered: undefined,
@@ -10532,6 +10568,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						submittedDelivery: _delivery,
 						submittedInputMode: _inputMode,
 						submittedInputPath: _inputPath,
+						submittedSttReceiptIds: _sttReceiptIds,
 						heldClaimCode: _claimCode,
 						error: _error,
 						errorCode: _errorCode,

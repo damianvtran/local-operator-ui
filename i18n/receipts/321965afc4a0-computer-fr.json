@@ -1,0 +1,37 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"instance": "321965afc4a0-computer-fr",
+	"locale": "fr",
+	"namespace": "ui.computer",
+	"date": "2026-12-16",
+	"status": "passed",
+	"sha256": {
+		"en": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+		"fr": "20ab52840794cca0dbb85dd6c3643434902e4471df31d5ff624e63b6f71cd996"
+	},
+	"context_sha256": "16183c3e95d7a19a1eb38490e716e87c618e1ba100d42d43383bb467305ec68c",
+	"key_count": 24,
+	"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+	"checks": [
+		"Compared each message to English, the context sidecar, the core glossary and the locale style guide. Checked permission labels, drag and non-drag setup, retry and refusal, and session-only versus revocable persistent approval.",
+		"Parsed ICU with @formatjs/icu-messageformat-parser; 24 keys in source order, three {permission} and three {target} arguments in matching messages, eight verbatim Local Operator Computer names, no bidi control characters.",
+		"Confirmed all 12 apostrophes are U+2019 and guillemets have narrow nonbreaking spaces."
+	],
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.computer.permissions.status_granted",
+			"current": "Accordé",
+			"problem": "The badge describes an autorisation (feminine) in the card copy. The masculine form suggests an implicit accès instead.",
+			"replacement": "Accordée"
+		},
+		{
+			"severity": "MINOR",
+			"key": "ui.computer.permissions.status_missing",
+			"current": "Requis",
+			"problem": "The badge describes an autorisation (feminine) in the card copy. The masculine form suggests an implicit accès instead.",
+			"replacement": "Requise"
+		}
+	]
+}

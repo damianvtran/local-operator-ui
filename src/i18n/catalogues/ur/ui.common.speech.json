@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "جانچ ہو رہی ہے کہ یہ مشین آواز میں سنا سکتی ہے…",
 	"ui.common.speech.settings.sign_in": "ابھی کچھ آواز میں نہیں سنایا جا سکتا: سائن ان کے لیے /login radient چلائیں، یا ماڈل فراہم کنندگان کے حصے میں فراہم کنندہ کی کلید محفوظ کریں",
 	"ui.common.speech.settings.unknown": "ابھی کچھ آواز میں نہیں سنایا جا سکتا۔ اس کے لیے Radient سائن ان یا محفوظ فراہم کنندہ کلید درکار ہے",
-	"ui.common.speech.settings.offline": "Local Operator آف لائن ہے، اس لیے فی الحال کچھ آواز میں نہیں سنایا جا سکتا"
+	"ui.common.speech.settings.offline": "Local Operator آف لائن ہے، اس لیے فی الحال کچھ آواز میں نہیں سنایا جا سکتا",
+	"ui.common.speech.voice_lock.no_target_speech": "صرف پس منظر کی آواز ملی",
+	"ui.common.speech.voice_lock.insufficient_audio": "تصدیق کے لیے آواز بہت مختصر ہے",
+	"ui.common.speech.voice_lock.ignored_background": "پس منظر کی آواز نظرانداز کی گئی",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock دستیاب نہیں — بغیر فلٹر ڈکٹیشن",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock عارضی طور پر دستیاب نہیں، اس لیے بغیر فلٹر ڈکٹیشن شامل نہیں کی گئی۔ دوبارہ کوشش کریں یا Voice Lock کی ترتیبات چیک کریں۔",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock اس جواب پر بولنے والے کی فلٹرنگ کی تصدیق نہیں کر سکا۔ Voice Lock کی ترتیبات چیک کریں یا Local Operator اپ ڈیٹ کریں۔",
+	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock کے لیے ذاتی Radient سائن ان درکار ہے۔ ترتیبات میں Radient سائن ان کریں یا Voice Lock موڈ تبدیل کریں۔",
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔"
 }

@@ -13,6 +13,10 @@ import {
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
 import type { SecretFillOutcome } from "@features/chat/ask-queue";
+import type {
+	ChatSendOptions,
+	ComposeInlineReply,
+} from "@features/chat/canonical/inline-ui-context";
 import {
 	sendAdmittedForSession,
 	sendUnsettledForSession,
@@ -127,6 +131,7 @@ import {
 	type SettingsIntentsBand,
 } from "@features/chat/session-status/settings-intent-chips";
 import type { Message } from "@features/chat/types/message";
+import type { ChatDictation } from "@features/chat/use-chat-dictation";
 import {
 	isImageRefsSupported,
 	stageImagePreviewUpload,
@@ -146,10 +151,7 @@ import {
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
-import {
-	emptyTranscriptionMessage,
-	retakeOfferFor,
-} from "@shared/api/local-operator/transcription-failure";
+import { retakeOfferFor } from "@shared/api/local-operator/transcription-failure";
 import type { AgentDetails } from "@shared/api/local-operator/types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { Spinner } from "@shared/components/common/spinner";
@@ -171,6 +173,9 @@ import { useRadientSessionIssue } from "@shared/hooks/use-radient-session-issue"
 import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
 import {
 	SpeechToTextPriority,
+	getVoiceLockConfig,
+	hasHydratedVoiceLockConfig,
+	refreshPushToTalkBinding,
 	resolvePushToTalkBinding,
 	setDictationActive,
 	useSpeechToTextManager,
@@ -183,6 +188,12 @@ import {
 	speechUnavailableReason,
 } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
+import {
+	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	type VoiceLockNotice,
+	evaluateTranscriptionVoiceLock,
+	waitForWarningPaint,
+} from "@shared/lib/voice-lock-dictation";
 import { useAsideStore } from "@shared/store/aside-store";
 import {
 	SEND_FAILURE_COPY,
@@ -246,6 +257,7 @@ import type {
 	CanonicalModel,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
+import { useInlineComposerReply } from "./inline-composer-reply";
 import {
 	attachTextareaFontLoadRefit,
 	fitGatedBox,
@@ -637,6 +649,7 @@ const EMPTY_RECORDING_PROBE: {
  * Props for the MessageInput component
  */
 export type MessageInputProps = {
+	inlineReplyRef?: React.Ref<ComposeInlineReply>;
 	/**
 	 * Sizes for the staged attachment chips, by path. Nothing in the app sets it:
 	 * the live composer's cards probe `probeFiles`, and this exists for the
@@ -694,7 +707,7 @@ export type MessageInputProps = {
 		 * chat page acts on it (`chat-page.tsx`'s `send`). Absent - and every other
 		 * caller leaves it absent - the send is the press it always was.
 		 */
-		options?: { originBound?: boolean },
+		options?: ChatSendOptions,
 		/**
 		 * Which delivery mode the press selects, when the press was a bound send
 		 * chord; `null` for plain Enter and for every non-key door (the Send
@@ -969,6 +982,8 @@ export type MessageInputProps = {
 	currentJobId?: string | null;
 	onCancelJob?: (jobId: string) => void;
 	isFarFromBottom?: boolean;
+	/** Keep Jump in the shelf when a host control occupies the floating strip. */
+	dockScrollToBottom?: boolean;
 	/**
 	 * The user entered, pasted, or attached non-empty composer input.
 	 *
@@ -1302,6 +1317,8 @@ export type MessageInputProps = {
 	reserveConversationChrome?: boolean;
 	/** Inert strip only, between local creation and the session's first snapshot. */
 	openingPreview?: CanonicalFrontendState | null;
+	/** Only the initiating pane's first, still-unanswered prompt may bridge a receipt. */
+	openingRequestId?: string | null;
 	/** The transcript and strip announce a sustained opening gap together. */
 	deferReconnectNotice?: boolean;
 	/**
@@ -1462,6 +1479,8 @@ export type MessageInputProps = {
 	 * list.
 	 */
 	onCredentialsStored?: (sessionId: string) => void | Promise<void>;
+	/** Only canonical chat has a cascade and local draft ownership. */
+	chatDictation?: ChatDictation;
 	/**
 	 * The credential probe's answer, for the voice-input gate: whether a speech
 	 * surface may be enabled on this machine (`canUseRadientSpeech`, the shared
@@ -2103,6 +2122,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 	(
 		{
 			onSendMessage,
+			inlineReplyRef,
 			isLoading,
 			awaitingReply = false,
 			busyDefaultMode,
@@ -2121,6 +2141,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onCancelJob,
 			onComposerInput,
 			isFarFromBottom = false,
+			dockScrollToBottom = false,
 			hasNewActivity = false,
 			scrollToBottom: scrollToBottomOverride,
 			shelfStart,
@@ -2154,12 +2175,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			dictatedAwayDelivery = false,
 			sessionStatus,
 			openingPreview,
+			openingRequestId,
 			deferReconnectNotice,
 			onSlashCommand,
 			onSlashNote,
 			paneHasSession: propPaneHasSession,
 			reserveConversationChrome = false,
 			recordingProbe = EMPTY_RECORDING_PROBE,
+			chatDictation,
 			onCredentialsStored,
 			onDictationStateChange,
 			placeholderOverride,
@@ -2195,6 +2218,41 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			(cwdWritePath?.kind === "move"
 				? undefined
 				: agentData?.current_working_directory);
+		// Admission can retire the staged row before the first spend snapshot.
+		// Keep the same reading through that gap, scoped to the opening echo;
+		// never restore a claim to the editor or carry it to a different prompt.
+		const takes = chatDictation?.takes;
+		const openingReceipt = useRef<{
+			requestId: string;
+			takes: NonNullable<typeof takes>;
+		} | null>(null);
+		useLayoutEffect(() => {
+			if (!openingRequestId) openingReceipt.current = null;
+			else if (takes?.length)
+				openingReceipt.current = { requestId: openingRequestId, takes };
+		}, [openingRequestId, takes]);
+		const draftTakes =
+			takes ??
+			(chatDictation?.sessionId &&
+			openingRequestId &&
+			openingReceipt.current?.requestId === openingRequestId
+				? openingReceipt.current.takes
+				: undefined);
+		const shelfStatus: MessageInputProps["sessionStatus"] =
+			sessionStatus ??
+			(draftTakes?.length
+				? { frontend: null, draft: !chatDictation?.sessionId }
+				: undefined);
+		// /usage opens a machine panel without a conversation. Expose only that
+		// action, never the draft's command dispatcher, to the readings.
+		const onViewDraftUsage = useMemo(
+			() =>
+				onSlashCommand
+					? () => void onSlashCommand({ name: "usage", args: "" })
+					: undefined,
+			[onSlashCommand],
+		);
+
 		/*
 		 * Track per-conversation whether each reserved chrome slot started EMPTY on
 		 * Frame 1 (round 4, D1). Cached revisits mount with shelf/activity chrome
@@ -2204,7 +2262,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * reused composer never leaks one conversation's arrival state into another.
 		 */
 		const shelfHasContent = Boolean(
-			shelfStart || cwdToShow !== undefined || sessionStatus?.frontend,
+			shelfStart ||
+				cwdToShow !== undefined ||
+				sessionStatus?.frontend ||
+				draftTakes?.length,
 		);
 		const chromeArrivalKey = conversationId ?? "";
 		const chromeArrivalRef = useRef<{
@@ -2445,11 +2506,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			message: string;
 			retry: boolean;
 		} | null>(null);
+		const [voiceLockNotice, setVoiceLockNotice] =
+			useState<VoiceLockNotice | null>(null);
 		const [dictationRetry, setDictationRetry] = useState(0);
 		/*
 		 * WHAT HAS ALREADY BEEN SENT, and why it is a ref rather than a dependency.
 		 * `handleSendAudio` is re-created whenever the text writer's identity moves
-		 * (`appendTranscriptText` -> `appendToDraft` -> `handleChange`), which happens
+		 * (`appendTranscriptText` follows the conversation), which happens
 		 * on renders this composer does not control. The auto-send effect lists it
 		 * because the send IS that callback's, so identity churn alone used to re-fire
 		 * a send whose take was still in state. Measured on the #1087 rig: one failed
@@ -2552,7 +2615,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * no, never for an outage or an in-flight read.
 		 */
 		const { canUseRadientSpeech, speechBlock } = recordingProbe;
-		const canEnableRecordingFeature = canUseRadientSpeech;
+		const canEnableRecordingFeature =
+			chatDictation?.available ?? canUseRadientSpeech;
 
 		/*
 		 * ONE MICROPHONE, TWO INPUT MODES (design spec `voice-composer/SPEC.md` §3).
@@ -2607,10 +2671,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * outage, an in-flight read, nor a feature negotiation that has not
 		 * answered (design round 2, D6) does.
 		 */
-		const recordingUnavailableReason = speechUnavailableReason(
-			"recording",
-			speechBlock,
-		);
+		const recordingUnavailableReason = chatDictation?.noProvider
+			? t("ui.chat.session_spend.dictation.unavailable")
+			: speechUnavailableReason("recording", speechBlock);
 
 		/*
 		 * Whether the empty-chat prompt belongs in the band.
@@ -3805,6 +3868,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			textareaRef,
 			sendInFlight,
 			appendTranscriptText,
+			transcriptTail,
 		} = useMessageInput({
 			conversationId,
 			onSubmit,
@@ -6088,6 +6152,78 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * note on `holdCaretOnRefusedPress`.
 		 */
 		const sendRefused = noProvider || noModel;
+		// The ordinary buffer stays pristine. Includes hydrated/restoring text
+		// that may be in the store one render before it reaches the textarea.
+		const storedInput = useConversationInputStore((s) =>
+			conversationId
+				? Boolean(
+						s.inputByConversation[conversationId]?.currentInput ||
+							s.inputByConversation[conversationId]?.pendingText,
+					)
+				: false,
+		);
+		const [finishingTake, setFinishingTake] = useState(false);
+		const inlineDictating =
+			isPreparing ||
+			isRecording ||
+			finishingTake ||
+			isTranscribing ||
+			audioBlob !== null ||
+			sendRecordingPhase !== "idle";
+		const inline = useInlineComposerReply({
+			endpoint: inlineReplyRef,
+			conversationId,
+			textareaRef,
+			available:
+				!isInputDisabled &&
+				!isHydrating &&
+				!awaitingAnswer &&
+				!secretAsk &&
+				!secretConfirm &&
+				aside === null &&
+				!storedInput &&
+				!newMessage &&
+				!attachments.length &&
+				!replies.length &&
+				!isArmed(capture) &&
+				!isTyping(capture) &&
+				!payloadsRef.current.size &&
+				!storedUnredactedChars,
+			busy:
+				sendBusy ||
+				sendRefused ||
+				draftModelUnresolved ||
+				serverOffline ||
+				composing,
+			dictating: inlineDictating,
+			send: onSendMessage,
+			scrollToBottom,
+		});
+		const visibleText = inline.active ? inline.text : newMessage;
+		const inlineSpeechBlocked = inline.review || inline.sending;
+		const handleInlineKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+			if (
+				event.key === "Escape" &&
+				!event.nativeEvent.isComposing &&
+				event.nativeEvent.keyCode !== 229 &&
+				!isRecording &&
+				!isPreparing
+			) {
+				event.preventDefault();
+				event.stopPropagation();
+				inline.cancel();
+				return;
+			}
+			const key = sendKeyOf(
+				event.nativeEvent,
+				sendChordBindings(useUiPreferencesStore.getState().shortcutBindings),
+			);
+			if (!key) return;
+			event.preventDefault();
+			// While recording, Enter belongs to the existing insert-transcript handler.
+			if (!inlineDictating) void inline.submit(key.delivery);
+		};
+
 		/*
 		 * THE BLOCK THE LINE UNDER THE BOX STATES, before any press (D4). Wider than
 		 * `sendRefused` by one term, `serverOffline`, which is stated but does not
@@ -7305,6 +7441,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				cwdChipRef.current?.openMenu();
 			},
 			submitNow: () => {
+				if (inline.active) {
+					void inline.submit();
+					return;
+				}
 				/*
 				 * THE RETRY DOOR ANSWERS TO THE SAME GUARD AS ENTER. Retry replays this
 				 * box's text without the user typing it again, so a password left in the
@@ -7316,6 +7456,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			},
 			consumeApprovalAnswerDraft,
 			draftFailoverQuestion: (expectedConversationId) => {
+				if (inline.active) return;
 				// Recheck at press time: pane switches can reuse this ref and a masked
 				// input can have claimed the draft since the error was painted.
 				if (
@@ -7982,6 +8123,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * CURRENT text, which `useMessageInput` owns further down.
 		 */
 		const suggestionsDisabled =
+			Boolean(inline.active) ||
 			isInputDisabled ||
 			isRecording ||
 			isTranscribing ||
@@ -8006,9 +8148,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 		const fontScale = useUiPreferencesStore((state) => state.fontScale);
-		const gatedEmpty = Boolean(hostNotice?.blocksInput) && newMessage === "";
+		const gatedEmpty = Boolean(hostNotice?.blocksInput) && visibleText === "";
 		const emptyIdle =
-			newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
+			visibleText === "" && !isRecording && !isTranscribing && !isPreparing;
 		const hasMeasuredNonEmpty = useRef(false);
 		const autosizeStateRef = useRef({ emptyIdle, gatedEmpty });
 		autosizeStateRef.current = { emptyIdle, gatedEmpty };
@@ -8043,7 +8185,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (emptyIdle && !hasMeasuredNonEmpty.current) {
 				prevAutosizeRef.current = {
 					conversationId,
-					text: newMessage,
+					text: visibleText,
 					clientWidth: 0,
 					recording: isRecording,
 					transcribing: isTranscribing,
@@ -8055,7 +8197,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			}
 			const next = {
 				conversationId,
-				text: newMessage,
+				text: visibleText,
 				clientWidth: el.clientWidth,
 				recording: isRecording,
 				transcribing: isTranscribing,
@@ -8089,7 +8231,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [
 			conversationId,
 			emptyIdle,
-			newMessage,
+			visibleText,
 			textareaRef,
 			isRecording,
 			isTranscribing,
@@ -8097,6 +8239,22 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			fontFamily,
 			fontScale,
 		]);
+		// Run *after* the autosize effect above. Consume once; neither a later
+		// keystroke nor a resize should undo a reader's scroll or grab focus.
+		useEffect(() => {
+			const tail = transcriptTail.current;
+			if (!tail) return;
+			transcriptTail.current = null;
+			const field = textareaRef.current;
+			if (
+				!field ||
+				tail.conversationId !== conversationId ||
+				tail.value !== newMessage
+			)
+				return;
+			field.setSelectionRange(field.value.length, field.value.length);
+			field.scrollTop = field.scrollHeight;
+		}, [conversationId, newMessage, textareaRef, transcriptTail]);
 		useEffect(
 			() =>
 				// Cold bundled WOFF2 faces decode asynchronously after the initial
@@ -8271,9 +8429,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * release ABANDON the attempt (nulling the ref) instead of marking it, so
 		 * what is left is the one fact the settle path needs: when the take began.
 		 */
-		const recordingAttemptRef = useRef<{ startedAt: number | null } | null>(
-			null,
+		const takeSeconds = useRef(new WeakMap<Blob, number>());
+		const {
+			active: inlineTarget,
+			owner: inlineOwner,
+			append: appendInline,
+		} = inline;
+		const replyTakes = useRef(
+			new WeakMap<Blob, NonNullable<typeof inlineTarget>>(),
 		);
+		type RecordingAttempt = { startedAt: number | null; seconds?: number };
+		const recordingAttemptRef = useRef<RecordingAttempt | null>(null);
 		/**
 		 * The minimum take, in milliseconds: below it the capture is the tail of a
 		 * press that was never speech (a right-Option tap used as a modifier, a
@@ -8336,11 +8502,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				setIsPreparing(false);
 				const recorder = mediaRecorderRef.current;
 				if (!recorder) return;
-				const startedAt = recordingAttemptRef.current?.startedAt ?? null;
+				const attempt = recordingAttemptRef.current;
+				const startedAt = attempt?.startedAt ?? null;
 				const elapsed =
 					startedAt === null
 						? Number.POSITIVE_INFINITY
 						: performance.now() - startedAt;
+				// Stop time, not the later blob callback or upload completion. This
+				// is a fallback estimate only; core prefers provider metering.
+				if (attempt && Number.isFinite(elapsed) && elapsed > 0)
+					attempt.seconds = elapsed / 1000;
 				recordingAttemptRef.current = null;
 				/*
 				 * A SECOND SETTLE IS A NO-OP (review round 1, m1). One press can reach here
@@ -8355,6 +8526,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					setIsRecording(false);
 					return;
 				}
+				if (reason === "release" && elapsed >= MIN_DICTATION_CLIP_MS)
+					setFinishingTake(true);
 				if (reason === "abort" || elapsed < MIN_DICTATION_CLIP_MS) {
 					recorder.onstop = () => {
 						if (recorder.stream) {
@@ -8472,7 +8645,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			[settleRecordingAttempt],
 		);
 
+		// Switching session, entering an Ask or dismissing the chip revokes
+		// this take. A late result may never fall through into the ordinary draft.
+		const previousTarget = useRef(inlineTarget);
+		useLayoutEffect(() => {
+			const previous = previousTarget.current;
+			previousTarget.current = inlineTarget;
+			if (!previous || previous === inlineTarget) return;
+			handleStopRecording("abort");
+			transcriptionAbortRef.current?.abort();
+			setAudioBlob(null);
+			setDictationFailure(null);
+		}, [inlineTarget, handleStopRecording]);
 		const handleStartRecording = useCallback(async () => {
+			if (inlineSpeechBlocked || finishingTake) return;
+			const target = inlineOwner.current;
 			/*
 			 * The dictation button's own gate, beside the button's `disabled` and the
 			 * manager's own gate: this callback is ALSO the hold contract's `start`, so
@@ -8480,8 +8667,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 *
 			 * THE REFUSAL TERM IS LOAD-BEARING (review round 1, MAJOR 2), and it is the
 			 * only thing closing the hold path besides `canEnableRecordingFeature`:
-			 * that flag is `canUseRadientSpeech` (the CREDENTIAL PROBE's capability -
-			 * a Radient session or a listed key, and not offline), which is a
+			 * that flag is the online chat transcription path (the Radient credential
+			 * probe for legacy hosts), which is a
 			 * different fact from the composer's refusal. On the `view.missing`
 			 * arm, that capability is true for a configured user, so without
 			 * `isInputDisabled` a press here would write into a box the app has
@@ -8516,7 +8703,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * until the recorder is actually running - the mark a
 				 * release-before-start is read against below.
 				 */
-				const attempt: { startedAt: number | null } = { startedAt: null };
+				const attempt: RecordingAttempt = { startedAt: null };
 				recordingAttemptRef.current = attempt;
 				/*
 				 * THE PRESS'S OWN FRAME. This must stay before the first `await`: the
@@ -8528,7 +8715,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				let granted: MediaStream | undefined;
 				try {
 					const stream = await navigator.mediaDevices.getUserMedia({
-						audio: true,
+						audio: VOICE_LOCK_AUDIO_CONSTRAINTS,
 					});
 					/*
 					 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT (UX round 2, U6). An
@@ -8556,8 +8743,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						const completeAudioBlob = new Blob(audioChunksRef.current, {
 							type: "audio/webm",
 						});
-						// A new take supersedes any offer to resend the last one.
+						setFinishingTake(false);
+						if (target) replyTakes.current.set(completeAudioBlob, target);
+						if (attempt.seconds)
+							takeSeconds.current.set(completeAudioBlob, attempt.seconds);
+						// A new take supersedes any offer to resend the last one or prior Voice Lock hint.
 						setDictationFailure(null);
+						setVoiceLockNotice(null);
 						// Stop all tracks on the stream to release the microphone
 						for (const track of stream.getTracks()) {
 							track.stop();
@@ -8588,7 +8780,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							transcribeTakeRef.current(completeAudioBlob);
 							return;
 						}
-						setAudioBlob(completeAudioBlob);
+						if (target === inlineOwner.current) setAudioBlob(completeAudioBlob);
 					};
 
 					mediaRecorderRef.current.start();
@@ -8648,7 +8840,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					t("ui.canvas.inline_edit.dictation_is_not_available_on_this_device"),
 				);
 			}
-		}, [canEnableRecordingFeature, isInputDisabled, voiceBlocksDictation]);
+		}, [
+			canEnableRecordingFeature,
+			isInputDisabled,
+			voiceBlocksDictation,
+			inlineSpeechBlocked,
+			finishingTake,
+			inlineOwner,
+		]);
 
 		const handleConfirmRecording = useCallback(() => {
 			if (!isRecording) return;
@@ -8669,7 +8868,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * the box is what the press would have sent.
 		 */
 		const handleSendRecording = useCallback(() => {
-			if (!isRecording || sendRecordingPhase !== "idle") return;
+			if (inlineOwner.current || !isRecording || sendRecordingPhase !== "idle")
+				return;
 			// The same refusals as a plain Send, plus a send of this composer still
 			// going out: its clear would park the transcript instead of boxing it.
 			if (isInputDisabled || noProvider || noModel || sendBusy) return;
@@ -8717,6 +8917,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [
 			isRecording,
 			sendRecordingPhase,
+			inlineOwner,
 			isInputDisabled,
 			noProvider,
 			noModel,
@@ -8825,6 +9026,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const transcribeTake = useCallback(
 			async (take: Blob) => {
+				const target = replyTakes.current.get(take);
+				if (target && target !== inlineOwner.current) return;
 				/*
 				 * ONE BURST AT A TIME, bounded to this component (#1087 review round 1,
 				 * F4). Starting another send supersedes the previous controller so a
@@ -8840,9 +9043,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 
 				try {
 					setIsTranscribingOwn(true);
+					const owner =
+						chatDictation?.sessionId ??
+						chatDictation?.pendingSession?.(controller.signal);
+					const sessionId = owner instanceof Promise ? await owner : owner;
 					const response = await TranscriptionApi.createTranscriptionWithRetry(
 						apiConfig.baseUrl,
 						{
+							composer: true,
+							...(chatDictation
+								? {
+										sessionId,
+										audioDurationS: takeSeconds.current.get(take),
+									}
+								: {}),
 							file: new File([take], "recording.webm", {
 								type: "audio/webm",
 							}),
@@ -8863,9 +9077,91 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							},
 						},
 					);
-					if (response.result?.text) {
-						const newText = response.result?.text || "";
-						sawDictationRef.current = true;
+					// Even a successful take with no words may be priced. Publish before
+					// branching on Voice Lock verdict or dispatching an armed Send Recording
+					// (including after navigation) so matched and no_target_speech takes
+					// preserve #5334 dictation attribution.
+					if (response.result && !sessionId)
+						chatDictation?.record?.(response.result);
+					if (
+						controller.signal.aborted ||
+						(target && target !== inlineOwner.current)
+					) {
+						endDictatedSend();
+						return;
+					}
+					if (!hasHydratedVoiceLockConfig()) {
+						await refreshPushToTalkBinding();
+						if (
+							controller.signal.aborted ||
+							(target && target !== inlineOwner.current)
+						) {
+							endDictatedSend();
+							return;
+						}
+					}
+					const verdict = evaluateTranscriptionVoiceLock(
+						response.result,
+						getVoiceLockConfig(),
+						"attended_composer",
+					);
+					if (verdict.kind === "reject") {
+						const armedElsewhere = dictatedSendRef.current;
+						if (
+							armedElsewhere?.intentId &&
+							(!mountedRef.current ||
+								conversationIdRef.current !== armedElsewhere.originId)
+						) {
+							dictatedSends.failAway(armedElsewhere.intentId, "transcription");
+							return;
+						}
+						endDictatedSend();
+						setVoiceLockNotice(null);
+						setDictationFailure(null);
+						setAudioBlob(null);
+						showErrorToast(verdict.message);
+						return;
+					}
+					if (verdict.kind === "insert") {
+						const newText = verdict.text;
+						if (target) {
+							if (verdict.degradedWarning !== null) {
+								if (!mountedRef.current || target !== inlineOwner.current) {
+									setDictationFailure(null);
+									setAudioBlob(null);
+									return;
+								}
+								setVoiceLockNotice({
+									kind: "warning",
+									message: verdict.degradedWarning,
+								});
+								showWarningToast(verdict.degradedWarning);
+								setDictationFailure(null);
+								setAudioBlob(null);
+								setIsTranscribingOwn(false);
+								const painted = await waitForWarningPaint(controller.signal);
+								if (
+									!painted ||
+									controller.signal.aborted ||
+									!mountedRef.current ||
+									target !== inlineOwner.current
+								) {
+									return;
+								}
+								appendInline(target, newText);
+								return;
+							}
+							if (verdict.hint !== null) {
+								setVoiceLockNotice({ kind: "info", message: verdict.hint });
+							} else {
+								setVoiceLockNotice(null);
+							}
+							appendInline(target, newText);
+							setDictationFailure(null);
+							setAudioBlob(null);
+							return;
+						}
+						const destination = sessionId ?? conversationId;
 						const pending = dictatedSendRef.current;
 						/*
 						 * IS THIS MOUNT STILL THE ONE HOLDING THE CONVERSATION? (bug 2) Two facts,
@@ -8877,6 +9173,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							mountedRef.current &&
 							(!pending || conversationIdRef.current === pending.originId);
 						if (!alive && pending?.intentId) {
+							// Degraded unfiltered dictation must never auto-deliver unattended
+							// across a conversation switch (RFC §10.1).
+							if (verdict.degradedWarning !== null) {
+								dictatedSends.failAway(pending.intentId, "transcription");
+								return;
+							}
 							/*
 							 * THE SEND GOES HOME (the operator's report, bug 2). No append to any box
 							 * from here: `deliverAway` writes the words into the ORIGIN's draft first
@@ -8897,6 +9199,53 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							);
 							return;
 						}
+						if (verdict.degradedWarning !== null) {
+							// Degraded unfiltered dictation is only permitted while this exact
+							// attended composer is still mounted on the origin conversation.
+							if (
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								endDictatedSend();
+								setDictationFailure(null);
+								setAudioBlob(null);
+								return;
+							}
+							// Paint the persistent warning banner FIRST on frame N (and cancel
+							// one-press auto-send) BEFORE committing unfiltered text on frame N+1.
+							endDictatedSend();
+							setVoiceLockNotice({
+								kind: "warning",
+								message: verdict.degradedWarning,
+							});
+							showWarningToast(verdict.degradedWarning);
+							setDictationFailure(null);
+							setAudioBlob(null);
+							setIsTranscribingOwn(false);
+							const painted = await waitForWarningPaint(controller.signal);
+							if (
+								!painted ||
+								controller.signal.aborted ||
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								return;
+							}
+							sawDictationRef.current = true;
+							appendTranscriptText(
+								newText,
+								Boolean(chatDictation),
+								destination,
+							);
+							return;
+						}
+						if (conversationIdRef.current === destination)
+							sawDictationRef.current = true;
+						if (verdict.hint !== null) {
+							setVoiceLockNotice({ kind: "info", message: verdict.hint });
+						} else {
+							setVoiceLockNotice(null);
+						}
 						/*
 						 * NOT `setNewMessage(newMessage + newText)`: that write reads a box
 						 * captured before the press, so a transcript landing between a send's
@@ -8905,7 +9254,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						 * text beside them. `appendTranscriptText` carries the wait that makes
 						 * the two writes one (its contract is in `use-message-input`).
 						 */
-						appendTranscriptText(newText);
+						// A first Send can promote this draft while the upload waits.
+						// Follow only its resolved session, never the active pane.
+						appendTranscriptText(newText, Boolean(chatDictation), destination);
 						if (dictatedSendRef.current) {
 							// The words are in (or parked for a send's clear); the check
 							// effect below decides whether the box is exactly what the press
@@ -8917,15 +9268,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						}
 					} else {
 						/*
-						 * A SUCCESSFUL, EMPTY TRANSCRIPT IS SAID OUT LOUD (UX round 1, U3): the
-						 * strip used to disappear and nothing else happened, which reads as a
-						 * gesture that did not work. Info, not error - the request
-						 * succeeded; the take held no speech.
-						 *
-						 * AWAY, the sentence has to travel to the chat it happened in (bug 2):
-						 * this composer may already be gone, and an empty take it could not turn
-						 * into words is exactly the case where silence would leave the user
-						 * believing the message went.
+						 * A SUCCESSFUL, EMPTY TRANSCRIPT (including Voice Lock
+						 * `no_target_speech` and `insufficient_audio`) IS SAID OUT LOUD as
+						 * a quiet info hint, never an error toast.
 						 */
 						const armedElsewhere = dictatedSendRef.current;
 						if (
@@ -8936,7 +9281,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							dictatedSends.failAway(armedElsewhere.intentId, "transcription");
 							return;
 						}
-						showInfoToast(emptyTranscriptionMessage());
+						setVoiceLockNotice(null);
+						showInfoToast(verdict.hint);
 						endDictatedSend();
 					}
 					// The take landed: nothing is left to offer back.
@@ -9021,7 +9367,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					}
 				}
 			},
-			[appendTranscriptText, endDictatedSend],
+			[
+				appendTranscriptText,
+				endDictatedSend,
+				chatDictation,
+				conversationId,
+				inlineOwner,
+				appendInline,
+			],
 		);
 		/*
 		 * THE RECORDER'S DOOR TO THE TAKE (bug 2's shape (c)). An `onstop` can fire after
@@ -9150,6 +9503,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					!isInputDisabled &&
 						!isRecording &&
 						!isTranscribing &&
+						!inlineSpeechBlocked &&
 						canEnableRecordingFeature &&
 						!voiceBlocksDictation &&
 						boxOnScreenRef.current,
@@ -9190,6 +9544,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (noModel) {
 				explainRefusedSend();
 				return false;
+			}
+			if (inline.active) {
+				if (!dictated) void inline.submit();
+				return !dictated;
 			}
 			if (!newMessage.trim() && attachments.length === 0) return false;
 			/*
@@ -10431,7 +10789,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const micControlShown =
 			isPreparing ||
-			(!isRecording && !isTranscribing && !(isLoading && currentJobId));
+			(!inlineSpeechBlocked &&
+				!isRecording &&
+				!isTranscribing &&
+				!(isLoading && currentJobId));
 
 		/*
 		 * THE CLUSTER'S ROLES (`composer-slots.ts` owns the rules and the matrix).
@@ -10449,7 +10810,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				: isPreparing
 					? "preparing"
 					: "idle";
-		const hasPayload = newMessage.trim() !== "" || attachments.length > 0;
+		const hasPayload = inline.active
+			? inline.hasPayload
+			: newMessage.trim() !== "" || attachments.length > 0;
 		const slotA = slotARole(dictationPhase, sendRecordingPhase);
 		const slotC = slotCRole(dictationPhase);
 		const slotB = slotBRole({
@@ -10457,12 +10820,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			alive: Boolean(canonicalStop?.active),
 			stopping: canonicalStop?.stopping === true,
 			hasPayload,
-			refused: isInputDisabled || sendRefused,
+			refused:
+				isInputDisabled ||
+				sendRefused ||
+				Boolean(
+					inline.active && (inlineDictating || inline.sending || serverOffline),
+				),
 			sendBusy,
 			admitted: sendAdmitted,
 			sendRecording: sendRecordingPhase,
 			// Dictated words are not sent unreviewed inside a masked capture.
-			reviewRequired: isTyping(capture),
+			reviewRequired: isTyping(capture) || Boolean(inline.active),
 		});
 		/*
 		 * Stop and its pressed face are ONE element (same key): the press flips
@@ -10494,6 +10862,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			clusterHadFocusRef.current = false;
 			textareaRef.current?.focus({ preventScroll: true });
 		}, [rolesKey]);
+
+		// Mount one jump action, never a covered but still focusable copy behind
+		// the Ask Bar. Composer menus keep their existing precedence in either slot.
+		const jumpToLatest = !transcriptless &&
+			!slash.open &&
+			!at.open &&
+			!skills.open && (
+				<ScrollToBottomButton
+					docked={dockScrollToBottom}
+					visible={isFarFromBottom}
+					onClick={scrollToBottom}
+					hasNewActivity={hasNewActivity}
+				/>
+			);
 
 		const inputContent = (
 			<form
@@ -10946,13 +11328,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * already at the newest row (`isFarFromBottom`), so the two states that
 					 * own this strip are never drawn together.
 					 */}
-					{!transcriptless && !slash.open && !at.open && !skills.open && (
-						<ScrollToBottomButton
-							visible={isFarFromBottom}
-							onClick={scrollToBottom}
-							hasNewActivity={hasNewActivity}
-						/>
-					)}
+					{!dockScrollToBottom && jumpToLatest}
 					{/*
 					 * The capture's own sentence, in the `<output>` register the interrupt notice
 					 * above the composer already uses: the result of a user action, said politely.
@@ -11234,6 +11610,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
 						>
 							{shelfStart}
+							{dockScrollToBottom && jumpToLatest}
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
 							 * truthy, and not on the session being idle.
@@ -11274,16 +11651,18 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									}
 								/>
 							)}
-							{sessionStatus && (
+							{shelfStatus && (
 								<ErrorBoundary
 									fallbackRender={() => null}
 									resetKeys={[conversationId]}
 								>
 									<SessionStatusStrip
 										composerPickerHost={composerPickerHost}
-										frontend={sessionStatus.frontend ?? openingPreview ?? null}
+										frontend={shelfStatus.frontend ?? openingPreview ?? null}
 										deferHeldLabel={deferReconnectNotice}
-										onCommand={sessionStatus.onCommand}
+										onCommand={shelfStatus.onCommand}
+										draftTakes={draftTakes}
+										onViewDraftUsage={onViewDraftUsage}
 										// The control dispatcher also exists while commands are offline.
 										// Consult its locale-scoped registry, not the draft or the model.
 										usageAvailable={
@@ -11293,28 +11672,28 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													name === "usage" && destination === "usage",
 											)
 										}
-										effortEntities={sessionStatus.effortEntities}
-										draft={sessionStatus.draft || Boolean(openingPreview)}
-										onOpenDraftPicker={sessionStatus.onOpenDraftPicker}
-										draftResolution={sessionStatus.draftResolution}
-										held={sessionStatus.held}
-										contextHeld={sessionStatus.contextHeld}
-										readingsDropped={sessionStatus.readingsDropped}
-										pendingModel={sessionStatus.pendingModel}
+										effortEntities={shelfStatus.effortEntities}
+										draft={shelfStatus.draft || Boolean(openingPreview)}
+										onOpenDraftPicker={shelfStatus.onOpenDraftPicker}
+										draftResolution={shelfStatus.draftResolution}
+										held={shelfStatus.held}
+										contextHeld={shelfStatus.contextHeld}
+										readingsDropped={shelfStatus.readingsDropped}
+										pendingModel={shelfStatus.pendingModel}
 										pendingEffort={
-											sessionStatus.settingsIntents
-												? intentOverride(sessionStatus.settingsIntents.slots)
+											shelfStatus.settingsIntents
+												? intentOverride(shelfStatus.settingsIntents.slots)
 														.effort
-												: (sessionStatus.pendingEffort ?? null)
+												: (shelfStatus.pendingEffort ?? null)
 										}
-										withholdContext={sessionStatus.withholdContext}
-										contextReadOnly={sessionStatus.contextReadOnly}
-										jobDuration={sessionStatus.jobDuration}
+										withholdContext={shelfStatus.withholdContext}
+										contextReadOnly={shelfStatus.contextReadOnly}
+										jobDuration={shelfStatus.jobDuration}
 										pendingModelQueued={
-											sessionStatus.settingsIntents?.slots?.model?.state ===
+											shelfStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"
 										}
-										costChannels={sessionStatus.costChannels}
+										costChannels={shelfStatus.costChannels}
 									/>
 								</ErrorBoundary>
 							)}
@@ -11336,6 +11715,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								onScrollToNewest={scrollToBottom}
 								isSmallView={isSmallView}
 							/>
+							{inline.chip}
 							{(unindexedReplies.length > 0 || attachments.length > 0) && (
 								/*
 								 * The previews carry their own bound, on a SIBLING of the popup
@@ -11507,6 +11887,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											hostNotice?.blocksInput
 												? "read-only:text-ink-muted read-only:placeholder:text-ink-muted disabled:text-ink-disabled disabled:placeholder:text-ink-disabled"
 												: "read-only:text-ink-disabled read-only:placeholder:text-ink-disabled disabled:text-ink-disabled disabled:placeholder:text-ink-disabled",
+											inline.active && "read-only:text-ink",
 										)}
 										placeholder={
 											/*
@@ -11548,48 +11929,50 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 */
 											isRecording
 												? t(COMPOSER_PLACEHOLDER.recording)
-												: composerPlaceholder({
-														unavailable,
-														secretAnswer: secretAnswerPending,
-														inputDisabled: isInputDisabled,
-														awaitingAnswer,
-														asideAttached: aside !== null,
-														sendingUnsettled: sendUnsettled || sendInFlight,
-														awaitingReply,
-														busyDefaultMode,
-														/*
-														 * The press's own window (round 1, D6): the box says the
-														 * press landed instead of re-teaching `Esc stops` under a
-														 * finger that already pressed. Read from the same object
-														 * the control is drawn from, so the two cannot disagree
-														 * about a press.
-														 */
-														stopping: canonicalStop?.stopping === true,
-														// The last reading before the invitation: nothing is in
-														// flight and the box is not refused, but no model
-														// provider is connected, so the invitation is a lie
-														// (design audit section 6).
-														noProvider,
-														/*
-														 * The host's own sentence for the invitation slot, when
-														 * it has one (the mini view's copy); every sentence
-														 * above still outranks it, and absent means the app's
-														 * own idle line.
-														 */
-														idle: placeholderOverride,
-														// The host's own words for its own states (D1/D5); absent on
-														// every chat mount, which is what keeps chat unchanged.
-														hostLine: hostNotice?.placeholder ?? null,
-														/*
-														 * Voice on in THIS conversation and not paused: the band
-														 * above says it is listening, and the box says typing is
-														 * still welcome. A paused rig hands the microphone back, so
-														 * the ordinary invitation is true again.
-														 */
-														voiceOn: voiceOnHere && !voicePaused,
-													})
+												: inline.active
+													? inline.placeholder
+													: composerPlaceholder({
+															unavailable,
+															secretAnswer: secretAnswerPending,
+															inputDisabled: isInputDisabled,
+															awaitingAnswer,
+															asideAttached: aside !== null,
+															sendingUnsettled: sendUnsettled || sendInFlight,
+															awaitingReply,
+															busyDefaultMode,
+															/*
+															 * The press's own window (round 1, D6): the box says the
+															 * press landed instead of re-teaching `Esc stops` under a
+															 * finger that already pressed. Read from the same object
+															 * the control is drawn from, so the two cannot disagree
+															 * about a press.
+															 */
+															stopping: canonicalStop?.stopping === true,
+															// The last reading before the invitation: nothing is in
+															// flight and the box is not refused, but no model
+															// provider is connected, so the invitation is a lie
+															// (design audit section 6).
+															noProvider,
+															/*
+															 * The host's own sentence for the invitation slot, when
+															 * it has one (the mini view's copy); every sentence
+															 * above still outranks it, and absent means the app's
+															 * own idle line.
+															 */
+															idle: placeholderOverride,
+															// The host's own words for its own states (D1/D5); absent on
+															// every chat mount, which is what keeps chat unchanged.
+															hostLine: hostNotice?.placeholder ?? null,
+															/*
+															 * Voice on in THIS conversation and not paused: the band
+															 * above says it is listening, and the box says typing is
+															 * still welcome. A paused rig hands the microphone back, so
+															 * the ordinary invitation is true again.
+															 */
+															voiceOn: voiceOnHere && !voicePaused,
+														})
 										}
-										value={newMessage}
+										value={visibleText}
 										/*
 										 * The IME half of the paint: the composition string is drawn by the BROWSER, is not
 										 * in the mirror, and would be invisible under `text-transparent`, so zero runs turn
@@ -11598,6 +11981,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										onCompositionStart={() => setComposing(true)}
 										onCompositionEnd={() => setComposing(false)}
 										onChange={(e) => {
+											if (inline.active) {
+												inline.change(e.target.value);
+												return;
+											}
 											/*
 											 * THE KEYBOARD TOUCHED THIS BOX (arch §4.2): the input-mode
 											 * flag behind `mixed`/`typed`. Set HERE because this
@@ -11623,6 +12010,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 * the DOM's change event for a textarea the user is in.
 											 */
 											const next = e.target.value;
+											// A user-cleared draft is not a failed send's optimistic clear.
+											if (!next.trim() && chatDictation?.takes)
+												chatDictation.clear();
 											const at = e.target.selectionStart ?? next.length;
 											/*
 											 * In-composer quote chip drag-move: Chromium dropped the
@@ -11824,6 +12214,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												sendError?.onDismiss?.();
 										}}
 										onSelect={(e) => {
+											if (inline.active) return;
 											const field = e.target as HTMLTextAreaElement;
 											/*
 											 * A CARET REPORT THAT ARRIVES BEFORE THE COMPOSER'S OWN
@@ -11916,7 +12307,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												end: e.currentTarget.selectionEnd,
 											};
 										}}
-										onKeyDown={handleComposerKeyDown}
+										onKeyDown={
+											inline.active
+												? handleInlineKeyDown
+												: handleComposerKeyDown
+										}
 										onPointerDown={() => {
 											/*
 											 * A CLICK INTO A BOX THAT CANNOT SEND lands on the reason (D4):
@@ -11960,6 +12355,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											}
 										}}
 										onDrop={(event) => {
+											if (inline.active) {
+												event.preventDefault();
+												return;
+											}
 											if (isInputDisabled) return;
 											const localDrag = draggingQuoteRef.current;
 											if (localDrag !== null) {
@@ -12003,7 +12402,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												}
 											}
 										}}
-										onPaste={handlePaste}
+										onPaste={inline.active ? undefined : handlePaste}
 										rows={1}
 										/*
 										 * READ-ONLY, NOT DISABLED, and the difference is the caret — see the
@@ -12030,7 +12429,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										 * predicate, and `aria-describedby` ties the pane's own sentence
 										 * for the state to the control for as long as it refuses.
 										 */
-										readOnly={isInputDisabled}
+										readOnly={
+											isInputDisabled || inline.review || inline.sending
+										}
 										/*
 										 * The TEXTAREA's own attribute: it reports the refusal that keeps the
 										 * box read-only, and nothing else. Round 5's U21 refusal is about
@@ -12041,7 +12442,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										 * `composer-refusal` pins exactly that.
 										 */
 										aria-disabled={isInputDisabled || undefined}
-										aria-label={t("ui.chat.composer.message")}
+										aria-label={
+											inline.active
+												? inline.title
+												: t("ui.chat.composer.message")
+										}
 										role="combobox"
 										/*
 										 * All THREE descriptions, space-separated as the attribute demands: the
@@ -12284,6 +12689,40 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									restoreFocus={() => textareaRef.current?.focus()}
 								/>
 							)}
+							{voiceLockNotice !== null &&
+								(voiceLockNotice.kind === "warning" || !isTranscribing) && (
+									<div
+										data-voice-lock-notice={voiceLockNotice.kind}
+										role={
+											voiceLockNotice.kind === "warning" ? "alert" : "status"
+										}
+										className={cn(
+											"mt-1 flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
+											voiceLockNotice.kind === "warning"
+												? "border border-warning-border bg-warning-wash text-ink"
+												: "text-ink-muted",
+										)}
+									>
+										{voiceLockNotice.kind === "warning" && (
+											<CircleAlert
+												aria-hidden="true"
+												className="size-3.5 shrink-0 text-warning"
+											/>
+										)}
+										<span className="min-w-0 flex-1">
+											{voiceLockNotice.message}
+										</span>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon-sm"
+											aria-label={t("ui.common.actions.dismiss")}
+											onClick={() => setVoiceLockNotice(null)}
+										>
+											<X aria-hidden="true" className="size-3.5" />
+										</Button>
+									</div>
+								)}
 							{dictationFailure !== null &&
 								!isTranscribing &&
 								audioBlob !== null && (
@@ -12306,7 +12745,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											aria-label={t("ui.chat.composer.attach_file")}
 											data-tour-tag="chat-input-attach-file-button"
 											disabled={
-												isInputDisabled || isRecording || isTranscribing
+												Boolean(inline.active) ||
+												isInputDisabled ||
+												isRecording ||
+												isTranscribing
 											}
 										>
 											<Plus aria-hidden="true" />
@@ -12756,15 +13198,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													 * the aside in that state, which is the one thing this control exists not
 													 * to do.
 													 */
-													aside !== null && !awaitingAnswer
-														? t("ui.chat.composer.ask_aside")
-														: slotB.role === "steer"
-															? /* Stop is the same slot as Send, so while text is typed the
+													inline.preferences
+														? t(
+																"ui.chat.canonical.inline_ui.reply.send_answers",
+															)
+														: aside !== null && !awaitingAnswer
+															? t("ui.chat.composer.ask_aside")
+															: slotB.role === "steer"
+																? /* Stop is the same slot as Send, so while text is typed the
 															     pointer has no Stop: the tooltip is where Esc is said —
 															     in the host's words when it has its own (D1). */
-																(controlHints?.steer ??
-																t(steerHintKey(busyDefaultMode)))
-															: t("ui.chat.composer.send_message")
+																	(controlHints?.steer ??
+																	t(steerHintKey(busyDefaultMode)))
+																: t("ui.chat.composer.send_message")
 												}
 											>
 												<span>
@@ -12806,9 +13252,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														disabled={!slotB.enabled}
 														className="rounded-full disabled:bg-ink/8"
 														aria-label={
-															aside !== null && !awaitingAnswer
-																? t("ui.chat.composer.ask_aside")
-																: t("ui.chat.composer.send_message")
+															inline.preferences
+																? t(
+																		"ui.chat.canonical.inline_ui.reply.send_answers",
+																	)
+																: aside !== null && !awaitingAnswer
+																	? t("ui.chat.composer.ask_aside")
+																	: t("ui.chat.composer.send_message")
 														}
 													>
 														<ArrowUp aria-hidden="true" strokeWidth={2.25} />
@@ -12985,9 +13435,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * the component body; `handleComposerDragOver`'s comment carries why the
 				 * `preventDefault` there is the core of the fix.
 				 */
-				onDragOver={handleComposerDragOver}
+				onDragOver={inline.active ? undefined : handleComposerDragOver}
 				onDragLeave={handleComposerDragLeave}
-				onDrop={handleComposerDrop}
+				onDrop={
+					inline.active ? (event) => event.preventDefault() : handleComposerDrop
+				}
 			>
 				{/*
 				 * THE SPLASH: the greeting, the chips and the tip, centred in the height

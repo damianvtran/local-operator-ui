@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "搜索页面、数据库和团队维基。",
 	"ui.plugins.descriptions.pagerduty": "查看PagerDuty故障、排班表和值班告警。",
 	"ui.plugins.descriptions.paypal": "查询PayPal交易、发票和订单。",
+	"ui.plugins.descriptions.pergamon": "查询Pergamon数据集、发布版本、Webhook、应用和API密钥。",
 	"ui.plugins.descriptions.plaid": "查看Plaid API用量、诊断信息和沙盒工具。",
 	"ui.plugins.descriptions.posthog": "查询产品分析数据、漏斗和实验。",
 	"ui.plugins.descriptions.salesforce": "查询CRM记录、客户账户和销售管道。",

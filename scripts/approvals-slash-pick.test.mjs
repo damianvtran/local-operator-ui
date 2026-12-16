@@ -608,6 +608,123 @@ test("sweeping over cost never opens it; an explicit click bypasses and cancels 
 	assert.equal(costPanel(), null);
 });
 
+test("draft usage opens the standard breakdown and sessionless machine panel without a Send", async (ctx) => {
+	const ops = [];
+	const fetch = globalThis.fetch;
+	ctx.mock.method(globalThis, "fetch", (url, init) => {
+		ops.push(JSON.parse(init?.body ?? "{}").op);
+		return fetch(url, init);
+	});
+	const take = {
+		recordId: "billed",
+		provider: "elevenlabs",
+		model: "scribe",
+		seconds: 2,
+		micro: 5744,
+		funding: "usage_based",
+		estimated: false,
+	};
+	const takes = [
+		take,
+		{
+			...take,
+			recordId: "plan",
+			provider: "groq",
+			model: "whisper",
+			funding: "subscription",
+			micro: 341,
+		},
+		{
+			...take,
+			recordId: "estimate",
+			funding: "api_key",
+			estimated: true,
+			micro: 1,
+		},
+		{ ...take, recordId: "unknown", funding: "api_key", micro: null },
+	];
+	const sent = [];
+	function Draft() {
+		const { dispatchFromControl, picker } = useSlashDispatch({
+			canonical: { status: "unavailable" },
+			addMessage: () => {},
+			rebind: () => {},
+		});
+		return h(
+			React.Fragment,
+			null,
+			h(MessageInput, {
+				conversationId: "draft:sample",
+				messages: [],
+				isLoading: false,
+				chatDictation: { available: true, takes },
+				sessionStatus: { frontend: null, draft: true },
+				onSlashCommand: dispatchFromControl,
+				onSendMessage: async (text) => sent.push(text),
+			}),
+			h(PickerOutlet, { context: picker }),
+		);
+	}
+	await act(async () => root?.unmount());
+	root = createRoot(window.document.getElementById("root"));
+	await act(async () =>
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(
+					MemoryRouter,
+					{
+						future: { v7_startTransition: true, v7_relativeSplatPath: true },
+					},
+					h(Draft),
+				),
+			),
+		),
+	);
+	await settle();
+	await writeDraft("Keep this transcript");
+	const button = costTrigger();
+	assert.equal(button.textContent, "≥$0.005744");
+	await click(button);
+	const panel = costPanel();
+	assert.equal(panel.getAttribute("aria-label"), "Estimated usage value");
+	for (const label of [
+		"Covered by subscription",
+		"No extra charge",
+		"Usage-based billing",
+		"Some usage couldn’t be priced.",
+	]) {
+		assert.ok(panel.textContent.includes(label), label);
+	}
+	assert.ok(!panel.textContent.includes("ElevenLabs"));
+	assert.ok(!panel.textContent.includes("Model usage only"));
+	const disclosure = panel.querySelector("button[aria-expanded]");
+	assert.equal(disclosure.textContent, "Breakdown");
+	await click(disclosure);
+	const details = panel.querySelector("section").textContent;
+	for (const label of [
+		"ElevenLabs · scribe · 2 sec",
+		"Groq · whisper",
+		"(API-equivalent)",
+		"$0.000341",
+		"$0.000001",
+		"Estimated cost",
+		"Price unavailable",
+	]) {
+		assert.ok(details.includes(label), `${label} in ${details}`);
+	}
+	const action = panel.querySelector("button:not([aria-expanded])");
+	assert.equal(action.textContent, "View usage");
+	await click(action);
+	assert.ok(dialog().textContent.includes("Provider usage"));
+	assert.equal(field().value, "Keep this transcript");
+	assert.deepEqual(sent, []);
+	assert.ok(
+		!ops.includes("sessions.create") && !ops.includes("sessions.command"),
+	);
+});
+
 test("cost hover → breakdown → View usage opens the real machine panel without sending or changing the draft", async (ctx) => {
 	const { requests, sent } = await mountRename(ownerRename, {
 		spendChannels: {

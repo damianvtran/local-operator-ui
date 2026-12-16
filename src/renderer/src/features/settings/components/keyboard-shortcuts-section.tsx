@@ -65,6 +65,7 @@ import type { FC, RefObject } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { recordingConflictVariants } from "../../../../../shared/recording-shortcut";
 import { rendererPlatform } from "../../../mini-view/renderer-platform";
+import { ComputerShortcutGroup } from "./computer-shortcut-group";
 import { SettingsSection } from "./settings-section";
 import { SpeechShortcutsGroup } from "./speech-shortcuts-group";
 
@@ -447,6 +448,7 @@ export const KeyboardShortcutsSection: FC<{
 						"ui.settings.shortcuts.keyboard_shortcuts_section.browser_shortcuts_answer_only_while_the_browser_has_focus",
 					)}
 				</p>
+				<ComputerShortcutGroup />
 				<SpeechShortcutsGroup focusKey={focusKey} />
 				<h3 className="pt-1 text-body-sm font-medium text-ink">
 					{t("ui.settings.shortcuts.category.panels")}

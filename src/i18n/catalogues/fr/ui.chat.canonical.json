@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "Modifier",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "Répondez à au moins un champ pour continuer.",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "Saisissez votre réponse…",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "L’enregistrement des préférences n’est pas disponible dans cette vue."
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "L’enregistrement des préférences n’est pas disponible dans cette vue.",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "Ajouter une réponse",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "Modifier la réponse",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "Mettre à jour les réponses",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "Relire les réponses",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "Envoyer les réponses",
+	"ui.chat.canonical.inline_ui.reply.cancel": "Annuler la réponse",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "Réponse à « {label} »",
+	"ui.chat.canonical.inline_ui.reply.busy": "Avant de répondre, terminez votre message ou videz le champ de saisie.",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "Réduire la carte",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "Rouvrir la carte",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "Cartes sans réponse",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "Carte précédente sans réponse",
+	"ui.chat.canonical.inline_ui.reply.next_card": "Carte suivante sans réponse"
 }

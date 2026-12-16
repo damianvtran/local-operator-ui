@@ -5,11 +5,13 @@ import { ScrollArea } from "@shared/components/ui/scroll-area";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { composeRefs } from "@shared/lib/compose-refs";
+import { joinTranscript } from "@shared/lib/join-transcript";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Clock } from "lucide-react";
 import {
 	useCallback,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -30,12 +32,25 @@ import {
 	TeamBridgeAttachmentStrip,
 	attachmentPasteHandlers,
 } from "./team-bridge-attachments";
-import { isAttachmentNotFound } from "./team-bridge-attachments-model";
+import {
+	type DraftAttachment,
+	isAttachmentNotFound,
+} from "./team-bridge-attachments-model";
+import {
+	TeamBridgeDictationFailure,
+	TeamBridgeMicrophone,
+	type TeamBridgeRecordingProbe,
+	TeamBridgeRecordingStrip,
+} from "./team-bridge-dictation-controls";
 import { TeamBridgeFilesStrip } from "./team-bridge-files-strip";
+import { TeamBridgeHeldAttempt } from "./team-bridge-held-attempt";
 import {
 	type TeamBridgeMessageEditContext,
 	TeamBridgeMessageList,
 } from "./team-bridge-message-list";
+import { useBridgeOwner } from "./team-bridge-owner";
+import { TeamBridgeScheduleDialog } from "./team-bridge-scheduled";
+import { canResetScheduleAttempt } from "./team-bridge-scheduling";
 import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-gate";
 import {
 	type ThreadTarget,
@@ -47,6 +62,7 @@ import { TeamBridgeTypingLine } from "./team-bridge-typing-line";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { teamBridgeKeys, useMarkTeamBridgeThreadRead } from "./use-team-bridge";
 import { useTeamBridgeAttachments } from "./use-team-bridge-attachments";
+import { useTeamBridgeDictation } from "./use-team-bridge-dictation";
 import { useTeamBridgeFiles } from "./use-team-bridge-files";
 import {
 	type TypingTarget,
@@ -62,6 +78,30 @@ import {
 	TeamBridgeVaultStrip,
 	useTeamBridgeVaultItems,
 } from "./vault";
+
+type ReplySchedule = {
+	draft: string;
+	clientRef: string;
+	sendAt: string;
+	attachmentIds: string[];
+};
+
+// The page owns only unresolved creates, never ordinary reply drafts or
+// image bytes. A reopened pane joins the original request without posting.
+type ScheduleRecovery = {
+	attempt: ReplySchedule;
+	attachments: DraftAttachment[];
+	pending?: Promise<unknown>;
+	retry: boolean;
+};
+export type ThreadScheduleAttempts = Map<string, ScheduleRecovery>;
+
+function scheduleMayReset(entry: ScheduleRecovery, error: unknown) {
+	return canResetScheduleAttempt(
+		entry.retry ? entry.attempt.sendAt : undefined,
+		(error as { status?: number | null })?.status,
+	);
+}
 
 export type ThreadPaneProps = {
 	root: TeamBridgeMessage | null;
@@ -86,6 +126,14 @@ export type ThreadPaneProps = {
 		files?: readonly string[],
 		vaultItems?: readonly TeamBridgeVaultItemRef[],
 	) => Promise<unknown>;
+	onSchedule?: (attempt: ReplySchedule) => Promise<unknown>;
+	scheduleCurrent?: () => boolean;
+	scheduleScope?: {
+		attempts: ThreadScheduleAttempts;
+		key: string;
+		current: () => boolean;
+	};
+	recordingProbe?: TeamBridgeRecordingProbe;
 	readOnly?: boolean;
 	/*
 	 * Images in a reply: the SAME staging hook and chips as the channel
@@ -180,6 +228,10 @@ function TeamBridgeThreadPaneBody({
 	onClose,
 	onRetry,
 	onSend,
+	onSchedule,
+	scheduleCurrent,
+	scheduleScope,
+	recordingProbe,
 	readOnly = false,
 	hasMore = false,
 	loadingMore = false,
@@ -241,7 +293,12 @@ function TeamBridgeThreadPaneBody({
 		if (!pane.current || state !== "ready" || !onRead) return;
 		return observeDisplayedThreadReplies(pane.current, replies, onRead);
 	}, [replies, state, onRead]);
-	const [draft, setDraft] = useState("");
+	// The pane is keyed by the entire destination, including the author. Look
+	// up recovery once per mount even if the root row is still loading.
+	const [restored] = useState(() =>
+		scheduleScope?.attempts.get(scheduleScope.key),
+	);
+	const [draft, setDraft] = useState(restored?.attempt.draft ?? "");
 	/* Typing indicators: fed only by the field's own change events; `draft` is
 	   read to stop when a send or a clear empties the box. */
 	const typing = useTeamBridgeTypingEmitter(typingTarget, draft);
@@ -254,6 +311,42 @@ function TeamBridgeThreadPaneBody({
 		fieldRef: replyField,
 	});
 	const [sending, setSending] = useState(false);
+	const [scheduling, setScheduling] = useState(Boolean(restored?.pending));
+	const [scheduleOpen, setScheduleOpen] = useState(false);
+	const [scheduleResult, setScheduleResult] = useState<
+		"success" | "failed" | null
+	>(null);
+	const [held, setHeld] = useState<ReplySchedule | null>(
+		restored?.attempt ?? null,
+	);
+	const clock = useRef<HTMLButtonElement>(null);
+	const reasonId = useId();
+	const hintId = useId();
+	const retryOwnedFocus = useRef(false);
+	// A successful Retry retires its own button without closing a dialog.
+	// Don't reclaim the keyboard after a deliberate focus handoff or remount.
+	useLayoutEffect(() => {
+		if (scheduling || !retryOwnedFocus.current) return;
+		retryOwnedFocus.current = false;
+		if (!held && document.activeElement === document.body)
+			replyField.current?.focus({ preventScroll: true });
+	}, [held, scheduling]);
+	const writable = !readOnly && state === "ready";
+	const blocked = !writable || sending || scheduling || held !== null;
+	const dictation = useTeamBridgeDictation({
+		id: useId(),
+		thread: true,
+		fieldRef: replyField,
+		canRecord:
+			!blocked && !scheduleOpen && Boolean(recordingProbe?.canUseRadientSpeech),
+		onTranscript: (text) => {
+			setDraft((current) => joinTranscript(current, text));
+			setScheduleResult(null);
+		},
+	});
+	useEffect(() => {
+		if (!writable || !onSchedule) setScheduleOpen(false);
+	}, [writable, onSchedule]);
 	const [failed, setFailed] = useState(false);
 	const [imagesBlocked, setImagesBlocked] = useState(false);
 	const files = useTeamBridgeFiles({
@@ -270,11 +363,14 @@ function TeamBridgeThreadPaneBody({
 		conversationId,
 	});
 	const images = useTeamBridgeAttachments({
-		scopeKey: `${tenantId ?? ""}|${conversationId ?? ""}|${root?.id ?? ""}`,
+		scopeKey:
+			scheduleScope?.key ??
+			`${tenantId ?? ""}|${conversationId ?? ""}|${root?.id ?? ""}`,
 		accountId,
 		tenantId,
 		conversationId: conversationId ?? null,
 		capability: conversationId && tenantId ? attachmentCapability : null,
+		persisted: restored?.attempt === held ? restored.attachments : undefined,
 	});
 	const pending = useRef<{
 		body: string;
@@ -321,6 +417,137 @@ function TeamBridgeThreadPaneBody({
 	 * and minting a second "No replies yet." variant would owe a translation
 	 * round in seven locales to say what that note already says. */
 	const canStartThread = !readOnly;
+	// Files and Vault have no representation on scheduled rows. Images do,
+	// but only after *every* chip is uploaded into this conversation.
+	const refusal =
+		files.chips.length > 0
+			? t("ui.teamBridge.files.no_schedule")
+			: vaultItems.count > 0
+				? t("ui.teamBridge.vault.staged.no_schedule")
+				: undefined;
+	const canSchedule =
+		!blocked &&
+		!dictation.busy &&
+		!refusal &&
+		hasContent &&
+		!images.busy &&
+		!images.blocked &&
+		!images.held &&
+		!files.busy &&
+		!files.blocked;
+	// The creating pane settles the page entry even after unmount. A pane
+	// reopened mid-flight observes the same promise and only updates its own UI.
+	const settleSchedule = (
+		entry: ScheduleRecovery,
+		result: { ok: true } | { ok: false; error: unknown },
+	) => {
+		const { attempt } = entry;
+		setScheduling(false);
+		if (result.ok) {
+			pending.current = null;
+			images.clearSent(attempt.attachmentIds);
+			setDraft((current) => (current === attempt.draft ? "" : current));
+			setHeld(null);
+			setScheduleResult("success");
+			return;
+		}
+		if (scheduleMayReset(entry, result.error)) {
+			setHeld(null);
+			if (attempt.attachmentIds.length && isAttachmentNotFound(result.error)) {
+				images.markExpired(attempt.attachmentIds);
+				setScheduleOpen(false);
+			}
+		} else {
+			setHeld(attempt);
+			setScheduleOpen(false);
+		}
+		setScheduleResult("failed");
+	};
+	const settleRef = useRef(settleSchedule);
+	settleRef.current = settleSchedule;
+	useEffect(() => {
+		if (!restored?.pending) return;
+		let active = true;
+		void restored.pending.then(
+			() => {
+				if (active) settleRef.current(restored, { ok: true });
+			},
+			(error) => {
+				if (active) settleRef.current(restored, { ok: false, error });
+			},
+		);
+		return () => {
+			active = false;
+		};
+	}, [restored]);
+
+	const schedule = async (sendAt: string) => {
+		if (
+			!onSchedule ||
+			(scheduleCurrent && !scheduleCurrent()) ||
+			(scheduleScope &&
+				(!scheduleScope.current() ||
+					(scheduleScope.attempts.get(scheduleScope.key)?.attempt ?? null) !==
+						held)) ||
+			!writable ||
+			lock.current ||
+			dictation.busy ||
+			sending ||
+			scheduling ||
+			(held ? held.sendAt !== sendAt : !canSchedule)
+		)
+			throw new Error("schedule unavailable");
+		const attempt = held ?? {
+			draft,
+			sendAt,
+			clientRef: crypto.randomUUID(),
+			attachmentIds: images.readyIds(),
+		};
+		if (!held && attempt.attachmentIds.length !== images.count)
+			throw new Error("images not ready");
+		// Share the immediate send's press-time lock. A lost response must never
+		// fall back to sending now, or silently mint a second delivery intent.
+		lock.current = true;
+		retryOwnedFocus.current = Boolean(
+			held && pane.current?.contains(document.activeElement),
+		);
+		setScheduling(true);
+		setScheduleResult(null);
+		setFailed(false);
+		typing.onSendStart();
+		const entry: ScheduleRecovery = {
+			attempt,
+			retry: Boolean(held),
+			attachments: images.chips.flatMap((chip) =>
+				chip.attachment ? [chip.attachment] : [],
+			),
+		};
+		try {
+			scheduleScope?.attempts.set(scheduleScope.key, entry);
+			entry.pending = onSchedule(attempt);
+			await entry.pending;
+			if (scheduleScope?.attempts.get(scheduleScope.key) === entry)
+				scheduleScope.attempts.delete(scheduleScope.key);
+			settleSchedule(entry, { ok: true });
+		} catch (error) {
+			// A later refusal says nothing about an earlier ambiguous write.
+			// Never resurrect revoked work or overwrite a newer attempt.
+			if (scheduleScope?.attempts.get(scheduleScope.key) === entry) {
+				if (scheduleMayReset(entry, error))
+					scheduleScope.attempts.delete(scheduleScope.key);
+				else
+					scheduleScope.attempts.set(scheduleScope.key, {
+						...entry,
+						pending: undefined,
+					});
+			}
+			settleSchedule(entry, { ok: false, error });
+			throw error;
+		} finally {
+			typing.onSendEnd();
+			lock.current = false;
+		}
+	};
 	const submit = async () => {
 		const body = draft.trim();
 		if (images.blocked || files.blocked) {
@@ -332,8 +559,9 @@ function TeamBridgeThreadPaneBody({
 			images.busy ||
 			files.busy ||
 			lock.current ||
-			readOnly ||
-			state !== "ready"
+			blocked ||
+			scheduleOpen ||
+			dictation.busy
 		)
 			return;
 		const ids = images.readyIds();
@@ -357,6 +585,7 @@ function TeamBridgeThreadPaneBody({
 		pending.current = entry;
 		lock.current = true;
 		setSending(true);
+		setScheduleResult(null);
 		setFailed(false);
 		setImagesBlocked(false);
 		scroll.pin();
@@ -550,6 +779,48 @@ function TeamBridgeThreadPaneBody({
 				</p>
 			) : (
 				<div className="shrink-0 px-4 pb-4">
+					<TeamBridgeDictationFailure dictation={dictation} />
+					{scheduleResult === "success" && (
+						<output className="block pb-1 text-meta text-ink-muted">
+							{t("ui.teamBridge.schedule.success")}
+						</output>
+					)}
+					{scheduleResult === "failed" && !scheduleOpen && !held && (
+						<p role="alert" className="pb-1 text-meta text-danger">
+							{t("ui.teamBridge.schedule.failed")}
+						</p>
+					)}
+					{held && (
+						<TeamBridgeHeldAttempt
+							reasonId={reasonId}
+							busy={scheduling || !writable}
+							onRetry={
+								onSchedule
+									? () =>
+											void schedule(held.sendAt).catch(() =>
+												setScheduleResult("failed"),
+											)
+									: undefined
+							}
+							onDiscard={() => {
+								if (lock.current) return;
+								if (
+									scheduleScope &&
+									scheduleScope.attempts.get(scheduleScope.key)?.attempt !==
+										held
+								)
+									return;
+								setHeld(null);
+								scheduleScope?.attempts.delete(scheduleScope.key);
+								setScheduleResult(null);
+							}}
+						/>
+					)}
+					{onSchedule && refusal && !held && (
+						<p id={reasonId} className="pb-1 text-meta text-ink-muted">
+							{refusal}
+						</p>
+					)}
 					{failed && (
 						<p role="alert" className="pb-1 text-meta text-danger">
 							{t("ui.teamBridge.composer.error")}
@@ -565,17 +836,23 @@ function TeamBridgeThreadPaneBody({
 					)}
 					<div
 						data-glass-region="composer"
-						className="rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
-						{...(state === "ready"
+						data-bridge-composer="thread"
+						className="@container/reply rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
+						{...(writable && !held && !scheduling
 							? attachmentPasteHandlers(images, files)
 							: {})}
 					>
-						<TeamBridgeAttachmentStrip state={images} />
+						<fieldset
+							disabled={Boolean(held) || scheduling}
+							className="min-w-0"
+						>
+							<TeamBridgeAttachmentStrip state={images} />
+						</fieldset>
 						<TeamBridgeFilesStrip state={files} />
 						<TeamBridgeVaultStrip
 							items={vaultItems.items}
 							onRemove={vaultItems.remove}
-							disabled={sending || state !== "ready"}
+							disabled={blocked}
 						/>
 						<MentionField
 							mentions={mentions}
@@ -588,66 +865,115 @@ function TeamBridgeThreadPaneBody({
 								aria-label={t("ui.teamBridge.replies.placeholder")}
 								placeholder={t("ui.teamBridge.replies.placeholder")}
 								value={draft}
-								disabled={state !== "ready"}
+								disabled={!writable || scheduling || Boolean(held)}
+								aria-describedby={
+									held ? reasonId : dictation.busy ? undefined : hintId
+								}
 								onChange={(e) => {
+									setScheduleResult(null);
 									setDraft(e.target.value);
 									typing.onInput(e.target.value);
 								}}
 								/* Capture-phase: never collides with the mention binding's onBlur. */
 								onBlurCapture={typing.onBlur}
-								{...mentions.bindField({
-									onKeyDown: (e) => {
-										if (
-											e.key === "Enter" &&
-											!e.shiftKey &&
-											!e.nativeEvent.isComposing
-										) {
-											e.preventDefault();
-											void submit();
-										}
-									},
-								})}
-								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm text-ink outline-none placeholder:text-ink-dim"
+								{...(dictation.busy
+									? {}
+									: mentions.bindField({
+											onKeyDown: (e) => {
+												if (
+													e.key === "Enter" &&
+													!e.shiftKey &&
+													!e.nativeEvent.isComposing &&
+													e.nativeEvent.keyCode !== 229
+												) {
+													e.preventDefault();
+													void submit();
+												}
+											},
+										}))}
+								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm leading-[1.6] text-ink outline-none placeholder:text-ink-dim"
 							/>
 						</MentionField>
-						<div className="flex items-center gap-2 px-2 pb-2">
-							<span className="min-w-0 flex-1 ps-1.5 text-meta-sm text-ink-dim">
-								{t("ui.teamBridge.composer.hint")}
-							</span>
-							<TeamBridgeAttachButton
-								state={images}
-								files={files}
-								disabled={sending || state !== "ready"}
-							/>
-							<TeamBridgeVaultSharePicker
-								context={{ tenantId, accountId }}
-								disabled={sending || state !== "ready"}
-								atLimit={vaultItems.atLimit}
-								isStaged={vaultItems.has}
-								onSelectItem={(item) => {
-									vaultItems.add(item);
-								}}
-							/>
-							<Button
-								size="icon-sm"
-								/* Ghost at rest, accent while sendable: the composer's rule
+						<div
+							data-composer-controls=""
+							className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1 px-1.5 pb-1.5"
+						>
+							{dictation.busy ? (
+								<TeamBridgeRecordingStrip dictation={dictation} />
+							) : (
+								<>
+									<span
+										id={hintId}
+										className="sr-only min-w-0 flex-1 text-meta-sm text-ink-dim [overflow-wrap:anywhere] @min-[20rem]/reply:not-sr-only @min-[20rem]/reply:ps-1.5"
+										title={t("ui.teamBridge.composer.hint")}
+									>
+										{t("ui.teamBridge.composer.hint")}
+									</span>
+									<TeamBridgeMicrophone
+										dictation={dictation}
+										recordingProbe={recordingProbe}
+										blocked={blocked}
+									/>
+									<TeamBridgeAttachButton
+										state={images}
+										files={files}
+										disabled={blocked}
+									/>
+									<TeamBridgeVaultSharePicker
+										context={{ tenantId, accountId }}
+										disabled={blocked}
+										atLimit={vaultItems.atLimit}
+										isStaged={vaultItems.has}
+										onSelectItem={(item) => {
+											vaultItems.add(item);
+										}}
+									/>
+									{onSchedule && (
+										<Button
+											ref={clock}
+											variant="ghost"
+											size="icon-sm"
+											className="shrink-0"
+											aria-label={t("ui.teamBridge.schedule.title")}
+											title={refusal ?? t("ui.teamBridge.schedule.title")}
+											aria-describedby={held || refusal ? reasonId : undefined}
+											disabled={!canSchedule}
+											onClick={() => setScheduleOpen(true)}
+										>
+											{scheduling ? (
+												<Spinner size="sm" />
+											) : (
+												<Clock aria-hidden="true" />
+											)}
+										</Button>
+									)}
+									<Button
+										size="icon-sm"
+										/* Ghost at rest, accent while sendable: the composer's rule
 								   (design round 1, D3; `team-bridge-composer.tsx`). */
-								variant={hasContent || sending ? "primary" : "ghost"}
-								className="rounded-sm"
-								disabled={
-									!hasContent ||
-									images.busy ||
-									files.busy ||
-									sending ||
-									state !== "ready"
-								}
-								aria-label={t("ui.teamBridge.composer.send")}
-								onClick={() => void submit()}
-							>
-								{sending ? <Spinner size="sm" /> : <ArrowUp size={16} />}
-							</Button>
+										variant={hasContent || sending ? "primary" : "ghost"}
+										className="shrink-0 rounded-sm"
+										disabled={
+											!hasContent || images.busy || files.busy || blocked
+										}
+										aria-label={t("ui.teamBridge.composer.send")}
+										onClick={() => void submit()}
+									>
+										{sending ? <Spinner size="sm" /> : <ArrowUp size={16} />}
+									</Button>
+								</>
+							)}
 						</div>
 					</div>
+					{onSchedule && writable && (
+						<TeamBridgeScheduleDialog
+							open={scheduleOpen}
+							onOpenChange={setScheduleOpen}
+							busy={scheduling}
+							returnFocus={canSchedule ? clock : replyField}
+							onSchedule={schedule}
+						/>
+					)}
 					{/* Who else is typing in THIS thread. Inside the pane's own bottom
 					    padding block, after the bar; it reserves one fixed line so a
 					    typer arriving or leaving never moves the composer. */}
@@ -690,6 +1016,9 @@ export type ThreadPaneMountProps = {
 	accountId: string;
 	attachmentCapability?: TeamBridgeAttachmentCapability | null;
 	filesCapability?: TeamBridgeFilesCapability | null;
+	recordingProbe?: TeamBridgeRecordingProbe;
+	schedulingEnabled?: boolean;
+	scheduleScope?: ThreadPaneProps["scheduleScope"];
 	/** `team_bridge_typing` is enabled: report this pane's typing and show others'. */
 	typingEnabled?: boolean;
 };
@@ -713,9 +1042,13 @@ function TeamBridgeThreadPaneMount({
 	accountId,
 	attachmentCapability,
 	filesCapability,
+	recordingProbe,
+	schedulingEnabled = false,
+	scheduleScope,
 	typingEnabled = false,
 }: ThreadPaneMountProps) {
 	const client = useQueryClient();
+	const owner = useBridgeOwner(accountId);
 	const { tenantId, conversationId, rootId } = target;
 	const typingTarget = useMemo(
 		() =>
@@ -860,6 +1193,38 @@ function TeamBridgeThreadPaneMount({
 			onClose={onClose}
 			onRead={acknowledge}
 			onRetry={() => void query.refetch()}
+			recordingProbe={recordingProbe}
+			scheduleScope={scheduleScope}
+			scheduleCurrent={owner.isCurrent}
+			onSchedule={
+				schedulingEnabled && accountId && tenantId && conversationId && rootId
+					? async ({ draft, sendAt, clientRef, attachmentIds }) => {
+							// Use the pane's captured target, never the channel draft or the
+							// currently selected conversation after an async boundary.
+							const receipt = await TeamBridgeApi.scheduledCreate({
+								expected_account_id: accountId,
+								tenant_id: tenantId,
+								conversation_id: conversationId,
+								thread_root_id: rootId,
+								client_ref: clientRef,
+								body: draft.trim(),
+								send_at: sendAt,
+								...(attachmentIds.length
+									? { attachment_ids: attachmentIds }
+									: {}),
+							});
+							if (
+								receipt.thread_root_id !== rootId ||
+								receipt.conversation_id !== conversationId ||
+								receipt.tenant_id !== tenantId
+							)
+								throw new Error("unconfirmed thread destination");
+							void client.invalidateQueries({
+								queryKey: ["team-bridge", "scheduled", accountId],
+							});
+						}
+					: undefined
+			}
 			onSend={(body, clientRef, attachmentIds, files, vaultItems) =>
 				send.mutateAsync({ body, clientRef, attachmentIds, files, vaultItems })
 			}

@@ -703,7 +703,7 @@ test("D1 - the live region lives in chat-content before AskBar, not inside AskBa
 		"utf8",
 	);
 	const region = content.indexOf('aria-live="polite"');
-	const askBarMount = content.indexOf("openAskStepsCount > 0 && (");
+	const askBarMount = content.indexOf("<AskBar\n");
 	assert.ok(region !== -1, "the live region is mounted in chat-content");
 	assert.ok(
 		askBarMount !== -1 && region < askBarMount,

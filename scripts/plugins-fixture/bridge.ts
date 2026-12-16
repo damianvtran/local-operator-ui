@@ -425,6 +425,13 @@ export const newCuratedCatalogue: DesktopPlugin[] = [
 		"data_analytics",
 		"Analyze Amplitude product charts, cohorts, and events.",
 	),
+	row(
+		"pergamon",
+		"Pergamon",
+		"oauth",
+		"data_analytics",
+		"Query Pergamon datasets, releases, webhooks, applications, and API keys via MCP.",
+	),
 ];
 
 export const expandedCatalogue: DesktopPlugin[] = [
