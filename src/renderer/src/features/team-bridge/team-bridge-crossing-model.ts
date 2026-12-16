@@ -22,6 +22,23 @@ import type {
 } from "../../../../shared/team-bridge-contract";
 
 export const RADIENT_CONSOLE_ORIGIN = "https://console.radienthq.com";
+const TRAILING_OWNER_PAREN_RE = /^.+\(([^()]+)\)$/;
+
+/** Whether the connected daemon/server advertises Team Bridge Crossing enabled. */
+export function isCrossingEnabled(
+	status:
+		| {
+				crossing_enabled?: boolean | null;
+				status?: { crossing_enabled?: boolean | null } | null;
+		  }
+		| null
+		| undefined,
+): boolean {
+	return (
+		status?.crossing_enabled === true ||
+		status?.status?.crossing_enabled === true
+	);
+}
 
 /**
  * Console deep-link for Team Bridge Crossing overview or a specific request.
@@ -32,13 +49,11 @@ export function crossingConsoleUrl(
 	options?: {
 		tab?: "requests" | "channels";
 		crossing?: string;
-		action?: "connect";
 	},
 ): string {
 	const url = new URL("/dashboard/team-bridge", RADIENT_CONSOLE_ORIGIN);
 	if (options?.tab) url.searchParams.set("tab", options.tab);
 	if (options?.crossing) url.searchParams.set("crossing", options.crossing);
-	if (options?.action) url.searchParams.set("action", options.action);
 	if (tenantId) url.searchParams.set("tenant", tenantId);
 	return url.toString();
 }
@@ -89,22 +104,84 @@ export function isExternalConversation(
 }
 
 /**
- * Whether the viewer's organization is under Strict Lock on an external channel
- * (trial ended or Team plan lapsed).
+ * Whether the viewer's organization is under plan-required Strict Lock on an
+ * external shared channel (`tenant_access_state === "inactive_plan_required"`
+ * or legacy `"inactive"`). Never returns true for `"active"` (including
+ * archived paid channels where `tenant_can_post === false`) or `"disconnected"`.
  */
-export function isExternalChannelInactive(
+export function isExternalChannelPlanInactive(
 	conversation:
 		| Pick<
 				TeamBridgeConversation,
-				"external" | "tenant_access_state" | "tenant_can_post"
+				"external" | "status" | "tenant_access_state" | "tenant_can_post"
 		  >
 		| null
 		| undefined,
 ): boolean {
 	if (!conversation || conversation.external !== true) return false;
+	const state = conversation.tenant_access_state;
+	if (state === "inactive_plan_required" || state === "inactive") return true;
+	if (state === "active" || state === "disconnected") return false;
 	return (
-		conversation.tenant_access_state === "inactive" ||
-		conversation.tenant_can_post === false
+		conversation.status !== "archived" && conversation.tenant_can_post === false
+	);
+}
+
+/**
+ * Whether the viewer's organization has disconnected from this external channel
+ * (`tenant_access_state === "disconnected"`).
+ */
+export function isExternalChannelDisconnected(
+	conversation:
+		| Pick<TeamBridgeConversation, "external" | "tenant_access_state">
+		| null
+		| undefined,
+): boolean {
+	if (!conversation || conversation.external !== true) return false;
+	return conversation.tenant_access_state === "disconnected";
+}
+
+/**
+ * Whether the viewer's organization is blocked from posting/mutating on an
+ * external channel due to Strict Lock (plan inactive or disconnected).
+ * Archived paid channels (`status === "archived"`, `tenant_access_state === "active"`)
+ * return `false` so they render normal archived read-only UI rather than a
+ * `"Subscribe to Team"` lock screen.
+ */
+export function isExternalChannelInactive(
+	conversation:
+		| Pick<
+				TeamBridgeConversation,
+				"external" | "status" | "tenant_access_state" | "tenant_can_post"
+		  >
+		| null
+		| undefined,
+): boolean {
+	return (
+		isExternalChannelPlanInactive(conversation) ||
+		isExternalChannelDisconnected(conversation)
+	);
+}
+
+/**
+ * Whether all external partner organizations connected to this channel are
+ * currently inactive (`status !== "active"`). Used to show a calm counterparty
+ * cue to an active org without disclosing partner billing details.
+ */
+export function areAllExternalPartnersInactive(
+	conversation:
+		| Pick<
+				TeamBridgeConversation,
+				"external" | "tenant_id" | "connected_tenants"
+		  >
+		| null
+		| undefined,
+): boolean {
+	if (!conversation || conversation.external !== true) return false;
+	const partners = externalPartnerTenants(conversation);
+	return (
+		partners.length > 0 &&
+		partners.every((tenant) => tenant.status !== "active")
 	);
 }
 
@@ -169,26 +246,38 @@ export type CrossingAttentionBreakdown = {
 };
 
 /**
- * Combine account-scoped Crossing summary and unread aggregate without
- * double-counting, taking the maximum of each bucket so live updates from
- * either read surface immediately.
+ * Resolve account-scoped Crossing waiting counts without `Math.max` stickiness
+ * across Go `omitempty` zero fields:
+ *   - When only `unread` is available, omitted `pending_crossing_*` keys read
+ *     as authoritative `0`.
+ *   - When only `summary` is available (e.g. account with no Team org yet),
+ *     `summary` counts are used.
+ *   - When both caches are present, prefer whichever snapshot is newer
+ *     (`summaryUpdatedAt > unreadUpdatedAt` -> `summary`, otherwise `unread`),
+ *     so a fresh `unread` clearing `1 -> 0` with omitted keys clears badges
+ *     immediately even if `summary` still holds stale cached data.
  */
 export function crossingAttentionBreakdown(
 	summary: TeamBridgeCrossingSummary | null | undefined,
 	unread: TeamBridgeUnread | null | undefined,
+	timestamps?: {
+		summaryUpdatedAt?: number;
+		unreadUpdatedAt?: number;
+	},
 ): CrossingAttentionBreakdown {
-	const requests = Math.max(
-		summary?.pending_incoming_count ?? 0,
-		unread?.pending_crossing_requests ?? 0,
-	);
-	const outbound = Math.max(
-		summary?.pending_outbound_approvals ?? 0,
-		unread?.pending_crossing_outbound_approvals ?? 0,
-	);
-	const inbound = Math.max(
-		summary?.pending_inbound_approvals ?? 0,
-		unread?.pending_crossing_inbound_approvals ?? 0,
-	);
+	const useSummary =
+		summary != null &&
+		(unread == null ||
+			(timestamps?.summaryUpdatedAt ?? 0) > (timestamps?.unreadUpdatedAt ?? 0));
+	const requests = useSummary
+		? (summary.pending_incoming_count ?? 0)
+		: (unread?.pending_crossing_requests ?? 0);
+	const outbound = useSummary
+		? (summary.pending_outbound_approvals ?? 0)
+		: (unread?.pending_crossing_outbound_approvals ?? 0);
+	const inbound = useSummary
+		? (summary.pending_inbound_approvals ?? 0)
+		: (unread?.pending_crossing_inbound_approvals ?? 0);
 	return {
 		requests,
 		outbound,
@@ -302,9 +391,12 @@ export function resolveCrossTenantMember(
 			? party.avatar_url
 			: undefined;
 	if (!endpointId && !agentName && !isExternal) return undefined;
+	const rawLabel = party.display_label.trim();
+	const ownerMatch = TRAILING_OWNER_PAREN_RE.exec(rawLabel);
+	const ownerLabel = ownerMatch?.[1]?.trim() || rawLabel;
 	return {
 		account_id: party.account_id,
-		display_label: party.display_label,
+		display_label: ownerLabel,
 		role: "member",
 		bridge_enabled: false,
 		bridge_state: "none",

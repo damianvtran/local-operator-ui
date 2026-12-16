@@ -133,11 +133,14 @@ const TEAM_BRIDGE_APPROVAL_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.holds.deliver",
 	"team_bridge.holds.discard",
-	/* Account-scoped Team Bridge Crossing ops (summary, requests, approvals):
-	   no tenant required when querying or acting across the signed-in account. */
+	/* Account-scoped Team Bridge Crossing ops (summary, read-only channel
+	   listings/detail, requests, approvals): no tenant required when querying or
+	   acting across the signed-in account. */
 	"team_bridge.crossing.summary",
 	"team_bridge.crossing.requests.list",
 	"team_bridge.crossing.requests.decline",
+	"team_bridge.crossing.channels.list",
+	"team_bridge.crossing.channels.get",
 	"team_bridge.crossing.outbound_approvals.list",
 	"team_bridge.crossing.outbound_approvals.approve",
 	"team_bridge.crossing.outbound_approvals.reject",
@@ -5745,7 +5748,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						.strict(),
 				)
 				.min(1)
-				.max(500),
+				.max(200),
 		})
 		.strict(),
 	z
@@ -5754,6 +5757,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			expected_account_id: id.optional(),
 			conversation_id: id,
 			account_id: id,
+			endpoint_id: id.optional(),
 			tenant_id: id.optional(),
 		})
 		.strict(),
@@ -5783,7 +5787,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("team_bridge.crossing.outbound_approvals.approve"),
 			expected_account_id: id.optional(),
 			approval_id: id,
-			body: z.string().max(64_000).optional(),
+			body: z.string().max(32_768).optional(),
 		})
 		.strict(),
 	z
@@ -14591,6 +14595,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			if (request.expected_account_id)
 				query.set("expected_account_id", request.expected_account_id);
 			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.endpoint_id) query.set("endpoint_id", request.endpoint_id);
 			const suffix = query.size > 0 ? `?${query.toString()}` : "";
 			return {
 				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}/members/${encodeURIComponent(request.account_id)}${suffix}`,

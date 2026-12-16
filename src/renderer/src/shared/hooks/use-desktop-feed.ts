@@ -517,6 +517,28 @@ function ensureNativeFeedAttached(native: NativeDesktopFeed): void {
 			applyAuthorizeFrame(frame.payload, `${frame.epoch}:${frame.seq}`);
 			return;
 		}
+		if (frame.type === "team_bridge_crossing") {
+			const events = frame.payload?.events;
+			let dispatched = false;
+			if (Array.isArray(events)) {
+				for (const eventName of events) {
+					if (
+						eventName === "crossing_request_changed" ||
+						eventName === "crossing_approval_changed"
+					) {
+						emitCrossingFeedEvent(eventName);
+						dispatched = true;
+					}
+				}
+			}
+			// Unknown or empty event list still refreshes both Crossing domains so
+			// future daemon event names never silently stall badges or Approvals.
+			if (!dispatched) {
+				emitCrossingFeedEvent("crossing_request_changed");
+				emitCrossingFeedEvent("crossing_approval_changed");
+			}
+			return;
+		}
 		if (
 			frame.type === "crossing_request_changed" ||
 			frame.type === "crossing_approval_changed"

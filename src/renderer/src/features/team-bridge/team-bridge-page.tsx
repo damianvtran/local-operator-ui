@@ -41,7 +41,7 @@ import {
 	RADIENT_ACCOUNT_SETTINGS_ROUTE,
 	openConsolePage,
 } from "@shared/utils/radient-account-copy";
-import { showErrorToast } from "@shared/utils/toast-manager";
+import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
 	Archive,
@@ -92,6 +92,7 @@ import { rowCurrent } from "../chat/components/chat-sidebar";
 import { SettingsAwareLink } from "../settings/components/settings-aware-link";
 import { TeamBridgeTrialEmpty } from "../team-bridge-trial/team-bridge-trial-empty";
 import {
+	canSubscribeIn,
 	subscribeUrlFor,
 	teamBridgeGateAction,
 	teamBridgeReadOnly,
@@ -171,12 +172,16 @@ import {
 	TeamBridgeCrossingHeaderControls,
 	TeamBridgeExternalInactiveBanner,
 	TeamBridgeExternalInactivePane,
+	TeamBridgePartnerInactiveNotice,
 	TeamBridgeStartCrossingDialog,
 } from "./team-bridge-crossing-header";
 import {
+	areAllExternalPartnersInactive,
 	crossingAttentionBreakdown,
 	crossingChannelConsoleUrl,
 	externalPartnerSummary,
+	isCrossingEnabled,
+	isExternalChannelDisconnected,
 	isExternalChannelInactive,
 	isExternalConversation,
 	resolveCrossTenantMember,
@@ -1257,6 +1262,8 @@ export type TeamBridgePageViewProps = {
 			agentInboundPolicy?: TeamBridgeCrossingInboundPolicy;
 		},
 	) => Promise<unknown>;
+	/** Whether the viewer holds billing/admin authority in `tenantId` for Subscribe CTAs. */
+	canSubscribeForTenant?: (tenantId: string) => boolean;
 	crossingPolicyPending?: boolean;
 	crossingPolicyError?: boolean;
 	onRetry?: () => void;
@@ -1396,6 +1403,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onNewChannel,
 	onStartCrossing,
 	onUpdateCrossingPolicy,
+	canSubscribeForTenant,
 	crossingPolicyPending = false,
 	crossingPolicyError = false,
 	onRetry,
@@ -3497,19 +3505,6 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							: "bg-transparent",
 					)}
 				/>
-				{onStartCrossing && !createDisabled && (
-					<Button
-						type="button"
-						size="icon"
-						variant="ghost"
-						data-crossing-start-trigger=""
-						aria-label={t("ui.teamBridgeCrossing.start_dialog.title")}
-						title={t("ui.teamBridgeCrossing.start_dialog.title")}
-						onClick={onStartCrossing}
-					>
-						<Building2 size={16} aria-hidden="true" />
-					</Button>
-				)}
 				{/* "New message" opens an empty To: draft: a DM or a group is
 				    decided by how many people the reader adds, as in Slack. */}
 				<Button
@@ -4708,9 +4703,42 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								}}
 							/>
 						)}
-						{shown && shownExternalInactive && (
-							<TeamBridgeExternalInactiveBanner tenantId={shown.tenant_id} />
-						)}
+						{(() => {
+							if (!shown) return null;
+							const externalLockMode = isExternalChannelDisconnected(shown)
+								? ("disconnected" as const)
+								: ("inactive_plan_required" as const);
+							const externalCanSubscribe =
+								shown.can_administer === true ||
+								(canSubscribeForTenant?.(shown.tenant_id) ?? false);
+							const showsLockPane =
+								shownExternalInactive &&
+								(messageState === "error" || merged.messages.length === 0);
+							if (
+								shownExternalInactive &&
+								!showsLockPane &&
+								!(
+									externalLockMode === "inactive_plan_required" &&
+									readOnlyExplained
+								)
+							) {
+								return (
+									<TeamBridgeExternalInactiveBanner
+										tenantId={shown.tenant_id}
+										mode={externalLockMode}
+										canSubscribe={externalCanSubscribe}
+									/>
+								);
+							}
+							if (
+								!shownExternalInactive &&
+								shown.status === "open" &&
+								areAllExternalPartnersInactive(shown)
+							) {
+								return <TeamBridgePartnerInactiveNotice />;
+							}
+							return null;
+						})()}
 
 						<ScrollArea
 							ref={timeline.rootRef}
@@ -4728,7 +4756,18 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								{shown &&
 								shownExternalInactive &&
 								(messageState === "error" || merged.messages.length === 0) ? (
-									<TeamBridgeExternalInactivePane tenantId={shown.tenant_id} />
+									<TeamBridgeExternalInactivePane
+										tenantId={shown.tenant_id}
+										mode={
+											isExternalChannelDisconnected(shown)
+												? "disconnected"
+												: "inactive_plan_required"
+										}
+										canSubscribe={
+											shown.can_administer === true ||
+											(canSubscribeForTenant?.(shown.tenant_id) ?? false)
+										}
+									/>
 								) : metadataOnlySelected && shown?.status === "open" ? (
 									<TeamBridgePreviewBanner
 										invitation={invitationSelected}
@@ -6656,8 +6695,11 @@ const TeamBridgeOwnedPage: FC<{
 		null,
 	);
 	const [crossingPolicyError, setCrossingPolicyError] = useState(false);
-	useCrossingFeedInvalidation(Boolean(accountId));
-	const crossingSummary = useCrossingSummary(Boolean(accountId));
+	const crossingEnabled = isCrossingEnabled(status.data);
+	useCrossingFeedInvalidation(Boolean(accountId) && crossingEnabled);
+	const crossingSummary = useCrossingSummary(
+		Boolean(accountId) && crossingEnabled && !unread.data,
+	);
 	const createCrossingRequest = useCreateCrossingRequest();
 	const updateCrossingChannel = useUpdateCrossingChannel();
 	const updateCrossingPolicy = useUpdateCrossingPolicy();
@@ -6728,10 +6770,12 @@ const TeamBridgeOwnedPage: FC<{
 	if (approvalRequests.isError)
 		lastRequestsError.current = approvalRequests.error;
 	else if (approvalRequests.data) lastRequestsError.current = null;
-	const crossingBreakdown = crossingAttentionBreakdown(
-		crossingSummary.data,
-		unread.data,
-	);
+	const crossingBreakdown = crossingEnabled
+		? crossingAttentionBreakdown(crossingSummary.data, unread.data, {
+				summaryUpdatedAt: crossingSummary.dataUpdatedAt,
+				unreadUpdatedAt: unread.dataUpdatedAt,
+			})
+		: { requests: 0, outbound: 0, inbound: 0, total: 0 };
 	const requestsSlot =
 		readsEnabled &&
 		(approvalRequests.data ||
@@ -6744,7 +6788,12 @@ const TeamBridgeOwnedPage: FC<{
 						visibleHeld +
 						crossingBreakdown.total,
 					held: visibleHeld,
-					panel: <TeamBridgeRequests />,
+					panel: (
+						<TeamBridgeRequests
+							crossingEnabled={crossingEnabled}
+							crossingCount={crossingBreakdown.total}
+						/>
+					),
 				}
 			: undefined;
 	/*
@@ -8759,14 +8808,18 @@ const TeamBridgeOwnedPage: FC<{
 					setChannelFormOpen(true);
 				}}
 				onStartCrossing={
-					status.data?.crossing_enabled === true ||
-					status.data?.status?.crossing_enabled === true
+					crossingEnabled &&
+					scope !== TEAM_BRIDGE_ALL_SCOPE &&
+					canSubscribeIn(memberships.memberships, scope)
 						? () => {
 								if (readOnly || mergedView) return;
 								setCrossingDialogError(null);
 								setCrossingDialogOpen(true);
 							}
 						: undefined
+				}
+				canSubscribeForTenant={(tenantId) =>
+					canSubscribeIn(memberships.memberships, tenantId)
 				}
 				onUpdateCrossingPolicy={(conversation, patch) => {
 					if (!isCurrentOwner())
@@ -8832,7 +8885,11 @@ const TeamBridgeOwnedPage: FC<{
 					</>
 				}
 				noOrgBanner={
-					<TeamBridgePendingCrossingRequests enabled={Boolean(accountId)} />
+					<TeamBridgePendingCrossingRequests
+						enabled={Boolean(accountId) && crossingEnabled}
+						trialEligible={!trialEnded}
+						fallbackTenantId={trialEnded?.tenantId ?? null}
+					/>
 				}
 				noOrgPanel={
 					trialEnded ? (
@@ -8920,6 +8977,9 @@ const TeamBridgeOwnedPage: FC<{
 						{
 							onSuccess: () => {
 								setCrossingDialogOpen(false);
+								showSuccessToast(
+									t("ui.teamBridgeCrossing.start_dialog.sent_toast"),
+								);
 							},
 							onError: () => {
 								setCrossingDialogError(

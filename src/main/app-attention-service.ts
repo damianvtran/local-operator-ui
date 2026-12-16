@@ -102,11 +102,10 @@ export function bridgeAttentionTotal(
 	summary?: Record<string, unknown>,
 ): number {
 	const base = nonNegativeSafeInt(unread?.total);
-	const fromUnread = crossingAttentionFromUnread(unread);
-	const fromSummary = crossingAttentionFromSummary(summary);
-	// Prefer the larger of unread's embedded crossing total and summary so we
-	// never double-count while still covering accounts where unread omits them.
-	return base + Math.max(fromUnread, fromSummary);
+	if (summary !== undefined) {
+		return base + crossingAttentionFromSummary(summary);
+	}
+	return base + crossingAttentionFromUnread(unread);
 }
 
 /** One app-owned observer, not a renderer hook or a notification counter.
@@ -191,6 +190,7 @@ export class AppAttentionService {
 		)
 			this.invalidate();
 		else if (
+			frame.type === "team_bridge_crossing" ||
 			frame.type === "crossing_request_changed" ||
 			frame.type === "crossing_approval_changed"
 		)
@@ -473,13 +473,14 @@ export class AppAttentionService {
 					const crossingEnabled =
 						status.crossing_enabled === true ||
 						statusNested?.crossing_enabled === true;
-					const unreadHasCrossingFields =
-						unread !== undefined &&
-						("pending_crossing_requests" in unread ||
-							"pending_crossing_outbound_approvals" in unread ||
-							"pending_crossing_inbound_approvals" in unread);
+					// Go `omitempty` omits `pending_crossing_*` on `unread` when counts
+					// are 0. Treat a valid numeric `unread` aggregate from an enabled
+					// server as authoritative (0 when omitted) and only fall back to
+					// `/crossing/summary` when `unread` is unavailable (e.g. a signed-in
+					// account with no Team org yet).
+					const unreadAuthoritative = typeof unread?.total === "number";
 					let crossingSummary: Record<string, unknown> | undefined;
-					if (crossingEnabled && !unreadHasCrossingFields) {
+					if (crossingEnabled && !unreadAuthoritative) {
 						crossingSummary = this.body(
 							await this.ports.request({
 								op: "team_bridge.crossing.summary",

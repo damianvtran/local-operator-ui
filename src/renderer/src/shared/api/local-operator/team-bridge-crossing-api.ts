@@ -264,6 +264,7 @@ export const TeamBridgeCrossingApi = {
 		tenantId?: string;
 		conversationId: string;
 		memberAccountId: string;
+		endpointId?: string;
 	}): Promise<TeamBridgeCrossingChannel> {
 		return teamBridgeCrossingChannelSchema.parse(
 			await desktopResult<unknown>({
@@ -272,6 +273,7 @@ export const TeamBridgeCrossingApi = {
 				account_id: input.memberAccountId,
 				...(input.accountId ? { expected_account_id: input.accountId } : {}),
 				...(input.tenantId ? { tenant_id: input.tenantId } : {}),
+				...(input.endpointId ? { endpoint_id: input.endpointId } : {}),
 			}),
 		);
 	},

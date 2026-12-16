@@ -534,10 +534,10 @@ export const TeamBridgeEditDialog: FC<{
 				<DialogDescription className="text-body-sm text-ink-muted">
 					{external
 						? organizationName?.trim()
-							? t("ui.teamBridgeCrossing.rename.local_description", {
+							? t("ui.teamBridgeCrossing.edit.local_description", {
 									organization: organizationName.trim(),
 								})
-							: t("ui.teamBridgeCrossing.rename.local_description_generic")
+							: t("ui.teamBridgeCrossing.edit.local_description_generic")
 						: t("ui.teamBridge.edit.description")}
 				</DialogDescription>
 				<form

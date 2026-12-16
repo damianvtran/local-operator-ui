@@ -57,6 +57,8 @@ export function canInviteMembers(
 	selfAccountId: string | undefined,
 ): boolean {
 	if (isExternalChannelInactive(conversation)) return false;
+	if (conversation.external === true && conversation.can_administer !== true)
+		return false;
 	return (
 		conversation.kind !== "dm" &&
 		conversation.status === "open" &&
@@ -289,11 +291,12 @@ export function currentMembers(
 			state,
 			self: member.kind === "human" && member.account_id === selfAccountId,
 			// `state` is active or invited here, so the only removal the route can
-			// address is a human row that is not the reader's own.
+			// address is a same-org human row that is not the reader's own.
 			removable:
 				canRemove &&
 				member.kind === "human" &&
-				member.account_id !== selfAccountId,
+				member.account_id !== selfAccountId &&
+				!isExternalParticipant(member, conversation),
 		}))
 		.sort(
 			(a, b) =>
@@ -402,6 +405,7 @@ export function memberRowAction(
 	selfAccountId: string | undefined,
 ): TeamBridgeMemberRowAction | null {
 	if (!selfAccountId) return null;
+	if (isExternalChannelInactive(conversation)) return null;
 	if (conversation.kind === "dm" || conversation.status !== "open") return null;
 	if (member.state !== "active" && member.state !== "invited") return null;
 	// External org participants are strictly read-only across the org boundary.

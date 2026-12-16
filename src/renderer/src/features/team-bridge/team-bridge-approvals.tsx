@@ -910,7 +910,13 @@ function DecisionHistory({
 }
 
 /** The Requests panel, wired: one requests read, the ledger, the decide flow. */
-export function TeamBridgeRequests() {
+export function TeamBridgeRequests({
+	crossingEnabled = false,
+	crossingCount: propCrossingCount = 0,
+}: {
+	crossingEnabled?: boolean;
+	crossingCount?: number;
+} = {}) {
 	const requests = useApprovalRequests(true, { panel: true });
 	const decisions = useApprovalDecisions(true);
 	const traces = useForeignPromptTraces();
@@ -932,11 +938,14 @@ export function TeamBridgeRequests() {
 	const decide = useApprovalDecide(lookup);
 	const holdsSupported = useHoldsSupported();
 	const { accountId } = useTeamBridgeAccount();
-	const crossingSummary = useCrossingSummary(Boolean(accountId));
-	const crossingCount = crossingAttentionBreakdown(
-		crossingSummary.data,
-		undefined,
-	).total;
+	const crossingSummary = useCrossingSummary(
+		crossingEnabled && Boolean(accountId),
+	);
+	const crossingCount = crossingEnabled
+		? crossingSummary.data
+			? crossingAttentionBreakdown(crossingSummary.data, undefined).total
+			: propCrossingCount
+		: 0;
 	const directory = useTeamBridgeDirectory(
 		requests.data?.tenant_id ?? null,
 		true,
@@ -960,10 +969,14 @@ export function TeamBridgeRequests() {
 			heldHistory={inbox?.history}
 			hasHeldHistory={inbox?.hasHistory}
 			crossing={
-				<TeamBridgeCrossingApprovalsSections
-					people={directory.data?.members}
-					defaultTenantId={requests.data?.tenant_id ?? null}
-				/>
+				crossingEnabled ? (
+					<TeamBridgeCrossingApprovalsSections
+						enabled={crossingEnabled}
+						people={directory.data?.members}
+						defaultTenantId={requests.data?.tenant_id ?? null}
+						expectedCount={crossingCount}
+					/>
+				) : undefined
 			}
 			crossingCount={crossingCount}
 			memberFor={(id) =>

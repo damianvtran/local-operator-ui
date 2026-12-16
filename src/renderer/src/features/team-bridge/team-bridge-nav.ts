@@ -1,7 +1,10 @@
 import { t } from "@shared/i18n";
 import { MessagesSquare } from "lucide-react";
 import { requestsWaitingLabel } from "./team-bridge-approvals-model";
-import { crossingAttentionBreakdown } from "./team-bridge-crossing-model";
+import {
+	crossingAttentionBreakdown,
+	isCrossingEnabled,
+} from "./team-bridge-crossing-model";
 import { useVisibleHeldCount } from "./team-bridge-held-hide-preference";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
@@ -119,19 +122,28 @@ export function useTeamBridgeNavItem(
 	   decided on the same Approvals panel the badge opens (B4b). */
 	const holds = useHeldMessages(ready);
 	const visibleHeld = useVisibleHeldCount(holds.data);
-	/* Account-scoped Crossing summary runs whenever the account is signed in
-	   (even with no Team org yet), so pending shared channel requests and
-	   outbound/inbound approvals surface immediately in the sidebar badge. */
-	const signedInForCrossing = enabled && Boolean(accountId);
-	useCrossingFeedInvalidation(signedInForCrossing);
-	const crossingSummary = useCrossingSummary(signedInForCrossing);
+	/* Gate Crossing live feed & summary strictly on `status.data.crossing_enabled`
+	   so `BRIDGE_CROSSING_ENABLED=false` causes zero polling or retries (B3).
+	   When `unread` already succeeded, Go `omitempty` omitted keys are authoritative
+	   0s, so `/crossing/summary` only runs as a fallback when `unread` is unavailable
+	   (e.g. a signed-in account with no Team org yet). */
+	const crossingEnabled =
+		enabled && Boolean(accountId) && isCrossingEnabled(status.data);
+	useCrossingFeedInvalidation(crossingEnabled);
+	const crossingSummary = useCrossingSummary(
+		crossingEnabled && !(ready && unread.data),
+	);
 	if (!enabled) return null;
 	const requestCount = ready ? (requests.data?.pending_count ?? 0) : 0;
 	const heldCount = ready ? visibleHeld : 0;
-	const crossing = signedInForCrossing
+	const crossing = crossingEnabled
 		? crossingAttentionBreakdown(
 				crossingSummary.data,
 				ready ? unread.data : undefined,
+				{
+					summaryUpdatedAt: crossingSummary.dataUpdatedAt,
+					unreadUpdatedAt: unread.dataUpdatedAt,
+				},
 			)
 		: { requests: 0, outbound: 0, inbound: 0, total: 0 };
 	const waiting = requestCount + heldCount + crossing.total;

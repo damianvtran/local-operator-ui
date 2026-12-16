@@ -528,7 +528,18 @@ export const ConversationRailRow: FC<{
 			>
 				<ConversationKindIcon kind={conversation.kind} external={external} />
 				<span className="flex min-w-0 flex-1 flex-col">
-					<span className="truncate">{name}</span>
+					{external ? (
+						<>
+							<span className="truncate" aria-hidden="true">
+								{name}
+							</span>
+							<span className="sr-only">
+								{t("ui.teamBridgeCrossing.rail.external_aria", { name })}
+							</span>
+						</>
+					) : (
+						<span className="truncate">{name}</span>
+					)}
 					{secondaryLine && (
 						<span className="truncate font-normal text-meta-sm text-ink-dim">
 							{secondaryLine}
@@ -539,7 +550,7 @@ export const ConversationRailRow: FC<{
 					<span
 						data-conversation-inactive="true"
 						className={cn(
-							"shrink-0 rounded-xs bg-elevated px-1.5 py-0.5 text-meta-sm text-ink-dim",
+							"shrink-0 text-meta-sm text-ink-dim",
 							hasMenu &&
 								"group-focus-within/row:invisible group-hover/row:invisible",
 						)}

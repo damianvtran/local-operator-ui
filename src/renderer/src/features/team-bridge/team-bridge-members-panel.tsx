@@ -401,71 +401,73 @@ export function TeamBridgeMembersPanel({
 					{t("ui.teamBridge.members.mutation_error")}
 				</p>
 			)}
-			{external && (conversation.connected_tenants?.length ?? 0) > 0 && (
-				<div
-					data-crossing-members-orgs=""
-					className="shrink-0 border-b border-hairline px-5 pb-3"
-				>
-					<div className="flex items-center justify-between gap-2 pb-1">
-						<h3 className="text-meta font-semibold text-ink-dim">
-							{t("ui.teamBridgeCrossing.members.connected_orgs")}
-						</h3>
-						{conversation.can_administer && (
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								className="-me-2 h-6 px-2 text-meta-sm"
-								onClick={() =>
-									openConsolePage(
-										crossingChannelConsoleUrl(
-											conversation.id,
-											conversation.tenant_id,
-										),
-									)
-								}
-							>
-								{t("ui.teamBridgeCrossing.console.manage")}
-								<ExternalLink size={11} aria-hidden="true" />
-							</Button>
-						)}
-					</div>
-					<ul className="flex flex-col gap-1">
-						{(conversation.connected_tenants ?? []).map((tenant) => {
-							const isSelf =
-								tenant.is_self || tenant.tenant_id === conversation.tenant_id;
-							const tenantInactive = tenant.status !== "active";
-							return (
-								<li
-									key={tenant.tenant_id}
-									className="flex items-center justify-between gap-2 text-body-sm text-ink"
-								>
-									<span className="flex min-w-0 items-center gap-1.5">
-										<span className="truncate">
-											{tenant.tenant_name || tenant.tenant_id}
-										</span>
-										{isSelf && (
-											<Badge variant="neutral">
-												{t("ui.teamBridgeCrossing.badge.you")}
-											</Badge>
-										)}
-									</span>
-									<span className="shrink-0 text-meta-sm text-ink-dim">
-										{tenantInactive
-											? t("ui.teamBridgeCrossing.badge.inactive")
-											: t("ui.teamBridgeCrossing.badge.active")}
-									</span>
-								</li>
-							);
-						})}
-					</ul>
-				</div>
-			)}
 			{/* The scroll area spans the panel's full width and the rows carry the
 			    horizontal padding, so the scrollbar sits in the gutter and never
-			    narrows the measure when it appears. */}
+			    narrows the measure when it appears. Connected organizations sit inside
+			    the scrollport so up to 10 connected orgs never starve member rows. */}
 			<ScrollArea className="min-h-0 flex-1">
 				<div className="pb-4">
+					{external && (conversation.connected_tenants?.length ?? 0) > 0 && (
+						<div
+							data-crossing-members-orgs=""
+							className="border-b border-hairline px-5 pb-3 pt-1"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1">
+								<h3 className="text-meta font-semibold text-ink-dim">
+									{t("ui.teamBridgeCrossing.members.connected_orgs")}
+								</h3>
+								{conversation.can_administer && (
+									<Button
+										type="button"
+										size="sm"
+										variant="ghost"
+										className="-me-2 h-6 px-2 text-meta-sm"
+										onClick={() =>
+											openConsolePage(
+												crossingChannelConsoleUrl(
+													conversation.id,
+													conversation.tenant_id,
+												),
+											)
+										}
+									>
+										{t("ui.teamBridgeCrossing.console.manage_short")}
+										<ExternalLink size={11} aria-hidden="true" />
+									</Button>
+								)}
+							</div>
+							<ul className="flex flex-col gap-1">
+								{(conversation.connected_tenants ?? []).map((tenant) => {
+									const isSelf =
+										tenant.is_self ||
+										tenant.tenant_id === conversation.tenant_id;
+									const tenantInactive = tenant.status !== "active";
+									return (
+										<li
+											key={tenant.tenant_id}
+											className="flex items-center justify-between gap-2 text-body-sm text-ink"
+										>
+											<span className="flex min-w-0 items-center gap-1.5">
+												<span className="truncate">
+													{tenant.tenant_name || tenant.tenant_id}
+												</span>
+												{isSelf && (
+													<Badge variant="neutral">
+														{t("ui.teamBridgeCrossing.badge.you")}
+													</Badge>
+												)}
+											</span>
+											<span className="shrink-0 text-meta-sm text-ink-dim">
+												{tenantInactive
+													? t("ui.teamBridgeCrossing.badge.inactive")
+													: t("ui.teamBridgeCrossing.badge.active")}
+											</span>
+										</li>
+									);
+								})}
+							</ul>
+						</div>
+					)}
 					{!hasAnyVisibleRows ? (
 						<p className="px-5 py-3 text-body-sm text-ink-dim">
 							{t("ui.teamBridge.members.current_no_matches")}

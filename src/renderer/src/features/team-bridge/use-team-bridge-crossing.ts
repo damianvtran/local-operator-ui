@@ -73,12 +73,15 @@ export const crossingKeys = {
 
 /**
  * Older daemons or deployments with `BRIDGE_CROSSING_ENABLED=false` answer
- * 404/501. Treat that as "unsupported", never as a retry loop or fatal error.
+ * 404, 501, or 503 (`bridge_crossing_unavailable`). Treat all of those as
+ * unsupported — never retry or poll in a loop.
  */
 export function crossingUnsupported(error: unknown): boolean {
+	if (!(error instanceof DesktopControlError)) return false;
 	return (
-		error instanceof DesktopControlError &&
-		(error.status === 404 || error.status === 501)
+		error.status === 404 ||
+		error.status === 501 ||
+		(error.status === 503 && error.code === "bridge_crossing_unavailable")
 	);
 }
 
@@ -412,6 +415,7 @@ export function useRemoveCrossingMember() {
 			conversationId: string;
 			tenantId?: string;
 			memberAccountId: string;
+			endpointId?: string;
 		}) =>
 			TeamBridgeCrossingApi.removeMember({
 				accountId,
