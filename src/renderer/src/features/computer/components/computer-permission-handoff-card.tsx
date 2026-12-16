@@ -4,13 +4,16 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { FC } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-	ComputerApprovalScope,
-	ComputerApproveAndGuideResponse,
-	ComputerCompanionStatus,
-	ComputerPermissionName,
-	ComputerPermissionsSnapshot,
+import {
+	type ComputerApprovalScope,
+	type ComputerApproveAndGuideResponse,
+	type ComputerCompanionStatus,
+	type ComputerPermissionHandoffReason,
+	type ComputerPermissionName,
+	type ComputerPermissionsSnapshot,
+	sanitizeComputerPermissionHandoffDetails,
 } from "../../../../../shared/computer-use";
+import { rendererPlatform } from "../../../mini-view/renderer-platform";
 
 const VALID_PERMISSIONS = new Set<ComputerPermissionName>([
 	"accessibility",
@@ -19,13 +22,45 @@ const VALID_PERMISSIONS = new Set<ComputerPermissionName>([
 	"input",
 ]);
 
+/**
+ * Permissions that support the macOS System Settings drag-and-drop list.
+ * Microphone uses the native standalone prompt on macOS, and Windows/Linux
+ * do not have a macOS drag target.
+ */
+const MACOS_DRAG_PERMISSIONS = new Set<ComputerPermissionName>([
+	"accessibility",
+	"screen_recording",
+	"input",
+]);
+
 const LIVE_PERMISSION_POLL_MS = 1_500;
+
+type CardWaitingState = "idle" | "waiting-guide" | "guide-unavailable";
+
+function normalizeCardPlatform(raw: string | null | undefined): string {
+	if (raw === "mac" || raw === "darwin") return "darwin";
+	if (raw === "win" || raw === "win32") return "win32";
+	return "linux";
+}
+
+/** Whether the current OS + permission supports macOS Drag-to-Settings guidance. */
+export function supportsDragToSettingsGuide(
+	platform: string | null | undefined,
+	permission: ComputerPermissionName | null | undefined,
+): boolean {
+	if (!permission) return false;
+	return (
+		normalizeCardPlatform(platform) === "darwin" &&
+		MACOS_DRAG_PERMISSIONS.has(permission)
+	);
+}
 
 export interface ComputerPermissionHandoffPayload {
 	kind?: "computer_permission_required";
-	reason?: "os_permission_missing" | "app_approval_required";
+	reason?: ComputerPermissionHandoffReason;
 	appId?: string | null;
 	appName?: string | null;
+	actionLabel?: string | null;
 	taskLabel?: string | null;
 	sessionId?: string | null;
 	scope?: ComputerApprovalScope;
@@ -36,9 +71,12 @@ export interface ComputerPermissionHandoffPayload {
 export interface ComputerPermissionHandoffCardProps {
 	appId?: string | null;
 	appName?: string | null;
+	actionLabel?: string | null;
 	taskLabel?: string | null;
 	sessionId?: string | null;
 	scope?: ComputerApprovalScope;
+	reason?: ComputerPermissionHandoffReason;
+	platform?: string | null;
 	requiredPermissions?: ComputerPermissionName[];
 	initialMissingPermissions?: ComputerPermissionName[];
 	initialApproved?: boolean;
@@ -74,73 +112,45 @@ export function computeMissingPermissions(
 
 /**
  * Parse a backend `computer` tool `details.permission_handoff` payload
- * (`kind === "computer_permission_required"`) into typed renderer props.
+ * (`kind === "computer_permission_required"`) into typed renderer props using
+ * the shared bounded receipt validator.
  */
 export function extractComputerPermissionHandoff(
 	details: unknown,
 ): ComputerPermissionHandoffPayload | null {
-	if (!details || typeof details !== "object") return null;
-	const container = details as Record<string, unknown>;
-	const raw =
-		container.permission_handoff &&
-		typeof container.permission_handoff === "object"
-			? (container.permission_handoff as Record<string, unknown>)
-			: container.kind === "computer_permission_required"
-				? container
-				: null;
-	if (!raw || raw.kind !== "computer_permission_required") {
+	if (!details || typeof details !== "object" || Array.isArray(details)) {
 		return null;
 	}
-	const rawMissing = Array.isArray(raw.missing_permissions)
-		? raw.missing_permissions.filter(
-				(item): item is ComputerPermissionName =>
-					typeof item === "string" &&
-					VALID_PERMISSIONS.has(item as ComputerPermissionName),
-			)
-		: [];
-	const rawRequired = Array.isArray(raw.required_permissions)
-		? raw.required_permissions.filter(
-				(item): item is ComputerPermissionName =>
-					typeof item === "string" &&
-					VALID_PERMISSIONS.has(item as ComputerPermissionName),
-			)
-		: [];
+	const container = details as Record<string, unknown>;
+	const sanitized =
+		container.permission_handoff !== undefined
+			? sanitizeComputerPermissionHandoffDetails(container)
+			: container.kind === "computer_permission_required"
+				? sanitizeComputerPermissionHandoffDetails({
+						permission_handoff: container,
+					})
+				: null;
+	if (!sanitized) return null;
+	const raw = sanitized.permission_handoff;
+	const rawMissing = raw.missing_permissions;
+	const rawRequired = raw.required_permissions ?? [];
 	const requiredPermissions = normalizeRequiredPermissions(
 		rawRequired.length > 0 ? rawRequired : rawMissing,
 	);
-	const reason =
-		raw.reason === "app_approval_required"
-			? "app_approval_required"
-			: "os_permission_missing";
-	const appId =
-		typeof raw.app_id === "string" && raw.app_id.trim()
-			? raw.app_id.trim()
-			: null;
-	const appName =
-		typeof raw.app_name === "string" && raw.app_name.trim()
-			? raw.app_name.trim()
-			: null;
-	const taskLabel =
-		typeof raw.task_label === "string" && raw.task_label.trim()
-			? raw.task_label.trim()
-			: null;
-	const sessionId =
-		typeof raw.session_id === "string" && raw.session_id.trim()
-			? raw.session_id.trim()
-			: null;
 	return {
 		kind: "computer_permission_required",
-		reason,
-		appId,
-		appName,
-		taskLabel,
-		sessionId,
-		scope: raw.scope === "session" ? "session" : "persistent",
+		reason: raw.reason,
+		appId: raw.app_id ?? null,
+		appName: raw.app_name ?? null,
+		actionLabel: raw.action_label ?? null,
+		taskLabel: raw.task_label ?? null,
+		sessionId: raw.session_id ?? null,
+		scope: raw.scope ?? "persistent",
 		requiredPermissions,
 		missingPermissions:
 			rawMissing.length > 0
 				? rawMissing
-				: reason === "os_permission_missing"
+				: raw.reason === "os_permission_missing"
 					? requiredPermissions
 					: [],
 	};
@@ -167,6 +177,21 @@ export function resolvePermissionCardError(
 	if (res.status === 403 || res.errorCode === "hard_denied_surface") {
 		return t("ui.computer.permissions.error_hard_denied");
 	}
+	if (
+		res.errorCode === "guide_failed" ||
+		res.errorCode === "companion_unavailable"
+	) {
+		return t("ui.computer.permissions.error_guide_failed");
+	}
+	if (
+		res.errorCode === "backend_unavailable" ||
+		res.errorCode === "backend_unreachable" ||
+		res.errorCode === "invalid_backend_response" ||
+		res.errorCode === "approval_not_granted" ||
+		(typeof res.status === "number" && res.status >= 500)
+	) {
+		return t("ui.computer.permissions.error_unavailable");
+	}
 	if (res.errorCode || (typeof res.status === "number" && res.status >= 400)) {
 		return t("ui.computer.permissions.error_generic");
 	}
@@ -174,23 +199,23 @@ export function resolvePermissionCardError(
 }
 
 /**
- * Approval Card -> Drag-to-Settings Permissions follow-through card.
+ * Approval Card -> OS Settings Permissions follow-through card.
  *
- * Shows which app/task needs Local Operator Computer, live OS permission badges,
- * a single primary CTA ("Approve & Set Up Permissions" or "Approve" once OS
- * permissions are granted), live Drag-to-Settings guidance with a manual
- * "Re-open Settings Guide" link while waiting, and flips cleanly to
- * "Ready — Local Operator Computer is enabled" as soon as live companion status
- * reports all required permissions granted.
+ * Clearly identifies the target app and approval scope (`persistent` vs
+ * `session`) separately from OS permission setup, honors `guideOpened` and
+ * platform drag support, clears stale errors on retry/Ready, wraps long bundle
+ * IDs cleanly, and announces waiting -> ready transitions via `aria-live`.
  */
 export const ComputerPermissionHandoffCard: FC<
 	ComputerPermissionHandoffCardProps
 > = ({
 	appId = null,
 	appName = null,
+	actionLabel = null,
 	taskLabel = null,
 	sessionId = null,
 	scope = "persistent",
+	platform: platformProp = null,
 	requiredPermissions: requiredProp,
 	initialMissingPermissions,
 	initialApproved = false,
@@ -202,18 +227,29 @@ export const ComputerPermissionHandoffCard: FC<
 		() => normalizeRequiredPermissions(requiredProp),
 		[requiredProp],
 	);
-	const needsAppApproval = Boolean(appId);
+	const normalizedAppId = appId?.trim() || null;
+	const normalizedAppName = appName?.trim() || null;
+	const appDisplayTarget = normalizedAppName || normalizedAppId;
+	const contextLabel = actionLabel?.trim() || taskLabel?.trim() || null;
+	const needsAppApproval = Boolean(normalizedAppId);
 
 	const [permissions, setPermissions] =
 		useState<Partial<ComputerPermissionsSnapshot> | null>(null);
+	const [statusPlatform, setStatusPlatform] = useState<string>(() =>
+		normalizeCardPlatform(platformProp ?? rendererPlatform()),
+	);
 	const [approved, setApproved] = useState<boolean>(
 		initialApproved || !needsAppApproval,
 	);
-	const [waitingForDrop, setWaitingForDrop] = useState(false);
+	const [waitingState, setWaitingState] = useState<CardWaitingState>("idle");
 	const [submitting, setSubmitting] = useState(false);
 	const [reopening, setReopening] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const readyNotifiedRef = useRef(false);
+
+	const effectivePlatform = platformProp
+		? normalizeCardPlatform(platformProp)
+		: statusPlatform;
 
 	const missingPermissions = useMemo(() => {
 		if (permissions) {
@@ -227,13 +263,19 @@ export const ComputerPermissionHandoffCard: FC<
 
 	const isReady = missingPermissions.length === 0 && approved;
 	const firstMissing = missingPermissions[0] ?? null;
+	const isWaiting = waitingState !== "idle";
 
 	const applyStatusSnapshot = useCallback(
 		(status: ComputerCompanionStatus | null | undefined) => {
-			if (!status?.permissions) return;
-			setPermissions(status.permissions);
+			if (!status) return;
+			if (status.platform && !platformProp) {
+				setStatusPlatform(normalizeCardPlatform(status.platform));
+			}
+			if (status.permissions) {
+				setPermissions(status.permissions);
+			}
 		},
-		[],
+		[platformProp],
 	);
 
 	// Initial companion status fetch + live subscription via `onStatus` / `onStatusChanged`.
@@ -257,9 +299,10 @@ export const ComputerPermissionHandoffCard: FC<
 		};
 	}, [applyStatusSnapshot]);
 
-	// While waiting for the Drag-to-Settings drop, poll status cleanly until granted.
+	// While waiting for OS permission grant (even if the settings guide had to
+	// be opened manually), poll status cleanly until all required permissions flip.
 	useEffect(() => {
-		if (!waitingForDrop || missingPermissions.length === 0) return;
+		if (!isWaiting || missingPermissions.length === 0) return;
 		const api = window.api?.computer;
 		if (!api) return;
 		let cancelled = false;
@@ -275,18 +318,21 @@ export const ComputerPermissionHandoffCard: FC<
 			cancelled = true;
 			window.clearInterval(timer);
 		};
-	}, [applyStatusSnapshot, missingPermissions.length, waitingForDrop]);
+	}, [applyStatusSnapshot, isWaiting, missingPermissions.length]);
 
-	// Clear waiting state and fire optional `onReady` once all required permissions are granted.
+	// Clear waiting state + any stale error and fire optional `onReady` once ready.
 	useEffect(() => {
-		if (missingPermissions.length === 0 && waitingForDrop) {
-			setWaitingForDrop(false);
+		if (missingPermissions.length === 0 && waitingState !== "idle") {
+			setWaitingState("idle");
 		}
-		if (isReady && !readyNotifiedRef.current) {
-			readyNotifiedRef.current = true;
-			onReady?.();
+		if (isReady) {
+			setErrorMessage(null);
+			if (!readyNotifiedRef.current) {
+				readyNotifiedRef.current = true;
+				onReady?.();
+			}
 		}
-	}, [isReady, missingPermissions.length, onReady, waitingForDrop]);
+	}, [isReady, missingPermissions.length, onReady, waitingState]);
 
 	const handleApproveAndGuide = async () => {
 		const api = window.api?.computer;
@@ -295,30 +341,57 @@ export const ComputerPermissionHandoffCard: FC<
 		setErrorMessage(null);
 		try {
 			const res = await api.approveAndGuide({
-				appId,
+				appId: normalizedAppId,
 				sessionId,
 				scope,
 				requiredPermissions,
 			});
-			const refusal = resolvePermissionCardError(res);
-			if (refusal) {
-				setErrorMessage(refusal);
-				setWaitingForDrop(false);
-				return;
-			}
 			if (res.permissions && Object.keys(res.permissions).length > 0) {
 				setPermissions(res.permissions);
 			}
+			const nextMissing =
+				res.permissions && Object.keys(res.permissions).length > 0
+					? computeMissingPermissions(requiredPermissions, res.permissions)
+					: res.missingPermissions;
+			const refusal = resolvePermissionCardError(res);
+
+			// OS-only standalone guide failure still exposes the guide-unavailable
+			// panel with its working "Re-open Settings Guide" recovery action.
+			if (
+				!needsAppApproval &&
+				(res.errorCode === "guide_failed" ||
+					res.errorCode === "companion_unavailable") &&
+				nextMissing.length > 0
+			) {
+				setWaitingState("guide-unavailable");
+				setErrorMessage(refusal);
+				return;
+			}
+
+			// Explicit backend refusal/outage or unconfirmed app approval: keep the
+			// card in approval state with a clear error message, never fake progress.
+			if (refusal || (needsAppApproval && !res.approved)) {
+				setWaitingState("idle");
+				setErrorMessage(
+					refusal ?? t("ui.computer.permissions.error_unavailable"),
+				);
+				return;
+			}
+
 			if (res.approved || !needsAppApproval) {
 				setApproved(true);
 			}
-			if (res.missingPermissions.length > 0) {
-				setWaitingForDrop(true);
+			if (nextMissing.length > 0) {
+				setWaitingState(
+					res.guideOpened ? "waiting-guide" : "guide-unavailable",
+				);
 			} else {
-				setWaitingForDrop(false);
+				setWaitingState("idle");
+				setErrorMessage(null);
 			}
 		} catch {
-			setErrorMessage(t("ui.computer.permissions.error_generic"));
+			setWaitingState("idle");
+			setErrorMessage(t("ui.computer.permissions.error_unavailable"));
 		} finally {
 			setSubmitting(false);
 		}
@@ -328,52 +401,119 @@ export const ComputerPermissionHandoffCard: FC<
 		const api = window.api?.computer;
 		if (!api || !firstMissing || reopening) return;
 		setReopening(true);
+		setErrorMessage(null);
 		try {
-			await api.openPermissionsGuide({ permission: firstMissing, open: true });
+			const guideRes = await api.openPermissionsGuide({
+				permission: firstMissing,
+				open: true,
+			});
+			if (guideRes && guideRes.opened === false) {
+				setWaitingState("guide-unavailable");
+				setErrorMessage(t("ui.computer.permissions.error_guide_failed"));
+			} else {
+				setWaitingState("waiting-guide");
+				setErrorMessage(null);
+			}
 		} catch {
-			setErrorMessage(t("ui.computer.permissions.error_generic"));
+			setWaitingState("guide-unavailable");
+			setErrorMessage(t("ui.computer.permissions.error_guide_failed"));
 		} finally {
 			setReopening(false);
 		}
 	};
 
-	const targetLabel = taskLabel || appName || appId;
-	const heading = targetLabel
-		? t("ui.computer.permissions.card_title_for_app", { target: targetLabel })
+	// Never let a generic task/action label replace the actual app target.
+	const heading = appDisplayTarget
+		? t("ui.computer.permissions.card_title_for_app", {
+				target: appDisplayTarget,
+			})
 		: t("ui.computer.permissions.card_title_default");
 
+	const showScopeDisclosure =
+		!isReady && needsAppApproval && !approved && Boolean(appDisplayTarget);
+	const showOsSetupSubtitle = !isReady && missingPermissions.length > 0;
+	const showWaitingPanel = !isReady && isWaiting && Boolean(firstMissing);
+	const showPrimaryCta = !isReady && !showWaitingPanel;
+
 	const ctaLabel =
-		missingPermissions.length > 0
-			? t("ui.computer.permissions.approve_and_setup")
-			: t("ui.computer.permissions.approve_only");
+		needsAppApproval && !approved
+			? missingPermissions.length > 0
+				? t("ui.computer.permissions.approve_and_setup")
+				: t("ui.computer.permissions.approve_only")
+			: t("ui.computer.permissions.setup_only");
 
 	return (
 		<section
 			data-computer-permission-card=""
 			data-computer-permission-state={
-				isReady ? "ready" : waitingForDrop ? "waiting" : "needs-setup"
+				isReady ? "ready" : isWaiting ? "waiting" : "needs-setup"
 			}
+			data-computer-permission-guide-state={waitingState}
 			className={cn(
-				"flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-3.5",
+				"flex min-w-0 max-w-full flex-col gap-3 rounded-lg border border-hairline bg-surface p-3.5",
 				className,
 			)}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h4 className="text-body-sm font-medium text-ink">{heading}</h4>
+			<div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<h4
+						data-computer-permission-heading=""
+						className="min-w-0 text-body-sm font-medium text-ink [overflow-wrap:anywhere]"
+					>
+						{heading}
+					</h4>
+					{normalizedAppName &&
+						normalizedAppId &&
+						normalizedAppName !== normalizedAppId && (
+							<p
+								data-computer-permission-app-id=""
+								className="min-w-0 font-mono text-meta text-ink-muted [overflow-wrap:anywhere]"
+							>
+								{normalizedAppId}
+							</p>
+						)}
+					{contextLabel && contextLabel !== appDisplayTarget && (
+						<p
+							data-computer-permission-context=""
+							className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]"
+						>
+							{contextLabel}
+						</p>
+					)}
+				</div>
 				<Badge
-					variant={isReady ? "success" : waitingForDrop ? "info" : "warning"}
+					variant={isReady ? "success" : isWaiting ? "info" : "warning"}
+					className="shrink-0"
 					data-computer-permission-summary=""
 				>
 					{isReady
 						? t("ui.computer.permissions.status_granted")
-						: waitingForDrop
+						: isWaiting
 							? t("ui.computer.permissions.status_waiting")
 							: t("ui.computer.permissions.status_missing")}
 				</Badge>
 			</div>
 
-			{!isReady && (
-				<p className="text-meta text-ink-muted">
+			{showScopeDisclosure && appDisplayTarget && (
+				<p
+					data-computer-permission-scope={scope}
+					className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]"
+				>
+					{scope === "session"
+						? t("ui.computer.permissions.scope_session", {
+								target: appDisplayTarget,
+							})
+						: t("ui.computer.permissions.scope_persistent", {
+								target: appDisplayTarget,
+							})}
+				</p>
+			)}
+
+			{showOsSetupSubtitle && (
+				<p
+					data-computer-permission-os-subtitle=""
+					className="min-w-0 text-meta text-ink-muted"
+				>
 					{t("ui.computer.permissions.subtitle_needs_setup")}
 				</p>
 			)}
@@ -401,26 +541,56 @@ export const ComputerPermissionHandoffCard: FC<
 				})}
 			</div>
 
-			{isReady ? (
-				<p
-					data-computer-permission-ready=""
-					className="text-body-sm font-medium text-success"
+			<div
+				data-computer-permission-waiting={showWaitingPanel ? "" : undefined}
+				data-computer-permission-guide-unavailable={
+					showWaitingPanel && waitingState === "guide-unavailable"
+						? ""
+						: undefined
+				}
+				className={cn(
+					"min-w-0",
+					showWaitingPanel
+						? "flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline bg-sunken px-3 py-2"
+						: isReady
+							? ""
+							: "sr-only",
+				)}
+			>
+				<output
+					aria-live="polite"
+					aria-atomic="true"
+					data-computer-permission-live-status=""
+					className="block min-w-0 flex-1"
 				>
-					{t("ui.computer.permissions.ready_message")}
-				</p>
-			) : waitingForDrop && firstMissing ? (
-				<div
-					data-computer-permission-waiting=""
-					className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline bg-sunken px-3 py-2"
-				>
-					<p className="text-meta text-ink-muted">
-						{t("ui.computer.permissions.waiting_drag", {
-							permission: localizedPermissionName(firstMissing),
-						})}
-					</p>
+					{isReady ? (
+						<p
+							data-computer-permission-ready=""
+							className="text-body-sm font-medium text-success"
+						>
+							{t("ui.computer.permissions.ready_message")}
+						</p>
+					) : showWaitingPanel && firstMissing ? (
+						<p className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
+							{waitingState === "guide-unavailable"
+								? t("ui.computer.permissions.guide_unavailable", {
+										permission: localizedPermissionName(firstMissing),
+									})
+								: supportsDragToSettingsGuide(effectivePlatform, firstMissing)
+									? t("ui.computer.permissions.waiting_drag", {
+											permission: localizedPermissionName(firstMissing),
+										})
+									: t("ui.computer.permissions.waiting_settings", {
+											permission: localizedPermissionName(firstMissing),
+										})}
+						</p>
+					) : null}
+				</output>
+				{showWaitingPanel && (
 					<Button
 						variant="link"
 						size="sm"
+						className="min-h-6 shrink-0 px-1"
 						data-computer-permission-reopen=""
 						disabled={reopening}
 						onClick={() => {
@@ -429,8 +599,10 @@ export const ComputerPermissionHandoffCard: FC<
 					>
 						{t("ui.computer.permissions.reopen_guide")}
 					</Button>
-				</div>
-			) : (
+				)}
+			</div>
+
+			{showPrimaryCta && (
 				<div className="flex flex-wrap items-center gap-2">
 					<Button
 						variant="primary"
@@ -446,11 +618,11 @@ export const ComputerPermissionHandoffCard: FC<
 				</div>
 			)}
 
-			{errorMessage && (
+			{!isReady && errorMessage && (
 				<p
 					role="alert"
 					data-computer-permission-error=""
-					className="text-meta text-danger"
+					className="min-w-0 text-meta text-danger [overflow-wrap:anywhere]"
 				>
 					{errorMessage}
 				</p>

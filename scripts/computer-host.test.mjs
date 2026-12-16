@@ -3184,18 +3184,25 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			chmodSync(fakeCompPath, 0o755);
 
 			const prewarmRequests = [];
+			const invalidPrewarmRequests = [];
 			const utteranceRequests = [];
 			backendServer = createServer((req, res) => {
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
-					if (req.method === "GET" && req.url === "/v1/desktop/voice/status") {
+					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
 						prewarmRequests.push({
 							at: performance.now(),
 							auth: req.headers.authorization,
 						});
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(JSON.stringify({ status: 200, result: { ready: true } }));
+						return;
+					}
+					if (req.method === "GET" && req.url === "/v1/desktop/voice/status") {
+						invalidPrewarmRequests.push(req.url);
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "Not Found" }));
 						return;
 					}
 					if (
@@ -3280,13 +3287,20 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				"long-poll must send wait_ms: 15000",
 			);
 
-			// 1. Push voice_onset while parked and measure exact wakeup latency (< 25 ms vs old 300 ms).
+			// 1. Push voice_onset while parked (including non-allowlisted wire fields
+			//    to prove R8 finite-numeric-only projection) and measure wakeup latency.
 			const onsetPushAt = performance.now();
 			pushLiveEvent({
 				kind: "voice_onset",
 				request_id: "66666666-6666-4666-8666-666666666611",
 				binding_id: "hud-voice-p2",
-				voice_metrics: { onset_detect_ms: 12.4, queue_wait_ms: 0.2 },
+				voice_metrics: {
+					onset_detect_ms: 12.4,
+					queue_wait_ms: 0.2,
+					secret_leak: "DO_NOT_LOG",
+					eos_detect_ms: "DO_NOT_LOG_STR",
+					nested: { raw: "DO_NOT_LOG_OBJ" },
+				},
 			});
 			await waitUntil(
 				() => cancelTimestamps.length >= 1,
@@ -3303,9 +3317,36 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			await waitUntil(
 				() => prewarmRequests.length === 1,
 				2_000,
-				"voice_onset STT pre-warm GET /v1/desktop/voice/status",
+				"voice_onset loopback pre-warm GET /v1/desktop/voice",
 			);
 			assert.equal(prewarmRequests[0].auth, "Bearer p2-voice-bearer");
+			assert.equal(
+				invalidPrewarmRequests.length,
+				0,
+				"pre-warm MUST hit real GET /v1/desktop/voice, never nonexistent /v1/desktop/voice/status",
+			);
+			const onsetMetric = receivedMetrics.find((m) => m.kind === "voice_onset");
+			assert.deepEqual(onsetMetric?.voiceMetrics, {
+				onset_detect_ms: 12.4,
+				queue_wait_ms: 0.2,
+			});
+			assert.equal(
+				JSON.stringify(onsetMetric).includes("DO_NOT_LOG"),
+				false,
+				"R8: onVoiceMetrics MUST drop unknown/non-numeric voice_metrics fields",
+			);
+			assert.equal(
+				JSON.stringify(longPollManager.getLastVoiceMetrics()).includes(
+					"DO_NOT_LOG",
+				),
+				false,
+				"R8: getLastVoiceMetrics() MUST drop unknown/non-numeric voice_metrics fields",
+			);
+			assert.equal(
+				infoLogs.some((l) => l.includes("DO_NOT_LOG")),
+				false,
+				"R8: structured latency logs MUST NEVER contain unknown/string voice_metrics fields",
+			);
 
 			// Wait for the poller to re-arm cleanly (after 10 ms yield) and park again.
 			await withTimeout(
@@ -3356,6 +3397,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					trim_saved_ms: 210.0,
 					queue_wait_ms: 0.4,
 					audio_duration_ms: 920.0,
+					secret_leak: "DO_NOT_LOG",
 				},
 			});
 			await waitUntil(
@@ -3374,13 +3416,35 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.ok(uttMetric, "must emit structured voice_utterance metrics");
 			assert.equal(typeof uttMetric.queueToHostMs, "number");
 			assert.equal(typeof uttMetric.hostToDispatchMs, "number");
-			assert.equal(uttMetric.voiceMetrics?.onset_detect_ms, 16.5);
-			assert.equal(uttMetric.voiceMetrics?.trim_saved_ms, 210.0);
+			assert.deepEqual(uttMetric.voiceMetrics, {
+				onset_detect_ms: 16.5,
+				eos_detect_ms: 140.0,
+				trim_saved_ms: 210.0,
+				queue_wait_ms: 0.4,
+				audio_duration_ms: 920.0,
+			});
 			assert.deepEqual(longPollManager.getLastVoiceMetrics(), uttMetric);
 			assert.equal(
-				infoLogs.some((l) => l.includes("SENSITIVE_SECRET_UTTERANCE_12345")),
+				infoLogs.some(
+					(l) =>
+						l.includes("SENSITIVE_SECRET_UTTERANCE_12345") ||
+						l.includes("DO_NOT_LOG"),
+				),
 				false,
-				"Structured latency logs MUST NEVER contain transcript or audio secrets",
+				"Structured latency logs MUST NEVER contain transcript, audio, or non-allowlisted voice_metrics strings",
+			);
+			assert.deepEqual(
+				host.sanitizeVoiceMetrics({
+					onset_detect_ms: 12.4,
+					eos_detect_ms: Number.POSITIVE_INFINITY,
+					trim_saved_ms: Number.NaN,
+					secret_leak: "DO_NOT_LOG",
+				}),
+				{ onset_detect_ms: 12.4 },
+			);
+			assert.equal(
+				host.sanitizeVoiceMetrics({ secret_leak: "DO_NOT_LOG" }),
+				null,
 			);
 
 			// 4. Clean <50 ms stop() abort while a 15 s long-poll is parked.
@@ -3549,6 +3613,207 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 	}
 });
 
+test("R3: strict legacy companion rejecting wait_ms (HTTP 400 invalid_params) downgrades immediately, delivers pending event with zero loss, and omits wait_ms thereafter", async () => {
+	const { host, cleanup } = await loadModules();
+	let strictManager = null;
+	let strictServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "strict-legacy-config");
+			mkdirSync(join(configDir, "run", "computer-use"), { recursive: true });
+			const instanceId = "66666666-6666-4666-8666-666666666603";
+			const observedParamObjects = [];
+			const pendingEvents = [
+				{
+					seq: 1,
+					kind: "voice_onset",
+					request_id: "66666666-6666-4666-8666-666666666621",
+					binding_id: "hud-strict-legacy",
+					timestamp: Date.now() / 1000,
+				},
+			];
+
+			strictServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: process.platform,
+								arch: process.arch,
+								app_version: "0.76.12",
+								capabilities: ["ax", "voice"],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: process.platform,
+									arch: process.arch,
+									app_version: "0.76.12",
+									capabilities: ["ax", "voice"],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: false,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/direct/events") {
+						const params = env.params ?? {};
+						observedParamObjects.push(params);
+						// Strict proto-1 decoder rejects unknown `wait_ms` with HTTP 400 invalid_params.
+						if ("wait_ms" in params) {
+							res.writeHead(400, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									proto: 1,
+									instance_id: instanceId,
+									request_id: env.request_id || "r",
+									ok: false,
+									error: {
+										code: "invalid_params",
+										message: "unknown field `wait_ms`",
+									},
+								}),
+							);
+							return;
+						}
+						const afterSeq = params.after_seq ?? 0;
+						const undelivered = pendingEvents.filter((e) => e.seq > afterSeq);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { events: undelivered, latest_seq: 1 },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: { ok: true },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => strictServer.listen(0, "127.0.0.1", ok));
+			const strictPort = strictServer.address().port;
+
+			const fakeStrictPath = join(dir, "fake-strict-legacy-holder.mjs");
+			writeFileSync(
+				fakeStrictPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${strictPort}, session_key: ${JSON.stringify("d".repeat(64))},
+  platform: process.platform, arch: process.arch, app_version: "0.76.12",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax", "voice"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeStrictPath, 0o755);
+
+			const cancelled = [];
+			strictManager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.18",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeStrictPath,
+				},
+				getActiveSessionId: () => "sess-strict-1",
+				onCancelPlayback: (sid) => cancelled.push(sid),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await strictManager.start(), true);
+			await waitUntil(
+				() => cancelled.length === 1,
+				2_000,
+				"pending event delivered immediately via single retry without wait_ms",
+			);
+			assert.equal(cancelled[0], "sess-strict-1");
+
+			// Let ~500 ms pass to verify subsequent polls omit wait_ms and run at ~200 ms cadence.
+			await new Promise((r) => setTimeout(r, 500));
+			await strictManager.stop({ force: true });
+			strictManager = null;
+
+			assert.ok(
+				observedParamObjects.length >= 3,
+				`expected initial probe + immediate retry + >=1 subsequent poll, got ${observedParamObjects.length}`,
+			);
+			assert.equal(
+				"wait_ms" in observedParamObjects[0],
+				true,
+				"first poll probes with wait_ms",
+			);
+			const subsequentWithWaitMs = observedParamObjects
+				.slice(1)
+				.filter((p) => "wait_ms" in p);
+			assert.equal(
+				subsequentWithWaitMs.length,
+				0,
+				"ZERO subsequent /direct/events requests may carry wait_ms after downgrade",
+			);
+			assert.ok(
+				observedParamObjects.length <= 8,
+				`downgraded strict legacy companion must keep 200 ms idle cadence (no hot-spin), got ${observedParamObjects.length} requests`,
+			);
+		});
+	} finally {
+		if (strictManager) await strictManager.stop({ force: true });
+		await closeServer(strictServer);
+		cleanup();
+	}
+});
+
 test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, companion fallback, hard deny-list 403 passthrough, and renderer handoff helpers)", async () => {
 	const [
 		{ shared, host, cleanup: cleanupHost },
@@ -3573,6 +3838,7 @@ test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, c
 			};
 			const companionGuideCalls = [];
 
+			let companionGuideOpened = true;
 			companionServer = createServer((req, res) => {
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
@@ -3632,7 +3898,7 @@ test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, c
 									permission: env.params.permission,
 									state:
 										companionPermissions[env.params.permission] ?? "denied",
-									opened: Boolean(env.params.open),
+									opened: companionGuideOpened && Boolean(env.params.open),
 									restart_required:
 										env.params.permission === "screen_recording",
 									instructions: "Drag Local Operator Computer into Settings.",
@@ -3705,6 +3971,28 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 							);
 							return;
 						}
+						if (backendMode === "server-500") {
+							res.writeHead(500, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "policy_store_write_failed",
+										message: "Disk full while saving policy grant",
+									},
+								}),
+							);
+							return;
+						}
+						if (backendMode === "malformed-2xx-text") {
+							res.writeHead(200, { "content-type": "text/plain" });
+							res.end("not-valid-json");
+							return;
+						}
+						if (backendMode === "malformed-2xx-schema") {
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(JSON.stringify({ status: 200, result: {} }));
+							return;
+						}
 						if (backendMode === "guide-not-opened") {
 							res.writeHead(200, { "content-type": "application/json" });
 							res.end(
@@ -3750,6 +4038,8 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			const backendPort = backendServer.address().port;
 
 			const statusBroadcasts = [];
+			const warnLogs = [];
+			let failBackendFetchWithSecret = false;
 			manager = new host.ComputerHostManager({
 				isPackaged: false,
 				platform: "linux",
@@ -3771,7 +4061,25 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 						: null,
 				getActiveSessionId: () => "sess-approve-1",
 				onStatusChange: (st) => statusBroadcasts.push(st),
-				log: { info: () => {}, warn: () => {}, error: () => {} },
+				fetchImpl: async (input, init) => {
+					const url = String(input);
+					if (
+						failBackendFetchWithSecret &&
+						url.includes("/v1/desktop/computer/permissions/approve-and-guide")
+					) {
+						const err = new Error(
+							"ECONNREFUSED with Authorization: Bearer SUPER_SECRET_APPROVE_TOKEN",
+						);
+						err.code = "ECONNREFUSED";
+						throw err;
+					}
+					return await globalThis.fetch(input, init);
+				},
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
 			});
 			assert.equal(await manager.start(), true);
 
@@ -3863,8 +4171,101 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				"403 hard deny-list refusal MUST NOT fall back to opening companion guide",
 			);
 
-			// 4. Standalone fallback when backend relay is unavailable -> opens companion guide directly!
+			// 3b. R2: Backend 500, fetch failure, malformed 2xx JSON, and offline relay with appId
+			//     MUST return explicit errorCode/errorMessage, NEVER open companion guide, and NEVER log raw tokens.
+			const guideCallsBeforeErrors = companionGuideCalls.length;
+			backendMode = "server-500";
+			const res500Missing = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(res500Missing.approved, false);
+			assert.equal(res500Missing.ready, false);
+			assert.equal(res500Missing.guideOpened, false);
+			assert.equal(res500Missing.status, 500);
+			assert.equal(res500Missing.errorCode, "policy_store_write_failed");
+			assert.ok(res500Missing.errorMessage);
+			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
+
+			failBackendFetchWithSecret = true;
+			const resOffline = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			failBackendFetchWithSecret = false;
+			assert.equal(resOffline.approved, false);
+			assert.equal(resOffline.ready, false);
+			assert.equal(resOffline.guideOpened, false);
+			assert.equal(resOffline.errorCode, "backend_unreachable");
+			assert.ok(resOffline.errorMessage);
+			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
+			assert.equal(
+				warnLogs.some((line) => line.includes("SUPER_SECRET_APPROVE_TOKEN")),
+				false,
+				"R2: warning logs MUST NEVER include raw thrown Error messages/tokens",
+			);
+
+			backendMode = "malformed-2xx-text";
+			const resMalformedText = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(resMalformedText.approved, false);
+			assert.equal(resMalformedText.ready, false);
+			assert.equal(resMalformedText.guideOpened, false);
+			assert.equal(resMalformedText.errorCode, "invalid_backend_response");
+			assert.ok(resMalformedText.errorMessage);
+			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
+
+			backendMode = "malformed-2xx-schema";
+			const resMalformedSchema = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(resMalformedSchema.approved, false);
+			assert.equal(resMalformedSchema.ready, false);
+			assert.equal(resMalformedSchema.guideOpened, false);
+			assert.equal(resMalformedSchema.errorCode, "invalid_backend_response");
+			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
+
+			// 3c. R2: App approval with OS permissions ALREADY granted still returns explicit failure on 500/offline!
+			companionPermissions = {
+				accessibility: "granted",
+				screen_recording: "granted",
+				microphone: "granted",
+				input: "granted",
+			};
+			backendMode = "server-500";
+			const res500Granted = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(res500Granted.approved, false);
+			assert.equal(res500Granted.ready, false);
+			assert.equal(res500Granted.status, 500);
+			assert.equal(res500Granted.errorCode, "policy_store_write_failed");
+
+			// Relay unavailable with appId -> explicit backend_unavailable (never silent fallback).
 			relayEnabled = false;
+			const resNoRelayWithApp = await approveHandler(
+				{ trusted: true },
+				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(resNoRelayWithApp.approved, false);
+			assert.equal(resNoRelayWithApp.ready, false);
+			assert.equal(resNoRelayWithApp.guideOpened, false);
+			assert.equal(resNoRelayWithApp.errorCode, "backend_unavailable");
+			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
+
+			// Restore missing OS permissions for standalone OS-only tests.
+			companionPermissions = {
+				accessibility: "denied",
+				screen_recording: "not_determined",
+				microphone: "granted",
+				input: "granted",
+			};
+
+			// 4. Standalone fallback when backend relay is unavailable (appId == null) -> opens companion guide directly!
 			const res4 = await approveHandler(
 				{ trusted: true },
 				{ requiredPermissions: ["accessibility", "screen_recording"] },
@@ -3882,6 +4283,18 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				open: true,
 			});
 
+			// 4b. OS-only standalone guide failure -> explicit guide_failed with guideOpened: false!
+			companionGuideOpened = false;
+			const res4GuideFail = await approveHandler(
+				{ trusted: true },
+				{ requiredPermissions: ["accessibility"] },
+			);
+			companionGuideOpened = true;
+			assert.equal(res4GuideFail.guideOpened, false);
+			assert.equal(res4GuideFail.ready, false);
+			assert.equal(res4GuideFail.errorCode, "guide_failed");
+			assert.ok(res4GuideFail.errorMessage);
+
 			// 5. Once OS permissions flip to granted, standalone check reports ready: true!
 			companionPermissions = {
 				accessibility: "granted",
@@ -3895,6 +4308,16 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			);
 			assert.equal(res5.missingPermissions.length, 0);
 			assert.equal(res5.ready, true);
+
+			// 5b. OS-only standalone setup when companion is stopped/offline -> explicit companion_unavailable!
+			await manager.stop({ force: true });
+			const res5OfflineComp = await approveHandler(
+				{ trusted: true },
+				{ requiredPermissions: ["accessibility"] },
+			);
+			assert.equal(res5OfflineComp.guideOpened, false);
+			assert.equal(res5OfflineComp.ready, false);
+			assert.equal(res5OfflineComp.errorCode, "companion_unavailable");
 
 			unregister();
 

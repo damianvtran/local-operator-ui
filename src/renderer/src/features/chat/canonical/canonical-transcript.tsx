@@ -3192,7 +3192,7 @@ const ToolRow = memo(function ToolRow({
 			</div>
 		) : undefined;
 	const computerHandoff =
-		record.toolName === "computer"
+		record.toolName === "computer" && record.isError && !record.stopped
 			? extractComputerPermissionHandoff(record.details)
 			: null;
 	return (
@@ -3270,13 +3270,15 @@ const ToolRow = memo(function ToolRow({
 				media={media}
 			/>
 			{computerHandoff ? (
-				<div className="mt-2 ms-5 max-w-xl">
+				<div className="mt-2 ms-5 max-w-xl min-w-0">
 					<ComputerPermissionHandoffCard
 						appId={computerHandoff.appId}
 						appName={computerHandoff.appName}
 						taskLabel={computerHandoff.taskLabel}
+						actionLabel={computerHandoff.actionLabel}
 						sessionId={computerHandoff.sessionId ?? scope?.sessionId ?? null}
 						scope={computerHandoff.scope}
+						reason={computerHandoff.reason}
 						requiredPermissions={computerHandoff.requiredPermissions}
 						initialMissingPermissions={computerHandoff.missingPermissions}
 					/>

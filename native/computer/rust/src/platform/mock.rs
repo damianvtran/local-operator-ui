@@ -34,6 +34,7 @@ pub struct MockBackend {
     pub shortcut_callback: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub direct_acks: Mutex<Vec<(String, bool, Option<String>, Option<String>)>>,
     pub lease_acquire_resets: AtomicUsize,
+    pub cursor_supported: AtomicBool,
     pub frame_native: (i64, i64),
     pub frame_model_visible: (i64, i64),
 }
@@ -120,9 +121,19 @@ impl MockBackend {
             shortcut_callback: Mutex::new(None),
             direct_acks: Mutex::new(Vec::new()),
             lease_acquire_resets: AtomicUsize::new(0),
+            cursor_supported: AtomicBool::new(true),
             frame_native: (1600, 1000),
             frame_model_visible: (800, 500),
         }
+    }
+
+    /// Construct a `MockBackend` representing a platform without a visual desktop
+    /// cursor overlay renderer (such as Linux), omitting `"cursor"` from `/status`
+    /// capabilities and wiring `UnsupportedCursorOverlayController`.
+    pub fn new_without_cursor_overlay() -> Self {
+        let backend = Self::new();
+        backend.cursor_supported.store(false, Ordering::SeqCst);
+        backend
     }
 
     pub fn trigger_shortcut(&self) {
@@ -151,18 +162,22 @@ impl MockBackend {
 
 impl ComputerBackend for MockBackend {
     fn status_snapshot(&self) -> StatusSnapshot {
+        let mut capabilities: Vec<String> = vec![
+            "ax".into(),
+            "ax_diff".into(),
+            "window_screenshot".into(),
+            "input".into(),
+            "batch".into(),
+            "lease".into(),
+            "permissions_guide".into(),
+            "hud".into(),
+            "voice".into(),
+        ];
+        if self.cursor_supported.load(Ordering::SeqCst) {
+            capabilities.push("cursor".into());
+        }
         StatusSnapshot {
-            capabilities: vec![
-                "ax".into(),
-                "ax_diff".into(),
-                "window_screenshot".into(),
-                "input".into(),
-                "batch".into(),
-                "lease".into(),
-                "permissions_guide".into(),
-                "hud".into(),
-                "voice".into(),
-            ],
+            capabilities,
             permissions: PermissionsSnapshot {
                 accessibility: PermissionState::Granted,
                 screen_recording: PermissionState::Granted,
@@ -384,5 +399,15 @@ impl ComputerBackend for MockBackend {
 
     fn is_secure_input_active(&self) -> bool {
         self.secure_input_active.load(Ordering::SeqCst)
+    }
+
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        if self.cursor_supported.load(Ordering::SeqCst) {
+            Arc::new(crate::cursor::NoopCursorOverlayController)
+        } else {
+            Arc::new(crate::cursor::UnsupportedCursorOverlayController)
+        }
     }
 }

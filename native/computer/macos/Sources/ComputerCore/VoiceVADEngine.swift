@@ -116,6 +116,7 @@ public final class VoiceVADEngine {
     private var peakRMS: Float = 0
     private var currentOnsetDetectMs: Double = 0
     private var noiseFloorEMA: Float
+    public private(set) var activeBindingId: String?
 
     public init(config: Configuration = .default) {
         self.config = config
@@ -143,7 +144,8 @@ public final class VoiceVADEngine {
         return min(rawRelease, onset * 0.72)
     }
 
-    /// Resets all active speech, pre-roll, and staging buffers (called when mic capture restarts/stops).
+    /// Resets all active speech, pre-roll, and staging buffers (called when mic capture restarts/stops
+    /// or when switching session bindings).
     public func reset(resetNoiseFloor: Bool = true) {
         inSpeech = false
         residual.removeAll(keepingCapacity: true)
@@ -158,6 +160,27 @@ public final class VoiceVADEngine {
         if resetNoiseFloor {
             noiseFloorEMA = Self.clamp(config.initialNoiseFloor, min: config.noiseFloorMin, max: config.noiseFloorMax)
         }
+    }
+
+    /// Transitions the active voice binding to `bindingId`.
+    ///
+    /// Whenever `bindingId` differs from `activeBindingId`, immediately wipes the pre-roll ring
+    /// buffer, pending onset frames, residual sub-frame samples, and any in-progress speech so
+    /// zero audio from binding A can leak into binding B's first utterance.
+    @discardableResult
+    public func transitionBinding(to bindingId: String) -> (didReset: Bool, wasInSpeech: Bool) {
+        if activeBindingId == bindingId {
+            return (false, false)
+        }
+        let wasInSpeech = inSpeech
+        reset()
+        activeBindingId = bindingId
+        return (true, wasInSpeech)
+    }
+
+    /// Clears the active session binding (invoked on capture teardown).
+    public func clearBinding() {
+        activeBindingId = nil
     }
 
     /// Feeds PCM16 mono samples from an array into the 10 ms sub-frame VAD state machine.

@@ -939,7 +939,8 @@ async fn cursor_state_endpoint_auto_transitions_and_hides_on_interrupt_and_relea
         (HEADER_INSTANCE_ID, instance_id.as_str()),
     ];
 
-    // 1. Explicit POST /cursor/state updates overlay state and shows on /status.
+    // 1. Explicit POST /cursor/state updates overlay state; /status stays strictly proto-1
+    //    (exact 10 allowed keys, ZERO extra `cursor_state` field).
     let set_req = envelope(
         "agent_tool",
         "s1",
@@ -960,11 +961,55 @@ async fn cursor_state_endpoint_auto_transitions_and_hides_on_interrupt_and_relea
     assert_eq!(resp["result"]["visible"], true);
     assert_eq!(resp["result"]["x"], 250.0);
 
+    // Default TTL (4000 ms) applied when ttl_ms is omitted on non-hidden state.
+    let default_ttl_req = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"mode": "pointer", "x": 120.0, "y": 80.0}),
+    );
+    let (status, ttl_resp) = send_http(
+        port,
+        Method::POST,
+        "/cursor/state",
+        &headers,
+        Some(&default_ttl_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ttl_resp["result"]["supported"], true);
+    assert_eq!(ttl_resp["result"]["visible"], true);
+    assert_eq!(ttl_resp["result"]["ttl_ms"], 4000);
+
     let status_req = envelope("agent_tool", "s1", None, json!({}));
     let (status, st_resp) = send_http(port, Method::POST, "/status", &headers, Some(&status_req)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(st_resp["result"]["cursor_state"]["mode"], "hover");
-    assert_eq!(st_resp["result"]["cursor_state"]["visible"], true);
+    let status_obj = st_resp["result"].as_object().unwrap();
+    assert!(
+        !status_obj.contains_key("cursor_state"),
+        "/status must NOT contain extra cursor_state field (core HostStatusResult uses extra='forbid')"
+    );
+    let mut actual_keys: Vec<&str> = status_obj.keys().map(String::as_str).collect();
+    actual_keys.sort_unstable();
+    let mut expected_keys = vec![
+        "platform",
+        "arch",
+        "app_version",
+        "capabilities",
+        "permissions",
+        "frontmost_app_id",
+        "displays",
+        "active_lease",
+        "listening",
+        "capture_tier",
+    ];
+    expected_keys.sort_unstable();
+    assert_eq!(actual_keys, expected_keys);
+    let caps = st_resp["result"]["capabilities"].as_array().unwrap();
+    assert!(
+        caps.iter().any(|v| v == "cursor"),
+        "supported visual cursor backend must advertise 'cursor' capability"
+    );
 
     // Invalid ttl_ms rejected with 400.
     let bad_req = envelope(
@@ -1056,6 +1101,76 @@ async fn cursor_state_endpoint_auto_transitions_and_hides_on_interrupt_and_relea
     assert_eq!(err["error"]["code"], "user_interrupted");
     assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
     assert!(!running.state.cursor.snapshot().visible);
+
+    running.shutdown();
+}
+
+#[tokio::test]
+async fn unsupported_cursor_backend_omits_cursor_capability_and_reports_honest_state() {
+    let backend = Arc::new(MockBackend::new_without_cursor_overlay());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-linux-cursor-honest".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: None,
+        },
+        backend,
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+
+    // 1. /status omits "cursor" capability AND adheres strictly to the 10-key proto-1 HostStatusResult schema.
+    let status_req = envelope("agent_tool", "s1", None, json!({}));
+    let (status, st_resp) = send_http(port, Method::POST, "/status", &headers, Some(&status_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    let status_obj = st_resp["result"].as_object().unwrap();
+    assert!(!status_obj.contains_key("cursor_state"));
+    let mut actual_keys: Vec<&str> = status_obj.keys().map(String::as_str).collect();
+    actual_keys.sort_unstable();
+    let mut expected_keys = vec![
+        "platform",
+        "arch",
+        "app_version",
+        "capabilities",
+        "permissions",
+        "frontmost_app_id",
+        "displays",
+        "active_lease",
+        "listening",
+        "capture_tier",
+    ];
+    expected_keys.sort_unstable();
+    assert_eq!(actual_keys, expected_keys);
+    let caps = st_resp["result"]["capabilities"].as_array().unwrap();
+    assert!(
+        !caps.iter().any(|v| v == "cursor"),
+        "non-rendering cursor backend (e.g. Linux) must omit 'cursor' from /status capabilities"
+    );
+
+    // 2. POST /cursor/state returns supported: false and visible: false honestly.
+    let set_req = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"mode": "click", "x": 100.0, "y": 200.0}),
+    );
+    let (status, resp) = send_http(port, Method::POST, "/cursor/state", &headers, Some(&set_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(resp["result"]["supported"], false);
+    assert_eq!(resp["result"]["visible"], false);
+    assert_eq!(resp["result"]["mode"], "click");
 
     running.shutdown();
 }

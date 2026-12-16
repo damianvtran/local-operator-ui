@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import ComputerCore
@@ -1628,6 +1629,276 @@ struct ComputerCoreTests {
         #expect(maxWakeMs < 5.0)
         #expect(phase2ShortTurnaroundMs < 300.0)
         #expect(phase2LongTurnaroundMs < 380.0)
+    }
+
+    // MARK: 16. R5 Cursor Generation Safety & Lease-Scoped Suppression, D4 Caret Resolution, R7 Voice Binding Reset
+
+    @Test("R5a: hide() called before a queued present() executes on main queue drops the stale presentation")
+    func cursorOverlayHideBeforeQueuedPresentDropsStalePresentation() throws {
+        let gate = CursorOverlayStateGate()
+        let queue = DeferredDispatcher()
+        let presented = LockedArrayBox<CursorMode>()
+
+        // Queue a presentation (generation 1) without draining the main queue yet.
+        let t1 = try #require(gate.beginPresentation(
+            mode: .click,
+            cgPoint: CGPoint(x: 300, y: 200),
+            label: "Click",
+            now: 10.0
+        ))
+        gate.dispatchGated(expectedGen: t1.generation, via: queue.dispatch) {
+            presented.append(t1.snapshot.mode)
+        }
+
+        // Human input / lease release invokes hide() synchronously BEFORE main queue drains (generation 2).
+        let hideGen = gate.beginImmediateHide()
+        #expect(hideGen > t1.generation)
+        #expect(gate.snapshot.visible == false)
+        #expect(gate.snapshot.mode == .hidden)
+
+        // Now drain the deferred main queue — stale gen-1 presentation MUST be dropped!
+        queue.drainAll()
+        #expect(presented.values().isEmpty, "Stale queued presentation must NEVER render after synchronous hide()")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // Also verify present(3) -> hide(4) -> present(5): only gen-5 executes when queue drains.
+        let t3 = try #require(gate.beginPresentation(mode: .hover, cgPoint: CGPoint(x: 10, y: 10), label: nil, now: 10.1))
+        gate.dispatchGated(expectedGen: t3.generation, via: queue.dispatch) {
+            presented.append(.hover)
+        }
+        let hideGen4 = gate.beginImmediateHide()
+        gate.dispatchGated(expectedGen: hideGen4, via: queue.dispatch) {
+            presented.append(.hidden)
+        }
+        let t5 = try #require(gate.beginPresentation(mode: .dragClosed, cgPoint: CGPoint(x: 50, y: 60), label: nil, now: 10.2))
+        gate.dispatchGated(expectedGen: t5.generation, via: queue.dispatch) {
+            presented.append(.dragClosed)
+        }
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed], "Only latest generation should execute; stale present and superseded hide must be skipped")
+    }
+
+    @Test("R5b: lease invalidation before post-drag .pointer suppresses cursor reappearance")
+    func leaseInvalidationBeforePostDragPointerSuppressesReappearance() throws {
+        let fixedNow: Double = 1_000.0
+        let leaseManager = LeaseManager(clock: { fixedNow })
+        let gate = CursorOverlayStateGate()
+        let queue = DeferredDispatcher()
+        let presented = LockedArrayBox<CursorMode>()
+
+        leaseManager.setRevocationHandler { _, _ in
+            _ = gate.beginImmediateHide()
+        }
+
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w-1")
+        let lease = try leaseManager.acquire(
+            sessionId: "sess-drag",
+            turnId: "turn-1",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 30
+        )
+
+        // 1. Mid-drag update while lease is valid emits .dragClosed cleanly.
+        let emittedMidDrag = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .dragClosed, cgPoint: CGPoint(x: 200, y: 200), label: nil, now: 1.0, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.dragClosed)
+                }
+            }
+        }
+        #expect(emittedMidDrag == true)
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed])
+
+        // 2. Simulate user physical interruption during the final drag sleep -> revokes lease & hides cursor.
+        _ = leaseManager.interruptByUser(reason: "Human moved mouse during final drag sleep")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // Post-drag validation throws userInterrupted AND post-drag .pointer emission is suppressed!
+        #expect(throws: LeaseError.self) {
+            _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+        }
+        let emittedPostInterrupt = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .pointer, cgPoint: CGPoint(x: 400, y: 400), label: nil, now: 1.2, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.pointer)
+                }
+            }
+        }
+        queue.drainAll()
+        #expect(emittedPostInterrupt == false)
+        #expect(presented.values() == [.dragClosed], "Post-drag .pointer MUST NOT reappear after user interruption")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // 3. Also test explicit lease release right after queuing .pointer before main queue drains!
+        let lease2 = try leaseManager.acquire(
+            sessionId: "sess-drag-2",
+            turnId: "turn-2",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 30
+        )
+        let emittedBeforeRelease = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease2,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .pointer, cgPoint: CGPoint(x: 450, y: 450), label: nil, now: 2.0, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.pointer)
+                }
+            }
+        }
+        #expect(emittedBeforeRelease == true)
+        _ = try leaseManager.release(leaseId: lease2.leaseId, sessionId: lease2.sessionId)
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed], "Queued .pointer MUST be suppressed if lease is released before main queue drains")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+    }
+
+    @Test("D4: resolveInsertionPoint targets distinct caret bounds inside same 800x600 field and falls back only when caret bounds are nil/empty")
+    func typingInsertionPointTargetsCaretBoundsBeforeElementCenter() throws {
+        let field800x600 = CGRect(x: 100, y: 80, width: 800, height: 600)
+
+        // Caret position #1 near top-left of the 800x600 editor (0-width macOS vertical caret rect).
+        let caretRect1 = CGRect(x: 142, y: 112, width: 0, height: 18)
+        // Caret position #2 near bottom-right of the SAME 800x600 editor (2pt-wide caret/selection rect).
+        let caretRect2 = CGRect(x: 780, y: 610, width: 2, height: 18)
+
+        let pt1 = try #require(CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretRect1, elementBounds: field800x600))
+        let pt2 = try #require(CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretRect2, elementBounds: field800x600))
+
+        #expect(pt1 == CGPoint(x: 142, y: 121))
+        #expect(pt2 == CGPoint(x: 781, y: 619))
+        #expect(pt1 != pt2, "Two distinct caret positions in the same 800x600 field MUST produce two distinct points")
+
+        // Fallback to element midpoint (500, 380) ONLY when caretBounds is nil, zero, null, or zero-height!
+        let expectedCenter = CGPoint(x: 500, y: 380)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: .zero, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: .null, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: CGRect(x: 200, y: 200, width: 4, height: 0), elementBounds: field800x600) == expectedCenter)
+
+        // Both nil -> nil
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: nil) == nil)
+    }
+
+    @Test("R7: switching voice binding wipes pre-roll ring, pending-onset frames, and active speech so ZERO samples from A leak into B")
+    func voiceVADBindingSwitchWipesPreRollAndPendingOnsetWithZeroLeak() throws {
+        let vad = VoiceVADEngine()
+        let sampleRate = 16_000
+
+        // Establish binding A.
+        vad.transitionBinding(to: "binding-A")
+        #expect(vad.activeBindingId == "binding-A")
+
+        // 1. Feed 300 ms (4,800 samples) of uniquely tagged negative idle pre-roll under binding A
+        //    (amplitude -35 -> RMS ~0.001, stays in pre-roll ring without triggering onset).
+        let bindingAPreRoll = [Int16](repeating: -35, count: 4_800)
+        let preEvents = vad.process(bindingAPreRoll)
+        #expect(preEvents.isEmpty)
+
+        // 2. Feed 1 single pending-onset frame (160 samples, RMS ~0.022 -> above minOnset 0.016,
+        //    below minStrongOnset 0.030, so held in pendingOnsetFrames awaiting 2nd consecutive frame!)
+        //    plus 43 residual sub-frame samples tagged -777.
+        let bindingAPendingOnset = [Int16](repeating: -720, count: 160) // 720 / 32767 = 0.02197 RMS
+        let bindingAResidual = [Int16](repeating: -777, count: 43)
+        let pendingEvents = vad.process(bindingAPendingOnset + bindingAResidual)
+        #expect(pendingEvents.isEmpty, "Single moderate frame must remain pending without firing onset")
+        #expect(!vad.isInSpeech)
+
+        // 3. Switch binding A -> binding B (same transition invoked by VoiceCaptureManager.enable(bindingId:)).
+        let (didReset, wasInSpeech) = vad.transitionBinding(to: "binding-B")
+        #expect(didReset == true)
+        #expect(wasInSpeech == false)
+        #expect(vad.activeBindingId == "binding-B")
+
+        // 4. Feed distinguishable strictly-positive binding B audio (100 ms low-level positive lead-in +
+        //    500 ms strong positive-offset speech + 400 ms zero silence).
+        //    Every non-zero sample in B is strictly > 0, whereas EVERY sample in A was strictly < 0!
+        let bindingBLeadIn = [Int16](repeating: 25, count: 1_600)
+        let bindingBSpeech = [Int16](repeating: 6_000, count: 8_000) // RMS ~0.183 -> immediate onset
+        let silence = [Int16](repeating: 0, count: 6_400)
+
+        let eventsB = vad.process(bindingBLeadIn + bindingBSpeech + silence)
+        let utterancesB = eventsB.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }
+        #expect(utterancesB.count == 1)
+        let firstB = try #require(utterancesB.first)
+
+        // Prove ZERO negative samples (from binding A's pre-roll -35, pending onset -720, or residual -777) exist in B!
+        let leakedFromA = firstB.pcm16.filter { $0 < 0 }
+        #expect(leakedFromA.isEmpty, "Found \(leakedFromA.count) leaked samples from binding A in binding B's first utterance!")
+        #expect(Array(firstB.pcm16.prefix(1_600)) == bindingBLeadIn)
+        #expect(Array(firstB.pcm16[1_600..<(1_600 + 160)]) == Array(bindingBSpeech.prefix(160)))
+
+        // 5. Also verify binding switch while MID-SPEECH clears inSpeech and leaks zero samples into binding C.
+        _ = vad.process([Int16](repeating: -9_000, count: 3_200)) // triggers active speech under binding B
+        #expect(vad.isInSpeech == true)
+        let (didResetC, wasInSpeechC) = vad.transitionBinding(to: "binding-C")
+        #expect(didResetC == true && wasInSpeechC == true && !vad.isInSpeech)
+
+        let bindingCSpeech = [Int16](repeating: 7_000, count: 8_000)
+        let eventsC = vad.process(bindingCSpeech + silence)
+        let firstC = try #require(eventsC.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }.first)
+        #expect(firstC.pcm16.allSatisfy { $0 >= 0 }, "Binding C must contain ZERO negative mid-speech samples from binding B")
+        _ = sampleRate
+    }
+}
+
+private final class DeferredDispatcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private var blocks: [@Sendable () -> Void] = []
+
+    var dispatch: CursorOverlayStateGate.Dispatcher {
+        { [weak self] block in
+            self?.lock.withLock {
+                self?.blocks.append(block)
+            }
+        }
+    }
+
+    func drainAll() {
+        while true {
+            let batch = lock.withLock { () -> [@Sendable () -> Void] in
+                let copy = blocks
+                blocks.removeAll()
+                return copy
+            }
+            if batch.isEmpty { break }
+            for block in batch {
+                block()
+            }
+        }
+    }
+}
+
+private final class LockedArrayBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [T] = []
+
+    func append(_ value: T) {
+        lock.withLock { items.append(value) }
+    }
+
+    func values() -> [T] {
+        lock.withLock { items }
     }
 }
 

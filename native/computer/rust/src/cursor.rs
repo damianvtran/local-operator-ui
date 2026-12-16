@@ -15,22 +15,51 @@ use crate::lease::now_unix_s;
 use crate::protocol::{CursorMode, CursorOverlaySnapshot, CursorStateParams};
 
 const MAX_HISTORY_ENTRIES: usize = 64;
+/// Default auto-hide TTL applied whenever a non-`hidden` cursor state omits `ttl_ms`.
+pub const DEFAULT_CURSOR_TTL_MS: u64 = 4_000;
 
 /// Platform-specific overlay rendering sink invoked whenever the cursor state changes.
 pub trait CursorOverlayController: Send + Sync {
+    /// Returns `true` when this controller renders a real visual desktop cursor overlay
+    /// (or simulates one in headless tests), and `false` on platforms without a visual
+    /// overlay renderer (such as Linux) so `/cursor/state` reports `supported: false, visible: false`.
+    fn supports_visual_overlay(&self) -> bool {
+        true
+    }
+
     fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot);
+
+    /// Explicitly hides any visual overlay window.
+    fn hide(&self) {
+        self.apply_snapshot(&InnerCursorState::hidden_snapshot(now_unix_s()));
+    }
 }
 
-/// Headless / no-op overlay controller used in unit/contract tests and non-GUI runs.
+/// Headless / no-op overlay controller used in unit/contract tests and headless supported runs.
 pub struct NoopCursorOverlayController;
 
 impl CursorOverlayController for NoopCursorOverlayController {
     fn apply_snapshot(&self, _snapshot: &CursorOverlaySnapshot) {}
 }
 
+/// Honest non-rendering controller for platforms without a visual desktop cursor overlay
+/// (e.g. Linux without a compositor overlay). Reports `supports_visual_overlay() == false`.
+pub struct UnsupportedCursorOverlayController;
+
+impl CursorOverlayController for UnsupportedCursorOverlayController {
+    fn supports_visual_overlay(&self) -> bool {
+        false
+    }
+
+    fn apply_snapshot(&self, _snapshot: &CursorOverlaySnapshot) {}
+
+    fn hide(&self) {}
+}
+
 struct InnerCursorState {
     snapshot: CursorOverlaySnapshot,
     expires_at: Option<Instant>,
+    generation: u64,
     history: VecDeque<CursorMode>,
 }
 
@@ -52,6 +81,7 @@ impl InnerCursorState {
         Self {
             snapshot: Self::hidden_snapshot(now_unix_s()),
             expires_at: None,
+            generation: 0,
             history: VecDeque::with_capacity(MAX_HISTORY_ENTRIES),
         }
     }
@@ -63,33 +93,83 @@ impl InnerCursorState {
         }
     }
 
-    fn expire_if_needed(&mut self) -> bool {
+    fn expire_if_needed(&mut self) -> Option<(u64, CursorOverlaySnapshot)> {
         if let Some(deadline) = self.expires_at {
             if Instant::now() >= deadline {
                 self.expires_at = None;
                 if self.snapshot.mode != CursorMode::Hidden {
-                    self.snapshot = Self::hidden_snapshot(now_unix_s());
+                    self.generation = self.generation.wrapping_add(1);
+                    let snap = Self::hidden_snapshot(now_unix_s());
+                    self.snapshot = snap.clone();
                     self.record_mode(CursorMode::Hidden);
-                    return true;
+                    return Some((self.generation, snap));
                 }
             }
         }
-        false
+        None
     }
 }
 
-/// Thread-safe overlay state owned by `DaemonState` and exposed via `POST /cursor/state`
-/// and `POST /status`.
-pub struct CursorOverlayState {
+struct SharedCursorState {
     inner: Mutex<InnerCursorState>,
+    controller_lock: Mutex<()>,
     controller: Arc<dyn CursorOverlayController>,
+}
+
+impl SharedCursorState {
+    /// Serializes controller updates and discards any stale update whose generation
+    /// has already been superseded by a newer `apply`/`present`/`hide` call.
+    fn sync_controller_for_generation(&self, expected_gen: u64, snapshot: &CursorOverlaySnapshot) {
+        let _ctl_guard = self.controller_lock.lock().unwrap();
+        let current_gen = self.inner.lock().unwrap().generation;
+        if current_gen != expected_gen {
+            return;
+        }
+        if snapshot.mode == CursorMode::Hidden || !snapshot.visible {
+            self.controller.hide();
+        } else {
+            self.controller.apply_snapshot(snapshot);
+        }
+    }
+
+    /// Proactively hides the overlay ONLY if `current_generation == expected_gen`,
+    /// ensuring an earlier TTL timer can never hide a newer cursor presentation.
+    fn expire_if_generation(&self, expected_gen: u64) -> bool {
+        let transition = {
+            let mut guard = self.inner.lock().unwrap();
+            if guard.generation != expected_gen || guard.snapshot.mode == CursorMode::Hidden {
+                None
+            } else {
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.expires_at = None;
+                let hidden = InnerCursorState::hidden_snapshot(now_unix_s());
+                guard.snapshot = hidden.clone();
+                guard.record_mode(CursorMode::Hidden);
+                Some((guard.generation, hidden))
+            }
+        };
+        if let Some((hide_gen, hidden)) = transition {
+            self.sync_controller_for_generation(hide_gen, &hidden);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Thread-safe overlay state owned by `DaemonState` and exposed via `POST /cursor/state`.
+pub struct CursorOverlayState {
+    shared: Arc<SharedCursorState>,
 }
 
 impl CursorOverlayState {
     pub fn new(controller: Arc<dyn CursorOverlayController>) -> Self {
         Self {
-            inner: Mutex::new(InnerCursorState::new()),
-            controller,
+            shared: Arc::new(SharedCursorState {
+                inner: Mutex::new(InnerCursorState::new()),
+                controller_lock: Mutex::new(()),
+                controller,
+            }),
         }
     }
 
@@ -97,41 +177,87 @@ impl CursorOverlayState {
         Self::new(Arc::new(NoopCursorOverlayController))
     }
 
+    /// Whether the underlying platform controller renders a visual desktop overlay.
+    pub fn is_supported(&self) -> bool {
+        self.shared.controller.supports_visual_overlay()
+    }
+
+    /// Alias for `apply(...)` matching the cross-platform `present` / `hide` vocabulary.
+    pub fn present(&self, params: CursorStateParams) -> CursorOverlaySnapshot {
+        self.apply(params)
+    }
+
     pub fn apply(&self, params: CursorStateParams) -> CursorOverlaySnapshot {
         let now = now_unix_s();
-        let visible = params.mode != CursorMode::Hidden;
-        let snapshot = if visible {
+        let supported = self.is_supported();
+        let active = params.mode != CursorMode::Hidden;
+        let effective_ttl_ms = if active {
+            match params.ttl_ms {
+                None => Some(DEFAULT_CURSOR_TTL_MS),
+                Some(0) => None,
+                Some(ms) => Some(ms),
+            }
+        } else {
+            None
+        };
+        let visible = active && supported;
+        let snapshot = if active {
             CursorOverlaySnapshot {
                 mode: params.mode,
-                visible: true,
+                visible,
                 x: params.x,
                 y: params.y,
                 display_id: params.display_id,
                 label: params.label,
-                ttl_ms: params.ttl_ms,
+                ttl_ms: effective_ttl_ms,
                 updated_at: now,
             }
         } else {
             InnerCursorState::hidden_snapshot(now)
         };
-        let expires_at = if visible {
-            params
-                .ttl_ms
-                .filter(|&ms| ms > 0)
-                .map(|ms| Instant::now() + Duration::from_millis(ms))
-        } else {
-            None
-        };
+        let expires_at = effective_ttl_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
 
-        {
-            let mut guard = self.inner.lock().unwrap();
+        let generation = {
+            let mut guard = self.shared.inner.lock().unwrap();
+            guard.generation = guard.generation.wrapping_add(1);
+            let gen = guard.generation;
             guard.snapshot = snapshot.clone();
             guard.expires_at = expires_at;
             guard.record_mode(snapshot.mode);
+            gen
+        };
+
+        self.shared.sync_controller_for_generation(generation, &snapshot);
+
+        // Schedule a generation-safe proactive expiry timer so overlays auto-hide
+        // without waiting for a passive `/status` or `snapshot()` reader.
+        if let Some(ttl_ms) = effective_ttl_ms {
+            let weak = Arc::downgrade(&self.shared);
+            let delay = Duration::from_millis(ttl_ms);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    if let Some(shared) = weak.upgrade() {
+                        shared.expire_if_generation(generation);
+                    }
+                });
+            } else {
+                let _ = std::thread::Builder::new()
+                    .name("lo-cursor-ttl".to_string())
+                    .spawn(move || {
+                        std::thread::sleep(delay);
+                        if let Some(shared) = weak.upgrade() {
+                            shared.expire_if_generation(generation);
+                        }
+                    });
+            }
         }
 
-        self.controller.apply_snapshot(&snapshot);
         snapshot
+    }
+
+    pub fn expire_if_generation(&self, expected_gen: u64) -> bool {
+        self.shared.expire_if_generation(expected_gen)
     }
 
     pub fn hide(&self) -> CursorOverlaySnapshot {
@@ -147,48 +273,60 @@ impl CursorOverlayState {
 
     pub fn snapshot(&self) -> CursorOverlaySnapshot {
         let (snap, expired) = {
-            let mut guard = self.inner.lock().unwrap();
+            let mut guard = self.shared.inner.lock().unwrap();
             let expired = guard.expire_if_needed();
             (guard.snapshot.clone(), expired)
         };
-        if expired {
-            self.controller.apply_snapshot(&snap);
+        if let Some((hide_gen, hidden_snap)) = expired {
+            self.shared.sync_controller_for_generation(hide_gen, &hidden_snap);
         }
         snap
     }
 
     /// Recorded cursor mode transition sequence (oldest -> newest, bounded to 64).
     pub fn recent_modes(&self) -> Vec<CursorMode> {
-        let mut guard = self.inner.lock().unwrap();
-        let _ = guard.expire_if_needed();
-        guard.history.iter().copied().collect()
+        let (modes, expired) = {
+            let mut guard = self.shared.inner.lock().unwrap();
+            let expired = guard.expire_if_needed();
+            (guard.history.iter().copied().collect(), expired)
+        };
+        if let Some((hide_gen, hidden_snap)) = expired {
+            self.shared.sync_controller_for_generation(hide_gen, &hidden_snap);
+        }
+        modes
     }
 }
 
 /// Select the platform cursor overlay controller.
 ///
 /// Honors `LOCAL_OPERATOR_COMPUTER_HEADLESS=1` (and test builds) so automated
-/// tests NEVER create visible desktop windows.
+/// tests NEVER create visible desktop windows. On Linux (which has no visual
+/// compositor overlay renderer yet), always returns `LinuxCursorOverlayController`
+/// with `supports_visual_overlay() == false`.
 pub fn create_default_cursor_controller() -> Arc<dyn CursorOverlayController> {
-    if cfg!(test)
-        || std::env::var("LOCAL_OPERATOR_COMPUTER_HEADLESS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    {
-        return Arc::new(NoopCursorOverlayController);
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        Arc::new(win32_overlay::Win32CursorOverlayController::new())
-    }
     #[cfg(target_os = "linux")]
     {
-        Arc::new(linux_overlay::LinuxCursorOverlayController::new())
+        return Arc::new(linux_overlay::LinuxCursorOverlayController::new());
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+
+    #[cfg(not(target_os = "linux"))]
     {
-        Arc::new(NoopCursorOverlayController)
+        if cfg!(test)
+            || std::env::var("LOCAL_OPERATOR_COMPUTER_HEADLESS")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        {
+            return Arc::new(NoopCursorOverlayController);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            Arc::new(win32_overlay::Win32CursorOverlayController::new())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Arc::new(NoopCursorOverlayController)
+        }
     }
 }
 
@@ -257,23 +395,31 @@ mod win32_overlay {
     }
 
     impl CursorOverlayController for Win32CursorOverlayController {
-        fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot) {
-            if !snapshot.visible || snapshot.mode == CursorMode::Hidden {
-                if let Ok(guard) = self.slot.lock() {
-                    if let Some(ref existing) = *guard {
-                        unsafe {
-                            let _ = SetWindowPos(
-                                HWND(existing.hwnd as *mut _),
-                                HWND_TOPMOST,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE,
-                            );
-                        }
+        fn supports_visual_overlay(&self) -> bool {
+            true
+        }
+
+        fn hide(&self) {
+            if let Ok(guard) = self.slot.lock() {
+                if let Some(ref existing) = *guard {
+                    unsafe {
+                        let _ = SetWindowPos(
+                            HWND(existing.hwnd as *mut _),
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                        );
                     }
                 }
+            }
+        }
+
+        fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot) {
+            if !snapshot.visible || snapshot.mode == CursorMode::Hidden {
+                self.hide();
                 return;
             }
 
@@ -409,9 +555,19 @@ mod linux_overlay {
     }
 
     impl CursorOverlayController for LinuxCursorOverlayController {
+        fn supports_visual_overlay(&self) -> bool {
+            false
+        }
+
         fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot) {
             if let Ok(mut guard) = self.last_applied.lock() {
                 *guard = Some(snapshot.clone());
+            }
+        }
+
+        fn hide(&self) {
+            if let Ok(mut guard) = self.last_applied.lock() {
+                *guard = None;
             }
         }
     }
@@ -419,7 +575,43 @@ mod linux_overlay {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    struct RecordingCursorController {
+        supported: bool,
+        applied: Mutex<Vec<CursorOverlaySnapshot>>,
+        hide_calls: AtomicUsize,
+    }
+
+    impl RecordingCursorController {
+        fn new(supported: bool) -> Self {
+            Self {
+                supported,
+                applied: Mutex::new(Vec::new()),
+                hide_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn hides(&self) -> usize {
+            self.hide_calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl CursorOverlayController for RecordingCursorController {
+        fn supports_visual_overlay(&self) -> bool {
+            self.supported
+        }
+
+        fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot) {
+            self.applied.lock().unwrap().push(snapshot.clone());
+        }
+
+        fn hide(&self) {
+            self.hide_calls.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn cursor_overlay_state_applies_hides_and_expires_ttl() {
@@ -440,9 +632,116 @@ mod tests {
         assert_eq!(snap.x, Some(320.0));
         assert_eq!(snap.y, Some(180.0));
 
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(45));
         let expired = state.snapshot();
         assert_eq!(expired.mode, CursorMode::Hidden);
         assert!(!expired.visible);
+    }
+
+    #[test]
+    fn default_ttl_is_applied_when_omitted_on_visible_modes() {
+        let state = CursorOverlayState::new_headless();
+        let snap = state.present(CursorStateParams {
+            mode: CursorMode::Pointer,
+            x: Some(100.0),
+            y: Some(200.0),
+            display_id: None,
+            label: None,
+            ttl_ms: None,
+        });
+        assert_eq!(snap.ttl_ms, Some(DEFAULT_CURSOR_TTL_MS));
+        assert!(snap.visible);
+    }
+
+    #[test]
+    fn unsupported_controller_reports_not_supported_and_never_claims_visible() {
+        let state = CursorOverlayState::new(Arc::new(UnsupportedCursorOverlayController));
+        assert!(!state.is_supported());
+        let snap = state.present(CursorStateParams {
+            mode: CursorMode::Click,
+            x: Some(40.0),
+            y: Some(50.0),
+            display_id: None,
+            label: None,
+            ttl_ms: Some(200),
+        });
+        assert_eq!(snap.mode, CursorMode::Click);
+        assert!(!snap.visible, "unsupported controller must never report visible: true");
+    }
+
+    #[tokio::test]
+    async fn proactive_ttl_expiry_calls_controller_hide_without_snapshot_poll() {
+        let controller = Arc::new(RecordingCursorController::new(true));
+        let state = CursorOverlayState::new(controller.clone());
+
+        let snap = state.present(CursorStateParams {
+            mode: CursorMode::Click,
+            x: Some(320.0),
+            y: Some(180.0),
+            display_id: None,
+            label: Some("Click".to_string()),
+            ttl_ms: Some(30),
+        });
+        assert!(snap.visible);
+        assert_eq!(controller.hides(), 0);
+
+        // Wait past TTL WITHOUT calling state.snapshot() — proactive timer MUST call controller.hide().
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        assert_eq!(
+            controller.hides(),
+            1,
+            "proactive expiry timer must invoke controller.hide() without any snapshot() poll"
+        );
+
+        // Calling snapshot() afterward must observe hidden state and NOT double-hide.
+        let after = state.snapshot();
+        assert_eq!(after.mode, CursorMode::Hidden);
+        assert!(!after.visible);
+        assert_eq!(controller.hides(), 1);
+    }
+
+    #[tokio::test]
+    async fn newer_present_bumps_generation_so_earlier_timer_does_not_hide_newer_cursor() {
+        let controller = Arc::new(RecordingCursorController::new(true));
+        let state = CursorOverlayState::new(controller.clone());
+
+        // First presentation with short 45 ms TTL (generation 1).
+        state.present(CursorStateParams {
+            mode: CursorMode::Click,
+            x: Some(100.0),
+            y: Some(100.0),
+            display_id: None,
+            label: None,
+            ttl_ms: Some(45),
+        });
+
+        // Supersede with a newer presentation after 15 ms (generation 2, 220 ms TTL).
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        state.present(CursorStateParams {
+            mode: CursorMode::Hover,
+            x: Some(420.0),
+            y: Some(260.0),
+            display_id: None,
+            label: Some("Next".to_string()),
+            ttl_ms: Some(220),
+        });
+
+        // Wait until generation 1's 45 ms timer has definitely elapsed (total ~85 ms),
+        // while generation 2's 220 ms timer is still active.
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        assert_eq!(
+            controller.hides(),
+            0,
+            "earlier TTL timer must NOT hide a newer cursor generation"
+        );
+        let mid = state.snapshot();
+        assert_eq!(mid.mode, CursorMode::Hover);
+        assert!(mid.visible);
+        assert_eq!(mid.x, Some(420.0));
+
+        // Wait past generation 2's TTL -> now it MUST proactively hide once.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(controller.hides(), 1);
+        assert_eq!(state.snapshot().mode, CursorMode::Hidden);
     }
 }

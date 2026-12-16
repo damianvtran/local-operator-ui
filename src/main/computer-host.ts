@@ -101,6 +101,75 @@ const PLACEHOLDER_BINDING_IDS = new Set([
 	"hud",
 ]);
 
+const VOICE_METRIC_KEYS = [
+	"onset_detect_ms",
+	"eos_detect_ms",
+	"trim_saved_ms",
+	"queue_wait_ms",
+	"audio_duration_ms",
+] as const;
+
+/**
+ * Project ONLY allowlisted finite numeric latency fields from wire `voice_metrics`.
+ * Drops all unknown, non-numeric, NaN/Infinity, string, or nested object fields so
+ * telemetry logs, snapshots, and hooks can never carry transcript/audio/secret text.
+ */
+export function sanitizeVoiceMetrics(
+	raw: unknown,
+): ComputerVoiceLatencyMetrics | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return null;
+	}
+	const source = raw as Record<string, unknown>;
+	const projected: ComputerVoiceLatencyMetrics = {};
+	let hasAny = false;
+	for (const key of VOICE_METRIC_KEYS) {
+		const value = source[key];
+		if (typeof value === "number" && Number.isFinite(value)) {
+			projected[key] = value;
+			hasAny = true;
+		}
+	}
+	return hasAny ? projected : null;
+}
+
+/**
+ * Return a safe, token-free short error reason for main-process diagnostics.
+ * Never logs raw thrown Error objects or messages that might include URLs,
+ * headers, or bearer tokens.
+ */
+function safeErrorReason(error: unknown): string {
+	if (error instanceof Error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		const name = error.name || "Error";
+		return code ? `${name}(${String(code)})` : name;
+	}
+	return "unknown_error";
+}
+
+function isLegacyWaitMsRejection(res: {
+	ok: false;
+	code: string;
+	message: string;
+	httpStatus?: number;
+}): boolean {
+	const code = res.code.toLowerCase();
+	if (code === "invalid_params" || code === "bad_request") {
+		return true;
+	}
+	if (res.httpStatus === 400) {
+		const msg = res.message.toLowerCase();
+		return (
+			msg.includes("wait_ms") ||
+			msg.includes("unknown field") ||
+			msg.includes("unknown_field") ||
+			msg.includes("unexpected") ||
+			msg.includes("invalid")
+		);
+	}
+	return false;
+}
+
 function isPlaceholderBindingId(bindingId: string): boolean {
 	const trimmed = bindingId.trim();
 	return (
@@ -1000,6 +1069,8 @@ export class ComputerHostManager {
 	private directPollAbortController: AbortController | null = null;
 	private directPollRunning = false;
 	private consecutiveFastEmptyPolls = 0;
+	private legacyDirectEventsNoWaitMs = false;
+	private legacyDirectEventsInstanceId: string | null = null;
 	private lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
 	private lastVoicePrewarmAtMs = 0;
 	private lastVoiceDispatchMetrics: ComputerVoiceDispatchMetrics | null = null;
@@ -1163,6 +1234,8 @@ export class ComputerHostManager {
 		if (ready) {
 			this.lastDirectEventSeq = 0;
 			this.ackedDirectEventSeq = 0;
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = this.ownedInstanceId;
 			this.startHealthMonitor();
 			if (launched.mode === "launchservices") {
 				this.startPidWatch();
@@ -1419,6 +1492,8 @@ export class ComputerHostManager {
 		this.child = null;
 		this.ownedPid = null;
 		this.ownedInstanceId = null;
+		this.legacyDirectEventsNoWaitMs = false;
+		this.legacyDirectEventsInstanceId = null;
 		this.bindingSessions.clear();
 		this.pendingBinds.clear();
 		this.stopDirectEventPoller();
@@ -1772,7 +1847,8 @@ export class ComputerHostManager {
 			signal?: AbortSignal;
 		},
 	): Promise<
-		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
+		| { ok: true; result: TResult }
+		| { ok: false; code: string; message: string; httpStatus?: number }
 	> {
 		const record = readHostDiscoveryRecord(this.env);
 		if (!record) {
@@ -1829,7 +1905,7 @@ export class ComputerHostManager {
 					signal,
 				},
 			);
-			const payload = (await res.json()) as {
+			const payload = (await res.json().catch(() => ({}))) as {
 				ok?: boolean;
 				result?: TResult;
 				error?: { code?: string; message?: string };
@@ -1842,6 +1918,7 @@ export class ComputerHostManager {
 				code: payload.error?.code ?? "internal_error",
 				message:
 					payload.error?.message ?? `Companion returned HTTP ${res.status}`, // i18n: ignore main-process diagnostic, renderer keys copy on code
+				httpStatus: res.status,
 			};
 		} catch (error) {
 			if (options.signal?.aborted) {
@@ -1869,7 +1946,8 @@ export class ComputerHostManager {
 		sessionId = "desktop-ui",
 		options?: { timeoutMs?: number; signal?: AbortSignal },
 	): Promise<
-		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
+		| { ok: true; result: TResult }
+		| { ok: false; code: string; message: string; httpStatus?: number }
 	> {
 		return await this.postCompanionRpc<TResult>(endpoint, params, {
 			sessionId,
@@ -1949,17 +2027,19 @@ export class ComputerHostManager {
 
 	/**
 	 * Approval Card -> Drag-to-Settings follow-through:
-	 * 1. Calls backend `POST /v1/desktop/computer/permissions/approve-and-guide`
-	 *    when the backend relay is available (granting per-app policy approval and
-	 *    triggering the companion Drag-to-Settings guide for the first missing OS
-	 *    permission). Hard deny-list / policy HTTP 4xx refusals (e.g. 403
-	 *    `hard_denied_surface`) pass straight through without falling back.
-	 * 2. When the backend returns `guide_opened: false` while `missing_permissions`
-	 *    is non-empty, or when the backend relay is unavailable during standalone
-	 *    testing, falls back directly to `openPermissionsGuide` on the managed
-	 *    companion.
-	 * 3. Calls `refreshStatus()` immediately so the renderer reflects live OS
-	 *    permission transitions.
+	 * 1. App approval failure (`appId` provided, backend unavailable / 4xx / 5xx /
+	 *    network error / malformed 2xx JSON / `approved !== true`): returns an
+	 *    explicit error (`errorCode`, `errorMessage`, `guideOpened: false`,
+	 *    `ready: false`) and NEVER falls through to standalone OS setup or opens
+	 *    the settings guide.
+	 * 2. App approval succeeded (`approved === true`, or backend-managed OS-only
+	 *    request): if `missingPermissions` is non-empty and backend returned
+	 *    `guide_opened: false`, falls back to `openPermissionsGuide(firstMissing)`
+	 *    on the managed companion and refreshes status.
+	 * 3. OS-only standalone setup (`appId == null`, no backend relay): inspects
+	 *    companion permissions directly and opens the guide for the first missing
+	 *    permission; returns explicit `companion_unavailable` or `guide_failed`
+	 *    when offline or guide opening fails.
 	 */
 	async approveAndGuidePermissions(
 		req: ComputerApproveAndGuideRequest = {},
@@ -1993,11 +2073,61 @@ export class ComputerHostManager {
 		): ComputerPermissionName[] =>
 			requiredPermissions.filter((perm) => perms?.[perm] !== "granted");
 
+		const readLivePermissions = async (): Promise<{
+			running: boolean;
+			permissions: Partial<ComputerPermissionsSnapshot>;
+			missingPermissions: ComputerPermissionName[];
+		}> => {
+			const status = await this.refreshStatus().catch(() => this.lastStatus);
+			const permissions: Partial<ComputerPermissionsSnapshot> =
+				status.permissions ? { ...status.permissions } : {};
+			return {
+				running: status.running,
+				permissions,
+				missingPermissions: computeMissing(status.permissions),
+			};
+		};
+
+		const makeFailure = (params: {
+			status?: number;
+			errorCode: string;
+			errorMessage: string;
+			permissions?: Partial<ComputerPermissionsSnapshot>;
+			missingPermissions?: ComputerPermissionName[];
+		}): ComputerApproveAndGuideResponse => ({
+			approved: false,
+			appId,
+			missingPermissions: params.missingPermissions ?? [],
+			permissions: params.permissions ?? {},
+			guideOpened: false,
+			guidePermission: null,
+			ready: false,
+			...(typeof params.status === "number" ? { status: params.status } : {}),
+			errorCode: params.errorCode,
+			errorMessage: params.errorMessage,
+			message: params.errorMessage,
+		});
+
 		const relay = this.getBackendRelay?.();
-		if (relay?.url && relay.token) {
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+
+		// Mode 1a: App approval requested without a backend relay -> fail explicitly,
+		// never falling through into standalone OS setup or opening the guide.
+		if (appId && !hasBackendRelay) {
+			const live = await readLivePermissions();
+			return makeFailure({
+				errorCode: "backend_unavailable",
+				errorMessage: "Local Operator backend is unavailable for app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
+		}
+
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/approve-and-guide`;
+			let res: Response;
 			try {
-				const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/approve-and-guide`;
-				const res = await this.fetchImpl(endpoint, {
+				res = await this.fetchImpl(endpoint, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
@@ -2011,149 +2141,223 @@ export class ComputerHostManager {
 					}),
 					signal: AbortSignal.timeout(10_000),
 				});
-
-				const body = (await res.json().catch(() => ({}))) as {
-					result?: Record<string, unknown>;
-					detail?: { code?: string; message?: string } | string;
-					approved?: boolean;
-					app_id?: string | null;
-					missing_permissions?: string[];
-					permissions?: Partial<ComputerPermissionsSnapshot>;
-					guide_opened?: boolean;
-					guide_permission?: string | null;
-					ready?: boolean;
-				};
-
-				// Strictly pass through 4xx refusals (e.g. 403 hard_denied_surface)
-				// without opening the permission guide or claiming approval.
-				if (res.status >= 400 && res.status < 500) {
-					const detailObj =
-						typeof body.detail === "object" && body.detail !== null
-							? body.detail
-							: null;
-					return {
-						approved: false,
-						appId,
-						missingPermissions: [],
-						permissions: {},
-						guideOpened: false,
-						guidePermission: null,
-						ready: false,
-						status: res.status,
-						errorCode: detailObj?.code ?? `http_${res.status}`,
-						message:
-							detailObj?.message ??
-							(typeof body.detail === "string"
-								? body.detail
-								: `Backend refused computer permission approval (${res.status})`), // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-					};
-				}
-
-				if (res.ok) {
-					const data = (
-						body.result && typeof body.result === "object" ? body.result : body
-					) as {
-						approved?: boolean;
-						app_id?: string | null;
-						missing_permissions?: unknown[];
-						permissions?: Partial<ComputerPermissionsSnapshot>;
-						guide_opened?: boolean;
-						guide_permission?: unknown;
-						ready?: boolean;
-					};
-					const approved = Boolean(data.approved);
-					const resolvedAppId =
-						typeof data.app_id === "string" ? data.app_id : appId;
-					let permissions: Partial<ComputerPermissionsSnapshot> =
-						data.permissions && typeof data.permissions === "object"
-							? { ...data.permissions }
-							: {};
-					let missingPermissions: ComputerPermissionName[] = Array.isArray(
-						data.missing_permissions,
-					)
-						? data.missing_permissions.filter(
-								(item): item is ComputerPermissionName =>
-									typeof item === "string" &&
-									VALID_PERMISSION_NAMES.has(item as ComputerPermissionName),
-							)
-						: computeMissing(permissions);
-					let guideOpened = Boolean(data.guide_opened);
-					let guidePermission: ComputerPermissionName | null =
-						typeof data.guide_permission === "string" &&
-						VALID_PERMISSION_NAMES.has(
-							data.guide_permission as ComputerPermissionName,
-						)
-							? (data.guide_permission as ComputerPermissionName)
-							: null;
-
-					if (!guideOpened && missingPermissions.length > 0) {
-						const firstMissing = missingPermissions[0];
-						const guide = await this.openPermissionsGuide({
-							permission: firstMissing,
-							open: true,
-						}).catch(() => null);
-						if (guide?.opened) {
-							guideOpened = true;
-							guidePermission = firstMissing;
-						}
-					}
-
-					const refreshed = await this.refreshStatus().catch(() => null);
-					if (refreshed?.running && refreshed.permissions) {
-						permissions = { ...refreshed.permissions };
-						missingPermissions = computeMissing(refreshed.permissions);
-					}
-					const ready =
-						missingPermissions.length === 0 &&
-						(Boolean(data.ready) || (appId ? approved : true));
-
-					return {
-						approved,
-						appId: resolvedAppId,
-						missingPermissions,
-						permissions,
-						guideOpened,
-						guidePermission,
-						ready,
-					};
-				}
 			} catch (error) {
 				this.log.warn(
-					`[computer] backend approve-and-guide failed, falling back to companion guide: ${String(error)}`,
+					`[computer] approve-and-guide backend request failed (${safeErrorReason(error)})`,
 				);
+				const live = await readLivePermissions();
+				return makeFailure({
+					errorCode: "backend_unreachable",
+					errorMessage:
+						"Could not reach Local Operator backend for computer permission approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
 			}
+
+			let parsedBody: unknown = null;
+			let jsonValid = false;
+			try {
+				parsedBody = await res.json();
+				jsonValid =
+					parsedBody !== null &&
+					typeof parsedBody === "object" &&
+					!Array.isArray(parsedBody);
+			} catch {
+				jsonValid = false;
+			}
+			const body = (jsonValid ? parsedBody : {}) as {
+				result?: unknown;
+				detail?: { code?: string; message?: string } | string;
+				approved?: unknown;
+				app_id?: unknown;
+				missing_permissions?: unknown;
+				permissions?: unknown;
+				guide_opened?: unknown;
+				guide_permission?: unknown;
+				ready?: unknown;
+			};
+
+			// Mode 1b: Pass through ALL 4xx and 5xx backend failures explicitly
+			// without opening the permission guide or claiming approval.
+			if (!res.ok) {
+				const detailObj =
+					typeof body.detail === "object" &&
+					body.detail !== null &&
+					!Array.isArray(body.detail)
+						? body.detail
+						: null;
+				const errorCode =
+					typeof detailObj?.code === "string" && detailObj.code.trim()
+						? detailObj.code.trim()
+						: `http_${res.status}`;
+				const errorMessage =
+					typeof detailObj?.message === "string" && detailObj.message.trim()
+						? detailObj.message.trim()
+						: typeof body.detail === "string" && body.detail.trim()
+							? body.detail.trim()
+							: `Backend refused computer permission approval (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode,
+					errorMessage,
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			// Mode 1c: Reject malformed or schema-invalid 2xx responses explicitly.
+			const unwrapped = (
+				body.result &&
+				typeof body.result === "object" &&
+				!Array.isArray(body.result)
+					? body.result
+					: body
+			) as Record<string, unknown>;
+			if (!jsonValid || typeof unwrapped.approved !== "boolean") {
+				this.log.warn(
+					`[computer] approve-and-guide returned invalid 2xx payload (status=${res.status})`,
+				);
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode: "invalid_backend_response",
+					errorMessage:
+						"Local Operator backend returned an invalid approval response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			const approved = unwrapped.approved;
+			// If app approval was requested, backend MUST confirm `approved === true`.
+			if (appId && !approved) {
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode: "approval_not_granted",
+					errorMessage: "Backend did not confirm app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			const resolvedAppId =
+				typeof unwrapped.app_id === "string" ? unwrapped.app_id : appId;
+			let permissions: Partial<ComputerPermissionsSnapshot> =
+				unwrapped.permissions &&
+				typeof unwrapped.permissions === "object" &&
+				!Array.isArray(unwrapped.permissions)
+					? {
+							...(unwrapped.permissions as Partial<ComputerPermissionsSnapshot>),
+						}
+					: {};
+			let missingPermissions: ComputerPermissionName[] = Array.isArray(
+				unwrapped.missing_permissions,
+			)
+				? unwrapped.missing_permissions.filter(
+						(item): item is ComputerPermissionName =>
+							typeof item === "string" &&
+							VALID_PERMISSION_NAMES.has(item as ComputerPermissionName),
+					)
+				: computeMissing(permissions);
+			let guideOpened = Boolean(unwrapped.guide_opened);
+			let guidePermission: ComputerPermissionName | null =
+				typeof unwrapped.guide_permission === "string" &&
+				VALID_PERMISSION_NAMES.has(
+					unwrapped.guide_permission as ComputerPermissionName,
+				)
+					? (unwrapped.guide_permission as ComputerPermissionName)
+					: null;
+
+			// Mode 2: App approval succeeded (or backend OS-only request), OS
+			// permissions are still missing, and backend did not open the guide ->
+			// fall back to opening the guide directly on the managed companion.
+			if (!guideOpened && missingPermissions.length > 0) {
+				const firstMissing = missingPermissions[0];
+				const guide = await this.openPermissionsGuide({
+					permission: firstMissing,
+					open: true,
+				}).catch(() => null);
+				if (guide?.opened) {
+					guideOpened = true;
+					guidePermission = firstMissing;
+				}
+			}
+
+			const refreshed = await this.refreshStatus().catch(() => null);
+			if (refreshed?.running && refreshed.permissions) {
+				permissions = { ...refreshed.permissions };
+				missingPermissions = computeMissing(refreshed.permissions);
+			}
+			const ready =
+				missingPermissions.length === 0 &&
+				(Boolean(unwrapped.ready) ||
+					(appId ? approved : Boolean(refreshed?.running)));
+
+			return {
+				approved,
+				appId: resolvedAppId,
+				missingPermissions,
+				permissions,
+				guideOpened,
+				guidePermission,
+				ready,
+				errorCode: null,
+				errorMessage: null,
+			};
 		}
 
-		// Standalone / backend-unavailable fallback: inspect companion permissions directly
-		// and open the Drag-to-Settings guide for the first missing permission.
-		const currentStatus = await this.refreshStatus().catch(
-			() => this.lastStatus,
-		);
-		const permissions: Partial<ComputerPermissionsSnapshot> =
-			currentStatus.permissions ? { ...currentStatus.permissions } : {};
-		const missingPermissions = computeMissing(currentStatus.permissions);
-		let guideOpened = false;
-		let guidePermission: ComputerPermissionName | null = null;
-		if (missingPermissions.length > 0) {
-			const firstMissing = missingPermissions[0];
-			const guide = await this.openPermissionsGuide({
-				permission: firstMissing,
-				open: true,
-			}).catch(() => null);
-			if (guide?.opened) {
-				guideOpened = true;
-				guidePermission = firstMissing;
-			}
-			await this.refreshStatus().catch(() => null);
+		// Mode 3: OS-only standalone setup (`appId == null`, no backend relay) —
+		// inspect companion permissions directly and open the guide if missing.
+		const live = await readLivePermissions();
+		if (!live.running) {
+			return makeFailure({
+				errorCode: "companion_unavailable",
+				errorMessage: "Local Operator Computer companion is not running.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
 		}
+		if (live.missingPermissions.length === 0) {
+			return {
+				approved: false,
+				appId: null,
+				missingPermissions: [],
+				permissions: live.permissions,
+				guideOpened: false,
+				guidePermission: null,
+				ready: true,
+				errorCode: null,
+				errorMessage: null,
+			};
+		}
+
+		const firstMissing = live.missingPermissions[0];
+		const guide = await this.openPermissionsGuide({
+			permission: firstMissing,
+			open: true,
+		}).catch(() => null);
+		if (!guide?.opened) {
+			return makeFailure({
+				errorCode: "guide_failed",
+				errorMessage: "Could not open System Settings permissions guide.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
+		}
+		await this.refreshStatus().catch(() => null);
 		return {
 			approved: false,
-			appId,
-			missingPermissions,
-			permissions,
-			guideOpened,
-			guidePermission,
-			ready: !appId && currentStatus.running && missingPermissions.length === 0,
+			appId: null,
+			missingPermissions: live.missingPermissions,
+			permissions: live.permissions,
+			guideOpened: true,
+			guidePermission: firstMissing,
+			ready: false,
+			errorCode: null,
+			errorMessage: null,
 		};
 	}
 
@@ -2354,31 +2558,52 @@ export class ComputerHostManager {
 		if (!this.ownedInstanceId || this.directPollRunning) {
 			return false;
 		}
+		if (this.legacyDirectEventsInstanceId !== this.ownedInstanceId) {
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = this.ownedInstanceId;
+		}
 		this.directPollRunning = true;
 		const pollController = new AbortController();
 		this.directPollAbortController = pollController;
 		const clampedWaitMs = Math.max(0, Math.min(30_000, Math.round(waitMs)));
 		const startedAt = performance.now();
 		try {
-			const res = await this.postDirectControl<{
+			const baseParams = {
+				after_seq: this.lastDirectEventSeq,
+				ack_seq: this.ackedDirectEventSeq,
+			};
+			const sendWaitMs = !this.legacyDirectEventsNoWaitMs;
+			let res = await this.postDirectControl<{
 				events: ComputerDirectEvent[];
 				latest_seq: number;
 			}>(
 				"/direct/events",
-				{
-					after_seq: this.lastDirectEventSeq,
-					ack_seq: this.ackedDirectEventSeq,
-					wait_ms: clampedWaitMs,
-				},
+				sendWaitMs ? { ...baseParams, wait_ms: clampedWaitMs } : baseParams,
 				"desktop-ui",
 				{
-					timeoutMs: Math.max(
-						DIRECT_LONG_POLL_HTTP_TIMEOUT_MS,
-						clampedWaitMs + 5_000,
-					),
+					timeoutMs: sendWaitMs
+						? Math.max(DIRECT_LONG_POLL_HTTP_TIMEOUT_MS, clampedWaitMs + 5_000)
+						: 5_000,
 					signal: pollController.signal,
 				},
 			);
+			// Strict legacy proto-1 companions reject unknown `wait_ms` with
+			// `invalid_params` / HTTP 400. Downgrade for this companion instance and
+			// retry immediately once without `wait_ms` so pending events are never lost.
+			if (!res.ok && sendWaitMs && isLegacyWaitMsRejection(res)) {
+				const retryRes = await this.postDirectControl<{
+					events: ComputerDirectEvent[];
+					latest_seq: number;
+				}>("/direct/events", baseParams, "desktop-ui", {
+					timeoutMs: 5_000,
+					signal: pollController.signal,
+				});
+				if (retryRes.ok) {
+					this.legacyDirectEventsNoWaitMs = true;
+					this.legacyDirectEventsInstanceId = this.ownedInstanceId;
+				}
+				res = retryRes;
+			}
 			const receivedAtMs = Date.now();
 			const elapsedMs = performance.now() - startedAt;
 			if (!res.ok || !Array.isArray(res.result.events)) {
@@ -2396,7 +2621,12 @@ export class ComputerHostManager {
 				) {
 					this.lastDirectEventSeq = res.result.latest_seq;
 				}
-				if (clampedWaitMs > 0 && elapsedMs < LEGACY_FAST_EMPTY_THRESHOLD_MS) {
+				if (this.legacyDirectEventsNoWaitMs) {
+					this.lastDirectPollDelayMs = DIRECT_POLL_IDLE_MS;
+				} else if (
+					clampedWaitMs > 0 &&
+					elapsedMs < LEGACY_FAST_EMPTY_THRESHOLD_MS
+				) {
 					this.consecutiveFastEmptyPolls += 1;
 					this.lastDirectPollDelayMs =
 						this.consecutiveFastEmptyPolls >= LEGACY_FAST_EMPTY_STREAK_LIMIT
@@ -2409,7 +2639,9 @@ export class ComputerHostManager {
 				return false;
 			}
 			this.consecutiveFastEmptyPolls = 0;
-			this.lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
+			this.lastDirectPollDelayMs = this.legacyDirectEventsNoWaitMs
+				? DIRECT_POLL_IDLE_MS
+				: DIRECT_POLL_REARM_MS;
 			for (const ev of events) {
 				if (typeof ev.seq === "number" && ev.seq > this.lastDirectEventSeq) {
 					this.lastDirectEventSeq = ev.seq;
@@ -2418,7 +2650,7 @@ export class ComputerHostManager {
 					await this.handleDirectEvent(ev, receivedAtMs);
 				} catch (error) {
 					this.log.warn(
-						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${String(error)}`,
+						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${safeErrorReason(error)}`,
 					);
 				}
 				if (typeof ev.seq === "number" && ev.seq > this.ackedDirectEventSeq) {
@@ -2435,9 +2667,12 @@ export class ComputerHostManager {
 	}
 
 	/**
-	 * Lightweight, non-blocking, debounced (at most once per 10 s) STT/voice route
-	 * pre-warm triggered on `voice_onset` so loopback/upstream pools are hot before
-	 * end-of-speech arrives.
+	 * Lightweight, non-blocking, debounced (at most once per 10 s) loopback
+	 * keep-alive & desktop voice route pre-warm triggered on `voice_onset`.
+	 * Calls the real `GET /v1/desktop/voice` route (`desktop_voice.py`); this
+	 * warms the local loopback HTTP connection pool and backend route only —
+	 * upstream STT provider sockets are intentionally not called by
+	 * `/v1/desktop/voice`.
 	 */
 	private triggerVoicePrewarm(): void {
 		const now = Date.now();
@@ -2449,7 +2684,7 @@ export class ComputerHostManager {
 			return;
 		}
 		this.lastVoicePrewarmAtMs = now;
-		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice/status`;
+		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 		void this.fetchImpl(endpoint, {
 			method: "GET",
 			headers: {
@@ -2462,22 +2697,37 @@ export class ComputerHostManager {
 				await res.arrayBuffer().catch(() => {});
 			})
 			.catch(() => {
-				// Best-effort connection pre-warm; never disrupts active voice turns.
+				// Best-effort loopback connection pre-warm; never disrupts active voice turns.
 			});
 	}
 
 	private recordVoiceMetrics(metrics: ComputerVoiceDispatchMetrics): void {
-		this.lastVoiceDispatchMetrics = metrics;
+		const safeMetrics: ComputerVoiceDispatchMetrics = {
+			seq: Number.isFinite(metrics.seq) ? metrics.seq : 0,
+			kind: metrics.kind,
+			queueToHostMs:
+				typeof metrics.queueToHostMs === "number" &&
+				Number.isFinite(metrics.queueToHostMs)
+					? metrics.queueToHostMs
+					: null,
+			hostToDispatchMs:
+				typeof metrics.hostToDispatchMs === "number" &&
+				Number.isFinite(metrics.hostToDispatchMs)
+					? metrics.hostToDispatchMs
+					: null,
+			voiceMetrics: sanitizeVoiceMetrics(metrics.voiceMetrics),
+		};
+		this.lastVoiceDispatchMetrics = safeMetrics;
 		this.log.info(
-			`[computer] ${metrics.kind} latency ${JSON.stringify({
-				seq: metrics.seq,
-				queueToHostMs: metrics.queueToHostMs,
-				hostToDispatchMs: metrics.hostToDispatchMs,
-				voiceMetrics: metrics.voiceMetrics,
+			`[computer] ${safeMetrics.kind} latency ${JSON.stringify({
+				seq: safeMetrics.seq,
+				queueToHostMs: safeMetrics.queueToHostMs,
+				hostToDispatchMs: safeMetrics.hostToDispatchMs,
+				voiceMetrics: safeMetrics.voiceMetrics,
 			})}`,
 		);
 		try {
-			this.onVoiceMetrics?.(metrics);
+			this.onVoiceMetrics?.(safeMetrics);
 		} catch {
 			// Telemetry hook failures never affect voice execution.
 		}
@@ -3075,7 +3325,7 @@ export class ComputerHostManager {
 					kind: "voice_onset",
 					queueToHostMs,
 					hostToDispatchMs: Math.max(0, Date.now() - receivedAtMs),
-					voiceMetrics: event.voice_metrics ?? null,
+					voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
 				});
 				return;
 			}
@@ -3169,7 +3419,7 @@ export class ComputerHostManager {
 						kind: "voice_utterance",
 						queueToHostMs,
 						hostToDispatchMs,
-						voiceMetrics: event.voice_metrics ?? null,
+						voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
 					});
 					const relayRes = await this.relayVoiceUtterance(
 						{
@@ -3504,6 +3754,8 @@ export class ComputerHostManager {
 			this.child = null;
 			this.ownedPid = null;
 			this.ownedInstanceId = null;
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = null;
 
 			if (child) {
 				const alreadyExited =

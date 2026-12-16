@@ -815,8 +815,6 @@ pub struct StatusResult {
     pub active_lease: Option<LeaseInfo>,
     pub listening: bool,
     pub capture_tier: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor_state: Option<CursorOverlaySnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -557,7 +557,6 @@ async fn dispatch_post(
                 active_lease,
                 listening,
                 capture_tier,
-                cursor_state: Some(state.cursor.snapshot()),
             };
             json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
         }
@@ -588,11 +587,12 @@ async fn dispatch_post(
                     empty_details(),
                 );
             }
+            let supported = state.cursor.is_supported();
             let snap = state.cursor.apply(params);
             let result = CursorStateResult {
-                supported: true,
+                supported,
                 mode: snap.mode,
-                visible: snap.visible,
+                visible: supported && snap.visible,
                 x: snap.x,
                 y: snap.y,
                 display_id: snap.display_id,

@@ -111,8 +111,21 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
         lock.lock()
         if enabled, audioEngine != nil {
-            activeBindingId = bindingId
+            var wasInSpeech = false
+            var stateCb: SpeechStateCallback?
+            if activeBindingId != bindingId {
+                // Wipe pre-roll ring buffer, pending onset frames, residual samples, and active
+                // speech state under lock before switching sessions so zero audio from the prior
+                // binding can leak into the new binding's first utterance.
+                let (_, previousInSpeech) = vadEngine.transitionBinding(to: bindingId)
+                wasInSpeech = previousInSpeech
+                stateCb = onSpeechStateChanged
+                activeBindingId = bindingId
+            }
             lock.unlock()
+            if wasInSpeech {
+                stateCb?(false)
+            }
             return
         }
         lock.unlock()
@@ -152,6 +165,7 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         fallbackInt16Scratch.removeAll(keepingCapacity: true)
         fallbackInt16Scratch.reserveCapacity(Int(initialOutCapacity))
         vadEngine.reset()
+        vadEngine.transitionBinding(to: bindingId)
         lock.unlock()
 
         inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: hardwareFormat) { [weak self] buffer, _ in
@@ -189,6 +203,7 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         enabled = false
         activeBindingId = nil
         vadEngine.reset()
+        vadEngine.clearBinding()
         reusableOutputBuffer = nil
         fallbackInt16Scratch.removeAll(keepingCapacity: false)
         let stateCb = onSpeechStateChanged

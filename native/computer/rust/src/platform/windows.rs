@@ -1204,6 +1204,7 @@ impl ComputerBackend for WindowsBackend {
                 "permissions_guide".to_string(),
                 "hud".to_string(),
                 "voice".to_string(),
+                "cursor".to_string(),
             ],
             permissions: PermissionsSnapshot {
                 accessibility: PermissionState::Granted,

@@ -12317,8 +12317,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "1bb02ddc047301e10e6aed513b99c623798f360b3c1469666573476087b0bd8d",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "44b87e85e8af3ad2d3a786772f59ab11aa478a17dfa1fd5d6e95545e20e51161",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -12327,23 +12327,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "9ab04b8e12ef-computer-es",
+					"instance": "321965afc4a0-computer-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-es.json",
-					"receipt_sha256": "c512d59b5bccf8c40db45c31a1b534035ffbaad3a2e760691d0c47613052e4ec",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+					"receipt": "i18n/receipts/321965afc4a0-computer-es.json",
+					"receipt_sha256": "1125e527cb5918ec318a70ed647b8d5766ddfa6c5c61536f5f970368182b80c0",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "1bb02ddc047301e10e6aed513b99c623798f360b3c1469666573476087b0bd8d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "9ab04b8e12ef-computer-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-es.json",
+							"receipt_sha256": "c512d59b5bccf8c40db45c31a1b534035ffbaad3a2e760691d0c47613052e4ec",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -34401,8 +34427,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "a10dccdad67b15337142a3e0d38d05d89d71b36b7fc69c43e0118d6f74b9fe88",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "20ab52840794cca0dbb85dd6c3643434902e4471df31d5ff624e63b6f71cd996",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -34411,23 +34437,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "9ab04b8e12ef-computer-fr",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
+					"result": "clean-with-findings",
+					"instance": "321965afc4a0-computer-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-fr.json",
-					"receipt_sha256": "0329ffa6cf4bf31266bd147756519a5dcb24beb9427733767c7872bd54797762",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+					"receipt": "i18n/receipts/321965afc4a0-computer-fr.json",
+					"receipt_sha256": "120c1e49895433c3cf9cb9bf96d90daf31285e9429daf361a046900aed89d0f2",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Two minor badge agreement suggestions; U+2019 verified."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "a10dccdad67b15337142a3e0d38d05d89d71b36b7fc69c43e0118d6f74b9fe88",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "9ab04b8e12ef-computer-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-fr.json",
+							"receipt_sha256": "0329ffa6cf4bf31266bd147756519a5dcb24beb9427733767c7872bd54797762",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -56621,8 +56673,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "04558467cf68e9497b6be3521bead5de30af22c098929fd1996125a6d38367f2",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "1b1726ff61e4f8d14ef0cef7d8265b0f36b3ad7fd57467163bb10868c587d7f0",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -56631,23 +56683,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
-					"result": "clean-with-findings",
-					"instance": "9ab04b8e12ef-computer-hi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "321965afc4a0-computer-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-hi.json",
-					"receipt_sha256": "50f033b370b4bfb8aa2effdbef10608ac5eed8dbf4952cd25802909caf1356f5",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): adjacent सेटिंग्स vs सिस्टम सेटिंग्ज़ nukta drift in waiting banner noted."
+					"receipt": "i18n/receipts/321965afc4a0-computer-hi.json",
+					"receipt_sha256": "8a24d5dec45ce66c1249e979bd4c14114226c1ca74492ea7f49142de08ca8a83",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "04558467cf68e9497b6be3521bead5de30af22c098929fd1996125a6d38367f2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean-with-findings",
+							"instance": "9ab04b8e12ef-computer-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-hi.json",
+							"receipt_sha256": "50f033b370b4bfb8aa2effdbef10608ac5eed8dbf4952cd25802909caf1356f5",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): adjacent सेटिंग्स vs सिस्टम सेटिंग्ज़ nukta drift in waiting banner noted."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -78483,8 +78561,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "b502376a2d68cd04f76f6f8d124ef682cb599f869eee9808dfe2b9261f5ac21e",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "72affb1d06c79943f2a52c2cac57fb818187daa624256f817cc1516047cc9346",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -78493,23 +78571,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "9ab04b8e12ef-computer-ru",
+					"instance": "321965afc4a0-computer-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-ru.json",
-					"receipt_sha256": "da21ee2fc41a42c702ea5c1875fed381ce82772714034ace1f15de2bea425320",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+					"receipt": "i18n/receipts/321965afc4a0-computer-ru.json",
+					"receipt_sha256": "c0aac319633fbd9553fe1affc4ccd7163d11187480cac11929c83434f4bf66db",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "b502376a2d68cd04f76f6f8d124ef682cb599f869eee9808dfe2b9261f5ac21e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "9ab04b8e12ef-computer-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-ru.json",
+							"receipt_sha256": "da21ee2fc41a42c702ea5c1875fed381ce82772714034ace1f15de2bea425320",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -100524,8 +100628,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "0adcab662908a70087d022e2f643484869c1aa84324440d2321cf6e5d15dbb09",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "abd2d84b1e80eb1025e4deb0f6d984e7ff6b403e436740fc36db24909ce4f903",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -100534,23 +100638,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "9ab04b8e12ef-computer-ur",
+					"instance": "321965afc4a0-computer-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-ur.json",
-					"receipt_sha256": "2a46e054d09e5949923020ba578b97c95f90c69bed645c915852b01ba7c1f672",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, RTL/NFC/bidi cleanliness, glossary & style guide verified."
+					"receipt": "i18n/receipts/321965afc4a0-computer-ur.json",
+					"receipt_sha256": "916a96a20f11700f271b3f2df6140c134661d964a6d94f4b42f22f493a2c07b9",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Logical RTL order; no manual bidi controls."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "0adcab662908a70087d022e2f643484869c1aa84324440d2321cf6e5d15dbb09",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "9ab04b8e12ef-computer-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-ur.json",
+							"receipt_sha256": "2a46e054d09e5949923020ba578b97c95f90c69bed645c915852b01ba7c1f672",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, RTL/NFC/bidi cleanliness, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -122551,8 +122681,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "c331750d2786b686eef68e4d98c2f8d99215523ab2e8b3f24af809ccdf9feef1",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "84ae676adcbfc9ec0ac9eb218622534e4d8f7a99786f53ee928259714d0cb6a9",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -122561,23 +122691,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "9ab04b8e12ef-computer-vi",
+					"instance": "321965afc4a0-computer-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-vi.json",
-					"receipt_sha256": "c132ae68a07e1b4da4558a44bc900c01845a4fab709961155f0eea06b68645d9",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, NFC, glossary & style guide verified."
+					"receipt": "i18n/receipts/321965afc4a0-computer-vi.json",
+					"receipt_sha256": "69818bbae363b5ccc5d8b2838df45b75dce6b1b3073e52fa88c3db7c1e80d784",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "c331750d2786b686eef68e4d98c2f8d99215523ab2e8b3f24af809ccdf9feef1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "9ab04b8e12ef-computer-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-vi.json",
+							"receipt_sha256": "c132ae68a07e1b4da4558a44bc900c01845a4fab709961155f0eea06b68645d9",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, NFC, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -145176,8 +145332,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.computer",
-			"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
-			"target_sha256": "29fd11b22799e32f8b281d4c6ad11f92abe6319ddf9828b02782beff16dd159b",
+			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+			"target_sha256": "a79cf8cdaad45690e44fc5f1f2148ac3667dfae67a504359399c83963b245887",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
@@ -145186,23 +145342,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-15",
-					"result": "clean-with-findings",
-					"instance": "9ab04b8e12ef-computer-zh-CN",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "321965afc4a0-computer-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9ab04b8e12ef-computer-zh-CN.json",
-					"receipt_sha256": "37aa50c4296ad20fe990df1209853af376424e13551f4d1acd9d8220bd0e0587",
-					"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
-					"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): status_missing '需要' slightly clipped beside '已授予'; suggested '待授予'."
+					"receipt": "i18n/receipts/321965afc4a0-computer-zh-CN.json",
+					"receipt_sha256": "64dedecf0b64cbdab55bd3fe1cdaefee6f4bd986678f520552ee696e96e6f8ce",
+					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+					"target_sha256": "29fd11b22799e32f8b281d4c6ad11f92abe6319ddf9828b02782beff16dd159b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-15",
+							"result": "clean-with-findings",
+							"instance": "9ab04b8e12ef-computer-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9ab04b8e12ef-computer-zh-CN.json",
+							"receipt_sha256": "37aa50c4296ad20fe990df1209853af376424e13551f4d1acd9d8220bd0e0587",
+							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+							"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): status_missing '需要' slightly clipped beside '已授予'; suggested '待授予'."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",

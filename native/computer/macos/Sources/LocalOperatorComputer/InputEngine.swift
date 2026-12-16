@@ -341,7 +341,7 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
-            recordAndShowCursor(mode: .click, at: desktopPt)
+            recordAndShowCursor(mode: .click, at: desktopPt, lease: lease)
             try performClick(at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
@@ -353,7 +353,7 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
-            recordAndShowCursor(mode: .doubleClick, at: desktopPt)
+            recordAndShowCursor(mode: .doubleClick, at: desktopPt, lease: lease)
             try performClick(at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
 
         case let .drag(observationId, frameId, startX, startY, endX, endY, button, durationMs, modifiers):
@@ -390,18 +390,18 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
-            recordAndShowCursor(mode: .scroll, at: desktopPt)
+            recordAndShowCursor(mode: .scroll, at: desktopPt, lease: lease)
             try performScroll(at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
 
         case let .type(_, text):
-            showTypingCursor(target: lease.target)
+            showTypingCursor(target: lease.target, lease: lease)
             try await performType(lease: lease, text: text)
 
         case let .key(_, keys):
             try performKeyChord(keys: keys)
 
         case let .pasteText(_, text, keys, _):
-            showTypingCursor(target: lease.target)
+            showTypingCursor(target: lease.target, lease: lease)
             try await performPasteText(lease: lease, text: text, keys: keys)
 
         case let .wait(_, durationMs):
@@ -416,7 +416,7 @@ public final class InputEngine: @unchecked Sendable {
                 case .setValue: cursorMode = .typing
                 case .focus, .raise: cursorMode = .pointer
                 }
-                recordAndShowCursor(mode: cursorMode, at: center)
+                recordAndShowCursor(mode: cursorMode, at: center, lease: lease)
             }
             try axEngine.performAXAction(target: lease.target, ref: ref, operation: axOp, value: value)
 
@@ -591,7 +591,7 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         physicalMonitor.noteSyntheticPointerTarget(start)
-        recordAndShowCursor(mode: .dragOpen, at: start)
+        recordAndShowCursor(mode: .dragOpen, at: start, lease: lease)
         if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: cgBtn) {
             move.flags = modFlags
             tagAndPost(move)
@@ -600,43 +600,58 @@ public final class InputEngine: @unchecked Sendable {
             down.flags = modFlags
             tagAndPost(down)
         }
-        recordAndShowCursor(mode: .dragClosed, at: start)
+        recordAndShowCursor(mode: .dragClosed, at: start, lease: lease)
 
         for i in 1...steps {
             // Re-check lease / user interruption mid-drag!
-            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+            _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
             let t = CGFloat(i) / CGFloat(steps)
             let pt = CGPoint(
                 x: start.x + (end.x - start.x) * t,
                 y: start.y + (end.y - start.y) * t
             )
             physicalMonitor.noteSyntheticPointerTarget(pt)
-            recordAndShowCursor(mode: .dragClosed, at: pt)
+            recordAndShowCursor(mode: .dragClosed, at: pt, lease: lease)
             if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
                 dragEv.flags = modFlags
                 tagAndPost(dragEv)
             }
             try await Task.sleep(nanoseconds: stepNs)
         }
-        recordAndShowCursor(mode: .pointer, at: end)
+        // Re-validate lease AFTER the final drag sleep so interrupting or releasing the lease
+        // during the last step NEVER resurrects the cursor with `.pointer`!
+        _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+        recordAndShowCursor(mode: .pointer, at: end, lease: lease)
     }
 
     // MARK: - Asynchronous Agent Cursor Overlay Helpers
 
-    private func recordAndShowCursor(mode: CursorMode, at point: CGPoint, label: String? = nil) {
-        cursorPointLock.withLock {
-            lastCursorPoint = point
+    private func recordAndShowCursor(mode: CursorMode, at point: CGPoint, label: String? = nil, lease: LeaseInfo) {
+        LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease,
+            requiredMode: .input
+        ) { leaseGuard in
+            cursorPointLock.withLock {
+                lastCursorPoint = point
+            }
+            cursorOverlay?.showAction(mode: mode, at: point, label: label, leaseGuard: leaseGuard)
         }
-        cursorOverlay?.showAction(mode: mode, at: point, label: label)
     }
 
-    private func showTypingCursor(target: Target) {
-        // Resolve focused AX element frame center when available, falling back to last cursor point or live pointer.
-        let point: CGPoint? = axEngine.focusedElementCenter(target: target)
+    private func showTypingCursor(target: Target, lease: LeaseInfo) {
+        // Prefer exact AX insertion caret bounds over whole-element center so the I-beam lands
+        // at the real typing caret inside large editors, falling back to focused element center
+        // only when caret bounds are unavailable or empty.
+        let pid = axEngine.runningAppPID(bundleId: target.appId)
+        let point: CGPoint? = pid.flatMap { axEngine.focusedInsertionPoint(pid: $0) }
+            ?? axEngine.focusedInsertionPoint(target: target)
+            ?? pid.flatMap { axEngine.focusedElementCenter(pid: $0) }
+            ?? axEngine.focusedElementCenter(target: target)
             ?? cursorPointLock.withLock { lastCursorPoint }
             ?? CGEvent(source: nil)?.location
         if let point {
-            recordAndShowCursor(mode: .typing, at: point)
+            recordAndShowCursor(mode: .typing, at: point, lease: lease)
         }
     }
 

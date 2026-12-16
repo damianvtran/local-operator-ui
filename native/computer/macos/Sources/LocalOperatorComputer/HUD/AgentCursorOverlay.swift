@@ -65,6 +65,7 @@ public final class AgentCursorView: NSView {
 
     private static let charcoalFill = NSColor(srgbRed: 0x14 / 255.0, green: 0x15 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
     private static let charcoalTopSheen = NSColor(srgbRed: 0x22 / 255.0, green: 0x26 / 255.0, blue: 0x30 / 255.0, alpha: 1.0)
+    private static let slateContrastRing = NSColor(srgbRed: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0)
     private static let accentCyan = NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1.0)
     private static let accentLightCyan = NSColor(srgbRed: 0x85 / 255.0, green: 0xDB / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
     private static let whiteBorder = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
@@ -287,27 +288,31 @@ public final class AgentCursorView: NSView {
 
     /// Expanding translucent cyan accent ripple (`12 pt -> 42 pt` diameter, double concentric on `double_click`)
     /// centered strictly on the click hotspot `(0, 0)`.
+    ///
+    /// Uses a crisp dark slate under-stroke (`rgba(15, 23, 42, 0.62 * fade)`) flanking the cyan ring
+    /// with a smooth quadratic ease-out fade (`1 - phase^2`) so light-backdrop contrast clears
+    /// WCAG >= 3.0:1 throughout the readable animation phase while fading cleanly to 0 at completion.
     private func drawClickRipple(in ctx: CGContext, progress p: CGFloat, doubleRipple: Bool) {
         func drawSingleRing(phase: CGFloat, minDiameter: CGFloat, maxDiameter: CGFloat, strokeWidth: CGFloat) {
             guard phase >= 0.0 && phase <= 1.0 else { return }
             let eased = 1.0 - pow(1.0 - phase, 2.4)
             let diameter = minDiameter + (maxDiameter - minDiameter) * eased
             let radius = diameter * 0.5
-            let alpha = (1.0 - phase)
+            let fade = max(0.0, 1.0 - phase * phase)
 
             ctx.saveGState()
             let rect = CGRect(x: -radius, y: -radius, width: diameter, height: diameter)
             // Soft translucent interior wash
-            ctx.setFillColor(Self.accentCyan.withAlphaComponent(0.16 * alpha).cgColor)
+            ctx.setFillColor(Self.accentCyan.withAlphaComponent(0.16 * fade).cgColor)
             ctx.fillEllipse(in: rect)
 
-            // Crisp dark contrast under-ring (ensures legibility over bright white pages)
-            ctx.setStrokeColor(Self.charcoalFill.withAlphaComponent(0.28 * alpha).cgColor)
-            ctx.setLineWidth(strokeWidth + 1.5)
+            // Crisp dark slate contrasting under-stroke (>= 3.0:1 vs pure white at readable phases)
+            ctx.setStrokeColor(Self.slateContrastRing.withAlphaComponent(0.62 * fade).cgColor)
+            ctx.setLineWidth(strokeWidth + 2.4)
             ctx.strokeEllipse(in: rect)
 
             // Vibrant Local Operator cyan ring
-            ctx.setStrokeColor(Self.accentCyan.withAlphaComponent(0.92 * alpha).cgColor)
+            ctx.setStrokeColor(Self.accentCyan.withAlphaComponent(0.94 * fade).cgColor)
             ctx.setLineWidth(strokeWidth)
             ctx.strokeEllipse(in: rect)
             ctx.restoreGState()
@@ -685,12 +690,9 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     private let isHeadless: Bool
-    private let stateLock = NSLock()
-    private var currentMode: CursorMode = .hidden
-    private var currentVisible: Bool = false
-    private var currentCGPoint: CGPoint?
-    private var currentLabel: String?
-    private var lastUpdateUptime: TimeInterval = 0
+    private let stateGate = CursorOverlayStateGate()
+    private let mainDispatcher: CursorOverlayStateGate.Dispatcher
+    private let presentationSinkForTesting: (@Sendable (CursorMode, CGPoint?) -> Void)?
 
     // MainActor-only AppKit resources (lazily allocated ONLY when first visible & non-headless).
     @MainActor private var panel: AgentCursorPanel?
@@ -702,19 +704,25 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor private var animLoops: Bool = false
     @MainActor private var hideGeneration: UInt64 = 0
 
-    public init(isHeadless: Bool = false) {
+    public init(
+        isHeadless: Bool = false,
+        mainDispatcher: @escaping CursorOverlayStateGate.Dispatcher = { block in
+            DispatchQueue.main.async(execute: block)
+        },
+        presentationSinkForTesting: (@Sendable (CursorMode, CGPoint?) -> Void)? = nil
+    ) {
         self.isHeadless = isHeadless
+        self.mainDispatcher = mainDispatcher
+        self.presentationSinkForTesting = presentationSinkForTesting
+    }
+
+    public var stateGeneration: UInt64 {
+        stateGate.generation
     }
 
     public var snapshot: StateSnapshot {
-        stateLock.withLock {
-            StateSnapshot(
-                visible: currentVisible,
-                mode: currentMode,
-                cgPoint: currentCGPoint,
-                label: currentLabel
-            )
-        }
+        let s = stateGate.snapshot
+        return StateSnapshot(visible: s.visible, mode: s.mode, cgPoint: s.cgPoint, label: s.label)
     }
 
     @MainActor
@@ -743,49 +751,60 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     public func apply(params: CursorStateParams) -> StateSnapshot {
         let resolvedPoint = resolvePoint(x: params.x, y: params.y, displayId: params.displayId)
         let ttlMs = params.ttlMs ?? Self.defaultTTLMs
-        return updateState(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs)
+        return present(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs)
     }
 
     /// Non-blocking action feedback update driven automatically by `InputEngine`.
+    /// When `leaseGuard` is provided, presentation is suppressed both synchronously and on the
+    /// main queue if the owning lease has been revoked, expired, or interrupted.
     public func showAction(
         mode: CursorMode,
         at cgPoint: CGPoint?,
         label: String? = nil,
-        ttlMs: Int = defaultTTLMs
+        ttlMs: Int = defaultTTLMs,
+        leaseGuard: (@Sendable () -> Bool)? = nil
     ) {
-        _ = updateState(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs)
+        _ = present(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs, leaseGuard: leaseGuard)
     }
 
     /// Subtly transitions an already-visible cursor to `.thinking` during `observe` when a lease is active.
     /// Never pops up unrequested if the cursor is currently hidden!
     public func transitionToThinkingIfVisible(ttlMs: Int = defaultTTLMs) {
-        let existingPoint: CGPoint? = stateLock.withLock {
-            guard currentVisible, currentMode != .hidden else { return nil }
-            return currentCGPoint
-        }
-        guard existingPoint != nil else { return }
-        _ = updateState(mode: .thinking, cgPoint: existingPoint, label: nil, ttlMs: ttlMs)
+        guard let existingPoint = stateGate.visiblePointForThinking() else { return }
+        _ = present(mode: .thinking, cgPoint: existingPoint, label: nil, ttlMs: ttlMs)
+    }
+
+    /// Alias for immediate generation-safe cursor dismissal.
+    public func hide() {
+        hideImmediately()
     }
 
     /// Immediately vanishes the agent cursor with ZERO fade delay on `user_interrupted` or lease release.
+    /// Synchronously increments `stateGeneration` so any earlier queued `present(...)` block on
+    /// `DispatchQueue.main` is discarded before it can resurrect the overlay.
     public func hideImmediately() {
-        stateLock.withLock {
-            currentMode = .hidden
-            currentVisible = false
-            currentLabel = nil
-        }
+        let expectedGen = stateGate.beginImmediateHide()
         guard !isHeadless else { return }
         let work: @MainActor @Sendable () -> Void = { [weak self] in
-            self?.hidePanelImmediatelyOnMain()
+            guard let self, self.stateGate.isCurrentGeneration(expectedGen) else { return }
+            self.hidePanelImmediatelyOnMain()
         }
-        if Thread.isMainThread {
+        if Thread.isMainThread && presentationSinkForTesting == nil {
             MainActor.assumeIsolated {
                 work()
             }
         } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    work()
+            stateGate.dispatchGated(expectedGen: expectedGen, via: mainDispatcher) {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        work()
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            work()
+                        }
+                    }
                 }
             }
         }
@@ -803,7 +822,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
                 return CGPoint(x: bounds.midX, y: bounds.midY)
             }
         }
-        if let existing = stateLock.withLock({ currentCGPoint }) {
+        if let existing = stateGate.snapshot.cgPoint {
             return existing
         }
         if let mouse = CGEvent(source: nil)?.location {
@@ -814,62 +833,71 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     @discardableResult
-    private func updateState(
+    public func present(
         mode: CursorMode,
         cgPoint: CGPoint?,
         label: String?,
-        ttlMs: Int
+        ttlMs: Int,
+        leaseGuard: (@Sendable () -> Bool)? = nil
     ) -> StateSnapshot {
         let now = ProcessInfo.processInfo.systemUptime
-        let (wasVisible, prevPoint, effectivePoint, deltaSinceLastUpdate): (Bool, CGPoint?, CGPoint?, TimeInterval) = stateLock.withLock {
-            let prevVis = currentVisible
-            let prevPt = currentCGPoint
-            let dt = now - lastUpdateUptime
-            lastUpdateUptime = now
-
-            if mode == .hidden {
-                currentMode = .hidden
-                currentVisible = false
-                currentLabel = nil
-                return (prevVis, prevPt, prevPt, dt)
-            }
-
-            let resolved = cgPoint ?? prevPt
-            currentMode = mode
-            currentVisible = true
-            currentCGPoint = resolved
-            currentLabel = label
-            return (prevVis, prevPt, resolved, dt)
-        }
-
-        let snap = StateSnapshot(
-            visible: mode != .hidden,
+        let effectiveLeaseGuard: (@Sendable () -> Bool)? = (mode == .hidden) ? nil : leaseGuard
+        guard let transition = stateGate.beginPresentation(
             mode: mode,
-            cgPoint: effectivePoint,
-            label: mode == .hidden ? nil : label
+            cgPoint: cgPoint,
+            label: label,
+            now: now,
+            leaseCheck: effectiveLeaseGuard
+        ) else {
+            return snapshot
+        }
+        let expectedGen = transition.generation
+        let snap = StateSnapshot(
+            visible: transition.snapshot.visible,
+            mode: transition.snapshot.mode,
+            cgPoint: transition.snapshot.cgPoint,
+            label: transition.snapshot.label
         )
+
+        if let sink = presentationSinkForTesting {
+            stateGate.dispatchGated(
+                expectedGen: expectedGen,
+                via: mainDispatcher,
+                leaseCheck: effectiveLeaseGuard
+            ) {
+                sink(mode, transition.effectivePoint)
+            }
+            return snap
+        }
 
         guard !isHeadless else {
             return snap
         }
 
-        DispatchQueue.main.async { [weak self] in
+        stateGate.dispatchGated(
+            expectedGen: expectedGen,
+            via: mainDispatcher,
+            leaseCheck: effectiveLeaseGuard
+        ) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                guard self.stateGate.isCurrentGeneration(expectedGen) else { return }
                 // Guard against NSApp not yet initialized (e.g. headless unit harness or pure CFRunLoop).
                 guard NSApp != nil else { return }
                 if mode == .hidden {
                     self.fadeOutAndHideOnMain()
                 } else {
-                    let targetPt = effectivePoint ?? self.fallbackCenterPoint()
+                    if let leaseGuard, !leaseGuard() { return }
+                    let targetPt = transition.effectivePoint ?? self.fallbackCenterPoint()
                     self.presentOnMain(
                         mode: mode,
                         cgPoint: targetPt,
-                        previousPoint: prevPoint,
-                        wasVisible: wasVisible,
-                        rapidStreamUpdate: deltaSinceLastUpdate < 0.035,
+                        previousPoint: transition.previousPoint,
+                        wasVisible: transition.wasVisible,
+                        rapidStreamUpdate: transition.rapidStreamUpdate,
                         label: label,
-                        ttlMs: ttlMs
+                        ttlMs: ttlMs,
+                        expectedGen: expectedGen
                     )
                 }
             }
@@ -908,8 +936,10 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         wasVisible: Bool,
         rapidStreamUpdate: Bool,
         label: String?,
-        ttlMs: Int
+        ttlMs: Int,
+        expectedGen: UInt64
     ) {
+        guard stateGate.isCurrentGeneration(expectedGen) else { return }
         // Invalidate any pending hide fade completion.
         hideGeneration &+= 1
         let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
@@ -949,7 +979,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
 
         view.configure(mode: mode, label: label, animationProgress: 0.0)
         configureAnimationTimerOnMain(for: mode)
-        scheduleTTLTimerOnMain(ttlMs: ttlMs)
+        scheduleTTLTimerOnMain(ttlMs: ttlMs, expectedGen: expectedGen)
     }
 
     @MainActor
@@ -1008,7 +1038,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     @MainActor
-    private func scheduleTTLTimerOnMain(ttlMs: Int) {
+    private func scheduleTTLTimerOnMain(ttlMs: Int, expectedGen: UInt64) {
         ttlTimer?.invalidate()
         ttlTimer = nil
         guard ttlMs > 0 else { return }
@@ -1017,10 +1047,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let timer = Timer(timeInterval: Double(clampedMs) / 1000.0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.stateLock.withLock {
-                    self.currentMode = .hidden
-                    self.currentVisible = false
-                    self.currentLabel = nil
+                guard self.stateGate.expireIfCurrentGeneration(expectedGen) != nil else {
+                    return
                 }
                 self.fadeOutAndHideOnMain()
             }

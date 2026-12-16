@@ -669,7 +669,68 @@ public final class QASnapshotRenderer {
         headlessOverlay.transitionToThinkingIfVisible()
         check(!headlessOverlay.snapshot.visible, "transitionToThinkingIfVisible NEVER pops up a hidden cursor")
 
+        // R5: Queued present() dropped when hide() runs before main-queue execution.
+        let queuedBlocks = HeadlessQueueBox()
+        let renderedModes = HeadlessModesBox()
+        let gatedOverlay = AgentCursorOverlay(
+            isHeadless: true,
+            mainDispatcher: { block in queuedBlocks.append(block) },
+            presentationSinkForTesting: { mode, _ in renderedModes.append(mode) }
+        )
+        _ = gatedOverlay.present(mode: .click, cgPoint: CGPoint(x: 240, y: 180), label: "Click", ttlMs: 4_000)
+        gatedOverlay.hide()
+        queuedBlocks.drain()
+        check(
+            renderedModes.all().isEmpty && !gatedOverlay.snapshot.visible,
+            "AgentCursorOverlay drops stale queued present() when hide() executes before main queue drains"
+        )
+
+        // D4: AccessibilityEngine.resolveInsertionPoint prefers caret bounds over 800x600 field midpoint.
+        let editorBounds = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let caretA = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect(x: 140, y: 130, width: 0, height: 18),
+            elementBounds: editorBounds
+        )
+        let caretB = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect(x: 720, y: 540, width: 2, height: 18),
+            elementBounds: editorBounds
+        )
+        let fallbackPt = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect.zero,
+            elementBounds: editorBounds
+        )
+        check(caretA == CGPoint(x: 140, y: 139), "AccessibilityEngine.resolveInsertionPoint uses 0-width caret midpoint (got \(String(describing: caretA)))")
+        check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
+        check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
+
         return failures.isEmpty
+    }
+
+    private final class HeadlessQueueBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var blocks: [@Sendable () -> Void] = []
+        func append(_ block: @escaping @Sendable () -> Void) {
+            lock.withLock { blocks.append(block) }
+        }
+        func drain() {
+            let pending = lock.withLock {
+                let copy = blocks
+                blocks.removeAll()
+                return copy
+            }
+            for block in pending { block() }
+        }
+    }
+
+    private final class HeadlessModesBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var modes: [CursorMode] = []
+        func append(_ mode: CursorMode) {
+            lock.withLock { modes.append(mode) }
+        }
+        func all() -> [CursorMode] {
+            lock.withLock { modes }
+        }
     }
 
     private enum BackdropStyle {
