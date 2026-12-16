@@ -468,7 +468,7 @@ after(async () => {
 	await unlink(mountPath).catch(() => {});
 });
 
-/** The nine rows the live hub serves, trimmed to what these claims read. */
+/** Representative list rows, trimmed to what these claims read. */
 const TEAM_ROWS = [
 	{
 		id: "team-1",
@@ -555,13 +555,17 @@ const mountLibrary = async ({
 		}
 		hubRequests.push("list");
 		if (holdList) return await new Promise(() => {});
+		// Returning all rows regardless of the request would hide lost recommendations.
+		const { searchParams } = new URL(url);
+		const page = Number(searchParams.get("page"));
+		const perPage = Number(searchParams.get("per_page"));
 		return jsonResponse(200, {
 			msg: "Teams listed successfully",
 			result: {
-				page: 1,
-				per_page: 12,
-				records: rows,
-				total_pages: 1,
+				page,
+				per_page: perPage,
+				records: rows.slice((page - 1) * perPage, page * perPage),
+				total_pages: Math.ceil(rows.length / perPage),
 				total_records: rows.length,
 			},
 		});
@@ -780,14 +784,16 @@ function assertIllustration(control, size) {
 	}
 }
 
+const PAGE_ONLY_NOTICE = /Search covers teams on this page/;
+const recommendedIds = [
+	"01d2117f-7b78-4687-bcca-249ff10c18ea",
+	"0e24b36d-4520-428d-8840-64e3d031942d",
+	"4aa70138-52f0-4ea2-baac-21fe75e85011",
+	"c4997b8f-2110-4efd-a200-e33c1285b56d",
+];
+
 test("recommendations follow listing ids only, keep the curated order and preview one team at a time", async () => {
-	const ids = [
-		"01d2117f-7b78-4687-bcca-249ff10c18ea",
-		"0e24b36d-4520-428d-8840-64e3d031942d",
-		"4aa70138-52f0-4ea2-baac-21fe75e85011",
-		"c4997b8f-2110-4efd-a200-e33c1285b56d",
-	];
-	const pins = ids.map((id, index) => ({
+	const pins = recommendedIds.map((id, index) => ({
 		...TEAM_ROWS[0],
 		id,
 		name: `renamed-${index}`,
@@ -1004,6 +1010,88 @@ const setSearchValue = async (mounted, box, value) => {
 	});
 };
 
+test("newer listings do not push recommended teams out of the starter gallery or search", async () => {
+	const more = [
+		"presentations",
+		"financial-analysis",
+		"market-research",
+		"marketing",
+		"business-operations",
+		"product-design",
+		"local-operator-development",
+		"support-desk",
+		"investigations",
+		"data-science",
+		"data-quality",
+		"engineering-platform",
+	];
+	const recommended = [
+		"software-development",
+		"knowledge-work",
+		"delivery-team",
+		"content",
+	];
+	const rows = [
+		...more.map((name) => ({ ...TEAM_ROWS[0], name, id: name })),
+		...recommended
+			.map((name, i) => ({ ...TEAM_ROWS[0], name, id: recommendedIds[i] }))
+			.reverse(),
+	];
+	const mounted = await mountLibrary({ rows });
+	try {
+		const { document } = mounted.dom.window;
+		const listed = () =>
+			Array.from(
+				document.querySelectorAll("[data-team-name]"),
+				(el) => el.dataset.teamName,
+			);
+		assert.deepEqual(listed(), [...recommended, ...more]);
+		assert.equal(
+			document.querySelector('[data-testid="agent-hub-pager"]'),
+			null,
+		);
+		assert.doesNotMatch(text(mounted.dom), PAGE_ONLY_NOTICE);
+		const box = document.querySelector('input[type="search"]');
+		for (const name of [
+			"software-development",
+			"delivery-team",
+			"market-research",
+		]) {
+			await setSearchValue(mounted, box, name.replaceAll("-", " "));
+			assert.deepEqual(listed(), [name]);
+		}
+		assert.deepEqual(mounted.hubRequests, ["list"]);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("a catalogue larger than the Hub page limit still pages and names the search boundary", async () => {
+	const rows = Array.from({ length: 101 }, (_, i) => ({
+		...TEAM_ROWS[0],
+		id: `team-${i}`,
+		name: `team-${i}`,
+	}));
+	const mounted = await mountLibrary({ rows });
+	try {
+		const { document } = mounted.dom.window;
+		assert.equal(document.querySelectorAll("[data-team-name]").length, 100);
+		assert.match(text(mounted.dom), PAGE_ONLY_NOTICE);
+		const next = document.querySelector('[aria-label="Next page"]');
+		// jsdom has no layout or scroll implementation.
+		mounted.dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+		await act(async () => next.click());
+		await settle(
+			() => document.querySelector('[data-team-name="team-100"]'),
+			"the remaining team is on page two",
+		);
+		assert.equal(document.querySelectorAll("[data-team-name]").length, 1);
+		assert.deepEqual(mounted.hubRequests, ["list", "list"]);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
 test("clearing the search returns the caret to the box", async () => {
 	const mounted = await mountLibrary();
 	try {
@@ -1207,7 +1295,7 @@ test("the hook registers the key its own builder produces", async () => {
 			.getQueryCache()
 			.getAll()
 			.map((query) => query.queryKey);
-		const pageOne = mounted.mod.publicTeamKeys.list(1, 12);
+		const pageOne = mounted.mod.publicTeamKeys.list(1, 100);
 		assert.ok(
 			keys.some((key) => JSON.stringify(key) === JSON.stringify(pageOne)),
 			`the mounted hook registered ${JSON.stringify(pageOne)}`,

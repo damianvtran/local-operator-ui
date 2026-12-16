@@ -83,6 +83,7 @@ import enUiChatDialogs from "./catalogues/en/ui.chat.dialogs.json";
 import enUiChatDirectory from "./catalogues/en/ui.chat.directory.json";
 import enUiChatDraftTarget from "./catalogues/en/ui.chat.draft_target.json";
 import enUiChatFastMode from "./catalogues/en/ui.chat.fast_mode.json";
+import enUiChatForkPoint from "./catalogues/en/ui.chat.fork_point.json";
 import enUiChatHeader from "./catalogues/en/ui.chat.header.json";
 import enUiChatHeaderMenu from "./catalogues/en/ui.chat.header_menu.json";
 import enUiChatInlineChart from "./catalogues/en/ui.chat.inline_chart.json";
@@ -288,6 +289,7 @@ import esUiChatDialogs from "./catalogues/es/ui.chat.dialogs.json";
 import esUiChatDirectory from "./catalogues/es/ui.chat.directory.json";
 import esUiChatDraftTarget from "./catalogues/es/ui.chat.draft_target.json";
 import esUiChatFastMode from "./catalogues/es/ui.chat.fast_mode.json";
+import esUiChatForkPoint from "./catalogues/es/ui.chat.fork_point.json";
 import esUiChatHeader from "./catalogues/es/ui.chat.header.json";
 import esUiChatHeaderMenu from "./catalogues/es/ui.chat.header_menu.json";
 import esUiChatInlineChart from "./catalogues/es/ui.chat.inline_chart.json";
@@ -493,6 +495,7 @@ import frUiChatDialogs from "./catalogues/fr/ui.chat.dialogs.json";
 import frUiChatDirectory from "./catalogues/fr/ui.chat.directory.json";
 import frUiChatDraftTarget from "./catalogues/fr/ui.chat.draft_target.json";
 import frUiChatFastMode from "./catalogues/fr/ui.chat.fast_mode.json";
+import frUiChatForkPoint from "./catalogues/fr/ui.chat.fork_point.json";
 import frUiChatHeader from "./catalogues/fr/ui.chat.header.json";
 import frUiChatHeaderMenu from "./catalogues/fr/ui.chat.header_menu.json";
 import frUiChatInlineChart from "./catalogues/fr/ui.chat.inline_chart.json";
@@ -698,6 +701,7 @@ import hiUiChatDialogs from "./catalogues/hi/ui.chat.dialogs.json";
 import hiUiChatDirectory from "./catalogues/hi/ui.chat.directory.json";
 import hiUiChatDraftTarget from "./catalogues/hi/ui.chat.draft_target.json";
 import hiUiChatFastMode from "./catalogues/hi/ui.chat.fast_mode.json";
+import hiUiChatForkPoint from "./catalogues/hi/ui.chat.fork_point.json";
 import hiUiChatHeader from "./catalogues/hi/ui.chat.header.json";
 import hiUiChatHeaderMenu from "./catalogues/hi/ui.chat.header_menu.json";
 import hiUiChatInlineChart from "./catalogues/hi/ui.chat.inline_chart.json";
@@ -903,6 +907,7 @@ import ruUiChatDialogs from "./catalogues/ru/ui.chat.dialogs.json";
 import ruUiChatDirectory from "./catalogues/ru/ui.chat.directory.json";
 import ruUiChatDraftTarget from "./catalogues/ru/ui.chat.draft_target.json";
 import ruUiChatFastMode from "./catalogues/ru/ui.chat.fast_mode.json";
+import ruUiChatForkPoint from "./catalogues/ru/ui.chat.fork_point.json";
 import ruUiChatHeader from "./catalogues/ru/ui.chat.header.json";
 import ruUiChatHeaderMenu from "./catalogues/ru/ui.chat.header_menu.json";
 import ruUiChatInlineChart from "./catalogues/ru/ui.chat.inline_chart.json";
@@ -1108,6 +1113,7 @@ import urUiChatDialogs from "./catalogues/ur/ui.chat.dialogs.json";
 import urUiChatDirectory from "./catalogues/ur/ui.chat.directory.json";
 import urUiChatDraftTarget from "./catalogues/ur/ui.chat.draft_target.json";
 import urUiChatFastMode from "./catalogues/ur/ui.chat.fast_mode.json";
+import urUiChatForkPoint from "./catalogues/ur/ui.chat.fork_point.json";
 import urUiChatHeader from "./catalogues/ur/ui.chat.header.json";
 import urUiChatHeaderMenu from "./catalogues/ur/ui.chat.header_menu.json";
 import urUiChatInlineChart from "./catalogues/ur/ui.chat.inline_chart.json";
@@ -1313,6 +1319,7 @@ import viUiChatDialogs from "./catalogues/vi/ui.chat.dialogs.json";
 import viUiChatDirectory from "./catalogues/vi/ui.chat.directory.json";
 import viUiChatDraftTarget from "./catalogues/vi/ui.chat.draft_target.json";
 import viUiChatFastMode from "./catalogues/vi/ui.chat.fast_mode.json";
+import viUiChatForkPoint from "./catalogues/vi/ui.chat.fork_point.json";
 import viUiChatHeader from "./catalogues/vi/ui.chat.header.json";
 import viUiChatHeaderMenu from "./catalogues/vi/ui.chat.header_menu.json";
 import viUiChatInlineChart from "./catalogues/vi/ui.chat.inline_chart.json";
@@ -1518,6 +1525,7 @@ import zhCNUiChatDialogs from "./catalogues/zh-CN/ui.chat.dialogs.json";
 import zhCNUiChatDirectory from "./catalogues/zh-CN/ui.chat.directory.json";
 import zhCNUiChatDraftTarget from "./catalogues/zh-CN/ui.chat.draft_target.json";
 import zhCNUiChatFastMode from "./catalogues/zh-CN/ui.chat.fast_mode.json";
+import zhCNUiChatForkPoint from "./catalogues/zh-CN/ui.chat.fork_point.json";
 import zhCNUiChatHeader from "./catalogues/zh-CN/ui.chat.header.json";
 import zhCNUiChatHeaderMenu from "./catalogues/zh-CN/ui.chat.header_menu.json";
 import zhCNUiChatInlineChart from "./catalogues/zh-CN/ui.chat.inline_chart.json";
@@ -1726,6 +1734,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatDirectory,
 	...enUiChatDraftTarget,
 	...enUiChatFastMode,
+	...enUiChatForkPoint,
 	...enUiChatHeader,
 	...enUiChatHeaderMenu,
 	...enUiChatInlineChart,
@@ -1939,6 +1948,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatDirectory,
 		...esUiChatDraftTarget,
 		...esUiChatFastMode,
+		...esUiChatForkPoint,
 		...esUiChatHeader,
 		...esUiChatHeaderMenu,
 		...esUiChatInlineChart,
@@ -2146,6 +2156,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatDirectory,
 		...frUiChatDraftTarget,
 		...frUiChatFastMode,
+		...frUiChatForkPoint,
 		...frUiChatHeader,
 		...frUiChatHeaderMenu,
 		...frUiChatInlineChart,
@@ -2353,6 +2364,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatDirectory,
 		...hiUiChatDraftTarget,
 		...hiUiChatFastMode,
+		...hiUiChatForkPoint,
 		...hiUiChatHeader,
 		...hiUiChatHeaderMenu,
 		...hiUiChatInlineChart,
@@ -2560,6 +2572,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatDirectory,
 		...ruUiChatDraftTarget,
 		...ruUiChatFastMode,
+		...ruUiChatForkPoint,
 		...ruUiChatHeader,
 		...ruUiChatHeaderMenu,
 		...ruUiChatInlineChart,
@@ -2767,6 +2780,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatDirectory,
 		...urUiChatDraftTarget,
 		...urUiChatFastMode,
+		...urUiChatForkPoint,
 		...urUiChatHeader,
 		...urUiChatHeaderMenu,
 		...urUiChatInlineChart,
@@ -2974,6 +2988,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatDirectory,
 		...viUiChatDraftTarget,
 		...viUiChatFastMode,
+		...viUiChatForkPoint,
 		...viUiChatHeader,
 		...viUiChatHeaderMenu,
 		...viUiChatInlineChart,
@@ -3181,6 +3196,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatDirectory,
 		...zhCNUiChatDraftTarget,
 		...zhCNUiChatFastMode,
+		...zhCNUiChatForkPoint,
 		...zhCNUiChatHeader,
 		...zhCNUiChatHeaderMenu,
 		...zhCNUiChatInlineChart,
@@ -6676,6 +6692,7 @@ export type MessageParams = {
 	"ui.chat.fast_mode.stays_on": undefined;
 	"ui.chat.fast_mode.turned_off": undefined;
 	"ui.chat.fast_mode.unsupported_stays_off": undefined;
+	"ui.chat.fork_point.label": undefined;
 	"ui.chat.header.actions": undefined;
 	"ui.chat.header.all_asks": undefined;
 	"ui.chat.header.all_asks_count": { count: number };

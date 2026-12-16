@@ -1,0 +1,8 @@
+{
+	"ui.chat.fork_point.label": {
+		"role": "Noninteractive divider in a forked conversation",
+		"tone": "Short, neutral status with no trailing punctuation",
+		"note": "Marks where the new conversation branched off. It appears below the inherited history, immediately above the first new user message. This is not a command to fork the conversation.",
+		"placeholders": {}
+	}
+}

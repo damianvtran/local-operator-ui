@@ -940,12 +940,21 @@ test("live waveform mounts only while recording (absent in idle, preparing, and 
 	}
 });
 
-for (const exitPath of ["cancel", "confirm", "unmount"]) {
-	test(`waveform borrows the recorder's single stream, reacts to speech RMS, and cleans up on ${exitPath}`, async () => {
+// Cover three refresh rates on the same mounts that own stream teardown.
+for (const [exitPath, hz] of [
+	["cancel", 30],
+	["confirm", 60],
+	["unmount", 120],
+]) {
+	test(`waveform borrows the recorder's single stream, reacts to speech RMS at ${hz} Hz, and cleans up on ${exitPath}`, async () => {
 		const canvasProto = dom.window.HTMLCanvasElement.prototype;
 		const originalGetContext = canvasProto.getContext;
 		const originalGetRect = canvasProto.getBoundingClientRect;
 		const originalAudioContext = dom.window.AudioContext;
+		const originalDpr = dom.window.devicePixelRatio;
+		const originalMatchMedia = dom.window.matchMedia;
+		const motion = { matches: false };
+		dom.window.matchMedia = () => motion;
 		const originalRaf = globalThis.requestAnimationFrame;
 		const originalCancelRaf = globalThis.cancelAnimationFrame;
 
@@ -966,20 +975,39 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 		const drawnFrames = [];
 		let currentFrame = null;
 
-		canvasProto.getBoundingClientRect = () => ({ width: 320, height: 24 });
+		let width = 320;
+		canvasProto.getBoundingClientRect = () => ({ width, height: 24 });
 		canvasProto.getContext = () => {
+			let segments;
+			let fromX;
+			let fromY;
 			const ctx = {
-				fillStyle: "",
 				scale() {},
 				clearRect() {
 					currentFrame = [];
 					drawnFrames.push(currentFrame);
 				},
-				beginPath() {},
-				roundRect(_x, _y, _w, h) {
-					currentFrame?.push({ h, fillStyle: ctx.fillStyle });
+				beginPath() {
+					segments = [];
 				},
-				fill() {},
+				moveTo(x, y) {
+					fromX = x;
+					fromY = y;
+				},
+				lineTo(x, y) {
+					segments.push({ dx: x - fromX, dy: y - fromY });
+				},
+				stroke() {
+					// Round caps extend half a line width past each endpoint.
+					assert.equal(ctx.lineCap, "round");
+					for (const { dx, dy } of segments) {
+						currentFrame.push({
+							w: dx + ctx.lineWidth,
+							h: dy + ctx.lineWidth,
+							ink: ctx.strokeStyle,
+						});
+					}
+				},
 			};
 			return ctx;
 		};
@@ -1013,12 +1041,11 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 		globalThis.cancelAnimationFrame = (id) => {
 			pendingRafs.delete(id);
 		};
-		const stepFrames = (count) => {
-			for (let i = 0; i < count; i++) {
-				const callbacks = [...pendingRafs.values()];
-				pendingRafs.clear();
-				for (const cb of callbacks) cb(0);
-			}
+		const frame = (time) => {
+			const callbacks = [...pendingRafs.values()];
+			pendingRafs.clear();
+			for (const cb of callbacks) cb(time);
+			return drawnFrames.at(-1);
 		};
 
 		try {
@@ -1054,40 +1081,99 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 			// 320px / 5px pitch = 64 visible bars.
 			assert.equal(baselineFrame.length, 64);
 			assert.ok(
-				baselineFrame.every((barItem) => barItem.h === 2),
+				baselineFrame.every((barItem) => barItem.h === 2 && barItem.w === 3),
 				"frame-0 baseline paints every bar at minBarHeight (2px)",
 			);
 			assert.ok(
-				baselineFrame.every((barItem) => barItem.fillStyle.includes("30%")),
+				baselineFrame.every((barItem) => barItem.ink.includes("30%")),
 				"frame-0 silence bars use the muted 30% accent tint",
 			);
 
 			// Feed silence ticks: bars stay at floor.
 			sampleAmplitude = 0;
-			stepFrames(6);
-			const silenceFrame = drawnFrames.at(-1);
+			const silenceFrame = frame(0);
 			assert.ok(
 				silenceFrame.every((barItem) => barItem.h === 2),
 				"silence keeps every bar at floor height",
 			);
 
-			// Feed speech RMS: newest bar on the right rises cleanly within [2, 22].
+			// A single analyser window between history ticks must appear on that
+			// very frame, then survive silence long enough to enter the history.
 			sampleAmplitude = 0.35;
-			stepFrames(6);
-			const speechFrame = drawnFrames.at(-1);
+			const speechFrame = frame(1000 / hz);
 			const newestBar = speechFrame.at(-1);
 			assert.ok(
-				newestBar.h > 8 && newestBar.h <= 22,
+				newestBar.h > 8 && newestBar.h <= 22 && newestBar.w === 3,
 				`speech RMS must raise the newest bar visibly within [2, 22], got ${newestBar.h}`,
 			);
 			assert.ok(
-				!newestBar.fillStyle.includes("30%"),
+				!newestBar.ink.includes("30%"),
 				"active speech bar uses full accent fill rather than muted floor tint",
 			);
 			assert.equal(
 				speechFrame[0].h,
 				2,
 				"older silence stays on the left while speech enters on the right",
+			);
+			sampleAmplitude = 0;
+			assert.equal(frame(50).at(-1).h, newestBar.h, "peak held in its slot");
+			const moving = frame(100).at(-2).h;
+			assert.ok(
+				moving > 2 && moving < newestBar.h,
+				"history moves between ticks",
+			);
+
+			const peakIndex = (bars) => {
+				const heights = bars.map((bar) => bar.h);
+				return heights.indexOf(Math.max(...heights));
+			};
+			for (let i = 1; i <= hz / 10; i++) frame(100 + (1000 * i) / hz);
+			const first = drawnFrames.at(-1);
+			assert.equal(first[peakIndex(first)].h, newestBar.h);
+			const previousDraws = drawnFrames.length;
+			let lastDraw = 0;
+			for (let i = 1; i <= hz; i++) {
+				// A refresh just shy of a 60 Hz boundary mustn't lose a step.
+				const jitter = i < hz && i % 4 === 2 ? -0.5 : 0;
+				const count = drawnFrames.length;
+				frame(200 + (1000 * i) / hz + jitter);
+				if (drawnFrames.length > count) lastDraw = i;
+				assert.ok(i - lastDraw < Math.ceil(hz / 60), "smooth history cadence");
+			}
+			if (hz === 120) {
+				assert.ok(
+					drawnFrames.length - previousDraws < hz,
+					"skip redundant refreshes",
+				);
+			}
+			const later = drawnFrames.at(-1);
+			assert.equal(
+				peakIndex(first) - peakIndex(later),
+				15,
+				"15 slots per second",
+			);
+			assert.equal(later[peakIndex(later)].h, newestBar.h);
+
+			const draws = drawnFrames.length;
+			assert.ok(
+				frame(60_000).every((bar) => bar.h === 2),
+				"stale history expires",
+			);
+			assert.equal(drawnFrames.length - draws, 1, "no catch-up burst");
+
+			motion.matches = true;
+			width = 150;
+			dom.window.devicePixelRatio = 2;
+			sampleAmplitude = 0.35;
+			const resized = frame(60_010);
+			assert.equal(resized.length, 30);
+			assert.equal(container.querySelector("canvas").width, 300);
+			assert.equal(resized.at(-1).h, newestBar.h);
+			sampleAmplitude = 0;
+			assert.equal(
+				frame(60_100).at(-2).h,
+				newestBar.h,
+				"reduced motion snaps instead of tweening",
 			);
 
 			if (exitPath === "cancel") {
@@ -1131,6 +1217,8 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 			canvasProto.getContext = originalGetContext;
 			canvasProto.getBoundingClientRect = originalGetRect;
 			dom.window.AudioContext = originalAudioContext;
+			dom.window.devicePixelRatio = originalDpr;
+			dom.window.matchMedia = originalMatchMedia;
 			globalThis.requestAnimationFrame = originalRaf;
 			globalThis.cancelAnimationFrame = originalCancelRaf;
 		}
