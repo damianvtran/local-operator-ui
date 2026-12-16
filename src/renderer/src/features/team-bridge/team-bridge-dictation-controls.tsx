@@ -1,0 +1,244 @@
+import { Spinner } from "@shared/components/common/spinner";
+import { Button } from "@shared/components/ui/button";
+import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
+import { resolvePushToTalkBinding } from "@shared/hooks/use-speech-to-text-manager";
+import { isolateLtr, t } from "@shared/i18n";
+import {
+	type RadientSpeechBlock,
+	speechUnavailableReason,
+} from "@shared/lib/speech-gate";
+import { cn } from "@shared/lib/utils";
+import { Check, CircleAlert, Mic, X } from "lucide-react";
+import { recordingHintParts } from "../../../../shared/recording-shortcut";
+import { rendererPlatform } from "../../mini-view/renderer-platform";
+import {
+	AudioRecordingWaveform,
+	RecordingPulseDot,
+} from "../chat/components/audio-recording-waveform";
+import type { useTeamBridgeDictation } from "./use-team-bridge-dictation";
+
+type Dictation = ReturnType<typeof useTeamBridgeDictation>;
+export type TeamBridgeRecordingProbe = {
+	canUseRadientSpeech: boolean;
+	speechBlock: RadientSpeechBlock;
+};
+
+/**
+ * A take's elapsed time as `m:ss`. A numeral in the machine register rather
+ * than a sentence: there is no copy to translate, and the strip's label beside
+ * it is what says what the number is.
+ */
+const formatElapsed = (ms: number): string => {
+	const total = Math.floor(ms / 1000);
+	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
+
+export function TeamBridgeDictationFailure({
+	dictation,
+}: { dictation: Dictation }) {
+	if (dictation.failure === null) return null;
+	return (
+		<div
+			data-dictation-failure=""
+			className="flex items-center gap-2 px-2 [min-height:1.5rem]"
+		>
+			<CircleAlert
+				aria-hidden="true"
+				className="size-3.5 shrink-0 text-danger"
+			/>
+			<span className="min-w-0 flex-1 text-body-sm text-ink-muted">
+				{dictation.failure}
+			</span>
+			<Button
+				type="button"
+				variant="link"
+				size="sm"
+				className="h-7 shrink-0 px-2 underline"
+				onFocus={dictation.onActionFocus}
+				onClick={dictation.retry}
+			>
+				{t("ui.common.actions.retry")}
+			</Button>
+		</div>
+	);
+}
+
+/** Both composers trade the idle controls for this strip, never the draft field. */
+export function TeamBridgeRecordingStrip({
+	dictation,
+}: { dictation: Dictation }) {
+	return dictation.isRecording || dictation.isPreparing ? (
+		<>
+			{/*
+			 * THE STRIP: a reduced-motion-safe pulse mark, the state in words,
+			 * the elapsed reading, the live speech waveform while recording,
+			 * then the two doors. `aria-live` sits on the state label so
+			 * preparing -> recording transitions are announced without
+			 * re-reading every elapsed-time tick, and the strip is a `<div>`
+			 * so the `aria-hidden` waveform canvas wrapper is valid HTML.
+			 */}
+			<div
+				data-dictation-strip=""
+				className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
+			>
+				<RecordingPulseDot preparing={dictation.isPreparing} />
+				<span
+					aria-live="polite"
+					className={cn(
+						"min-w-0 truncate font-medium text-meta-sm",
+						dictation.isPreparing ? "text-ink-muted" : "text-accent",
+					)}
+				>
+					{dictation.isPreparing
+						? t("ui.chat.composer.starting_recording")
+						: t("ui.chat.composer.placeholder.recording")}
+				</span>
+				{dictation.isRecording && (
+					<>
+						<span
+							data-dictation-elapsed=""
+							className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
+						>
+							{formatElapsed(dictation.elapsedMs)}
+						</span>
+						<div
+							data-dictation-waveform=""
+							aria-hidden="true"
+							className="min-w-0 flex-1 overflow-hidden px-1"
+						>
+							<AudioRecordingWaveform
+								isRecording={dictation.isRecording}
+								stream={dictation.stream}
+								className="block h-6 w-full text-accent"
+								maxBarHeight={22}
+								barPitch={5}
+							/>
+						</div>
+					</>
+				)}
+			</div>
+			{dictation.isRecording && (
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					className="shrink-0 text-success hover:bg-success-wash hover:text-success"
+					aria-label={t("ui.chat.composer.confirm_recording")}
+					title={t("ui.chat.composer.confirm_recording_hint")}
+					onFocus={dictation.onActionFocus}
+					onClick={dictation.confirm}
+				>
+					<Check aria-hidden="true" />
+				</Button>
+			)}
+			{/*
+			 * CANCEL HAS NO `disabled`, deliberately: it is the microphone's own
+			 * off switch, and a box that refuses input must still be able to end
+			 * a take it already started.
+			 */}
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				className="shrink-0 text-danger hover:bg-danger-wash hover:text-danger"
+				aria-label={t("ui.chat.composer.cancel_recording")}
+				title={t("ui.chat.composer.cancel_recording_hint")}
+				onFocus={dictation.onActionFocus}
+				onClick={
+					dictation.isRecording
+						? dictation.cancel
+						: () => dictation.stop("abort")
+				}
+			>
+				<X aria-hidden="true" />
+			</Button>
+		</>
+	) : (
+		/*
+		 * THE TAKE IS WITH THE TRANSCRIPTION SERVICE: one indeterminate
+		 * element and the words, in the same row the strip vacated - so the
+		 * bar does not move between recording and processing.
+		 */
+		<span
+			data-dictation-transcribing=""
+			aria-live="polite"
+			className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
+		>
+			<Spinner size="sm" />
+			<span className="truncate font-medium text-body-sm text-ink-muted">
+				{t("ui.chat.composer.processing_audio")}
+			</span>
+		</span>
+	);
+}
+
+export function TeamBridgeMicrophone({
+	dictation,
+	recordingProbe,
+	blocked,
+}: {
+	dictation: Dictation;
+	recordingProbe?: TeamBridgeRecordingProbe;
+	blocked: boolean;
+}) {
+	const { canUseRadientSpeech, speechBlock } = recordingProbe ?? {
+		canUseRadientSpeech: false,
+		speechBlock: "could-not-check" as const,
+	};
+	const canEnableRecordingFeature = canUseRadientSpeech;
+	const recordingUnavailableReason = speechUnavailableReason(
+		"recording",
+		speechBlock,
+	);
+	/*
+	 * THE MICROPHONE'S TOOLTIP TEACHES BOTH DOORS, from the same two sources the
+	 * shared composer reads: the registry's start-recording chord and the
+	 * push-to-talk binding `resolvePushToTalkBinding` resolves. `null` from the
+	 * chord hook means this window has no chord door (a shadowed binding), which
+	 * is the arm that says only what the control does.
+	 */
+	const shortcutLabel = useRecordingShortcutLabel(rendererPlatform());
+	const pttBinding = resolvePushToTalkBinding();
+	// Either door cleared means the plain arm: never "or hold " with an empty part.
+	const recordingHint = recordingHintParts(
+		shortcutLabel,
+		pttBinding?.label ?? null,
+	);
+	const recordingTitle = !canEnableRecordingFeature
+		? recordingUnavailableReason
+		: recordingHint === null
+			? t("ui.chat.composer.start_recording")
+			: t("ui.chat.composer.start_recording_hint", {
+					shortcut: isolateLtr(recordingHint.shortcut),
+					pushToTalk: recordingHint.pushToTalk,
+				});
+
+	return (
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			className="shrink-0 text-ink-dim"
+			aria-label={t("ui.chat.composer.start_recording")}
+			aria-busy={dictation.isPreparing || undefined}
+			title={recordingTitle}
+			disabled={blocked || dictation.micBusy || !canEnableRecordingFeature}
+			/*
+			 * HELD, IT RECORDS; RELEASED, IT TRANSCRIBES - and a TAP leaves the take
+			 * running so the strip's Confirm is the door (operator: "a hold-to-talk
+			 * button ... that records while held and transcribes on release").
+			 *
+			 * The two flows cannot share one `click`: a click arrives AFTER the
+			 * pointerup that confirmed a hold, so it would start a fresh take on
+			 * every release. `pointerdown` starts, `pointerup` confirms when the
+			 * press outlived the take's own floor, and the click handler is left
+			 * to the KEYBOARD's activation only (`detail === 0`), which is how a
+			 * reader who never touched a pointer gets the same control.
+			 */
+			onFocus={dictation.onActionFocus}
+			onPointerDown={dictation.onMicPress}
+			onClick={(event) => {
+				if (event.detail === 0) void dictation.start();
+			}}
+		>
+			<Mic aria-hidden="true" />
+		</Button>
+	);
+}

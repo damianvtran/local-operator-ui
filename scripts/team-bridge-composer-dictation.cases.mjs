@@ -110,6 +110,7 @@ assert.ok(sidebarRole);
 const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
+ export {TeamBridgeThreadPaneView} from "./src/renderer/src/features/team-bridge/team-bridge-thread-pane";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
  export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
  export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
@@ -168,7 +169,7 @@ let container;
 let root;
 let restore = () => {};
 
-const mount = async (outcome, onSendMessage = () => true) => {
+const mount = async (outcome, onSendMessage = () => true, thread = null) => {
 	restore = m.installDictationFixture(outcome);
 	service = new m.QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -191,6 +192,7 @@ const mount = async (outcome, onSendMessage = () => true) => {
 					},
 					onSendMessage,
 				}),
+				thread,
 			),
 		);
 	});
@@ -216,10 +218,10 @@ const pointer = (type) => {
 };
 
 /** A press a reader makes: a tap, so the take stays live. */
-const pressMic = async () => {
+const pressMic = async (button = mic()) => {
 	await act(async () => {
-		mic().dispatchEvent(pointer("pointerdown"));
-		mic().dispatchEvent(pointer("pointerup"));
+		button.dispatchEvent(pointer("pointerdown"));
+		button.dispatchEvent(pointer("pointerup"));
 	});
 };
 
@@ -238,10 +240,243 @@ beforeEach(() => {
 afterEach(async () => {
 	if (root) await act(async () => root.unmount());
 	container?.remove();
+	service?.clear();
 	restore();
 	root = undefined;
 	container = undefined;
 });
+
+async function mountedPair(
+	t,
+	outcome = { kind: "text", text: "spoken reply" },
+) {
+	const sent = [];
+	let closes = 0;
+	m.useConversationInputStore
+		.getState()
+		.setComposerText(CONVERSATION, "channel draft");
+	await mount(
+		outcome,
+		(text) => sent.push(text),
+		React.createElement(m.TeamBridgeThreadPaneView, {
+			root: {
+				id: "bcmsg_root0001",
+				conversation_id: CONVERSATION,
+				seq: 1,
+				sender: { account_id: "acct_a", kind: "human", display_label: "Ada" },
+				body: "Question",
+				origin: "human",
+				created_at: "2026-10-21T10:00:00Z",
+			},
+			conversationId: CONVERSATION,
+			tenantId: "tenant_a",
+			accountId: "acct_captured",
+			state: "ready",
+			replies: [],
+			labelFor: (sender) => sender.display_label,
+			onClose: () => closes++,
+			onRetry() {},
+			onSend: async (text) => sent.push(text),
+			recordingProbe: { canUseRadientSpeech: true, speechBlock: "checking" },
+		}),
+	);
+	const thread = container.querySelector('[data-bridge-composer="thread"]');
+	const reply = thread.querySelector("textarea");
+	const channel = bar().querySelector("textarea");
+	const threadMic = () =>
+		thread.querySelector('button[aria-label="Start recording"]');
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const key = async (key, type = "keydown", repeat = false, target = reply) => {
+		await act(async () => {
+			target.dispatchEvent(
+				new KeyboardEvent(type, {
+					key,
+					bubbles: true,
+					cancelable: true,
+					repeat,
+				}),
+			);
+		});
+	};
+	return {
+		sent,
+		closed: () => closes,
+		reply,
+		channel,
+		threadMic,
+		thread,
+		key,
+		advance: () => {
+			now += m.MIN_DICTATION_CLIP_MS + 1;
+		},
+	};
+}
+
+test("a dictation keypress belongs to the take until release, not to the newly idle thread", async (t) => {
+	const { reply, channel, threadMic, thread, sent, closed, key, advance } =
+		await mountedPair(t);
+	await act(async () => {
+		reply.focus();
+		Object.getOwnPropertyDescriptor(
+			HTMLTextAreaElement.prototype,
+			"value",
+		).set.call(reply, "typed");
+		reply.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await pressMic(threadMic());
+	assert.ok(thread.querySelector("[data-dictation-strip]"));
+	assert.equal(bar().querySelector("[data-dictation-strip]"), null);
+	assert.equal(
+		mic().disabled,
+		true,
+		"the channel cannot start a competing capture",
+	);
+	advance();
+	await key("Escape");
+	await act(async () => t.mock.timers.runAll());
+	await key("Escape", "keydown", true);
+	assert.equal(closed(), 0, "a held cancel cannot close the pane");
+	await key("Escape", "keyup");
+	assert.equal(strip(), null);
+	assert.equal(reply.value, "typed");
+	assert.equal(mic().disabled, false);
+	// Even without a transcript (too short), a repeat must not post typed text.
+	await pressMic(threadMic());
+	await key("Enter");
+	await key("Enter", "keydown", true);
+	await key("Enter", "keyup");
+	assert.deepEqual(sent, []);
+	assert.equal(reply.value, "typed");
+	await pressMic(threadMic());
+	advance();
+	await key("Enter");
+	await act(async () => t.mock.timers.runAll());
+	assert.equal(reply.value, "typed spoken reply");
+	await key("Enter", "keydown", true);
+	await key("Enter", "keyup");
+	assert.equal(channel.value, "channel draft");
+	assert.deepEqual(sent, [], "confirm inserts text, not a message");
+	await key("Enter");
+	assert.deepEqual(sent, ["typed spoken reply"]);
+	await key("Escape");
+	assert.equal(closed(), 1, "the idle pane still owns Escape");
+});
+
+test("retiring thread buttons return the shortcut to the reply, not to a hidden or deliberately unfocused channel", async (t) => {
+	const {
+		reply,
+		channel,
+		threadMic,
+		thread,
+		advance,
+		sent,
+		key: pressKey,
+		closed,
+	} = await mountedPair(t);
+	const { code, key } = m.resolvePushToTalkBinding();
+	const chord = async (type) =>
+		act(async () => {
+			window.dispatchEvent(
+				new KeyboardEvent(type, { bubbles: true, code, key }),
+			);
+		});
+	const finish = async (action) => {
+		const button = thread.querySelector(
+			`button[aria-label="${action} recording"]`,
+		);
+		button.focus();
+		await click(button);
+		assert.ok(
+			document.activeElement === reply,
+			`focus: ${document.activeElement.tagName}`,
+		);
+	};
+	const button = threadMic();
+	button.focus();
+	await click(button);
+	assert.ok(
+		document.activeElement === reply,
+		`focus: ${document.activeElement.tagName}`,
+	);
+	await finish("Cancel");
+	await chord("keydown");
+	await pressKey("Escape");
+	await pressKey("Escape", "keydown", true);
+	await pressKey("Escape", "keyup");
+	await chord("keyup");
+	assert.equal(closed(), 0, "hold cancel repeats cannot close the thread");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await chord("keydown");
+	advance();
+	await finish("Confirm");
+	channel.focus();
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	assert.ok(
+		document.activeElement === channel,
+		"late transcript must not steal focus",
+	);
+	assert.equal(reply.value, "spoken reply");
+	await chord("keyup");
+	await chord("keydown");
+	assert.ok(
+		bar().querySelector("[data-dictation-strip]"),
+		"explicit channel handoff",
+	);
+	await chord("keyup");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await pressMic(threadMic());
+	advance();
+	await finish("Confirm");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await chord("keydown");
+	assert.ok(
+		thread.querySelector("[data-dictation-strip]"),
+		"the follow-up is still a reply",
+	);
+	await chord("keyup");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	reply.blur();
+	bar().style.visibility = "hidden";
+	await chord("keydown");
+	assert.ok(!strip(), "no hidden channel fallback");
+	await chord("keyup");
+	assert.equal(channel.value, "channel draft");
+	assert.deepEqual(sent, []);
+});
+
+for (const active of ["thread", "channel"]) {
+	test(`a processing sibling yields body keys to the live ${active} mic`, async (t) => {
+		const { threadMic, thread, advance, key, sent } = await mountedPair(t, {
+			kind: "pending",
+		});
+		const channelMic = () =>
+			bar().querySelector('button[aria-label="Start recording"]');
+		const [first, second] =
+			active === "thread" ? [channelMic, threadMic] : [threadMic, channelMic];
+		const firstBox = active === "thread" ? bar() : thread;
+		const live = active === "thread" ? thread : bar();
+		await pressMic(first());
+		advance();
+		await click(
+			firstBox.querySelector('button[aria-label="Confirm recording"]'),
+		);
+		await act(async () => t.mock.timers.runAll());
+		assert.ok(!first());
+		for (const name of ["Escape", "Enter"]) {
+			await pressMic(second());
+			assert.ok(live.querySelector("[data-dictation-strip]"));
+			document.activeElement.blur();
+			assert.ok(document.activeElement === document.body);
+			await key(name, "keydown", false, document.body);
+			await act(async () => t.mock.timers.runAll());
+			assert.ok(!live.querySelector("[data-dictation-strip]"), name);
+			await key(name, "keyup", false, document.body);
+		}
+		assert.deepEqual(sent, []);
+	});
+}
 
 test("the idle bar carries a microphone and NO recording strip", async () => {
 	await mount({ kind: "text", text: "" });

@@ -37,6 +37,7 @@ const bundle = await build({
 	format: "esm",
 	write: false,
 	alias: { "@shared": `${process.cwd()}/src/renderer/src/shared` },
+	define: { "import.meta.env": "{}" },
 	external: [
 		"react",
 		"react-dom",
@@ -80,6 +81,8 @@ for (const key of [
 	});
 }
 globalThis.CSS ??= { escape: (value) => value };
+// A mounted thread registers its microphone shortcuts with the preload.
+dom.window.electron = { ipcRenderer: { on() {}, removeListener() {} } };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = clearTimeout;

@@ -21,6 +21,8 @@ const bundle = await build({
 	format: "esm",
 	write: false,
 	alias: { "@shared": `${process.cwd()}/src/renderer/src/shared` },
+	// The thread microphone loads its renderer config at import time.
+	define: { "import.meta.env": "{}" },
 	external: ["react", "react-dom/server"],
 	packages: "external",
 	jsx: "automatic",
