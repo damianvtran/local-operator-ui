@@ -1325,11 +1325,10 @@ try {
 		if (flipped) {
 			/*
 			 * THE SETTLED-LANE WAIT, LONGER THAN SESSION A'S. Design round 1's D4 wait
-			 * (450 ms) fixed a first-draw race; this pass buys the whole history: the
-			 * lane is a 120-bar ring buffer of roughly an 8 s window, so ~8.5 s leaves
-			 * it full instead of a few bars - and, under a speech-shaped
-			 * `LO_PROOF_AUDIO_FILE`, one frame then carries both gain regimes (a loud
-			 * phrase and a quiet one) rather than a single moment of the input.
+			 * (450 ms) fixed a first-draw race; ~8.5 s gives a speech-shaped
+			 * `LO_PROOF_AUDIO_FILE` time to exercise both loud and quiet passages.
+			 * Visible history depends on lane width; a wide lane may still show
+			 * silence at the leading edge.
 			 */
 			await sleep(8500);
 			await cdp.shot(`${name}.webp`);

@@ -130,7 +130,6 @@ export function useInlineTodos({
 		setExpanded({ session, lastUser, keys: new Set() });
 	}
 	const views = useMemo(() => {
-		const shown = new Map<string, ReadyTodos>();
 		const receipts = new Map<string, InlineTodos>();
 		let current: ReadyTodos | undefined;
 		// Reuse the same lazy span reader as the audit, without toggling it or
@@ -187,11 +186,10 @@ export function useInlineTodos({
 					});
 				},
 			};
-			if (running || view.open) shown.set(key, view);
 			if (running) current = view;
 			else receipts.set(turn.anchor, view);
 		}
-		return { receipts, current, shown };
+		return { receipts, current };
 	}, [
 		deferred,
 		expanded,
@@ -203,34 +201,34 @@ export function useInlineTodos({
 		plans,
 		spanStatus,
 	]);
-	// A live list moves between the working line and a measured work slot.
-	// Track committed turns here, not mounts there: a handoff, rehydration or
-	// virtual remount must not replay a fade. No layout reads or timers.
+	// Only the live plan can arrive. Opening a receipt (even after a lazy
+	// load) is a reader disclosure, not new work. Track the live owner here
+	// so handoffs between the working line and a work slot don't replay ink.
 	const last = useRef<{
 		session: string;
 		ready: boolean;
-		shown: Map<string, ReadyTodos>;
+		view: ReadyTodos | undefined;
 	}>();
 	useLayoutEffect(() => {
 		const prior = last.current;
-		last.current = { session, ready: motionReady, shown: views.shown };
+		const view = views.current;
+		last.current = { session, ready: motionReady, view };
 		if (
-			!views.shown.size ||
+			!view ||
 			!motionReady ||
 			!prior?.ready ||
 			prior.session !== session ||
 			window.matchMedia("(prefers-reduced-motion: reduce)").matches
 		)
 			return;
-		for (const [key, view] of views.shown) {
-			const root = view.root.current;
-			if (!root) continue;
-			const before = prior.shown.get(key);
-			if (!before) root.classList.add("lo-transcript-arrival");
-			else if (view.live && before.plan !== view.plan)
-				fadeChanges(root, before.plan, view.plan);
-		}
-	}, [motionReady, session, views.shown]);
+		const root = view.root.current;
+		if (!root) return;
+		const before = prior.view;
+		if (before?.owner !== view.owner)
+			root.classList.add("lo-transcript-arrival");
+		else if (before.plan !== view.plan)
+			fadeChanges(root, before.plan, view.plan);
+	}, [motionReady, session, views.current]);
 	return views;
 }
 

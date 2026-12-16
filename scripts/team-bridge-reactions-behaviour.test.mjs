@@ -41,6 +41,8 @@ for (const key of [
 globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = clearTimeout;
+// A mounted thread registers its microphone shortcuts with the preload.
+dom.window.electron = { ipcRenderer: { on() {}, removeListener() {} } };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 const { act } = await import("react");
@@ -66,6 +68,7 @@ const bundle = await build({
 	write: false,
 	jsx: "automatic",
 	alias: { "@shared": "./src/renderer/src/shared" },
+	define: { "import.meta.env": "{}" },
 	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
 	plugins: [
 		{

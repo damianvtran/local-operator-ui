@@ -5329,10 +5329,10 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			body: z.string(),
 			send_at: z.string().datetime({ offset: true }),
 			attachment_ids: teamBridgeAttachmentIds.optional(),
-			/* A scheduled REPLY. The core route carried this and the renderer's
-			   strict model did not, so scheduling a reply was unreachable (round
-			   12, minor c). Forwarded only when set, like a normal send. */
+			/* A scheduled reply has the same author fence as a send-now reply.
+			   Required together by the union refinement below. */
 			thread_root_id: id.optional(),
+			expected_account_id: id.optional(),
 		})
 		.strict(),
 	z
@@ -6992,7 +6992,8 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 		 * invalid, while an optional field alone would let a caller forget the
 		 * account receipt and dispatch a reply as whoever signs in next. */
 		if (
-			request.op === "team_bridge.messages.send" &&
+			(request.op === "team_bridge.messages.send" ||
+				request.op === "team_bridge.scheduled.create") &&
 			request.thread_root_id !== undefined &&
 			!request.expected_account_id
 		) {
@@ -13952,6 +13953,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 					client_ref: request.client_ref,
 					body: request.body,
 					send_at: request.send_at,
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
 					...(request.attachment_ids?.length
 						? { attachment_ids: request.attachment_ids }
 						: {}),

@@ -819,6 +819,7 @@ export function TeamBridgeScheduledRow({
 	 * affordance carries the identity without new copy for every row.
 	 */
 	const destination = [
+		message.thread_root_id ? t("ui.teamBridge.replies.title") : undefined,
 		conversationNames[message.conversation_id]?.trim(),
 		organizationNames[message.tenant_id]?.trim(),
 	]

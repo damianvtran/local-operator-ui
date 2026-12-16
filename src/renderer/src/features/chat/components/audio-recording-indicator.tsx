@@ -9,6 +9,7 @@ import {
 	AudioRecordingWaveform,
 	RecordingPulseDot,
 } from "./audio-recording-waveform";
+import { DICTATION_WAVEFORM_LAYOUT } from "./audio-recording-waveform-layout";
 
 /**
  * Props for the AudioRecordingIndicator component
@@ -35,7 +36,6 @@ type AudioRecordingIndicatorProps = {
 	preparingLabel?: string | null;
 };
 
-const BUFFER_SIZE = 120; // Number of bars in the waveform
 const MIN_BAR_HEIGHT = 2; // Minimum height of a bar in pixels
 const MAX_BAR_HEIGHT = 34; // Maximum height of a bar in pixels
 
@@ -188,7 +188,7 @@ export const AudioRecordingIndicator = ({
 					<AudioRecordingWaveform
 						isRecording={isRecording}
 						stream={stream ?? null}
-						barCount={BUFFER_SIZE}
+						{...DICTATION_WAVEFORM_LAYOUT}
 						minBarHeight={MIN_BAR_HEIGHT}
 						maxBarHeight={MAX_BAR_HEIGHT}
 						className={WAVEFORM_CLASS}

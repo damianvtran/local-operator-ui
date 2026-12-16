@@ -1,31 +1,13 @@
 import { AttachmentsPreview } from "@features/chat/components/attachments-preview";
-import {
-	AudioRecordingWaveform,
-	RecordingPulseDot,
-} from "@features/chat/components/audio-recording-waveform";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { useMessageInput } from "@shared/hooks/use-message-input";
-import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
-import { resolvePushToTalkBinding } from "@shared/hooks/use-speech-to-text-manager";
-import { isolateLtr, t } from "@shared/i18n";
+import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import {
-	type RadientSpeechBlock,
-	speechUnavailableReason,
-} from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { normalizePath } from "@shared/utils/path-utils";
-import {
-	ArrowUp,
-	Check,
-	CircleAlert,
-	ImagePlus,
-	Mic,
-	Paperclip,
-	X,
-} from "lucide-react";
+import { ArrowUp, ImagePlus, Paperclip } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import type {
 	ClipboardEvent as ReactClipboardEvent,
@@ -33,12 +15,10 @@ import type {
 } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { v4 as uuidv4 } from "uuid";
-import { recordingHintParts } from "../../../../shared/recording-shortcut";
 import type {
 	TeamBridgeFilesCapability,
 	TeamBridgeVaultItemRef,
 } from "../../../../shared/team-bridge-contract";
-import { rendererPlatform } from "../../mini-view/renderer-platform";
 import { registerComposerFocus } from "../chat/composer-field";
 import { MentionField, MentionNotice, useComposerMentions } from "./mentions";
 import { imagePasteCancelsText } from "./team-bridge-attachments-model";
@@ -47,11 +27,14 @@ import {
 	composerFocusDisposition,
 	teamBridgeComposerFocusPending,
 } from "./team-bridge-composer-focus";
-import { TeamBridgeFilesStrip } from "./team-bridge-files-strip";
 import {
-	MIN_DICTATION_CLIP_MS,
-	useTeamBridgeDictation,
-} from "./use-team-bridge-dictation";
+	TeamBridgeDictationFailure,
+	TeamBridgeMicrophone,
+	type TeamBridgeRecordingProbe,
+	TeamBridgeRecordingStrip,
+} from "./team-bridge-dictation-controls";
+import { TeamBridgeFilesStrip } from "./team-bridge-files-strip";
+import { useTeamBridgeDictation } from "./use-team-bridge-dictation";
 import {
 	type FileSend,
 	splitBridgeFiles,
@@ -112,16 +95,6 @@ const FIELD_LINE_PX = 22.4;
  */
 const FIELD_MAX_HEIGHT = Math.ceil(6 * FIELD_LINE_PX + 16);
 
-/**
- * The absent `recordingProbe`, as `MessageInput`'s `EMPTY_RECORDING_PROBE`
- * reads it: no answered capability, and the NEUTRAL block, because a host that
- * passed no probe has no read behind the refusal to report.
- */
-const NO_RECORDING_PROBE: {
-	canUseRadientSpeech: boolean;
-	speechBlock: RadientSpeechBlock;
-} = { canUseRadientSpeech: false, speechBlock: "could-not-check" };
-
 /** A stable empty array: a selector that returns a fresh `[]` re-renders forever. */
 const NO_ATTACHMENTS = [] as const;
 
@@ -134,16 +107,6 @@ const NO_ATTACHMENTS = [] as const;
  * so the pane's identity in that map does not move with the component.
  */
 const DICTATION_REGISTRATION_ID = "team-bridge-composer";
-
-/**
- * A take's elapsed time as `m:ss`. A numeral in the machine register rather
- * than a sentence: there is no copy to translate, and the strip's label beside
- * it is what says what the number is.
- */
-const formatElapsed = (ms: number): string => {
-	const total = Math.floor(ms / 1000);
-	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-};
 
 const readFileAsDataUrl = (file: File): Promise<string | null> =>
 	new Promise((resolve) => {
@@ -204,10 +167,7 @@ export type TeamBridgeComposerProps = {
 	 * exactly as `MessageInput` does: the mic is disabled with the neutral
 	 * "could not be checked" reason, never the sign-in sentence.
 	 */
-	recordingProbe?: {
-		canUseRadientSpeech: boolean;
-		speechBlock: RadientSpeechBlock;
-	};
+	recordingProbe?: TeamBridgeRecordingProbe;
 	onSendMessage: (
 		content: string,
 		attachments: string[],
@@ -548,47 +508,12 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 	 * the COMPOSER's writability, not a turn being idle: the Bridge writes
 	 * mid-turn, and dictation is a state of this box.
 	 */
-	const { canUseRadientSpeech, speechBlock } =
-		recordingProbe ?? NO_RECORDING_PROBE;
-	const canEnableRecordingFeature = canUseRadientSpeech;
-	const recordingUnavailableReason = speechUnavailableReason(
-		"recording",
-		speechBlock,
-	);
 	const dictation = useTeamBridgeDictation({
 		id: DICTATION_REGISTRATION_ID,
-		canRecord: !blocked && canEnableRecordingFeature,
+		fieldRef: textareaRef,
+		canRecord: !blocked && Boolean(recordingProbe?.canUseRadientSpeech),
 		onTranscript: (text) => appendTranscriptText(text),
 	});
-	/*
-	 * THE MICROPHONE'S TOOLTIP TEACHES BOTH DOORS, from the same two sources the
-	 * shared composer reads: the registry's start-recording chord and the
-	 * push-to-talk binding `resolvePushToTalkBinding` resolves. `null` from the
-	 * chord hook means this window has no chord door (a shadowed binding), which
-	 * is the arm that says only what the control does.
-	 */
-	const shortcutLabel = useRecordingShortcutLabel(rendererPlatform());
-	const pttBinding = resolvePushToTalkBinding();
-	// Either door cleared means the plain arm: never "or hold " with an empty part.
-	const recordingHint = recordingHintParts(
-		shortcutLabel,
-		pttBinding?.label ?? null,
-	);
-	const recordingTitle = !canEnableRecordingFeature
-		? recordingUnavailableReason
-		: recordingHint === null
-			? t("ui.chat.composer.start_recording")
-			: t("ui.chat.composer.start_recording_hint", {
-					shortcut: isolateLtr(recordingHint.shortcut),
-					pushToTalk: recordingHint.pushToTalk,
-				});
-
-	/*
-	 * THE MICROPHONE'S PRESS, as a timestamp: a hold and a tap are the same two
-	 * events, and the elapsed press is what tells them apart.
-	 */
-	const holdStartedAt = useRef(0);
-	const MIN_CLIP = MIN_DICTATION_CLIP_MS;
 
 	return (
 		<div className="flex w-full flex-col gap-1.5">
@@ -623,29 +548,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 			 * offered back - re-sending a decision cannot change it - and is said in a
 			 * toast instead, from the one failure-copy table the speech surfaces share.
 			 */}
-			{dictation.failure !== null && (
-				<div
-					data-dictation-failure=""
-					className="flex items-center gap-2 px-2 [min-height:1.5rem]"
-				>
-					<CircleAlert
-						aria-hidden="true"
-						className="size-3.5 shrink-0 text-danger"
-					/>
-					<span className="min-w-0 flex-1 text-body-sm text-ink-muted">
-						{dictation.failure}
-					</span>
-					<Button
-						type="button"
-						variant="link"
-						size="sm"
-						className="h-7 shrink-0 px-2 underline"
-						onClick={dictation.retry}
-					>
-						{t("ui.common.actions.retry")}
-					</Button>
-				</div>
-			)}
+			<TeamBridgeDictationFailure dictation={dictation} />
 			{/*
 			 * THE BAR: one borderless box on `elevated`, the field on its own line and
 			 * the controls on the line below it (operator direction, 2026-10-30: the
@@ -668,6 +571,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 				 * a second opaque elevated fill would mask the chosen glass. */
 				data-glass-region="composer"
 				data-composer-bar=""
+				data-bridge-composer="channel"
 				className={cn(
 					/* `rounded-md` (10px), not `rounded-lg` (14px): the operator asked for LESS
 					   rounding than the shared composer, and `rounded-lg` measured rounder than
@@ -705,7 +609,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						/* Capture-phase, so this never collides with the `onBlur` the
 						   mention binding may spread onto the same field. */
 						onBlurCapture={typing.onBlur}
-						{...(dictation.isRecording || dictation.isPreparing
+						{...(dictation.busy
 							? {
 									// A live take owns Enter/Escape via the window listener.
 									// Do not let mention selection or normal submission prevent
@@ -744,104 +648,8 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 					data-composer-controls=""
 					className="flex h-9 min-w-0 items-center gap-1 px-1.5 pb-1.5"
 				>
-					{dictation.isRecording || dictation.isPreparing ? (
-						<>
-							{/*
-							 * THE STRIP: a reduced-motion-safe pulse mark, the state in words,
-							 * the elapsed reading, the live speech waveform while recording,
-							 * then the two doors. `aria-live` sits on the state label so
-							 * preparing -> recording transitions are announced without
-							 * re-reading every elapsed-time tick, and the strip is a `<div>`
-							 * so the `aria-hidden` waveform canvas wrapper is valid HTML.
-							 */}
-							<div
-								data-dictation-strip=""
-								className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
-							>
-								<RecordingPulseDot preparing={dictation.isPreparing} />
-								<span
-									aria-live="polite"
-									className={cn(
-										"shrink-0 font-medium text-meta-sm",
-										dictation.isPreparing ? "text-ink-muted" : "text-accent",
-									)}
-								>
-									{dictation.isPreparing
-										? t("ui.chat.composer.starting_recording")
-										: t("ui.chat.composer.placeholder.recording")}
-								</span>
-								{dictation.isRecording && (
-									<>
-										<span
-											data-dictation-elapsed=""
-											className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
-										>
-											{formatElapsed(dictation.elapsedMs)}
-										</span>
-										<div
-											data-dictation-waveform=""
-											aria-hidden="true"
-											className="min-w-0 flex-1 overflow-hidden px-1"
-										>
-											<AudioRecordingWaveform
-												isRecording={dictation.isRecording}
-												stream={dictation.stream}
-												className="block h-6 w-full text-accent"
-												maxBarHeight={22}
-												barPitch={5}
-											/>
-										</div>
-									</>
-								)}
-							</div>
-							{dictation.isRecording && (
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									className="shrink-0 text-success hover:bg-success-wash hover:text-success"
-									aria-label={t("ui.chat.composer.confirm_recording")}
-									title={t("ui.chat.composer.confirm_recording_hint")}
-									onClick={dictation.confirm}
-								>
-									<Check aria-hidden="true" />
-								</Button>
-							)}
-							{/*
-							 * CANCEL HAS NO `disabled`, deliberately: it is the microphone's own
-							 * off switch, and a box that refuses input must still be able to end
-							 * a take it already started.
-							 */}
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								className="shrink-0 text-danger hover:bg-danger-wash hover:text-danger"
-								aria-label={t("ui.chat.composer.cancel_recording")}
-								title={t("ui.chat.composer.cancel_recording_hint")}
-								onClick={
-									dictation.isRecording
-										? dictation.cancel
-										: () => dictation.stop("abort")
-								}
-							>
-								<X aria-hidden="true" />
-							</Button>
-						</>
-					) : dictation.isTranscribing ? (
-						/*
-						 * THE TAKE IS WITH THE TRANSCRIPTION SERVICE: one indeterminate
-						 * element and the words, in the same row the strip vacated - so the
-						 * bar does not move between recording and processing.
-						 */
-						<span
-							data-dictation-transcribing=""
-							aria-live="polite"
-							className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
-						>
-							<Spinner size="sm" />
-							<span className="truncate font-medium text-body-sm text-ink-muted">
-								{t("ui.chat.composer.processing_audio")}
-							</span>
-						</span>
+					{dictation.busy ? (
+						<TeamBridgeRecordingStrip dictation={dictation} />
 					) : (
 						<>
 							{/* THE CHORD, AT THE POINT OF TYPING and inside the row, so it
@@ -868,77 +676,11 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 							>
 								{hint ?? t("ui.teamBridge.composer.hint")}
 							</span>
-							{/*
-							 * THE HOLD-TO-TALK BUTTON (operator: "a hold-to-talk button in the
-							 * composer that records while held and transcribes on release").
-							 * It starts a take on a press AND is the control the push-to-talk
-							 * hold drives through the manager - one handler, two doors.
-							 *
-							 * It is NOT disabled while the acknowledgment is up: a second press
-							 * is refused by the take's own guard, and disabling the control the
-							 * reader just pressed makes a 28px target go inert under their
-							 * finger. `aria-busy` says the control is working.
-							 */}
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								className="shrink-0 text-ink-dim"
-								aria-label={t("ui.chat.composer.start_recording")}
-								aria-busy={dictation.isPreparing || undefined}
-								title={recordingTitle}
-								disabled={blocked || !canEnableRecordingFeature}
-								/*
-								 * HELD, IT RECORDS; RELEASED, IT TRANSCRIBES - and a TAP leaves the take
-								 * running so the strip's Confirm is the door (operator: "a hold-to-talk
-								 * button ... that records while held and transcribes on release").
-								 *
-								 * The two flows cannot share one `click`: a click arrives AFTER the
-								 * pointerup that confirmed a hold, so it would start a fresh take on
-								 * every release. `pointerdown` starts, `pointerup` confirms when the
-								 * press outlived the take's own floor, and the click handler is left
-								 * to the KEYBOARD's activation only (`detail === 0`), which is how a
-								 * reader who never touched a pointer gets the same control.
-								 */
-								onPointerDown={(event) => {
-									if (event.button !== 0) return;
-									/*
-									 * CAPTURE IS BEST-EFFORT: it keeps a hold's release ours when the
-									 * pointer leaves the button, and a synthetic press (a test rig, a
-									 * story's play function) has no real pointer to capture. A refused
-									 * capture must not take the press with it.
-									 */
-									try {
-										event.currentTarget.setPointerCapture(event.pointerId);
-									} catch {
-										// A press that cannot be captured still starts and still settles.
-									}
-									holdStartedAt.current = performance.now();
-									void dictation.start();
-								}}
-								onPointerUp={(event) => {
-									/*
-									 * ONLY A CAPTURED PRESS IS OUR RELEASE. An engine without pointer
-									 * capture (or a synthetic press from a rig) answers nothing here,
-									 * so the press settles on the button itself, which is where it
-									 * started - a hold that cannot be captured is a tap, never a lost
-									 * microphone.
-									 */
-									if (
-										event.currentTarget.hasPointerCapture?.(event.pointerId) !==
-										true
-									)
-										return;
-									event.currentTarget.releasePointerCapture?.(event.pointerId);
-									if (performance.now() - holdStartedAt.current < MIN_CLIP)
-										return;
-									dictation.confirm();
-								}}
-								onClick={(event) => {
-									if (event.detail === 0) void dictation.start();
-								}}
-							>
-								<Mic aria-hidden="true" />
-							</Button>
+							<TeamBridgeMicrophone
+								dictation={dictation}
+								recordingProbe={recordingProbe}
+								blocked={blocked}
+							/>
 							{(canAttach || files.enabled) && (
 								<>
 									<Button
