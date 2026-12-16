@@ -966,58 +966,101 @@ export const SharesNarrow: Story = {
 // Measure inside the real Markdown flow: an isolated component misses both
 // the prose heading margins and the chart-sized gap after a paragraph.
 const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
-	const section = canvasElement.querySelector<HTMLElement>(
+	const sections = canvasElement.querySelectorAll<HTMLElement>(
 		".lo-markdown > section[data-lo-inline-ui]",
 	);
-	const title = section?.querySelector("h3");
-	const helper = title?.nextElementSibling;
-	if (!section || !title || !helper)
-		throw new Error("Missing interactive header");
-	const box = section.getBoundingClientRect();
-	const heading = title.getBoundingClientRect();
-	const description = helper.getBoundingClientRect();
-	const previous = section.previousElementSibling;
-	const style = getComputedStyle(section);
-	const inset =
-		Number.parseFloat(style.paddingTop) +
-		Number.parseFloat(style.borderTopWidth);
-	if (
-		(previous && box.top - previous.getBoundingClientRect().bottom !== 12) ||
-		(!previous && style.marginBlockStart !== "0px") ||
-		style.marginBlockEnd !== "0px" ||
-		heading.top - box.top !== inset ||
-		description.top - heading.bottom !== 4
-	)
-		throw new Error("Unexpected prose spacing around the interactive header");
-	if (args.scenario === "preferences") return;
-
-	const rows = section.querySelectorAll<HTMLElement>(
-		"[data-inline-action-kind]",
-	);
-	const viewport = section
-		.closest("[data-lo-canonical-transcript]")
-		?.getBoundingClientRect();
-	const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
-	if (!viewport || rows.length !== choices.items.length || inset !== 0)
-		throw new Error("Expected unframed action rows");
-	let top = description.bottom + 8;
-	for (const row of rows) {
-		const rect = row.getBoundingClientRect();
-		// The first span is the reserved keycap column for numbered prompts.
-		const leading = row.querySelector("span")?.getBoundingClientRect();
+	const expected =
+		args.scenario === "actions"
+			? ["actions", "preferences", "preferences"]
+			: [args.scenario === "prompts" ? "actions" : "preferences"];
+	if (sections.length !== expected.length)
+		throw new Error("Missing interactive cards");
+	for (const [index, section] of sections.entries()) {
+		const title = section.querySelector("h3");
+		const helper = title?.nextElementSibling;
+		const dismiss = section.querySelector<HTMLElement>("[data-inline-dismiss]");
+		const header = dismiss?.parentElement;
+		const first = header?.nextElementSibling?.firstElementChild;
 		if (
-			rect.top !== top ||
-			rect.width < box.width ||
-			rect.left < viewport.left ||
-			rect.right > viewport.right ||
-			row.scrollWidth > row.clientWidth ||
-			row.scrollHeight > row.clientHeight ||
-			(style.direction === "rtl"
-				? leading?.right !== heading.right
-				: leading?.left !== heading.left)
+			section.dataset.loInlineUi !== expected[index] ||
+			!title ||
+			!helper ||
+			!header ||
+			!dismiss ||
+			!first
 		)
-			throw new Error(`Misaligned or clipped action: ${row.textContent}`);
-		top = rect.bottom;
+			throw new Error(
+				`Missing interactive header or choices on card ${index + 1}`,
+			);
+		const box = section.getBoundingClientRect();
+		const heading = title.getBoundingClientRect();
+		const description = helper.getBoundingClientRect();
+		const headerBox = header.getBoundingClientRect();
+		const close = dismiss.getBoundingClientRect();
+		const previous = section.previousElementSibling;
+		const next = section.nextElementSibling;
+		const style = getComputedStyle(section);
+		const inset =
+			Number.parseFloat(style.paddingTop) +
+			Number.parseFloat(style.borderTopWidth);
+		// Only the message edges waive the 12px prose gap. Check the computed
+		// margins too: a neighbouring paragraph can mask a missing margin by collapse.
+		if (
+			style.marginBlockStart !== (previous ? "12px" : "0px") ||
+			style.marginBlockEnd !== (next ? "12px" : "0px") ||
+			(previous && box.top - previous.getBoundingClientRect().bottom !== 12) ||
+			(next && next.getBoundingClientRect().top - box.bottom !== 12) ||
+			heading.top - box.top !== inset ||
+			description.top - heading.bottom !== 4 ||
+			close.top !== heading.top ||
+			headerBox.bottom !== Math.max(description.bottom, close.bottom) ||
+			header.scrollWidth > header.clientWidth ||
+			header.scrollHeight > header.clientHeight
+		)
+			throw new Error(
+				`Unexpected prose spacing or clipping on card ${index + 1}`,
+			);
+		// Dismiss and the heading/helper stack share a row. The first field or
+		// action follows the taller sibling, not just the last line of helper text.
+		if (section.dataset.loInlineUi === "preferences") {
+			if (
+				first.getBoundingClientRect().top - headerBox.bottom !== 12 ||
+				section.scrollWidth > section.clientWidth
+			)
+				throw new Error(
+					`Misaligned or clipped preferences: ${title.textContent}`,
+				);
+			continue;
+		}
+
+		const rows = section.querySelectorAll<HTMLElement>(
+			"[data-inline-action-kind]",
+		);
+		const viewport = section
+			.closest("[data-lo-canonical-transcript]")
+			?.getBoundingClientRect();
+		const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
+		if (!viewport || rows.length !== choices.items.length || inset !== 0)
+			throw new Error("Expected unframed action rows");
+		let top = headerBox.bottom + 8;
+		for (const row of rows) {
+			const rect = row.getBoundingClientRect();
+			// The first span is the reserved keycap column for numbered prompts.
+			const leading = row.querySelector("span")?.getBoundingClientRect();
+			if (
+				rect.top !== top ||
+				rect.width < box.width ||
+				rect.left < viewport.left ||
+				rect.right > viewport.right ||
+				row.scrollWidth > row.clientWidth ||
+				row.scrollHeight > row.clientHeight ||
+				(style.direction === "rtl"
+					? leading?.right !== heading.right
+					: leading?.left !== heading.left)
+			)
+				throw new Error(`Misaligned or clipped action: ${row.textContent}`);
+			top = rect.bottom;
+		}
 	}
 };
 
