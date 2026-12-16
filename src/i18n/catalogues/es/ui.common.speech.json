@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "Comprobando si este equipo puede reproducir texto en voz alta…",
 	"ui.common.speech.settings.sign_in": "Aún no se puede leer nada en voz alta: ejecuta /login radient para iniciar sesión o guarda una clave de proveedor en la sección Proveedores de modelos",
 	"ui.common.speech.settings.unknown": "Aún no se puede leer nada en voz alta. Para activarla, inicia sesión en Radient o guarda una clave de proveedor",
-	"ui.common.speech.settings.offline": "Local Operator está sin conexión, así que ahora no se puede leer nada en voz alta"
+	"ui.common.speech.settings.offline": "Local Operator está sin conexión, así que ahora no se puede leer nada en voz alta",
+	"ui.common.speech.voice_lock.no_target_speech": "Solo se detectó voz de fondo",
+	"ui.common.speech.voice_lock.insufficient_audio": "Voz demasiado breve para verificarla",
+	"ui.common.speech.voice_lock.ignored_background": "Voz de fondo ignorada",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock no disponible — dictado sin filtro",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock no está disponible temporalmente, así que no se insertó dictado sin filtro. Vuelve a intentarlo o revisa los ajustes de Voice Lock.",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock no pudo verificar el filtrado de hablantes en esta respuesta. Revisa los ajustes de Voice Lock o actualiza Local Operator.",
+	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock requiere un inicio de sesión personal de Radient. Inicia sesión en Radient en Ajustes o cambia el modo de Voice Lock.",
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock necesita un perfil de voz calibrado. Calibra tu voz en Ajustes → Voz."
 }

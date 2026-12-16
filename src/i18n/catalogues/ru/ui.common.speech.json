@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "Проверка возможности озвучивания на этом компьютере…",
 	"ui.common.speech.settings.sign_in": "Озвучивание пока недоступно: выполните /login radient для входа или сохраните ключ провайдера в разделе «Провайдеры моделей»",
 	"ui.common.speech.settings.unknown": "Озвучивание пока недоступно. Чтобы включить его, войдите в Radient или сохраните ключ провайдера",
-	"ui.common.speech.settings.offline": "Local Operator не в сети, поэтому озвучивание сейчас недоступно"
+	"ui.common.speech.settings.offline": "Local Operator не в сети, поэтому озвучивание сейчас недоступно",
+	"ui.common.speech.voice_lock.no_target_speech": "Обнаружена только фоновая речь",
+	"ui.common.speech.voice_lock.insufficient_audio": "Слишком мало речи для проверки голоса",
+	"ui.common.speech.voice_lock.ignored_background": "Фоновая речь проигнорирована",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock недоступен — диктовка без фильтра",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock временно недоступен, поэтому диктовка без фильтра не вставлена. Повторите попытку или проверьте настройки Voice Lock.",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock не смог подтвердить фильтрацию голосов в этом ответе. Проверьте настройки Voice Lock или обновите Local Operator.",
+	"ui.common.speech.voice_lock.error_personal_auth": "Для Voice Lock нужен личный вход в Radient. Войдите в Radient в настройках или переключите режим Voice Lock.",
+	"ui.common.speech.voice_lock.error_profile_needed": "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Речь»."
 }

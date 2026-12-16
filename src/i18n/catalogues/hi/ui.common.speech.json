@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "जाँचा जा रहा है कि यह मशीन बोलकर सुना सकती है या नहीं…",
 	"ui.common.speech.settings.sign_in": "अभी कुछ भी बोलकर नहीं सुनाया जा सकता: साइन इन करने के लिए /login radient चलाएँ, या मॉडल प्रोवाइडर सेक्शन में प्रोवाइडर कुंजी सहेजें",
 	"ui.common.speech.settings.unknown": "अभी कुछ भी बोलकर नहीं सुनाया जा सकता। इसके लिए Radient साइन-इन या सहेजी हुई प्रोवाइडर कुंजी ज़रूरी है",
-	"ui.common.speech.settings.offline": "Local Operator ऑफ़लाइन है, इसलिए अभी कुछ भी बोलकर नहीं सुनाया जा सकता"
+	"ui.common.speech.settings.offline": "Local Operator ऑफ़लाइन है, इसलिए अभी कुछ भी बोलकर नहीं सुनाया जा सकता",
+	"ui.common.speech.voice_lock.no_target_speech": "केवल बैकग्राउंड आवाज़ मिली",
+	"ui.common.speech.voice_lock.insufficient_audio": "आवाज़ जाँचने के लिए बोली बहुत छोटी है",
+	"ui.common.speech.voice_lock.ignored_background": "बैकग्राउंड आवाज़ अनदेखी की गई",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock उपलब्ध नहीं — बिना फ़िल्टर डिक्टेशन",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock अभी उपलब्ध नहीं है, इसलिए बिना फ़िल्टर वाला डिक्टेशन नहीं जोड़ा गया। फिर कोशिश करें या Voice Lock सेटिंग्स जाँचें।",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock इस प्रतिक्रिया पर स्पीकर फ़िल्टरिंग सत्यापित नहीं कर सका। Voice Lock सेटिंग्स जाँचें या Local Operator अपडेट करें।",
+	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock के लिए निजी Radient साइन-इन ज़रूरी है। सेटिंग्स में Radient में साइन इन करें या Voice Lock मोड बदलें।",
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → स्पीच में अपनी आवाज़ कैलिब्रेट करें।"
 }
