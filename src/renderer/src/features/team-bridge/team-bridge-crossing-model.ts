@@ -12,8 +12,11 @@ import {
 import type {
 	TeamBridgeConnectedTenant,
 	TeamBridgeConversation,
+	TeamBridgeCrossingCandidateTenant,
+	TeamBridgeCrossingEscalatedOrg,
 	TeamBridgeCrossingInboundPolicy,
 	TeamBridgeCrossingOutboundPolicy,
+	TeamBridgeCrossingRequest,
 	TeamBridgeCrossingSummary,
 	TeamBridgeDirectoryMember,
 	TeamBridgeParticipant,
@@ -473,6 +476,323 @@ export function partitionMembersByOrganization<
 		group.rows.push(row);
 	}
 	return { own, externalGroups: [...externalByTenant.values()] };
+}
+
+// -- Crossing request admin escalation resolution ----------------------------
+
+function isAdminCandidateTenant(
+	tenant: Pick<TeamBridgeCrossingCandidateTenant, "role">,
+): boolean {
+	const role = tenant.role.trim().toLowerCase();
+	return role === "owner" || role === "admin" || role === "org_admin";
+}
+
+function formatEscalatedRecipient(
+	request: Pick<
+		TeamBridgeCrossingRequest,
+		"escalated_for_recipient_label" | "escalated_for_recipient_email"
+	>,
+): string | null {
+	const label = request.escalated_for_recipient_label?.trim() || "";
+	const email = request.escalated_for_recipient_email?.trim() || "";
+	if (label && email && label.toLowerCase() !== email.toLowerCase()) {
+		return `${label} (${email})`;
+	}
+	return label || email || null;
+}
+
+/**
+ * Identify request IDs that appear more than once as distinct per-organization
+ * `org_admin` rows so each row stays strictly scoped to its own
+ * `escalated_tenant_id`.
+ */
+export function splitEscalatedRequestIds(
+	requests: readonly Pick<
+		TeamBridgeCrossingRequest,
+		"id" | "review_role" | "escalated_tenant_id"
+	>[],
+): ReadonlySet<string> {
+	const tenantsByRequest = new Map<string, Set<string>>();
+	for (const req of requests) {
+		if (req.review_role !== "org_admin" || !req.escalated_tenant_id) continue;
+		let tenants = tenantsByRequest.get(req.id);
+		if (!tenants) {
+			tenants = new Set();
+			tenantsByRequest.set(req.id, tenants);
+		}
+		tenants.add(req.escalated_tenant_id);
+	}
+	const split = new Set<string>();
+	for (const [reqId, tenants] of tenantsByRequest) {
+		if (tenants.size > 1) split.add(reqId);
+	}
+	return split;
+}
+
+/** Stable React key distinguishing multiple escalated org rows for the same request ID. */
+export function crossingRequestRowKey(
+	request: Pick<TeamBridgeCrossingRequest, "id" | "escalated_tenant_id">,
+): string {
+	return request.escalated_tenant_id
+		? `${request.id}:${request.escalated_tenant_id}`
+		: request.id;
+}
+
+export type CrossingRequestReviewState = {
+	reviewRole: "org_admin" | "recipient";
+	pendingEscalatedOrgs: TeamBridgeCrossingEscalatedOrg[];
+	pendingEscalatedOrgNames: string;
+	escalatedRecipientDisplay: string | null;
+	escalatedOrgDisplay: string | null;
+	/** Entitled target orgs allowed when accepting/approving this request. */
+	acceptTenants: TeamBridgeCrossingCandidateTenant[];
+	/**
+	 * Legacy fallback tenant ID when `candidate_tenants` was omitted on a plain
+	 * non-escalated recipient request. Always `null` for `org_admin` and
+	 * escalated `recipient` rows so an unrelated or member-only org can never be
+	 * submitted.
+	 */
+	acceptFallbackTenantId: string | null;
+	canAccept: boolean;
+	/** When `!canAccept`, whether to route to Console trial/subscribe or show no accept CTA. */
+	billingCta: "trial" | "subscribe" | null;
+	/** Specific unentitled org ID for the Console subscribe CTA when known. */
+	unentitledTenantId: string | null;
+	/** Escalated orgs an org admin can target when declining (empty for recipients). */
+	declineOrgs: TeamBridgeCrossingEscalatedOrg[];
+	/** Default `tenant_id` forwarded on org-admin Decline (`undefined` for recipients). */
+	declineTenantId: string | undefined;
+	waitingForAdminApproval: boolean;
+};
+
+/**
+ * Resolve review role, locked target organizations, entitlement CTA, and
+ * decline scoping for one incoming Team Bridge Crossing request.
+ *
+ * Security invariants:
+ *   1. An `org_admin` row NEVER allows accepting into an organization outside
+ *      its locked `escalated_tenant_id` (or pending `escalated_orgs` when a
+ *      single row aggregates multiple pending escalations).
+ *   2. If the locked organization is unentitled, the row routes to Radient
+ *      Console for trial/subscription even if the admin owns a separate
+ *      entitled organization.
+ *   3. A non-admin `recipient` row waiting on pending `escalated_orgs` NEVER
+ *      falls back to `defaultTenantId` (which may be an org where they are a
+ *      plain member); direct Accept is shown only if they own/admin a separate
+ *      entitled organization in `candidateTenants`.
+ */
+export function resolveCrossingRequestReviewState(
+	request: TeamBridgeCrossingRequest,
+	options: {
+		candidateTenants?: readonly TeamBridgeCrossingCandidateTenant[];
+		defaultTenantId?: string | null;
+		splitPerEscalatedOrg?: boolean;
+	} = {},
+): CrossingRequestReviewState {
+	const hasExplicitCandidates = options.candidateTenants !== undefined;
+	const candidateTenants = options.candidateTenants ?? [];
+	const defaultTenantId = options.defaultTenantId ?? null;
+	const splitPerEscalatedOrg = options.splitPerEscalatedOrg ?? false;
+
+	const seenPending = new Set<string>();
+	const pendingEscalatedOrgs: TeamBridgeCrossingEscalatedOrg[] = [];
+	for (const org of request.escalated_orgs ?? []) {
+		if (org.status !== "pending") continue;
+		if (seenPending.has(org.tenant_id)) continue;
+		seenPending.add(org.tenant_id);
+		pendingEscalatedOrgs.push(org);
+	}
+	const pendingEscalatedOrgNames = pendingEscalatedOrgs
+		.map((org) => org.tenant_name.trim() || org.tenant_id)
+		.join(", ");
+
+	const candidateById = new Map<string, TeamBridgeCrossingCandidateTenant>();
+	for (const tenant of candidateTenants) {
+		candidateById.set(tenant.tenant_id, tenant);
+	}
+
+	if (request.review_role === "org_admin") {
+		const explicitId = request.escalated_tenant_id?.trim() || "";
+		let lockedOrgs: TeamBridgeCrossingEscalatedOrg[] = [];
+
+		if (
+			explicitId &&
+			(splitPerEscalatedOrg || pendingEscalatedOrgs.length <= 1)
+		) {
+			const matchedPending = pendingEscalatedOrgs.find(
+				(org) => org.tenant_id === explicitId,
+			);
+			const orgName =
+				request.escalated_tenant_name?.trim() ||
+				candidateById.get(explicitId)?.tenant_name?.trim() ||
+				matchedPending?.tenant_name?.trim() ||
+				explicitId;
+			lockedOrgs = [
+				{
+					tenant_id: explicitId,
+					tenant_name: orgName,
+					status: "pending",
+				},
+			];
+		} else if (pendingEscalatedOrgs.length > 0) {
+			const filtered =
+				candidateTenants.length > 0
+					? pendingEscalatedOrgs.filter((org) => {
+							const cand = candidateById.get(org.tenant_id);
+							return cand !== undefined && isAdminCandidateTenant(cand);
+						})
+					: [...pendingEscalatedOrgs];
+			lockedOrgs = filtered.map((org) => ({
+				...org,
+				tenant_name:
+					org.tenant_name.trim() ||
+					candidateById.get(org.tenant_id)?.tenant_name?.trim() ||
+					org.tenant_id,
+			}));
+			if (explicitId) {
+				const idx = lockedOrgs.findIndex((org) => org.tenant_id === explicitId);
+				if (idx > 0) {
+					const [primary] = lockedOrgs.splice(idx, 1);
+					lockedOrgs.unshift(primary);
+				} else if (idx === -1 && lockedOrgs.length === 0) {
+					const orgName =
+						request.escalated_tenant_name?.trim() ||
+						candidateById.get(explicitId)?.tenant_name?.trim() ||
+						explicitId;
+					lockedOrgs = [
+						{
+							tenant_id: explicitId,
+							tenant_name: orgName,
+							status: "pending",
+						},
+					];
+				}
+			}
+		}
+
+		const lockedCandidates: TeamBridgeCrossingCandidateTenant[] = [];
+		for (const org of lockedOrgs) {
+			const cand = candidateById.get(org.tenant_id);
+			if (cand && isAdminCandidateTenant(cand)) {
+				lockedCandidates.push(cand);
+			}
+		}
+
+		const acceptTenants = lockedCandidates.filter((tenant) => tenant.entitled);
+
+		const canAccept = acceptTenants.length > 0;
+		let billingCta: "trial" | "subscribe" | null = null;
+		let unentitledTenantId: string | null = null;
+		if (!canAccept) {
+			if (lockedCandidates.length > 0) {
+				const trialCandidate = lockedCandidates.find(
+					(tenant) => tenant.trial_eligible,
+				);
+				if (trialCandidate) {
+					billingCta = "trial";
+					unentitledTenantId = trialCandidate.tenant_id;
+				} else {
+					billingCta = "subscribe";
+					unentitledTenantId = lockedCandidates[0].tenant_id;
+				}
+			} else if (lockedOrgs.length > 0) {
+				billingCta = !hasExplicitCandidates ? "trial" : "subscribe";
+				unentitledTenantId = lockedOrgs[0].tenant_id;
+			}
+		}
+
+		const escalatedOrgDisplay =
+			lockedOrgs.length === 1
+				? lockedOrgs[0].tenant_name.trim() || lockedOrgs[0].tenant_id
+				: lockedOrgs.length > 1
+					? lockedOrgs
+							.map((org) => org.tenant_name.trim() || org.tenant_id)
+							.join(", ")
+					: request.escalated_tenant_name?.trim() || null;
+
+		return {
+			reviewRole: "org_admin",
+			pendingEscalatedOrgs,
+			pendingEscalatedOrgNames,
+			escalatedRecipientDisplay: formatEscalatedRecipient(request),
+			escalatedOrgDisplay,
+			acceptTenants,
+			acceptFallbackTenantId: null,
+			canAccept,
+			billingCta,
+			unentitledTenantId,
+			declineOrgs: lockedOrgs,
+			declineTenantId: lockedOrgs[0]?.tenant_id ?? (explicitId || undefined),
+			waitingForAdminApproval: false,
+		};
+	}
+
+	const adminCandidates = candidateTenants.filter(isAdminCandidateTenant);
+	const entitledAdminTenants = adminCandidates.filter(
+		(tenant) => tenant.entitled,
+	);
+
+	if (pendingEscalatedOrgs.length > 0) {
+		return {
+			reviewRole: "recipient",
+			pendingEscalatedOrgs,
+			pendingEscalatedOrgNames,
+			escalatedRecipientDisplay: null,
+			escalatedOrgDisplay: null,
+			acceptTenants: entitledAdminTenants,
+			acceptFallbackTenantId: null,
+			canAccept: entitledAdminTenants.length > 0,
+			billingCta: null,
+			unentitledTenantId: null,
+			declineOrgs: [],
+			declineTenantId: undefined,
+			waitingForAdminApproval: true,
+		};
+	}
+
+	// Legacy defaultTenantId fallback applies strictly when an older server
+	// omitted both `candidate_tenants` and `review_role`. An explicit empty
+	// `candidateTenants: []` must never re-enable a dead-end Accept button.
+	const legacyDefaultFallback =
+		!hasExplicitCandidates &&
+		request.review_role === undefined &&
+		Boolean(defaultTenantId);
+	const canAccept = entitledAdminTenants.length > 0 || legacyDefaultFallback;
+	const trialEligibleTenant = candidateTenants.find(
+		(tenant) => tenant.trial_eligible,
+	);
+	let billingCta: "trial" | "subscribe" | null = null;
+	let unentitledTenantId: string | null = null;
+	if (!canAccept) {
+		if (trialEligibleTenant || candidateTenants.length === 0) {
+			billingCta = "trial";
+			unentitledTenantId =
+				trialEligibleTenant?.tenant_id ?? defaultTenantId ?? null;
+		} else {
+			billingCta = "subscribe";
+			unentitledTenantId =
+				candidateTenants[0]?.tenant_id ?? defaultTenantId ?? null;
+		}
+	}
+
+	return {
+		reviewRole: "recipient",
+		pendingEscalatedOrgs,
+		pendingEscalatedOrgNames,
+		escalatedRecipientDisplay: null,
+		escalatedOrgDisplay: null,
+		acceptTenants: entitledAdminTenants,
+		acceptFallbackTenantId:
+			entitledAdminTenants.length === 0 && legacyDefaultFallback
+				? defaultTenantId
+				: null,
+		canAccept,
+		billingCta,
+		unentitledTenantId,
+		declineOrgs: [],
+		declineTenantId: undefined,
+		waitingForAdminApproval: false,
+	};
 }
 
 // -- Live Crossing desktop feed fan-out --------------------------------------

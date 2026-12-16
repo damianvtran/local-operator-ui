@@ -16445,6 +16445,7 @@ export type MessageParams = {
 	"ui.teamBridgeCrossing.accept_dialog.org_label": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.title": undefined;
 	"ui.teamBridgeCrossing.badge.active": undefined;
+	"ui.teamBridgeCrossing.badge.admin_review": undefined;
 	"ui.teamBridgeCrossing.badge.external": undefined;
 	"ui.teamBridgeCrossing.badge.external_private": undefined;
 	"ui.teamBridgeCrossing.badge.inactive": undefined;
@@ -16520,6 +16521,7 @@ export type MessageParams = {
 	"ui.teamBridgeCrossing.requests.accept": undefined;
 	"ui.teamBridgeCrossing.requests.action_error": undefined;
 	"ui.teamBridgeCrossing.requests.already_connected": { orgs: string };
+	"ui.teamBridgeCrossing.requests.approve": undefined;
 	"ui.teamBridgeCrossing.requests.confirm_decline": undefined;
 	"ui.teamBridgeCrossing.requests.decline": undefined;
 	"ui.teamBridgeCrossing.requests.decline_body": {
@@ -16529,6 +16531,11 @@ export type MessageParams = {
 	"ui.teamBridgeCrossing.requests.decline_title": undefined;
 	"ui.teamBridgeCrossing.requests.error_name_taken": undefined;
 	"ui.teamBridgeCrossing.requests.error_plan_required": undefined;
+	"ui.teamBridgeCrossing.requests.escalated_for": {
+		recipient: string;
+		org: string;
+	};
+	"ui.teamBridgeCrossing.requests.escalated_for_org": { org: string };
 	"ui.teamBridgeCrossing.requests.expires": { time: string };
 	"ui.teamBridgeCrossing.requests.from": { org: string; initiator: string };
 	"ui.teamBridgeCrossing.requests.from_org": { org: string };
@@ -16539,6 +16546,7 @@ export type MessageParams = {
 	"ui.teamBridgeCrossing.requests.retry": undefined;
 	"ui.teamBridgeCrossing.requests.subscribe_hint": undefined;
 	"ui.teamBridgeCrossing.requests.trial_hint": undefined;
+	"ui.teamBridgeCrossing.requests.waiting_admin_approval": { orgs: string };
 	"ui.teamBridgeCrossing.start_dialog.channel_helper": undefined;
 	"ui.teamBridgeCrossing.start_dialog.channel_label": undefined;
 	"ui.teamBridgeCrossing.start_dialog.channel_placeholder": undefined;

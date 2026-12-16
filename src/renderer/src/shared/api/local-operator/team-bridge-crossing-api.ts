@@ -127,11 +127,13 @@ export const TeamBridgeCrossingApi = {
 	async declineRequest(input: {
 		accountId?: string;
 		requestId: string;
+		tenantId?: string;
 	}): Promise<TeamBridgeCrossingRequest> {
 		return teamBridgeCrossingRequestSchema.parse(
 			await desktopResult<unknown>({
 				op: "team_bridge.crossing.requests.decline",
 				...(input.accountId ? { expected_account_id: input.accountId } : {}),
+				...(input.tenantId ? { tenant_id: input.tenantId } : {}),
 				request_id: input.requestId,
 			}),
 		);
@@ -397,3 +399,18 @@ export const TeamBridgeCrossingApi = {
 		);
 	},
 };
+
+/**
+ * Decline a pending shared channel request. Org admins declining an escalated
+ * request pass `{ tenantId }` to scope the decline to that organization.
+ */
+export function declineCrossingRequest(
+	requestId: string,
+	options?: { tenantId?: string; accountId?: string },
+): Promise<TeamBridgeCrossingRequest> {
+	return TeamBridgeCrossingApi.declineRequest({
+		requestId,
+		...(options?.tenantId ? { tenantId: options.tenantId } : {}),
+		...(options?.accountId ? { accountId: options.accountId } : {}),
+	});
+}
