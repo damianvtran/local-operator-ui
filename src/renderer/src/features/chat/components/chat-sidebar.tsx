@@ -10106,6 +10106,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 				 * The rule is the one the withdrawn gate already states for the boundary
 				 * ("no catalogue means no regions to split"), applied to the row above
 				 * them. Observed in the no-backend `states` frame, 2026-09-25.
+				 *
+				 * Soften only the resting ink. Button opacity would also dim the
+				 * configured view fill, hover and press feedback, and focus outline.
 				 */}
 				{showList && (
 					<div
@@ -10116,7 +10119,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<Button
 								variant="ghost"
 								size="icon-sm"
-								className="text-ink-dim"
+								className="text-ink-dim/80"
 								data-sidebar-search
 								aria-label={t("ui.chat.sidebar.header.search")}
 								onClick={() => {
@@ -10154,9 +10157,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 										 * unchanged.
 										 */
 										className={cn(
-											"text-ink-dim",
+											"text-ink-dim/80",
 											viewIsCustom &&
-												"bg-row-selected text-ink-muted hover:bg-row-selected",
+												"bg-row-selected text-ink-dim hover:bg-row-selected",
 										)}
 									>
 										<SlidersHorizontal aria-hidden="true" />
@@ -10217,7 +10220,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									<Button
 										variant="ghost"
 										size="icon-sm"
-										className="text-ink-dim"
+										className="text-ink-dim/80"
 										data-sidebar-create
 										aria-label={t("ui.chat.sidebar.header.create")}
 										aria-expanded={createOpen}
@@ -10310,7 +10313,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<Button
 								variant="ghost"
 								size="icon-sm"
-								className="text-ink-dim"
+								className="text-ink-dim/80"
 								data-sidebar-open-agent
 								aria-label={t("ui.chat.sidebar.header.open_agent")}
 								onClick={() => {
