@@ -32,6 +32,7 @@ public enum ComputerProtocol {
         "hud",
         "voice",
         "voice_sample",
+        "voice_stream",
         "cursor",
     ]
 }
@@ -2100,15 +2101,165 @@ public struct HUDDisplayResult: Codable, Equatable, Sendable {
 public struct VoiceToggleParams: Codable, Equatable, Sendable {
     public let enabled: Bool
     public let bindingId: String
+    /// Optional Stage B stream-squelch mode flag; defaults `nil`/`false` so legacy per-utterance WAV mode is preserved.
+    public let streamMode: Bool?
 
     enum CodingKeys: String, CodingKey {
         case enabled
         case bindingId = "binding_id"
+        case streamMode = "stream_mode"
     }
 
-    public init(enabled: Bool, bindingId: String) {
+    public init(enabled: Bool, bindingId: String, streamMode: Bool? = nil) {
         self.enabled = enabled
         self.bindingId = bindingId
+        self.streamMode = streamMode
+    }
+}
+
+public struct VoiceStreamParams: Codable, Equatable, Sendable {
+    public let bindingId: String
+    /// Stream-squelch mode flag for `POST /voice/stream` (defaults `true` when omitted).
+    public let streamMode: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+        case streamMode = "stream_mode"
+    }
+
+    public init(bindingId: String, streamMode: Bool? = nil) {
+        self.bindingId = bindingId
+        self.streamMode = streamMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/voice/stream params must be a JSON object.")
+        }
+        let allowed: Set<String> = ["binding_id", "stream_mode"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawBinding) = dict["binding_id"],
+              !rawBinding.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw RequestValidationError.invalidParams("/voice/stream 'binding_id' must be a non-empty string.")
+        }
+        self.bindingId = rawBinding
+
+        if let modeVal = dict["stream_mode"], modeVal != .null {
+            guard case let .bool(flag) = modeVal else {
+                throw RequestValidationError.invalidParams("/voice/stream 'stream_mode' must be a boolean.")
+            }
+            self.streamMode = flag
+        } else {
+            self.streamMode = nil
+        }
+    }
+}
+
+/// Binary loopback frame types emitted over `POST /voice/stream` HTTP/1.1 chunked responses.
+///
+/// Wire format per frame (plan §3.2):
+/// `[1-byte type][4-byte uint32 BE payload length][payload]`
+/// - `0x01` (`pcm16`): `[uint64 LE client_sample_offset (8 B)][16 kHz mono signed PCM16 LE]`
+///   — identical to Hop 1 binary WS payload so Electron main forwards verbatim with zero re-encoding.
+/// - `0x02` (`silenceGap`): UTF-8 JSON `{"type":"audio.silence_gap","duration_ms":...,"pcm_offset_samples":...}`
+/// - `0x03` (`keepalive`): UTF-8 JSON `{"type":"keepalive","ts_ms":...}` (loopback liveness only)
+public enum VoiceStreamFrameType: UInt8, Sendable, Equatable {
+    case pcm16 = 0x01
+    case silenceGap = 0x02
+    case keepalive = 0x03
+}
+
+public struct VoiceStreamDecodedFrame: Sendable, Equatable {
+    public let type: VoiceStreamFrameType
+    public let payload: Data
+
+    public init(type: VoiceStreamFrameType, payload: Data) {
+        self.type = type
+        self.payload = payload
+    }
+}
+
+/// Deterministic zero-dependency encoder/decoder for `POST /voice/stream` framed loopback chunks.
+public enum VoiceStreamWireCodec {
+    public static let frameHeaderBytes: Int = 5
+    public static let maxPayloadBytes: Int = 65_536 + 8
+    public static let httpChunkTerminator = Data("0\r\n\r\n".utf8)
+
+    public static func encodeFrame(type: VoiceStreamFrameType, payload: Data) -> Data {
+        var out = Data(capacity: frameHeaderBytes + payload.count)
+        out.append(type.rawValue)
+        var beLen = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &beLen) { out.append(contentsOf: $0) }
+        out.append(payload)
+        return out
+    }
+
+    /// Encodes a `0x01` PCM16 frame whose payload is `[uint64 LE sampleOffset][PCM16 LE bytes]`.
+    public static func encodePCMChunk(sampleOffset: UInt64, pcm16: [Int16]) -> Data {
+        let pcmBytesCount = pcm16.count * MemoryLayout<Int16>.size
+        var payload = Data(capacity: 8 + pcmBytesCount)
+        var leOffset = sampleOffset.littleEndian
+        withUnsafeBytes(of: &leOffset) { payload.append(contentsOf: $0) }
+        payload.append(VoiceVADEngine.encodePCM16LE(pcm16))
+        return encodeFrame(type: .pcm16, payload: payload)
+    }
+
+    /// Encodes a `0x02` JSON `audio.silence_gap` frame matching Hop 1's exact schema.
+    public static func encodeSilenceGap(durationMs: Int, pcmOffsetSamples: UInt64) -> Data {
+        let safeDuration = max(1, durationMs)
+        let json = #"{"type":"audio.silence_gap","duration_ms":\#(safeDuration),"pcm_offset_samples":\#(pcmOffsetSamples)}"#
+        return encodeFrame(type: .silenceGap, payload: Data(json.utf8))
+    }
+
+    /// Encodes a `0x03` JSON loopback keepalive frame.
+    public static func encodeKeepalive(timestampMs: Int64) -> Data {
+        let json = #"{"type":"keepalive","ts_ms":\#(timestampMs)}"#
+        return encodeFrame(type: .keepalive, payload: Data(json.utf8))
+    }
+
+    /// Wraps raw frame bytes in a single HTTP/1.1 `Transfer-Encoding: chunked` chunk.
+    public static func encodeHTTPChunk(_ bytes: Data) -> Data {
+        guard !bytes.isEmpty else { return Data() }
+        let prefix = Data(String(format: "%x\r\n", bytes.count).utf8)
+        var out = Data(capacity: prefix.count + bytes.count + 2)
+        out.append(prefix)
+        out.append(bytes)
+        out.append(contentsOf: [0x0D, 0x0A])
+        return out
+    }
+
+    /// Decodes zero or more complete framed payloads from a contiguous buffer, returning decoded frames
+    /// and the number of bytes consumed. Throws if an unknown frame type or oversized length is seen.
+    public static func decodeFrames(from buffer: Data) throws -> (frames: [VoiceStreamDecodedFrame], consumed: Int) {
+        var frames: [VoiceStreamDecodedFrame] = []
+        var offset = buffer.startIndex
+        while buffer.endIndex - offset >= frameHeaderBytes {
+            let rawType = buffer[offset]
+            guard let frameType = VoiceStreamFrameType(rawValue: rawType) else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_stream_frame", message: "Unknown stream frame type 0x\(String(rawType, radix: 16)).")
+            }
+            let b0 = UInt32(buffer[offset + 1]) << 24
+            let b1 = UInt32(buffer[offset + 2]) << 16
+            let b2 = UInt32(buffer[offset + 3]) << 8
+            let b3 = UInt32(buffer[offset + 4])
+            let payloadLen = Int(b0 | b1 | b2 | b3)
+            guard payloadLen <= maxPayloadBytes else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_stream_frame", message: "Stream frame payload length \(payloadLen) exceeds ceiling.")
+            }
+            let totalNeeded = frameHeaderBytes + payloadLen
+            guard buffer.endIndex - offset >= totalNeeded else {
+                break
+            }
+            let payloadStart = offset + frameHeaderBytes
+            let payloadEnd = payloadStart + payloadLen
+            frames.append(VoiceStreamDecodedFrame(type: frameType, payload: Data(buffer[payloadStart..<payloadEnd])))
+            offset = payloadEnd
+        }
+        return (frames, offset - buffer.startIndex)
     }
 }
 

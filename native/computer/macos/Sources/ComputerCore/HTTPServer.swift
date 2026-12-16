@@ -73,6 +73,7 @@ public protocol ComputerHostHandler: Sendable {
     func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data>
     func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult
     func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
@@ -91,6 +92,9 @@ public extension ComputerHostHandler {
     }
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
         throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice sample capture is not supported by this handler.")
+    }
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice streaming is not supported by this handler.")
     }
     func didFlushRestartResponse(params: RestartParams) {}
     func serverDidStop() {}
@@ -243,9 +247,21 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         private let lock = NSLock()
         private var idleTimer: DispatchSourceTimer?
         private var closed = false
+        private var closeHandler: (@Sendable () -> Void)?
 
         init(nwConnection: NWConnection) {
             self.nwConnection = nwConnection
+        }
+
+        func setOnClose(_ handler: (@Sendable () -> Void)?) {
+            let alreadyClosed: Bool
+            lock.lock()
+            alreadyClosed = closed
+            closeHandler = alreadyClosed ? nil : handler
+            lock.unlock()
+            if alreadyClosed {
+                handler?()
+            }
         }
 
         func armIdleTimer(queue: DispatchQueue, timeout: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
@@ -282,7 +298,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             closed = true
             idleTimer?.cancel()
             idleTimer = nil
+            let onClose = closeHandler
+            closeHandler = nil
             lock.unlock()
+            onClose?()
             nwConnection.cancel()
         }
 
@@ -380,13 +399,17 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 let leftover = consumedBytes < buffer.count ? Data(buffer[consumedBytes...]) : Data()
                 Task {
                     let outcome = await self.dispatch(request: request)
-                    self.sendResponse(
-                        outcome.responseData,
-                        on: wrapper,
-                        keepAlive: outcome.keepAlive,
-                        leftover: leftover,
-                        postFlush: outcome.postFlush
-                    )
+                    if let streamResp = outcome.streamResponse {
+                        self.sendChunkedStream(streamResp, on: wrapper)
+                    } else {
+                        self.sendResponse(
+                            outcome.responseData,
+                            on: wrapper,
+                            keepAlive: outcome.keepAlive,
+                            leftover: leftover,
+                            postFlush: outcome.postFlush
+                        )
+                    }
                 }
                 return
             }
@@ -463,14 +486,18 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 let leftover = consumedBytes < acc.count ? Data(acc[consumedBytes...]) : Data()
                 Task {
                     let outcome = await self.dispatch(request: request)
-                    let shouldKeepAlive = outcome.keepAlive && !isComplete
-                    self.sendResponse(
-                        outcome.responseData,
-                        on: wrapper,
-                        keepAlive: shouldKeepAlive,
-                        leftover: leftover,
-                        postFlush: outcome.postFlush
-                    )
+                    if let streamResp = outcome.streamResponse {
+                        self.sendChunkedStream(streamResp, on: wrapper)
+                    } else {
+                        let shouldKeepAlive = outcome.keepAlive && !isComplete
+                        self.sendResponse(
+                            outcome.responseData,
+                            on: wrapper,
+                            keepAlive: shouldKeepAlive,
+                            leftover: leftover,
+                            postFlush: outcome.postFlush
+                        )
+                    }
                 }
             }
         }
@@ -512,10 +539,123 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         }
     }
 
+    private struct ChunkedStreamResponse: Sendable {
+        let headersData: Data
+        let stream: AsyncStream<Data>
+        let keepAliveIntervalSeconds: TimeInterval
+    }
+
     private struct DispatchOutcome: Sendable {
         let responseData: Data
         let keepAlive: Bool
         let postFlush: (@Sendable () -> Void)?
+        let streamResponse: ChunkedStreamResponse?
+
+        init(
+            responseData: Data,
+            keepAlive: Bool,
+            postFlush: (@Sendable () -> Void)?,
+            streamResponse: ChunkedStreamResponse? = nil
+        ) {
+            self.responseData = responseData
+            self.keepAlive = keepAlive
+            self.postFlush = postFlush
+            self.streamResponse = streamResponse
+        }
+    }
+
+    /// Serializes HTTP/1.1 chunked writes onto one `NWConnection` so audio frames,
+    /// loopback keepalives, and the `0\r\n\r\n` terminator never interleave on the wire.
+    private actor ChunkedStreamWriter {
+        private let wrapper: KeepAliveConnection
+        private var failed = false
+
+        init(wrapper: KeepAliveConnection) {
+            self.wrapper = wrapper
+        }
+
+        func writeRaw(_ data: Data) async -> Bool {
+            guard !failed, !wrapper.isClosed else {
+                failed = true
+                return false
+            }
+            let ok = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                wrapper.nwConnection.send(content: data, completion: .contentProcessed { error in
+                    cont.resume(returning: error == nil)
+                })
+            }
+            if !ok {
+                failed = true
+            }
+            return ok
+        }
+
+        func writeFrameChunk(_ frame: Data) async -> Bool {
+            guard !frame.isEmpty else { return true }
+            return await writeRaw(VoiceStreamWireCodec.encodeHTTPChunk(frame))
+        }
+    }
+
+    private func sendChunkedStream(_ streamResp: ChunkedStreamResponse, on wrapper: KeepAliveConnection) {
+        wrapper.cancelIdleTimer()
+
+        let streamTask = Task { [weak self, weak wrapper] in
+            guard let self, let wrapper else { return }
+            let writer = ChunkedStreamWriter(wrapper: wrapper)
+            guard await writer.writeRaw(streamResp.headersData) else {
+                self.releaseConnection(wrapper)
+                return
+            }
+
+            // Watch for client TCP close so a disconnected Electron bridge tears down promptly
+            // even while the mic is squelched and producing zero frames.
+            self.watchStreamDisconnect(on: wrapper)
+
+            let keepAliveNs = UInt64(max(1.0, streamResp.keepAliveIntervalSeconds) * 1_000_000_000.0)
+            let keepAliveTask = Task { [weak wrapper] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: keepAliveNs)
+                    guard !Task.isCancelled, let wrapper, !wrapper.isClosed else { break }
+                    let nowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+                    let frame = VoiceStreamWireCodec.encodeKeepalive(timestampMs: nowMs)
+                    if !(await writer.writeFrameChunk(frame)) {
+                        break
+                    }
+                }
+            }
+            defer { keepAliveTask.cancel() }
+
+            for await frame in streamResp.stream {
+                if Task.isCancelled || wrapper.isClosed {
+                    break
+                }
+                if !(await writer.writeFrameChunk(frame)) {
+                    break
+                }
+            }
+
+            keepAliveTask.cancel()
+            if !Task.isCancelled && !wrapper.isClosed {
+                _ = await writer.writeRaw(VoiceStreamWireCodec.httpChunkTerminator)
+            }
+            self.releaseConnection(wrapper)
+        }
+
+        wrapper.setOnClose {
+            streamTask.cancel()
+        }
+    }
+
+    private func watchStreamDisconnect(on wrapper: KeepAliveConnection) {
+        guard !wrapper.isClosed else { return }
+        wrapper.nwConnection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self, weak wrapper] _, _, isComplete, error in
+            guard let self, let wrapper else { return }
+            if isComplete || error != nil || wrapper.isClosed {
+                self.releaseConnection(wrapper)
+                return
+            }
+            self.watchStreamDisconnect(on: wrapper)
+        }
     }
 
     private enum ParseResult {
@@ -932,6 +1072,22 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                     postFlush: nil
                 )
 
+            case "/voice/stream":
+                try requireDirectControl(context: context, endpoint: "/voice/stream")
+                let params = try decodeParams(VoiceStreamParams.self, from: headerEnvelope.params)
+                let stream = try await handler.handleVoiceStream(context: context, params: params)
+                let headers = makeChunkedBinaryStreamHeaders(requestId: context.requestId)
+                return DispatchOutcome(
+                    responseData: Data(),
+                    keepAlive: false,
+                    postFlush: nil,
+                    streamResponse: ChunkedStreamResponse(
+                        headersData: headers,
+                        stream: stream,
+                        keepAliveIntervalSeconds: 15.0
+                    )
+                )
+
             case "/shortcut/configure":
                 try requireDirectControl(context: context, endpoint: "/shortcut/configure")
                 let params = try decodeParams(ShortcutConfigureParams.self, from: headerEnvelope.params)
@@ -1185,6 +1341,21 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             error: error
         )
         return makeJSONHTTPResponse(status: status, body: envelope, keepAlive: keepAlive)
+    }
+
+    private func makeChunkedBinaryStreamHeaders(requestId: String) -> Data {
+        let headerLines = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/octet-stream",
+            "Transfer-Encoding: chunked",
+            "Cache-Control: no-store",
+            "Connection: close",
+            "\(ComputerProtocol.instanceHeader): \(instanceId)",
+            "X-Local-Operator-Request-Id: \(requestId)",
+            "",
+            "",
+        ]
+        return Data(headerLines.joined(separator: "\r\n").utf8)
     }
 
     private func makeJSONHTTPResponse<T: Encodable>(status: Int, body: T, keepAlive: Bool) -> Data {

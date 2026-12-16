@@ -66,6 +66,16 @@ import {
 	validateComputerShortcut,
 } from "../shared/computer-use";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
+import {
+	VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE,
+	VoiceLockLiveBridge,
+	type VoiceLockLiveClosedOutcome,
+	type VoiceLockLiveStatusCue,
+	type VoiceLockLiveTranscriptAdmittedEvent,
+	type VoiceLockLiveTranscriptRefusedEvent,
+	type VoiceLockLiveWebSocketFactory,
+	mapLiveCloseToFailClosedNotice,
+} from "./voice-lock-live-bridge";
 
 const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
 const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
@@ -1061,6 +1071,10 @@ export interface ComputerHostManagerOptions {
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
+	/** Optional WebSocket factory override for Stage B live bridge tests (defaults to native WebSocket). */
+	createWebSocket?: VoiceLockLiveWebSocketFactory;
+	/** Optional drain timeout after `session.flush` on continuous-listening stop (default 1200 ms). */
+	liveFlushDrainMs?: number;
 }
 
 interface ActiveDirectTask {
@@ -1108,6 +1122,8 @@ export class ComputerHostManager {
 	private readonly execRunner: ExecRunner;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
+	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
+	private readonly liveFlushDrainMs?: number;
 
 	/** Process-bound private direct-control key — NEVER exposed to renderer or host.json. */
 	private readonly controlKey: string;
@@ -1136,6 +1152,14 @@ export class ComputerHostManager {
 		insufficientAudioCount: 0,
 		failClosedCount: 0,
 	};
+	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
+	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
+	private voiceLockLiveMode:
+		| "idle"
+		| "live"
+		| "stage_a_fallback"
+		| "failed_closed" = "idle";
+	private voiceLockLiveBaselineAssistantIds = new Set<string>();
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
 	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
@@ -1177,6 +1201,8 @@ export class ComputerHostManager {
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+		this.createWebSocket = options.createWebSocket;
+		this.liveFlushDrainMs = options.liveFlushDrainMs;
 
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
@@ -2429,6 +2455,22 @@ export class ComputerHostManager {
 		return { ...this.voiceLockStats };
 	}
 
+	getVoiceLockLiveState(): {
+		mode: "idle" | "live" | "stage_a_fallback" | "failed_closed";
+		cue: VoiceLockLiveStatusCue | null;
+		liveSessionId: string | null;
+		bindingId: string | null;
+		sessionId: string | null;
+	} {
+		return {
+			mode: this.voiceLockLiveMode,
+			cue: this.voiceLockLiveCue,
+			liveSessionId: this.voiceLockLiveBridge?.currentLiveSessionId ?? null,
+			bindingId: this.voiceLockLiveBridge?.bindingId ?? null,
+			sessionId: this.voiceLockLiveBridge?.sessionId ?? null,
+		};
+	}
+
 	/**
 	 * Drives bounded, memory-only native CoreAudio (`AUVoiceIO`) calibration sample
 	 * capture on the macOS companion (`POST /voice/sample`). Strictly gated to trusted
@@ -2516,14 +2558,128 @@ export class ComputerHostManager {
 	async toggleVoice(
 		req: ComputerVoiceToggleRequest,
 	): Promise<ComputerVoiceToggleResponse> {
+		const enabled = Boolean(req.enabled);
+		if (!enabled) {
+			if (this.voiceLockLiveBridge) {
+				let toggleResult: {
+					enabled?: boolean;
+					session_id?: string | null;
+					sessionId?: string | null;
+					binding_id?: string | null;
+				} | null = null;
+				await this.stopVoiceLiveBridge({
+					flush: true,
+					disableCompanion: async () => {
+						const res = await this.postDirectControl<{
+							enabled?: boolean;
+							session_id?: string | null;
+							sessionId?: string | null;
+							binding_id?: string | null;
+						}>("/voice/toggle", {
+							enabled: false,
+							binding_id: req.bindingId,
+						});
+						if (res.ok) {
+							toggleResult = res.result;
+						}
+					},
+				});
+				await this.refreshStatus().catch(() => {});
+				const r = toggleResult as {
+					enabled?: boolean;
+					session_id?: string | null;
+					sessionId?: string | null;
+					binding_id?: string | null;
+				} | null;
+				return {
+					enabled: false,
+					sessionId: r?.session_id ?? r?.sessionId ?? r?.binding_id ?? null,
+				};
+			}
+			this.voiceLockLiveMode = "idle";
+			this.voiceLockLiveCue = null;
+			const res = await this.postDirectControl<{
+				enabled?: boolean;
+				session_id?: string | null;
+				sessionId?: string | null;
+				binding_id?: string | null;
+			}>("/voice/toggle", {
+				enabled: false,
+				binding_id: req.bindingId,
+			});
+			if (!res.ok) {
+				throw new Error(`${res.code}: ${res.message}`);
+			}
+			await this.refreshStatus();
+			return {
+				enabled: Boolean(res.result.enabled),
+				sessionId:
+					res.result.session_id ??
+					res.result.sessionId ??
+					res.result.binding_id ??
+					null,
+			};
+		}
+
+		// Enabling continuous listening: tear down any stale live bridge first.
+		await this.stopVoiceLiveBridge({ flush: false });
+		this.voiceLockLiveMode = "idle";
+		this.voiceLockLiveCue = null;
+
+		const relay = this.getBackendRelay?.();
+		let capabilities = this.lastStatus.capabilities;
+		if (capabilities.length === 0 && this.ownedInstanceId) {
+			const refreshed = await this.refreshStatus().catch(() => null);
+			if (refreshed) {
+				capabilities = refreshed.capabilities;
+			}
+		}
+		const supportsVoiceStream = capabilities.includes("voice_stream");
+
+		if (relay?.url && relay.token && supportsVoiceStream) {
+			const voiceInfo = await this.fetchVoiceLiveSupport({
+				url: relay.url,
+				token: relay.token,
+			});
+			if (voiceInfo.liveSupported) {
+				const bound = await this.bindSessionOnce(req.bindingId).catch(
+					() => null,
+				);
+				const sessionId = bound?.sessionId ?? voiceInfo.activeSlotSessionId;
+				if (sessionId) {
+					if (!this.bindingSessions.has(req.bindingId)) {
+						this.bindingSessions.set(req.bindingId, sessionId);
+					}
+					this.voiceLockLiveBaselineAssistantIds = bound
+						? new Set(bound.baselineAssistantIds)
+						: await this.readBaselineAssistantIds(sessionId).catch(
+								() => new Set<string>(),
+							);
+					return await this.startVoiceLiveSession({
+						bindingId: req.bindingId,
+						sessionId,
+						relay: { url: relay.url, token: relay.token },
+					});
+				}
+			}
+		}
+
+		return await this.enableStageAVoiceToggle(req.bindingId);
+	}
+
+	private async enableStageAVoiceToggle(
+		bindingId: string,
+		includeStreamModeFalse = false,
+	): Promise<ComputerVoiceToggleResponse> {
 		const res = await this.postDirectControl<{
 			enabled?: boolean;
 			session_id?: string | null;
 			sessionId?: string | null;
 			binding_id?: string | null;
 		}>("/voice/toggle", {
-			enabled: Boolean(req.enabled),
-			binding_id: req.bindingId,
+			enabled: true,
+			binding_id: bindingId,
+			...(includeStreamModeFalse ? { stream_mode: false } : {}),
 		});
 		if (!res.ok) {
 			throw new Error(`${res.code}: ${res.message}`);
@@ -2539,6 +2695,396 @@ export class ComputerHostManager {
 		};
 	}
 
+	private async fetchVoiceLiveSupport(relay: {
+		url: string;
+		token: string;
+	}): Promise<{ liveSupported: boolean; activeSlotSessionId: string | null }> {
+		try {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+			const res = await this.fetchImpl(endpoint, {
+				method: "GET",
+				headers: {
+					Authorization: `Bearer ${relay.token}`,
+				},
+				signal: AbortSignal.timeout(3_000),
+			});
+			if (!res.ok) {
+				return { liveSupported: false, activeSlotSessionId: null };
+			}
+			const body = (await res.json().catch(() => ({}))) as {
+				result?: {
+					voice_lock_live_supported?: unknown;
+					active?: { session_id?: unknown } | null;
+				};
+				voice_lock_live_supported?: unknown;
+				active?: { session_id?: unknown } | null;
+			};
+			const data =
+				body.result && typeof body.result === "object" ? body.result : body;
+			const liveSupported = data.voice_lock_live_supported === true;
+			const activeSlotSessionId =
+				typeof data.active?.session_id === "string" &&
+				data.active.session_id.trim().length > 0
+					? data.active.session_id.trim()
+					: null;
+			return { liveSupported, activeSlotSessionId };
+		} catch {
+			return { liveSupported: false, activeSlotSessionId: null };
+		}
+	}
+
+	/**
+	 * Opens the authenticated `direct_ui` HTTP/1.1 chunked binary audio stream
+	 * (`POST /voice/stream`) on our OWNED companion instance (enforcing M6
+	 * `controlKey` ownership isolation).
+	 */
+	private async openCompanionVoiceStream(
+		bindingId: string,
+		signal: AbortSignal,
+	): Promise<Response> {
+		const record = readHostDiscoveryRecord(this.env);
+		if (!record) {
+			throw new Error(
+				"host_unavailable: Local Operator Computer companion is not running.",
+			);
+		}
+		// SECURITY INVARIANT (M6): NEVER transmit process-bound `controlKey` to an
+		// unowned or mismatched `host.json` instance.
+		if (!this.ownedInstanceId || record.instance_id !== this.ownedInstanceId) {
+			throw new Error(
+				"host_unowned: Companion instance is not owned by this desktop process.",
+			);
+		}
+		const envelope = {
+			proto: COMPUTER_PROTO_VERSION,
+			request_id: randomUUID(),
+			invocation_source: "direct_ui",
+			session_id: "desktop-ui",
+			turn_id: null,
+			worker_id: null,
+			lease_id: null,
+			params: {
+				binding_id: bindingId,
+				stream_mode: true,
+			},
+		};
+		const res = await this.fetchImpl(
+			`http://127.0.0.1:${record.port}/voice/stream`,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					[HEADER_SESSION_KEY]: record.session_key,
+					[HEADER_INSTANCE_ID]: record.instance_id,
+					[HEADER_CONTROL_KEY]: this.controlKey,
+				},
+				body: JSON.stringify(envelope),
+				signal,
+			},
+		);
+		if (!res.ok) {
+			const payload = (await res.json().catch(() => ({}))) as {
+				error?: { code?: string; message?: string };
+			};
+			const code = payload.error?.code ?? `http_${res.status}`;
+			const msg =
+				payload.error?.message ??
+				`Companion /voice/stream returned HTTP ${res.status}`;
+			throw new Error(`${code}: ${msg}`);
+		}
+		return res;
+	}
+
+	private async startVoiceLiveSession(params: {
+		bindingId: string;
+		sessionId: string;
+		relay: { url: string; token: string };
+	}): Promise<ComputerVoiceToggleResponse> {
+		const { bindingId, sessionId, relay } = params;
+		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
+		let startupActive = true;
+
+		const bridge = new VoiceLockLiveBridge({
+			bindingId,
+			sessionId,
+			daemonBaseUrl: relay.url,
+			daemonToken: relay.token,
+			openCompanionStream: (signal) =>
+				this.openCompanionVoiceStream(bindingId, signal),
+			createWebSocket: this.createWebSocket,
+			flushDrainMs: this.liveFlushDrainMs,
+			log: this.log,
+			onReady: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge) return;
+				this.voiceLockLiveCue = "listening";
+				this.log.info(
+					`[computer] voice_lock_live ready live_session_id=${ev.live_session_id} sensitivity=${ev.sensitivity} resumed=${Boolean(ev.resumed)}`,
+				);
+			},
+			onStatus: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge) return;
+				this.voiceLockLiveCue = ev.state;
+				if (ev.state === "speech_detected") {
+					try {
+						this.onCancelPlayback?.(sessionId);
+					} catch {
+						// Playback cancellation error must never disrupt live bridge.
+					}
+				} else if (ev.state === "filtered_bystander") {
+					this.voiceLockStats.filteredCount += 1;
+					this.log.info(
+						`[computer] voice_lock_live filtered_bystander ${JSON.stringify(this.voiceLockStats)}`,
+					);
+				} else if (ev.state === "insufficient_audio") {
+					this.voiceLockStats.insufficientAudioCount += 1;
+					this.log.info(
+						`[computer] voice_lock_live insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+					);
+				}
+			},
+			onTranscriptAdmitted: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge) return;
+				this.handleLiveTranscriptAdmitted(bindingId, sessionId, relay, ev);
+			},
+			onTranscriptRefused: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge) return;
+				this.handleLiveTranscriptRefused(bindingId, ev);
+			},
+			onReconnecting: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge) return;
+				this.log.info(
+					`[computer] voice_lock_live reconnecting reason=${ev.reason ?? "unknown"} code=${ev.close_code ?? 0} attempt=${ev.attempt ?? 0}`,
+				);
+			},
+			onClosed: (outcome) => {
+				if (startupActive) {
+					startupSettledOutcome = outcome;
+					return;
+				}
+				void this.handleLiveBridgeClosed(bridge, bindingId, outcome);
+			},
+		});
+
+		this.voiceLockLiveBridge = bridge;
+		const startRes = await bridge.start();
+		startupActive = false;
+
+		if (!startRes.ok) {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+				this.voiceLockLiveCue = null;
+			}
+			if ("companionError" in startRes) {
+				this.voiceLockLiveMode = "idle";
+				throw new Error(
+					`${startRes.companionError.code}: ${startRes.companionError.message}`,
+				);
+			}
+			const outcome = startRes.outcome;
+			if (
+				outcome.fallbackToStageA &&
+				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+			) {
+				this.voiceLockLiveMode = "stage_a_fallback";
+				this.log.info(
+					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
+				);
+				return await this.enableStageAVoiceToggle(bindingId, true);
+			}
+			await this.applyLiveBridgeFailClosed(bindingId, outcome);
+			return { enabled: false, sessionId: null };
+		}
+
+		const closedAfterStart =
+			startupSettledOutcome as VoiceLockLiveClosedOutcome | null;
+		if (closedAfterStart) {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+				this.voiceLockLiveCue = null;
+			}
+			if (
+				closedAfterStart.fallbackToStageA &&
+				closedAfterStart.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+			) {
+				this.voiceLockLiveMode = "stage_a_fallback";
+				return await this.enableStageAVoiceToggle(bindingId, true);
+			}
+			if (!closedAfterStart.normal) {
+				await this.applyLiveBridgeFailClosed(bindingId, closedAfterStart);
+			}
+			return { enabled: false, sessionId: null };
+		}
+
+		this.voiceLockLiveMode = "live";
+		await this.refreshStatus().catch(() => {});
+		return {
+			enabled: true,
+			sessionId,
+		};
+	}
+
+	private handleLiveTranscriptAdmitted(
+		bindingId: string,
+		sessionId: string,
+		relay: { url: string; token: string },
+		event: VoiceLockLiveTranscriptAdmittedEvent,
+	): void {
+		const requestId = randomUUID();
+		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
+		this.launchDirectTask(bindingId, requestId, async (task) => {
+			task.sessionId = sessionId;
+			task.submitted = true;
+			// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
+			const syncReply = extractSynchronousAssistantReply(
+				event.admission,
+				event.text,
+			);
+			const assistantReply =
+				syncReply ||
+				(await this.observeAssistantReply(
+					relay,
+					sessionId,
+					baselineSnapshot,
+					task.controller.signal,
+					event.text,
+				));
+			if (
+				assistantReply &&
+				this.isDirectTaskActive(bindingId, task) &&
+				this.bindingSessions.get(bindingId) === sessionId
+			) {
+				await this.displayHud(
+					bindingId,
+					randomUUID(),
+					assistantReply,
+					requestId,
+				).catch(() => {});
+				const refreshedBaseline = await this.readBaselineAssistantIds(
+					sessionId,
+					task.controller.signal,
+				).catch(() => null);
+				if (refreshedBaseline) {
+					this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
+				}
+			}
+		});
+	}
+
+	private handleLiveTranscriptRefused(
+		bindingId: string,
+		event: VoiceLockLiveTranscriptRefusedEvent,
+	): void {
+		this.log.info(
+			`[computer] voice_lock_live transcript.refused code=${event.code} status=${event.status}`,
+		);
+		const rawText = (event.text ?? "").trim();
+		const hudLine =
+			rawText && !rawText.startsWith("{")
+				? rawText
+				: event.code === "approval_pending"
+					? "Approve or deny the pending card before speaking." // i18n: ignore main-process HUD fallback, daemon supplies localized refusal text
+					: "Voice input was not accepted for this turn."; // i18n: ignore main-process HUD fallback, daemon supplies localized refusal text
+		const state = event.code === "approval_pending" ? "paused" : "error";
+		void this.displayHud(
+			bindingId,
+			randomUUID(),
+			hudLine,
+			undefined,
+			state,
+		).catch(() => {});
+	}
+
+	private async handleLiveBridgeClosed(
+		bridge: VoiceLockLiveBridge,
+		bindingId: string,
+		outcome: VoiceLockLiveClosedOutcome,
+	): Promise<void> {
+		if (this.voiceLockLiveBridge !== bridge) {
+			return;
+		}
+		this.voiceLockLiveBridge = null;
+		this.voiceLockLiveCue = null;
+
+		if (outcome.normal) {
+			this.voiceLockLiveMode = "idle";
+			return;
+		}
+
+		// CRITICAL FAIL-CLOSED RULE: `4501` (`live_transcription_disabled` /
+		// `live_disabled_locally`) is the ONLY close code permitting Stage A fallback.
+		if (
+			outcome.fallbackToStageA &&
+			outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+		) {
+			this.voiceLockLiveMode = "stage_a_fallback";
+			this.log.info(
+				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
+			);
+			await this.postDirectControl("/voice/toggle", {
+				enabled: true,
+				binding_id: bindingId,
+				stream_mode: false,
+			}).catch(() => {});
+			await this.refreshStatus().catch(() => {});
+			return;
+		}
+
+		// Every other close code MUST fail closed: stop companion mic (never fall
+		// back to Stage A or unfiltered STT), notify main window, and surface HUD notice.
+		await this.applyLiveBridgeFailClosed(bindingId, outcome);
+	}
+
+	private async applyLiveBridgeFailClosed(
+		bindingId: string,
+		outcome: VoiceLockLiveClosedOutcome,
+	): Promise<void> {
+		this.voiceLockLiveMode = "failed_closed";
+		this.voiceLockStats.failClosedCount += 1;
+		const notice = mapLiveCloseToFailClosedNotice(
+			outcome.closeCode,
+			outcome.reason,
+		);
+		this.log.warn(
+			`[computer] voice_lock_live failed closed code=${outcome.closeCode} reason=${outcome.reason ?? "unknown"} notice=${notice.code}`,
+		);
+		await this.postDirectControl("/voice/toggle", {
+			enabled: false,
+			binding_id: bindingId,
+		}).catch(() => {});
+		try {
+			this.onVoiceLockNotice?.(notice);
+		} catch {
+			// Renderer notice delivery failure never blocks fail-closed teardown.
+		}
+		await this.displayHud(
+			bindingId,
+			randomUUID(),
+			notice.message,
+			undefined,
+			"error",
+		).catch(() => {});
+		await this.refreshStatus().catch(() => {});
+	}
+
+	private async stopVoiceLiveBridge(options: {
+		flush: boolean;
+		disableCompanion?: () => Promise<void>;
+	}): Promise<void> {
+		const bridge = this.voiceLockLiveBridge;
+		this.voiceLockLiveBridge = null;
+		this.voiceLockLiveCue = null;
+		if (!bridge) {
+			return;
+		}
+		await bridge.stop({
+			flush: options.flush,
+			disableCompanion: options.disableCompanion,
+		});
+		if (this.voiceLockLiveMode === "live") {
+			this.voiceLockLiveMode = "idle";
+		}
+	}
+
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
 		await this.bindSessionOnce(bindingId).catch(() => null);
 		const res = await this.postDirectControl<{ visible: boolean }>(
@@ -2550,6 +3096,9 @@ export class ComputerHostManager {
 	}
 
 	async hideHud(bindingId: string): Promise<{ visible: boolean }> {
+		if (this.voiceLockLiveBridge?.bindingId === bindingId) {
+			await this.stopVoiceLiveBridge({ flush: true });
+		}
 		this.bindingSessions.delete(bindingId);
 		this.pendingBinds.delete(bindingId);
 		const res = await this.postDirectControl<{ visible: boolean }>(
@@ -2565,6 +3114,7 @@ export class ComputerHostManager {
 		messageId: string,
 		text: string,
 		requestId?: string,
+		state?: string,
 	): Promise<{ displayed: boolean }> {
 		const res = await this.postDirectControl<{ displayed: boolean }>(
 			"/hud/display",
@@ -2572,6 +3122,7 @@ export class ComputerHostManager {
 				binding_id: bindingId,
 				message_id: messageId,
 				...(requestId ? { request_id: requestId } : {}),
+				...(state ? { state } : {}),
 				text,
 			},
 		);
@@ -3968,6 +4519,7 @@ export class ComputerHostManager {
 			}
 			this.stopPidWatch();
 			this.stopDirectEventPoller();
+			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
 			this.cleanupPendingControlToken();
 			this.bindingSessions.clear();
 			this.pendingBinds.clear();
@@ -4059,6 +4611,9 @@ export class ComputerHostManager {
 		}
 		this.stopPidWatch();
 		this.stopDirectEventPoller();
+		this.voiceLockLiveBridge?.stopNow();
+		this.voiceLockLiveBridge = null;
+		this.voiceLockLiveCue = null;
 		this.cleanupPendingControlToken();
 		const child = this.child;
 		const ownedPid = this.ownedPid;

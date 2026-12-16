@@ -68,6 +68,10 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         coordinator.isListening
     }
 
+    public var isStreamMode: Bool {
+        coordinator.isStreamMode
+    }
+
     public func setPlaybackSpeaking(_ speaking: Bool) {
         coordinator.setPlaybackSpeaking(speaking)
     }
@@ -75,8 +79,13 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant and rejects cleanly with
     /// `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String) throws {
-        try coordinator.enable(bindingId: bindingId)
+    public func enable(bindingId: String, streamMode: Bool = false) throws {
+        try coordinator.enable(bindingId: bindingId, streamMode: streamMode)
+    }
+
+    /// Opens the Stage B chunked binary loopback stream (`POST /voice/stream`) for `bindingId`.
+    public func openVoiceStream(bindingId: String, streamMode: Bool = true) throws -> AsyncStream<Data> {
+        try coordinator.openVoiceStream(bindingId: bindingId, streamMode: streamMode)
     }
 
     /// Starts a bounded, memory-only 16 kHz mono PCM16 calibration capture (`POST /voice/sample`).

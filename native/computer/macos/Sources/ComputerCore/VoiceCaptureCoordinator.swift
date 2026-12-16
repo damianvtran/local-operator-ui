@@ -106,6 +106,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public typealias SpeechOnsetCallback = @Sendable (_ bindingId: String, _ onsetDetectMs: Double) -> Void
     public typealias BargeInCallback = @Sendable () -> Void
     public typealias UtteranceCallback = @Sendable (Utterance) -> Void
+    public typealias PCMChunkCallback = @Sendable (_ bindingId: String, _ chunk: VoiceVADEngine.PCMChunk) -> Void
+    public typealias SilenceGapCallback = @Sendable (_ bindingId: String, _ gap: VoiceVADEngine.SilenceGap) -> Void
 
     public static let completedSampleExpiryMs: Int = 30_000
 
@@ -113,13 +115,19 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private let clock: any VoiceCaptureClock
     private let targetSampleRate: Int
     private let vadEngine: VoiceVADEngine
+    private let streamVadEngine: VoiceVADEngine
 
     private let lock = NSLock()
     private var engineHandle: (any VoiceAudioEngineHandle)?
     private var engineGeneration: UInt64 = 0
     private var enabled = false
+    private var activeStreamMode = false
     private var activeBindingId: String?
     private var isSpeakingPlayback = false
+
+    // Active Stage B `/voice/stream` subscriber (single owner at a time; bounded FIFO prevents tap blocking).
+    private var activeStreamSubscriber: (id: UInt64, continuation: AsyncStream<Data>.Continuation)?
+    private var nextStreamSubscriberId: UInt64 = 0
 
     // Bounded memory-only single-clip calibration sample state (`POST /voice/sample`).
     private var activeSample: VoiceSampleAccumulator?
@@ -132,17 +140,21 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private var onSpeechOnset: SpeechOnsetCallback?
     private var onBargeIn: BargeInCallback?
     private var onUtterance: UtteranceCallback?
+    private var onPCMChunk: PCMChunkCallback?
+    private var onSilenceGap: SilenceGapCallback?
 
     public init(
         backend: any VoiceCaptureBackend,
         clock: any VoiceCaptureClock = SystemVoiceCaptureClock(),
         targetSampleRate: Int = 16_000,
-        vadEngine: VoiceVADEngine = VoiceVADEngine()
+        vadEngine: VoiceVADEngine = VoiceVADEngine(),
+        streamVadEngine: VoiceVADEngine = VoiceVADEngine(config: .streamSquelch)
     ) {
         self.backend = backend
         self.clock = clock
         self.targetSampleRate = targetSampleRate
         self.vadEngine = vadEngine
+        self.streamVadEngine = streamVadEngine
     }
 
     deinit {
@@ -153,13 +165,27 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         onSpeechStateChanged: @escaping SpeechStateCallback,
         onSpeechOnset: SpeechOnsetCallback? = nil,
         onBargeIn: @escaping BargeInCallback,
-        onUtterance: @escaping UtteranceCallback
+        onUtterance: @escaping UtteranceCallback,
+        onPCMChunk: PCMChunkCallback? = nil,
+        onSilenceGap: SilenceGapCallback? = nil
     ) {
         lock.lock()
         self.onSpeechStateChanged = onSpeechStateChanged
         self.onSpeechOnset = onSpeechOnset
         self.onBargeIn = onBargeIn
         self.onUtterance = onUtterance
+        self.onPCMChunk = onPCMChunk
+        self.onSilenceGap = onSilenceGap
+        lock.unlock()
+    }
+
+    public func setStreamCallbacks(
+        onPCMChunk: PCMChunkCallback?,
+        onSilenceGap: SilenceGapCallback?
+    ) {
+        lock.lock()
+        self.onPCMChunk = onPCMChunk
+        self.onSilenceGap = onSilenceGap
         lock.unlock()
     }
 
@@ -171,6 +197,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return enabled && engineHandle != nil
+    }
+
+    public var isStreamMode: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return enabled && engineHandle != nil && activeStreamMode
     }
 
     public var activeSampleId: String? {
@@ -198,8 +230,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     }
 
     /// Enables continuous listening for `bindingId`.
+    /// - Parameter streamMode: When `true`, routes audio through `streamVadEngine` (relaxed 0.0025 squelch +
+    ///   40 ms PCM chunks + 5 s `silenceGap` frames for `POST /voice/stream`) instead of emitting WAV utterances.
+    ///   Defaults `false` so legacy per-utterance Stage A behavior is unchanged.
     /// Rejects cleanly with `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String) throws {
+    public func enable(bindingId: String, streamMode: Bool = false) throws {
         try requireMicrophonePermission("Microphone permission is required before enabling continuous listening.")
 
         let startGen: UInt64
@@ -215,13 +250,26 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         if enabled, engineHandle != nil {
             var wasInSpeech = false
             var stateCb: SpeechStateCallback?
-            if activeBindingId != bindingId {
-                let (_, previousInSpeech) = vadEngine.transitionBinding(to: bindingId)
-                wasInSpeech = previousInSpeech
+            var streamToFinish: AsyncStream<Data>.Continuation?
+            if activeBindingId != bindingId || activeStreamMode != streamMode {
+                let prevVad = activeStreamMode ? streamVadEngine : vadEngine
+                wasInSpeech = prevVad.isInSpeech
                 stateCb = onSpeechStateChanged
+                if activeStreamMode && !streamMode {
+                    // Switching seamlessly to Stage A per-utterance mode (e.g. after daemon 4501):
+                    // keep AVAudioEngine running without mic flicker, but close any active stream cleanly.
+                    streamToFinish = activeStreamSubscriber?.continuation
+                    activeStreamSubscriber = nil
+                }
+                vadEngine.reset()
+                vadEngine.transitionBinding(to: bindingId)
+                streamVadEngine.reset()
+                streamVadEngine.transitionBinding(to: bindingId)
                 activeBindingId = bindingId
+                activeStreamMode = streamMode
             }
             lock.unlock()
+            streamToFinish?.finish()
             if wasInSpeech {
                 stateCb?(false)
             }
@@ -253,10 +301,46 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         }
         vadEngine.reset()
         vadEngine.transitionBinding(to: bindingId)
+        streamVadEngine.reset()
+        streamVadEngine.transitionBinding(to: bindingId)
         engineHandle = handle
         enabled = true
+        activeStreamMode = streamMode
         activeBindingId = bindingId
         lock.unlock()
+    }
+
+    /// Opens the single-owner framed loopback audio stream for `POST /voice/stream`.
+    ///
+    /// Automatically enables continuous listening in stream-squelch mode (`streamMode = true` by default)
+    /// and yields encoded `[1-byte type][4-byte uint32 BE len][payload]` frames from `ingestPCM`.
+    /// Any prior subscriber is cleanly finished so at most one consumer streams at a time.
+    public func openVoiceStream(bindingId: String, streamMode: Bool = true) throws -> AsyncStream<Data> {
+        try enable(bindingId: bindingId, streamMode: streamMode)
+
+        var previousContinuation: AsyncStream<Data>.Continuation?
+        var assignedId: UInt64 = 0
+        let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(512)) { continuation in
+            lock.lock()
+            previousContinuation = activeStreamSubscriber?.continuation
+            nextStreamSubscriberId &+= 1
+            assignedId = nextStreamSubscriberId
+            activeStreamSubscriber = (id: assignedId, continuation: continuation)
+            lock.unlock()
+
+            let subscriberId = assignedId
+            continuation.onTermination = { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock()
+                if self.activeStreamSubscriber?.id == subscriberId {
+                    self.activeStreamSubscriber = nil
+                }
+                self.lock.unlock()
+            }
+        }
+
+        previousContinuation?.finish()
+        return stream
     }
 
     /// Starts a bounded, memory-only 16 kHz mono PCM16 calibration capture (`POST /voice/sample`).
@@ -293,8 +377,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
         if enabled, engineHandle != nil {
             // Pause continuous-listening VAD dispatch and flush partial speech so zero calibration audio leaks.
-            wasInSpeech = vadEngine.isInSpeech
+            wasInSpeech = activeStreamMode ? streamVadEngine.isInSpeech : vadEngine.isInSpeech
             vadEngine.reset(resetNoiseFloor: false)
+            streamVadEngine.reset(resetNoiseFloor: false, resetStreamClock: false)
             stateCb = onSpeechStateChanged
             needsEngineStart = false
         } else if engineHandle == nil {
@@ -385,6 +470,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
             if enabled {
                 vadEngine.reset(resetNoiseFloor: false)
+                streamVadEngine.reset(resetNoiseFloor: false, resetStreamClock: false)
             } else {
                 engineGeneration &+= 1
                 engineToStop = engineHandle
@@ -458,6 +544,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
             if enabled {
                 vadEngine.reset(resetNoiseFloor: false)
+                streamVadEngine.reset(resetNoiseFloor: false, resetStreamClock: false)
             } else {
                 engineGeneration &+= 1
                 engineToStop = engineHandle
@@ -471,15 +558,33 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         return VoiceSampleResult(recording: false, sampleId: cancelledId, cancelled: true)
     }
 
-    /// Immediately stops audio capture, cancels any active/completed sample and watchdogs,
-    /// and tears down the audio engine.
+    /// Immediately stops audio capture, flushes any final stream PCM tail, finishes active stream subscribers,
+    /// cancels any active/completed sample and watchdogs, and tears down the audio engine.
     public func disable() {
+        var flushedFrames: [Data] = []
         lock.lock()
         engineGeneration &+= 1
         let handle = engineHandle
         engineHandle = nil
-        let wasInSpeech = vadEngine.isInSpeech
+        let wasStream = activeStreamMode
+        let wasInSpeech = wasStream ? streamVadEngine.isInSpeech : vadEngine.isInSpeech
+        if wasStream {
+            let tailEvents = streamVadEngine.flushIfSpeaking()
+            for ev in tailEvents {
+                if case let .pcmChunk(chunk) = ev {
+                    flushedFrames.append(
+                        VoiceStreamWireCodec.encodePCMChunk(
+                            sampleOffset: chunk.sampleOffset,
+                            pcm16: chunk.pcm16
+                        )
+                    )
+                }
+            }
+        }
+        let streamCont = activeStreamSubscriber?.continuation
+        activeStreamSubscriber = nil
         enabled = false
+        activeStreamMode = false
         activeBindingId = nil
         activeSample = nil
         completedSample = nil
@@ -489,9 +594,15 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         completedSampleExpiry = nil
         vadEngine.reset()
         vadEngine.clearBinding()
+        streamVadEngine.reset()
+        streamVadEngine.clearBinding()
         let stateCb = onSpeechStateChanged
         lock.unlock()
 
+        for frame in flushedFrames {
+            streamCont?.yield(frame)
+        }
+        streamCont?.finish()
         handle?.stop()
         if wasInSpeech {
             stateCb?(false)
@@ -510,10 +621,16 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         var onsetEvents: [(bindingId: String, onsetDetectMs: Double)] = []
         var speechTransitions: [Bool] = []
         var completedUtterances: [Utterance] = []
+        var streamChunks: [(bindingId: String, chunk: VoiceVADEngine.PCMChunk)] = []
+        var streamGaps: [(bindingId: String, gap: VoiceVADEngine.SilenceGap)] = []
+        var encodedStreamFrames: [Data] = []
+        var streamContinuation: AsyncStream<Data>.Continuation?
         var stateCb: SpeechStateCallback?
         var onsetCb: SpeechOnsetCallback?
         var bargeInCb: BargeInCallback?
         var utteranceCb: UtteranceCallback?
+        var pcmChunkCb: PCMChunkCallback?
+        var silenceGapCb: SilenceGapCallback?
         var autoCapSampleId: String?
 
         lock.lock()
@@ -539,8 +656,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         onsetCb = onSpeechOnset
         bargeInCb = onBargeIn
         utteranceCb = onUtterance
+        pcmChunkCb = onPCMChunk
+        silenceGapCb = onSilenceGap
+        streamContinuation = activeStreamSubscriber?.continuation
 
-        let vadEvents = vadEngine.process(buffer)
+        let activeVad = activeStreamMode ? streamVadEngine : vadEngine
+        let vadEvents = activeVad.process(buffer)
         for ev in vadEvents {
             switch ev {
             case let .speechOnset(onsetDetectMs):
@@ -562,10 +683,35 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                         metrics: u.metrics
                     )
                 )
+            case let .pcmChunk(chunk):
+                streamChunks.append((bindingId: activeBinding, chunk: chunk))
+                if streamContinuation != nil {
+                    encodedStreamFrames.append(
+                        VoiceStreamWireCodec.encodePCMChunk(
+                            sampleOffset: chunk.sampleOffset,
+                            pcm16: chunk.pcm16
+                        )
+                    )
+                }
+            case let .silenceGap(gap):
+                streamGaps.append((bindingId: activeBinding, gap: gap))
+                if streamContinuation != nil {
+                    encodedStreamFrames.append(
+                        VoiceStreamWireCodec.encodeSilenceGap(
+                            durationMs: gap.durationMs,
+                            pcmOffsetSamples: gap.pcmOffsetSamples
+                        )
+                    )
+                }
             }
         }
         lock.unlock()
 
+        if let cont = streamContinuation {
+            for frame in encodedStreamFrames {
+                cont.yield(frame)
+            }
+        }
         if triggerBargeIn {
             bargeInCb?()
         }
@@ -574,6 +720,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         }
         for transition in speechTransitions {
             stateCb?(transition)
+        }
+        for item in streamChunks {
+            pcmChunkCb?(item.bindingId, item.chunk)
+        }
+        for item in streamGaps {
+            silenceGapCb?(item.bindingId, item.gap)
         }
         for utterance in completedUtterances {
             utteranceCb?(utterance)
@@ -598,6 +750,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         if enabled {
             // Immediately resume Continuous Listening cleanly once calibration sample hits cap.
             vadEngine.reset(resetNoiseFloor: false)
+            streamVadEngine.reset(resetNoiseFloor: false, resetStreamClock: false)
         } else {
             // Immediately tear down standalone engine so the macOS orange mic indicator closes.
             engineGeneration &+= 1

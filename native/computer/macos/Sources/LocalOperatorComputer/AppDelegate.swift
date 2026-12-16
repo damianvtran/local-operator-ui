@@ -1413,7 +1413,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         if params.enabled {
             await ensureAppKitBooted()
-            try voiceManager.enable(bindingId: params.bindingId)
+            try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false)
             let task = stateLock.withLock { () -> PillTaskState in
                 hudVisible = true
                 activeDirectBindingId = params.bindingId
@@ -1441,6 +1441,33 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
             return VoiceToggleResult(enabled: false, sessionId: context.sessionId)
         }
+    }
+
+    public func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "source_forbidden",
+                message: "/voice/stream requires direct_ui authorization."
+            )
+        }
+        await ensureAppKitBooted()
+        let stream = try voiceManager.openVoiceStream(
+            bindingId: params.bindingId,
+            streamMode: params.streamMode ?? true
+        )
+        let task = stateLock.withLock { () -> PillTaskState in
+            hudVisible = true
+            activeDirectBindingId = params.bindingId
+            currentMicState = .listening
+            return directTaskState
+        }
+        await MainActor.run {
+            let pill = self.ensurePillController()
+            pill.show(source: context.invocationSource, focusField: false)
+            pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
+        }
+        return stream
     }
 
     public func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {

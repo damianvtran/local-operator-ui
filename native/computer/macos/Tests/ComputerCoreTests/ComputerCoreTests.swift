@@ -12,6 +12,9 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var hudDisplayCalls = 0
     var voiceToggleCalls = 0
     var voiceSampleCalls = 0
+    var voiceStreamCalls = 0
+    var lastVoiceToggleParams: VoiceToggleParams?
+    var voiceStreamCoordinator: VoiceCaptureCoordinator?
     var shortcutConfigureCalls = 0
     var shortcutTestCalls = 0
     var directEventsCalls = 0
@@ -164,8 +167,25 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     }
 
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
-        lock.withLock { voiceToggleCalls += 1 }
+        lock.withLock {
+            voiceToggleCalls += 1
+            lastVoiceToggleParams = params
+        }
         return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
+    }
+
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
+        let coord = lock.withLock { () -> VoiceCaptureCoordinator? in
+            voiceStreamCalls += 1
+            return voiceStreamCoordinator
+        }
+        if let coord {
+            return try coord.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true)
+        }
+        return AsyncStream<Data> { continuation in
+            continuation.yield(VoiceStreamWireCodec.encodeSilenceGap(durationMs: 5_000, pcmOffsetSamples: 80_000))
+            continuation.finish()
+        }
     }
 
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
@@ -2338,6 +2358,278 @@ struct ComputerCoreTests {
         backend.pushPCM(silence + speech + silence)
         #expect(utterances.values().count == 2)
         #expect(utterances.values().last?.bindingId == "chat-binding-1")
+    }
+
+    // MARK: 19. Stage B Stream-Squelch VAD Calibration, Silence-Gap Cadence & POST /voice/stream
+
+    @Test("Stage B: VoiceVADEngine stream-squelch passes -16 dB quiet speech, holds 1.5 s tail, emits 40 ms chunks & 5 s silenceGap at 0 KB/s idle")
+    func stageBStreamSquelchQuietSpeechAndSilenceGapCadence() throws {
+        // 1. Default config preserves legacy per-utterance mode (`streamMode == false`).
+        #expect(VoiceVADEngine.Configuration.default.streamMode == false)
+        let cfg = VoiceVADEngine.Configuration.streamSquelch
+        #expect(cfg.streamMode == true)
+        #expect(cfg.minOnsetThreshold == 0.0025)
+        #expect(cfg.streamChunkSamples == 640) // 40 ms @ 16 kHz = 1,280 B
+        #expect(cfg.streamSquelchTailSamples == 24_000) // 1.5 s
+        #expect(cfg.streamSilenceGapIntervalSamples == 80_000) // 5.0 s
+
+        let sampleRate = 16_000
+        func quietSpeech(ms: Int, amp: Float) -> [Int16] {
+            let n = (sampleRate * ms) / 1000
+            return (0..<n).map { i in
+                let t = Double(i) / Double(sampleRate)
+                let wave = 0.65 * sin(2.0 * .pi * 190.0 * t) + 0.35 * sin(2.0 * .pi * 510.0 * t)
+                return Int16(wave * Double(amp) * 32767.0)
+            }
+        }
+        // Very quiet room floor (~0.0007 RMS): must stay 100% squelched (0 PCM bytes).
+        func roomSilence(ms: Int) -> [Int16] {
+            let n = (sampleRate * ms) / 1000
+            return (0..<n).map { i in
+                Int16(sin(2.0 * .pi * 60.0 * Double(i) / Double(sampleRate)) * 0.0009 * 32767.0)
+            }
+        }
+
+        // 2. Verify -16 dB quiet speech (~0.005 RMS) is DROPPED by legacy Stage A default (0.016 floor)
+        //    but PASSED 100% by Stage B stream-squelch (0.0025 floor)!
+        let quietBurst = quietSpeech(ms: 1_000, amp: 0.0085) // ~0.0044 RMS (-16 dB relative to 0.028 RMS)
+        let burstRMS = VoiceVADEngine.computeRMS(quietBurst)
+        #expect(burstRMS >= 0.0035 && burstRMS <= 0.007)
+
+        let legacyVad = VoiceVADEngine(config: .default)
+        let legacyEvents = legacyVad.process(roomSilence(ms: 1_000) + quietBurst + roomSilence(ms: 1_000))
+        let legacyUtterances = legacyEvents.filter { if case .utterance = $0 { return true }; return false }
+        #expect(legacyUtterances.isEmpty, "Legacy default 0.016 floor should drop -16 dB quiet speech")
+
+        // 3. Stream-squelch timeline:
+        //    - 12.0 s room silence -> MUST emit 2 periodic silenceGaps (at 5 s and 10 s) and ZERO pcmChunks (0 KB/s idle!)
+        //    - 1.0 s quiet -16 dB speech -> MUST emit resume silenceGap (~1.75 s after 250 ms pre-roll) + speechOnset + 40 ms chunks
+        //    - 1.0 s mid-sentence pause (< 1.5 s tail) -> MUST stay open (no speechEnded!)
+        //    - 0.6 s quiet speech -> continues seamlessly with strictly monotonic offsets
+        //    - 2.0 s room silence (>= 1.5 s tail) -> closes squelch cleanly after 1.5 s tail and emits speechEnded
+        let streamVad = VoiceVADEngine(config: .streamSquelch)
+
+        let idleEvents = streamVad.process(roomSilence(ms: 12_000))
+        let idleChunks = idleEvents.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+            if case let .pcmChunk(c) = ev { return c }
+            return nil
+        }
+        let idleGaps = idleEvents.compactMap { ev -> VoiceVADEngine.SilenceGap? in
+            if case let .silenceGap(g) = ev { return g }
+            return nil
+        }
+        #expect(idleChunks.isEmpty, "Squelched room silence MUST transmit 0 PCM bytes (0 KB/s uplink)")
+        #expect(idleGaps.count == 2, "12 s room silence MUST emit exactly 2 periodic 5 s silenceGaps")
+        #expect(idleGaps[0].durationMs == 5_000 && idleGaps[0].pcmOffsetSamples == 80_000)
+        #expect(idleGaps[1].durationMs == 5_000 && idleGaps[1].pcmOffsetSamples == 160_000)
+
+        let resumeEvents = streamVad.process(quietBurst)
+        let resumeGaps = resumeEvents.compactMap { ev -> VoiceVADEngine.SilenceGap? in
+            if case let .silenceGap(g) = ev { return g }
+            return nil
+        }
+        let resumeChunks = resumeEvents.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+            if case let .pcmChunk(c) = ev { return c }
+            return nil
+        }
+        let resumeUtterances = resumeEvents.filter { if case .utterance = $0 { return true }; return false }
+        #expect(resumeUtterances.isEmpty, "Stream-squelch mode MUST NEVER emit legacy WAV .utterance events")
+        #expect(resumeGaps.count == 1, "Resuming after 2 s unsent silence MUST emit explicit silenceGap on resume")
+        #expect(resumeGaps[0].durationMs > 0 && resumeGaps[0].pcmOffsetSamples >= 160_000)
+        #expect(resumeChunks.count >= 25, "Expected >= 25 40-ms chunks for 250 ms pre-roll + 1.0 s quiet speech, got \(resumeChunks.count)")
+        for chunk in resumeChunks {
+            #expect(chunk.pcm16.count == 640, "Nominal stream chunk must be 640 samples (40 ms = 1,280 B)")
+        }
+
+        // Mid-sentence 1.0 s pause (< 1.5 s squelch tail) MUST stay open!
+        let midPauseEvents = streamVad.process(roomSilence(ms: 1_000))
+        let endedDuringShortPause = midPauseEvents.contains { if case .speechEnded = $0 { return true }; return false }
+        #expect(endedDuringShortPause == false, "1.0 s pause must stay inside 1.5 s squelch tail")
+        #expect(streamVad.isInSpeech == true)
+
+        // Second quiet clause + 2.0 s trailing silence (>= 1.5 s tail) closes squelch cleanly.
+        let tailEvents = streamVad.process(quietSpeech(ms: 600, amp: 0.0085) + roomSilence(ms: 2_000))
+        let endedAfterTail = tailEvents.contains { if case .speechEnded = $0 { return true }; return false }
+        #expect(endedAfterTail == true, "2.0 s silence must close 1.5 s squelch tail cleanly")
+        #expect(streamVad.isInSpeech == false)
+
+        // Verify ALL offsets across gaps + chunks are strictly monotonic non-decreasing!
+        var lastOffset: UInt64 = 0
+        for ev in (idleEvents + resumeEvents + midPauseEvents + tailEvents) {
+            switch ev {
+            case let .pcmChunk(c):
+                #expect(c.sampleOffset >= lastOffset, "PCM offset \(c.sampleOffset) regressed below \(lastOffset)")
+                lastOffset = c.sampleOffset + UInt64(c.pcm16.count)
+            case let .silenceGap(g):
+                #expect(g.durationMs > 0)
+                #expect(g.pcmOffsetSamples >= lastOffset, "SilenceGap offset \(g.pcmOffsetSamples) regressed below \(lastOffset)")
+                lastOffset = g.pcmOffsetSamples
+            default:
+                break
+            }
+        }
+
+        // 4. Empirical calibration against real fixture `s3_quiet_offaxis_vs_loud_bystander.wav` when present.
+        let s3Path = (NSString(string: "~/workspace/stt-poc/audio/scenarios/s3_quiet_offaxis_vs_loud_bystander.wav").expandingTildeInPath)
+        if FileManager.default.fileExists(atPath: s3Path) {
+            let wavData = try Data(contentsOf: URL(fileURLWithPath: s3Path))
+            // Parse RIFF/WAVE PCM16 data chunk (44-byte canonical header, or locate "data" subchunk).
+            let dataMarker = Data("data".utf8)
+            let markerRange = try #require(wavData.range(of: dataMarker))
+            let sizeOffset = markerRange.upperBound
+            let pcmStart = sizeOffset + 4
+            let pcmByteCount = wavData.count - pcmStart
+            let sampleCount = pcmByteCount / 2
+            var s3Samples = [Int16](repeating: 0, count: sampleCount)
+            _ = s3Samples.withUnsafeMutableBytes { dst in
+                wavData.copyBytes(to: dst, from: pcmStart..<(pcmStart + sampleCount * 2))
+            }
+
+            // Prepend 2.0 s of quiet room silence so noiseFloorEMA settles before S3 begins.
+            let s3Vad = VoiceVADEngine(config: .streamSquelch)
+            let leadSilence = roomSilence(ms: 2_000)
+            let s3Events = s3Vad.process(leadSilence + s3Samples) + s3Vad.flushIfSpeaking()
+            let s3Chunks = s3Events.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+                if case let .pcmChunk(c) = ev { return c }
+                return nil
+            }
+            // Quiet -16 dB user segment is 0–7 s of S3 (offset 32_000..144_000 after 2 s lead silence).
+            let quietRegionStart: UInt64 = UInt64(leadSilence.count)
+            let quietRegionEnd: UInt64 = quietRegionStart + UInt64(7 * sampleRate)
+            var coveredQuietSamples: UInt64 = 0
+            var prevS3Offset: UInt64 = 0
+            for c in s3Chunks {
+                #expect(c.sampleOffset >= prevS3Offset)
+                prevS3Offset = c.sampleOffset + UInt64(c.pcm16.count)
+                let lo = max(c.sampleOffset, quietRegionStart)
+                let hi = min(c.sampleOffset + UInt64(c.pcm16.count), quietRegionEnd)
+                if hi > lo {
+                    coveredQuietSamples += (hi - lo)
+                }
+            }
+            let quietCoveragePct = Double(coveredQuietSamples) * 100.0 / Double(quietRegionEnd - quietRegionStart)
+            print(String(format: "STAGE_B_S3_CALIBRATION chunks=%d quiet_0_7s_coverage=%.1f%%", s3Chunks.count, quietCoveragePct))
+            #expect(quietCoveragePct >= 98.0, "Stream-squelch minOnsetThreshold=0.0025 must pass >=98% of S3 -16 dB quiet user speech (got \(quietCoveragePct)%)")
+        }
+    }
+
+    @Test("Stage B: POST /voice/stream auth gate, chunked binary wire codec, and seamless 4501 Stage A mode switch")
+    func stageBVoiceStreamHTTPAndCoordinatorRoundTrip() async throws {
+        // 1. Capabilities include "voice_stream" and VoiceToggleParams keeps stream_mode optional (default nil/false).
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_stream"))
+        let legacyToggle = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(#"{"enabled":true,"binding_id":"b1"}"#.utf8))
+        #expect(legacyToggle.enabled == true && legacyToggle.bindingId == "b1" && legacyToggle.streamMode == nil)
+        let streamToggle = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(#"{"enabled":true,"binding_id":"b1","stream_mode":true}"#.utf8))
+        #expect(streamToggle.streamMode == true)
+
+        // 2. Wire codec round-trip for 0x01 PCM16, 0x02 silence_gap, and 0x03 keepalive.
+        let samplePCM: [Int16] = (0..<640).map { Int16(($0 % 32) * 100) }
+        let f1 = VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 12_800, pcm16: samplePCM)
+        let f2 = VoiceStreamWireCodec.encodeSilenceGap(durationMs: 5_000, pcmOffsetSamples: 92_800)
+        let f3 = VoiceStreamWireCodec.encodeKeepalive(timestampMs: 1_765_886_400_000)
+        #expect(f1.count == 5 + 8 + 1_280)
+        let decoded = try VoiceStreamWireCodec.decodeFrames(from: f1 + f2 + f3)
+        #expect(decoded.consumed == f1.count + f2.count + f3.count)
+        #expect(decoded.frames.count == 3)
+        #expect(decoded.frames[0].type == .pcm16 && decoded.frames[0].payload.count == 8 + 1_280)
+        #expect(decoded.frames[1].type == .silenceGap)
+        #expect(decoded.frames[2].type == .keepalive)
+
+        // 3. Real loopback ComputerHTTPServer POST /voice/stream test with VoiceCaptureCoordinator.
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let utterances = LockedArrayBox<VoiceCaptureCoordinator.Utterance>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { _ in },
+            onBargeIn: {},
+            onUtterance: { utterances.append($0) }
+        )
+
+        let mock = MockComputerHostHandler()
+        mock.voiceStreamCoordinator = coordinator
+        let instanceId = "inst-stream-\(UUID().uuidString.lowercased())"
+        let sessionKey = "skey-stream-\(UUID().uuidString)"
+        let controlKey = "ckey-stream-\(UUID().uuidString)"
+        let server = ComputerHTTPServer(instanceId: instanceId, sessionKey: sessionKey, controlKey: controlKey, handler: mock)
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let streamURL = URL(string: "http://127.0.0.1:\(port)/voice/stream")!
+        func makeStreamReq(source: String, ctrl: String?, paramsJSON: String) -> URLRequest {
+            var req = URLRequest(url: streamURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            if let ctrl {
+                req.setValue(ctrl, forHTTPHeaderField: ComputerProtocol.controlKeyHeader)
+            }
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"vs-1","invocation_source":"\(source)","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """.utf8)
+            return req
+        }
+
+        // Rejects missing controlKey and agent_tool invocation_source with 403 source_forbidden (zero mic started!).
+        let (_, unauthResp) = try await URLSession.shared.data(for: makeStreamReq(source: "direct_ui", ctrl: nil, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+        #expect((unauthResp as? HTTPURLResponse)?.statusCode == 403)
+        let (_, agentResp) = try await URLSession.shared.data(for: makeStreamReq(source: "agent_tool", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+        #expect((agentResp as? HTTPURLResponse)?.statusCode == 403)
+        #expect(mock.voiceStreamCalls == 0)
+        #expect(coordinator.isListening == false)
+
+        // Authorized POST /voice/stream streams chunked binary frames from coordinator and closes cleanly on mode switch!
+        let streamTask = Task { () -> (Int, String, Data) in
+            let (data, resp) = try await URLSession.shared.data(for: makeStreamReq(source: "direct_ui", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+            let http = try #require(resp as? HTTPURLResponse)
+            return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "", data)
+        }
+
+        // Wait briefly for coordinator to open the stream in streamMode.
+        for _ in 0..<50 {
+            if coordinator.isStreamMode { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(coordinator.isStreamMode == true)
+        let engineBeforeSwitch = try #require(backend.engines.last)
+
+        // Feed 5.0 s silence (emits 0x02 silence_gap) + 0.5 s speech (emits 0x01 PCM16 chunks).
+        let silence5s = [Int16](repeating: 0, count: 80_000)
+        let speech500ms: [Int16] = (0..<8_000).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+        backend.pushPCM(silence5s + speech500ms)
+        #expect(utterances.values().isEmpty, "Stream mode must never emit legacy WAV utterances")
+
+        // Simulate seamless Stage A fallback (daemon closed 4501 -> switch streamMode to false):
+        // closes active HTTP chunked stream cleanly WITHOUT tearing down AVAudioEngine!
+        try coordinator.enable(bindingId: "b-live", streamMode: false)
+        #expect(coordinator.isListening == true)
+        #expect(coordinator.isStreamMode == false)
+        #expect(engineBeforeSwitch.stopped == false, "4501 fallback to Stage A must keep audio engine running without mic flicker")
+
+        let (status, contentType, bodyData) = try await streamTask.value
+        #expect(status == 200)
+        #expect(contentType == "application/octet-stream")
+        let parsed = try VoiceStreamWireCodec.decodeFrames(from: bodyData)
+        #expect(parsed.consumed == bodyData.count)
+        let pcmFrames = parsed.frames.filter { $0.type == .pcm16 }
+        let gapFrames = parsed.frames.filter { $0.type == .silenceGap }
+        #expect(!gapFrames.isEmpty, "Expected >=1 0x02 silence_gap frame on /voice/stream")
+        #expect(!pcmFrames.isEmpty, "Expected >=1 0x01 PCM16 frame on /voice/stream")
+        // Verify silence_gap JSON matches Hop 1 exact schema.
+        let gapObj = try JSONSerialization.jsonObject(with: gapFrames[0].payload) as? [String: Any]
+        #expect(gapObj?["type"] as? String == "audio.silence_gap")
+        #expect((gapObj?["duration_ms"] as? Int ?? 0) == 5_000)
+        #expect((gapObj?["pcm_offset_samples"] as? Int ?? -1) == 80_000)
+
+        // Now in Stage A mode (`streamMode == false`), speech emits legacy WAV utterance cleanly!
+        let silence1s = [Int16](repeating: 0, count: 16_000)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(utterances.values().count == 1)
+
+        coordinator.disable()
     }
 }
 

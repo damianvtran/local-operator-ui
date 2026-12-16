@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -29,6 +30,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
 const RE_VOICE_LOCK_LABEL = /Voice Lock/i;
 const RE_NOT_AUTHORIZED = /not authorized/i;
+const RE_APPROVE_OR_DENY = /Approve or deny/i;
 
 async function loadModules() {
 	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
@@ -4875,6 +4877,809 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		});
 	} finally {
 		if (manager) await manager.stop({ force: true });
+		await closeServer(companionServer);
+		await closeServer(backendServer);
+		cleanupHost();
+	}
+});
+
+// Minimal RFC 6455 loopback WebSocket test server helper (zero external deps) so
+// `computer-host.test.mjs` exercises Electron main's real native WebSocket transport
+// end-to-end against `WS /v1/desktop/voice/live`.
+function buildWsFrame(opcode, payloadBuf) {
+	const len = payloadBuf.length;
+	let header;
+	if (len < 126) {
+		header = Buffer.from([0x80 | opcode, len]);
+	} else if (len < 65536) {
+		header = Buffer.alloc(4);
+		header[0] = 0x80 | opcode;
+		header[1] = 126;
+		header.writeUInt16BE(len, 2);
+	} else {
+		header = Buffer.alloc(10);
+		header[0] = 0x80 | opcode;
+		header[1] = 127;
+		header.writeBigUInt64BE(BigInt(len), 2);
+	}
+	return Buffer.concat([header, payloadBuf]);
+}
+
+function encodeVoiceStreamFrame(frameType, payloadBuf) {
+	const hdr = Buffer.alloc(5);
+	hdr[0] = frameType;
+	hdr.writeUInt32BE(payloadBuf.length, 1);
+	return Buffer.concat([hdr, payloadBuf]);
+}
+
+function attachFakeVoiceLiveWsServer(
+	httpServer,
+	expectedAuthHeader,
+	onConnection,
+) {
+	const openSockets = new Set();
+	httpServer.on("upgrade", (req, socket) => {
+		const url = new URL(req.url || "/", "http://127.0.0.1");
+		if (url.pathname !== "/v1/desktop/voice/live") {
+			socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+			socket.destroy();
+			return;
+		}
+		if (req.headers.authorization !== expectedAuthHeader) {
+			socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+			socket.destroy();
+			return;
+		}
+		const key = req.headers["sec-websocket-key"];
+		const accept = createHash("sha1")
+			.update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+			.digest("base64");
+		socket.write(
+			[
+				"HTTP/1.1 101 Switching Protocols",
+				"Upgrade: websocket",
+				"Connection: Upgrade",
+				`Sec-WebSocket-Accept: ${accept}`,
+				"",
+				"",
+			].join("\r\n"),
+		);
+		openSockets.add(socket);
+		socket.on("close", () => openSockets.delete(socket));
+
+		let recvBuf = Buffer.alloc(0);
+		const conn = {
+			url,
+			headers: req.headers,
+			receivedBinary: [],
+			receivedText: [],
+			closedByClient: false,
+			sendJson(obj) {
+				if (socket.destroyed || socket.writableEnded) return;
+				socket.write(
+					buildWsFrame(0x1, Buffer.from(JSON.stringify(obj), "utf8")),
+				);
+			},
+			closeWithCode(code, reason = "") {
+				if (socket.destroyed || socket.writableEnded) return;
+				const reasonBuf = Buffer.from(reason, "utf8");
+				const payload = Buffer.alloc(2 + reasonBuf.length);
+				payload.writeUInt16BE(code, 0);
+				reasonBuf.copy(payload, 2);
+				socket.write(buildWsFrame(0x8, payload));
+				socket.end();
+			},
+		};
+
+		socket.on("data", (chunk) => {
+			recvBuf = Buffer.concat([recvBuf, chunk]);
+			while (recvBuf.length >= 2) {
+				const b0 = recvBuf[0];
+				const b1 = recvBuf[1];
+				const opcode = b0 & 0x0f;
+				const masked = (b1 & 0x80) !== 0;
+				let payloadLen = b1 & 0x7f;
+				let offset = 2;
+				if (payloadLen === 126) {
+					if (recvBuf.length < 4) return;
+					payloadLen = recvBuf.readUInt16BE(2);
+					offset = 4;
+				} else if (payloadLen === 127) {
+					if (recvBuf.length < 10) return;
+					payloadLen = Number(recvBuf.readBigUInt64BE(2));
+					offset = 10;
+				}
+				const maskLen = masked ? 4 : 0;
+				if (recvBuf.length < offset + maskLen + payloadLen) return;
+				const maskKey = masked ? recvBuf.subarray(offset, offset + 4) : null;
+				const rawPayload = Buffer.from(
+					recvBuf.subarray(offset + maskLen, offset + maskLen + payloadLen),
+				);
+				recvBuf = recvBuf.subarray(offset + maskLen + payloadLen);
+				if (maskKey) {
+					for (let i = 0; i < rawPayload.length; i += 1) {
+						rawPayload[i] ^= maskKey[i & 3];
+					}
+				}
+				if (opcode === 0x2) {
+					conn.receivedBinary.push(rawPayload);
+					conn.onBinary?.(rawPayload);
+				} else if (opcode === 0x1) {
+					const text = rawPayload.toString("utf8");
+					conn.receivedText.push(text);
+					conn.onText?.(text);
+				} else if (opcode === 0x8) {
+					conn.closedByClient = true;
+					conn.onClientClose?.();
+					if (!socket.destroyed && !socket.writableEnded) {
+						socket.write(buildWsFrame(0x8, rawPayload.subarray(0, 2)));
+						socket.end();
+					}
+				} else if (opcode === 0x9) {
+					if (!socket.destroyed && !socket.writableEnded) {
+						socket.write(buildWsFrame(0xa, rawPayload));
+					}
+				}
+			}
+		});
+
+		onConnection(conn);
+	});
+	return () => {
+		for (const s of openSockets) {
+			try {
+				s.destroy();
+			} catch {}
+		}
+		openSockets.clear();
+	};
+}
+
+test("Stage B Voice Lock live bridge: /voice/stream <-> WS /v1/desktop/voice/live, 4501 Stage A fallback, fail-closed error codes, session.flush, and transcript.refused", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	const instanceId = "77777777-7777-4777-8777-777777777702";
+	const sessionKey = "d".repeat(64);
+	const testBearerValue = "unit-test-live-bearer";
+	let companionServer = null;
+	let backendServer = null;
+	let closeAllWs = null;
+	let manager = null;
+
+	const voiceToggleCalls = [];
+	const voiceStreamCalls = [];
+	const hudDisplayCalls = [];
+	const utteranceCalls = [];
+	const activeStreamResponses = new Set();
+	let activeStreamRes = null;
+	const wsConnections = [];
+	let voiceLockLiveSupported = true;
+	let immediateClose4501OnConnect = false;
+
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			mkdirSync(configDir, { recursive: true });
+
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: "darwin",
+								arch: "arm64",
+								app_version: "0.79.0",
+								capabilities: [
+									"ax",
+									"hud",
+									"voice",
+									"voice_sample",
+									"voice_stream",
+								],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: "darwin",
+									arch: "arm64",
+									app_version: "0.79.0",
+									capabilities: [
+										"ax",
+										"hud",
+										"voice",
+										"voice_sample",
+										"voice_stream",
+									],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: true,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/direct/events") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { events: [], latest_seq: 0 },
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/toggle") {
+						voiceToggleCalls.push({
+							params: env.params,
+							hasControlKey: Boolean(
+								req.headers["x-local-operator-computer-control-key"],
+							),
+						});
+						if (
+							env.params?.enabled === false &&
+							activeStreamRes &&
+							!activeStreamRes.writableEnded
+						) {
+							// Mimic Swift VoiceCaptureCoordinator.disable() flushing final PCM tail and closing /voice/stream cleanly.
+							const tailPayload = Buffer.alloc(8 + 640);
+							tailPayload.writeBigUInt64LE(160000n, 0);
+							activeStreamRes.write(encodeVoiceStreamFrame(0x01, tailPayload));
+							activeStreamRes.end();
+							activeStreamRes = null;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									enabled: Boolean(env.params?.enabled),
+									session_id: env.session_id || "desktop-ui",
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/stream") {
+						voiceStreamCalls.push({
+							params: env.params,
+							hasControlKey: Boolean(
+								req.headers["x-local-operator-computer-control-key"],
+							),
+							invocationSource: env.invocation_source,
+						});
+						res.writeHead(200, {
+							"content-type": "application/octet-stream",
+							"cache-control": "no-store",
+						});
+						res.flushHeaders();
+						activeStreamRes = res;
+						activeStreamResponses.add(res);
+						res.on("close", () => {
+							activeStreamResponses.delete(res);
+							if (activeStreamRes === res) activeStreamRes = null;
+						});
+						return;
+					}
+					if (req.url === "/hud/display") {
+						hudDisplayCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { displayed: true },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: {},
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const companionPort = companionServer.address().port;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (req.url === "/v1/desktop/voice") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								message: "ok",
+								result: {
+									active: { session_id: "sess-live-1", enabled_at: Date.now() },
+									settings: { max_spoken_chars: 1200 },
+									voice_lock_live_supported: voiceLockLiveSupported,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url?.includes("/v1/desktop/sessions/")) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { messages: [] } }));
+						return;
+					}
+					if (req.url === "/v1/desktop/voice/utterance") {
+						utteranceCalls.push({ url: req.url });
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: { text: "stage a", admission: { admitted: true } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			closeAllWs = attachFakeVoiceLiveWsServer(
+				backendServer,
+				`Bearer ${testBearerValue}`,
+				(conn) => {
+					wsConnections.push(conn);
+					if (immediateClose4501OnConnect) {
+						conn.sendJson({
+							type: "session.closed",
+							reason: "live_transcription_disabled",
+							close_code: 4501,
+							fallback: "stage_a",
+						});
+						conn.closeWithCode(4501, "live_transcription_disabled");
+						return;
+					}
+					conn.sendJson({
+						type: "session.ready",
+						session_id: conn.url.searchParams.get("session_id"),
+						live_session_id: `vls_test_${wsConnections.length}`,
+						sensitivity: "standard",
+						heartbeat_interval_ms: 25000,
+						max_duration_secs: 3600,
+						resumed: false,
+					});
+				},
+			);
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const fakeCompPath = join(dir, "fake-vl-live-holder.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${companionPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: "darwin", arch: "arm64", app_version: "0.79.0",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice", "voice_sample", "voice_stream"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			const notices = [];
+			const cancelledPlaybackSessions = [];
+			manager = new host.ComputerHostManager({
+				platform: "linux",
+				arch: process.arch,
+				isPackaged: false,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.0",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: testBearerValue,
+				}),
+				getActiveSessionId: () => "sess-live-1",
+				onCancelPlayback: (sid) => cancelledPlaybackSessions.push(sid),
+				onVoiceLockNotice: (notice) => notices.push(notice),
+				liveFlushDrainMs: 120,
+			});
+			assert.equal(await manager.start(), true);
+
+			// --- Scenario 1: Happy-path live bridge (/voice/stream <-> WS /v1/desktop/voice/live) ---
+			const startLiveRes = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "direct-live-1",
+			});
+			assert.equal(startLiveRes.enabled, true);
+			assert.equal(startLiveRes.sessionId, "sess-live-1");
+			assert.equal(wsConnections.length, 1);
+			assert.equal(voiceStreamCalls.length, 1);
+			assert.equal(voiceStreamCalls[0].hasControlKey, true);
+			assert.equal(voiceStreamCalls[0].invocationSource, "direct_ui");
+			assert.equal(voiceStreamCalls[0].params.stream_mode, true);
+
+			const ws1 = wsConnections[0];
+			assert.equal(ws1.url.searchParams.get("session_id"), "sess-live-1");
+			await waitUntil(
+				() => manager.getVoiceLockLiveState().liveSessionId === "vls_test_1",
+				2000,
+				"session.ready handled",
+			);
+
+			// Forward 0x02 silence_gap + 0x03 keepalive (loopback only) + 0x01 PCM16 (split across TCP writes).
+			const gapFrame = encodeVoiceStreamFrame(
+				0x02,
+				Buffer.from(
+					JSON.stringify({
+						type: "audio.silence_gap",
+						duration_ms: 5000,
+						pcm_offset_samples: 80000,
+					}),
+					"utf8",
+				),
+			);
+			const keepaliveFrame = encodeVoiceStreamFrame(
+				0x03,
+				Buffer.from(
+					JSON.stringify({ type: "keepalive", ts_ms: Date.now() }),
+					"utf8",
+				),
+			);
+			const pcmPayload = Buffer.alloc(8 + 1280);
+			pcmPayload.writeBigUInt64LE(80000n, 0);
+			pcmPayload.writeInt16LE(1234, 8);
+			pcmPayload.writeInt16LE(-2345, 10);
+			const pcmFrame = encodeVoiceStreamFrame(0x01, pcmPayload);
+			const combined = Buffer.concat([gapFrame, keepaliveFrame, pcmFrame]);
+			// Split mid-frame to prove incremental VoiceStreamFrameDecoder reassembly.
+			activeStreamRes.write(combined.subarray(0, 17));
+			activeStreamRes.write(combined.subarray(17));
+
+			await waitUntil(
+				() => ws1.receivedBinary.length === 1 && ws1.receivedText.length === 1,
+				2000,
+				"PCM binary & silence_gap JSON forwarded to daemon WS",
+			);
+			const forwardedGap = JSON.parse(ws1.receivedText[0]);
+			assert.equal(forwardedGap.type, "audio.silence_gap");
+			assert.equal(forwardedGap.duration_ms, 5000);
+			assert.equal(forwardedGap.pcm_offset_samples, 80000);
+			assert.equal(ws1.receivedBinary[0].length, 8 + 1280);
+			assert.equal(ws1.receivedBinary[0].readBigUInt64LE(0), 80000n);
+			assert.equal(ws1.receivedBinary[0].readInt16LE(8), 1234);
+			assert.equal(ws1.receivedBinary[0].readInt16LE(10), -2345);
+			assert.equal(
+				ws1.receivedText.some((t) => t.includes("keepalive")),
+				false,
+				"0x03 keepalive must remain loopback-only and NEVER be forwarded to daemon WS",
+			);
+
+			// Status cues: speech_detected cuts playback; filtered_bystander & insufficient_audio stay silent (0 HUD popups!).
+			ws1.sendJson({ type: "status", state: "speech_detected", episode_id: 1 });
+			ws1.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+			ws1.sendJson({
+				type: "status",
+				state: "filtered_bystander",
+				episode_id: 1,
+			});
+			ws1.sendJson({
+				type: "status",
+				state: "insufficient_audio",
+				episode_id: 2,
+			});
+			ws1.sendJson({
+				type: "session.reconnecting",
+				reason: "server_shutdown",
+				close_code: 1012,
+				attempt: 1,
+			});
+			await waitUntil(
+				() =>
+					cancelledPlaybackSessions.length === 1 &&
+					manager.getVoiceLockStats().filteredCount === 1 &&
+					manager.getVoiceLockStats().insufficientAudioCount === 1,
+				2000,
+				"status cues updated",
+			);
+			assert.equal(hudDisplayCalls.length, 0);
+			assert.equal(notices.length, 0);
+
+			// transcript.admitted displays assistant answer (NEVER user's own transcript!).
+			ws1.sendJson({
+				type: "transcript.admitted",
+				segment_seq: 1,
+				episode_id: 1,
+				text: "Check my calendar",
+				path: "radient_voice_lock_live",
+				admission: { response: "You have two meetings this afternoon." },
+				speaker_isolation: { mode: "voiceprint", outcome: "matched" },
+			});
+			await waitUntil(
+				() => hudDisplayCalls.length >= 1,
+				2000,
+				"assistant reply shown on HUD",
+			);
+			assert.equal(
+				hudDisplayCalls[0].text,
+				"You have two meetings this afternoon.",
+			);
+
+			// transcript.refused (V7/V13 approval_pending) shows refusal sentence with state=paused, keeps listening!
+			ws1.sendJson({
+				type: "transcript.refused",
+				segment_seq: 2,
+				episode_id: 1,
+				status: 409,
+				code: "approval_pending",
+				text: "Approve or deny the pending action card directly before speaking.",
+			});
+			await waitUntil(
+				() => hudDisplayCalls.length >= 2,
+				2000,
+				"transcript.refused approval_pending shown on HUD",
+			);
+			assert.equal(hudDisplayCalls[1].state, "paused");
+			assert.match(hudDisplayCalls[1].text, RE_APPROVE_OR_DENY);
+			assert.equal(manager.getVoiceLockLiveState().mode, "live");
+
+			// Stopping continuous listening disables companion first, flushes tail PCM, sends session.flush, and closes WS 1000!
+			const stopLiveRes = await manager.toggleVoice({
+				enabled: false,
+				bindingId: "direct-live-1",
+			});
+			assert.equal(stopLiveRes.enabled, false);
+			await waitUntil(
+				() =>
+					ws1.receivedText.some(
+						(t) => JSON.parse(t).type === "session.flush",
+					) && ws1.closedByClient,
+				2000,
+				"session.flush sent and WS closed cleanly",
+			);
+			assert.equal(
+				ws1.receivedBinary.length,
+				2,
+				"Final flushed tail PCM chunk must reach daemon WS BEFORE session.flush",
+			);
+			assert.equal(ws1.receivedBinary[1].readBigUInt64LE(0), 160000n);
+			assert.equal(notices.length, 0);
+
+			// --- Scenario 2a: Mid-session 4501 (live_transcription_disabled) seamlessly falls back to Stage A ---
+			voiceToggleCalls.length = 0;
+			hudDisplayCalls.length = 0;
+			const startFallbackRes = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "direct-live-4501",
+			});
+			assert.equal(startFallbackRes.enabled, true);
+			const ws2 = wsConnections[wsConnections.length - 1];
+			ws2.sendJson({
+				type: "session.closed",
+				reason: "live_transcription_disabled",
+				close_code: 4501,
+				fallback: "stage_a",
+			});
+			ws2.closeWithCode(4501, "live_transcription_disabled");
+
+			await waitUntil(
+				() =>
+					manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
+				2000,
+				"4501 triggers seamless Stage A fallback",
+			);
+			assert.equal(
+				notices.length,
+				0,
+				"4501 Stage A fallback MUST NOT emit a fail-closed error notice",
+			);
+			assert.equal(
+				hudDisplayCalls.length,
+				0,
+				"4501 Stage A fallback MUST NOT display an error card on HUD",
+			);
+
+			// --- Scenario 2b: Startup 4501 right on WS accept immediately falls back to Stage A ---
+			voiceToggleCalls.length = 0;
+			immediateClose4501OnConnect = true;
+			const startImmediate4501 = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "direct-live-startup-4501",
+			});
+			immediateClose4501OnConnect = false;
+			assert.equal(startImmediate4501.enabled, true);
+			await waitUntil(
+				() =>
+					manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
+				2000,
+				"startup 4501 falls back to Stage A",
+			);
+			assert.equal(notices.length, 0);
+
+			// --- Scenario 3: Fail-closed enforcement on EVERY non-4501 error close code ---
+			const failClosedCases = [
+				{
+					closeCode: 4402,
+					reason: "insufficient_credits",
+					expectedNoticeCode: "insufficient_credits",
+				},
+				{
+					closeCode: 4403,
+					reason: "personal_auth_required",
+					expectedNoticeCode: "personal_auth_required",
+				},
+				{
+					closeCode: 4403,
+					reason: "profile_deleted",
+					expectedNoticeCode: "voice_profile_not_found",
+				},
+				{
+					closeCode: 4404,
+					reason: "voice_profile_not_found",
+					expectedNoticeCode: "voice_profile_not_found",
+				},
+				{
+					closeCode: 4409,
+					reason: "voice_profile_recalibration_required",
+					expectedNoticeCode: "voice_profile_recalibration_required",
+				},
+				{
+					closeCode: 4429,
+					reason: "stream_limit_reached",
+					expectedNoticeCode: "stream_limit_reached",
+				},
+				{
+					closeCode: 4503,
+					reason: "isolation_unavailable",
+					expectedNoticeCode: "isolation_unavailable",
+				},
+				{
+					closeCode: 4503,
+					reason: "isolation_unacknowledged",
+					expectedNoticeCode: "isolation_unacknowledged",
+				},
+				{
+					closeCode: 4400,
+					reason: "protocol_error",
+					expectedNoticeCode: "isolation_unavailable",
+				},
+			];
+
+			for (const fc of failClosedCases) {
+				voiceToggleCalls.length = 0;
+				notices.length = 0;
+				hudDisplayCalls.length = 0;
+				const wsCountBefore = wsConnections.length;
+
+				const resLive = await manager.toggleVoice({
+					enabled: true,
+					bindingId: `direct-fc-${fc.closeCode}-${fc.reason}`,
+				});
+				assert.equal(resLive.enabled, true);
+				assert.equal(wsConnections.length, wsCountBefore + 1);
+				const conn = wsConnections[wsConnections.length - 1];
+
+				conn.sendJson({
+					type: "session.closed",
+					reason: fc.reason,
+					close_code: fc.closeCode,
+					fallback: null,
+				});
+				conn.closeWithCode(fc.closeCode, fc.reason);
+
+				await waitUntil(
+					() =>
+						manager.getVoiceLockLiveState().mode === "failed_closed" &&
+						notices.length === 1 &&
+						hudDisplayCalls.length === 1 &&
+						voiceToggleCalls.some((c) => c.params.enabled === false),
+					2000,
+					`fail-closed teardown for ${fc.closeCode} (${fc.reason})`,
+				);
+				assert.equal(notices[0].code, fc.expectedNoticeCode);
+				assert.equal(hudDisplayCalls[0].state, "error");
+				assert.equal(
+					hudDisplayCalls[0].text.includes("{"),
+					false,
+					"HUD error notice must never show raw JSON",
+				);
+				assert.equal(
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
+					false,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER fall back to Stage A!`,
+				);
+				assert.equal(
+					utteranceCalls.length,
+					0,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER fall forward to /v1/desktop/voice/utterance!`,
+				);
+				assert.equal(
+					wsConnections.length,
+					wsCountBefore + 1,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NOT silently retry forever`,
+				);
+			}
+
+			// --- Scenario 4: voice_lock_live_supported === false stays on Stage A without dialing WS ---
+			voiceLockLiveSupported = false;
+			voiceToggleCalls.length = 0;
+			const wsCountBeforeStageA = wsConnections.length;
+			const streamCountBeforeStageA = voiceStreamCalls.length;
+			const stageAOnlyRes = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "direct-stage-a-only",
+			});
+			assert.equal(stageAOnlyRes.enabled, true);
+			assert.equal(wsConnections.length, wsCountBeforeStageA);
+			assert.equal(voiceStreamCalls.length, streamCountBeforeStageA);
+			assert.equal(voiceToggleCalls.length, 1);
+			assert.equal(voiceToggleCalls[0].params.enabled, true);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		for (const r of activeStreamResponses) {
+			try {
+				r.end();
+			} catch {}
+		}
+		closeAllWs?.();
 		await closeServer(companionServer);
 		await closeServer(backendServer);
 		cleanupHost();
