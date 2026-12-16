@@ -26,6 +26,9 @@ const RE_UNAVAILABLE = /Voice Lock is temporarily unavailable/;
 const RE_UNACK = /could not verify speaker filtering/;
 const RE_PERSONAL_AUTH = /personal Radient sign-in/;
 const RE_LOW_SNR = /background noise/;
+const RE_ADD_COMPUTER_SAMPLE = /Add Computer\.app mic sample/;
+const RE_GRANT_MIC_PERMISSION =
+	/Grant Microphone permission to Local Operator Computer/;
 
 const bootstrapDOM = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "http://localhost/",
@@ -2159,6 +2162,239 @@ test("M4/D6/D7/I4: signed-out/older-daemon gating, 403 error alert, live WebAudi
 // ---------------------------------------------------------------------------
 // 6. Zero client-side ML weights / runtime dependencies guard
 // ---------------------------------------------------------------------------
+
+test("VoiceLockCard Computer.app mic sample capture: capability gating, record/stop/upload, unmount cancel, and permission error", async (t) => {
+	const prevMedia = globalThis.window.api.desktop.media;
+	const prevComputer = globalThis.window.api.computer;
+
+	const uploadedSamples = [];
+	const sampleRequests = [];
+	let profileSampleCount = 2;
+	let computerStatus = {
+		available: true,
+		running: true,
+		stagedPath: "/Applications/Local Operator Computer.app",
+		bundledPath: null,
+		instanceId: "inst-vl-1",
+		appVersion: "0.76.18",
+		platform: "darwin",
+		arch: "arm64",
+		capabilities: ["ax", "hud", "voice"], // no voice_sample initially
+		permissions: {
+			accessibility: "granted",
+			screen_recording: "granted",
+			microphone: "granted",
+			input: "granted",
+		},
+		listening: false,
+		captureTier: 0,
+		activeLeaseSessionId: null,
+		shortcut: {
+			enabled: false,
+			value: "",
+			display: "",
+			status: "unavailable",
+			deliveryVerified: false,
+		},
+	};
+	let statusListener = null;
+	let sampleMode = "ok";
+
+	const sampleWavB64 = Buffer.from(
+		"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00",
+		"latin1",
+	).toString("base64");
+
+	globalThis.window.api.desktop.media = async (op, body) => {
+		if (op.op === "voice_profile.list") {
+			return {
+				status: 200,
+				kind: "json",
+				body: {
+					result: {
+						profiles: [makeProfile({ vector_count: profileSampleCount })],
+					},
+				},
+			};
+		}
+		if (op.op === "voice_profile.add_sample") {
+			uploadedSamples.push({ op, body });
+			profileSampleCount += 1;
+			return {
+				status: 200,
+				kind: "json",
+				body: {
+					result: {
+						profile: makeProfile({ vector_count: profileSampleCount }),
+					},
+				},
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+
+	globalThis.window.api.computer = {
+		getStatus: async () => computerStatus,
+		onStatusChanged: (cb) => {
+			statusListener = cb;
+			return () => {
+				if (statusListener === cb) statusListener = null;
+			};
+		},
+		voiceSample: async (req) => {
+			sampleRequests.push(req);
+			if (req.action === "start") {
+				if (sampleMode === "permission_denied") {
+					return {
+						ok: false,
+						recording: false,
+						errorCode: "permission_denied",
+						message: "Microphone permission required",
+					};
+				}
+				return {
+					ok: true,
+					recording: true,
+					sampleId: "comp-sample-1",
+				};
+			}
+			if (req.action === "stop") {
+				return {
+					ok: true,
+					recording: false,
+					sampleId: req.sampleId,
+					cancelled: false,
+					audioB64: sampleWavB64,
+					sampleRate: 16000,
+					durationMs: 5200,
+					peakRms: 0.14,
+				};
+			}
+			return {
+				ok: true,
+				recording: false,
+				sampleId: req.sampleId,
+				cancelled: true,
+			};
+		},
+	};
+
+	t.after(() => {
+		globalThis.window.api.desktop.media = prevMedia;
+		globalThis.window.api.computer = prevComputer;
+		setLocale("en");
+	});
+
+	await setLocale("en");
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+
+	const settings = makeVoiceLockSettings({ mode: "voiceprint" });
+	const renderCard = async () => {
+		await act(async () => {
+			root.render(
+				createElement(
+					QueryClientProvider,
+					{ client },
+					createElement(VoiceLockCard, {
+						settings,
+						hasRadientSession: true,
+						onSettingsChanged: async () => {},
+					}),
+				),
+			);
+		});
+		await flush();
+	};
+
+	// 1. Without "voice_sample" capability, Computer.app button stays hidden.
+	await renderCard();
+	assert.equal(
+		container.querySelector("[data-voice-lock-add-computer-sample]"),
+		null,
+	);
+
+	// 2. Live status update advertising "voice_sample" reveals the secondary button.
+	computerStatus = {
+		...computerStatus,
+		capabilities: ["ax", "hud", "voice", "voice_sample"],
+	};
+	await act(async () => {
+		statusListener?.(computerStatus);
+	});
+	await flush();
+
+	const computerBtn = container.querySelector(
+		"[data-voice-lock-add-computer-sample]",
+	);
+	assert.ok(
+		computerBtn,
+		"Computer.app mic sample button must render when voice_sample is advertised",
+	);
+	assert.match(computerBtn.textContent ?? "", RE_ADD_COMPUTER_SAMPLE);
+
+	// 3. Click Start -> Stop uploads computer-app-sample.wav and invalidates profiles.
+	await act(async () => {
+		computerBtn.click();
+	});
+	await flush();
+	assert.equal(sampleRequests[0].action, "start");
+	assert.ok(
+		container.querySelector("[data-voice-lock-cancel-computer-sample]"),
+		"Cancel button must appear while recording",
+	);
+
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	assert.equal(sampleRequests[1].action, "stop");
+	assert.equal(sampleRequests[1].sampleId, "comp-sample-1");
+	assert.equal(uploadedSamples.length, 1);
+	assert.equal(uploadedSamples[0].op.profileId, "vp_calibrated");
+	assert.equal(profileSampleCount, 3);
+
+	// 4. Permission denied shows friendly macOS System Settings guidance.
+	sampleMode = "permission_denied";
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	assert.match(container.textContent ?? "", RE_GRANT_MIC_PERMISSION);
+
+	// 5. Unmounting while recording cancels active capture cleanly so macOS mic dot closes!
+	sampleMode = "ok";
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	const cancelCountBefore = sampleRequests.filter(
+		(r) => r.action === "cancel",
+	).length;
+	await act(async () => {
+		root.unmount();
+	});
+	await flush();
+	const cancelCountAfter = sampleRequests.filter(
+		(r) => r.action === "cancel",
+	).length;
+	assert.equal(
+		cancelCountAfter,
+		cancelCountBefore + 1,
+		"Unmounting VoiceLockCard mid-recording MUST cancel active Computer.app sample capture",
+	);
+});
 
 test("Voice Lock files introduce zero client-side ML weights or runtimes", () => {
 	const voiceLockFiles = [

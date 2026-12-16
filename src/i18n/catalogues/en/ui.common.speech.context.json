@@ -140,5 +140,23 @@
 		"tone": "Factual refusal pointing to Settings → Speech voicing.",
 		"length": "Error toast sentence; wraps naturally. English is 94 characters.",
 		"note": "Shown for voice_profile_not_found or voice_profile_recalibration_required. Keep \"Voice Lock\" intact and match each locale's exact ui.settings.navigation.settings_sidebar.speech_voicing label."
+	},
+	"ui.common.speech.voice_lock.error_consent_needed": {
+		"role": "Actionable notice shown when Voice Lock rejects dictation because privacy consent is missing or outdated",
+		"tone": "Factual refusal pointing to Settings → Speech voicing.",
+		"length": "Warning toast sentence; wraps naturally. English is 90 characters.",
+		"note": "Shown for consent_required or consent_version_stale. Keep \"Voice Lock\" intact and match each locale's exact ui.settings.navigation.settings_sidebar.speech_voicing label."
+	},
+	"ui.common.speech.voice_lock.error_unsupported_provider": {
+		"role": "Actionable notice shown when Voice Lock rejects dictation because the active STT provider or model does not support speaker isolation",
+		"tone": "Factual refusal naming the next step.",
+		"length": "Warning toast sentence; wraps naturally. English is 117 characters.",
+		"note": "Shown for speaker_isolation_unsupported_provider or speaker_isolation_unsupported_model. Keep \"Voice Lock\" intact."
+	},
+	"ui.common.speech.voice_lock.open_settings": {
+		"role": "Action button inside a Voice Lock fail-closed warning toast that jumps straight to Settings → Speech voicing",
+		"tone": "Plain short noun phrase.",
+		"length": "Toast action button; one line. English is 19 characters.",
+		"note": "Keep \"Voice Lock\" intact."
 	}
 }

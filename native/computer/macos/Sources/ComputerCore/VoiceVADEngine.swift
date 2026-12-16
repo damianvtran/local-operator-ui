@@ -40,6 +40,16 @@ public final class VoiceVADEngine {
         public let trailingKeepSamples: Int
         public let minVoicedSamples: Int
         public let maxUtteranceSamples: Int
+        /// Minimum speech-like voiced samples (passing acoustic ZCR & non-impulse checks) required before emitting `.utterance`.
+        public let minSpeechLikeSamples: Int
+        /// Peak-to-RMS crest factor ceiling above which an isolated frame is treated as a percussive click/knock.
+        public let maxImpulseCrestFactor: Float
+        /// Lower bound of human voiced speech zero-crossing rate (rejects DC / sub-bass desk thumps).
+        public let minSpeechZCR: Float
+        /// Upper bound of human voiced speech zero-crossing rate (rejects high-frequency hiss / broadband clicks).
+        public let maxSpeechZCR: Float
+        /// Minimum ratio of `speechLikeVoicedSamples / voicedSamplesSinceOnset` required to emit `.utterance`.
+        public let minSpeechLikeRatio: Float
 
         public static let `default` = Configuration()
 
@@ -63,7 +73,12 @@ public final class VoiceVADEngine {
             longHangoverSamples: Int = 5_440,
             trailingKeepSamples: Int = 960,
             minVoicedSamples: Int = 1_600,
-            maxUtteranceSamples: Int = 16_000 * 30
+            maxUtteranceSamples: Int = 16_000 * 30,
+            minSpeechLikeSamples: Int = 1_600,
+            maxImpulseCrestFactor: Float = 7.5,
+            minSpeechZCR: Float = 0.015,
+            maxSpeechZCR: Float = 0.42,
+            minSpeechLikeRatio: Float = 0.35
         ) {
             self.sampleRate = sampleRate
             self.frameSamples = frameSamples
@@ -85,6 +100,11 @@ public final class VoiceVADEngine {
             self.trailingKeepSamples = trailingKeepSamples
             self.minVoicedSamples = minVoicedSamples
             self.maxUtteranceSamples = maxUtteranceSamples
+            self.minSpeechLikeSamples = minSpeechLikeSamples
+            self.maxImpulseCrestFactor = maxImpulseCrestFactor
+            self.minSpeechZCR = minSpeechZCR
+            self.maxSpeechZCR = maxSpeechZCR
+            self.minSpeechLikeRatio = minSpeechLikeRatio
         }
     }
 
@@ -111,12 +131,17 @@ public final class VoiceVADEngine {
     private var inSpeech = false
     private var speechFrames: [Int16] = []
     private var voicedSamplesSinceOnset: Int = 0
+    private var speechLikeVoicedSamples: Int = 0
+    private var consecutiveSpeechLikeFrames: Int = 0
+    private var pendingImpulseSpeechSamples: Int = 0
     private var samplesSinceOnset: Int = 0
     private var trailingSilenceSamples: Int = 0
     private var peakRMS: Float = 0
     private var currentOnsetDetectMs: Double = 0
     private var noiseFloorEMA: Float
     public private(set) var activeBindingId: String?
+    /// Monotonic count of locally dropped non-speech / percussive / hiss transients.
+    public private(set) var droppedTransientCount: Int = 0
 
     public init(config: Configuration = .default) {
         self.config = config
@@ -153,6 +178,9 @@ public final class VoiceVADEngine {
         speechFrames.removeAll(keepingCapacity: false)
         preRollRing.clear()
         voicedSamplesSinceOnset = 0
+        speechLikeVoicedSamples = 0
+        consecutiveSpeechLikeFrames = 0
+        pendingImpulseSpeechSamples = 0
         samplesSinceOnset = 0
         trailingSilenceSamples = 0
         peakRMS = 0
@@ -280,9 +308,12 @@ public final class VoiceVADEngine {
         let releaseThreshold = currentReleaseThreshold
         if rms < releaseThreshold {
             trailingSilenceSamples += frame.count
+            consecutiveSpeechLikeFrames = 0
+            pendingImpulseSpeechSamples = 0
         } else {
             trailingSilenceSamples = 0
             voicedSamplesSinceOnset += frame.count
+            recordVoicedFramePlausibility(frame, rms: rms)
         }
 
         let activeSpanSamples = max(voicedSamplesSinceOnset, samplesSinceOnset - trailingSilenceSamples)
@@ -309,6 +340,9 @@ public final class VoiceVADEngine {
         currentOnsetDetectMs = onsetMs
         trailingSilenceSamples = 0
         voicedSamplesSinceOnset = 0
+        speechLikeVoicedSamples = 0
+        consecutiveSpeechLikeFrames = 0
+        pendingImpulseSpeechSamples = 0
         samplesSinceOnset = 0
         peakRMS = rms
 
@@ -317,15 +351,18 @@ public final class VoiceVADEngine {
         preRollRing.drainInOrder(into: &speechFrames)
 
         for pending in pendingFrames {
+            let pendingRMS = Self.computeRMS(pending)
             speechFrames.append(contentsOf: pending)
             voicedSamplesSinceOnset += pending.count
             samplesSinceOnset += pending.count
-            peakRMS = max(peakRMS, Self.computeRMS(pending))
+            peakRMS = max(peakRMS, pendingRMS)
+            recordVoicedFramePlausibility(pending, rms: pendingRMS)
         }
         if let currentFrame {
             speechFrames.append(contentsOf: currentFrame)
             voicedSamplesSinceOnset += currentFrame.count
             samplesSinceOnset += currentFrame.count
+            recordVoicedFramePlausibility(currentFrame, rms: rms)
         }
 
         events.append(.speechOnset(onsetDetectMs: onsetMs))
@@ -339,7 +376,15 @@ public final class VoiceVADEngine {
             ? 0.0
             : Double(trailingSilenceSamples) * 1000.0 / Double(config.sampleRate)
 
-        if voicedSamplesSinceOnset >= config.minVoicedSamples {
+        let speechLikeRatio: Float = voicedSamplesSinceOnset > 0
+            ? Float(speechLikeVoicedSamples) / Float(voicedSamplesSinceOnset)
+            : 0
+        let passesPlausibility =
+            voicedSamplesSinceOnset >= config.minVoicedSamples &&
+            speechLikeVoicedSamples >= config.minSpeechLikeSamples &&
+            speechLikeRatio >= config.minSpeechLikeRatio
+
+        if passesPlausibility {
             // Trim trailing dead-air beyond a clean 60 ms tail to reduce WAV bytes and STT inference latency.
             let desiredTrim = endedByCap ? 0 : max(0, trailingSilenceSamples - config.trailingKeepSamples)
             let safeTrim = min(desiredTrim, max(0, speechFrames.count - config.trailingKeepSamples))
@@ -365,14 +410,55 @@ public final class VoiceVADEngine {
                 metrics: metrics
             )
             events.append(.utterance(utterance))
+        } else if voicedSamplesSinceOnset > 0 {
+            droppedTransientCount += 1
         }
 
         speechFrames.removeAll(keepingCapacity: false)
         voicedSamplesSinceOnset = 0
+        speechLikeVoicedSamples = 0
+        consecutiveSpeechLikeFrames = 0
+        pendingImpulseSpeechSamples = 0
         samplesSinceOnset = 0
         trailingSilenceSamples = 0
         peakRMS = 0
         currentOnsetDetectMs = 0
+    }
+
+    /// Classifies a single voiced frame in O(N) with zero heap allocations.
+    ///
+    /// Frames inside human speech ZCR `[minSpeechZCR, maxSpeechZCR]` that are not sharp
+    /// percussive spikes (`crestFactor <= maxImpulseCrestFactor`) accrue `speechLikeVoicedSamples`.
+    /// An isolated impulse frame (e.g. an opening plosive 'p'/'t'/'k' or mid-word burst) is
+    /// only credited if sustained speech (`>= 2` consecutive speech-like frames) immediately
+    /// precedes or follows it — rejecting standalone desk knocks and keyboard clack trains locally.
+    private func recordVoicedFramePlausibility(_ frame: [Int16], rms: Float) {
+        let zcr = Self.computeZCR(frame)
+        let crest = Self.computeCrestFactor(frame, rms: rms)
+        let zcrSpeechLike = zcr >= config.minSpeechZCR && zcr <= config.maxSpeechZCR
+        guard zcrSpeechLike else {
+            consecutiveSpeechLikeFrames = 0
+            pendingImpulseSpeechSamples = 0
+            return
+        }
+
+        let isImpulse = crest > config.maxImpulseCrestFactor
+        if !isImpulse {
+            speechLikeVoicedSamples += frame.count
+            consecutiveSpeechLikeFrames += 1
+            if pendingImpulseSpeechSamples > 0 && consecutiveSpeechLikeFrames >= 2 {
+                speechLikeVoicedSamples += pendingImpulseSpeechSamples
+                pendingImpulseSpeechSamples = 0
+            }
+        } else if consecutiveSpeechLikeFrames >= 2 {
+            // Plosive / burst immediately preceded by sustained speech.
+            speechLikeVoicedSamples += frame.count
+            pendingImpulseSpeechSamples = 0
+        } else {
+            // Isolated percussive click: hold at most one frame pending sustained speech follow-through.
+            pendingImpulseSpeechSamples = frame.count
+            consecutiveSpeechLikeFrames = 0
+        }
     }
 
     // MARK: - PCM Math & WAV Packaging
@@ -385,6 +471,49 @@ public final class VoiceVADEngine {
             sumSq += norm * norm
         }
         return Float(sqrt(sumSq / Double(samples.count)))
+    }
+
+    /// Zero-allocation DC-removed Zero-Crossing Rate in `[0, 1]`.
+    ///
+    /// Removing the frame mean ensures microphones with a hardware DC bias preserve true
+    /// speech ZCR while constant DC offsets and sub-bass desk thumps stay below `minSpeechZCR`.
+    public static func computeZCR(_ samples: [Int16]) -> Float {
+        let count = samples.count
+        guard count > 1 else { return 0 }
+        var sum: Int64 = 0
+        for s in samples {
+            sum += Int64(s)
+        }
+        let mean = Double(sum) / Double(count)
+        var crossings = 0
+        var lastSign: Int8 = 0
+        for s in samples {
+            let centered = Double(s) - mean
+            let sign: Int8 = centered > 0 ? 1 : (centered < 0 ? -1 : 0)
+            if sign != 0 {
+                if lastSign != 0 && sign != lastSign {
+                    crossings += 1
+                }
+                lastSign = sign
+            }
+        }
+        return Float(crossings) / Float(count - 1)
+    }
+
+    /// Zero-allocation impulse crest factor (`peakAbs / max(rms, 1e-6)`).
+    public static func computeCrestFactor(_ samples: [Int16], rms: Float? = nil) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var maxAbs: Int32 = 0
+        for s in samples {
+            let v = Int32(s)
+            let a = v < 0 ? -v : v
+            if a > maxAbs {
+                maxAbs = a
+            }
+        }
+        let peakAbs = Float(maxAbs) / 32768.0
+        let frameRMS = rms ?? computeRMS(samples)
+        return peakAbs / max(frameRMS, 1e-6)
     }
 
     /// Encodes 16-bit signed mono little-endian PCM samples into a RIFF/WAVE container.
@@ -490,5 +619,79 @@ private struct PreSpeechRingBuffer {
             }
         }
         clear()
+    }
+}
+
+/// Memory-only bounded PCM16 sample clip accumulator for 1-click Voice Lock calibration (`POST /voice/sample`).
+///
+/// Enforces the RFC §6.1 invariant: zero temporary audio files on disk and a hard ceiling of
+/// `<= 15 s` (`240,000` samples @ 16 kHz = ~480 KB in memory).
+public struct VoiceSampleAccumulator: Sendable {
+    public static let hardMaxDurationMs: Int = VoiceSampleParams.maxMaxDurationMs
+
+    public let sampleId: String
+    public let sampleRate: Int
+    public let maxSamples: Int
+    public private(set) var pcm16: [Int16]
+    public private(set) var peakRms: Double = 0.0
+    public private(set) var reachedCap: Bool = false
+
+    public init(sampleId: String, sampleRate: Int = 16_000, maxDurationMs: Int = VoiceSampleParams.defaultMaxDurationMs) {
+        let clampedMs = Swift.max(VoiceSampleParams.minMaxDurationMs, Swift.min(Self.hardMaxDurationMs, maxDurationMs))
+        let capSamples = (sampleRate * clampedMs) / 1000
+        self.sampleId = sampleId
+        self.sampleRate = sampleRate
+        self.maxSamples = capSamples
+        self.pcm16 = []
+        self.pcm16.reserveCapacity(min(capSamples, sampleRate * 8))
+    }
+
+    public var durationMs: Int {
+        guard sampleRate > 0 else { return 0 }
+        return Int((Double(pcm16.count) * 1000.0 / Double(sampleRate)).rounded())
+    }
+
+    /// Appends up to the remaining sample budget and returns `true` once the hard cap is reached.
+    @discardableResult
+    public mutating func append(_ samples: UnsafeBufferPointer<Int16>) -> Bool {
+        guard !reachedCap, !samples.isEmpty else { return reachedCap }
+        let remaining = maxSamples - pcm16.count
+        if remaining <= 0 {
+            reachedCap = true
+            return true
+        }
+        let take = Swift.min(remaining, samples.count)
+        let slice = Array(samples[0..<take])
+        pcm16.append(contentsOf: slice)
+        let rms = Double(VoiceVADEngine.computeRMS(slice))
+        if rms > peakRms {
+            peakRms = rms
+        }
+        if pcm16.count >= maxSamples {
+            reachedCap = true
+        }
+        return reachedCap
+    }
+
+    @discardableResult
+    public mutating func append(_ samples: [Int16]) -> Bool {
+        samples.withUnsafeBufferPointer { append($0) }
+    }
+
+    public func encodeWAV() -> Data {
+        VoiceVADEngine.encodeWAV(pcm16: pcm16, sampleRate: sampleRate)
+    }
+
+    public func toCompletedResult() -> VoiceSampleResult {
+        let wav = encodeWAV()
+        return VoiceSampleResult(
+            recording: false,
+            sampleId: sampleId,
+            cancelled: false,
+            audioB64: wav.base64EncodedString(),
+            sampleRate: sampleRate,
+            durationMs: durationMs,
+            peakRms: (peakRms * 10_000.0).rounded() / 10_000.0
+        )
     }
 }

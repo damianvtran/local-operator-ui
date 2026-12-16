@@ -57,6 +57,8 @@ export const COMPUTER_IPC_CHANNELS = {
 	permissionsGuide: "computer:permissions-guide",
 	approveAndGuide: "computer:approveAndGuide",
 	voiceToggle: "computer:voice-toggle",
+	voiceSample: "computer:voice-sample",
+	voiceLockNotice: "computer:voice-lock-notice",
 	hudShow: "computer:hud-show",
 	hudHide: "computer:hud-hide",
 	hudDisplay: "computer:hud-display",
@@ -65,7 +67,11 @@ export const COMPUTER_IPC_CHANNELS = {
 	menuAction: "computer:menu-action",
 } as const;
 
-export type ComputerMenuAction = "open-pill" | "permissions" | "shortcuts";
+export type ComputerMenuAction =
+	| "open-pill"
+	| "permissions"
+	| "shortcuts"
+	| "voice-lock";
 
 export interface ComputerRestartResponse {
 	accepted: boolean;
@@ -232,6 +238,35 @@ export interface ComputerVoiceToggleResponse {
 	sessionId: string | null;
 }
 
+export interface ComputerVoiceSampleRequest {
+	action: "start" | "stop" | "cancel";
+	sampleId?: string | null;
+	maxDurationMs?: number;
+}
+
+export interface ComputerVoiceSampleResponse {
+	ok: boolean;
+	recording: boolean;
+	sampleId?: string | null;
+	cancelled?: boolean;
+	audioB64?: string | null;
+	sampleRate?: number | null;
+	durationMs?: number | null;
+	peakRms?: number | null;
+	errorCode?: string | null;
+	message?: string | null;
+}
+
+export type ComputerVoiceLockIgnoredReason =
+	| "voice_lock_filtered"
+	| "voice_lock_insufficient_audio";
+
+export interface ComputerVoiceLockNotice {
+	code: string;
+	message: string;
+	canOpenSettings: boolean;
+}
+
 export interface ComputerVoiceUtteranceRequest {
 	sessionId: string;
 	requestId: string;
@@ -247,6 +282,8 @@ export interface ComputerVoiceUtteranceResponse {
 	status: number;
 	text?: string;
 	admission?: unknown;
+	speakerIsolation?: Record<string, unknown> | null;
+	ignoredReason?: ComputerVoiceLockIgnoredReason;
 	errorCode?: string;
 	message?: string;
 }

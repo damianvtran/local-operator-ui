@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "麦克风输入电平",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {匹配} ignored {已忽略} other {已忽略}} · 得分{score}（阈值{threshold}） · 信噪比{snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "保存声纹",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {正在加载隐私说明……} recording {正在录音……{seconds}秒} recorded {已录音（{seconds}秒）} saving {正在保存声纹……} testing {正在测试麦克风……} other {已就绪}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {正在加载隐私说明……} recording {正在录音……{seconds}秒} recorded {已录音（{seconds}秒）} saving {正在保存声纹……} testing {正在测试麦克风……} other {已就绪}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "添加Computer.app麦克风样本",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "使用Computer.app麦克风自然说话5–8秒，然后选择“停止”。",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "在“系统设置”中为Local Operator Computer授予“麦克风”权限，然后重试。",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "无法从Local Operator Computer录音。检查配套应用是否正在运行，然后重试。"
 }

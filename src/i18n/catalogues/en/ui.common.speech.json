@@ -22,5 +22,8 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock is temporarily unavailable, so no unfiltered dictation was inserted. Try again, or check Voice Lock settings.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock could not verify speaker filtering on this response. Check Voice Lock settings or update Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings, or switch Voice Lock mode.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing.",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock needs updated privacy consent. Review and confirm in Settings → Speech voicing.",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "Voice Lock is not supported by the active speech provider or model. Update Speech settings or switch Voice Lock mode.",
+	"ui.common.speech.voice_lock.open_settings": "Voice Lock settings"
 }

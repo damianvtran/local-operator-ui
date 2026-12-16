@@ -11,6 +11,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var hudHideCalls = 0
     var hudDisplayCalls = 0
     var voiceToggleCalls = 0
+    var voiceSampleCalls = 0
     var shortcutConfigureCalls = 0
     var shortcutTestCalls = 0
     var directEventsCalls = 0
@@ -167,6 +168,27 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
         return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
     }
 
+    func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
+        lock.withLock { voiceSampleCalls += 1 }
+        switch params.action {
+        case .start:
+            return VoiceSampleResult(recording: true, sampleId: params.sampleId ?? "sample-1")
+        case .stop:
+            let wav = VoiceVADEngine.encodeWAV(pcm16: [Int16](repeating: 0, count: 160), sampleRate: 16_000)
+            return VoiceSampleResult(
+                recording: false,
+                sampleId: params.sampleId ?? "sample-1",
+                cancelled: false,
+                audioB64: wav.base64EncodedString(),
+                sampleRate: 16_000,
+                durationMs: 10,
+                peakRms: 0.05
+            )
+        case .cancel:
+            return VoiceSampleResult(recording: false, sampleId: params.sampleId ?? "sample-1", cancelled: true)
+        }
+    }
+
     func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult {
         lock.withLock { shortcutConfigureCalls += 1 }
         return ShortcutConfigureResult(
@@ -245,6 +267,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
             + hudHideCalls
             + hudDisplayCalls
             + voiceToggleCalls
+            + voiceSampleCalls
             + shortcutConfigureCalls
             + shortcutTestCalls
             + directEventsCalls
@@ -744,6 +767,7 @@ struct ComputerCoreTests {
             ("hud/hide", #"{"binding_id":"b1"}"#),
             ("hud/display", #"{"binding_id":"b1","message_id":"m1","text":"hi"}"#),
             ("voice/toggle", #"{"enabled":true,"binding_id":"b1"}"#),
+            ("voice/sample", #"{"action":"start","max_duration_ms":8000}"#),
             ("shortcut/configure", #"{"shortcut":"alt+space","enabled":true}"#),
             ("shortcut/test", #"{"mode":"arm"}"#),
             ("direct/events", #"{"after_seq":0,"ack_seq":0}"#),
@@ -1828,7 +1852,10 @@ struct ComputerCoreTests {
         //    500 ms strong positive-offset speech + 400 ms zero silence).
         //    Every non-zero sample in B is strictly > 0, whereas EVERY sample in A was strictly < 0!
         let bindingBLeadIn = [Int16](repeating: 25, count: 1_600)
-        let bindingBSpeech = [Int16](repeating: 6_000, count: 8_000) // RMS ~0.183 -> immediate onset
+        let bindingBSpeech: [Int16] = (0..<8_000).map { i in
+            let phase = 2.0 * Double.pi * 440.0 * Double(i) / Double(sampleRate)
+            return Int16(6_000.0 + sin(phase) * 2_500.0)
+        }
         let silence = [Int16](repeating: 0, count: 6_400)
 
         let eventsB = vad.process(bindingBLeadIn + bindingBSpeech + silence)
@@ -1851,7 +1878,10 @@ struct ComputerCoreTests {
         let (didResetC, wasInSpeechC) = vad.transitionBinding(to: "binding-C")
         #expect(didResetC == true && wasInSpeechC == true && !vad.isInSpeech)
 
-        let bindingCSpeech = [Int16](repeating: 7_000, count: 8_000)
+        let bindingCSpeech: [Int16] = (0..<8_000).map { i in
+            let phase = 2.0 * Double.pi * 440.0 * Double(i) / Double(sampleRate)
+            return Int16(7_000.0 + sin(phase) * 2_500.0)
+        }
         let eventsC = vad.process(bindingCSpeech + silence)
         let firstC = try #require(eventsC.compactMap { ev -> VoiceVADEngine.Utterance? in
             if case let .utterance(u) = ev { return u }
@@ -1859,6 +1889,276 @@ struct ComputerCoreTests {
         }.first)
         #expect(firstC.pcm16.allSatisfy { $0 >= 0 }, "Binding C must contain ZERO negative mid-speech samples from binding B")
         _ = sampleRate
+    }
+
+    // MARK: 17. VoiceVADEngine < 1 ms Acoustic Transient Rejection & POST /voice/sample Wire/Accumulator Contracts
+
+    @Test("VoiceVADEngine drops desk knocks, keyboard clack trains, and high-frequency hiss locally in < 1 ms while keeping 100% speech recall")
+    func voiceVADAcousticTransientRejectionAndSpeechRecallBenchmark() throws {
+        let sampleRate = 16_000
+        let silence500 = [Int16](repeating: 0, count: (sampleRate * 500) / 1000)
+        let preRoll250 = [Int16](repeating: 0, count: 4_000)
+
+        func extractUtterances(_ events: [VoiceVADEngine.Event]) -> [VoiceVADEngine.Utterance] {
+            events.compactMap { ev in
+                if case let .utterance(u) = ev { return u }
+                return nil
+            }
+        }
+
+        // 1. Desk knocks: 3 percussive knocks (sharp single-sample spikes with crest > 10 + 50 Hz cabinet thump).
+        var deskKnocks = preRoll250
+        for _ in 0..<3 {
+            // 10 ms sharp impact spike (crest ~12.6 > 7.5)
+            var spike = [Int16](repeating: 0, count: 160)
+            spike[12] = 28_000
+            deskKnocks.append(contentsOf: spike)
+            // 120 ms low-frequency 50 Hz desk resonance thump (ZCR <= 0.0126 < 0.015)
+            for i in 0..<(160 * 12) {
+                let phase = 2.0 * Double.pi * 50.0 * Double(i) / Double(sampleRate)
+                let decay = exp(-Double(i) / 1_200.0)
+                deskKnocks.append(Int16(sin(phase) * 0.28 * decay * 32767.0))
+            }
+            deskKnocks.append(contentsOf: [Int16](repeating: 0, count: 1_600))
+        }
+        deskKnocks.append(contentsOf: silence500)
+
+        let knockVAD = VoiceVADEngine()
+        let tKnockStart = ProcessInfo.processInfo.systemUptime
+        let knockEvents = knockVAD.process(deskKnocks)
+        let knockElapsedMs = (ProcessInfo.processInfo.systemUptime - tKnockStart) * 1000.0
+        #expect(extractUtterances(knockEvents).isEmpty, "Desk knocks must drop locally with zero utterances")
+        #expect(knockVAD.droppedTransientCount >= 1)
+
+        // 2. Mechanical keyboard clack train: 8 rapid keystrokes (sharp 1–2 sample high-crest spikes + alternating high-ZCR clacks).
+        var keyClacks = preRoll250
+        for k in 0..<8 {
+            var clickFrame = [Int16](repeating: 0, count: 160)
+            clickFrame[8] = 26_000
+            clickFrame[9] = -24_000
+            keyClacks.append(contentsOf: clickFrame)
+            // 30 ms high-frequency keycap chatter (6 kHz -> ZCR ~0.75 > 0.42)
+            for i in 0..<(160 * 3) {
+                let phase = 2.0 * Double.pi * 6_000.0 * Double(i + k * 7) / Double(sampleRate)
+                keyClacks.append(Int16(sin(phase) * 0.14 * 32767.0))
+            }
+            keyClacks.append(contentsOf: [Int16](repeating: 0, count: 480))
+        }
+        keyClacks.append(contentsOf: silence500)
+
+        let clackVAD = VoiceVADEngine()
+        let tClackStart = ProcessInfo.processInfo.systemUptime
+        let clackEvents = clackVAD.process(keyClacks)
+        let clackElapsedMs = (ProcessInfo.processInfo.systemUptime - tClackStart) * 1000.0
+        #expect(extractUtterances(clackEvents).isEmpty, "Keyboard clack train must drop locally with zero utterances")
+        #expect(clackVAD.droppedTransientCount >= 1)
+
+        // 3. High-frequency broadband hiss (5.5 kHz + deterministic LFSR white noise, ZCR > 0.50 > 0.42) for 500 ms.
+        var hiss = preRoll250
+        var lfsr: UInt32 = 0xACE1_1337
+        for i in 0..<(sampleRate / 2) {
+            // Deterministic high-ZCR broadband hiss (alternating polarity modulated by LFSR)
+            lfsr = lfsr &* 1_664_525 &+ 1_013_904_223
+            let mag = 0.08 + Double(lfsr & 0xFF) / 255.0 * 0.08
+            let sign: Double = (i % 2 == 0) ? 1.0 : -1.0
+            hiss.append(Int16(sign * mag * 32767.0))
+        }
+        hiss.append(contentsOf: silence500)
+
+        let hissVAD = VoiceVADEngine()
+        let tHissStart = ProcessInfo.processInfo.systemUptime
+        let hissEvents = hissVAD.process(hiss)
+        let hissElapsedMs = (ProcessInfo.processInfo.systemUptime - tHissStart) * 1000.0
+        #expect(extractUtterances(hissEvents).isEmpty, "Broadband hiss must drop locally with zero utterances")
+        #expect(hissVAD.droppedTransientCount >= 1)
+
+        // 4. Crisp 400–700 ms speech commands (including an opening plosive impulse frame!) + multi-clause utterance -> 100% recall.
+        func synthVoiceCommand(ms: Int, fundamentalHz: Double, includeOpeningPlosive: Bool) -> [Int16] {
+            var out: [Int16] = []
+            if includeOpeningPlosive {
+                var plosive = [Int16](repeating: 0, count: 160)
+                // Sharp initial burst with human speech-band ZCR + high crest (> 7.5), immediately followed by sustained speech.
+                plosive[10] = 24_000
+                plosive[20] = -10_000
+                plosive[30] = 8_000
+                plosive[40] = -6_000
+                out.append(contentsOf: plosive)
+            }
+            let count = (sampleRate * ms) / 1000
+            for i in 0..<count {
+                let t = Double(i) / Double(sampleRate)
+                let wave = 0.65 * sin(2.0 * .pi * fundamentalHz * t)
+                    + 0.25 * sin(2.0 * .pi * (fundamentalHz * 2.0) * t)
+                    + 0.10 * sin(2.0 * .pi * (fundamentalHz * 3.0) * t)
+                out.append(Int16(wave * 0.16 * 32767.0))
+            }
+            return out
+        }
+
+        let commandSpecs: [(ms: Int, hz: Double, plosive: Bool)] = [
+            (400, 180.0, true),   // "Click Save" (male voice + opening plosive)
+            (550, 260.0, true),   // "Scroll down" (female voice + opening plosive)
+            (700, 340.0, false),  // Crisp 700 ms command
+        ]
+
+        var totalSpeechFrames = 0
+        var totalSpeechElapsedMs = 0.0
+        for spec in commandSpecs {
+            let vad = VoiceVADEngine()
+            let clip = preRoll250 + synthVoiceCommand(ms: spec.ms, fundamentalHz: spec.hz, includeOpeningPlosive: spec.plosive) + silence500
+            let t0 = ProcessInfo.processInfo.systemUptime
+            let evs = vad.process(clip)
+            totalSpeechElapsedMs += (ProcessInfo.processInfo.systemUptime - t0) * 1000.0
+            totalSpeechFrames += clip.count / 160
+            let utts = extractUtterances(evs)
+            #expect(utts.count == 1, "Expected 100% recall for \(spec.ms)ms @ \(spec.hz)Hz command")
+            let u = try #require(utts.first)
+            #expect(u.metrics.eosDetectMs == 260.0)
+            #expect(vad.droppedTransientCount == 0)
+        }
+
+        // Multi-clause 2,400 ms utterance with 200 ms mid-sentence breath -> 100% recall, 340 ms EOS.
+        let longVAD = VoiceVADEngine()
+        let longClip = preRoll250
+            + synthVoiceCommand(ms: 1_200, fundamentalHz: 210.0, includeOpeningPlosive: true)
+            + [Int16](repeating: 0, count: (sampleRate * 200) / 1000)
+            + synthVoiceCommand(ms: 1_200, fundamentalHz: 230.0, includeOpeningPlosive: false)
+            + silence500
+        let tLong0 = ProcessInfo.processInfo.systemUptime
+        let longEvents = longVAD.process(longClip)
+        let longElapsedMs = (ProcessInfo.processInfo.systemUptime - tLong0) * 1000.0
+        let longUtts = extractUtterances(longEvents)
+        #expect(longUtts.count == 1)
+        #expect(try #require(longUtts.first).metrics.eosDetectMs == 340.0)
+
+        // Compute per-10ms-frame CPU latency across all non-speech & speech frames (must stay << 1 ms/frame!).
+        let totalFrames = (deskKnocks.count + keyClacks.count + hiss.count + longClip.count) / 160 + totalSpeechFrames
+        let totalMs = knockElapsedMs + clackElapsedMs + hissElapsedMs + longElapsedMs + totalSpeechElapsedMs
+        let perFrameMs = totalMs / Double(max(1, totalFrames))
+        print(String(
+            format: "VAD_ACOUSTIC_BENCHMARK frames=%d total_ms=%.3f per_frame_ms=%.5f knock_ms=%.3f clack_ms=%.3f hiss_ms=%.3f",
+            totalFrames, totalMs, perFrameMs, knockElapsedMs, clackElapsedMs, hissElapsedMs
+        ))
+        #expect(perFrameMs < 1.0, "Per-frame acoustic plausibility check must stay well under 1 ms (measured \(perFrameMs) ms)")
+    }
+
+    @Test("POST /voice/sample wire contract, strict params clamping, capabilities token, and bounded <=15s accumulator")
+    func voiceSampleProtocolAndBoundedAccumulator() async throws {
+        // 1. Additive capability token preserved alongside all existing capabilities.
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice"))
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_sample"))
+
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        // 2. VoiceSampleParams strict parsing + clamping [3000, 15000], default 10000.
+        let defaultStart = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"start"}"#.utf8))
+        #expect(defaultStart.action == .start)
+        #expect(defaultStart.sampleId == nil)
+        #expect(defaultStart.clampedMaxDurationMs == 10_000)
+
+        let clampedLow = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"start","max_duration_ms":500}"#.utf8))
+        #expect(clampedLow.clampedMaxDurationMs == 3_000)
+
+        let clampedHigh = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"start","max_duration_ms":999999}"#.utf8))
+        #expect(clampedHigh.clampedMaxDurationMs == 15_000)
+
+        let stopParams = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"stop","sample_id":"s-42"}"#.utf8))
+        #expect(stopParams.action == .stop)
+        #expect(stopParams.sampleId == "s-42")
+
+        #expect(throws: Error.self) {
+            _ = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"bogus"}"#.utf8))
+        }
+        #expect(throws: Error.self) {
+            _ = try decoder.decode(VoiceSampleParams.self, from: Data(#"{"action":"start","extra":1}"#.utf8))
+        }
+
+        // 3. VoiceSampleResult round-trip wire encoding.
+        let sampleRes = VoiceSampleResult(
+            recording: false,
+            sampleId: "s-42",
+            cancelled: false,
+            audioB64: "UklGRg==",
+            sampleRate: 16_000,
+            durationMs: 5_200,
+            peakRms: 0.142
+        )
+        let resData = try encoder.encode(sampleRes)
+        let resRT = try decoder.decode(VoiceSampleResult.self, from: resData)
+        #expect(resRT == sampleRes)
+
+        // 4. VoiceSampleAccumulator hard-caps at <= 15 s (240,000 samples) in memory and produces valid RIFF/WAVE.
+        var acc = VoiceSampleAccumulator(sampleId: "cap-test", sampleRate: 16_000, maxDurationMs: 60_000)
+        #expect(acc.maxSamples == 240_000)
+        let chunk = (0..<16_000).map { i -> Int16 in
+            Int16(sin(2.0 * .pi * 440.0 * Double(i) / 16_000.0) * 0.2 * 32767.0)
+        }
+        for _ in 0..<20 {
+            acc.append(chunk)
+        }
+        #expect(acc.reachedCap == true)
+        #expect(acc.pcm16.count == 240_000)
+        #expect(acc.durationMs == 15_000)
+        let completed = acc.toCompletedResult()
+        #expect(completed.recording == false)
+        #expect(completed.sampleRate == 16_000)
+        #expect(completed.durationMs == 15_000)
+        #expect((completed.peakRms ?? 0) > 0.1)
+        let audioB64 = try #require(completed.audioB64)
+        let decodedWav = try #require(Data(base64Encoded: audioB64))
+        #expect(decodedWav.count == 44 + 240_000 * 2)
+        #expect(String(data: decodedWav.prefix(4), encoding: .ascii) == "RIFF")
+
+        // 5. Authorized direct_ui POST /voice/sample start -> stop -> cancel over live loopback HTTPServer.
+        let instanceId = "inst-\(UUID().uuidString.lowercased())"
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let mock = MockComputerHostHandler()
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        let session = URLSession(configuration: .ephemeral)
+
+        func postSample(_ paramsJSON: String) async throws -> (Int, Data) {
+            var req = URLRequest(url: baseURL.appendingPathComponent("voice/sample"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            req.setValue(controlKey, forHTTPHeaderField: ComputerProtocol.controlKeyHeader)
+            let body = """
+            {"proto":1,"request_id":"req-vs","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """
+            req.httpBody = Data(body.utf8)
+            let (data, resp) = try await session.data(for: req)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        }
+
+        let (stStart, dataStart) = try await postSample(#"{"action":"start","max_duration_ms":8000}"#)
+        #expect(stStart == 200)
+        let startEnv = try decoder.decode(SuccessEnvelope<VoiceSampleResult>.self, from: dataStart)
+        #expect(startEnv.result.recording == true)
+        let sid = try #require(startEnv.result.sampleId)
+
+        let (stStop, dataStop) = try await postSample(#"{"action":"stop","sample_id":"\#(sid)"}"#)
+        #expect(stStop == 200)
+        let stopEnv = try decoder.decode(SuccessEnvelope<VoiceSampleResult>.self, from: dataStop)
+        #expect(stopEnv.result.recording == false)
+        #expect(stopEnv.result.sampleRate == 16_000)
+        #expect(stopEnv.result.audioB64 != nil)
+
+        let (stCancel, dataCancel) = try await postSample(#"{"action":"cancel","sample_id":"\#(sid)"}"#)
+        #expect(stCancel == 200)
+        let cancelEnv = try decoder.decode(SuccessEnvelope<VoiceSampleResult>.self, from: dataCancel)
+        #expect(cancelEnv.result.cancelled == true)
+        #expect(mock.voiceSampleCalls == 3)
     }
 }
 

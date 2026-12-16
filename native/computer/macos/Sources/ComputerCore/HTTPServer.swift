@@ -72,6 +72,7 @@ public protocol ComputerHostHandler: Sendable {
     func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult
     func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult
+    func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult
     func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult
     func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
@@ -87,6 +88,9 @@ public protocol ComputerHostHandler: Sendable {
 public extension ComputerHostHandler {
     func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
         CursorStateResult(ok: true, visible: params.mode != .hidden, mode: params.mode)
+    }
+    func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice sample capture is not supported by this handler.")
     }
     func didFlushRestartResponse(params: RestartParams) {}
     func serverDidStop() {}
@@ -113,7 +117,7 @@ public func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
 /// - Loopback-only (`127.0.0.1`, OS-assigned ephemeral port). No CORS, no redirects.
 /// - Every endpoint (including `GET /health`) requires `X-Local-Operator-Computer-Key` (constant-time).
 /// - Every endpoint except `GET /health` requires `X-Local-Operator-Computer-Instance`.
-/// - Private direct-control endpoints (`/hud/*`, `/voice/toggle`, `/restart`, and
+/// - Private direct-control endpoints (`/hud/*`, `/voice/toggle`, `/voice/sample`, `/restart`, and
 ///   `/permissions/guide` with `open: true`) require BOTH `invocation_source == "direct_ui"`
 ///   AND valid `X-Local-Operator-Computer-Control-Key`; otherwise HTTP 403 `source_forbidden`
 ///   is returned immediately before any handler runs (zero windows, zero focus changes).
@@ -912,6 +916,16 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 try requireDirectControl(context: context, endpoint: "/voice/toggle")
                 let params = try decodeParams(VoiceToggleParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleVoiceToggle(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/voice/sample":
+                try requireDirectControl(context: context, endpoint: "/voice/sample")
+                let params = try decodeParams(VoiceSampleParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleVoiceSample(context: context, params: params)
                 return DispatchOutcome(
                     responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
                     keepAlive: keepAlive,

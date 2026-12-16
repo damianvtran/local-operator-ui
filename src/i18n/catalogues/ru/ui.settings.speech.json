@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "Уровень сигнала микрофона",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {Совпало} ignored {Проигнорировано} other {Проигнорировано}} · Оценка {score} (порог {threshold}) · SNR {snr} дБ",
 	"ui.settings.speech.voice_lock.save_voiceprint": "Сохранить голосовой слепок",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Загрузка уведомления о конфиденциальности…} recording {Запись… {seconds} с} recorded {Записано ({seconds} с)} saving {Сохранение голосового слепка…} testing {Проверка микрофона…} other {Готово}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Загрузка уведомления о конфиденциальности…} recording {Запись… {seconds} с} recorded {Записано ({seconds} с)} saving {Сохранение голосового слепка…} testing {Проверка микрофона…} other {Готово}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Добавить образец с микрофона Computer.app",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Говорите естественно 5–8 секунд в микрофон Computer.app, затем нажмите «Остановить».",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "Предоставьте Local Operator Computer разрешение «Микрофон» в «Системных настройках» и повторите попытку.",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Не удалось выполнить запись через Local Operator Computer. Проверьте, что приложение-компаньон запущено, и повторите попытку."
 }

@@ -38,6 +38,13 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     private var activeBindingId: String?
     private var isSpeakingPlayback = false
 
+    // Bounded memory-only single-clip calibration sample state (`POST /voice/sample`).
+    // Never writes temp files to disk (RFC §6.1) and cleanly pauses/restores continuous listening.
+    private var activeSample: VoiceSampleAccumulator?
+    private var completedSample: VoiceSampleAccumulator?
+    private var sampleAutoCapTimer: DispatchWorkItem?
+    private let teardownQueue = DispatchQueue(label: "com.local-operator.computer.voice-teardown", qos: .userInitiated)
+
     private let targetSampleRate: Double = 16_000.0
     private let tapBufferSize: AVAudioFrameCount = 512 // ~10.6 ms at 48 kHz
     private let vadEngine = VoiceVADEngine()
@@ -96,20 +103,22 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant — never silently triggers capture without it.
     public func enable(bindingId: String) throws {
-        let status = AVCaptureDevice.authorizationStatus(for: .audio)
-        guard status == .authorized else {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "permission_denied",
-                message: "Microphone permission is required before enabling continuous listening.",
-                details: [
-                    "permission": .string("microphone"),
-                    "state": .string(microphonePermissionState().rawValue),
-                ]
-            )
-        }
+        try requireMicrophonePermission("Microphone permission is required before enabling continuous listening.")
 
         lock.lock()
+        // If an unattached calibration sample owned the engine, cancel it so continuous listening starts cleanly.
+        if !enabled, activeSample != nil {
+            activeSample = nil
+            completedSample = nil
+            sampleAutoCapTimer?.cancel()
+            sampleAutoCapTimer = nil
+            let staleEngine = audioEngine
+            audioEngine = nil
+            reusableOutputBuffer = nil
+            lock.unlock()
+            teardownEngine(staleEngine)
+            lock.lock()
+        }
         if enabled, audioEngine != nil {
             var wasInSpeech = false
             var stateCb: SpeechStateCallback?
@@ -130,10 +139,231 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         }
         lock.unlock()
 
+        try startAudioEngine(forContinuousListeningBinding: bindingId)
+    }
+
+    /// Starts a bounded, memory-only 16 kHz mono PCM16 calibration capture (`POST /voice/sample`).
+    ///
+    /// Uses the EXACT same `AVAudioEngine` + `AUVoiceIO` (`setVoiceProcessingEnabled(true)`)
+    /// pipeline as Continuous Listening:
+    /// - Requires prior macOS Microphone permission (`403 permission_denied`; never prompts).
+    /// - If Continuous Listening is active, cleanly pauses VAD dispatch so calibration speech
+    ///   never leaks into the active chat session, and restores listening on stop/cancel/auto-cap.
+    /// - If Continuous Listening is OFF, starts a temporary engine and tears it down immediately
+    ///   on stop/cancel/auto-cap so the macOS orange mic indicator dot closes immediately.
+    public func startSampleCapture(maxDurationMs: Int = VoiceSampleParams.defaultMaxDurationMs) throws -> VoiceSampleResult {
+        try requireMicrophonePermission("Microphone permission is required before capturing a calibration sample.")
+
+        let clampedMs = max(VoiceSampleParams.minMaxDurationMs, min(VoiceSampleParams.maxMaxDurationMs, maxDurationMs))
+        let sampleId = UUID().uuidString.lowercased()
+        let accumulator = VoiceSampleAccumulator(
+            sampleId: sampleId,
+            sampleRate: Int(targetSampleRate),
+            maxDurationMs: clampedMs
+        )
+
+        var wasInSpeech = false
+        var stateCb: SpeechStateCallback?
+        var needsEngineStart = false
+
+        lock.lock()
+        // Abort any stale sample capture so a crashed renderer can never wedge the mic.
+        sampleAutoCapTimer?.cancel()
+        sampleAutoCapTimer = nil
+        completedSample = nil
+        activeSample = accumulator
+
+        if enabled, audioEngine != nil {
+            // Pause continuous-listening VAD dispatch and flush partial speech so zero calibration audio leaks.
+            wasInSpeech = vadEngine.isInSpeech
+            vadEngine.reset(resetNoiseFloor: false)
+            stateCb = onSpeechStateChanged
+            needsEngineStart = false
+        } else if audioEngine == nil {
+            needsEngineStart = true
+        }
+        lock.unlock()
+
+        if wasInSpeech {
+            stateCb?(false)
+        }
+
+        if needsEngineStart {
+            do {
+                try startAudioEngine(forContinuousListeningBinding: nil)
+            } catch {
+                lock.lock()
+                if activeSample?.sampleId == sampleId {
+                    activeSample = nil
+                }
+                lock.unlock()
+                throw error
+            }
+        }
+
+        // Wall-clock safety cap slightly beyond sample count cap (in case hardware delivers silence/stalls).
+        let capWork = DispatchWorkItem { [weak self] in
+            self?.finishSampleOnAutoCap(sampleId: sampleId)
+        }
+        lock.lock()
+        if activeSample?.sampleId == sampleId {
+            sampleAutoCapTimer = capWork
+            teardownQueue.asyncAfter(deadline: .now() + .milliseconds(clampedMs + 250), execute: capWork)
+        }
+        lock.unlock()
+
+        return VoiceSampleResult(recording: true, sampleId: sampleId)
+    }
+
+    /// Stops an active (or auto-capped) calibration capture, returning base64 16 kHz PCM16 WAV
+    /// from memory and restoring the exact prior listening/engine state.
+    public func stopSampleCapture(sampleId: String? = nil) throws -> VoiceSampleResult {
+        var finished: VoiceSampleAccumulator?
+        var engineToStop: AVAudioEngine?
+
+        lock.lock()
+        if let active = activeSample {
+            if let requested = sampleId, requested != active.sampleId {
+                lock.unlock()
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "sample_id_mismatch",
+                    message: "Requested sample_id does not match the active calibration capture."
+                )
+            }
+            finished = active
+            activeSample = nil
+        } else if let completed = completedSample {
+            if let requested = sampleId, requested != completed.sampleId {
+                lock.unlock()
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "sample_id_mismatch",
+                    message: "Requested sample_id does not match the completed calibration capture."
+                )
+            }
+            finished = completed
+            completedSample = nil
+        } else {
+            lock.unlock()
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "no_active_sample",
+                message: "No calibration sample capture is currently active."
+            )
+        }
+
+        sampleAutoCapTimer?.cancel()
+        sampleAutoCapTimer = nil
+
+        if enabled {
+            // Restore Continuous Listening cleanly with zero residual calibration audio in VAD.
+            vadEngine.reset(resetNoiseFloor: false)
+        } else {
+            engineToStop = audioEngine
+            audioEngine = nil
+            reusableOutputBuffer = nil
+            fallbackInt16Scratch.removeAll(keepingCapacity: false)
+        }
+        lock.unlock()
+
+        teardownEngine(engineToStop)
+
+        guard let clip = finished else {
+            throw ComputerAPIError(httpStatus: 409, code: "no_active_sample", message: "Calibration sample clip was empty.")
+        }
+        return clip.toCompletedResult()
+    }
+
+    /// Cancels an active or pending calibration capture, wiping memory and restoring prior mic state.
+    public func cancelSampleCapture(sampleId: String? = nil) -> VoiceSampleResult {
+        var cancelledId = sampleId
+        var engineToStop: AVAudioEngine?
+
+        lock.lock()
+        if let active = activeSample, sampleId == nil || sampleId == active.sampleId {
+            cancelledId = active.sampleId
+            activeSample = nil
+        }
+        if let completed = completedSample, sampleId == nil || sampleId == completed.sampleId {
+            cancelledId = cancelledId ?? completed.sampleId
+            completedSample = nil
+        }
+        sampleAutoCapTimer?.cancel()
+        sampleAutoCapTimer = nil
+
+        if enabled {
+            vadEngine.reset(resetNoiseFloor: false)
+        } else if activeSample == nil {
+            engineToStop = audioEngine
+            audioEngine = nil
+            reusableOutputBuffer = nil
+            fallbackInt16Scratch.removeAll(keepingCapacity: false)
+        }
+        lock.unlock()
+
+        teardownEngine(engineToStop)
+
+        return VoiceSampleResult(recording: false, sampleId: cancelledId, cancelled: true)
+    }
+
+    private func finishSampleOnAutoCap(sampleId: String) {
+        var engineToStop: AVAudioEngine?
+        lock.lock()
+        guard let active = activeSample, active.sampleId == sampleId else {
+            lock.unlock()
+            return
+        }
+        activeSample = nil
+        completedSample = active
+        sampleAutoCapTimer?.cancel()
+        sampleAutoCapTimer = nil
+
+        if enabled {
+            // Immediately resume Continuous Listening cleanly once calibration sample hits cap.
+            vadEngine.reset(resetNoiseFloor: false)
+        } else {
+            // Immediately tear down AVAudioEngine so the macOS orange mic indicator closes.
+            engineToStop = audioEngine
+            audioEngine = nil
+            reusableOutputBuffer = nil
+            fallbackInt16Scratch.removeAll(keepingCapacity: false)
+        }
+        // Expire uncollected auto-capped audio from memory after 30 s so memory never lingers.
+        teardownQueue.asyncAfter(deadline: .now() + .seconds(30)) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            if self.completedSample?.sampleId == sampleId {
+                self.completedSample = nil
+            }
+            self.lock.unlock()
+        }
+        lock.unlock()
+
+        teardownEngine(engineToStop)
+    }
+
+    private func requireMicrophonePermission(_ message: String) throws {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard status == .authorized else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: message,
+                details: [
+                    "permission": .string("microphone"),
+                    "state": .string(microphonePermissionState().rawValue),
+                ]
+            )
+        }
+    }
+
+    private func startAudioEngine(forContinuousListeningBinding bindingId: String?) throws {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
 
-        // Enable Apple VoiceProcessingIO AEC when supported so TTS playback doesn't re-trigger VAD.
+        // Enable Apple VoiceProcessingIO AEC when supported so TTS playback doesn't re-trigger VAD
+        // and calibration samples use the exact same AUVoiceIO acoustic path as Continuous Listening.
         try? inputNode.setVoiceProcessingEnabled(true)
 
         let hardwareFormat = inputNode.outputFormat(forBus: 0)
@@ -164,8 +394,10 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         reusableOutputBuffer = preallocatedOut
         fallbackInt16Scratch.removeAll(keepingCapacity: true)
         fallbackInt16Scratch.reserveCapacity(Int(initialOutCapacity))
-        vadEngine.reset()
-        vadEngine.transitionBinding(to: bindingId)
+        if let bindingId {
+            vadEngine.reset()
+            vadEngine.transitionBinding(to: bindingId)
+        }
         lock.unlock()
 
         inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: hardwareFormat) { [weak self] buffer, _ in
@@ -189,9 +421,18 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
         lock.lock()
         audioEngine = engine
-        enabled = true
-        activeBindingId = bindingId
+        if let bindingId {
+            enabled = true
+            activeBindingId = bindingId
+        }
         lock.unlock()
+    }
+
+    private func teardownEngine(_ engine: AVAudioEngine?) {
+        guard let engine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engine.reset()
     }
 
     /// Immediately stops audio capture, removes the tap, and deallocates `AVAudioEngine`.
@@ -202,6 +443,10 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         let wasInSpeech = vadEngine.isInSpeech
         enabled = false
         activeBindingId = nil
+        activeSample = nil
+        completedSample = nil
+        sampleAutoCapTimer?.cancel()
+        sampleAutoCapTimer = nil
         vadEngine.reset()
         vadEngine.clearBinding()
         reusableOutputBuffer = nil
@@ -209,11 +454,7 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         let stateCb = onSpeechStateChanged
         lock.unlock()
 
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            engine.reset()
-        }
+        teardownEngine(engine)
         if wasInSpeech {
             stateCb?(false)
         }
@@ -235,17 +476,21 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         var bargeInCb: BargeInCallback?
         var utteranceCb: UtteranceCallback?
 
+        var autoCapSampleId: String?
+
         lock.lock()
-        guard enabled, let bindingId = activeBindingId else {
+        let capturingSample = activeSample != nil
+        guard capturingSample || (enabled && activeBindingId != nil) else {
             lock.unlock()
             return
         }
+        let bindingId = activeBindingId
         stateCb = onSpeechStateChanged
         onsetCb = onSpeechOnset
         bargeInCb = onBargeIn
         utteranceCb = onUtterance
 
-        let vadEvents: [VoiceVADEngine.Event]
+        var convertedPtr: UnsafeBufferPointer<Int16>?
         if let converter {
             let ratio = targetFormat.sampleRate / max(1.0, buffer.format.sampleRate)
             let neededCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(buffer.frameLength) * ratio)) + 32))
@@ -277,7 +522,7 @@ public final class VoiceCaptureManager: @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            vadEvents = vadEngine.process(UnsafeBufferPointer(start: ptr[0], count: count))
+            convertedPtr = UnsafeBufferPointer(start: ptr[0], count: count)
         } else if let floatPtr = buffer.floatChannelData {
             let count = Int(buffer.frameLength)
             guard count > 0 else {
@@ -292,17 +537,48 @@ public final class VoiceCaptureManager: @unchecked Sendable {
             for sample in buf {
                 fallbackInt16Scratch.append(Int16(max(-1.0, min(1.0, sample)) * 32767.0))
             }
-            vadEvents = vadEngine.process(fallbackInt16Scratch)
         } else {
             lock.unlock()
             return
+        }
+
+        // While capturing a calibration sample, route converted 16 kHz PCM exclusively into the
+        // bounded in-memory accumulator — never dispatching utterances or onsets to chat sessions.
+        if capturingSample {
+            let hitCap: Bool
+            if let ptr = convertedPtr {
+                hitCap = activeSample?.append(ptr) ?? false
+            } else {
+                hitCap = activeSample?.append(fallbackInt16Scratch) ?? false
+            }
+            if hitCap {
+                autoCapSampleId = activeSample?.sampleId
+            }
+            lock.unlock()
+            if let cappedId = autoCapSampleId {
+                teardownQueue.async { [weak self] in
+                    self?.finishSampleOnAutoCap(sampleId: cappedId)
+                }
+            }
+            return
+        }
+
+        guard let activeBinding = bindingId else {
+            lock.unlock()
+            return
+        }
+        let vadEvents: [VoiceVADEngine.Event]
+        if let ptr = convertedPtr {
+            vadEvents = vadEngine.process(ptr)
+        } else {
+            vadEvents = vadEngine.process(fallbackInt16Scratch)
         }
 
         for ev in vadEvents {
             switch ev {
             case let .speechOnset(onsetDetectMs):
                 speechTransitions.append(true)
-                onsetEvents.append((bindingId: bindingId, onsetDetectMs: onsetDetectMs))
+                onsetEvents.append((bindingId: activeBinding, onsetDetectMs: onsetDetectMs))
                 if isSpeakingPlayback {
                     isSpeakingPlayback = false
                     triggerBargeIn = true
@@ -312,7 +588,7 @@ public final class VoiceCaptureManager: @unchecked Sendable {
             case let .utterance(u):
                 completedUtterances.append(
                     Utterance(
-                        bindingId: bindingId,
+                        bindingId: activeBinding,
                         wavData: u.wavData,
                         durationSeconds: u.durationSeconds,
                         peakRMS: u.peakRMS,

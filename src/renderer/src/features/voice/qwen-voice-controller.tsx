@@ -418,6 +418,13 @@ function utteranceFailure(result: DesktopMediaResponse): string {
 		return t("ui.chat.voice.card_pending");
 	if (result.kind === "error" && result.voiceCode === "empty_transcript")
 		return t("ui.chat.voice.empty_transcript");
+	if (result.kind === "error" && result.voiceCode === "voice_lock_filtered")
+		return t("ui.common.speech.voice_lock.no_target_speech");
+	if (
+		result.kind === "error" &&
+		result.voiceCode === "voice_lock_insufficient_audio"
+	)
+		return t("ui.common.speech.voice_lock.insufficient_audio");
 	return t("ui.chat.voice.utterance_failed", {
 		reason: mediaError(result).message,
 	});
@@ -511,6 +518,12 @@ export async function sendVoiceTake(text: string): Promise<VoiceTakeOutcome> {
 		// The card is on screen and blocking; the take changed nothing (V7, V13).
 		settleExchange(sessionId);
 		showCardToast(sessionId, sentence);
+	} else if (code === "voice_lock_filtered") {
+		// Bystander speech dropped silently by Voice Lock — settle cleanly with zero error toast.
+		settleExchange(sessionId);
+	} else if (code === "voice_lock_insufficient_audio") {
+		settleExchange(sessionId);
+		showInfoToast(t("ui.common.speech.voice_lock.insufficient_audio"));
 	} else if (code === "empty_transcript") {
 		settleExchange(sessionId);
 		showInfoToast(sentence);
@@ -606,6 +619,14 @@ export function applyByokMessage(message: unknown): void {
 			settleExchange(sessionId);
 			showCardToast(sessionId, t("ui.chat.voice.card_pending"));
 			return;
+		case "voice_lock_filtered":
+			// Bystander speech dropped silently by Voice Lock — keep Voice Mode listening cleanly.
+			settleExchange(sessionId);
+			return;
+		case "voice_lock_insufficient_audio":
+			settleExchange(sessionId);
+			showInfoToast(t("ui.common.speech.voice_lock.insufficient_audio"));
+			return;
 		case "empty_transcript":
 			settleExchange(sessionId);
 			showInfoToast(t("ui.chat.voice.empty_transcript"));
@@ -644,7 +665,14 @@ async function onRigTake(take: { taskId: string; text: string }) {
 	 */
 	const spoken =
 		!outcome.ok &&
-		!["echo", "cancelled", "closed", "paused"].includes(outcome.code);
+		![
+			"echo",
+			"cancelled",
+			"closed",
+			"paused",
+			"voice_lock_filtered",
+			"voice_lock_insufficient_audio",
+		].includes(outcome.code);
 	if (spoken) markPhraseSpoken();
 	await bridge()?.result(
 		outcome.ok
