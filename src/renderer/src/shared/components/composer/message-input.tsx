@@ -13,7 +13,10 @@ import {
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
 import type { SecretFillOutcome } from "@features/chat/ask-queue";
-import type { ComposeInlineReply } from "@features/chat/canonical/inline-ui-context";
+import type {
+	ChatSendOptions,
+	ComposeInlineReply,
+} from "@features/chat/canonical/inline-ui-context";
 import {
 	sendAdmittedForSession,
 	sendUnsettledForSession,
@@ -701,7 +704,7 @@ export type MessageInputProps = {
 		 * chat page acts on it (`chat-page.tsx`'s `send`). Absent - and every other
 		 * caller leaves it absent - the send is the press it always was.
 		 */
-		options?: { originBound?: boolean; inlineReply?: true },
+		options?: ChatSendOptions,
 		/**
 		 * Which delivery mode the press selects, when the press was a bound send
 		 * chord; `null` for plain Enter and for every non-key door (the Send
@@ -6158,6 +6161,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (
 				event.key === "Escape" &&
 				!event.nativeEvent.isComposing &&
+				event.nativeEvent.keyCode !== 229 &&
 				!isRecording &&
 				!isPreparing
 			) {
@@ -9364,10 +9368,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * submit path was entered.
 		 */
 		const runSubmit = (dictated = false): boolean => {
-			if (inline.active) {
-				if (!dictated) void inline.submit();
-				return !dictated;
-			}
 			/*
 			 * THE REFUSAL COMES FIRST HERE TOO (review round 1, MAJOR 2), and this is
 			 * the guard the `readOnly` attribute cannot supply: `handleSubmit` is the
@@ -9388,6 +9388,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (noModel) {
 				explainRefusedSend();
 				return false;
+			}
+			if (inline.active) {
+				if (!dictated) void inline.submit();
+				return !dictated;
 			}
 			if (!newMessage.trim() && attachments.length === 0) return false;
 			/*

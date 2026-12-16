@@ -17,7 +17,8 @@ import {
 } from "./inline-ui-context";
 import type { TranscriptRecord } from "./transcript-reducer";
 
-const unanswered = (state: AnswerSheet) => !state.dismissed && !state.sent;
+const unanswered = (state: AnswerSheet) =>
+	!state.dismissed && !state.sent && !state.rowOwned;
 
 // Index the same validated, filtered records as the reader, BEFORE either
 // window. A mounted-elements count would change as the reader scrolls.

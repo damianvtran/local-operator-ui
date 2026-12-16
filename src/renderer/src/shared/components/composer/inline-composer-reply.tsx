@@ -1,3 +1,7 @@
+import {
+	acceptInlineReply,
+	savePrompt,
+} from "@features/chat/canonical/inline-reply-delivery";
 import type {
 	AnswerSheet,
 	ComposeInlineReply,
@@ -28,7 +32,6 @@ const noSheet = createStore<AnswerSheet>(() => ({
 }));
 
 type Target = { conversationId: string; reply: InlineReply };
-
 // Use the same textarea, Send and microphone, but not the ordinary draft store.
 // A field is never a standalone message, and generated prose must never pass
 // through slash, credential, skill, mention or history interpretation.
@@ -52,7 +55,6 @@ export function useInlineComposerReply({
 	scrollToBottom: () => void;
 }) {
 	const [target, setTarget] = useState<Target | null>(null);
-	const [prompt, setPrompt] = useState("");
 	const [failed, setFailed] = useState(false);
 	const [sending, setSending] = useState(false);
 	// Identity, not a conversation string: cancel → reopen the very same field
@@ -67,7 +69,11 @@ export function useInlineComposerReply({
 			: null;
 	const reply = active?.reply;
 	const preferences = reply?.kind === "preferences" ? reply : null;
-	const { values } = useStore(preferences?.sheet ?? noSheet);
+	const { values, promptDrafts } = useStore(reply?.sheet ?? noSheet);
+	const prompt =
+		reply?.kind === "prompt"
+			? (promptDrafts?.get(reply.index)?.text ?? reply.text)
+			: "";
 	const field = preferences?.field;
 	const review = !!preferences && !field;
 	const formatted = preferences
@@ -88,7 +94,6 @@ export function useInlineComposerReply({
 	const clear = useCallback(() => {
 		owner.current = null;
 		setTarget(null);
-		setPrompt("");
 		setFailed(false);
 		setSending(false);
 	}, []);
@@ -138,14 +143,17 @@ export function useInlineComposerReply({
 			)
 				return false;
 			if (!current) {
-				typed.current = false;
-				dictated.current = false;
+				const draft =
+					next.kind === "prompt"
+						? next.sheet.getState().promptDrafts?.get(next.index)
+						: undefined;
+				typed.current = draft?.typed ?? false;
+				dictated.current = draft?.dictated ?? false;
 			}
 			const staged = { conversationId, reply: next };
 			owner.current = staged;
 			setTarget(staged);
 			setFailed(false);
-			setPrompt(next.kind === "prompt" ? next.text : "");
 			return true;
 		},
 	);
@@ -156,16 +164,26 @@ export function useInlineComposerReply({
 		typed.current = true;
 		if (field && preferences)
 			preferences.sheet.setState({ values: { ...values, [field.id]: next } });
-		else setPrompt(next);
+		else if (active.reply.kind === "prompt")
+			savePrompt(active.reply, {
+				text: next,
+				typed: true,
+				dictated: dictated.current,
+			});
 	};
 	const append = useCallback((destination: Target, transcript: string) => {
 		if (owner.current !== destination || pending.current) return;
 		const { reply } = destination;
 		dictated.current = true;
 		setFailed(false);
-		if (reply.kind === "prompt")
-			setPrompt((current) => joinTranscript(current, transcript));
-		else if (reply.field) {
+		if (reply.kind === "prompt") {
+			const current = reply.sheet.getState().promptDrafts?.get(reply.index);
+			savePrompt(reply, {
+				text: joinTranscript(current?.text ?? reply.text, transcript),
+				typed: typed.current,
+				dictated: true,
+			});
+		} else if (reply.field) {
 			const id = reply.field.id;
 			reply.sheet.setState(({ values }) => ({
 				values: {
@@ -188,8 +206,18 @@ export function useInlineComposerReply({
 		pending.current = active;
 		setSending(true);
 		setFailed(false);
-		active.reply.sheet?.setState({ sending: true });
+		active.reply.sheet.setState({ sending: true });
 		let accepted = false;
+		let painted = false;
+		const onEchoPainted = () => {
+			// The echo takes custody in the paint commit, before admission is
+			// known. The row alone can classify a later failure or offer retry.
+			// A buffered echo can drain after the admission has already settled.
+			if (painted || pending.current !== active) return;
+			painted = true;
+			active.reply.sheet.setState({ rowOwned: true });
+			if (owner.current === active) clear();
+		};
 		try {
 			const mode = dictated.current
 				? typed.current
@@ -200,23 +228,21 @@ export function useInlineComposerReply({
 				await send(
 					message,
 					[],
-					undefined,
+					onEchoPainted,
 					message,
 					undefined,
 					mode,
-					{ inlineReply: true },
+					{ inlineReply: true, inlineSource: active.reply },
 					delivery,
 				),
 			);
 		} catch {
-			// The target and its full answers remain available for deliberate retry.
+			// As with false, custody depends on whether the echo painted.
 			accepted = false;
 		} finally {
 			pending.current = null;
-			if (active.reply.kind === "prompt") {
-				active.reply.sheet?.setState({ sending: false });
-				if (accepted) active.reply.onAccepted();
-			} else active.reply.sheet.setState({ sending: false, sent: accepted });
+			if (accepted) acceptInlineReply(active.reply);
+			else active.reply.sheet.setState({ sending: false, rowOwned: painted });
 			if (owner.current === active) {
 				if (accepted) {
 					clear();
@@ -230,6 +256,9 @@ export function useInlineComposerReply({
 	};
 	const cancel = () => {
 		if (pending.current) return;
+		// Only the deliberate Cancel gesture discards an edit. Dismissal or
+		// loss of the endpoint (e.g. an Ask) just relinquishes the textarea.
+		if (active?.reply.kind === "prompt") savePrompt(active.reply, null);
 		clear();
 		textareaRef.current?.focus({ preventScroll: true });
 	};
@@ -252,11 +281,11 @@ export function useInlineComposerReply({
 		chip: active && (
 			<div
 				data-inline-reply={active.reply.kind}
-				className={cn("min-w-0 px-3 pt-2 text-meta")}
+				className={cn("@container min-w-0 px-3 pt-2 text-meta")}
 			>
 				<div
 					className={cn(
-						"inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent-wash ps-2.5 pe-1 text-accent",
+						"inline-flex max-w-full items-center gap-1.5 rounded-sm bg-accent-wash ps-2.5 pe-1 text-accent",
 					)}
 				>
 					<CornerDownLeft
@@ -266,9 +295,21 @@ export function useInlineComposerReply({
 					<span
 						aria-live="polite"
 						title={title}
-						className={cn("truncate font-medium")}
+						className={cn("min-w-0 font-medium")}
 					>
-						{title}
+						<span
+							className={cn(
+								"sr-only @xs:not-sr-only @xs:line-clamp-2 @xs:wrap-anywhere",
+							)}
+						>
+							{title}
+						</span>
+						<span
+							aria-hidden="true"
+							className={cn("line-clamp-2 wrap-anywhere @xs:hidden")}
+						>
+							{label}
+						</span>
 					</span>
 					<button
 						type="button"
@@ -276,7 +317,7 @@ export function useInlineComposerReply({
 						disabled={sending}
 						onClick={cancel}
 						className={cn(
-							"rounded-full p-1 hover:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled",
+							"inline-flex size-6 shrink-0 items-center justify-center rounded-sm hover:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled",
 						)}
 					>
 						<X aria-hidden="true" className={cn("size-3.5")} />

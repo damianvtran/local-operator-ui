@@ -27,9 +27,9 @@ export function InlinePreferencesCard({
 	const [blocked, setBlocked] = useState(false);
 	const [emptyHintVisible, setEmptyHintVisible] = useState(false);
 	const formatted = formatPreferencesResponse(value, values);
-	const controlsDisabled = sending || !onComposeReply;
+	const controlsDisabled = sending || state.rowOwned || !onComposeReply;
 	const compose = (field?: InlinePreferenceTextField) => {
-		if (!onComposeReply || sending) return;
+		if (!onComposeReply || controlsDisabled) return;
 		if (!field && !formatted) {
 			setEmptyHintVisible(true);
 			return;
@@ -209,7 +209,7 @@ export function InlinePreferencesCard({
 												<label
 													key={option}
 													className={cn(
-														"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
+														"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
 														!digit && "ps-3",
 														"has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2",
 														controlsDisabled
@@ -278,7 +278,7 @@ export function InlinePreferencesCard({
 													)
 												}
 												className={cn(
-													"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
+													"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
 													!digit && "ps-3",
 													"focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
 													controlsDisabled

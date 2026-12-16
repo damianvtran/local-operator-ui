@@ -24,11 +24,19 @@ import type {
 	InlinePreferences,
 } from "./inline-ui-parts";
 
+export type PromptDraft = { text: string; typed: boolean; dictated: boolean };
+
 export type AnswerSheet = {
+	// Prompt labels and generated text need not be unique. A sheet belongs to
+	// one card payload in one conversation; the index identifies its action.
+	promptDrafts?: ReadonlyMap<number, PromptDraft>;
 	values: Record<string, string | string[]>;
 	sending: boolean;
 	sent: boolean;
 	dismissed?: boolean;
+	// A failed optimistic send has a remedy on the transcript, not a second
+	// Send on the card. This is neither in-flight nor confirmed delivery.
+	rowOwned?: boolean;
 	sentIndices?: ReadonlySet<number>;
 };
 
@@ -37,7 +45,8 @@ export type AnswerSheet = {
 export type InlineReply =
 	| {
 			kind: "prompt";
-			sheet?: StoreApi<AnswerSheet>;
+			sheet: StoreApi<AnswerSheet>;
+			index: number;
 			source: string;
 			label: string;
 			text: string;
@@ -51,7 +60,13 @@ export type InlineReply =
 			field?: InlinePreferenceTextField;
 	  };
 
-/** True means staged, never sent. Only the composer can acknowledge admission. */
+export type ChatSendOptions = {
+	originBound?: boolean;
+	inlineReply?: true;
+	inlineSource?: InlineReply;
+};
+
+/** True means staged, never sent. Only admission can acknowledge delivery. */
 // Dismissing a different card is a no-op. False refuses dismissal while its
 // send is in flight; cancellation never invokes an acceptance callback.
 export type ComposeInlineReply = (

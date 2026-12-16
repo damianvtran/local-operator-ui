@@ -6,13 +6,13 @@ import { useStore } from "zustand";
 import { useInlineAnswer } from "./inline-ui-context";
 import type { InlineActions, InlinePreferences } from "./inline-ui-parts";
 
-// Reserve the shared cap's box even when the shortcut belongs to another group.
+// Keep the number and its footprint stable as keyboard ownership moves.
 // Only the active control advertises the shortcut, via aria-keyshortcuts.
 export function InlineKeycap({ digit }: { digit?: string }) {
 	return digit ? (
 		<span
 			aria-hidden="true"
-			className="invisible inline-flex shrink-0 group-data-inline-active/choices:visible"
+			className="inline-flex shrink-0 [&_kbd]:text-ink-dim group-data-inline-active/choices:[&_kbd]:font-bold group-data-inline-active/choices:[&_kbd]:text-ink"
 		>
 			<KeyboardShortcut shortcut={digit} />
 		</span>
@@ -78,7 +78,7 @@ export function useInlineCard(
 				className="size-4 shrink-0 rtl:scale-x-[-1]"
 			/>
 			<span className="truncate">{value.title}</span>
-			<span className="ms-auto text-meta text-ink-dim">
+			<span className="ms-auto shrink-0 whitespace-nowrap text-meta text-ink-dim">
 				{t("ui.chat.canonical.inline_ui.reply.resume_card")}
 			</span>
 		</button>

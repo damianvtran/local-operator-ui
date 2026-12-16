@@ -52,7 +52,8 @@ function InlineActionsCardInner({
 	useI18nLocale();
 	const { titleId, source, sheet, state, onComposeReply, dismiss, collapsed } =
 		useInlineCard(value, slot);
-	const { sentIndices, sending, sent } = state;
+	const { sentIndices, sent } = state;
+	const blockedBySend = state.sending || state.rowOwned;
 	const [blocked, setBlocked] = useState(false);
 
 	const handleItemClick = useCallback(
@@ -66,11 +67,17 @@ function InlineActionsCardInner({
 				}
 				return;
 			}
-			if (!item.prompt || !onComposeReply || sending || sentIndices?.has(index))
+			if (
+				!item.prompt ||
+				!onComposeReply ||
+				blockedBySend ||
+				sentIndices?.has(index)
+			)
 				return;
 			setBlocked(
 				!onComposeReply({
 					kind: "prompt",
+					index,
 					source,
 					sheet,
 					label: item.label,
@@ -83,7 +90,7 @@ function InlineActionsCardInner({
 				}),
 			);
 		},
-		[onRoute, onComposeReply, sentIndices, sending, sheet, source],
+		[onRoute, onComposeReply, sentIndices, blockedBySend, sheet, source],
 	);
 
 	if (collapsed) return collapsed;
@@ -119,7 +126,7 @@ function InlineActionsCardInner({
 				data-inline-choices={
 					onComposeReply &&
 					!sent &&
-					!sending &&
+					!blockedBySend &&
 					value.items.some((item) => item.prompt)
 						? ""
 						: undefined
@@ -141,7 +148,7 @@ function InlineActionsCardInner({
 						promptUnavailable ||
 						routeUnavailable ||
 						isSent ||
-						(isPrompt && sending);
+						(isPrompt && blockedBySend);
 					const disabledResting = disabled && !isSent;
 					const AffordanceIcon = isSent
 						? Check

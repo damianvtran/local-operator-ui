@@ -370,6 +370,8 @@ const bundle = await build({
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
  export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
+ export { useInlineReplyRows } from "./src/renderer/src/features/chat/canonical/inline-reply-delivery";
+ export { UndeliveredLineView } from "./src/renderer/src/features/chat/components/send-recovery-action";
  export { InlineActionsCard } from "./src/renderer/src/features/chat/canonical/inline-ui-actions-card";
  export { InlinePreferencesCard } from "./src/renderer/src/features/chat/canonical/inline-ui-preferences-card";
  export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -381,7 +383,7 @@ const bundle = await build({
 			} from "./src/renderer/src/shared/hooks/use-message-input";
 			export { resolvePushToTalkBinding, isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
-			export { useCanonicalSessionsStore, paneDraftKey } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export { useCanonicalSessionsStore, paneDraftKey, admitChatDraft, SEND_FAILURE_COPY } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { paintPendingSend, __registerEchoTarget, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export {
 				dictatedSends,
@@ -424,6 +426,8 @@ const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
 	InlineUiProvider,
+	useInlineReplyRows,
+	UndeliveredLineView,
 	InlineActionsCard,
 	InlinePreferencesCard,
 	QueryClient,
@@ -445,6 +449,8 @@ const {
 	useDictatedSendStore,
 	resetDictatedSendsForTests,
 	paneDraftKey,
+	admitChatDraft,
+	SEND_FAILURE_COPY,
 	paintPendingSend,
 	__registerEchoTarget,
 	discardPendingSends,
@@ -3562,12 +3568,15 @@ async function editField(field, value) {
 
 // Exercise the shipped cards, their real composer, and the recorder/relay
 // seam. No direct writes into the composer or synthetic "sent" states.
-function mountReplyFixture(onSendMessage) {
-	const endpoint = React.createRef();
+function mountReplyFixture(onSendMessage, receipt) {
+	const key = `send:${A}`;
 	const actions = {
 		type: "actions",
 		title: "Next",
-		items: [{ label: "Plan", prompt: "/help $research" }],
+		items: [
+			{ label: "Plan", prompt: "/help $research" },
+			{ label: "Plan", prompt: "/help $research" },
+		],
 	};
 	const prefs = {
 		type: "preferences",
@@ -3589,18 +3598,102 @@ function mountReplyFixture(onSendMessage) {
 			},
 		],
 	};
-	const component = (props) =>
-		h(
+	const component = ({ withdrawn, delivered, ...props }) => {
+		const [failure, setFailure] = React.useState(null);
+		const rows = useInlineReplyRows(
+			props.conversationId,
+			failure?.id,
+			false,
+			delivered,
+		);
+		const { endpoint } = rows;
+		React.useEffect(
+			() => __registerEchoTarget(props.conversationId, () => {}),
+			[props.conversationId],
+		);
+		// Only the desktop relay is synthetic: use the store's actual paint,
+		// classification and idempotent replay, plus the page's handoff hook.
+		const send = receipt
+			? async (...args) => {
+					const [text, attachments, onPainted, , , inputMode, options] = args;
+					const previousApi = window.api;
+					window.api = {
+						desktop: {
+							request: async (request) => {
+								if (request.op !== "sessions.message")
+									return { status: 200, body: { result: {} } };
+								receipt.ids.push(request.requestId);
+								return (await onSendMessage(...args))
+									? { status: 200, body: { result: { ok: true } } }
+									: {
+											status: receipt.status,
+											body: { detail: "fixture refusal" },
+										};
+							},
+						},
+					};
+					try {
+						const admitted = await admitChatDraft(
+							key,
+							{ text, attachments, images: [], mode: "prompt", inputMode },
+							A,
+							onPainted,
+						);
+						if (admitted) setFailure(null);
+						return Boolean(admitted);
+					} catch (error) {
+						const row = useCanonicalSessionsStore.getState().drafts[key];
+						if (!row?.error) throw error;
+						rows.hold(row.admissionRequestId, options.inlineSource);
+						setFailure({
+							id: row.admissionRequestId,
+							message: row.error,
+							unknown: row.admissionAttempted,
+							retry: row.errorRetry,
+							text: row.submittedText,
+							attachments: row.submittedAttachments,
+						});
+						return false;
+					} finally {
+						window.api = previousApi;
+					}
+				}
+			: onSendMessage;
+		return h(
 			React.Fragment,
 			null,
 			h(
 				InlineUiProvider,
-				{ onComposeReply: (request) => endpoint.current(request) },
-				h(InlineActionsCard, { value: actions }),
-				h(InlinePreferencesCard, { value: prefs }),
+				{
+					conversation: props.conversationId,
+					onComposeReply: withdrawn
+						? undefined
+						: (request) => endpoint.current(request),
+				},
+				h(InlineActionsCard, { value: actions, slot: "actions" }),
+				h(InlinePreferencesCard, { value: prefs, slot: "prefs" }),
 			),
-			h(MessageInput, { ...props, inlineReplyRef: endpoint }),
+			failure &&
+				!delivered &&
+				h(UndeliveredLineView, {
+					sentence: failure.message,
+					recovery: null,
+					offerSendAgain: failure.retry !== false,
+					onSendAgain: () =>
+						rows.retry(send, failure.text, failure.attachments),
+					onEdit: failure.unknown
+						? undefined
+						: () => {
+								if (rows.edit()) setFailure(null);
+							},
+				}),
+			h(MessageInput, {
+				...props,
+				onSendMessage: send,
+				inlineReplyRef: withdrawn ? undefined : endpoint,
+			}),
 		);
+	};
 	return mountAt(A, {
 		component,
 		onSendMessage,
@@ -3608,15 +3701,23 @@ function mountReplyFixture(onSendMessage) {
 		messages: [{ id: "canonical", role: "system", timestamp: new Date(0) }],
 	}).then((frame) => ({
 		...frame,
+		unmount: async () => {
+			await frame.unmount();
+			if (receipt) {
+				useCanonicalSessionsStore.getState().discardDraft(key);
+				discardPendingSends(A);
+			}
+		},
 		query: (selector) => frame.container.querySelector(selector),
 		click: async (selector) => {
 			await act(async () => frame.container.querySelector(selector).click());
 		},
-		press: async (key) => {
+		press: async (key, options = {}) => {
 			await act(async () => {
 				frame.textarea().dispatchEvent(
 					new window.KeyboardEvent("keydown", {
 						key,
+						...options,
 						bubbles: true,
 						cancelable: true,
 					}),
@@ -3629,6 +3730,183 @@ function mountReplyFixture(onSendMessage) {
 const inlinePrompt = '[data-inline-action-kind="prompt"]';
 const answerRole = '[data-inline-answer="role"]';
 const sendReply = '[data-composer-slot="b"][type="submit"]';
+
+test("inline reply: edited and dictated prompts survive dismissal and Ask without switching owners", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("on Tuesday")]);
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		const field = frame.textarea();
+		await frame.click(inlinePrompt);
+		await editField(field, "Plan this");
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		const edited = "Plan this on Tuesday";
+		assert.equal(field.value, edited);
+		await frame.press("Escape", { keyCode: 229 });
+		assert.equal(field.value, edited);
+		await frame.click('[data-lo-inline-ui="actions"] [data-inline-dismiss]');
+		assert.equal(field.value, "");
+		await frame.click("[data-inline-reopen]");
+		// Identical labels AND prompts must not alias this action's draft.
+		await frame.click(`${inlinePrompt}:nth-child(2)`);
+		assert.equal(field.value, "/help $research");
+		await editField(field, "second action");
+		await frame.press("Escape");
+		await frame.click(`${inlinePrompt}:nth-child(2)`);
+		assert.equal(field.value, "/help $research");
+		await frame.press("Escape");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, edited);
+		await frame.rerender({ withdrawn: true });
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		assert.equal(field.value, "");
+		await frame.rerender({ conversationId: B });
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "/help $research");
+		await frame.rerender({ conversationId: A });
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, edited);
+		assert.equal(calls.length, 0);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.press("Enter");
+		assert.equal(calls[0].content, edited);
+		assert.equal(calls[0].inputMode, "mixed");
+		assert.equal(
+			calls[0].options.inlineSource.sheet.getState().promptDrafts.size,
+			0,
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("inline reply: after paint only the unknown receipt can retry; acceptance retires the exact action", async () => {
+	useConversationInputStore.setState(RESET);
+	const attempts = [];
+	const result = Promise.withResolvers();
+	const receipt = { status: 504, ids: [] };
+	const frame = await mountReplyFixture(async (...args) => {
+		attempts.push(args);
+		return attempts.length === 1 ? result.promise : attempts.length === 3;
+	}, receipt);
+	try {
+		await frame.click(inlinePrompt);
+		await editField(frame.textarea(), "my edited answer");
+		await frame.press("Enter");
+		assert.equal(
+			frame.textarea().value,
+			"",
+			"paint transfers the editor before settlement",
+		);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await act(async () => result.resolve(false));
+		assert.equal(
+			frame.query("[data-undelivered-sentence]").textContent,
+			SEND_FAILURE_COPY.unconfirmed,
+		);
+		assert.equal(
+			frame.container.textContent.includes(
+				t("ui.chat.canonical.send_failure.generic"),
+			),
+			false,
+		);
+		assert.equal(frame.query(inlinePrompt).disabled, true);
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+		await frame.click(inlinePrompt);
+		await frame.press("Enter");
+		assert.equal(attempts.length, 1);
+		await frame.click("[data-undelivered] button");
+		assert.equal(frame.query(inlinePrompt).disabled, true);
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+		await frame.click("[data-undelivered] button");
+		assert.equal(attempts.length, 3);
+		assert.equal(
+			new Set(receipt.ids).size,
+			1,
+			"the store replays one request id",
+		);
+		for (const attempt of attempts) {
+			assert.equal(attempt[0], "my edited answer");
+			assert.equal(attempt[6].inlineReply, true);
+			assert.equal(attempt[6].inlineSource, attempts[0][6].inlineSource);
+		}
+		assert.equal(frame.query("[data-undelivered]"), null);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, "true");
+		assert.equal(frame.query(`${inlinePrompt}:nth-child(2)`).disabled, false);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: Edit of a known failure hands back only to the guarded inline composer; Cancel releases it", async () => {
+	useConversationInputStore.setState(RESET);
+	const frame = await mountReplyFixture(async () => false, {
+		status: 409,
+		ids: [],
+	});
+	try {
+		await frame.click(inlinePrompt);
+		await editField(frame.textarea(), "/edited $research");
+		await frame.click(sendReply);
+		assert.ok(frame.query("[data-undelivered-sentence]"));
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[`send:${A}`]
+				.admissionAttempted,
+			false,
+		);
+		await frame.rerender({ withdrawn: true });
+		await frame.click("[data-undelivered] button:last-child");
+		assert.equal(frame.textarea().value, "");
+		assert.ok(frame.query("[data-undelivered]"));
+		await frame.rerender({ withdrawn: false });
+		await frame.click("[data-undelivered] button:last-child");
+		assert.equal(frame.query("[data-undelivered]"), null);
+		assert.equal(frame.textarea().value, "/edited $research");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.click("[data-inline-reply] button");
+		await frame.click(inlinePrompt);
+		assert.equal(frame.textarea().value, "/help $research");
+		assert.equal(frame.query("[data-inline-action-sent]"), null);
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: late confirmation of a painted preference reply retires it without a second send", async () => {
+	useConversationInputStore.setState(RESET);
+	let attempts = 0;
+	const frame = await mountReplyFixture(
+		async () => {
+			attempts++;
+			return false;
+		},
+		{ status: 504, ids: [] },
+	);
+	try {
+		await frame.click('input[value="Daily"]');
+		await frame.click("[data-inline-preferences-review]");
+		await frame.click(sendReply);
+		assert.equal(
+			frame.query("[data-inline-preferences-review]").disabled,
+			true,
+		);
+		assert.equal(frame.query('[data-inline-preferences-state="sent"]'), null);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.rerender({ delivered: true });
+		assert.ok(frame.query('[data-inline-preferences-state="sent"]'));
+		assert.equal(attempts, 1);
+	} finally {
+		await frame.unmount();
+	}
+});
 
 test("inline reply: literal prompt, protected drafts, cancellation and a deliberate retry", async () => {
 	useConversationInputStore.setState(RESET);
@@ -3686,6 +3964,10 @@ test("inline reply: literal prompt, protected drafts, cancellation and a deliber
 		await act(async () => result.resolve(true));
 		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, "true");
 		assert.equal(field.value, "");
+		// If the pane was unavailable at paint, a later registry drain must not
+		// reclaim the sheet after this successful, no-echo settlement.
+		await act(async () => attempts[2][2]());
+		assert.equal(frame.query(`${inlinePrompt}:nth-child(2)`).disabled, false);
 	} finally {
 		await frame.unmount();
 	}
@@ -3761,6 +4043,13 @@ test("inline reply: guard mode, source dismissal and a late transcript cannot ta
 		assert.equal(frame.textarea().value, "");
 		await frame.click(inlinePrompt);
 		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.rerender({ unavailable: true });
+		await frame.click(inlinePrompt);
+		assert.equal(frame.textarea().readOnly, true);
+		assert.equal(frame.textarea().disabled, false);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.press("Enter");
+		assert.equal(calls.length, 0);
 		await frame.rerender({ awaitingAnswer: false });
 		await frame.click(inlinePrompt);
 		await frame.click(

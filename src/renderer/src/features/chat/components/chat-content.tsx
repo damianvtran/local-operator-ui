@@ -128,7 +128,10 @@ import {
 	inlineAsks,
 	matchesInlineAsk,
 } from "../canonical/inline-asks";
-import type { ComposeInlineReply } from "../canonical/inline-ui-context";
+import type {
+	ChatSendOptions,
+	ComposeInlineReply,
+} from "../canonical/inline-ui-context";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
 	type MediaJobsLive,
@@ -347,6 +350,7 @@ type ChatContentProps = {
 	messagesContainerRef: React.RefObject<HTMLDivElement>;
 	scrollToBottom: () => void;
 	rawInfoContent: string;
+	inlineReplyEndpoint?: React.RefObject<ComposeInlineReply>;
 	onSendMessage: (
 		content: string,
 		attachments: string[],
@@ -376,7 +380,7 @@ type ChatContentProps = {
 		 * that is not the user's press in this pane (`originBound`). The SEVENTH
 		 * argument, so the delivery mode below must follow it.
 		 */
-		options?: { originBound?: boolean; inlineReply?: true },
+		options?: ChatSendOptions,
 		/**
 		 * See `MessageInputProps.onSendMessage`: which delivery mode the press
 		 * selected (`null` for plain Enter). Forwarded verbatim to the page's
@@ -1134,6 +1138,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		messagesContainerRef,
 		scrollToBottom,
 		rawInfoContent,
+		inlineReplyEndpoint,
 		onSendMessage,
 		admissionSeamHonoured = false,
 		dictatedAwayDelivery = false,
@@ -2807,7 +2812,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			/>
 		);
 
-		const inlineReplyRef = useRef<ComposeInlineReply>(null);
+		const localReplyRef = useRef<ComposeInlineReply>(null);
+		const inlineReplyRef = inlineReplyEndpoint ?? localReplyRef;
 		const canComposeReply =
 			showComposer &&
 			!conversationUnavailable &&
@@ -2815,7 +2821,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			openAskRows.length === 0;
 		const composeInlineReply = useCallback<ComposeInlineReply>(
 			(reply) => inlineReplyRef.current?.(reply) ?? false,
-			[],
+			[inlineReplyRef],
 		);
 		const aidaWakeActive = Boolean(
 			aidaWake &&
