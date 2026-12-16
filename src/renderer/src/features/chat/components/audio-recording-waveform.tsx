@@ -18,9 +18,6 @@ import {
 	sliceNewestSamples,
 } from "./audio-recording-waveform-layout";
 
-// The dictation strip moves a 4px slot per tick. Subdivide the history
-// at CSS-pixel steps (60/s); a fresh attack never waits for one of them.
-const HISTORY_FRAME_MS = 1000 / (4 * AUDIO_LEVEL_TICKS_PER_SECOND);
 const DEFAULT_MIN_BAR_HEIGHT = 2;
 const DEFAULT_MAX_BAR_HEIGHT = 34;
 
@@ -209,8 +206,8 @@ export const AudioRecordingWaveform = ({
 			return { width, height };
 		};
 
-		// Keep one older sample for interpolation at the left edge, even when
-		// the canvas spans the entire buffer. All state belongs to this take.
+		// Keep the oldest partial slot, too: a pane needn't be a whole
+		// number of pitches wide. All state belongs to this take.
 		let levels = Array<number>(layoutConfigRef.current.bufferCapacity + 1).fill(
 			0,
 		);
@@ -220,14 +217,14 @@ export const AudioRecordingWaveform = ({
 		let animationFrame: number;
 		let origin: number | undefined;
 		let tick = 0;
-		let lastFrame = 0;
-		let nextPaint = 0;
+		let hasVisibleSignal = false;
 		let skipped = 0;
 		let peak = 0;
 		let committed = INITIAL_AUDIO_LEVEL_STATE;
 		let preview = committed;
 
-		const drawWaveform = (progress: number) => {
+		const drawWaveform = (position: number) => {
+			hasVisibleSignal = false;
 			const { width, height } = syncCanvasToBox();
 			ctx.clearRect(0, 0, Math.max(0, width), Math.max(0, height));
 
@@ -256,20 +253,44 @@ export const AudioRecordingWaveform = ({
 			 */
 			const accent = getComputedStyle(canvas).color;
 			const quiet = `color-mix(in srgb, ${accent} 30%, transparent)`;
-			const first = levels.length - layout.visibleCount;
+			const quietHeight = config.minBarHeight + WAVEFORM_QUIET_BAR_MARGIN;
+			const newest = levels.length - 1;
+			const right = canvas.width / appliedDpr;
+			// Snap the *total* travel once, not each bar or each tick's travel.
+			// Subtracting the slots already advanced by the buffer keeps every
+			// sample's pixel coverage constant even for a fractional pitch/DPR.
+			const pitch = layout.slotWidth * appliedDpr;
+			const shift = reducedMotion?.matches
+				? 0
+				: (Math.round(position * pitch) - tick * pitch) / appliedDpr;
+			const edge = right - layout.barSpacing / 2;
+			// A pause can outlast the release, but not the history on screen.
+			// Conversely, the reducer's tiny nonzero tail mustn't animate silence.
+			for (let age = 0; age <= layout.visibleCount; age++) {
+				if (age * layout.slotWidth + shift >= edge) break;
+				if (
+					levelToBarHeight(
+						levels[newest - age],
+						config.minBarHeight,
+						config.maxBarHeight,
+					) > quietHeight
+				) {
+					hasVisibleSignal = true;
+					break;
+				}
+			}
+			const liveRight = edge - (hasVisibleSignal ? shift : 0);
 			const centerY = height / 2;
 			ctx.lineCap = "round";
 			let thickness = 0;
 			let muted: boolean | undefined;
-			for (let i = 0; i < layout.visibleCount; i++) {
-				// Morph adjacent heights in fixed slots, so silent dots don't slide
-				// or shimmer. Never interpolate away the live bar's instant attack.
-				const before = levels[first + i - 1];
-				const next = levels[first + i];
-				const level =
-					i === layout.visibleCount - 1 && next > before
-						? next
-						: before + (next - before) * progress;
+			// The live slot starts fully inside the edge, even on a tick's
+			// first frame. Only a floor dot enters ahead of it (age -1), so
+			// there is never a blank pitch or a second copy of an attack.
+			for (let age = layout.visibleCount; age >= -1; age--) {
+				const barRight = liveRight - age * layout.slotWidth;
+				if (barRight <= 0 || barRight - layout.barWidth >= right) continue;
+				const level = hasVisibleSignal && age >= 0 ? levels[newest - age] : 0;
 				const barHeight = levelToBarHeight(
 					level,
 					config.minBarHeight,
@@ -281,8 +302,7 @@ export const AudioRecordingWaveform = ({
 				// The muted tint marks bars with no signal: the level pipeline's
 				// zero (and the release's vanishing tail) rather than a height a
 				// quiet-but-live bar could reach.
-				const isMinimalData =
-					barHeight <= config.minBarHeight + WAVEFORM_QUIET_BAR_MARGIN;
+				const isMinimalData = barHeight <= quietHeight;
 				// A round-capped segment has the same pill outline without
 				// constructing a rounded rect for every bar. Batch like strokes.
 				if (muted !== isMinimalData || thickness !== diameter) {
@@ -294,7 +314,7 @@ export const AudioRecordingWaveform = ({
 					ctx.beginPath();
 				}
 				// Short floor bars can be wider than tall (Team Bridge).
-				const centerX = (i + 0.5) * layout.slotWidth;
+				const centerX = barRight - layout.radius;
 				const dx = (layout.barWidth - diameter) / 2;
 				const dy = (barHeight - diameter) / 2;
 				ctx.moveTo(centerX - dx, centerY - dy);
@@ -349,19 +369,15 @@ export const AudioRecordingWaveform = ({
 					// The fallback is decorative, not an amplitude to normalize.
 					levels[size - 1] = 0.15 + Math.random() * 0.75;
 				}
-				// Pick the refresh nearest the next motion step. A hard deadline
-				// makes tiny rAF jitter alternate 1- and 3-frame gaps at 120 Hz.
-				const due = now + (now - lastFrame) / 2 >= nextPaint;
-				lastFrame = now;
-				const live = levels[size - 1];
-				// Even at rest, re-check theme and geometry once per history tick.
+				// Follow the display clock while anything visible is moving. At
+				// rest still catch attacks immediately and recheck layout/theme
+				// each history tick, including under reduced motion.
 				if (
 					elapsed > 0 ||
-					live > previousLive ||
-					(due && live > 0 && !reducedMotion?.matches)
+					levels[size - 1] > previousLive ||
+					(hasVisibleSignal && !reducedMotion?.matches)
 				) {
-					drawWaveform(reducedMotion?.matches ? 1 : position - slot);
-					nextPaint = now + HISTORY_FRAME_MS;
+					drawWaveform(position);
 				}
 				animationFrame = requestAnimationFrame(update);
 			};

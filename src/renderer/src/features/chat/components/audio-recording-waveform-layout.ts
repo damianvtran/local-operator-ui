@@ -106,21 +106,28 @@ export const computeWaveformBarLayout = (
 	}
 	const capacity = Math.floor(bufferCapacity);
 	let visibleCount: number;
+	let slotWidth: number;
+	let barWidth: number;
 	if (barPitch !== undefined && Number.isFinite(barPitch) && barPitch > 0) {
+		// Dividing 898px among 224 slots gives every stroke a different
+		// subpixel phase. Clip the spare part of a slot at the left instead.
+		// Beyond capacity spread the gaps continuously, never the ink.
 		visibleCount = Math.min(
 			capacity,
 			Math.max(1, Math.floor(width / barPitch)),
 		);
+		slotWidth = Math.max(barPitch, width / capacity);
+		barWidth = barPitch * (1 - spacingRatio);
 	} else {
 		const fixed =
 			barCount !== undefined && Number.isFinite(barCount) && barCount >= 1
 				? Math.floor(barCount)
 				: WAVEFORM_DEFAULT_BAR_COUNT;
 		visibleCount = Math.min(capacity, fixed);
+		slotWidth = width / visibleCount;
+		barWidth = slotWidth * (1 - spacingRatio);
 	}
-	const slotWidth = width / visibleCount;
-	const barSpacing = slotWidth * spacingRatio;
-	const barWidth = slotWidth * (1 - spacingRatio);
+	const barSpacing = slotWidth - barWidth;
 	return {
 		visibleCount,
 		slotWidth,
