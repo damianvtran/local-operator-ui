@@ -36,9 +36,29 @@ export const teamBridgeParticipantSchema = z
 		role: z.enum(["owner", "member"]),
 		state: z.enum(["invited", "active", "left", "removed"]),
 		joined_seq: z.number().int().nonnegative().optional(),
+		/* Additive Team Bridge Crossing & batched avatar/agent-name fields (RFC §3.1, §3.4). */
+		endpoint_id: id.optional().catch(undefined),
+		tenant_id: id.optional().catch(undefined),
+		tenant_name: z.string().max(128).optional().catch(undefined),
+		avatar_url: z.string().max(512).optional().catch(undefined),
+		agent_name: z.string().max(128).optional().catch(undefined),
 	})
 	.passthrough();
 export type TeamBridgeParticipant = z.infer<typeof teamBridgeParticipantSchema>;
+
+/** One organization connected to an external shared channel (RFC §3.1). */
+export const teamBridgeConnectedTenantSchema = z
+	.object({
+		tenant_id: id,
+		tenant_name: z.string(),
+		role: z.string(),
+		status: z.string(),
+		is_self: z.boolean(),
+	})
+	.passthrough();
+export type TeamBridgeConnectedTenant = z.infer<
+	typeof teamBridgeConnectedTenantSchema
+>;
 
 /**
  * How loudly one conversation may notify its reader.
@@ -125,6 +145,17 @@ export const teamBridgeConversationSchema = z
 		archived_at: z.string().optional(),
 		archived_by: id.optional(),
 		archived_by_label: z.string().min(1).max(64).optional(),
+		/* Team Bridge Crossing additive fields (RFC §3.1): present on external shared channels only. */
+		external: z.boolean().optional().catch(undefined),
+		tenant_access_state: z.string().max(32).optional().catch(undefined),
+		tenant_can_post: z.boolean().optional().catch(undefined),
+		agent_outbound_policy: z.string().max(32).optional().catch(undefined),
+		agent_inbound_policy: z.string().max(32).optional().catch(undefined),
+		connected_tenants: z
+			.array(teamBridgeConnectedTenantSchema)
+			.max(10)
+			.optional()
+			.catch(undefined),
 	})
 	.passthrough();
 export type TeamBridgeConversation = z.infer<
@@ -773,6 +804,12 @@ export const teamBridgeMessageSchema = z
 				kind: teamBridgeSenderKindSchema,
 				display_label: z.string().min(1).max(64),
 				agent_session: teamBridgeAgentSessionSchema,
+				/* Cross-tenant provenance & batched avatar/agent-name projection (RFC §3.1, §3.4). */
+				tenant_id: id.optional().catch(undefined),
+				tenant_name: z.string().max(128).optional().catch(undefined),
+				avatar_url: z.string().max(512).optional().catch(undefined),
+				endpoint_id: id.optional().catch(undefined),
+				agent_name: z.string().max(128).optional().catch(undefined),
 			})
 			.passthrough(),
 		body: z.string().nullable(),
@@ -1131,6 +1168,25 @@ export const teamBridgeUnreadSchema = z
 			)
 			.optional(),
 		organizations: z.array(teamBridgeUnreadOrganizationSchema).optional(),
+		/* Team Bridge Crossing additive pending attention counts (RFC §5.1). */
+		pending_crossing_requests: z
+			.number()
+			.int()
+			.nonnegative()
+			.optional()
+			.catch(undefined),
+		pending_crossing_outbound_approvals: z
+			.number()
+			.int()
+			.nonnegative()
+			.optional()
+			.catch(undefined),
+		pending_crossing_inbound_approvals: z
+			.number()
+			.int()
+			.nonnegative()
+			.optional()
+			.catch(undefined),
 	})
 	.passthrough();
 export type TeamBridgeUnread = z.infer<typeof teamBridgeUnreadSchema>;
@@ -1486,3 +1542,237 @@ export type TeamBridgeScheduledMessage = z.output<
 export const teamBridgeScheduledListSchema = z.object({
 	scheduled: z.array(teamBridgeScheduledMessageSchema),
 });
+
+/*
+ * TEAM BRIDGE CROSSING WIRE SCHEMAS (RFC §3.1-§5.1, agent-server PR #745).
+ *
+ * Every schema is additive (`.passthrough()`) so forward hub fields survive
+ * without breaking older desktop builds. Outbound/inbound policy strings remain
+ * open strings at parse time and narrow in the Crossing UI model so a future
+ * policy mode degrades cleanly instead of blanking Approvals.
+ */
+
+export const teamBridgeCrossingOutboundPolicySchema = z.enum([
+	"approval_required",
+	"auto_send",
+]);
+export type TeamBridgeCrossingOutboundPolicy = z.infer<
+	typeof teamBridgeCrossingOutboundPolicySchema
+>;
+
+export const teamBridgeCrossingInboundPolicySchema = z.enum([
+	"auto_engage",
+	"approval_required",
+]);
+export type TeamBridgeCrossingInboundPolicy = z.infer<
+	typeof teamBridgeCrossingInboundPolicySchema
+>;
+
+export const teamBridgeCrossingSummarySchema = z
+	.object({
+		pending_incoming_count: z.number().int().nonnegative(),
+		pending_outbound_approvals: z.number().int().nonnegative(),
+		pending_inbound_approvals: z.number().int().nonnegative(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingSummary = z.infer<
+	typeof teamBridgeCrossingSummarySchema
+>;
+
+export const teamBridgeCrossingCandidateTenantSchema = z
+	.object({
+		tenant_id: id,
+		tenant_name: z.string(),
+		role: z.string(),
+		entitled: z.boolean(),
+		entitlement_source: z.string().optional(),
+		trial_eligible: z.boolean(),
+		trial_reason: z.string().optional(),
+		trial_days: z.number().int().nonnegative().optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingCandidateTenant = z.infer<
+	typeof teamBridgeCrossingCandidateTenantSchema
+>;
+
+export const teamBridgeCrossingRequestSchema = z
+	.object({
+		id,
+		direction: z.string().optional(),
+		mode: z.string(),
+		source_tenant_id: id,
+		source_tenant_name: z.string().optional(),
+		source_account_id: id,
+		initiator_label: z.string().optional(),
+		conversation_id: id.optional(),
+		proposed_channel_name: z.string(),
+		note: z.string().optional(),
+		target_email: z.string().optional(),
+		target_tenant_id: id.optional(),
+		result_conversation_id: id.optional(),
+		status: z.string(),
+		existing_external_orgs: z.array(z.string()).optional(),
+		last_sent_at: z.string(),
+		resend_count: z.number().int().nonnegative().optional(),
+		created_at: z.string(),
+		updated_at: z.string(),
+		expires_at: z.string(),
+		decided_at: z.string().nullable().optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingRequest = z.infer<
+	typeof teamBridgeCrossingRequestSchema
+>;
+
+export const teamBridgeCrossingRequestsResponseSchema = z
+	.object({
+		requests: z.array(teamBridgeCrossingRequestSchema),
+		candidate_tenants: z
+			.array(teamBridgeCrossingCandidateTenantSchema)
+			.optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingRequestsResponse = z.infer<
+	typeof teamBridgeCrossingRequestsResponseSchema
+>;
+
+export const teamBridgeCrossingAcceptResponseSchema = z
+	.object({
+		request: teamBridgeCrossingRequestSchema,
+		conversation: teamBridgeConversationSchema,
+	})
+	.passthrough();
+export type TeamBridgeCrossingAcceptResponse = z.infer<
+	typeof teamBridgeCrossingAcceptResponseSchema
+>;
+
+export const teamBridgeCrossingChannelSchema = z
+	.object({
+		id,
+		tenant_id: id,
+		local_name: z.string(),
+		topic: z.string().optional(),
+		status: z.string(),
+		tenant_access_state: z.string(),
+		tenant_can_post: z.boolean(),
+		role: z.string(),
+		agent_outbound_policy: z.string(),
+		agent_inbound_policy: z.string(),
+		connected_tenants: z.array(teamBridgeConnectedTenantSchema),
+		own_members: z.array(teamBridgeParticipantSchema),
+		external_members: z.array(teamBridgeParticipantSchema),
+		created_at: z.string(),
+		last_message_at: z.string(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingChannel = z.infer<
+	typeof teamBridgeCrossingChannelSchema
+>;
+
+export const teamBridgeCrossingChannelsResponseSchema = z
+	.object({
+		channels: z.array(teamBridgeCrossingChannelSchema),
+	})
+	.passthrough();
+export type TeamBridgeCrossingChannelsResponse = z.infer<
+	typeof teamBridgeCrossingChannelsResponseSchema
+>;
+
+export const teamBridgeCrossingDisconnectResponseSchema = z
+	.object({
+		conversation_id: id,
+		disconnected_tenant_id: id,
+		promoted_host_tenant_id: id.optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingDisconnectResponse = z.infer<
+	typeof teamBridgeCrossingDisconnectResponseSchema
+>;
+
+export const teamBridgeCrossingMentionSchema = z
+	.object({
+		kind: z.string(),
+		account_id: id.optional(),
+		endpoint_id: id.optional(),
+	})
+	.passthrough();
+
+export const teamBridgeCrossingOutboundApprovalSchema = z
+	.object({
+		id,
+		tenant_id: id,
+		conversation_id: id,
+		channel_name: z.string().optional(),
+		owner_account_id: id,
+		sender_kind: z.string(),
+		actor_endpoint_id: id.optional(),
+		agent_name: z.string().optional(),
+		via_mcp_client: z.string().optional(),
+		via_mcp_client_kind: z.string().optional(),
+		body: z.string(),
+		body_hash: z.string(),
+		thread_root_id: id.optional(),
+		mentions: z.array(teamBridgeCrossingMentionSchema).optional(),
+		attachment_ids: z.array(z.string()).optional(),
+		file_ids: z.array(z.string()).optional(),
+		status: z.string(),
+		committed_message_id: id.optional(),
+		created_at: z.string(),
+		expires_at: z.string(),
+		decided_at: z.string().nullable().optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingOutboundApproval = z.infer<
+	typeof teamBridgeCrossingOutboundApprovalSchema
+>;
+
+export const teamBridgeCrossingOutboundApprovalsResponseSchema = z
+	.object({
+		approvals: z.array(teamBridgeCrossingOutboundApprovalSchema),
+	})
+	.passthrough();
+export type TeamBridgeCrossingOutboundApprovalsResponse = z.infer<
+	typeof teamBridgeCrossingOutboundApprovalsResponseSchema
+>;
+
+export const teamBridgeCrossingOutboundApproveResponseSchema = z
+	.object({
+		approval: teamBridgeCrossingOutboundApprovalSchema,
+		message: teamBridgeMessageSchema,
+	})
+	.passthrough();
+export type TeamBridgeCrossingOutboundApproveResponse = z.infer<
+	typeof teamBridgeCrossingOutboundApproveResponseSchema
+>;
+
+export const teamBridgeCrossingInboundApprovalSchema = z
+	.object({
+		id,
+		tenant_id: id,
+		conversation_id: id,
+		channel_name: z.string().optional(),
+		message_id: id,
+		seq: z.number().int().nonnegative(),
+		owner_account_id: id,
+		endpoint_ids: z.array(id).optional(),
+		sender: teamBridgeMessageSchema.shape.sender.nullable().optional(),
+		body_preview: z.string().optional(),
+		body: z.string().optional(),
+		status: z.string(),
+		created_at: z.string(),
+		expires_at: z.string(),
+		decided_at: z.string().nullable().optional(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingInboundApproval = z.infer<
+	typeof teamBridgeCrossingInboundApprovalSchema
+>;
+
+export const teamBridgeCrossingInboundApprovalsResponseSchema = z
+	.object({
+		approvals: z.array(teamBridgeCrossingInboundApprovalSchema),
+	})
+	.passthrough();
+export type TeamBridgeCrossingInboundApprovalsResponse = z.infer<
+	typeof teamBridgeCrossingInboundApprovalsResponseSchema
+>;

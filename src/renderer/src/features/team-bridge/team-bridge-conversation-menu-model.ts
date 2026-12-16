@@ -78,6 +78,8 @@ export type TeamBridgeOwnAgentAction =
 export type TeamBridgeConversationMenuItem =
 	| { id: "view_members" }
 	| { id: "add_members" }
+	/* Team Bridge Crossing (RFC §5.3): console link-out for external shared channels, admin only. */
+	| { id: "manage_external" }
 	/* Team Integrations (RFC §10 item 2): console link-out, org owner/admin only. */
 	| { id: "manage_apps" }
 	/* Team Integrations (RFC §7.1, Flow D): the reader's own agent as alert responder. */
@@ -111,6 +113,7 @@ export type TeamBridgeConversationMenuItemId =
 export type TeamBridgeConversationMenuWiring = {
 	viewMembers?: boolean;
 	addMembers?: boolean;
+	manageExternal?: boolean;
 	manageApps?: boolean;
 	responder?: boolean;
 	rename?: boolean;
@@ -367,8 +370,17 @@ export function conversationMenuSections(
 	 *    the hub refuses to publish a responder for any other endpoint.
 	 */
 	const channel = conversation.kind === "channel" && !preview && open;
+	const external = conversation.external === true;
 	if (
 		channel &&
+		external &&
+		wiring.manageExternal &&
+		conversation.can_administer === true
+	)
+		membership.push({ id: "manage_external" });
+	if (
+		channel &&
+		!external &&
 		wiring.manageApps &&
 		conversation.can_manage_integrations === true
 	)
@@ -415,7 +427,7 @@ export function conversationMenuSections(
 				: { id: "leave", kind },
 		);
 	}
-	if (writable && wiring.archive && input.archivable)
+	if (writable && wiring.archive && input.archivable && !external)
 		departures.push({ id: "archive" });
 
 	return [membership, notifications, departures].filter(

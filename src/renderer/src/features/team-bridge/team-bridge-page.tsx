@@ -27,7 +27,7 @@ import { Button } from "@shared/components/ui/button";
 import { ScrollArea } from "@shared/components/ui/scroll-area";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
-import { t } from "@shared/i18n";
+import { isolateLtr, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { JUMP_HIGHLIGHT_MS } from "@shared/lib/jump-highlight";
 import { cn } from "@shared/lib/utils";
@@ -46,6 +46,7 @@ import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
 	Archive,
 	Bot,
+	Building2,
 	Clock,
 	CloudOff,
 	Hash,
@@ -76,6 +77,8 @@ import type {
 	TeamBridgeAttachmentCapability,
 	TeamBridgeConversation,
 	TeamBridgeConversationList,
+	TeamBridgeCrossingInboundPolicy,
+	TeamBridgeCrossingOutboundPolicy,
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
 	TeamBridgeMemberInput,
@@ -164,6 +167,20 @@ import {
 	withdrawAlreadyDone,
 } from "./team-bridge-conversation-menu-model";
 import { TeamBridgeCreateDialog } from "./team-bridge-create-dialog";
+import {
+	TeamBridgeCrossingHeaderControls,
+	TeamBridgeExternalInactiveBanner,
+	TeamBridgeExternalInactivePane,
+	TeamBridgeStartCrossingDialog,
+} from "./team-bridge-crossing-header";
+import {
+	crossingAttentionBreakdown,
+	crossingChannelConsoleUrl,
+	externalPartnerSummary,
+	isExternalChannelInactive,
+	isExternalConversation,
+	resolveCrossTenantMember,
+} from "./team-bridge-crossing-model";
 import { teamBridgeTargetFromSearch } from "./team-bridge-deep-link";
 import { TeamBridgeDefaultOnBanner } from "./team-bridge-default-on-banner";
 import { draftTargetKey } from "./team-bridge-drafts";
@@ -261,6 +278,10 @@ import {
 	useOwnerAuditSurface,
 } from "./team-bridge-owner-audit";
 import {
+	TeamBridgeNoOrgWithCrossing,
+	TeamBridgePendingCrossingRequests,
+} from "./team-bridge-pending-crossing-requests";
+import {
 	type PendingSend,
 	conversationLaneKey,
 	enqueueOnLane,
@@ -305,6 +326,15 @@ import {
 	renameFailure,
 } from "./team-bridge-rename-dialog";
 import { TeamBridgeResponderDialog } from "./team-bridge-responder-dialog";
+import {
+	useAddCrossingMembers,
+	useCreateCrossingRequest,
+	useCrossingFeedInvalidation,
+	useCrossingSummary,
+	useRemoveCrossingMember,
+	useUpdateCrossingChannel,
+	useUpdateCrossingPolicy,
+} from "./use-team-bridge-crossing";
 
 /*
  * Org-level app administration lives in the Radient console (RFC §10 item 2:
@@ -1154,6 +1184,9 @@ export type TeamBridgePageViewProps = {
 	/** Replaces the plan-required panel for an account in no Team organization
 	 * (the Team trial empty state, `features/team-bridge-trial`). */
 	noOrgPanel?: ReactNode;
+	/** Optional Team Bridge Crossing pending-requests banner rendered above all
+	 * `noOrgPanel` arms (trial-ended, community no-plan, and trial empty). */
+	noOrgBanner?: ReactNode;
 	/**
 	 * The `notice` slot already explains why the page is read-only (the ended
 	 * Team trial band), so the composer's generic read-only line is dropped
@@ -1214,6 +1247,18 @@ export type TeamBridgePageViewProps = {
 		},
 	) => Promise<unknown>;
 	onNewChannel: () => void;
+	/** Opens the Start shared channel (Crossing) dialog; omitted when unsupported/readOnly. */
+	onStartCrossing?: () => void;
+	/** Updates per-org agent outbound/inbound governance policy on an external channel. */
+	onUpdateCrossingPolicy?: (
+		conversation: TeamBridgeConversation,
+		patch: {
+			agentOutboundPolicy?: TeamBridgeCrossingOutboundPolicy;
+			agentInboundPolicy?: TeamBridgeCrossingInboundPolicy;
+		},
+	) => Promise<unknown>;
+	crossingPolicyPending?: boolean;
+	crossingPolicyError?: boolean;
 	onRetry?: () => void;
 	onScopeChange: (scope: TeamBridgeScope) => void;
 	/**
@@ -1340,6 +1385,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	readOnly = false,
 	notice = null,
 	noOrgPanel,
+	noOrgBanner = null,
 	readOnlyExplained = false,
 	onTarget,
 	onSend,
@@ -1348,6 +1394,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	filesCapability: fileCapability = null,
 	recordingProbe,
 	onNewChannel,
+	onStartCrossing,
+	onUpdateCrossingPolicy,
+	crossingPolicyPending = false,
+	crossingPolicyError = false,
 	onRetry,
 	onScopeChange,
 	onChooseOrganization,
@@ -1759,16 +1809,16 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			account_id: string;
 			kind: TeamBridgeSenderKind;
 			display_label: string;
+			agent_name?: string;
 		},
 		tenantId: string,
 	) => participantLabel(participant, rosterFor(tenantId), chiefLabels, self);
 	/* A profile (photo, card, DM) belongs to a person or an agent only: an app
-	   or unknown sender kind resolves to none, whatever its id. */
+	   or unknown sender kind resolves to none, whatever its id. Cross-tenant
+	   participants fall back cleanly to their projected `avatar_url`/`endpoint_id`. */
 	const profileFor = (sender: TeamBridgeMessage["sender"], tenantId: string) =>
 		teamBridgeSenderHasProfile(sender)
-			? rosterFor(tenantId).find(
-					(member) => member.account_id === sender.account_id,
-				)
+			? resolveCrossTenantMember(sender, rosterFor(tenantId), tenantId)
 			: undefined;
 	const messageTarget = (
 		sender: TeamBridgeMessage["sender"],
@@ -2046,8 +2096,16 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			rootId: message.id,
 		});
 	};
+	const shownExternal = isExternalConversation(shown);
+	const shownExternalInactive = isExternalChannelInactive(shown);
+	const shownPartnerSummary = shownExternal
+		? externalPartnerSummary(shown, (org, more) =>
+				t("ui.teamBridgeCrossing.rail.partners_more", { org, more }),
+			)
+		: null;
 	const canCompose =
 		!readOnly &&
+		!shownExternalInactive &&
 		!metadataOnlySelected &&
 		shown?.status !== "archived" &&
 		!selectedOrganizationUnknown &&
@@ -2057,8 +2115,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				draftPerson !== null));
 	/*
 	 * What the shared composer is invited to say. The same words the box had when
-	 * this page drew it: a To: draft names its recipients, a conversation names
-	 * itself, and a bare composer invites a message.
+	 * this page drew it: a To: draft names its recipients, an external shared
+	 * channel reminds the writer which partner orgs receive it, a normal
+	 * conversation names itself, and a bare composer invites a message.
 	 */
 	const composerPlaceholder =
 		target?.type === "compose" && composeRecipients.length > 0
@@ -2067,9 +2126,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						.map((recipient) => recipient.label)
 						.join(", "),
 				})
-			: paneTitle && target?.type !== "compose"
-				? t("ui.teamBridge.composer.placeholder_to", { name: paneTitle })
-				: t("ui.teamBridge.composer.placeholder");
+			: shownExternal && paneTitle && shownPartnerSummary
+				? t("ui.teamBridgeCrossing.composer.placeholder_shared", {
+						channel: isolateLtr(`#${paneTitle}`),
+						partners: shownPartnerSummary,
+					})
+				: paneTitle && target?.type !== "compose"
+					? t("ui.teamBridge.composer.placeholder_to", { name: paneTitle })
+					: t("ui.teamBridge.composer.placeholder");
 	/* The no-destination notice's own id: distinct from the held attempt's, because
 	   both arms name the box's `aria-describedby` and only one of them can be up. */
 	const composeGateId = `${heldReasonId}-gate`;
@@ -3041,7 +3105,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		return (
 			<>
 				{earlyColumn}
-				{noOrgPanel}
+				<TeamBridgeNoOrgWithCrossing banner={noOrgBanner}>
+					{noOrgPanel}
+				</TeamBridgeNoOrgWithCrossing>
 			</>
 		);
 	if (eligibility)
@@ -3194,6 +3260,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					wiring: {
 						viewMembers: true,
 						addMembers: Boolean(onAddMembers),
+						manageExternal: true,
 						manageApps: true,
 						responder: true,
 						rename: Boolean(onRename || onUpdate),
@@ -3229,6 +3296,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				setMemberActionFailed(false);
 				setMembersOpen(true);
 			},
+			onManageExternal: () =>
+				openConsolePage(
+					crossingChannelConsoleUrl(conversation.id, conversation.tenant_id),
+				),
 			onManageApps: () => openConsolePage(TEAM_INTEGRATIONS_CONSOLE_URL),
 			onResponder: () =>
 				setDialog({ kind: "responder", conversationId: conversation.id }),
@@ -3426,6 +3497,19 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							: "bg-transparent",
 					)}
 				/>
+				{onStartCrossing && !createDisabled && (
+					<Button
+						type="button"
+						size="icon"
+						variant="ghost"
+						data-crossing-start-trigger=""
+						aria-label={t("ui.teamBridgeCrossing.start_dialog.title")}
+						title={t("ui.teamBridgeCrossing.start_dialog.title")}
+						onClick={onStartCrossing}
+					>
+						<Building2 size={16} aria-hidden="true" />
+					</Button>
+				)}
 				{/* "New message" opens an empty To: draft: a DM or a group is
 				    decided by how many people the reader adds, as in Slack. */}
 				<Button
@@ -3629,19 +3713,33 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					id="team-bridge-channels-heading"
 					title={t("ui.teamBridge.section.channels")}
 					menu={
-						onOpenArchived
+						onOpenArchived || (onStartCrossing && !createDisabled)
 							? {
 									label: t("ui.teamBridge.archive.section.menu"),
 									items: [
-										{
-											key: "archived",
-											label: t("ui.teamBridge.archive.section.archived"),
-											icon: <Archive size={14} aria-hidden="true" />,
-											onSelect: () => {
-												onOpenArchived();
-												openQuickView("archived");
-											},
-										},
+										...(onStartCrossing && !createDisabled
+											? [
+													{
+														key: "start-crossing",
+														label: t("ui.teamBridgeCrossing.start_dialog.menu"),
+														icon: <Building2 size={14} aria-hidden="true" />,
+														onSelect: onStartCrossing,
+													},
+												]
+											: []),
+										...(onOpenArchived
+											? [
+													{
+														key: "archived",
+														label: t("ui.teamBridge.archive.section.archived"),
+														icon: <Archive size={14} aria-hidden="true" />,
+														onSelect: () => {
+															onOpenArchived();
+															openQuickView("archived");
+														},
+													},
+												]
+											: []),
 									],
 								}
 							: undefined
@@ -4363,7 +4461,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							 * fill would mask glass; this is outside the scroller, so no
 							 * sticky-content isolation band is needed. */
 							<header className="flex h-12 shrink-0 items-center gap-2 px-5">
-								{shown?.kind === "channel" ? (
+								{shownExternal ? (
+									<Building2
+										size={16}
+										aria-hidden="true"
+										className="shrink-0 text-ink-dim"
+									/>
+								) : shown?.kind === "channel" ? (
 									<Hash
 										size={16}
 										aria-hidden="true"
@@ -4385,6 +4489,36 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								<h2 className="min-w-0 truncate font-semibold text-heading text-ink">
 									{paneTitle ?? t("ui.teamBridge.list.untitled")}
 								</h2>
+								{shown && shownExternal && (
+									<TeamBridgeCrossingHeaderControls
+										conversation={shown}
+										canAdminister={shown.can_administer === true && !readOnly}
+										policyPending={crossingPolicyPending}
+										policyError={crossingPolicyError}
+										onUpdatePolicy={
+											onUpdateCrossingPolicy
+												? (patch) => {
+														void onUpdateCrossingPolicy(shown, patch);
+													}
+												: undefined
+										}
+										onRename={
+											!readOnly &&
+											!shownExternalInactive &&
+											(onRename || onUpdate) &&
+											canRenameConversation(shown)
+												? () => {
+														renameOpen.current += 1;
+														setRenameFailed(null);
+														setDialog({
+															kind: "rename",
+															conversationId: shown.id,
+														});
+													}
+												: undefined
+										}
+									/>
+								)}
 								{mergedView && selectedOrganizationName && (
 									<span className="shrink-0 rounded-sm bg-elevated px-1.5 py-0.5 text-meta-sm text-ink-dim">
 										{selectedOrganizationName}
@@ -4574,6 +4708,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								}}
 							/>
 						)}
+						{shown && shownExternalInactive && (
+							<TeamBridgeExternalInactiveBanner tenantId={shown.tenant_id} />
+						)}
 
 						<ScrollArea
 							ref={timeline.rootRef}
@@ -4588,7 +4725,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						>
 							{/* Intrinsic transcript height must remain scrollable when localized recovery controls claim more composer space. */}
 							<div className="flex min-h-full flex-col">
-								{metadataOnlySelected && shown?.status === "open" ? (
+								{shown &&
+								shownExternalInactive &&
+								(messageState === "error" || merged.messages.length === 0) ? (
+									<TeamBridgeExternalInactivePane tenantId={shown.tenant_id} />
+								) : metadataOnlySelected && shown?.status === "open" ? (
 									<TeamBridgePreviewBanner
 										invitation={invitationSelected}
 										joining={joining}
@@ -4874,7 +5015,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						    focus ring OUTSIDE itself and a clipping ancestor eats that edge
 						    (R3, pinned by scripts/team-bridge-composer-ring.test.mjs). */}
 						{!metadataOnlySelected &&
-							(shown?.status === "archived" ? (
+							(shownExternalInactive ? null : shown?.status === "archived" ? (
 								/* Nobody can post: the server refuses it too (`conversation_archived`). */
 								<p className="shrink-0 px-5 pb-4 text-meta text-ink-dim leading-snug">
 									{t("ui.teamBridge.archive.composer.note")}
@@ -5032,14 +5173,18 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 											conversationId: selected?.id ?? null,
 											capability: fileCapability,
 										}}
-										vaultContext={{
-											accountId: selfAccountId,
-											tenantId:
-												selected?.tenant_id ??
-												(draftTenant === TEAM_BRIDGE_ALL_SCOPE
-													? undefined
-													: draftTenant),
-										}}
+										vaultContext={
+											selected?.external
+												? undefined
+												: {
+														accountId: selfAccountId,
+														tenantId:
+															selected?.tenant_id ??
+															(draftTenant === TEAM_BRIDGE_ALL_SCOPE
+																? undefined
+																: draftTenant),
+													}
+										}
 										recordingProbe={recordingProbe}
 										disabled={
 											!canCompose ||
@@ -5381,6 +5526,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					return (
 						<TeamBridgeEditDialog
 							kind={subject.kind === "group" ? "group" : "channel"}
+							external={subject.external === true}
+							organizationName={
+								conversationOrganizationName(subject, organizations) ??
+								undefined
+							}
 							draft={draft}
 							onChange={(next) => putEditDraft(key, next)}
 							onClose={() => {
@@ -5439,6 +5589,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						<TeamBridgeRenameDialog
 							open
 							kind={kind}
+							external={subject.external === true}
+							organizationName={
+								conversationOrganizationName(subject, organizations) ??
+								undefined
+							}
 							currentName={subject.name?.trim() ?? ""}
 							pending={renaming}
 							error={renameFailed}
@@ -6496,6 +6651,18 @@ const TeamBridgeOwnedPage: FC<{
 	const currentScope = useRef(scope);
 	currentScope.current = scope;
 	const [channelFormOpen, setChannelFormOpen] = useState(false);
+	const [crossingDialogOpen, setCrossingDialogOpen] = useState(false);
+	const [crossingDialogError, setCrossingDialogError] = useState<string | null>(
+		null,
+	);
+	const [crossingPolicyError, setCrossingPolicyError] = useState(false);
+	useCrossingFeedInvalidation(Boolean(accountId));
+	const crossingSummary = useCrossingSummary(Boolean(accountId));
+	const createCrossingRequest = useCreateCrossingRequest();
+	const updateCrossingChannel = useUpdateCrossingChannel();
+	const updateCrossingPolicy = useUpdateCrossingPolicy();
+	const addCrossingMembers = useAddCrossingMembers();
+	const removeCrossingMember = useRemoveCrossingMember();
 	/*
 	 * The slot's callbacks are recreated every render, so the deep-link effect
 	 * below reaches the LATEST `clear` through a ref rather than listing an
@@ -6561,13 +6728,21 @@ const TeamBridgeOwnedPage: FC<{
 	if (approvalRequests.isError)
 		lastRequestsError.current = approvalRequests.error;
 	else if (approvalRequests.data) lastRequestsError.current = null;
+	const crossingBreakdown = crossingAttentionBreakdown(
+		crossingSummary.data,
+		unread.data,
+	);
 	const requestsSlot =
 		readsEnabled &&
 		(approvalRequests.data ||
+			crossingBreakdown.total > 0 ||
 			(lastRequestsError.current !== null &&
 				!approvalsUnsupported(lastRequestsError.current)))
 			? {
-					waiting: (approvalRequests.data?.pending_count ?? 0) + visibleHeld,
+					waiting:
+						(approvalRequests.data?.pending_count ?? 0) +
+						visibleHeld +
+						crossingBreakdown.total,
 					held: visibleHeld,
 					panel: <TeamBridgeRequests />,
 				}
@@ -8168,6 +8343,14 @@ const TeamBridgeOwnedPage: FC<{
 						return Promise.reject(
 							new Error("Team Bridge write authority changed"),
 						);
+					if (conversation.external === true) {
+						return updateCrossingChannel.mutateAsync({
+							conversationId: conversation.id,
+							tenantId: conversation.tenant_id,
+							...(patch.name !== undefined ? { localName: patch.name } : {}),
+							...(patch.topic !== undefined ? { topic: patch.topic } : {}),
+						});
+					}
 					return update.mutateAsync({
 						conversationId: conversation.id,
 						tenantId: conversation.tenant_id,
@@ -8179,6 +8362,13 @@ const TeamBridgeOwnedPage: FC<{
 						return Promise.reject(
 							new Error("Team Bridge write authority changed"),
 						);
+					if (conversation.external === true) {
+						return updateCrossingChannel.mutateAsync({
+							conversationId: conversation.id,
+							tenantId: conversation.tenant_id,
+							localName: name,
+						});
+					}
 					return rename.mutateAsync({
 						conversationId: conversation.id,
 						tenantId: conversation.tenant_id,
@@ -8267,6 +8457,13 @@ const TeamBridgeOwnedPage: FC<{
 						return Promise.reject(
 							new Error("Team Bridge write authority changed"),
 						);
+					if (conversation.external === true) {
+						return addCrossingMembers.mutateAsync({
+							conversationId: conversation.id,
+							tenantId: conversation.tenant_id,
+							members,
+						});
+					}
 					return addMembers.mutateAsync({
 						conversationId: conversation.id,
 						tenantId: conversation.tenant_id,
@@ -8279,6 +8476,13 @@ const TeamBridgeOwnedPage: FC<{
 						return Promise.reject(
 							new Error("Team Bridge write authority changed"),
 						);
+					if (conversation.external === true) {
+						return removeCrossingMember.mutateAsync({
+							conversationId: conversation.id,
+							tenantId: conversation.tenant_id,
+							memberAccountId,
+						});
+					}
 					return removeMember.mutateAsync({
 						conversationId: conversation.id,
 						tenantId: conversation.tenant_id,
@@ -8554,6 +8758,35 @@ const TeamBridgeOwnedPage: FC<{
 					if (readOnly || mergedView) return;
 					setChannelFormOpen(true);
 				}}
+				onStartCrossing={
+					status.data?.crossing_enabled === true ||
+					status.data?.status?.crossing_enabled === true
+						? () => {
+								if (readOnly || mergedView) return;
+								setCrossingDialogError(null);
+								setCrossingDialogOpen(true);
+							}
+						: undefined
+				}
+				onUpdateCrossingPolicy={(conversation, patch) => {
+					if (!isCurrentOwner())
+						return Promise.reject(
+							new Error("Team Bridge write authority changed"),
+						);
+					setCrossingPolicyError(false);
+					return updateCrossingPolicy
+						.mutateAsync({
+							conversationId: conversation.id,
+							tenantId: conversation.tenant_id,
+							...patch,
+						})
+						.catch((error) => {
+							setCrossingPolicyError(true);
+							throw error;
+						});
+				}}
+				crossingPolicyPending={updateCrossingPolicy.isPending}
+				crossingPolicyError={crossingPolicyError}
 				people={people}
 				directories={directoriesRead.members}
 				directoryStates={directoriesRead.state}
@@ -8597,6 +8830,9 @@ const TeamBridgeOwnedPage: FC<{
 							)}
 						<TeamBridgeDefaultOnBanner status={status.data} />
 					</>
+				}
+				noOrgBanner={
+					<TeamBridgePendingCrossingRequests enabled={Boolean(accountId)} />
 				}
 				noOrgPanel={
 					trialEnded ? (
@@ -8660,6 +8896,38 @@ const TeamBridgeOwnedPage: FC<{
 								setTarget({ type: "conversation", id: conversation.id });
 						},
 					});
+				}}
+			/>
+			<TeamBridgeStartCrossingDialog
+				open={crossingDialogOpen}
+				pending={createCrossingRequest.isPending}
+				error={crossingDialogError}
+				onClose={() => {
+					setCrossingDialogOpen(false);
+					setCrossingDialogError(null);
+				}}
+				onSubmit={(input) => {
+					if (!isCurrentOwner() || scope === TEAM_BRIDGE_ALL_SCOPE) return;
+					setCrossingDialogError(null);
+					createCrossingRequest.mutate(
+						{
+							tenantId: scope,
+							mode: "new_channel",
+							targetEmail: input.targetEmail,
+							proposedChannelName: input.proposedChannelName,
+							...(input.note ? { note: input.note } : {}),
+						},
+						{
+							onSuccess: () => {
+								setCrossingDialogOpen(false);
+							},
+							onError: () => {
+								setCrossingDialogError(
+									t("ui.teamBridgeCrossing.start_dialog.error_generic"),
+								);
+							},
+						},
+					);
 				}}
 			/>
 		</>

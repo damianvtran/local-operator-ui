@@ -4,6 +4,10 @@ import type {
 	TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
 import {
+	isExternalChannelInactive,
+	isExternalParticipant,
+} from "./team-bridge-crossing-model";
+import {
 	type TeamBridgeRecipient,
 	participantLabel,
 	personDisplayLabel,
@@ -52,6 +56,7 @@ export function canInviteMembers(
 	conversation: TeamBridgeConversation,
 	selfAccountId: string | undefined,
 ): boolean {
+	if (isExternalChannelInactive(conversation)) return false;
 	return (
 		conversation.kind !== "dm" &&
 		conversation.status === "open" &&
@@ -65,13 +70,15 @@ export function canRemoveMembers(
 	conversation: TeamBridgeConversation,
 	selfAccountId: string | undefined,
 ): boolean {
+	if (isExternalChannelInactive(conversation)) return false;
 	const self = selfHumanMember(conversation, selfAccountId);
 	return (
 		conversation.kind !== "dm" &&
 		conversation.status === "open" &&
 		!conversation.builtin &&
 		self !== null &&
-		self.role === "owner"
+		(self.role === "owner" ||
+			(conversation.external === true && conversation.can_administer === true))
 	);
 }
 
@@ -397,6 +404,8 @@ export function memberRowAction(
 	if (!selfAccountId) return null;
 	if (conversation.kind === "dm" || conversation.status !== "open") return null;
 	if (member.state !== "active" && member.state !== "invited") return null;
+	// External org participants are strictly read-only across the org boundary.
+	if (isExternalParticipant(member, conversation)) return null;
 	const mine = member.account_id === selfAccountId;
 	if (member.kind === "human") {
 		if (mine) {

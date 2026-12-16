@@ -45,6 +45,7 @@ import {
 	applyAuthorizeFrame,
 	clearAuthorizeNotices,
 } from "@features/team-bridge/team-bridge-approvals-model";
+import { emitCrossingFeedEvent } from "@features/team-bridge/team-bridge-crossing-model";
 import { applyAgentAvatarFrame } from "@shared/agent-avatar/agent-avatar";
 import {
 	desktopFeatureEnabled,
@@ -514,6 +515,13 @@ function ensureNativeFeedAttached(native: NativeDesktopFeed): void {
 		}
 		if (frame.type === "team_bridge_authorize") {
 			applyAuthorizeFrame(frame.payload, `${frame.epoch}:${frame.seq}`);
+			return;
+		}
+		if (
+			frame.type === "crossing_request_changed" ||
+			frame.type === "crossing_approval_changed"
+		) {
+			emitCrossingFeedEvent(frame.type, frame.payload);
 			return;
 		}
 		if (frame.type === "voice") {

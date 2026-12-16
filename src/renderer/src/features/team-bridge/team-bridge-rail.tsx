@@ -13,6 +13,7 @@ import { cn } from "@shared/lib/utils";
 import {
 	AtSign,
 	BellOff,
+	Building2,
 	Eye,
 	Hash,
 	MoreHorizontal,
@@ -45,6 +46,11 @@ import {
 	TeamBridgeConversationMenuItems,
 } from "./team-bridge-conversation-menu";
 import type { TeamBridgeConversationMenuItem } from "./team-bridge-conversation-menu-model";
+import {
+	externalPartnerSummary,
+	isExternalChannelInactive,
+	isExternalConversation,
+} from "./team-bridge-crossing-model";
 import {
 	TeamBridgeAvatar,
 	TeamBridgeProfileCard,
@@ -400,8 +406,17 @@ export const RailSection: FC<{
  * Unknown additive kinds stay channels rather than gaining a second visual
  * vocabulary; the rail's existing conservative fallback already made that call.
  */
-export const ConversationKindIcon: FC<{ kind: string }> = ({ kind }) => {
-	const Icon = kind === "group" ? Users : kind === "dm" ? AtSign : Hash;
+export const ConversationKindIcon: FC<{
+	kind: string;
+	external?: boolean;
+}> = ({ kind, external = false }) => {
+	const Icon = external
+		? Building2
+		: kind === "group"
+			? Users
+			: kind === "dm"
+				? AtSign
+				: Hash;
 	return <Icon size={16} aria-hidden="true" className="shrink-0" />;
 };
 
@@ -457,6 +472,18 @@ export const ConversationRailRow: FC<{
 		t("ui.teamBridge.list.untitled");
 	const preview = isPreviewConversation(conversation);
 	const invited = isPendingHumanInvitation(conversation, selfAccountId);
+	const external = isExternalConversation(conversation);
+	const externalInactive = isExternalChannelInactive(conversation);
+	const partnerCaption = external
+		? externalPartnerSummary(conversation, (org, more) =>
+				t("ui.teamBridgeCrossing.rail.partners_more", { org, more }),
+			)
+		: null;
+	const secondaryLine = partnerCaption
+		? organizationName
+			? `${organizationName} · ${partnerCaption}`
+			: partnerCaption
+		: organizationName;
 	const unread = invited ? 0 : conversation.unread_count;
 	const lastActive = lastActiveTooltip(conversation.last_message_at, locale);
 	return (
@@ -486,27 +513,52 @@ export const ConversationRailRow: FC<{
 				aria-current={selected ? "page" : undefined}
 				data-conversation-id={conversation.id}
 				data-conversation-builtin={conversation.builtin}
+				data-conversation-external={external ? "true" : undefined}
 				className={cn(
 					RAIL_ROW,
-					organizationName && "h-auto min-h-[38px] py-1",
+					secondaryLine && "h-auto min-h-[38px] py-1",
 					selected
 						? cn(rowCurrent, "[&>svg:first-child]:text-accent")
 						: unread > 0
 							? "font-semibold text-ink hover:bg-row-hover"
-							: preview
+							: preview || externalInactive
 								? "text-ink-dim hover:bg-row-hover hover:text-ink"
 								: "text-ink-muted hover:bg-row-hover hover:text-ink",
 				)}
 			>
-				<ConversationKindIcon kind={conversation.kind} />
+				<ConversationKindIcon kind={conversation.kind} external={external} />
 				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="truncate">{name}</span>
-					{organizationName && (
+					{secondaryLine && (
 						<span className="truncate font-normal text-meta-sm text-ink-dim">
-							{organizationName}
+							{secondaryLine}
 						</span>
 					)}
 				</span>
+				{externalInactive && (
+					<span
+						data-conversation-inactive="true"
+						className={cn(
+							"shrink-0 rounded-xs bg-elevated px-1.5 py-0.5 text-meta-sm text-ink-dim",
+							hasMenu &&
+								"group-focus-within/row:invisible group-hover/row:invisible",
+						)}
+					>
+						{t("ui.teamBridgeCrossing.badge.inactive")}
+					</span>
+				)}
+				{external && !externalInactive && !partnerCaption && (
+					<span
+						data-conversation-external-badge="true"
+						className={cn(
+							"shrink-0 rounded-xs bg-elevated px-1.5 py-0.5 text-meta-sm text-ink-dim",
+							hasMenu &&
+								"group-focus-within/row:invisible group-hover/row:invisible",
+						)}
+					>
+						{t("ui.teamBridgeCrossing.badge.external")}
+					</span>
+				)}
 				{preview && (
 					/* A QUIET MARK, NOT A SECOND PILL (visual refresh D5). The chip sat
 					   beside the unread badge - two pills of one size meaning different

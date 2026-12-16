@@ -190,6 +190,9 @@ export const TeamBridgeRenameDialog: FC<{
 	kind: "channel" | "group";
 	/** The current stored name ("" for a group that never had one). */
 	currentName: string;
+	/** External shared channel: clarifies that renaming applies to the caller's org only. */
+	external?: boolean;
+	organizationName?: string;
 	pending?: boolean;
 	error?: TeamBridgeRenameFailure | null;
 	onSave: (name: string) => void;
@@ -198,6 +201,8 @@ export const TeamBridgeRenameDialog: FC<{
 	open,
 	kind,
 	currentName,
+	external = false,
+	organizationName,
 	pending = false,
 	error = null,
 	onSave,
@@ -270,7 +275,13 @@ export const TeamBridgeRenameDialog: FC<{
 			>
 				<DialogTitle>{t("ui.teamBridge.rename.title", { kind })}</DialogTitle>
 				<DialogDescription className="text-body-sm text-ink-muted">
-					{t("ui.teamBridge.rename.description", { kind })}
+					{external
+						? organizationName?.trim()
+							? t("ui.teamBridgeCrossing.rename.local_description", {
+									organization: organizationName.trim(),
+								})
+							: t("ui.teamBridgeCrossing.rename.local_description_generic")
+						: t("ui.teamBridge.rename.description", { kind })}
 				</DialogDescription>
 				<form
 					className="flex flex-col gap-4"
@@ -476,10 +487,20 @@ function editFailureText(
 export const TeamBridgeEditDialog: FC<{
 	kind: "channel" | "group";
 	draft: TeamBridgeEditDraft;
+	external?: boolean;
+	organizationName?: string;
 	onChange: (draft: TeamBridgeEditDraft) => void;
 	onSave: (patch: { name?: string; topic?: string }) => void;
 	onClose: () => void;
-}> = ({ kind, draft, onChange, onSave, onClose }) => {
+}> = ({
+	kind,
+	draft,
+	external = false,
+	organizationName,
+	onChange,
+	onSave,
+	onClose,
+}) => {
 	useI18nLocale();
 	const nameId = useId();
 	const topicId = useId();
@@ -511,7 +532,13 @@ export const TeamBridgeEditDialog: FC<{
 			<DialogContent className="gap-4">
 				<DialogTitle>{t("ui.teamBridge.edit.title", { kind })}</DialogTitle>
 				<DialogDescription className="text-body-sm text-ink-muted">
-					{t("ui.teamBridge.edit.description")}
+					{external
+						? organizationName?.trim()
+							? t("ui.teamBridgeCrossing.rename.local_description", {
+									organization: organizationName.trim(),
+								})
+							: t("ui.teamBridgeCrossing.rename.local_description_generic")
+						: t("ui.teamBridge.edit.description")}
 				</DialogDescription>
 				<form
 					className="flex flex-col gap-4"

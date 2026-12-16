@@ -2954,6 +2954,24 @@ export type DesktopFeedFrame =
 			payload: TeamBridgeAuthorizeFramePayload;
 	  }
 	/**
+	 * Live Team Bridge Crossing refresh hints (RFC §5.3): emitted when a shared
+	 * channel request or an outbound/inbound agent approval changes state. Hints
+	 * only — consumers invalidate unread, Approvals, and channel queries rather
+	 * than trusting payload bodies.
+	 */
+	| {
+			epoch: string;
+			seq: number;
+			type: "crossing_request_changed" | "crossing_approval_changed";
+			payload?: {
+				request_id?: string;
+				approval_id?: string;
+				conversation_id?: string;
+				tenant_id?: string;
+				kind?: string;
+			};
+	  }
+	/**
 	 * ONE SESSION's settings-intent slot moved (`features.settings_intents`).
 	 *
 	 * Live-only, like `notification`: `GET /v1/desktop/settings-intents` is the
