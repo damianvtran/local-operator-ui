@@ -2388,6 +2388,22 @@ const IDENTICAL_OK = new Map([
 		"zh-CN:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
 		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in zh-CN); scoped to this locale/key only (local-operator-ui #2514).",
 	],
+	[
+		"es:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to es only (local-operator-ui #2514).",
+	],
+	[
+		"fr:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to fr only (local-operator-ui #2514).",
+	],
+	[
+		"ru:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to ru only (local-operator-ui #2514).",
+	],
+	[
+		"vi:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to vi only (local-operator-ui #2514).",
+	],
 ]);
 
 /*
