@@ -580,7 +580,7 @@ test("width-only resize remeasures, widens back, caps, and disconnects on unmoun
 		await act(async () => {
 			callback([]);
 		});
-		assert.equal(field.style.height, "136px");
+		assert.equal(field.style.height, "151px");
 		assert.equal(field.style.overflowY, "auto");
 		const count = measures;
 		await act(async () => {

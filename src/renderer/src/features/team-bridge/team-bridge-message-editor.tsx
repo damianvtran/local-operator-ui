@@ -129,7 +129,7 @@ export function TeamBridgeMessageEditor({
 		if (!node) return;
 		const view = node.ownerDocument.defaultView;
 		const style = view?.getComputedStyle(node);
-		const line = Number.parseFloat(style?.lineHeight ?? "") || 21;
+		const line = Number.parseFloat(style?.lineHeight ?? "") || 22.4;
 		const px = (value: string | undefined) =>
 			Number.parseFloat(value ?? "") || 0;
 		// border-box sizing: `scrollHeight` already includes the padding, not
@@ -243,7 +243,7 @@ export function TeamBridgeMessageEditor({
 				aria-label={label}
 				aria-describedby={describedBy}
 				aria-invalid={failure ? true : undefined}
-				className="min-h-16 resize-none text-body-sm"
+				className="min-h-16 resize-none text-body-sm leading-[1.6]"
 			/>
 			{failure && (
 				<p id={errorId} role="alert" className="text-meta text-danger">
@@ -265,7 +265,7 @@ export function TeamBridgeMessageEditor({
 					<figcaption className="text-meta text-ink-dim">
 						<bdi>{t("ui.teamBridge.messageEdit.latest_label")}</bdi>
 					</figcaption>
-					<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm text-ink-muted">
+					<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm leading-[1.6] text-ink-muted">
 						{latest}
 					</blockquote>
 				</figure>

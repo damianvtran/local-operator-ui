@@ -85,6 +85,17 @@ const RE_TODO_FOCUS_VISIBLE_INK_MUTED = /focus-visible:text-ink-muted/;
 const RE_DATA_ACTIVE_TRUE = /data-active="true"/;
 const RE_CHEVRON_DISABLED =
 	/text-ink-disabled group-hover\/toolgroup:text-ink-dim group-focus-visible\/toolgroup:text-ink-dim/;
+const RE_LEADING_16 = /\bleading-\[1\.6\]/;
+const RE_TB_BODY_LINE_HEIGHT_16 =
+	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.6;\s*\}/;
+const RE_TB_COMPOSER_LINE_HEIGHT_16 =
+	/className="[^"]*\btext-body-sm\b[^"]*\bleading-\[1\.6\]/;
+const RE_TB_COMPOSER_NO_LEADING_NORMAL = /\bleading-normal\b/;
+const RE_TB_EDITOR_TEXTAREA_16 =
+	/className="min-h-16 resize-none text-body-sm leading-\[1\.6\]"/;
+const RE_TB_EDITOR_CONFLICT_16 =
+	/<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm leading-\[1\.6\] text-ink-muted">/;
+const RE_ASK_ANSWER_TEXTAREA_16 = /text-body-sm leading-\[1\.6\]/;
 
 const dom = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
@@ -223,6 +234,7 @@ const bundle = await build({
 			export { IntentShimmer } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";
 			export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
 			export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";
+			export { composerTextBox } from "./src/renderer/src/features/chat/components/credential-overlay";
 			export { notificationKeys } from "./src/renderer/src/features/notifications/notifications-api";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
 		`,
@@ -269,6 +281,7 @@ const {
 	IntentShimmer,
 	TurnSummary,
 	ToolRow,
+	composerTextBox,
 	notificationKeys,
 	desktopKeys,
 } = await import(bundlePath.href);
@@ -1363,4 +1376,59 @@ test("--lo-activity-ink OKLab mix clears WCAG AA (>= 4.5:1) across all 59 palett
 		[],
 		`--lo-activity-ink must clear WCAG AA (4.5:1) across all 59 palettes and preset grounds; failures:\n${failures.join("\n")}`,
 	);
+});
+
+test("chat composer, Ask input, TeamBridge messages, and TeamBridge composers/editors unify on 1.6 leading", () => {
+	// Runtime check through `cn` / `tailwind-merge` so neither `text-body-sm`
+	// nor `leading-[1.6]` is stripped when shared by the textarea and mirrors.
+	for (const isSmallView of [false, true]) {
+		const boxClasses = composerTextBox(isSmallView);
+		assert.match(
+			boxClasses,
+			RE_TEXT_BODY_SM,
+			`composerTextBox(${isSmallView}) must keep text-body-sm`,
+		);
+		assert.match(
+			boxClasses,
+			RE_LEADING_16,
+			`composerTextBox(${isSmallView}) must keep leading-[1.6]`,
+		);
+	}
+
+	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
+	assert.match(
+		indexCss,
+		RE_TB_BODY_LINE_HEIGHT_16,
+		"TeamBridge message body must set --md-line-height: 1.6 to match chat prose",
+	);
+
+	const askField = readFileSync(
+		"src/renderer/src/features/chat/components/asks/ask-answer-field.tsx",
+		"utf8",
+	);
+	assert.match(askField, RE_ASK_ANSWER_TEXTAREA_16);
+
+	const tbComposer = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-composer.tsx",
+		"utf8",
+	);
+	assert.match(tbComposer, RE_TB_COMPOSER_LINE_HEIGHT_16);
+	assert.doesNotMatch(
+		tbComposer,
+		RE_TB_COMPOSER_NO_LEADING_NORMAL,
+		"TeamBridge composer must not revert to leading-normal",
+	);
+
+	const tbThread = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-thread-pane.tsx",
+		"utf8",
+	);
+	assert.match(tbThread, RE_TB_COMPOSER_LINE_HEIGHT_16);
+
+	const tbEditor = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-message-editor.tsx",
+		"utf8",
+	);
+	assert.match(tbEditor, RE_TB_EDITOR_TEXTAREA_16);
+	assert.match(tbEditor, RE_TB_EDITOR_CONFLICT_16);
 });

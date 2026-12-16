@@ -449,7 +449,7 @@ export function TeamBridgeScheduleDialog({
 									setConfirming(null);
 								}}
 								disabled={busy || unavailable}
-								className={`${FIELD} ${unavailable ? "resize-none" : ""}`}
+								className={`${FIELD} leading-[1.6] ${unavailable ? "resize-none" : ""}`}
 							/>
 						</label>
 					)}

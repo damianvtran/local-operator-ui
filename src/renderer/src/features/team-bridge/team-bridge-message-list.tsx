@@ -1367,7 +1367,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(message.attachments?.length ?? 0) === 0 &&
 			!hasVaultItems &&
 			decoration.attachments === undefined) ? (
-			<p className="text-body-sm text-ink-dim italic">
+			<p className="text-body-sm leading-[1.6] text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
 		) : message.body.trim() === "" &&
