@@ -1586,14 +1586,14 @@ const CONTROLLER_STUBS = {
 	"@shared/hooks/use-desktop-feed": "export const useDesktopFeed=()=>({});",
 	"@shared/i18n": "export const t=(k)=>k;",
 	"@shared/utils/toast-manager":
-		"const note=(kind)=>(message)=>{(globalThis.__voiceToasts??=[]).push([kind,message]);}; export const dismissToast=()=>{}; export const showErrorToast=note('error'); export const showInfoToast=note('info'); export const showWarningToast=note('warning');",
+		"const note=(kind)=>(message,options)=>{(globalThis.__voiceToasts??=[]).push([kind,message]);(globalThis.__voiceToastOptions??=[]).push({kind,message,options});}; export const dismissToast=()=>{}; export const showErrorToast=note('error'); export const showInfoToast=note('info'); export const showWarningToast=note('warning');",
 	"@shared/api/local-operator/desktop-hooks":
 		"export const desktopFeatureEnabled=()=>true; export const useDesktopCapabilities=()=>({});",
 	"@shared/api/query-client": "export const queryClient={};",
 	// The route opener hands `/settings…` routes to the settings dialog; this
 	// suite never drives that path, so a pass-through to the router is enough.
 	"@features/settings/settings-dialog-store":
-		"export const navigateOrOpenSettings=(navigate,to)=>navigate(to);",
+		"export const navigateOrOpenSettings=(navigate,to)=>navigate(to); export const openSettings=(target)=>{(globalThis.__voiceOpenSettings??=[]).push(target);};",
 	"@shared/hooks/use-canonical-session":
 		"export const streamRetryDelayMs=()=>1;",
 };
@@ -2435,6 +2435,120 @@ test("BYOK: each refused take is said in plain words and leaves the right state"
 		assert.deepEqual(toasts(), [[kind, key]], code);
 		assert.equal(phase(), expectedPhase, code);
 	}
+	useVoiceStore.getState().setExchange(null, null);
+	useVoiceStore
+		.getState()
+		.setRig({ rig: "ready", webui_url: null, clients: 1 });
+});
+
+test("R2: Voice Lock silent drops emit zero toasts and setup/auth refusals route to Settings › Speech", async () => {
+	const { applyByokMessage, sendVoiceTake, useVoiceStore, phase } =
+		await controller();
+
+	// 1. Silent drop codes recover cleanly with ZERO toasts in both BYOK and rig paths.
+	for (const silentCode of [
+		"voice_lock_filtered",
+		"voice_lock_insufficient_audio",
+	]) {
+		useVoiceStore.getState().setExchange(null, null);
+		useVoiceStore.getState().setActive({ session_id: "s-byok", enabled_at: 1 });
+		globalThis.__voiceToasts = [];
+		globalThis.__voiceToastOptions = [];
+		applyByokMessage(takeMessage("take_start"));
+		applyByokMessage(
+			takeMessage("take_failed", { status: 422, code: silentCode }),
+		);
+		assert.deepEqual(toasts(), [], `BYOK ${silentCode} must emit zero toasts`);
+		assert.equal(phase(), "listening", `BYOK ${silentCode} stays listening`);
+
+		const pending = sendVoiceTake("background speech");
+		globalThis.__voiceUpload.resolve({
+			kind: "error",
+			status: 422,
+			detail: silentCode,
+			voiceCode: silentCode,
+		});
+		const outcome = await pending;
+		assert.equal(outcome.ok, false);
+		assert.equal(outcome.code, silentCode);
+		assert.deepEqual(toasts(), [], `rig ${silentCode} must emit zero toasts`);
+		assert.equal(phase(), "listening", `rig ${silentCode} stays listening`);
+	}
+
+	// 2. All 9 Voice Lock setup/auth/availability refusal codes route to warning toast
+	//    with localized copy and a 1-click jump to openSettings({ panel: "voice" }).
+	const refusalCases = [
+		[
+			"voice_profile_not_found",
+			"ui.common.speech.voice_lock.error_profile_needed",
+		],
+		[
+			"voice_profile_recalibration_required",
+			"ui.common.speech.voice_lock.error_profile_needed",
+		],
+		[
+			"personal_auth_required",
+			"ui.common.speech.voice_lock.error_personal_auth",
+		],
+		["consent_required", "ui.common.speech.voice_lock.error_consent_needed"],
+		[
+			"consent_version_stale",
+			"ui.common.speech.voice_lock.error_consent_needed",
+		],
+		["isolation_unavailable", "ui.common.speech.voice_lock.error_unavailable"],
+		[
+			"isolation_unacknowledged",
+			"ui.common.speech.voice_lock.error_unacknowledged",
+		],
+		[
+			"speaker_isolation_unsupported_provider",
+			"ui.common.speech.voice_lock.error_unsupported_provider",
+		],
+		[
+			"speaker_isolation_unsupported_model",
+			"ui.common.speech.voice_lock.error_unsupported_provider",
+		],
+	];
+
+	for (const [code, expectedKey] of refusalCases) {
+		useVoiceStore.getState().setExchange(null, null);
+		useVoiceStore.getState().setActive({ session_id: "s-byok", enabled_at: 1 });
+		globalThis.__voiceToasts = [];
+		globalThis.__voiceToastOptions = [];
+		globalThis.__voiceOpenSettings = [];
+		applyByokMessage(takeMessage("take_start"));
+		applyByokMessage(takeMessage("take_failed", { status: 422, code }));
+		assert.deepEqual(toasts(), [["warning", expectedKey]], `BYOK ${code}`);
+		assert.equal(phase(), "error", `BYOK ${code} marks take not_sent`);
+		const byokAction = globalThis.__voiceToastOptions.at(-1)?.options?.action;
+		assert.equal(
+			byokAction?.label,
+			"ui.common.speech.voice_lock.open_settings",
+		);
+		byokAction?.onClick?.();
+		assert.deepEqual(globalThis.__voiceOpenSettings, [{ panel: "voice" }]);
+
+		useVoiceStore.getState().setExchange(null, null);
+		globalThis.__voiceToasts = [];
+		globalThis.__voiceToastOptions = [];
+		globalThis.__voiceOpenSettings = [];
+		const rigTake = sendVoiceTake("my command");
+		globalThis.__voiceUpload.resolve({
+			kind: "error",
+			status: 422,
+			detail: code,
+			voiceCode: code,
+		});
+		const rigOutcome = await rigTake;
+		assert.equal(rigOutcome.ok, false);
+		assert.equal(rigOutcome.code, code);
+		assert.deepEqual(toasts(), [["warning", expectedKey]], `rig ${code}`);
+		const rigAction = globalThis.__voiceToastOptions.at(-1)?.options?.action;
+		assert.equal(rigAction?.label, "ui.common.speech.voice_lock.open_settings");
+		rigAction?.onClick?.();
+		assert.deepEqual(globalThis.__voiceOpenSettings, [{ panel: "voice" }]);
+	}
+
 	useVoiceStore.getState().setExchange(null, null);
 	useVoiceStore
 		.getState()

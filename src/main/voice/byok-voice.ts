@@ -39,9 +39,11 @@
  *   tells the renderer the playback was cancelled.
  */
 
-import type {
-	QwenByokMessage,
-	VoiceProviderStatus,
+import {
+	type QwenByokMessage,
+	type VoiceProviderStatus,
+	type VoiceRefusalCode,
+	isVoiceRefusalCode,
 } from "../../shared/desktop-contract";
 import type { SpeechProvider } from "../../shared/desktop-control-contract";
 import type { PlayMessage } from "../../voice-page/channels";
@@ -173,10 +175,11 @@ type Reply = {
 };
 
 /** A refusal's declared word, or "failed" for anything undeclared. */
-function codeOf(response: DesktopMediaResponse): string {
-	return response.kind === "error"
-		? (response.voiceCode ?? "failed")
-		: "failed";
+function codeOf(response: DesktopMediaResponse): VoiceRefusalCode | "failed" {
+	if (response.kind !== "error") return "failed";
+	if (response.voiceCode !== undefined) return response.voiceCode;
+	const refusalCode = response.refusal?.code;
+	return isVoiceRefusalCode(refusalCode) ? refusalCode : "failed";
 }
 
 /**

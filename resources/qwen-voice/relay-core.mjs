@@ -50,6 +50,8 @@ export function phraseForOutcome(outcome) {
 		case "echo":
 		case "cancelled":
 		case "closed":
+		case "voice_lock_filtered":
+		case "voice_lock_insufficient_audio":
 			return null;
 		case "approval_pending":
 			return "on_screen_first";

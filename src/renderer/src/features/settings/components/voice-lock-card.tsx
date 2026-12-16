@@ -65,6 +65,8 @@ type ComputerVoiceSampleBridge = {
 };
 
 const COMPUTER_SAMPLE_MAX_MS = 10_000;
+const WRAPPING_ACTION_BUTTON_CLASS =
+	"h-auto min-h-7 max-w-full whitespace-normal py-1 text-left";
 
 function getComputerBridge(): ComputerVoiceSampleBridge | undefined {
 	if (typeof window === "undefined") return undefined;
@@ -213,6 +215,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		useState<ComputerCompanionStatus | null>(null);
 	const computerSampleAttemptIdRef = useRef(0);
 	const computerSampleIdRef = useRef<string | null>(null);
+	const computerSampleTargetProfileIdRef = useRef<string | null>(null);
 	const computerSampleTimerRef = useRef<ReturnType<typeof setInterval> | null>(
 		null,
 	);
@@ -231,6 +234,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 
 	const cancelComputerSample = useCallback(() => {
 		computerSampleAttemptIdRef.current += 1;
+		computerSampleTargetProfileIdRef.current = null;
 		clearComputerSampleTimer();
 		const activeId = computerSampleIdRef.current;
 		computerSampleIdRef.current = null;
@@ -290,6 +294,34 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		};
 	}, []);
 
+	const computerSampleAvailable = Boolean(
+		computerStatus?.running &&
+			Array.isArray(computerStatus.capabilities) &&
+			computerStatus.capabilities.includes("voice_sample") &&
+			getComputerBridge()?.voiceSample,
+	);
+	const activeProfileId = activeProfile?.id ?? null;
+
+	// Cancel any active or pending Computer.app sample capture automatically on
+	// sign-out, profile deletion/switch, or companion disconnect / capability loss
+	// so the native mic indicator closes and no orphaned recording hint lingers.
+	useEffect(() => {
+		const targetProfileId = computerSampleTargetProfileIdRef.current;
+		if (targetProfileId === null) return;
+		if (
+			!hasRadientSession ||
+			!computerSampleAvailable ||
+			activeProfileId !== targetProfileId
+		) {
+			cancelComputerSample();
+		}
+	}, [
+		hasRadientSession,
+		activeProfileId,
+		computerSampleAvailable,
+		cancelComputerSample,
+	]);
+
 	useEffect(() => {
 		mountedRef.current = true;
 		return () => {
@@ -313,6 +345,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	}, [confirmDelete]);
 
 	const openModal = useCallback((nextMode: "enroll" | "add-sample") => {
+		if (computerSampleTargetProfileIdRef.current !== null) return;
 		modalTriggerRef.current =
 			typeof document !== "undefined" &&
 			document.activeElement instanceof HTMLElement
@@ -539,7 +572,14 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	};
 
 	const handleToggleTestMic = async () => {
-		if (!activeProfile || !hasRadientSession || testSubmitting || deleting)
+		if (
+			!activeProfile ||
+			!hasRadientSession ||
+			testSubmitting ||
+			deleting ||
+			computerSampleRecording ||
+			computerSampleSubmitting
+		)
 			return;
 		cancelComputerSample();
 		setCardError(null);
@@ -661,12 +701,20 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				}
 				return;
 			}
+			if (!sampleId) {
+				// Startup is still pending (no sampleId yet): cancel so late start cancels
+				// immediately instead of arming the auto-stop timer or uploading (R1/D1).
+				cancelComputerSample();
+				return;
+			}
 			setComputerSampleRecording(false);
 			setComputerSampleElapsedMs(0);
-			if (!sampleId) return;
 
 			const api = getComputerBridge();
-			if (!api?.voiceSample) return;
+			if (!api?.voiceSample) {
+				computerSampleTargetProfileIdRef.current = null;
+				return;
+			}
 			setComputerSampleSubmitting(true);
 			setCardError(null);
 			try {
@@ -725,11 +773,12 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					computerSampleAttemptIdRef.current === attemptId &&
 					mountedRef.current
 				) {
+					computerSampleTargetProfileIdRef.current = null;
 					setComputerSampleSubmitting(false);
 				}
 			}
 		},
-		[clearComputerSampleTimer, queryClient],
+		[cancelComputerSample, clearComputerSampleTimer, queryClient],
 	);
 
 	const handleToggleComputerSample = async () => {
@@ -746,6 +795,12 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		setCardError(null);
 
 		if (computerSampleRecording) {
+			if (!computerSampleIdRef.current) {
+				// Clicking Stop while voiceSample({ action: "start" }) is still pending
+				// cancels startup immediately and causes the late start to send cancel (R1/D1).
+				cancelComputerSample();
+				return;
+			}
 			await stopAndUploadComputerSample(
 				activeProfile,
 				computerSampleAttemptIdRef.current,
@@ -753,9 +808,12 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 			return;
 		}
 
+		if (!computerSampleAvailable || testRecording || testSubmitting) return;
+
 		cancelTestRecording();
 		cancelComputerSample();
 		const attemptId = computerSampleAttemptIdRef.current;
+		computerSampleTargetProfileIdRef.current = activeProfile.id;
 		setComputerSampleRecording(true);
 		setComputerSampleElapsedMs(0);
 		computerSampleStartedAtRef.current = Date.now();
@@ -768,7 +826,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				computerSampleAttemptIdRef.current !== attemptId ||
 				!mountedRef.current
 			) {
-				if (started.ok && started.sampleId) {
+				if (started.sampleId) {
 					void api
 						.voiceSample({ action: "cancel", sampleId: started.sampleId })
 						.catch(() => {});
@@ -776,6 +834,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				return;
 			}
 			if (!started.ok || !started.sampleId) {
+				computerSampleTargetProfileIdRef.current = null;
 				setComputerSampleRecording(false);
 				setCardError(
 					started.errorCode === "permission_denied"
@@ -808,6 +867,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 			) {
 				return;
 			}
+			computerSampleTargetProfileIdRef.current = null;
 			setComputerSampleRecording(false);
 			setComputerSampleElapsedMs(0);
 			setCardError(
@@ -819,14 +879,15 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		}
 	};
 
+	const computerSampleBusy =
+		computerSampleRecording || computerSampleSubmitting;
 	const canCaptureComputerSample = Boolean(
 		activeProfile &&
 			activeProfile.vector_count < maxSamplesPerProfile &&
-			computerStatus?.running &&
-			Array.isArray(computerStatus.capabilities) &&
-			computerStatus.capabilities.includes("voice_sample") &&
-			getComputerBridge()?.voiceSample,
+			computerSampleAvailable,
 	);
+	const showComputerSampleControls =
+		canCaptureComputerSample || (computerSampleBusy && computerSampleAvailable);
 
 	const handleCalibrationSuccess = async (profile: VoiceProfile) => {
 		setTestResult(null);
@@ -1079,35 +1140,47 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 									type="button"
 									variant="secondary"
 									size="sm"
+									className={WRAPPING_ACTION_BUTTON_CLASS}
 									data-voice-lock-add-sample=""
 									disabled={
 										activeProfile.vector_count >= maxSamplesPerProfile ||
 										deleting ||
-										computerSampleRecording ||
-										computerSampleSubmitting
+										computerSampleBusy
 									}
 									onClick={() => openModal("add-sample")}
 								>
 									{t("ui.settings.speech.voice_lock.add_sample")}
 								</Button>
-								{canCaptureComputerSample && (
+								{showComputerSampleControls && (
 									<>
 										<Button
 											type="button"
 											variant={computerSampleRecording ? "danger" : "secondary"}
 											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
 											data-voice-lock-add-computer-sample=""
-											disabled={computerSampleSubmitting || deleting}
+											disabled={
+												computerSampleSubmitting ||
+												deleting ||
+												(!computerSampleRecording &&
+													(testRecording || testSubmitting))
+											}
 											onClick={() => void handleToggleComputerSample()}
 										>
 											{computerSampleRecording ? (
 												<>
-													<Square aria-hidden="true" className="size-3.5" />
+													<Square
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
 													{t("ui.common.speech.speak_control.stop")}
 												</>
 											) : (
 												<>
-													<Mic aria-hidden="true" className="size-3.5" />
+													<Mic
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
 													{t(
 														"ui.settings.speech.voice_lock.add_computer_sample",
 													)}
@@ -1119,6 +1192,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 												type="button"
 												variant="ghost"
 												size="sm"
+												className={WRAPPING_ACTION_BUTTON_CLASS}
 												data-voice-lock-cancel-computer-sample=""
 												onClick={() => cancelComputerSample()}
 											>
@@ -1131,8 +1205,9 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 									type="button"
 									variant="secondary"
 									size="sm"
+									className={WRAPPING_ACTION_BUTTON_CLASS}
 									data-voice-lock-recalibrate=""
-									disabled={deleting}
+									disabled={deleting || computerSampleBusy}
 									onClick={() => openModal("enroll")}
 								>
 									{t("ui.settings.speech.voice_lock.recalibrate")}
@@ -1143,24 +1218,26 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										type="button"
 										variant="ghost"
 										size="sm"
+										className={WRAPPING_ACTION_BUTTON_CLASS}
 										data-voice-lock-delete=""
-										disabled={deleting}
+										disabled={deleting || computerSampleBusy}
 										onClick={() => setConfirmDelete(true)}
 									>
-										<Trash2 aria-hidden="true" className="size-3.5" />
+										<Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
 										{t("ui.settings.speech.voice_lock.delete_profile")}
 									</Button>
 								) : (
 									<div
-										className="flex items-center gap-1.5"
+										className="flex flex-wrap items-center gap-1.5"
 										onKeyDown={handleDeleteConfirmKeyDown}
 									>
 										<Button
 											type="button"
 											variant="danger"
 											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
 											data-voice-lock-confirm-delete=""
-											disabled={deleting}
+											disabled={deleting || computerSampleBusy}
 											onClick={() => void handleDeleteProfile()}
 										>
 											{t("ui.settings.speech.voice_lock.delete_profile")}
@@ -1170,6 +1247,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 											type="button"
 											variant="ghost"
 											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
 											data-voice-lock-cancel-delete=""
 											disabled={deleting}
 											onClick={() => {
@@ -1183,7 +1261,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								)}
 							</div>
 
-							{(computerSampleRecording || computerSampleSubmitting) && (
+							{computerSampleBusy && (
 								<div
 									data-voice-lock-computer-sample-status=""
 									className="flex flex-col gap-1 text-meta text-ink-muted"
@@ -1225,7 +1303,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										variant={testRecording ? "danger" : "secondary"}
 										size="sm"
 										data-voice-lock-test-mic=""
-										disabled={testSubmitting || deleting}
+										disabled={testSubmitting || deleting || computerSampleBusy}
 										onClick={() => void handleToggleTestMic()}
 									>
 										{testRecording ? (

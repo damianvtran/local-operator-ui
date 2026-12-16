@@ -10210,6 +10210,21 @@ export const VOICE_REFUSAL_CODES = [
 	// the reply are refused before anything is sent anywhere. Its sentence names
 	// both choices, so it travels as the refusal's own text.
 	"voice_provider_unset",
+	// Radient Voice Lock Stage A/B outcomes and fail-closed setup/auth refusals.
+	// Forwarded on `voice.*` media responses so both the Qwen rig controller and
+	// the BYOK main-process voice relay can recover silently on filtered/short
+	// clips and route setup/auth refusals to Settings › Speech.
+	"voice_lock_filtered",
+	"voice_lock_insufficient_audio",
+	"voice_profile_not_found",
+	"voice_profile_recalibration_required",
+	"personal_auth_required",
+	"consent_required",
+	"consent_version_stale",
+	"isolation_unavailable",
+	"isolation_unacknowledged",
+	"speaker_isolation_unsupported_provider",
+	"speaker_isolation_unsupported_model",
 ] as const;
 export type VoiceRefusalCode = (typeof VOICE_REFUSAL_CODES)[number];
 

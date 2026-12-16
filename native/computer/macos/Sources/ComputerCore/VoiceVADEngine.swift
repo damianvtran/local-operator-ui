@@ -76,7 +76,7 @@ public final class VoiceVADEngine {
             maxUtteranceSamples: Int = 16_000 * 30,
             minSpeechLikeSamples: Int = 1_600,
             maxImpulseCrestFactor: Float = 7.5,
-            minSpeechZCR: Float = 0.015,
+            minSpeechZCR: Float = 0.006,
             maxSpeechZCR: Float = 0.42,
             minSpeechLikeRatio: Float = 0.35
         ) {
@@ -134,6 +134,7 @@ public final class VoiceVADEngine {
     private var speechLikeVoicedSamples: Int = 0
     private var consecutiveSpeechLikeFrames: Int = 0
     private var pendingImpulseSpeechSamples: Int = 0
+    private var prevFrameMeanNorm: Float?
     private var samplesSinceOnset: Int = 0
     private var trailingSilenceSamples: Int = 0
     private var peakRMS: Float = 0
@@ -181,6 +182,7 @@ public final class VoiceVADEngine {
         speechLikeVoicedSamples = 0
         consecutiveSpeechLikeFrames = 0
         pendingImpulseSpeechSamples = 0
+        prevFrameMeanNorm = nil
         samplesSinceOnset = 0
         trailingSilenceSamples = 0
         peakRMS = 0
@@ -310,6 +312,7 @@ public final class VoiceVADEngine {
             trailingSilenceSamples += frame.count
             consecutiveSpeechLikeFrames = 0
             pendingImpulseSpeechSamples = 0
+            prevFrameMeanNorm = Self.computeNormalizedMean(frame)
         } else {
             trailingSilenceSamples = 0
             voicedSamplesSinceOnset += frame.count
@@ -343,6 +346,7 @@ public final class VoiceVADEngine {
         speechLikeVoicedSamples = 0
         consecutiveSpeechLikeFrames = 0
         pendingImpulseSpeechSamples = 0
+        prevFrameMeanNorm = nil
         samplesSinceOnset = 0
         peakRMS = rms
 
@@ -419,6 +423,7 @@ public final class VoiceVADEngine {
         speechLikeVoicedSamples = 0
         consecutiveSpeechLikeFrames = 0
         pendingImpulseSpeechSamples = 0
+        prevFrameMeanNorm = nil
         samplesSinceOnset = 0
         trailingSilenceSamples = 0
         peakRMS = 0
@@ -428,18 +433,55 @@ public final class VoiceVADEngine {
     /// Classifies a single voiced frame in O(N) with zero heap allocations.
     ///
     /// Frames inside human speech ZCR `[minSpeechZCR, maxSpeechZCR]` that are not sharp
-    /// percussive spikes (`crestFactor <= maxImpulseCrestFactor`) accrue `speechLikeVoicedSamples`.
-    /// An isolated impulse frame (e.g. an opening plosive 'p'/'t'/'k' or mid-word burst) is
-    /// only credited if sustained speech (`>= 2` consecutive speech-like frames) immediately
-    /// precedes or follows it — rejecting standalone desk knocks and keyboard clack trains locally.
+    /// percussive spikes (`crestFactor <= maxImpulseCrestFactor`) and not sub-bass cabinet
+    /// thumps (`<= ~65 Hz`) accrue `speechLikeVoicedSamples`.
+    ///
+    /// Why the sub-bass guard matters alongside `minSpeechZCR = 0.006`:
+    /// - Deep male voices (`85–110 Hz`) can have 10 ms frame ZCR down to `0.00629` (1 crossing
+    ///   per 10 ms at 100 Hz), so `minSpeechZCR = 0.006` preserves 100% low-register recall.
+    /// - A 50 Hz desk resonance thump is only half a cycle per 10 ms frame; removing the
+    ///   10 ms frame mean folds that half-arch into 2 artificial crossings (`0.01258`), but its
+    ///   frame-to-frame mean swings strongly (`|Δmean| / rms > 0.70`) and its 40 ms window ZCR
+    ///   stays `< 0.0085` (whereas `>= 85 Hz` speech has 40 ms ZCR `>= 0.0094` and low mean swing,
+    ///   even under a large constant hardware DC bias because `curMean - prevMean` cancels DC).
+    /// - An isolated impulse frame (e.g. an opening plosive 'p'/'t'/'k' or mid-word burst) is
+    ///   only credited if sustained speech (`>= 2` consecutive speech-like frames) immediately
+    ///   precedes or follows it — rejecting standalone desk knocks and keyboard clack trains locally.
     private func recordVoicedFramePlausibility(_ frame: [Int16], rms: Float) {
         let zcr = Self.computeZCR(frame)
         let crest = Self.computeCrestFactor(frame, rms: rms)
+        let curMean = Self.computeNormalizedMean(frame)
+        let prevMean = prevFrameMeanNorm
+        prevFrameMeanNorm = curMean
+
         let zcrSpeechLike = zcr >= config.minSpeechZCR && zcr <= config.maxSpeechZCR
         guard zcrSpeechLike else {
             consecutiveSpeechLikeFrames = 0
             pendingImpulseSpeechSamples = 0
             return
+        }
+
+        // Sub-bass guard (< ~70 Hz desk thumps/rumble): only inspect low-ZCR frames so
+        // mid/high-register speech pays zero extra work.
+        if zcr < 0.020 {
+            if let prevMean {
+                let meanSwing = abs(curMean - prevMean) / max(rms, 1e-6)
+                if meanSwing > 0.70 {
+                    consecutiveSpeechLikeFrames = 0
+                    pendingImpulseSpeechSamples = 0
+                    return
+                }
+            }
+            let windowSamples = config.frameSamples * 4
+            if samplesSinceOnset >= windowSamples && speechFrames.count >= windowSamples {
+                let startIdx = speechFrames.count - windowSamples
+                let zcr40 = Self.computeZCR(speechFrames[startIdx..<speechFrames.count])
+                if zcr40 < 0.0085 {
+                    consecutiveSpeechLikeFrames = 0
+                    pendingImpulseSpeechSamples = 0
+                    return
+                }
+            }
         }
 
         let isImpulse = crest > config.maxImpulseCrestFactor
@@ -463,6 +505,15 @@ public final class VoiceVADEngine {
 
     // MARK: - PCM Math & WAV Packaging
 
+    public static func computeNormalizedMean(_ samples: [Int16]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var sum: Int64 = 0
+        for s in samples {
+            sum += Int64(s)
+        }
+        return Float(Double(sum) / (Double(samples.count) * 32768.0))
+    }
+
     public static func computeRMS(_ samples: [Int16]) -> Float {
         guard !samples.isEmpty else { return 0 }
         var sumSq: Double = 0
@@ -475,9 +526,13 @@ public final class VoiceVADEngine {
 
     /// Zero-allocation DC-removed Zero-Crossing Rate in `[0, 1]`.
     ///
-    /// Removing the frame mean ensures microphones with a hardware DC bias preserve true
+    /// Removing the window mean ensures microphones with a hardware DC bias preserve true
     /// speech ZCR while constant DC offsets and sub-bass desk thumps stay below `minSpeechZCR`.
     public static func computeZCR(_ samples: [Int16]) -> Float {
+        computeZCR(samples[...])
+    }
+
+    public static func computeZCR(_ samples: ArraySlice<Int16>) -> Float {
         let count = samples.count
         guard count > 1 else { return 0 }
         var sum: Int64 = 0

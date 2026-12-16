@@ -2396,6 +2396,407 @@ test("VoiceLockCard Computer.app mic sample capture: capability gating, record/s
 	);
 });
 
+test("R1/D1, D2, D4: startup Stop cancels late start with 0 uploads, context/disconnect cancels cleanly, competing actions disable, and narrow wrapping classes apply", async (t) => {
+	const prevMedia = globalThis.window.api.desktop.media;
+	const prevComputer = globalThis.window.api.computer;
+	const prevSetInterval = globalThis.setInterval;
+	const prevClearInterval = globalThis.clearInterval;
+	const prevDateNow = Date.now;
+
+	let fakeNow = 1_000_000;
+	let nextTimerId = 1;
+	const activeIntervals = new Map();
+	Date.now = () => fakeNow;
+	globalThis.setInterval = (fn, ms) => {
+		const id = nextTimerId++;
+		activeIntervals.set(id, { fn, ms });
+		return id;
+	};
+	globalThis.clearInterval = (id) => {
+		activeIntervals.delete(id);
+	};
+
+	const uploadedSamples = [];
+	const sampleRequests = [];
+	let currentProfiles = [makeProfile({ id: "vp_calibrated", vector_count: 2 })];
+	const computerStatus = {
+		available: true,
+		running: true,
+		stagedPath: "/Applications/Local Operator Computer.app",
+		bundledPath: null,
+		instanceId: "inst-r1",
+		appVersion: "0.76.18",
+		platform: "darwin",
+		arch: "arm64",
+		capabilities: ["ax", "hud", "voice", "voice_sample"],
+		permissions: {
+			accessibility: "granted",
+			screen_recording: "granted",
+			microphone: "granted",
+			input: "granted",
+		},
+		listening: false,
+		captureTier: 0,
+		activeLeaseSessionId: null,
+		shortcut: {
+			enabled: false,
+			value: "",
+			display: "",
+			status: "unavailable",
+			deliveryVerified: false,
+		},
+	};
+	let statusListener = null;
+	let pendingStartResolve = null;
+	let startSequence = 0;
+
+	const sampleWavB64 = Buffer.from(
+		"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00",
+		"latin1",
+	).toString("base64");
+
+	globalThis.window.api.desktop.media = async (op, body) => {
+		if (op.op === "voice_profile.list") {
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: { profiles: currentProfiles } },
+			};
+		}
+		if (op.op === "voice_profile.add_sample") {
+			uploadedSamples.push({ op, body });
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: { profile: makeProfile({ vector_count: 3 }) } },
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+
+	globalThis.window.api.computer = {
+		getStatus: async () => computerStatus,
+		onStatusChanged: (cb) => {
+			statusListener = cb;
+			return () => {
+				if (statusListener === cb) statusListener = null;
+			};
+		},
+		voiceSample: (req) => {
+			sampleRequests.push(req);
+			if (req.action === "start") {
+				startSequence += 1;
+				if (startSequence === 1) {
+					return new Promise((resolve) => {
+						pendingStartResolve = resolve;
+					});
+				}
+				return Promise.resolve({
+					ok: true,
+					recording: true,
+					sampleId: `comp-sample-${startSequence}`,
+				});
+			}
+			if (req.action === "stop") {
+				return Promise.resolve({
+					ok: true,
+					recording: false,
+					sampleId: req.sampleId,
+					cancelled: false,
+					audioB64: sampleWavB64,
+					sampleRate: 16000,
+					durationMs: 3200,
+					peakRms: 0.14,
+				});
+			}
+			return Promise.resolve({
+				ok: true,
+				recording: false,
+				sampleId: req.sampleId,
+				cancelled: true,
+			});
+		},
+	};
+
+	t.after(() => {
+		globalThis.window.api.desktop.media = prevMedia;
+		globalThis.window.api.computer = prevComputer;
+		globalThis.setInterval = prevSetInterval;
+		globalThis.clearInterval = prevClearInterval;
+		Date.now = prevDateNow;
+		setLocale("en");
+	});
+
+	await setLocale("en");
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+
+	const renderCard = async ({
+		hasRadientSession = true,
+		profileId = "default",
+	} = {}) => {
+		await act(async () => {
+			root.render(
+				createElement(
+					QueryClientProvider,
+					{ client },
+					createElement(VoiceLockCard, {
+						settings: makeVoiceLockSettings({
+							mode: "voiceprint",
+							profileId,
+						}),
+						hasRadientSession,
+						onSettingsChanged: async () => {},
+					}),
+				),
+			);
+		});
+		await flush();
+	};
+
+	await renderCard();
+
+	// D4: Wrapping classes and icon shrink-0 across long localized labels (fr/es/ru).
+	for (const locale of ["fr", "es", "ru"]) {
+		await setLocale(locale);
+		await renderCard();
+		const btn = container.querySelector(
+			"[data-voice-lock-add-computer-sample]",
+		);
+		assert.ok(btn, `${locale}: Computer.app sample button rendered`);
+		for (const cls of [
+			"max-w-full",
+			"whitespace-normal",
+			"h-auto",
+			"min-h-7",
+			"py-1",
+			"text-left",
+		]) {
+			assert.ok(
+				btn.className.includes(cls),
+				`${locale}: button missing wrapping class ${cls} (got: ${btn.className})`,
+			);
+		}
+		const icon = btn.querySelector("svg");
+		assert.ok(icon, `${locale}: button icon present`);
+		assert.ok(
+			icon.getAttribute("class")?.includes("shrink-0"),
+			`${locale}: icon must keep shrink-0`,
+		);
+	}
+	await setLocale("en");
+	await renderCard();
+
+	// R1/D1: Delayed start + Stop clicked at 0ms before sampleId arrives -> late start
+	// cancels immediately, never arms auto-stop timer, performs 0 uploads even past 10s!
+	const startBtn = container.querySelector(
+		"[data-voice-lock-add-computer-sample]",
+	);
+	await act(async () => {
+		startBtn.click();
+	});
+	assert.ok(pendingStartResolve, "voiceSample(start) is pending");
+
+	// Competing actions are disabled immediately while startup/recording is active (D2).
+	for (const sel of [
+		"[data-voice-lock-add-sample]",
+		"[data-voice-lock-recalibrate]",
+		"[data-voice-lock-test-mic]",
+		"[data-voice-lock-delete]",
+	]) {
+		assert.equal(
+			container.querySelector(sel)?.disabled,
+			true,
+			`D2: ${sel} must be disabled while Computer.app capture is active`,
+		);
+	}
+
+	// Click Stop at 0ms while start is still pending.
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	assert.equal(
+		container.querySelector("[data-voice-lock-computer-sample-status]"),
+		null,
+		"R1/D1: recording UI clears immediately on Stop during startup",
+	);
+
+	// Now late start resolves with a sampleId.
+	await act(async () => {
+		pendingStartResolve({
+			ok: true,
+			recording: true,
+			sampleId: "comp-late-1",
+		});
+	});
+	await flush();
+
+	// Advance clock well past 10s and invoke any active intervals (there should be none).
+	fakeNow += 15_000;
+	for (const { fn } of activeIntervals.values()) {
+		fn();
+	}
+	await flush();
+
+	assert.ok(
+		sampleRequests.some(
+			(r) => r.action === "cancel" && r.sampleId === "comp-late-1",
+		),
+		"R1/D1: late start resolution MUST immediately cancel comp-late-1",
+	);
+	assert.equal(
+		activeIntervals.size,
+		0,
+		"R1/D1: auto-stop timer MUST NOT be armed after cancelled startup",
+	);
+	assert.equal(
+		sampleRequests.filter((r) => r.action === "stop").length,
+		0,
+		"R1/D1: stop must never fire for cancelled startup",
+	);
+	assert.equal(uploadedSamples.length, 0, "R1/D1: 0 uploads after early Stop");
+	assert.equal(
+		container.querySelector("[data-voice-lock-computer-sample-status]"),
+		null,
+		"R1/D1: UI stays idle",
+	);
+
+	// D2: Companion disconnect (running: false) mid-recording cancels capture cleanly
+	// and never leaves an orphaned recording hint!
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	assert.ok(
+		container.querySelector("[data-voice-lock-computer-sample-status]"),
+		"recording status visible before disconnect",
+	);
+	await act(async () => {
+		statusListener?.({ ...computerStatus, running: false });
+	});
+	await flush();
+	assert.ok(
+		sampleRequests.some(
+			(r) => r.action === "cancel" && r.sampleId === "comp-sample-2",
+		),
+		"D2: companion running=false MUST cancel active capture",
+	);
+	assert.equal(
+		container.querySelector("[data-voice-lock-computer-sample-status]"),
+		null,
+		"D2: recording hint MUST clear on companion disconnect (never orphaned)",
+	);
+	assert.equal(
+		container.querySelector("[data-voice-lock-add-computer-sample]"),
+		null,
+		"D2: entry button hidden while companion is offline",
+	);
+
+	// Restore companion running -> start sample 3 -> sign-out cancels active capture (R1/D1).
+	await act(async () => {
+		statusListener?.({ ...computerStatus, running: true });
+	});
+	await flush();
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	await renderCard({ hasRadientSession: false });
+	assert.ok(
+		sampleRequests.some(
+			(r) => r.action === "cancel" && r.sampleId === "comp-sample-3",
+		),
+		"R1/D1: sign-out MUST cancel active Computer.app sample capture",
+	);
+
+	// Restore sign-in with two profiles -> start sample 4 -> switch activeProfile.id cancels (R1/D1).
+	currentProfiles = [
+		makeProfile({ id: "vp_calibrated", vector_count: 2, is_default: true }),
+		makeProfile({ id: "vp_second", vector_count: 1, is_default: false }),
+	];
+	await client.invalidateQueries({ queryKey: ["voice-lock", "profiles"] });
+	await renderCard({ hasRadientSession: true, profileId: "vp_calibrated" });
+	await act(async () => {
+		container.querySelector("[data-voice-lock-add-computer-sample]").click();
+	});
+	await flush();
+	await renderCard({ hasRadientSession: true, profileId: "vp_second" });
+	assert.ok(
+		sampleRequests.some(
+			(r) => r.action === "cancel" && r.sampleId === "comp-sample-4",
+		),
+		"R1/D1: changing activeProfile.id MUST cancel active Computer.app sample capture",
+	);
+});
+
+test("R2: requestDesktopMedia preserves all Voice Lock refusal codes as voiceCode on voice.utterance", async (t) => {
+	const voiceLockCodes = [
+		[422, "voice_lock_filtered"],
+		[422, "voice_lock_insufficient_audio"],
+		[422, "voice_profile_not_found"],
+		[422, "voice_profile_recalibration_required"],
+		[403, "personal_auth_required"],
+		[403, "consent_required"],
+		[409, "consent_version_stale"],
+		[503, "isolation_unavailable"],
+		[503, "isolation_unacknowledged"],
+		[422, "speaker_isolation_unsupported_provider"],
+		[422, "speaker_isolation_unsupported_model"],
+	];
+	let idx = 0;
+	const server = http.createServer(async (req, res) => {
+		for await (const _chunk of req) {
+			// drain body
+		}
+		const [status, code] = voiceLockCodes[idx++];
+		res.writeHead(status, { "Content-Type": "application/json" });
+		res.end(
+			JSON.stringify({
+				detail: {
+					code,
+					message: `Refused with ${code}`,
+				},
+			}),
+		);
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
+	const baseUrl = `http://127.0.0.1:${server.address().port}`;
+	const wavBytes = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
+
+	for (const [status, code] of voiceLockCodes) {
+		const res = await requestDesktopMedia(
+			{
+				op: "voice.utterance",
+				sessionId: "0123456789ab",
+				requestId: "6f1c2a4e-1b2c-4d3e-8f90-123456789abc",
+			},
+			wavBytes,
+			baseUrl,
+			"synthetic-bearer",
+		);
+		assert.equal(res.kind, "error", code);
+		assert.equal(res.status, status, code);
+		assert.equal(
+			res.voiceCode,
+			code,
+			`requestDesktopMedia MUST preserve voiceCode=${code}`,
+		);
+	}
+});
+
 test("Voice Lock files introduce zero client-side ML weights or runtimes", () => {
 	const voiceLockFiles = [
 		"src/renderer/src/shared/api/local-operator/speech-api.ts",

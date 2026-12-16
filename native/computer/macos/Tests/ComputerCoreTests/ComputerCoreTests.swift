@@ -1996,10 +1996,15 @@ struct ComputerCoreTests {
         }
 
         let commandSpecs: [(ms: Int, hz: Double, plosive: Bool)] = [
+            (400, 85.0, true),    // Deep bass/low-register male voice (85 Hz)
+            (450, 90.0, true),    // Low-register male voice (90 Hz)
+            (500, 100.0, false),  // Low-register male voice (100 Hz)
+            (450, 110.0, true),   // Low-register male voice (110 Hz)
             (400, 180.0, true),   // "Click Save" (male voice + opening plosive)
             (550, 260.0, true),   // "Scroll down" (female voice + opening plosive)
             (700, 340.0, false),  // Crisp 700 ms command
         ]
+        #expect(VoiceVADEngine.Configuration.default.minSpeechZCR == 0.006)
 
         var totalSpeechFrames = 0
         var totalSpeechElapsedMs = 0.0
@@ -2159,6 +2164,316 @@ struct ComputerCoreTests {
         let cancelEnv = try decoder.decode(SuccessEnvelope<VoiceSampleResult>.self, from: dataCancel)
         #expect(cancelEnv.result.cancelled == true)
         #expect(mock.voiceSampleCalls == 3)
+    }
+
+    // MARK: 18. R3 VoiceCaptureCoordinator Interleavings (Stale Cancel, Exact Watchdog, Conflicting Enable)
+
+    @Test("R3: stale cancelSampleCapture is 100% side-effect free and never cancels a newer capture's watchdog or audio engine")
+    func r3StaleCancelDoesNotAffectNewerCapture() throws {
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        let first = try coordinator.startSampleCapture(maxDurationMs: 4_000)
+        let firstId = try #require(first.sampleId)
+        let engine1 = try #require(backend.engines.last)
+        #expect(engine1.stopped == false)
+
+        // Start a second superseding capture -> replaces first cleanly.
+        let second = try coordinator.startSampleCapture(maxDurationMs: 5_000)
+        let secondId = try #require(second.sampleId)
+        #expect(secondId != firstId)
+        let engine2 = try #require(backend.engines.last)
+        #expect(engine2.stopped == false)
+        let activeWatchdogsBefore = clock.activeTimerCount()
+        #expect(activeWatchdogsBefore == 1)
+
+        // Stale cancel for firstId MUST be 100% side-effect free!
+        let staleCancel = coordinator.cancelSampleCapture(sampleId: firstId)
+        #expect(staleCancel.cancelled == true)
+        #expect(staleCancel.sampleId == firstId)
+        #expect(coordinator.activeSampleId == secondId)
+        #expect(engine2.stopped == false, "Stale cancel MUST NOT stop newer capture's audio engine")
+        #expect(clock.activeTimerCount() == 1, "Stale cancel MUST NOT cancel newer capture's watchdog timer")
+
+        // Feed audio into secondId and stop cleanly -> returns secondId's audio and stops engine2.
+        let pcm: [Int16] = (0..<1_600).map { i in
+            Int16(sin(2.0 * .pi * 220.0 * Double(i) / 16_000.0) * 0.2 * 32767.0)
+        }
+        backend.pushPCM(pcm)
+        let stopped = try coordinator.stopSampleCapture(sampleId: secondId)
+        #expect(stopped.recording == false)
+        #expect(stopped.sampleId == secondId)
+        #expect(stopped.durationMs == 100)
+        #expect(stopped.audioB64 != nil)
+        #expect(engine2.stopped == true)
+        #expect(clock.activeTimerCount() == 0)
+    }
+
+    @Test("R3: watchdog binds to exact wall-clock deadline (startedAt + clampedMs), force-stops stalled tap, and reaps engine on racing cancel")
+    func r3WatchdogDeadlineStalledTapAndStartupCancelRace() throws {
+        // Case A: Startup takes 250 ms and tap delivers ZERO audio frames (stalled tap).
+        // Watchdog MUST fire at exact startedAt + 3_000 ms (2_750 ms after startup finishes), NOT +3_250 ms!
+        let clock = FakeVoiceCaptureClock(initialMs: 10_000)
+        let backend = FakeVoiceCaptureBackend(clock: clock, startupDelayMs: 250)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        let started = try coordinator.startSampleCapture(maxDurationMs: 3_000)
+        let sampleId = try #require(started.sampleId)
+        let engine = try #require(backend.engines.last)
+        #expect(clock.nowMs() == 10_250)
+        #expect(engine.stopped == false)
+
+        // 1 ms before exact deadline (12_999 ms): still active.
+        clock.advance(toMs: 12_999)
+        #expect(coordinator.activeSampleId == sampleId)
+        #expect(engine.stopped == false)
+
+        // At exact deadline (13_000 ms = startedAt 10_000 + clampedMs 3_000): force-stops stalled engine!
+        clock.advance(toMs: 13_000)
+        #expect(coordinator.activeSampleId == nil)
+        #expect(coordinator.completedSampleId == sampleId)
+        #expect(engine.stopped == true, "Watchdog MUST tear down standalone engine even on a stalled tap")
+
+        // Stale stop can still collect the auto-capped result before 30s expiry.
+        let collected = try coordinator.stopSampleCapture(sampleId: sampleId)
+        #expect(collected.sampleId == sampleId)
+        #expect(collected.audioB64 != nil)
+
+        // Case B: Uncollected auto-capped sample expires from memory after 30 s.
+        let started2 = try coordinator.startSampleCapture(maxDurationMs: 3_000)
+        let sampleId2 = try #require(started2.sampleId)
+        clock.advance(byMs: 3_000)
+        #expect(coordinator.completedSampleId == sampleId2)
+        clock.advance(byMs: 30_000)
+        #expect(coordinator.completedSampleId == nil, "Uncollected sample MUST expire after 30 s")
+
+        // Case C: Concurrent cancel while startAudioEngine is in flight tears down newly started engine immediately!
+        let raceClock = FakeVoiceCaptureClock(initialMs: 1_000)
+        let raceBackend = FakeVoiceCaptureBackend(clock: raceClock)
+        let raceCoord = VoiceCaptureCoordinator(backend: raceBackend, clock: raceClock)
+        raceBackend.onBeforeStartReturn = {
+            _ = raceCoord.cancelSampleCapture()
+        }
+        let raceRes = try raceCoord.startSampleCapture(maxDurationMs: 4_000)
+        let racedEngine = try #require(raceBackend.engines.last)
+        #expect(racedEngine.stopped == true, "Engine started during a concurrent cancel MUST be torn down immediately")
+        #expect(raceCoord.activeSampleId == nil)
+        #expect(raceClock.activeTimerCount() == 0)
+        #expect(raceRes.sampleId != nil)
+    }
+
+    @Test("R3: enable(bindingId:) during active calibration sample rejects with 409 calibration_in_progress without discarding sample or routing speech to chat")
+    func r3ConflictingEnableDuringCalibrationRejectsCleanly() throws {
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        let utterances = LockedArrayBox<VoiceCaptureCoordinator.Utterance>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { _ in },
+            onBargeIn: {},
+            onUtterance: { utterances.append($0) }
+        )
+
+        // Case A: Standalone calibration capture active -> enable(bindingId:) MUST reject 409 calibration_in_progress!
+        let started = try coordinator.startSampleCapture(maxDurationMs: 5_000)
+        let sampleId = try #require(started.sampleId)
+        let sampleEngine = try #require(backend.engines.last)
+
+        do {
+            try coordinator.enable(bindingId: "chat-binding-1")
+            Issue.record("Expected enable(bindingId:) during active standalone calibration to throw 409 calibration_in_progress")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 409)
+            #expect(err.code == "calibration_in_progress")
+        }
+
+        // Active calibration capture, engine, and watchdog MUST stay 100% intact.
+        #expect(coordinator.activeSampleId == sampleId)
+        #expect(sampleEngine.stopped == false)
+        #expect(clock.activeTimerCount() == 1)
+
+        // Feed full speech + trailing silence while calibrating -> ZERO utterances routed to chat!
+        let speech: [Int16] = (0..<8_000).map { i in
+            Int16(sin(2.0 * .pi * 200.0 * Double(i) / 16_000.0) * 0.16 * 32767.0)
+        }
+        let silence = [Int16](repeating: 0, count: 8_000)
+        backend.pushPCM(speech + silence)
+        #expect(utterances.values().isEmpty, "Calibration speech MUST NEVER route to chat")
+
+        // Stop calibration -> receives recorded speech WAV and stops standalone engine.
+        let stopped = try coordinator.stopSampleCapture(sampleId: sampleId)
+        #expect(stopped.sampleId == sampleId)
+        #expect(stopped.durationMs == 1_000)
+        #expect(sampleEngine.stopped == true)
+
+        // After calibration ends, enable(bindingId:) succeeds cleanly and routes speech to chat!
+        try coordinator.enable(bindingId: "chat-binding-1")
+        #expect(coordinator.isListening == true)
+        let chatEngine = try #require(backend.engines.last)
+        #expect(chatEngine.stopped == false)
+        backend.pushPCM(silence + speech + silence)
+        #expect(utterances.values().count == 1)
+        #expect(utterances.values().first?.bindingId == "chat-binding-1")
+
+        // Case B: Calibration started while Continuous Listening is active ->
+        // enable(bindingId: other) rejects 409 calibration_in_progress, calibration speech does not leak,
+        // and stopSampleCapture restores Continuous Listening without tearing down chatEngine!
+        let s2 = try coordinator.startSampleCapture(maxDurationMs: 5_000)
+        let s2Id = try #require(s2.sampleId)
+        do {
+            try coordinator.enable(bindingId: "chat-binding-2")
+            Issue.record("Expected enable(bindingId:) during paused-listening calibration to throw 409 calibration_in_progress")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 409)
+            #expect(err.code == "calibration_in_progress")
+        }
+        backend.pushPCM(speech + silence)
+        #expect(utterances.values().count == 1, "Calibration speech while continuous listening is paused MUST NOT leak to chat")
+        let s2Res = try coordinator.stopSampleCapture(sampleId: s2Id)
+        #expect(s2Res.sampleId == s2Id)
+        #expect(chatEngine.stopped == false, "Stopping calibration MUST preserve active continuous-listening engine")
+        #expect(coordinator.isListening == true)
+        backend.pushPCM(silence + speech + silence)
+        #expect(utterances.values().count == 2)
+        #expect(utterances.values().last?.bindingId == "chat-binding-1")
+    }
+}
+
+private final class FakeAudioEngineHandle: VoiceAudioEngineHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _stopped = false
+    let onPCM: @Sendable (UnsafeBufferPointer<Int16>) -> Void
+
+    init(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) {
+        self.onPCM = onPCM
+    }
+
+    var stopped: Bool {
+        lock.withLock { _stopped }
+    }
+
+    func stop() {
+        lock.withLock { _stopped = true }
+    }
+}
+
+private final class FakeVoiceCaptureClock: VoiceCaptureClock, @unchecked Sendable {
+    private final class Entry: VoiceCaptureCancellable, @unchecked Sendable {
+        private let lock = NSLock()
+        let fireAtMs: Int64
+        let work: @Sendable () -> Void
+        private var _cancelled = false
+        private var _fired = false
+
+        init(fireAtMs: Int64, work: @escaping @Sendable () -> Void) {
+            self.fireAtMs = fireAtMs
+            self.work = work
+        }
+
+        var isPending: Bool {
+            lock.withLock { !_cancelled && !_fired }
+        }
+
+        func cancel() {
+            lock.withLock { _cancelled = true }
+        }
+
+        func claimFire() -> Bool {
+            lock.withLock {
+                guard !_cancelled && !_fired else { return false }
+                _fired = true
+                return true
+            }
+        }
+    }
+
+    private let lock = NSLock()
+    private var currentMs: Int64
+    private var entries: [Entry] = []
+
+    init(initialMs: Int64 = 0) {
+        self.currentMs = initialMs
+    }
+
+    func nowMs() -> Int64 {
+        lock.withLock { currentMs }
+    }
+
+    func scheduleAfter(milliseconds: Int, _ work: @escaping @Sendable () -> Void) -> any VoiceCaptureCancellable {
+        let entry = Entry(fireAtMs: nowMs() + Int64(max(0, milliseconds)), work: work)
+        lock.withLock { entries.append(entry) }
+        return entry
+    }
+
+    func dispatchAsync(_ work: @escaping @Sendable () -> Void) {
+        work()
+    }
+
+    func activeTimerCount() -> Int {
+        lock.withLock { entries.filter { $0.isPending }.count }
+    }
+
+    func advance(byMs delta: Int64) {
+        advance(toMs: nowMs() + delta)
+    }
+
+    func advance(toMs target: Int64) {
+        while true {
+            let next: Entry? = lock.withLock {
+                let due = entries
+                    .filter { $0.isPending && $0.fireAtMs <= target }
+                    .min { $0.fireAtMs < $1.fireAtMs }
+                if let due {
+                    currentMs = max(currentMs, due.fireAtMs)
+                } else {
+                    currentMs = max(currentMs, target)
+                }
+                return due
+            }
+            guard let entry = next else { break }
+            if entry.claimFire() {
+                entry.work()
+            }
+        }
+    }
+}
+
+private final class FakeVoiceCaptureBackend: VoiceCaptureBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: FakeVoiceCaptureClock
+    private let startupDelayMs: Int64
+    private var _engines: [FakeAudioEngineHandle] = []
+    var permission: PermissionState = .granted
+    var onBeforeStartReturn: (@Sendable () -> Void)?
+
+    init(clock: FakeVoiceCaptureClock, startupDelayMs: Int64 = 0) {
+        self.clock = clock
+        self.startupDelayMs = startupDelayMs
+    }
+
+    var engines: [FakeAudioEngineHandle] {
+        lock.withLock { _engines }
+    }
+
+    func microphonePermissionState() -> PermissionState {
+        permission
+    }
+
+    func startAudioEngine(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle {
+        if startupDelayMs > 0 {
+            clock.advance(byMs: startupDelayMs)
+        }
+        let handle = FakeAudioEngineHandle(onPCM: onPCM)
+        lock.withLock { _engines.append(handle) }
+        onBeforeStartReturn?()
+        return handle
+    }
+
+    func pushPCM(_ samples: [Int16]) {
+        guard let latest = engines.last, !latest.stopped else { return }
+        samples.withUnsafeBufferPointer { latest.onPCM($0) }
     }
 }
 
