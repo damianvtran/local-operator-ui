@@ -77,8 +77,9 @@ import {
 import { fetchMcpList, mcpKeys } from "@shared/api/local-operator/mcp-list";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { reportMcpConnections } from "@shared/utils/mcp-connection-warning";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import type { DesktopMcpState } from "../../../../../../shared/desktop-control-contract";
 import {
 	type McpServerRow,
 	deriveMcpServers,
@@ -267,19 +268,26 @@ export function useRunPanelMcpServers({
 	// takes one prop instead of re-deriving the read.
 	const rawServers = query.data?.servers;
 	const rawOperations = query.data?.operations;
-	// The active chat already observes startup and live transitions. Don't turn
-	// a cached answer on navigation, a cold session, or a failed read into news.
+	// React Query shares the same data object across identical polls. Observe
+	// successful fetches instead: even an unchanged outage can merit a reminder,
+	// but revisiting cached rows, failed reads and manual cache writes cannot.
 	useEffect(() => {
-		if (enabled && sessionId && query.isFetchedAfterMount && query.isSuccess)
-			reportMcpConnections(queryClient, sessionId, query.data);
-	}, [
-		enabled,
-		sessionId,
-		queryClient,
-		query.isFetchedAfterMount,
-		query.isSuccess,
-		query.data,
-	]);
+		if (!enabled || !sessionId) return;
+		const inventoryHash = hashKey(key);
+		return queryClient.getQueryCache().subscribe((event) => {
+			if (
+				event.type === "updated" &&
+				event.query.queryHash === inventoryHash &&
+				event.action.type === "success" &&
+				!event.action.manual
+			)
+				reportMcpConnections(
+					queryClient,
+					sessionId,
+					event.action.data as DesktopMcpState,
+				);
+		});
+	}, [enabled, sessionId, key, queryClient]);
 	const servers = useMemo(
 		() => deriveMcpServers(rawServers, errors, rawOperations),
 		[rawServers, errors, rawOperations],
