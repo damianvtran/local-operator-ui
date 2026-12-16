@@ -39,6 +39,8 @@ import netlifyOnLight from "./netlify-on-light.png";
 import notionOnLight from "./notion-on-light.png";
 import pagerdutyOnLight from "./pagerduty-on-light.png";
 import paypalOnLight from "./paypal-on-light.png";
+import pergamonOnDark from "./pergamon-on-dark.png";
+import pergamonOnLight from "./pergamon-on-light.png";
 import plaidOnDark from "./plaid-on-dark.png";
 import plaidOnLight from "./plaid-on-light.png";
 import posthogOnDark from "./posthog-on-dark.png";
@@ -99,6 +101,7 @@ const marks = new Map([
 	["notion", png(notionOnLight)],
 	["pagerduty", png(pagerdutyOnLight)],
 	["paypal", png(paypalOnLight)],
+	["pergamon", png(pergamonOnLight, pergamonOnDark)],
 	["plaid", png(plaidOnLight, plaidOnDark)],
 	["posthog", png(posthogOnLight, posthogOnDark)],
 	["salesforce", png(salesforceOnLight)],

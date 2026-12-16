@@ -12694,6 +12694,7 @@ export type MessageParams = {
 	"ui.plugins.descriptions.notion": undefined;
 	"ui.plugins.descriptions.pagerduty": undefined;
 	"ui.plugins.descriptions.paypal": undefined;
+	"ui.plugins.descriptions.pergamon": undefined;
 	"ui.plugins.descriptions.plaid": undefined;
 	"ui.plugins.descriptions.posthog": undefined;
 	"ui.plugins.descriptions.salesforce": undefined;

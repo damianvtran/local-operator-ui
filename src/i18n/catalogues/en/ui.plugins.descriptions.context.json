@@ -144,6 +144,11 @@
 		"tone": "one short, plain sentence; no marketing",
 		"note": "Stable ID: paypal. PayPal is a brand name. Do not imply that installing it moves money."
 	},
+	"ui.plugins.descriptions.pergamon": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: pergamon. Keep Pergamon unchanged as the brand name; datasets, releases, webhooks, applications, and API keys are Pergamon data platform concepts."
+	},
 	"ui.plugins.descriptions.plaid": {
 		"role": "plugin directory row summary",
 		"tone": "one short, plain sentence; no marketing",

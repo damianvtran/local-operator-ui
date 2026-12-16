@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "صفحات، ڈیٹا بیس اور ٹیم ویکیز تلاش کریں۔",
 	"ui.plugins.descriptions.pagerduty": "PagerDuty کے واقعات، شیڈولز اور آن کال الرٹس کی جانچ کریں۔",
 	"ui.plugins.descriptions.paypal": "PayPal کے لین دین، انوائسز اور آرڈرز دیکھیں۔",
+	"ui.plugins.descriptions.pergamon": "آپ Pergamon کے ڈیٹا سیٹس، ریلیزز، ویب ہکس، ایپلیکیشنز اور API کلیدوں پر کوئری چلا سکتے ہیں۔",
 	"ui.plugins.descriptions.plaid": "Plaid API کے استعمال، تشخیصی معلومات اور سینڈ باکس ٹولز کی جانچ کریں۔",
 	"ui.plugins.descriptions.posthog": "پروڈکٹ اینالیٹکس، فنلز اور تجربات کے ڈیٹا پر کوئری چلائیں۔",
 	"ui.plugins.descriptions.salesforce": "CRM ریکارڈز، اکاؤنٹس اور سیلز پائپ لائنز پر کوئری چلائیں۔",

@@ -1,6 +1,6 @@
 # Plugin provider artwork
 
-This inventory covers the 47 provider IDs in the Desktop Plugins catalog. At
+This inventory covers the 48 provider IDs in the Desktop Plugins catalog. At
 operator direction, the catalog uses original, publicly retrievable provider
 artwork to identify the named integrations instead of text abbreviations. The
 marks are decorative: plugin names stay text, and the artwork does not signal
@@ -63,6 +63,7 @@ with its documented artwork and keep the API name explicit.
 | `notion` | [Notion product page](https://www.notion.com/product) and [Notion Block Sticker SVG](https://www.notion.com/front-static/shared/logos/block-sticker.svg) | The first-party site asset depicts the same standalone N cube as the masthead. Its original black and white artwork works in both schemes. |
 | `pagerduty` | [PagerDuty homepage](https://www.pagerduty.com/) → [first-party icon SVG](https://www.pagerduty.com/favicon/prod/icon.svg) | Official `#04AC38` green tile with white P monogram, reused in both schemes. |
 | `paypal` | [PayPal Newsroom Media Resources](https://newsroom.paypal-corp.com/media-resources) → [2024 Monogram ZIP](https://newsroom.paypal-corp.com/download/PayPal-Monogram-Logo-2024.zip) | Official 2024 full-color double-P monogram (`PayPal-Monogram-FullColor-RGB.png`) on transparent canvas in both schemes. |
+| `pergamon` | [Pergamon](https://www.pergamonhq.com/) and its [MCP documentation](https://docs.pergamonhq.com/mcp); first-party PNG marks from `@pergamon/brand` (`pergamon-icon-transparent.png` and `pergamon-icon-dark.png`) | Standalone winged-lion mark on transparent canvas: dark navy and orange (`pergamon-icon-transparent.png`) on light, light blue and orange (`pergamon-icon-dark.png`) on dark. |
 | `plaid` | [Plaid homepage](https://plaid.com/) → [first-party pinned-tab SVG](https://plaid.com/assets/img/favicons/safari-pinned-tab.svg) | Standalone Plaid woven grid mark without wordmark: original black on light and `#FFFFFF` on dark. |
 | `posthog` | [PostHog square logomarks](https://brand.posthog.com/logo): [gradient PNG](https://brand.posthog.com/logo/posthog-logomark-square.png) and [white PNG](https://brand.posthog.com/logo/posthog-logomark-square-white.png) | Existing square integration logomark: gradient on light and white on dark, not the mascot. |
 | `salesforce` | [Salesforce Newsroom](https://www.salesforce.com/news/) → [first-party cloud SVG](https://www.salesforce.com/news/wp-content/uploads/sites/3/2026/07/salesforce-favicon.svg) | Standalone `#00A1E0` Salesforce cloud without wordmark, reused in both schemes. |
@@ -230,5 +231,20 @@ while keeping natural aspect ratio.
 | `zapier-on-light.png` | `cdn.zapier.com/zapier/images/logos/zapier-logomark.png` (1200×1200) | 96×96, 3,155 B | `8e5b4085efef9d074464a8ad1b40c75705160eaab492742674cfde4b099d2e25` | `e278dff6ce8fef1ee3fa2639a03d2165101b47a14af1faf6b9b8ee2e943abd8c` |
 | `zoom-on-light.png` | `st1.zoom.us/zoom-180x180.png` | 96×96, 9,198 B | `40a8a4df3859ee01f662437e3d9fd05a9d798826ac85c2af69e12e2f4a1c7261` | `ee44748c89bd2e51718ffe33e9c36bdca28ee6a82e67f99a67c51bc97dfbe4dc` |
 
-Total: 63 local PNGs (225,129 bytes), covering all 47 catalog IDs in both
-appearances. The 25 pre-existing files (109,093 bytes) were left unchanged.
+### Pergamon catalog artwork
+
+First-party `@pergamon/brand` PNG marks (`708×709` transparent RGBA) checked
+2026-12-16 and downsampled with ImageMagick 7.1.2-18 Mitchell filter
+(`-background none -filter Mitchell -resize '96x96>' -strip -define
+png:compression-level=9 PNG32:`), preserving aspect ratio, transparent canvas,
+and original brand colors (`pergamon-icon-transparent.png` dark navy + orange
+for light surfaces; `pergamon-icon-dark.png` light blue + orange for dark
+surfaces).
+
+| Bundled PNG | First-party source (`@pergamon/brand`) | Size | Source SHA-256 | Bundled SHA-256 |
+| --- | --- | --- | --- | --- |
+| `pergamon-on-dark.png` | `packages/brand/src/assets/pergamon-icon-dark.png` (708×709) | 96×96, 7,855 B | `2504cf589a93ddb8c35e01d0697ef2cdab67eb6d65de0c21cd37af56d34dec4c` | `d3ce7739dbb02baebe9eca1da9207329a23ed89979a41d32d9cba7f962efd07a` |
+| `pergamon-on-light.png` | `packages/brand/src/assets/pergamon-icon-transparent.png` (708×709) | 96×96, 10,440 B | `2e5b3b1e276dc7c653d28176cee7530344bb46d6dea67d390d4ab86f4b321759` | `2eb20eca465d24df1e78e3758b666fc8589d3f0922910c9fc694d3ec4898522c` |
+
+Total: 65 local PNGs (243,424 bytes), covering all 48 catalog IDs in both
+appearances. The 63 pre-existing files (225,129 bytes) were left unchanged.

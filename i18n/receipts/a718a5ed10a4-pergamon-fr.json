@@ -1,0 +1,39 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-4-7",
+	"instance": "a718a5ed10a4-pergamon-fr",
+	"locale": "fr",
+	"namespace": "ui.plugins.descriptions",
+	"date": "2026-12-16",
+	"base_head": "eea8f17f904317da8f721799ed71fd3cf7093517",
+	"status": "passed",
+	"key_count": 46,
+	"audited_keys": [
+		"ui.plugins.descriptions.pergamon"
+	],
+	"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.plugins.descriptions.json",
+		"en_context": "src/i18n/catalogues/en/ui.plugins.descriptions.context.json",
+		"fr": "src/i18n/catalogues/fr/ui.plugins.descriptions.json"
+	},
+	"sha256": {
+		"en": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+		"fr": "5fce9e117609fa2743cfda6bc3a348c7fb0b4d41c100bcc6e76f4fd71902795a"
+	},
+	"context_sha256": "229f86a6a4f4bd1ea1428701a3a8e547a1529d373a789c233980e99184637350",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/fr.md",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"checks": [
+		"Compared ui.plugins.descriptions.pergamon against English source, context sidecar, glossary.md, fr.md, and sibling plugin descriptions.",
+		"Vous imperative (Interrogez les jeux de données, versions, webhooks, applications et clés API de Pergamon.) matches sibling Query rows; jeux de données, versions, webhooks, applications, and clés API match repo conventions; Pergamon and API preserved verbatim.",
+		"Parsed as ICU literal; 46/46 sorted keys; 45/45 prior keys byte-identical to HEAD; NFC normalized; zero bidi controls; 89 chars (shorter than 4 existing siblings)."
+	],
+	"findings": []
+}

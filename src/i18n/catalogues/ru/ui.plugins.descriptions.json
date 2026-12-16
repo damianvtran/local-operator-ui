@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "Ищите страницы, базы данных и командные вики.",
 	"ui.plugins.descriptions.pagerduty": "Просматривайте инциденты, расписания и оповещения дежурных PagerDuty.",
 	"ui.plugins.descriptions.paypal": "Просматривайте транзакции, счета и заказы PayPal.",
+	"ui.plugins.descriptions.pergamon": "Запрашивайте наборы данных, выпуски, вебхуки, приложения и ключи API в Pergamon.",
 	"ui.plugins.descriptions.plaid": "Просматривайте использование Plaid API, диагностику и инструменты песочницы.",
 	"ui.plugins.descriptions.posthog": "Запрашивайте данные по аналитике продукта, воронкам и экспериментам.",
 	"ui.plugins.descriptions.salesforce": "Запрашивайте записи CRM, клиентские аккаунты и воронки продаж.",
