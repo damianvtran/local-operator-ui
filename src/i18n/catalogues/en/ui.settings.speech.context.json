@@ -379,7 +379,7 @@
 		"note": "Announces which setup step the user is on out of 3.",
 		"placeholders": {
 			"current": "Current 1-based step number (1, 2, or 3).",
-			"total": "Total number of setup steps (3)."
+			"steps": "Total number of setup steps (3)."
 		}
 	},
 	"ui.settings.speech.voice_lock.walkthrough_status": {

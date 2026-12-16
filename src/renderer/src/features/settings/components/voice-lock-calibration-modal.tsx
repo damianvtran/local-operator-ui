@@ -1047,7 +1047,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 								"ui.settings.speech.voice_lock.step_progress_label",
 								{
 									current: formatNumber(stepperValue),
-									total: formatNumber(3),
+									steps: formatNumber(3),
 								},
 							)}
 							data-voice-lock-stepper=""
