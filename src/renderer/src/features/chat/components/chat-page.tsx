@@ -793,6 +793,8 @@ function SessionPanel({
 			openAskIds(askQueueView(sessionAskFrame, askOutcomes, sessionId).rows),
 		[sessionAskFrame, askOutcomes, sessionId],
 	);
+	const hasOpenAsk = useRef(false);
+	hasOpenAsk.current = sessionOpenAskIds.length > 0;
 	const askBarMode = useUiPreferencesStore((s) =>
 		sessionId ? s.askBarModeBySession[sessionId] : undefined,
 	);
@@ -2378,7 +2380,7 @@ function SessionPanel({
 		 * the same rules as the keyboard's. Nor does it enable the navigation the
 		 * success path performs - that would yank the reader out of the chat they chose.
 		 */
-		options?: { originBound?: boolean },
+		options?: { originBound?: boolean; inlineReply?: true },
 		/*
 		 * Which delivery mode the press selected, from the composer's send-key
 		 * predicate (`composer-send-key.ts`): the chord mode when the press was a
@@ -2511,6 +2513,15 @@ function SessionPanel({
 			// `effectiveGate`, so this door cannot answer a mirrored ask by index
 			// while the ask lane is live.
 			const gate = effectiveGate(canonical.frontend);
+			// An inline reply is ordinary conversation text, never an answer to a
+			// permission/Ask that arrived after the card rendered. Recheck after
+			// attachment encoding and any reconnect wait, immediately before admission.
+			const replyBlocked = () =>
+				options?.inlineReply &&
+				(hasOpenAsk.current ||
+					effectiveGate(streamRef.current.frontend) ||
+					(sessionId && useAsideStore.getState().attached[sessionId]));
+			if (replyBlocked() || (options?.inlineReply && gate)) return false;
 			if (gate && canonical.ownerEpoch && sessionId) {
 				/*
 				 * A SECRET GATE TAKES NO COMPOSER ANSWER, and this is the door that
@@ -2741,6 +2752,7 @@ function SessionPanel({
 				? useAsideStore.getState().attached[sessionId]
 				: undefined;
 			if (sessionId && aside) {
+				if (options?.inlineReply) return false;
 				if (attachments.length > 0) {
 					/*
 					 * An aside carries TEXT ONLY on the wire (the op's body is `text` and the
@@ -3023,6 +3035,7 @@ function SessionPanel({
 			 * it for real rather than pinning it by regex (M2): refusing before
 			 * resolving is the seam's own order.
 			 */
+			if (replyBlocked()) return false;
 			const evaluation = evaluateBusySend({
 				chordDelivery: delivery ?? null,
 				settings: busyDefaultQuery.data?.settings,

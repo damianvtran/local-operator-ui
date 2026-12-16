@@ -369,7 +369,10 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
-			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
+ export { InlineActionsCard } from "./src/renderer/src/features/chat/canonical/inline-ui-actions-card";
+ export { InlinePreferencesCard } from "./src/renderer/src/features/chat/canonical/inline-ui-preferences-card";
+ export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { useChatDictation, hasTranscriber, recordDictation, pendingDictationSession } from "./src/renderer/src/features/chat/use-chat-dictation";
 			export { draftDictation, dictationCost, dictationName } from "./src/renderer/src/features/chat/session-status/dictation-cost";
 			export {
@@ -420,6 +423,9 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	InlineUiProvider,
+	InlineActionsCard,
+	InlinePreferencesCard,
 	QueryClient,
 	QueryClientProvider,
 	useChatDictation,
@@ -3553,6 +3559,238 @@ async function editField(field, value) {
 		field.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
+
+// Exercise the shipped cards, their real composer, and the recorder/relay
+// seam. No direct writes into the composer or synthetic "sent" states.
+function mountReplyFixture(onSendMessage) {
+	const endpoint = React.createRef();
+	const actions = {
+		type: "actions",
+		title: "Next",
+		items: [{ label: "Plan", prompt: "/help $research" }],
+	};
+	const prefs = {
+		type: "preferences",
+		title: "Working style",
+		fields: [
+			{ kind: "text", id: "role", label: "Role" },
+			{ kind: "text", id: "notes", label: "Notes" },
+			{
+				kind: "single",
+				id: "pace",
+				label: "Pace",
+				options: ["Weekly", "Daily"],
+			},
+			{
+				kind: "multi",
+				id: "topics",
+				label: "Topics",
+				options: ["Design", "Research"],
+			},
+		],
+	};
+	const component = (props) =>
+		h(
+			React.Fragment,
+			null,
+			h(
+				InlineUiProvider,
+				{ onComposeReply: (request) => endpoint.current(request) },
+				h(InlineActionsCard, { value: actions }),
+				h(InlinePreferencesCard, { value: prefs }),
+			),
+			h(MessageInput, { ...props, inlineReplyRef: endpoint }),
+		);
+	return mountAt(A, {
+		component,
+		onSendMessage,
+		chatDictation: { available: true, sessionId: A },
+		messages: [{ id: "canonical", role: "system", timestamp: new Date(0) }],
+	}).then((frame) => ({
+		...frame,
+		query: (selector) => frame.container.querySelector(selector),
+		click: async (selector) => {
+			await act(async () => frame.container.querySelector(selector).click());
+		},
+		press: async (key) => {
+			await act(async () => {
+				frame.textarea().dispatchEvent(
+					new window.KeyboardEvent("keydown", {
+						key,
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+		},
+	}));
+}
+
+const inlinePrompt = '[data-inline-action-kind="prompt"]';
+const answerRole = '[data-inline-answer="role"]';
+const sendReply = '[data-composer-slot="b"][type="submit"]';
+
+test("inline reply: literal prompt, protected drafts, cancellation and a deliberate retry", async () => {
+	useConversationInputStore.setState(RESET);
+	const attempts = [];
+	const result = Promise.withResolvers();
+	const frame = await mountReplyFixture(async (...args) => {
+		attempts.push(args);
+		if (attempts.length === 1) return false;
+		if (attempts.length === 2) throw new Error("offline");
+		return result.promise;
+	});
+	try {
+		const field = frame.textarea();
+		await editField(field, "keep my draft");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "keep my draft");
+		assert.ok(frame.container.textContent.includes("Finish or clear"));
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await editField(field, "");
+		await frame.click(inlinePrompt);
+		assert.equal(field.value, "/help $research");
+		assert.equal(document.activeElement, field);
+		assert.equal(attempts.length, 0);
+		await frame.press("Escape");
+		assert.equal(field.value, "");
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.click(inlinePrompt);
+		await editField(field, "/help $research edited");
+		await frame.click(answerRole);
+		assert.equal(field.value, "/help $research edited");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.press("Enter");
+		assert.equal(attempts[0][0], "/help $research edited");
+		assert.deepEqual(attempts[0][1], []);
+		assert.equal(attempts[0][4], undefined);
+		assert.equal(attempts[0][6].inlineReply, true);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		assert.ok(
+			frame
+				.query('[data-inline-reply] [role="alert"]')
+				.textContent.includes("wasn't sent"),
+		);
+		await frame.click(sendReply);
+		assert.equal(field.value, "/help $research edited");
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		await frame.click(sendReply);
+		await frame.press("Enter");
+		assert.equal(attempts.length, 3);
+		assert.equal(
+			frame.query('[data-lo-inline-ui="actions"] [data-inline-dismiss]')
+				.disabled,
+			true,
+		);
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, undefined);
+		await act(async () => result.resolve(true));
+		assert.equal(frame.query(inlinePrompt).dataset.inlineActionSent, "true");
+		assert.equal(field.value, "");
+	} finally {
+		await frame.unmount();
+	}
+});
+
+test("inline reply: one main composer, dictated answers for review and one formatted Send", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("interface research")]);
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		assert.equal(frame.container.querySelectorAll("textarea").length, 1);
+		await frame.click('input[value="Daily"]');
+		await frame.click('[data-lo-inline-ui="preferences"] button[aria-pressed]');
+		await frame.click(answerRole);
+		const field = frame.textarea();
+		await startTake(frame);
+		assert.ok(
+			!frame.record("Send recording") ||
+				frame.record("Send recording").disabled,
+		);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(field.value, "interface research");
+		assert.equal(calls.length, 0);
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		await frame.click('[data-inline-answer="notes"]');
+		assert.equal(field.value, "");
+		await editField(field, "Use short examples");
+		await frame.click(answerRole);
+		assert.equal(field.value, "interface research");
+		const expected =
+			"Working style:\n- Role: interface research\n- Notes: Use short examples\n- Pace: Daily\n- Topics: Design";
+		await frame.click("[data-inline-preferences-review]");
+		assert.equal(field.value, expected);
+		assert.equal(field.readOnly, true);
+		assert.equal(calls.length, 0);
+		await frame.click(sendReply);
+		assert.deepEqual(
+			calls.map((c) => c.content),
+			[expected],
+		);
+		assert.equal(calls[0].inputMode, "mixed");
+		assert.equal(field.value, "");
+		assert.ok(frame.query('[data-inline-preferences-state="sent"]'));
+		await frame.click("[data-inline-preferences-edit]");
+		assert.equal(field.value, expected);
+		await frame.click('[data-inline-answer="notes"]');
+		await editField(field, "Sometimes");
+		await frame.press("Enter");
+		assert.deepEqual(
+			calls.map((c) => c.content),
+			[expected, expected.replace("Use short examples", "Sometimes")],
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("inline reply: guard mode, source dismissal and a late transcript cannot target a different session", async () => {
+	useConversationInputStore.setState(RESET);
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT("stale words")]);
+	const release = transcription.hold();
+	const { calls, spy } = spySends();
+	const frame = await mountReplyFixture(spy);
+	try {
+		await frame.click(inlinePrompt);
+		await frame.rerender({ awaitingAnswer: true });
+		assert.equal(frame.textarea().value, "");
+		await frame.click(inlinePrompt);
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await frame.rerender({ awaitingAnswer: false });
+		await frame.click(inlinePrompt);
+		await frame.click(
+			'[data-lo-inline-ui="preferences"] [data-inline-dismiss]',
+		);
+		assert.equal(frame.textarea().value, "/help $research");
+		await frame.click("[data-inline-reopen]");
+		await frame.click('[data-lo-inline-ui="actions"] [data-inline-dismiss]');
+		assert.equal(frame.textarea().value, "");
+		assert.ok(frame.query("[data-inline-reopen]"));
+		await frame.click(answerRole);
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls.length, 1);
+		await frame.rerender({ conversationId: B });
+		assert.equal(frame.query("[data-inline-reply]"), null);
+		await editField(frame.textarea(), "B only");
+		await act(async () => release());
+		await settle();
+		assert.equal(frame.textarea().value, "B only");
+		assert.equal(useConversationInputStore.getState().getCurrentInput(A), "");
+		assert.equal(calls.length, 0);
+	} finally {
+		release();
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
 
 for (const destination of [A, B]) {
 	test(`a delayed Insert follows its promoted draft, not another pane (${destination})`, async () => {

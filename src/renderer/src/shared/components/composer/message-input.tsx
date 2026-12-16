@@ -13,6 +13,7 @@ import {
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
 import type { SecretFillOutcome } from "@features/chat/ask-queue";
+import type { ComposeInlineReply } from "@features/chat/canonical/inline-ui-context";
 import {
 	sendAdmittedForSession,
 	sendUnsettledForSession,
@@ -250,6 +251,7 @@ import type {
 	CanonicalModel,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
+import { useInlineComposerReply } from "./inline-composer-reply";
 import {
 	attachTextareaFontLoadRefit,
 	fitGatedBox,
@@ -641,6 +643,7 @@ const EMPTY_RECORDING_PROBE: {
  * Props for the MessageInput component
  */
 export type MessageInputProps = {
+	inlineReplyRef?: React.Ref<ComposeInlineReply>;
 	/**
 	 * Sizes for the staged attachment chips, by path. Nothing in the app sets it:
 	 * the live composer's cards probe `probeFiles`, and this exists for the
@@ -698,7 +701,7 @@ export type MessageInputProps = {
 		 * chat page acts on it (`chat-page.tsx`'s `send`). Absent - and every other
 		 * caller leaves it absent - the send is the press it always was.
 		 */
-		options?: { originBound?: boolean },
+		options?: { originBound?: boolean; inlineReply?: true },
 		/**
 		 * Which delivery mode the press selects, when the press was a bound send
 		 * chord; `null` for plain Enter and for every non-key door (the Send
@@ -2111,6 +2114,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 	(
 		{
 			onSendMessage,
+			inlineReplyRef,
 			isLoading,
 			awaitingReply = false,
 			busyDefaultMode,
@@ -6101,6 +6105,77 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * note on `holdCaretOnRefusedPress`.
 		 */
 		const sendRefused = noProvider || noModel;
+		// The ordinary buffer stays pristine. Includes hydrated/restoring text
+		// that may be in the store one render before it reaches the textarea.
+		const storedInput = useConversationInputStore((s) =>
+			conversationId
+				? Boolean(
+						s.inputByConversation[conversationId]?.currentInput ||
+							s.inputByConversation[conversationId]?.pendingText,
+					)
+				: false,
+		);
+		const [finishingTake, setFinishingTake] = useState(false);
+		const inlineDictating =
+			isPreparing ||
+			isRecording ||
+			finishingTake ||
+			isTranscribing ||
+			audioBlob !== null ||
+			sendRecordingPhase !== "idle";
+		const inline = useInlineComposerReply({
+			endpoint: inlineReplyRef,
+			conversationId,
+			textareaRef,
+			available:
+				!isInputDisabled &&
+				!isHydrating &&
+				!awaitingAnswer &&
+				!secretAsk &&
+				!secretConfirm &&
+				aside === null &&
+				!storedInput &&
+				!newMessage &&
+				!attachments.length &&
+				!replies.length &&
+				!isArmed(capture) &&
+				!isTyping(capture) &&
+				!payloadsRef.current.size &&
+				!storedUnredactedChars,
+			busy:
+				sendBusy ||
+				sendRefused ||
+				draftModelUnresolved ||
+				serverOffline ||
+				composing,
+			dictating: inlineDictating,
+			send: onSendMessage,
+			scrollToBottom,
+		});
+		const visibleText = inline.active ? inline.text : newMessage;
+		const inlineSpeechBlocked = inline.review || inline.sending;
+		const handleInlineKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+			if (
+				event.key === "Escape" &&
+				!event.nativeEvent.isComposing &&
+				!isRecording &&
+				!isPreparing
+			) {
+				event.preventDefault();
+				event.stopPropagation();
+				inline.cancel();
+				return;
+			}
+			const key = sendKeyOf(
+				event.nativeEvent,
+				sendChordBindings(useUiPreferencesStore.getState().shortcutBindings),
+			);
+			if (!key) return;
+			event.preventDefault();
+			// While recording, Enter belongs to the existing insert-transcript handler.
+			if (!inlineDictating) void inline.submit(key.delivery);
+		};
+
 		/*
 		 * THE BLOCK THE LINE UNDER THE BOX STATES, before any press (D4). Wider than
 		 * `sendRefused` by one term, `serverOffline`, which is stated but does not
@@ -7318,6 +7393,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				cwdChipRef.current?.openMenu();
 			},
 			submitNow: () => {
+				if (inline.active) {
+					void inline.submit();
+					return;
+				}
 				/*
 				 * THE RETRY DOOR ANSWERS TO THE SAME GUARD AS ENTER. Retry replays this
 				 * box's text without the user typing it again, so a password left in the
@@ -7329,6 +7408,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			},
 			consumeApprovalAnswerDraft,
 			draftFailoverQuestion: (expectedConversationId) => {
+				if (inline.active) return;
 				// Recheck at press time: pane switches can reuse this ref and a masked
 				// input can have claimed the draft since the error was painted.
 				if (
@@ -7995,6 +8075,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * CURRENT text, which `useMessageInput` owns further down.
 		 */
 		const suggestionsDisabled =
+			Boolean(inline.active) ||
 			isInputDisabled ||
 			isRecording ||
 			isTranscribing ||
@@ -8019,9 +8100,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 		const fontScale = useUiPreferencesStore((state) => state.fontScale);
-		const gatedEmpty = Boolean(hostNotice?.blocksInput) && newMessage === "";
+		const gatedEmpty = Boolean(hostNotice?.blocksInput) && visibleText === "";
 		const emptyIdle =
-			newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
+			visibleText === "" && !isRecording && !isTranscribing && !isPreparing;
 		const hasMeasuredNonEmpty = useRef(false);
 		const autosizeStateRef = useRef({ emptyIdle, gatedEmpty });
 		autosizeStateRef.current = { emptyIdle, gatedEmpty };
@@ -8056,7 +8137,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (emptyIdle && !hasMeasuredNonEmpty.current) {
 				prevAutosizeRef.current = {
 					conversationId,
-					text: newMessage,
+					text: visibleText,
 					clientWidth: 0,
 					recording: isRecording,
 					transcribing: isTranscribing,
@@ -8068,7 +8149,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			}
 			const next = {
 				conversationId,
-				text: newMessage,
+				text: visibleText,
 				clientWidth: el.clientWidth,
 				recording: isRecording,
 				transcribing: isTranscribing,
@@ -8102,7 +8183,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [
 			conversationId,
 			emptyIdle,
-			newMessage,
+			visibleText,
 			textareaRef,
 			isRecording,
 			isTranscribing,
@@ -8301,6 +8382,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * what is left is the one fact the settle path needs: when the take began.
 		 */
 		const takeSeconds = useRef(new WeakMap<Blob, number>());
+		const {
+			active: inlineTarget,
+			owner: inlineOwner,
+			append: appendInline,
+		} = inline;
+		const replyTakes = useRef(
+			new WeakMap<Blob, NonNullable<typeof inlineTarget>>(),
+		);
 		type RecordingAttempt = { startedAt: number | null; seconds?: number };
 		const recordingAttemptRef = useRef<RecordingAttempt | null>(null);
 		/**
@@ -8389,6 +8478,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					setIsRecording(false);
 					return;
 				}
+				if (reason === "release" && elapsed >= MIN_DICTATION_CLIP_MS)
+					setFinishingTake(true);
 				if (reason === "abort" || elapsed < MIN_DICTATION_CLIP_MS) {
 					recorder.onstop = () => {
 						if (recorder.stream) {
@@ -8506,7 +8597,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			[settleRecordingAttempt],
 		);
 
+		// Switching session, entering an Ask or dismissing the chip revokes
+		// this take. A late result may never fall through into the ordinary draft.
+		const previousTarget = useRef(inlineTarget);
+		useLayoutEffect(() => {
+			const previous = previousTarget.current;
+			previousTarget.current = inlineTarget;
+			if (!previous || previous === inlineTarget) return;
+			handleStopRecording("abort");
+			transcriptionAbortRef.current?.abort();
+			setAudioBlob(null);
+			setDictationFailure(null);
+		}, [inlineTarget, handleStopRecording]);
 		const handleStartRecording = useCallback(async () => {
+			if (inlineSpeechBlocked || finishingTake) return;
+			const target = inlineOwner.current;
 			/*
 			 * The dictation button's own gate, beside the button's `disabled` and the
 			 * manager's own gate: this callback is ALSO the hold contract's `start`, so
@@ -8590,6 +8695,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						const completeAudioBlob = new Blob(audioChunksRef.current, {
 							type: "audio/webm",
 						});
+						setFinishingTake(false);
+						if (target) replyTakes.current.set(completeAudioBlob, target);
 						if (attempt.seconds)
 							takeSeconds.current.set(completeAudioBlob, attempt.seconds);
 						// A new take supersedes any offer to resend the last one.
@@ -8624,7 +8731,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							transcribeTakeRef.current(completeAudioBlob);
 							return;
 						}
-						setAudioBlob(completeAudioBlob);
+						if (target === inlineOwner.current) setAudioBlob(completeAudioBlob);
 					};
 
 					mediaRecorderRef.current.start();
@@ -8684,7 +8791,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					t("ui.canvas.inline_edit.dictation_is_not_available_on_this_device"),
 				);
 			}
-		}, [canEnableRecordingFeature, isInputDisabled, voiceBlocksDictation]);
+		}, [
+			canEnableRecordingFeature,
+			isInputDisabled,
+			voiceBlocksDictation,
+			inlineSpeechBlocked,
+			finishingTake,
+			inlineOwner,
+		]);
 
 		const handleConfirmRecording = useCallback(() => {
 			if (!isRecording) return;
@@ -8705,7 +8819,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * the box is what the press would have sent.
 		 */
 		const handleSendRecording = useCallback(() => {
-			if (!isRecording || sendRecordingPhase !== "idle") return;
+			if (inlineOwner.current || !isRecording || sendRecordingPhase !== "idle")
+				return;
 			// The same refusals as a plain Send, plus a send of this composer still
 			// going out: its clear would park the transcript instead of boxing it.
 			if (isInputDisabled || noProvider || noModel || sendBusy) return;
@@ -8753,6 +8868,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [
 			isRecording,
 			sendRecordingPhase,
+			inlineOwner,
 			isInputDisabled,
 			noProvider,
 			noModel,
@@ -8861,6 +8977,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const transcribeTake = useCallback(
 			async (take: Blob) => {
+				const target = replyTakes.current.get(take);
+				if (target && target !== inlineOwner.current) return;
 				/*
 				 * ONE BURST AT A TIME, bounded to this component (#1087 review round 1,
 				 * F4). Starting another send supersedes the previous controller so a
@@ -8912,6 +9030,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					);
 					// Even a successful take with no words may be priced. Publish before
 					// an armed Send Recording can dispatch (including after navigation).
+					if (
+						controller.signal.aborted ||
+						(target && target !== inlineOwner.current)
+					)
+						return;
+					if (target) {
+						if (response.result?.text)
+							appendInline(target, response.result.text);
+						else showInfoToast(emptyTranscriptionMessage());
+						setDictationFailure(null);
+						setAudioBlob(null);
+						return;
+					}
 					if (response.result && !sessionId)
 						chatDictation?.record?.(response.result);
 					if (response.result?.text) {
@@ -9076,7 +9207,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					}
 				}
 			},
-			[appendTranscriptText, endDictatedSend, chatDictation, conversationId],
+			[
+				appendTranscriptText,
+				endDictatedSend,
+				chatDictation,
+				conversationId,
+				inlineOwner,
+				appendInline,
+			],
 		);
 		/*
 		 * THE RECORDER'S DOOR TO THE TAKE (bug 2's shape (c)). An `onstop` can fire after
@@ -9205,6 +9343,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					!isInputDisabled &&
 						!isRecording &&
 						!isTranscribing &&
+						!inlineSpeechBlocked &&
 						canEnableRecordingFeature &&
 						!voiceBlocksDictation &&
 						boxOnScreenRef.current,
@@ -9225,6 +9364,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * submit path was entered.
 		 */
 		const runSubmit = (dictated = false): boolean => {
+			if (inline.active) {
+				if (!dictated) void inline.submit();
+				return !dictated;
+			}
 			/*
 			 * THE REFUSAL COMES FIRST HERE TOO (review round 1, MAJOR 2), and this is
 			 * the guard the `readOnly` attribute cannot supply: `handleSubmit` is the
@@ -10486,7 +10629,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const micControlShown =
 			isPreparing ||
-			(!isRecording && !isTranscribing && !(isLoading && currentJobId));
+			(!inlineSpeechBlocked &&
+				!isRecording &&
+				!isTranscribing &&
+				!(isLoading && currentJobId));
 
 		/*
 		 * THE CLUSTER'S ROLES (`composer-slots.ts` owns the rules and the matrix).
@@ -10504,7 +10650,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				: isPreparing
 					? "preparing"
 					: "idle";
-		const hasPayload = newMessage.trim() !== "" || attachments.length > 0;
+		const hasPayload = inline.active
+			? inline.hasPayload
+			: newMessage.trim() !== "" || attachments.length > 0;
 		const slotA = slotARole(dictationPhase, sendRecordingPhase);
 		const slotC = slotCRole(dictationPhase);
 		const slotB = slotBRole({
@@ -10512,12 +10660,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			alive: Boolean(canonicalStop?.active),
 			stopping: canonicalStop?.stopping === true,
 			hasPayload,
-			refused: isInputDisabled || sendRefused,
+			refused:
+				isInputDisabled ||
+				sendRefused ||
+				Boolean(
+					inline.active && (inlineDictating || inline.sending || serverOffline),
+				),
 			sendBusy,
 			admitted: sendAdmitted,
 			sendRecording: sendRecordingPhase,
 			// Dictated words are not sent unreviewed inside a masked capture.
-			reviewRequired: isTyping(capture),
+			reviewRequired: isTyping(capture) || Boolean(inline.active),
 		});
 		/*
 		 * Stop and its pressed face are ONE element (same key): the press flips
@@ -11406,6 +11559,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								onScrollToNewest={scrollToBottom}
 								isSmallView={isSmallView}
 							/>
+							{inline.chip}
 							{(unindexedReplies.length > 0 || attachments.length > 0) && (
 								/*
 								 * The previews carry their own bound, on a SIBLING of the popup
@@ -11577,6 +11731,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											hostNotice?.blocksInput
 												? "read-only:text-ink-muted read-only:placeholder:text-ink-muted disabled:text-ink-disabled disabled:placeholder:text-ink-disabled"
 												: "read-only:text-ink-disabled read-only:placeholder:text-ink-disabled disabled:text-ink-disabled disabled:placeholder:text-ink-disabled",
+											inline.active && "read-only:text-ink",
 										)}
 										placeholder={
 											/*
@@ -11618,48 +11773,50 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 */
 											isRecording
 												? t(COMPOSER_PLACEHOLDER.recording)
-												: composerPlaceholder({
-														unavailable,
-														secretAnswer: secretAnswerPending,
-														inputDisabled: isInputDisabled,
-														awaitingAnswer,
-														asideAttached: aside !== null,
-														sendingUnsettled: sendUnsettled || sendInFlight,
-														awaitingReply,
-														busyDefaultMode,
-														/*
-														 * The press's own window (round 1, D6): the box says the
-														 * press landed instead of re-teaching `Esc stops` under a
-														 * finger that already pressed. Read from the same object
-														 * the control is drawn from, so the two cannot disagree
-														 * about a press.
-														 */
-														stopping: canonicalStop?.stopping === true,
-														// The last reading before the invitation: nothing is in
-														// flight and the box is not refused, but no model
-														// provider is connected, so the invitation is a lie
-														// (design audit section 6).
-														noProvider,
-														/*
-														 * The host's own sentence for the invitation slot, when
-														 * it has one (the mini view's copy); every sentence
-														 * above still outranks it, and absent means the app's
-														 * own idle line.
-														 */
-														idle: placeholderOverride,
-														// The host's own words for its own states (D1/D5); absent on
-														// every chat mount, which is what keeps chat unchanged.
-														hostLine: hostNotice?.placeholder ?? null,
-														/*
-														 * Voice on in THIS conversation and not paused: the band
-														 * above says it is listening, and the box says typing is
-														 * still welcome. A paused rig hands the microphone back, so
-														 * the ordinary invitation is true again.
-														 */
-														voiceOn: voiceOnHere && !voicePaused,
-													})
+												: inline.active
+													? inline.placeholder
+													: composerPlaceholder({
+															unavailable,
+															secretAnswer: secretAnswerPending,
+															inputDisabled: isInputDisabled,
+															awaitingAnswer,
+															asideAttached: aside !== null,
+															sendingUnsettled: sendUnsettled || sendInFlight,
+															awaitingReply,
+															busyDefaultMode,
+															/*
+															 * The press's own window (round 1, D6): the box says the
+															 * press landed instead of re-teaching `Esc stops` under a
+															 * finger that already pressed. Read from the same object
+															 * the control is drawn from, so the two cannot disagree
+															 * about a press.
+															 */
+															stopping: canonicalStop?.stopping === true,
+															// The last reading before the invitation: nothing is in
+															// flight and the box is not refused, but no model
+															// provider is connected, so the invitation is a lie
+															// (design audit section 6).
+															noProvider,
+															/*
+															 * The host's own sentence for the invitation slot, when
+															 * it has one (the mini view's copy); every sentence
+															 * above still outranks it, and absent means the app's
+															 * own idle line.
+															 */
+															idle: placeholderOverride,
+															// The host's own words for its own states (D1/D5); absent on
+															// every chat mount, which is what keeps chat unchanged.
+															hostLine: hostNotice?.placeholder ?? null,
+															/*
+															 * Voice on in THIS conversation and not paused: the band
+															 * above says it is listening, and the box says typing is
+															 * still welcome. A paused rig hands the microphone back, so
+															 * the ordinary invitation is true again.
+															 */
+															voiceOn: voiceOnHere && !voicePaused,
+														})
 										}
-										value={newMessage}
+										value={visibleText}
 										/*
 										 * The IME half of the paint: the composition string is drawn by the BROWSER, is not
 										 * in the mirror, and would be invisible under `text-transparent`, so zero runs turn
@@ -11668,6 +11825,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										onCompositionStart={() => setComposing(true)}
 										onCompositionEnd={() => setComposing(false)}
 										onChange={(e) => {
+											if (inline.active) {
+												inline.change(e.target.value);
+												return;
+											}
 											/*
 											 * THE KEYBOARD TOUCHED THIS BOX (arch §4.2): the input-mode
 											 * flag behind `mixed`/`typed`. Set HERE because this
@@ -11897,6 +12058,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												sendError?.onDismiss?.();
 										}}
 										onSelect={(e) => {
+											if (inline.active) return;
 											const field = e.target as HTMLTextAreaElement;
 											/*
 											 * A CARET REPORT THAT ARRIVES BEFORE THE COMPOSER'S OWN
@@ -11989,7 +12151,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												end: e.currentTarget.selectionEnd,
 											};
 										}}
-										onKeyDown={handleComposerKeyDown}
+										onKeyDown={
+											inline.active
+												? handleInlineKeyDown
+												: handleComposerKeyDown
+										}
 										onPointerDown={() => {
 											/*
 											 * A CLICK INTO A BOX THAT CANNOT SEND lands on the reason (D4):
@@ -12033,6 +12199,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											}
 										}}
 										onDrop={(event) => {
+											if (inline.active) {
+												event.preventDefault();
+												return;
+											}
 											if (isInputDisabled) return;
 											const localDrag = draggingQuoteRef.current;
 											if (localDrag !== null) {
@@ -12076,7 +12246,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												}
 											}
 										}}
-										onPaste={handlePaste}
+										onPaste={inline.active ? undefined : handlePaste}
 										rows={1}
 										/*
 										 * READ-ONLY, NOT DISABLED, and the difference is the caret — see the
@@ -12103,7 +12273,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										 * predicate, and `aria-describedby` ties the pane's own sentence
 										 * for the state to the control for as long as it refuses.
 										 */
-										readOnly={isInputDisabled}
+										readOnly={
+											isInputDisabled || inline.review || inline.sending
+										}
 										/*
 										 * The TEXTAREA's own attribute: it reports the refusal that keeps the
 										 * box read-only, and nothing else. Round 5's U21 refusal is about
@@ -12114,7 +12286,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										 * `composer-refusal` pins exactly that.
 										 */
 										aria-disabled={isInputDisabled || undefined}
-										aria-label={t("ui.chat.composer.message")}
+										aria-label={
+											inline.active
+												? inline.title
+												: t("ui.chat.composer.message")
+										}
 										role="combobox"
 										/*
 										 * All THREE descriptions, space-separated as the attribute demands: the
@@ -12379,7 +12555,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											aria-label={t("ui.chat.composer.attach_file")}
 											data-tour-tag="chat-input-attach-file-button"
 											disabled={
-												isInputDisabled || isRecording || isTranscribing
+												Boolean(inline.active) ||
+												isInputDisabled ||
+												isRecording ||
+												isTranscribing
 											}
 										>
 											<Plus aria-hidden="true" />
@@ -12829,15 +13008,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													 * the aside in that state, which is the one thing this control exists not
 													 * to do.
 													 */
-													aside !== null && !awaitingAnswer
-														? t("ui.chat.composer.ask_aside")
-														: slotB.role === "steer"
-															? /* Stop is the same slot as Send, so while text is typed the
+													inline.preferences
+														? t(
+																"ui.chat.canonical.inline_ui.reply.send_answers",
+															)
+														: aside !== null && !awaitingAnswer
+															? t("ui.chat.composer.ask_aside")
+															: slotB.role === "steer"
+																? /* Stop is the same slot as Send, so while text is typed the
 															     pointer has no Stop: the tooltip is where Esc is said —
 															     in the host's words when it has its own (D1). */
-																(controlHints?.steer ??
-																t(steerHintKey(busyDefaultMode)))
-															: t("ui.chat.composer.send_message")
+																	(controlHints?.steer ??
+																	t(steerHintKey(busyDefaultMode)))
+																: t("ui.chat.composer.send_message")
 												}
 											>
 												<span>
@@ -12879,9 +13062,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														disabled={!slotB.enabled}
 														className="rounded-full disabled:bg-ink/8"
 														aria-label={
-															aside !== null && !awaitingAnswer
-																? t("ui.chat.composer.ask_aside")
-																: t("ui.chat.composer.send_message")
+															inline.preferences
+																? t(
+																		"ui.chat.canonical.inline_ui.reply.send_answers",
+																	)
+																: aside !== null && !awaitingAnswer
+																	? t("ui.chat.composer.ask_aside")
+																	: t("ui.chat.composer.send_message")
 														}
 													>
 														<ArrowUp aria-hidden="true" strokeWidth={2.25} />
@@ -13058,9 +13245,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * the component body; `handleComposerDragOver`'s comment carries why the
 				 * `preventDefault` there is the core of the fix.
 				 */
-				onDragOver={handleComposerDragOver}
+				onDragOver={inline.active ? undefined : handleComposerDragOver}
 				onDragLeave={handleComposerDragLeave}
-				onDrop={handleComposerDrop}
+				onDrop={
+					inline.active ? (event) => event.preventDefault() : handleComposerDrop
+				}
 			>
 				{/*
 				 * THE SPLASH: the greeting, the chips and the tip, centred in the height

@@ -1,7 +1,10 @@
+import { MessageInput } from "@shared/components/composer/message-input";
+import "../components/story-electron-shim";
 import type { Meta, StoryObj } from "@storybook/react";
 import { waitFor } from "@storybook/test";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CanonicalTranscript } from "./canonical-transcript";
+import type { ComposeInlineReply } from "./inline-ui-context";
 import {
 	EMPTY_TRANSCRIPT,
 	applyEvent,
@@ -405,6 +408,30 @@ const aidaPreferences = {
 		},
 	],
 };
+const projectPreferences = {
+	type: "preferences",
+	title: "Plan the first project",
+	description: "Choose a pace and the parts you want to review.",
+	fields: [
+		{
+			id: "pace",
+			kind: "single",
+			label: "When should I check in?",
+			options: ["Every day", "Each milestone"],
+		},
+		{
+			id: "reviews",
+			kind: "multi",
+			label: "What should I share?",
+			options: ["Designs", "Estimates", "Decisions"],
+		},
+		{
+			id: "constraints",
+			kind: "text",
+			label: "Anything I should keep in mind?",
+		},
+	],
+};
 const scenarios = {
 	catalog: [
 		sample,
@@ -452,12 +479,62 @@ const scenarios = {
 	actions: [
 		"Here are a few quick places to explore as we get your workspace tailored.\n\n",
 		aidaActions,
+		"\n\nStart with the preferences that will help me most.\n\n",
+		aidaPreferences,
+		"\n\nAnd for our first project:\n\n",
+		projectPreferences,
 	],
 	preferences: [
 		"Share a few quick details below and I will remember them across future sessions.\n\n",
 		aidaPreferences,
 	],
 };
+
+// Keep the production recorder, transcript insertion and Send path. The only
+// substitutes are the audio source, the desktop relay and message admission;
+// interacting with a story must never request access to a real microphone.
+function useStorySpeech(enabled: boolean) {
+	const [ready, setReady] = useState(false);
+	useEffect(() => {
+		if (!enabled || !navigator.mediaDevices || !window.api?.desktop) return;
+		const desktop = window.api.desktop;
+		const getMedia = navigator.mediaDevices.getUserMedia;
+		const media = desktop.media;
+		let context: AudioContext | undefined;
+		navigator.mediaDevices.getUserMedia = async () => {
+			if (context) await context.close();
+			context = new AudioContext();
+			const tone = context.createOscillator();
+			const destination = context.createMediaStreamDestination();
+			tone.connect(destination);
+			tone.start();
+			return destination.stream;
+		};
+		desktop.media = async (request, bytes) => {
+			if (
+				request.op !== "stt.transcribe" &&
+				request.op !== "transcription.create"
+			) {
+				if (media) return media(request, bytes);
+				throw new Error(
+					"Only speech is configured for the inline reply fixture",
+				);
+			}
+			return {
+				kind: "json",
+				status: 200,
+				body: { result: { text: "I research accessible software." } },
+			};
+		};
+		setReady(true);
+		return () => {
+			navigator.mediaDevices.getUserMedia = getMedia;
+			desktop.media = media;
+			void context?.close();
+		};
+	}, [enabled]);
+	return ready;
+}
 
 function Fixture({
 	scenario,
@@ -467,8 +544,10 @@ function Fixture({
 	theme: _theme,
 	glass: _glass,
 	glassCoverage: _coverage,
+	refuseFirst = false,
 }: {
 	scenario: keyof typeof scenarios;
+	refuseFirst?: boolean;
 	width?: number;
 	proseOnly?: boolean;
 	exerciseTransition?: boolean;
@@ -478,6 +557,15 @@ function Fixture({
 	glassCoverage?: "full" | "sidebars";
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const interactive =
+		scenario === "actions" ||
+		scenario === "preferences" ||
+		scenario === "prompts";
+	const replyRef = useRef<ComposeInlineReply>(null);
+	const speech = useStorySpeech(interactive);
+	const [sent, setSent] = useState<string[]>([]);
+	const [attempts, setAttempts] = useState(0);
+	const [storyId] = useState(() => `inline-story-${crypto.randomUUID()}`);
 	const storyRoot = useRef<HTMLElement>(null);
 	const [progress, setProgress] = useState<"append" | "end" | "refresh">();
 	useEffect(() => {
@@ -594,6 +682,9 @@ function Fixture({
 		// and the canvas descendant stays clear under full glass.
 		<main
 			data-glass-region="canvas-backing"
+			data-inline-attempts={attempts}
+			data-inline-sends={sent.length}
+			data-inline-last-send={sent.at(-1)}
 			data-test-phase={
 				exerciseTransition && row?.kind === "assistant"
 					? row.streaming
@@ -616,7 +707,11 @@ function Fixture({
 					starting={false}
 					loadingOlder={false}
 					onLoadOlder={async () => true}
-					onSendPrompt={async () => {}}
+					onComposeReply={
+						interactive
+							? (reply) => replyRef.current?.(reply) ?? false
+							: undefined
+					}
 					containerRef={containerRef}
 					isSmallView={width === 172}
 					status="live"
@@ -624,6 +719,29 @@ function Fixture({
 					awaitingHydration={false}
 					onReconnect={() => {}}
 				/>
+				{interactive && (
+					<MessageInput
+						conversationId={storyId}
+						messages={[
+							{ id: "canonical", role: "system", timestamp: new Date(0) },
+						]}
+						inlineReplyRef={replyRef}
+						isLoading={false}
+						autoFocus={false}
+						isSmallView={width <= 360}
+						recordingProbe={
+							speech
+								? { canUseRadientSpeech: true, speechBlock: "checking" }
+								: undefined
+						}
+						onSendMessage={(text) => {
+							setAttempts((value) => value + 1);
+							if (refuseFirst && !attempts) return false;
+							setSent((previous) => [...previous, text]);
+							return true;
+						}}
+					/>
+				)}
 			</div>
 		</main>
 	);
@@ -873,7 +991,9 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 		throw new Error("Unexpected prose spacing around the interactive header");
 	if (args.scenario === "preferences") return;
 
-	const rows = section.querySelectorAll("button");
+	const rows = section.querySelectorAll<HTMLElement>(
+		"[data-inline-action-kind]",
+	);
 	const viewport = section
 		.closest("[data-lo-canonical-transcript]")
 		?.getBoundingClientRect();
@@ -883,7 +1003,8 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 	let top = description.bottom + 8;
 	for (const row of rows) {
 		const rect = row.getBoundingClientRect();
-		const text = row.querySelector("span")?.getBoundingClientRect();
+		// The first span is the reserved keycap column for numbered prompts.
+		const leading = row.querySelector("span")?.getBoundingClientRect();
 		if (
 			rect.top !== top ||
 			rect.width < box.width ||
@@ -892,8 +1013,8 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 			row.scrollWidth > row.clientWidth ||
 			row.scrollHeight > row.clientHeight ||
 			(style.direction === "rtl"
-				? text?.right !== heading.right
-				: text?.left !== heading.left)
+				? leading?.right !== heading.right
+				: leading?.left !== heading.left)
 		)
 			throw new Error(`Misaligned or clipped action: ${row.textContent}`);
 		top = rect.bottom;
@@ -913,7 +1034,12 @@ export const ActionsNarrow: Story = {
 	play: measureInteractive,
 };
 export const PreferencesDark: Story = {
-	args: { scenario: "preferences", theme: "localOperatorDark", glass: "on" },
+	args: {
+		scenario: "preferences",
+		theme: "localOperatorDark",
+		glass: "on",
+		refuseFirst: true,
+	},
 	play: measureInteractive,
 };
 export const PreferencesLight: Story = {
@@ -921,6 +1047,6 @@ export const PreferencesLight: Story = {
 	play: measureInteractive,
 };
 export const PreferencesNarrow: Story = {
-	args: { ...PreferencesDark.args, width: 360 },
+	args: { ...PreferencesDark.args, refuseFirst: false, width: 360 },
 	play: measureInteractive,
 };
