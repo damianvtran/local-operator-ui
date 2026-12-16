@@ -8721,6 +8721,9 @@ export type MessageParams = {
 		windowLabel: string;
 	};
 	"ui.chat.session_spend.context.window_unknown": { tokens: string };
+	"ui.chat.session_spend.dictation.title": undefined;
+	"ui.chat.session_spend.dictation.trigger": { amount: string };
+	"ui.chat.session_spend.dictation.unavailable": undefined;
 	"ui.chat.session_spend.duration_explanation": undefined;
 	"ui.chat.session_spend.included_api_equivalent": undefined;
 	"ui.chat.session_spend.plan_clause": { amount: string };

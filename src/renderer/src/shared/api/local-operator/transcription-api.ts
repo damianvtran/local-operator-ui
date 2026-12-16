@@ -149,18 +149,27 @@ export const TranscriptionApi = {
 		// Multipart is rebuilt by the relay from bytes plus string fields; the
 		// renderer never assembles an authenticated request itself.
 		const fields: Record<string, string> = {};
-		if (params.model !== undefined) fields.model = params.model;
-		if (params.prompt !== undefined) fields.prompt = params.prompt;
-		if (params.response_format !== undefined)
-			fields.response_format = params.response_format;
-		if (params.temperature !== undefined)
-			fields.temperature = params.temperature.toString();
-		if (params.language !== undefined) fields.language = params.language;
-		if (params.provider !== undefined) fields.provider = params.provider;
+		if (params.composer) {
+			// Never pin a provider or retry a refusal on a different, paid path.
+			fields.composer = "true";
+			if (params.sessionId) fields.session_id = params.sessionId;
+			const seconds = params.audioDurationS;
+			if (seconds && Number.isFinite(seconds) && seconds > 0)
+				fields.audio_duration_s = String(seconds);
+		} else {
+			if (params.model !== undefined) fields.model = params.model;
+			if (params.prompt !== undefined) fields.prompt = params.prompt;
+			if (params.response_format !== undefined)
+				fields.response_format = params.response_format;
+			if (params.temperature !== undefined)
+				fields.temperature = params.temperature.toString();
+			if (params.language !== undefined) fields.language = params.language;
+			if (params.provider !== undefined) fields.provider = params.provider;
+		}
 		const bytes = new Uint8Array(await params.file.arrayBuffer());
 		const result = await desktopMedia(
 			{
-				op: "transcription.create",
+				op: params.composer ? "stt.transcribe" : "transcription.create",
 				fileName: params.file.name || "audio",
 				mimeType: params.file.type || "application/octet-stream",
 				fields,

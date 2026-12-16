@@ -1127,6 +1127,7 @@ unsafe extern "system" fn hud_wnd_proc(
             let _ = SetBkMode(hdc, TRANSPARENT);
             let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
             let mut label = to_wide("Ask or give an instruction...");
+            let label_end = label.len().saturating_sub(1); // Exclude the trailing NUL from DrawTextW.
             let mut text_rc = RECT {
                 left: 36,
                 top: 4,
@@ -1135,7 +1136,7 @@ unsafe extern "system" fn hud_wnd_proc(
             };
             let _ = DrawTextW(
                 hdc,
-                &mut label[..label.len().saturating_sub(1)],
+                &mut label[..label_end],
                 &mut text_rc,
                 if is_answer {
                     DT_LEFT | DT_WORDBREAK

@@ -1909,6 +1909,7 @@ export const COMMUNITY_OPS = [
 const desktopRequestUnion = z.discriminatedUnion("op", [
 	...communityRequestMembers,
 	z.object({ op: z.literal("capabilities") }).strict(),
+	z.object({ op: z.literal("stt.paths") }).strict(),
 	/*
 	 * THE MACHINE'S RUNTIME ROSTER, read for the straggler census a completed
 	 * server update reports (`GET /v1/desktop/runtimes`). A GET with a fixed
@@ -3046,6 +3047,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("sessions.message"),
+			// Opaque claims only. Core owns their prices and validates ownership.
+			sttReceiptIds: z.array(z.string().min(1)).optional(),
 			inlineUi: z.boolean().optional(),
 			sessionId,
 			requestId,
@@ -9434,6 +9437,7 @@ export const DESKTOP_FOREGROUND_REQUIRED_MESSAGE =
  */
 const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"capabilities",
+	"stt.paths",
 	"agent_messages.status",
 	"agent_messages.settings",
 	"agent_messages.allowlist.get",
@@ -9885,7 +9889,7 @@ export type DesktopMediaRequest =
 	| { op: "speech.create"; request: Record<string, unknown> }
 	| { op: "speech.agent"; agentId: string; request: Record<string, unknown> }
 	| {
-			op: "transcription.create";
+			op: "transcription.create" | "stt.transcribe";
 			fileName: string;
 			mimeType: string;
 			fields: Record<string, string>;
@@ -12537,6 +12541,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 					images: request.images ?? [],
 					...(request.files?.length ? { files: request.files } : {}),
 					mode: request.mode ?? "prompt",
+					...(request.sttReceiptIds?.length
+						? { stt_receipt_ids: request.sttReceiptIds }
+						: {}),
 					...(request.inlineUi === true ? { inline_ui: true } : {}),
 					/*
 					 * ABSENT, not empty, when the app has nothing to say: an older harness
@@ -14234,6 +14241,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * layer (the daemon withdrew the TTL: availability is a statement about a
 		 * credential the user may have just removed).
 		 */
+		case "stt.paths":
+			return { path: "/v1/stt/paths?composer=true", method: "GET" };
 		case "tts.paths":
 			return { path: "/v1/tts/paths", method: "GET" };
 		case "notification_sounds.list":

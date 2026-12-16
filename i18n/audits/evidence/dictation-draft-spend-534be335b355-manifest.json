@@ -1,0 +1,150 @@
+{
+	"schema": 1,
+	"date": "2026-12-15",
+	"namespace": "ui.chat.session_spend",
+	"scope": "ui.chat.session_spend.dictation.{title,trigger,unavailable} only, including English context. The other 52 keys are unchanged.",
+	"base": "484317b9b374c19112e7b1a184a42a7002af4fcf",
+	"source_state": "Working-tree catalogues and English context; hashes bind the full files.",
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.session_spend/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"prior_manifest": {
+		"path": "i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json",
+		"sha256": "5a57e26e7de3e0234a07a98915c3d00493d777c7f13a7964f35dbced9f4dd3fd"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.chat.session_spend.json",
+		"sha256": "ae58798c430ccbebaa3d55085bf9df33316221ae9ab3ac4d14bc8165128abbad"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.chat.session_spend.context.json",
+		"sha256": "5caf17bb8c35c875fa9c353f45db486cbac3d05ff550874e1a781e9c6aa6d6aa"
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "12f571d82e58",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"provenance": "Manager translation handoff; no fallback reported."
+	},
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "534be335b355",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator_session": true
+	},
+	"records": [
+		{
+			"locale": "es",
+			"instance": "534be335b355-es",
+			"record_equivalent_of": "i18n/audits/evidence/es/ui.chat.session_spend/534be335b355-es/record.json",
+			"receipt": "i18n/receipts/534be335b355-es.json",
+			"receipt_sha256": "326e362c4fb2155dc4b2c30b91ffbf676f37b3c456089a72721b0916d4f44185",
+			"target": "src/i18n/catalogues/es/ui.chat.session_spend.json",
+			"target_sha256": "016c526ab6ef660569ebd240fc96fe4d81586a2d1a7406d5a3dd5289374f06ca",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"instance": "534be335b355-fr",
+			"record_equivalent_of": "i18n/audits/evidence/fr/ui.chat.session_spend/534be335b355-fr/record.json",
+			"receipt": "i18n/receipts/534be335b355-fr.json",
+			"receipt_sha256": "603bdb416c98abe011847483289692c8e0dca42413c06e29f19648be4acf0b62",
+			"target": "src/i18n/catalogues/fr/ui.chat.session_spend.json",
+			"target_sha256": "4c34f211f89b1541fbbf3333444800cea2313ae5a3e75dec6919f053727cde8f",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"instance": "534be335b355-hi",
+			"record_equivalent_of": "i18n/audits/evidence/hi/ui.chat.session_spend/534be335b355-hi/record.json",
+			"receipt": "i18n/receipts/534be335b355-hi.json",
+			"receipt_sha256": "8dccdc2ac59a1acdff0163fd612f45990329421440d201523bb3933512c4b6f0",
+			"target": "src/i18n/catalogues/hi/ui.chat.session_spend.json",
+			"target_sha256": "b9e12867eda9407a64574980cfc7f55c39a364d29114575072796ba3c773feb2",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"instance": "534be335b355-ru",
+			"record_equivalent_of": "i18n/audits/evidence/ru/ui.chat.session_spend/534be335b355-ru/record.json",
+			"receipt": "i18n/receipts/534be335b355-ru.json",
+			"receipt_sha256": "c3bd3d364fc3205601c1680be570ee07119193dbb52b245594541513ee57e178",
+			"target": "src/i18n/catalogues/ru/ui.chat.session_spend.json",
+			"target_sha256": "e272b8d2cd5ebb2a3e3bbb8712716a4f597a4a2a884d08383966d91fedf83ed7",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"instance": "534be335b355-ur",
+			"record_equivalent_of": "i18n/audits/evidence/ur/ui.chat.session_spend/534be335b355-ur/record.json",
+			"receipt": "i18n/receipts/534be335b355-ur.json",
+			"receipt_sha256": "9fb641aad9afb7d66fd8df785830c08e3d819c37965ad2109e5d177d3bd40816",
+			"target": "src/i18n/catalogues/ur/ui.chat.session_spend.json",
+			"target_sha256": "b6bb9253141c2413267430ba558b72bcf70bace5c14c1c158c2b6722f9def1c7",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"instance": "534be335b355-vi",
+			"record_equivalent_of": "i18n/audits/evidence/vi/ui.chat.session_spend/534be335b355-vi/record.json",
+			"receipt": "i18n/receipts/534be335b355-vi.json",
+			"receipt_sha256": "f35db375435e2ddc66834f78538a217d09a0ee81f2f587881ff803b5c5a92cf3",
+			"target": "src/i18n/catalogues/vi/ui.chat.session_spend.json",
+			"target_sha256": "4ed7d77b659a805c45e9bd8946b44fc67c7c7046f256bad81489af910f12761a",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "534be335b355-zh-CN",
+			"record_equivalent_of": "i18n/audits/evidence/zh-CN/ui.chat.session_spend/534be335b355-zh-CN/record.json",
+			"receipt": "i18n/receipts/534be335b355-zh-CN.json",
+			"receipt_sha256": "ee3be7cc5b970dcd3bf0c87be9da026cf856982e5034ee4ede8c03307c9c13db",
+			"target": "src/i18n/catalogues/zh-CN/ui.chat.session_spend.json",
+			"target_sha256": "682fd809e253f8338a78b33270f3cfe3fc3df5a683205c254f017466c13207f4",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		}
+	]
+}

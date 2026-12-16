@@ -1246,6 +1246,8 @@ export type DesktopFeature =
 	 * "this backend does not serve the voicing surface" state and fires no read at
 	 * all, which is the pre-voicing behaviour rather than a degraded one.
 	 */
+	| "stt"
+	| "stt_receipts"
 	| "tts"
 	/**
 	 * NOTIFICATION SOUNDS (`features.notification_sounds`, core

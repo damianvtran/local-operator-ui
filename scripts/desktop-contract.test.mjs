@@ -2139,6 +2139,69 @@ test("a second admitted window passes the gate, and only on its own document", a
 	);
 });
 
+test("chat dictation probes and uploads on the paired plane; prompts carry only receipt IDs", async () => {
+	await requestDesktop({ op: "stt.paths" }, url, token);
+	assert.equal(seen.at(-1).path, "/v1/stt/paths?composer=true");
+	assert.equal(seen.at(-1).authorization, `Bearer ${token}`);
+	const sessionId = "123456789abc";
+	const take = {
+		op: "stt.transcribe",
+		fileName: "take.webm",
+		mimeType: "audio/webm",
+		fields: {
+			composer: "true",
+			session_id: sessionId,
+			audio_duration_s: "1.125",
+		},
+	};
+	const bytes = new Uint8Array([1, 2, 3]);
+	const count = seen.length;
+	const invalid = await requestDesktopMediaOutcome(
+		{ ...take, fields: { ...take.fields, amount_micro: "1" } },
+		bytes,
+		url,
+		token,
+	);
+	assert.equal(invalid.response.kind, "error");
+	const blocked = await requestDesktopMediaOutcome(take, bytes, url, null);
+	assert.equal(blocked.response.kind, "error");
+	assert.equal(seen.length, count);
+	const { response } = await requestDesktopMediaOutcome(
+		take,
+		bytes,
+		url,
+		token,
+	);
+	assert.equal(response.status, 200);
+	const wire = seen.at(-1);
+	assert.equal(wire.path, "/v1/stt/transcriptions");
+	assert.equal(wire.authorization, `Bearer ${token}`);
+	assert.equal(wire.method, "POST");
+	for (const [name, value] of Object.entries(take.fields))
+		assert.ok(wire.body.includes(`name="${name}"\r\n\r\n${value}\r\n`));
+	assert.match(wire.body, /filename="take.webm"/);
+	const prompt = {
+		op: "sessions.message",
+		sessionId,
+		text: "hello",
+		requestId: crypto.randomUUID(),
+	};
+	const ids = [crypto.randomUUID().replaceAll("-", "")];
+	for (const sttReceiptIds of [undefined, [], ids]) {
+		const parsed = desktopRequestSchema.parse({ ...prompt, sttReceiptIds });
+		const { body } = desktopEndpoint(parsed);
+		if (sttReceiptIds?.length) assert.deepEqual(body.stt_receipt_ids, ids);
+		else assert.ok(!("stt_receipt_ids" in body));
+	}
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			...prompt,
+			sttReceiptIds: [{ amount_micro: 1 }],
+		}).success,
+		false,
+	);
+});
+
 test("the media relay hands on ArrayBuffer-backed bytes and refuses anything else", async () => {
 	// `Blob`, which the relay builds a multipart body from, accepts only views
 	// over a plain ArrayBuffer, and the DOM typings cannot tell a SharedArrayBuffer

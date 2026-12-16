@@ -178,6 +178,7 @@ import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
 import type { Message } from "../types/message";
 import { useAskOpenPolicy } from "../use-ask-open-policy";
+import { useChatDictation } from "../use-chat-dictation";
 import { openPathInCanvas } from "../utils/open-in-canvas";
 import { AskBar } from "./asks/ask-bar";
 import { buildAskSteps } from "./asks/ask-bar-model";
@@ -1315,6 +1316,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * conversation to archive or delete, so every one of these is inert there.
 		 */
 		const capabilities = useDesktopCapabilities();
+		const chatDictation = useChatDictation(
+			agentId,
+			sessionId,
+			desktopFeatureEnabled(capabilities.data, "stt"),
+			recordingProbe,
+		);
 		// Whether to tell the user to connect a provider before they type; see
 		// `useProviderStatus` for why this is false whenever it is not KNOWN.
 		/*
@@ -3525,6 +3532,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									 */
 									onCredentialsStored={invalidateStoredCredentials}
 									recordingProbe={recordingProbe}
+									chatDictation={chatDictation}
 									isLoading={
 										canonical
 											? Boolean(canonical.admitting || canonical.starting)

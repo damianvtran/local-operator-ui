@@ -772,6 +772,10 @@ export const ALLOWED_AGENT_CATEGORIES = [
  * Based on the multipart/form-data for the /v1/transcriptions endpoint.
  */
 export type CreateTranscriptionParams = {
+	/** Only canonical chat opts in. Other editors keep the legacy endpoint. */
+	composer?: true;
+	sessionId?: string;
+	audioDurationS?: number;
 	file: File;
 	model?: string;
 	prompt?: string;
@@ -786,6 +790,9 @@ export type CreateTranscriptionParams = {
  * Matches RadientTranscriptionResponseData from the OpenAPI spec.
  */
 export type RadientTranscriptionResponseData = {
+	path?: string;
+	stt_receipt_id?: string;
+	spend?: unknown;
 	text: string;
 	provider: string;
 	status: string;
