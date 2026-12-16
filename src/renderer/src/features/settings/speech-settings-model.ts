@@ -38,6 +38,14 @@ import type {
  * descriptor they edit is one object — the cascade's own module docstring makes
  * the same point about the section being one thing rather than seven.
  */
+export {
+	DEFAULT_VOICE_LOCK_CONFIG,
+	VOICE_LOCK_SETTING_KEYS,
+	hasVoiceLockRegistrySettings,
+	voiceLockConfigFromSettings,
+} from "@shared/lib/voice-lock-dictation";
+export type { VoiceLockConfig } from "@shared/lib/voice-lock-dictation";
+
 export const SPEECH_VOICE_KEYS = [
 	"speech.voice.gender",
 	"speech.voice.tone",

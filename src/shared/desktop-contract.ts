@@ -10138,6 +10138,47 @@ export type DesktopMediaRequest =
 				| { kind: "phrase"; key: string };
 			segment: number;
 			provider?: "elevenlabs";
+	  }
+	/*
+	 * RADIENT VOICE LOCK (Stage A RFC §5.2, §10.2). Biometric enrollment,
+	 * calibration sample upload, and mic verification carry raw audio bytes and
+	 * require the managed backend bearer, so every proxy route stays on this
+	 * closed media relay rather than exposing a URL or bearer to the renderer.
+	 */
+	| { op: "voice_profile.consent" }
+	| { op: "voice_profile.list" }
+	| {
+			op: "voice_profile.create";
+			/** Exact byte slices packed into the IPC `bytes` buffer (1–2 clips). */
+			parts: Array<{ fileName: string; mimeType: string; byteLength: number }>;
+			consentAccepted: true;
+			consentVersion: string;
+			label?: string;
+			sensitivity?: "relaxed" | "standard" | "strict";
+			isDefault?: boolean;
+	  }
+	| {
+			op: "voice_profile.update";
+			profileId: string;
+			fields: {
+				label?: string;
+				sensitivity?: "relaxed" | "standard" | "strict";
+				is_default?: boolean;
+			};
+	  }
+	| { op: "voice_profile.delete"; profileId: string }
+	| {
+			op: "voice_profile.add_sample";
+			profileId: string;
+			fileName: string;
+			mimeType: string;
+	  }
+	| {
+			op: "voice_profile.test";
+			profileId: string;
+			fileName: string;
+			mimeType: string;
+			sensitivity?: "relaxed" | "standard" | "strict";
 	  };
 
 /**

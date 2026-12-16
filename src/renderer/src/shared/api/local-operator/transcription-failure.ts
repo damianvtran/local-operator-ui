@@ -25,6 +25,10 @@ import {
 	DESKTOP_REFUSAL_CODE,
 	isDesktopRefusalCode,
 } from "../../../../../shared/desktop-contract";
+import {
+	voiceLockFailureCode,
+	voiceLockFailureMessage,
+} from "../../lib/voice-lock-dictation";
 
 /**
  * A refused transcription, carrying the three things the copy and the retry
@@ -62,11 +66,24 @@ export class TranscriptionRequestError extends Error {
 	/** The pairing/link refusal this was, when the desktop plane wrote it. */
 	readonly code?: string;
 
-	constructor(status: number, detail: string, code?: string) {
+	/**
+	 * The daemon/server's structured refusal code (e.g. `isolation_unavailable`,
+	 * `personal_auth_required`, `isolation_unacknowledged`), kept separate from
+	 * the closed desktop pairing table so Voice Lock refusals render exact copy.
+	 */
+	readonly refusalCode?: string;
+
+	constructor(
+		status: number,
+		detail: string,
+		code?: string,
+		refusalCode?: string,
+	) {
 		super(detail);
 		this.name = "TranscriptionRequestError";
 		this.status = status;
 		this.code = code;
+		this.refusalCode = refusalCode;
 	}
 }
 
@@ -117,6 +134,12 @@ export class TranscriptionRequestError extends Error {
  * account up rather than to sign in again - a sign-in that would not help.
  */
 export function transcriptionFailureMessage(error: unknown): string {
+	// Voice Lock refusals (503 isolation_unavailable, 403 personal_auth_required,
+	// isolation_unacknowledged, missing/stale profile) carry dedicated actionable
+	// copy and must outrank generic 403/5xx arms so the reader is told what to fix.
+	const voiceLockMessage = voiceLockFailureMessage(error);
+	if (voiceLockMessage !== null) return voiceLockMessage;
+
 	const status =
 		error instanceof TranscriptionRequestError ? error.status : null;
 	if (status === 402) return outOfRadientCredits();
@@ -267,6 +290,9 @@ export function isTransientTranscriptionFailure(error: unknown): boolean {
 	 * here; the transport code falls through to the 5xx allow-list below.
 	 */
 	if (!(error instanceof TranscriptionRequestError)) return false;
+	// Voice Lock refusals fail closed and must never auto-retry in the background
+	// or silently fall back to an unfiltered provider (RFC §10.1 / B3).
+	if (voiceLockFailureCode(error) !== null) return false;
 	if (
 		isDesktopRefusalCode(error.code) &&
 		error.code !== DESKTOP_REFUSAL_CODE.transportFailed
@@ -389,6 +415,17 @@ export interface RetakeOffer {
 
 /** The offer for one failure. See `RetakeOffer` for the table and its reasons. */
 export function retakeOfferFor(error: unknown): RetakeOffer {
+	const voiceLockCode = voiceLockFailureCode(error);
+	if (voiceLockCode !== null) {
+		const message = transcriptionFailureMessage(error);
+		// `503 isolation_unavailable` is fail-closed: no automatic retry burst,
+		// but keep the recorded audio in the row so the user can retry manually
+		// or discard once Voice Lock recovers.
+		if (voiceLockCode === "isolation_unavailable") {
+			return { retry: true, keepRow: true, message };
+		}
+		return { retry: false, keepRow: false, message };
+	}
 	if (isTransientTranscriptionFailure(error)) {
 		return {
 			retry: true,

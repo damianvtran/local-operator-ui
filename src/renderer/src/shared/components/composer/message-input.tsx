@@ -151,10 +151,7 @@ import {
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
-import {
-	emptyTranscriptionMessage,
-	retakeOfferFor,
-} from "@shared/api/local-operator/transcription-failure";
+import { retakeOfferFor } from "@shared/api/local-operator/transcription-failure";
 import type { AgentDetails } from "@shared/api/local-operator/types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { Spinner } from "@shared/components/common/spinner";
@@ -176,6 +173,9 @@ import { useRadientSessionIssue } from "@shared/hooks/use-radient-session-issue"
 import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
 import {
 	SpeechToTextPriority,
+	getVoiceLockConfig,
+	hasHydratedVoiceLockConfig,
+	refreshPushToTalkBinding,
 	resolvePushToTalkBinding,
 	setDictationActive,
 	useSpeechToTextManager,
@@ -188,6 +188,12 @@ import {
 	speechUnavailableReason,
 } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
+import {
+	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	type VoiceLockNotice,
+	evaluateTranscriptionVoiceLock,
+	waitForWarningPaint,
+} from "@shared/lib/voice-lock-dictation";
 import { useAsideStore } from "@shared/store/aside-store";
 import {
 	SEND_FAILURE_COPY,
@@ -2500,6 +2506,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			message: string;
 			retry: boolean;
 		} | null>(null);
+		const [voiceLockNotice, setVoiceLockNotice] =
+			useState<VoiceLockNotice | null>(null);
 		const [dictationRetry, setDictationRetry] = useState(0);
 		/*
 		 * WHAT HAS ALREADY BEEN SENT, and why it is a ref rather than a dependency.
@@ -8707,7 +8715,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				let granted: MediaStream | undefined;
 				try {
 					const stream = await navigator.mediaDevices.getUserMedia({
-						audio: true,
+						audio: VOICE_LOCK_AUDIO_CONSTRAINTS,
 					});
 					/*
 					 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT (UX round 2, U6). An
@@ -8739,8 +8747,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						if (target) replyTakes.current.set(completeAudioBlob, target);
 						if (attempt.seconds)
 							takeSeconds.current.set(completeAudioBlob, attempt.seconds);
-						// A new take supersedes any offer to resend the last one.
+						// A new take supersedes any offer to resend the last one or prior Voice Lock hint.
 						setDictationFailure(null);
+						setVoiceLockNotice(null);
 						// Stop all tracks on the stream to release the microphone
 						for (const track of stream.getTracks()) {
 							track.stop();
@@ -9041,9 +9050,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					const response = await TranscriptionApi.createTranscriptionWithRetry(
 						apiConfig.baseUrl,
 						{
+							composer: true,
 							...(chatDictation
 								? {
-										composer: true,
 										sessionId,
 										audioDurationS: takeSeconds.current.get(take),
 									}
@@ -9069,27 +9078,90 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						},
 					);
 					// Even a successful take with no words may be priced. Publish before
-					// an armed Send Recording can dispatch (including after navigation).
+					// branching on Voice Lock verdict or dispatching an armed Send Recording
+					// (including after navigation) so matched and no_target_speech takes
+					// preserve #5334 dictation attribution.
+					if (response.result && !sessionId)
+						chatDictation?.record?.(response.result);
 					if (
 						controller.signal.aborted ||
 						(target && target !== inlineOwner.current)
-					)
-						return;
-					if (target) {
-						if (response.result?.text)
-							appendInline(target, response.result.text);
-						else showInfoToast(emptyTranscriptionMessage());
-						setDictationFailure(null);
-						setAudioBlob(null);
+					) {
+						endDictatedSend();
 						return;
 					}
-					if (response.result && !sessionId)
-						chatDictation?.record?.(response.result);
-					if (response.result?.text) {
-						const newText = response.result?.text || "";
+					if (!hasHydratedVoiceLockConfig()) {
+						await refreshPushToTalkBinding();
+						if (
+							controller.signal.aborted ||
+							(target && target !== inlineOwner.current)
+						) {
+							endDictatedSend();
+							return;
+						}
+					}
+					const verdict = evaluateTranscriptionVoiceLock(
+						response.result,
+						getVoiceLockConfig(),
+						"attended_composer",
+					);
+					if (verdict.kind === "reject") {
+						const armedElsewhere = dictatedSendRef.current;
+						if (
+							armedElsewhere?.intentId &&
+							(!mountedRef.current ||
+								conversationIdRef.current !== armedElsewhere.originId)
+						) {
+							dictatedSends.failAway(armedElsewhere.intentId, "transcription");
+							return;
+						}
+						endDictatedSend();
+						setVoiceLockNotice(null);
+						setDictationFailure(null);
+						setAudioBlob(null);
+						showErrorToast(verdict.message);
+						return;
+					}
+					if (verdict.kind === "insert") {
+						const newText = verdict.text;
+						if (target) {
+							if (verdict.degradedWarning !== null) {
+								if (!mountedRef.current || target !== inlineOwner.current) {
+									setDictationFailure(null);
+									setAudioBlob(null);
+									return;
+								}
+								setVoiceLockNotice({
+									kind: "warning",
+									message: verdict.degradedWarning,
+								});
+								showWarningToast(verdict.degradedWarning);
+								setDictationFailure(null);
+								setAudioBlob(null);
+								setIsTranscribingOwn(false);
+								const painted = await waitForWarningPaint(controller.signal);
+								if (
+									!painted ||
+									controller.signal.aborted ||
+									!mountedRef.current ||
+									target !== inlineOwner.current
+								) {
+									return;
+								}
+								appendInline(target, newText);
+								return;
+							}
+							if (verdict.hint !== null) {
+								setVoiceLockNotice({ kind: "info", message: verdict.hint });
+							} else {
+								setVoiceLockNotice(null);
+							}
+							appendInline(target, newText);
+							setDictationFailure(null);
+							setAudioBlob(null);
+							return;
+						}
 						const destination = sessionId ?? conversationId;
-						if (conversationIdRef.current === destination)
-							sawDictationRef.current = true;
 						const pending = dictatedSendRef.current;
 						/*
 						 * IS THIS MOUNT STILL THE ONE HOLDING THE CONVERSATION? (bug 2) Two facts,
@@ -9101,6 +9173,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							mountedRef.current &&
 							(!pending || conversationIdRef.current === pending.originId);
 						if (!alive && pending?.intentId) {
+							// Degraded unfiltered dictation must never auto-deliver unattended
+							// across a conversation switch (RFC §10.1).
+							if (verdict.degradedWarning !== null) {
+								dictatedSends.failAway(pending.intentId, "transcription");
+								return;
+							}
 							/*
 							 * THE SEND GOES HOME (the operator's report, bug 2). No append to any box
 							 * from here: `deliverAway` writes the words into the ORIGIN's draft first
@@ -9120,6 +9198,53 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									: "dictated",
 							);
 							return;
+						}
+						if (verdict.degradedWarning !== null) {
+							// Degraded unfiltered dictation is only permitted while this exact
+							// attended composer is still mounted on the origin conversation.
+							if (
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								endDictatedSend();
+								setDictationFailure(null);
+								setAudioBlob(null);
+								return;
+							}
+							// Paint the persistent warning banner FIRST on frame N (and cancel
+							// one-press auto-send) BEFORE committing unfiltered text on frame N+1.
+							endDictatedSend();
+							setVoiceLockNotice({
+								kind: "warning",
+								message: verdict.degradedWarning,
+							});
+							showWarningToast(verdict.degradedWarning);
+							setDictationFailure(null);
+							setAudioBlob(null);
+							setIsTranscribingOwn(false);
+							const painted = await waitForWarningPaint(controller.signal);
+							if (
+								!painted ||
+								controller.signal.aborted ||
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								return;
+							}
+							sawDictationRef.current = true;
+							appendTranscriptText(
+								newText,
+								Boolean(chatDictation),
+								destination,
+							);
+							return;
+						}
+						if (conversationIdRef.current === destination)
+							sawDictationRef.current = true;
+						if (verdict.hint !== null) {
+							setVoiceLockNotice({ kind: "info", message: verdict.hint });
+						} else {
+							setVoiceLockNotice(null);
 						}
 						/*
 						 * NOT `setNewMessage(newMessage + newText)`: that write reads a box
@@ -9143,15 +9268,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						}
 					} else {
 						/*
-						 * A SUCCESSFUL, EMPTY TRANSCRIPT IS SAID OUT LOUD (UX round 1, U3): the
-						 * strip used to disappear and nothing else happened, which reads as a
-						 * gesture that did not work. Info, not error - the request
-						 * succeeded; the take held no speech.
-						 *
-						 * AWAY, the sentence has to travel to the chat it happened in (bug 2):
-						 * this composer may already be gone, and an empty take it could not turn
-						 * into words is exactly the case where silence would leave the user
-						 * believing the message went.
+						 * A SUCCESSFUL, EMPTY TRANSCRIPT (including Voice Lock
+						 * `no_target_speech` and `insufficient_audio`) IS SAID OUT LOUD as
+						 * a quiet info hint, never an error toast.
 						 */
 						const armedElsewhere = dictatedSendRef.current;
 						if (
@@ -9162,7 +9281,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							dictatedSends.failAway(armedElsewhere.intentId, "transcription");
 							return;
 						}
-						showInfoToast(emptyTranscriptionMessage());
+						setVoiceLockNotice(null);
+						showInfoToast(verdict.hint);
 						endDictatedSend();
 					}
 					// The take landed: nothing is left to offer back.
@@ -12569,6 +12689,40 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									restoreFocus={() => textareaRef.current?.focus()}
 								/>
 							)}
+							{voiceLockNotice !== null &&
+								(voiceLockNotice.kind === "warning" || !isTranscribing) && (
+									<div
+										data-voice-lock-notice={voiceLockNotice.kind}
+										role={
+											voiceLockNotice.kind === "warning" ? "alert" : "status"
+										}
+										className={cn(
+											"mt-1 flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
+											voiceLockNotice.kind === "warning"
+												? "border border-warning-border bg-warning-wash text-ink"
+												: "text-ink-muted",
+										)}
+									>
+										{voiceLockNotice.kind === "warning" && (
+											<CircleAlert
+												aria-hidden="true"
+												className="size-3.5 shrink-0 text-warning"
+											/>
+										)}
+										<span className="min-w-0 flex-1">
+											{voiceLockNotice.message}
+										</span>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon-sm"
+											aria-label={t("ui.common.actions.dismiss")}
+											onClick={() => setVoiceLockNotice(null)}
+										>
+											<X aria-hidden="true" className="size-3.5" />
+										</Button>
+									</div>
+								)}
 							{dictationFailure !== null &&
 								!isTranscribing &&
 								audioBlob !== null && (

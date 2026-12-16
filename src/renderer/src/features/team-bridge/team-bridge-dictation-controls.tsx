@@ -36,29 +36,63 @@ const formatElapsed = (ms: number): string => {
 export function TeamBridgeDictationFailure({
 	dictation,
 }: { dictation: Dictation }) {
-	if (dictation.failure === null) return null;
+	const notice = dictation.voiceLockNotice;
+	if (dictation.failure === null && notice === null) return null;
 	return (
-		<div
-			data-dictation-failure=""
-			className="flex items-center gap-2 px-2 [min-height:1.5rem]"
-		>
-			<CircleAlert
-				aria-hidden="true"
-				className="size-3.5 shrink-0 text-danger"
-			/>
-			<span className="min-w-0 flex-1 text-body-sm text-ink-muted">
-				{dictation.failure}
-			</span>
-			<Button
-				type="button"
-				variant="link"
-				size="sm"
-				className="h-7 shrink-0 px-2 underline"
-				onFocus={dictation.onActionFocus}
-				onClick={dictation.retry}
-			>
-				{t("ui.common.actions.retry")}
-			</Button>
+		<div className="flex flex-col gap-1">
+			{notice !== null && (
+				<div
+					data-voice-lock-notice={notice.kind}
+					role={notice.kind === "warning" ? "alert" : "status"}
+					className={cn(
+						"flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
+						notice.kind === "warning"
+							? "border border-warning-border bg-warning-wash text-ink"
+							: "text-ink-muted",
+					)}
+				>
+					{notice.kind === "warning" && (
+						<CircleAlert
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-warning"
+						/>
+					)}
+					<span className="min-w-0 flex-1">{notice.message}</span>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label={t("ui.common.actions.dismiss")}
+						onClick={dictation.dismissVoiceLockNotice}
+					>
+						<X aria-hidden="true" className="size-3.5" />
+					</Button>
+				</div>
+			)}
+			{dictation.failure !== null && (
+				<div
+					data-dictation-failure=""
+					className="flex items-center gap-2 px-2 [min-height:1.5rem]"
+				>
+					<CircleAlert
+						aria-hidden="true"
+						className="size-3.5 shrink-0 text-danger"
+					/>
+					<span className="min-w-0 flex-1 text-body-sm text-ink-muted">
+						{dictation.failure}
+					</span>
+					<Button
+						type="button"
+						variant="link"
+						size="sm"
+						className="h-7 shrink-0 px-2 underline"
+						onFocus={dictation.onActionFocus}
+						onClick={dictation.retry}
+					>
+						{t("ui.common.actions.retry")}
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }

@@ -45,6 +45,26 @@ const id = z
 	.regex(/^[a-zA-Z0-9_-]+$/);
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+/** Stage A Voice Lock caps each enrollment/sample/test clip at 10 MiB (RFC §5.2). */
+const VOICE_PROFILE_SINGLE_MAX_BYTES = 10 * 1024 * 1024;
+/** Up to 2 enrollment clips (2 × 10 MiB) packed into one `voice_profile.create` relay call. */
+const VOICE_PROFILE_ENROLL_MAX_BYTES = 2 * VOICE_PROFILE_SINGLE_MAX_BYTES;
+const voiceLockSensitivity = z.enum(["relaxed", "standard", "strict"]);
+const voiceProfileUpdateFields = z
+	.object({
+		label: z.string().min(1).max(64).optional(),
+		sensitivity: voiceLockSensitivity.optional(),
+		is_default: z.boolean().optional(),
+	})
+	.strict()
+	.refine((fields) => Object.keys(fields).length > 0);
+const voiceProfilePartSchema = z
+	.object({
+		fileName: z.string().min(1).max(255),
+		mimeType: z.string().min(1).max(128),
+		byteLength: z.number().int().min(1).max(VOICE_PROFILE_SINGLE_MAX_BYTES),
+	})
+	.strict();
 /*
  * Team Bridge image ceilings. The upload cap is the hub's own 5 MiB request
  * bound (manager decision D3); the renderer already bounds to 1 MiB, so this is
@@ -150,8 +170,9 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			op: z.literal("stt.transcribe"),
 			fileName: z.string().min(1).max(255),
 			mimeType: z.string().min(1).max(128),
-			// Only recording facts may cross this boundary: the renderer can't
-			// select an upstream or post a price alongside its audio.
+			// Only recording facts and optional Voice Lock overrides may cross this
+			// boundary: the renderer can't select an upstream or post a price
+			// alongside its audio.
 			fields: z
 				.object({
 					composer: z.literal("true"),
@@ -161,6 +182,16 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 						.refine(
 							(value) => Number.isFinite(Number(value)) && Number(value) > 0,
 						)
+						.optional(),
+					speaker_isolation: z
+						.enum(["off", "first_speaker", "voiceprint"])
+						.optional(),
+					voice_profile_id: z.string().min(1).max(128).optional(),
+					isolation_sensitivity: z
+						.enum(["relaxed", "standard", "strict"])
+						.optional(),
+					isolation_fail_mode: z
+						.enum(["closed", "degraded_passthrough"])
 						.optional(),
 				})
 				.strict(),
@@ -544,6 +575,57 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			expectedAccountId: z.string().min(1).max(128),
 		})
 		.strict(),
+	/*
+	 * Radient Voice Lock Stage A daemon proxy ops (`/v1/stt/voice-profiles*`).
+	 * Profile IDs are shape-constrained here because main builds the path from
+	 * them; audio uploads are strictly bounded to 10 MiB per clip (2 × 10 MiB for
+	 * 2-step enrollment).
+	 */
+	z
+		.object({ op: z.literal("voice_profile.consent") })
+		.strict(),
+	z.object({ op: z.literal("voice_profile.list") }).strict(),
+	z
+		.object({
+			op: z.literal("voice_profile.create"),
+			parts: z.array(voiceProfilePartSchema).min(1).max(2),
+			consentAccepted: z.literal(true),
+			consentVersion: z.string().min(1).max(128),
+			label: z.string().min(1).max(64).optional(),
+			sensitivity: voiceLockSensitivity.optional(),
+			isDefault: z.boolean().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice_profile.update"),
+			profileId: id,
+			fields: voiceProfileUpdateFields,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice_profile.delete"),
+			profileId: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice_profile.add_sample"),
+			profileId: id,
+			fileName: z.string().min(1).max(255),
+			mimeType: z.string().min(1).max(128),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice_profile.test"),
+			profileId: id,
+			fileName: z.string().min(1).max(255),
+			mimeType: z.string().min(1).max(128),
+			sensitivity: voiceLockSensitivity.optional(),
+		})
+		.strict(),
 ]);
 
 export type DesktopMediaRequest = z.infer<typeof mediaRequestSchema>;
@@ -774,6 +856,32 @@ function endpoint(request: DesktopMediaRequest): {
 				path: `/v1/desktop/team-bridge/link-preview/artifact/${encodeURIComponent(request.id)}`,
 				method: "GET",
 			};
+		case "voice_profile.consent":
+			return { path: "/v1/stt/voice-profiles/consent", method: "GET" };
+		case "voice_profile.list":
+			return { path: "/v1/stt/voice-profiles", method: "GET" };
+		case "voice_profile.create":
+			return { path: "/v1/stt/voice-profiles", method: "POST" };
+		case "voice_profile.update":
+			return {
+				path: `/v1/stt/voice-profiles/${encodeURIComponent(request.profileId)}`,
+				method: "PATCH",
+			};
+		case "voice_profile.delete":
+			return {
+				path: `/v1/stt/voice-profiles/${encodeURIComponent(request.profileId)}`,
+				method: "DELETE",
+			};
+		case "voice_profile.add_sample":
+			return {
+				path: `/v1/stt/voice-profiles/${encodeURIComponent(request.profileId)}/samples`,
+				method: "POST",
+			};
+		case "voice_profile.test":
+			return {
+				path: `/v1/stt/voice-profiles/${encodeURIComponent(request.profileId)}/test`,
+				method: "POST",
+			};
 	}
 }
 
@@ -912,7 +1020,14 @@ export async function requestDesktopMediaOutcome(
 		};
 	}
 	const request = parsed.data;
-	if (bytes && bytes.byteLength > MAX_UPLOAD_BYTES) {
+	const uploadCap =
+		request.op === "voice_profile.create"
+			? VOICE_PROFILE_ENROLL_MAX_BYTES
+			: request.op === "voice_profile.add_sample" ||
+					request.op === "voice_profile.test"
+				? VOICE_PROFILE_SINGLE_MAX_BYTES
+				: MAX_UPLOAD_BYTES;
+	if (bytes && bytes.byteLength > uploadCap) {
 		// Never sent: refused on this side of the socket.
 		return {
 			response: {
@@ -1024,10 +1139,80 @@ export async function requestDesktopMediaOutcome(
 		request.op === "team_bridge.endpoint_avatar" ||
 		request.op === "team_bridge.link_preview.artifact" ||
 		request.op === "team_bridge.notification_avatar" ||
-		request.op === "sessions.notification_avatar"
+		request.op === "sessions.notification_avatar" ||
+		request.op === "voice_profile.consent" ||
+		request.op === "voice_profile.list" ||
+		request.op === "voice_profile.delete"
 	) {
-		// A GET carries no body; `fetch` rejects one outright.
+		// A GET/DELETE carries no body; `fetch` rejects one on GET outright.
 		body = undefined;
+	} else if (request.op === "voice_profile.update") {
+		body = JSON.stringify(request.fields);
+		contentType = "application/json";
+	} else if (request.op === "voice_profile.create") {
+		if (!bytes || bytes.byteLength === 0) {
+			return {
+				response: { status: 422, kind: "error", detail: "A file is required." },
+				answered: false,
+			};
+		}
+		const expectedBytes = request.parts.reduce(
+			(sum, part) => sum + part.byteLength,
+			0,
+		);
+		if (expectedBytes !== bytes.byteLength) {
+			return {
+				response: {
+					status: 422,
+					kind: "error",
+					detail:
+						"Voice profile audio slices do not match the uploaded payload.",
+				},
+				answered: false,
+			};
+		}
+		const form = new FormData();
+		let offset = 0;
+		for (const part of request.parts) {
+			const slice = bytes.subarray(offset, offset + part.byteLength);
+			offset += part.byteLength;
+			form.append(
+				"files",
+				new Blob([slice], { type: part.mimeType }),
+				part.fileName,
+			);
+		}
+		form.append("consent_accepted", "true");
+		form.append("consent_version", request.consentVersion);
+		if (request.label !== undefined) form.append("label", request.label);
+		if (request.sensitivity !== undefined)
+			form.append("sensitivity", request.sensitivity);
+		if (request.isDefault !== undefined)
+			form.append("is_default", request.isDefault ? "true" : "false");
+		body = form;
+	} else if (
+		request.op === "voice_profile.add_sample" ||
+		request.op === "voice_profile.test"
+	) {
+		if (!bytes || bytes.byteLength === 0) {
+			return {
+				response: { status: 422, kind: "error", detail: "A file is required." },
+				answered: false,
+			};
+		}
+		const form = new FormData();
+		form.append(
+			"file",
+			new Blob([bytes], { type: request.mimeType }),
+			request.fileName,
+		);
+		if (
+			request.op === "voice_profile.test" &&
+			request.sensitivity !== undefined
+		) {
+			form.append("sensitivity", request.sensitivity);
+		}
+		body = form;
 	} else if (
 		request.op === "team_bridge.attachment.upload" ||
 		request.op === "account.avatar.put" ||
@@ -1378,11 +1563,15 @@ export async function requestDesktopMediaOutcome(
 					const parsedError = (await response.json()) as {
 						detail?: unknown;
 						message?: unknown;
+						error?: unknown;
+						code?: unknown;
+						error_code?: unknown;
 					};
 					// The reload fence refuses media routes too; read it before the
 					// generic arms below map a bare 503 to plane-closed.
 					fence = isServeReloadFence(response.status, parsedError);
-					const raw = parsedError.detail ?? parsedError.message;
+					const raw =
+						parsedError.detail ?? parsedError.message ?? parsedError.error;
 					if (typeof raw === "string") {
 						detail = raw.slice(0, 512);
 					} else if (typeof raw === "object" && raw !== null) {
@@ -1395,8 +1584,10 @@ export async function requestDesktopMediaOutcome(
 						 */
 						const envelope = raw as {
 							code?: unknown;
+							error_code?: unknown;
 							text?: unknown;
 							message?: unknown;
+							error?: unknown;
 						};
 						const sentence =
 							typeof envelope.text === "string" && envelope.text.trim()
@@ -1404,10 +1595,14 @@ export async function requestDesktopMediaOutcome(
 								: typeof envelope.message === "string" &&
 										envelope.message.trim()
 									? envelope.message
-									: null;
+									: typeof envelope.error === "string" && envelope.error.trim()
+										? envelope.error
+										: null;
 						if (sentence !== null) detail = sentence.slice(0, 512);
 						if (typeof envelope.code === "string") {
 							declaredCode = envelope.code;
+						} else if (typeof envelope.error_code === "string") {
+							declaredCode = envelope.error_code;
 						}
 						const params = (raw as { params?: unknown }).params;
 						if (
@@ -1416,6 +1611,13 @@ export async function requestDesktopMediaOutcome(
 							!Array.isArray(params)
 						) {
 							declaredParams = scalarParams(params as Record<string, unknown>);
+						}
+					}
+					if (declaredCode === undefined) {
+						if (typeof parsedError.code === "string") {
+							declaredCode = parsedError.code;
+						} else if (typeof parsedError.error_code === "string") {
+							declaredCode = parsedError.error_code;
 						}
 					}
 				} catch {
@@ -1464,7 +1666,10 @@ export async function requestDesktopMediaOutcome(
 					 * "offline" (remote files parity, UX round 2, U2-1).
 					 */
 					...((request.op === "notification_sounds.upload" ||
-						request.op === "sessions.files.content") &&
+						request.op === "sessions.files.content" ||
+						request.op === "stt.transcribe" ||
+						request.op === "transcription.create" ||
+						request.op.startsWith("voice_profile.")) &&
 					declaredCode !== undefined
 						? {
 								refusal: {

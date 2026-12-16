@@ -6,7 +6,8 @@ import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { useDraftDictation } from "@shared/hooks/use-draft-dictation";
 import { t } from "@shared/i18n";
 import { speechUnavailableReason } from "@shared/lib/speech-gate";
-import { Check, Mic, X } from "lucide-react";
+import { cn } from "@shared/lib/utils";
+import { Check, CircleAlert, Mic, X } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type RefObject,
@@ -92,6 +93,8 @@ export function AskDictation({
 		reset,
 		confirm,
 		failure,
+		voiceLockNotice,
+		dismissVoiceLockNotice,
 		retry,
 	} = useDraftDictation({
 		id,
@@ -149,6 +152,36 @@ export function AskDictation({
 		return () => observer.disconnect();
 	}, [working]);
 
+	const noticeBanner = voiceLockNotice ? (
+		<div
+			data-voice-lock-notice={voiceLockNotice.kind}
+			role={voiceLockNotice.kind === "warning" ? "alert" : "status"}
+			className={cn(
+				"mt-1 flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
+				voiceLockNotice.kind === "warning"
+					? "border border-warning-border bg-warning-wash text-ink"
+					: "text-ink-muted",
+			)}
+		>
+			{voiceLockNotice.kind === "warning" && (
+				<CircleAlert
+					aria-hidden="true"
+					className="size-3.5 shrink-0 text-warning"
+				/>
+			)}
+			<span className="min-w-0 flex-1">{voiceLockNotice.message}</span>
+			<Button
+				type="button"
+				variant="ghost"
+				size="icon-sm"
+				aria-label={t("ui.common.actions.dismiss")}
+				onClick={dismissVoiceLockNotice}
+			>
+				<X aria-hidden="true" className="size-3.5" />
+			</Button>
+		</div>
+	) : null;
+
 	const title = !canUseRadientSpeech
 		? speechUnavailableReason("recording", speechBlock)
 		: voiceBlocked
@@ -173,6 +206,7 @@ export function AskDictation({
 						<Mic aria-hidden="true" />
 					</Button>
 				</span>
+				{noticeBanner}
 				{failure && (
 					<output className="flex flex-wrap items-center gap-1 text-body-sm text-ink-muted">
 						{failure}
@@ -200,6 +234,7 @@ export function AskDictation({
 			data-ask-dictation=""
 			className="flex min-w-0 flex-col gap-1"
 		>
+			{noticeBanner}
 			{isTranscribing ? (
 				<output className="flex items-center gap-2 px-2 text-body-sm text-ink-muted">
 					{t("ui.chat.composer.processing_audio")}
