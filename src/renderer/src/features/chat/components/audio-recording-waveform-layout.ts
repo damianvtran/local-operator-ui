@@ -1,17 +1,14 @@
 /*
  * PURE BAR-LAYOUT GEOMETRY FOR THE LIVE RECORDING WAVEFORM.
  *
- * Kept separate from the React canvas component so both fixed-bar lanes
- * (`AudioRecordingIndicator`, 120 bars across the chat composer) and
- * width-responsive inline strips (`TeamBridgeComposer`, ~5px pitch reading
- * the newest samples from a rolling history buffer) share one tested layout
- * contract without needing a DOM or AudioContext to verify edge widths.
+ * Dictation and Team Bridge draw the newest samples at different pitches.
+ * Keep their shared geometry testable without a DOM or AudioContext.
  */
 
 /** Skip painting below this CSS width so collapsed panes never draw slivers. */
 export const WAVEFORM_MIN_DRAW_WIDTH = 12;
 
-/** Default bar count in fixed-count mode (matches the chat composer lane). */
+/** Default bar count when the caller doesn't specify a pitch. */
 export const WAVEFORM_DEFAULT_BAR_COUNT = 120;
 
 /**
@@ -23,6 +20,16 @@ export const WAVEFORM_DEFAULT_BUFFER_CAPACITY = 240;
 
 /** Default fraction of each bar slot reserved for spacing (3px bar / 2px gap at 5px pitch). */
 export const WAVEFORM_DEFAULT_SPACING_RATIO = 0.4;
+
+/**
+ * Equal ink and air keep the accent legible at ~2px per bar. Retain enough
+ * history for a full 1200px canvas pane, even when the take starts narrow.
+ */
+export const DICTATION_WAVEFORM_LAYOUT = {
+	barPitch: 4,
+	spacingRatio: 0.5,
+	bufferCapacity: 300,
+} as const;
 
 /** Heights within this margin (px) of `minBarHeight` read as silence / floor. */
 export const WAVEFORM_QUIET_BAR_MARGIN = 0.5;
