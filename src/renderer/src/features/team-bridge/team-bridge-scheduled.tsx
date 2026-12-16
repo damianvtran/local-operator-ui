@@ -12,7 +12,14 @@ import {
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+	type MutableRefObject,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type {
 	TeamBridgeAttachment,
 	TeamBridgeScheduledMessage,
@@ -79,19 +86,7 @@ const FIELD =
 const attachmentIds = (rows: readonly TeamBridgeAttachment[] | undefined) =>
 	(rows ?? []).map((row) => row.id);
 
-export function TeamBridgeScheduleDialog({
-	open,
-	onOpenChange,
-	busy,
-	onSchedule,
-	initialBody,
-	initialSendAt,
-	initialAttachments,
-	accountId,
-	returnFocus,
-	unavailable = false,
-	initialVersion,
-}: {
+type TeamBridgeScheduleDialogProps = {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	busy: boolean;
@@ -122,25 +117,14 @@ export function TeamBridgeScheduleDialog({
 	 * could only 404 (agent-server #223 QA r2, Q3).
 	 */
 	unavailable?: boolean;
-}) {
-	const locale = useI18nLocale();
-	const id = useId();
-	const [value, setValue] = useState(
-		initialSendAt ? scheduledLocalInput(initialSendAt) : "",
-	);
-	const [body, setBody] = useState(initialBody ?? "");
-	const [kept, setKept] = useState<readonly TeamBridgeAttachment[]>(
-		initialAttachments ?? [],
-	);
-	const [notice, setNotice] = useState<ScheduleNotice>(null);
-	const [confirming, setConfirming] = useState<string | null>(null);
-	/*
-	 * The server row this draft was derived from. A refresh that moves the row
-	 * is rebased against it, so only this user's own deltas survive (see
-	 * `rebaseScheduledEdit`). A ref, not state: it is bookkeeping, never drawn.
-	 */
-	const base = useRef<ScheduledEditBase | null>(null);
-	const bodyField = useRef<HTMLTextAreaElement>(null);
+};
+
+/**
+ * Closed-state shell: preserves focus restoration across `open` transitions
+ * while avoiding Intl.DateTimeFormat, Radix Dialog, and form hooks while closed.
+ */
+export function TeamBridgeScheduleDialog(props: TeamBridgeScheduleDialogProps) {
+	const { open, returnFocus } = props;
 	/*
 	 * FOCUS RETURNS TO THE OPENER. This dialog is opened programmatically (the
 	 * clock, or a row's Reschedule), so Radix has no trigger to restore to and
@@ -171,6 +155,44 @@ export function TeamBridgeScheduleDialog({
 		opener.current = null;
 		if (target?.isConnected) target.focus();
 	}, [open, returnFocus]);
+	if (!open) return null;
+	return <TeamBridgeScheduleDialogOpen {...props} openerRef={opener} />;
+}
+
+function TeamBridgeScheduleDialogOpen({
+	open,
+	onOpenChange,
+	busy,
+	onSchedule,
+	initialBody,
+	initialSendAt,
+	initialAttachments,
+	accountId,
+	returnFocus,
+	unavailable = false,
+	initialVersion,
+	openerRef,
+}: TeamBridgeScheduleDialogProps & {
+	openerRef: MutableRefObject<HTMLElement | null>;
+}) {
+	const locale = useI18nLocale();
+	const id = useId();
+	const [value, setValue] = useState(
+		initialSendAt ? scheduledLocalInput(initialSendAt) : "",
+	);
+	const [body, setBody] = useState(initialBody ?? "");
+	const [kept, setKept] = useState<readonly TeamBridgeAttachment[]>(
+		initialAttachments ?? [],
+	);
+	const [notice, setNotice] = useState<ScheduleNotice>(null);
+	const [confirming, setConfirming] = useState<string | null>(null);
+	/*
+	 * The server row this draft was derived from. A refresh that moves the row
+	 * is rebased against it, so only this user's own deltas survive (see
+	 * `rebaseScheduledEdit`). A ref, not state: it is bookkeeping, never drawn.
+	 */
+	const base = useRef<ScheduledEditBase | null>(null);
+	const bodyField = useRef<HTMLTextAreaElement>(null);
 	const unchangedTime = Boolean(
 		initialSendAt && value === scheduledLocalInput(initialSendAt),
 	);
@@ -292,7 +314,10 @@ export function TeamBridgeScheduleDialog({
 	 * the action instead.
 	 */
 	const nothingLeft = notice?.kind === "conflict" && !changed;
-	const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const timezone = useMemo(
+		() => Intl.DateTimeFormat().resolvedOptions().timeZone,
+		[],
+	);
 	return (
 		<Dialog
 			open={open}
@@ -330,8 +355,8 @@ export function TeamBridgeScheduleDialog({
 				// closes it.
 				showClose={!unavailable}
 				onCloseAutoFocus={(event) => {
-					const target = returnFocus?.current ?? opener.current;
-					opener.current = null;
+					const target = returnFocus?.current ?? openerRef.current;
+					openerRef.current = null;
 					if (!target || !target.isConnected) return;
 					event.preventDefault();
 					target.focus();

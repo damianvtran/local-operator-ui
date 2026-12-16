@@ -8,6 +8,7 @@ import { cn } from "@shared/lib/utils";
 import { Blocks, Bot, CircleHelp, UserRound } from "lucide-react";
 import {
 	Fragment,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -15,7 +16,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { FC, ReactNode, RefObject } from "react";
+import type { CSSProperties, FC, ReactNode, RefObject } from "react";
 import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
@@ -274,6 +275,11 @@ export type TeamBridgeRowPresentation = {
    edit-window timer. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
+/** Hoisted style object so `memo(TeamBridgeMarkdown)` does not invalidate on every row render. */
+const PENDING_MARKDOWN_STYLE: CSSProperties & Record<`--${string}`, string> = {
+	"--md-ink": "var(--lo-ink-muted)",
+};
+
 export type TeamBridgeMessageEditContext = {
 	/** The hub's advertised window; never a client constant. */
 	windowSeconds: number;
@@ -293,7 +299,7 @@ export type TeamBridgeMessageEditContext = {
 	initialEditingId?: string;
 };
 
-export const TeamBridgeMessageList: FC<{
+type TeamBridgeMessageListProps = {
 	messages: readonly TeamBridgeMessage[];
 	/** Only the thread's reply list may opt into recovery presentation. */
 	threadRoot?: TeamBridgeMessage | null;
@@ -380,7 +386,9 @@ export const TeamBridgeMessageList: FC<{
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
 	onLoadOlder?: () => void;
-}> = ({
+};
+
+const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 	messages,
 	threadRoot,
 	labelFor,
@@ -432,7 +440,16 @@ export const TeamBridgeMessageList: FC<{
 		[messages, presentationOf],
 	);
 	const arriving = useArrivingRows(arrivalKey, identities, arrivalsEnabled);
-	const items = threadItems(messages, new Date());
+	// Key on calendar day components (zero Intl calls) so same-day renders keep
+	// the exact same `items` reference while midnight rollover recomputes labels.
+	const now = new Date();
+	const todayYear = now.getFullYear();
+	const todayMonth = now.getMonth();
+	const todayDate = now.getDate();
+	const items = useMemo(
+		() => threadItems(messages, new Date(todayYear, todayMonth, todayDate)),
+		[messages, todayYear, todayMonth, todayDate],
+	);
 	const listRef = useRef<HTMLOListElement>(null);
 	/* WINDOWING IS OFF unless the caller names the scroll root (see the prop's
 	   note). When it is on, only `range` is mounted and two spacers stand in for
@@ -680,6 +697,9 @@ export const TeamBridgeMessageList: FC<{
 		</ol>
 	);
 };
+
+export const TeamBridgeMessageList = memo(TeamBridgeMessageListImpl);
+TeamBridgeMessageList.displayName = "TeamBridgeMessageList";
 
 /*
  * The row map's output, with each message's event lines placed right after it,
@@ -1064,7 +1084,7 @@ const MessageRow: FC<{
 	local?: boolean;
 	delivery?: TeamBridgeRowPresentation["delivery"];
 	windowItem?: string;
-}> = ({ reactionContext, rowKey, local = false, ...props }) => {
+}> = memo(({ reactionContext, rowKey, local = false, ...props }) => {
 	const reactable = Boolean(reactionContext) && props.message.body !== null;
 	/* ONE COMPONENT TYPE AND ONE KEY FOR EVERY STATE OF A ROW (#1511). Keyed on the
 	   ROW identity, not the message id: an optimistic row and its server
@@ -1090,7 +1110,7 @@ const MessageRow: FC<{
 			onReply={local ? undefined : props.onReply}
 		/>
 	);
-};
+});
 
 /* Withheld reactions are never drawn: the inert state below has no account or
    tenant to write with, and `disabled` makes its toggle a no-op. */
@@ -1106,7 +1126,7 @@ const ReactableMessageRow: FC<
 		reactions: props.message.reactions,
 	});
 	return (
-		<MessageRowView
+		<MemoMessageRowView
 			{...props}
 			reactions={reactionContext ? reactions : undefined}
 		/>
@@ -1405,11 +1425,11 @@ const MessageRowView: FC<MessageRowProps> = ({
 						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
 						   not read as motion, which is what a 150 ms colour fade gives. */
 						className="team-bridge-message-body text-body-sm transition-colors duration-fast"
-						style={{
-							...(delivery?.status === "pending"
-								? { "--md-ink": "var(--lo-ink-muted)" }
-								: {}),
-						}}
+						style={
+							delivery?.status === "pending"
+								? PENDING_MARKDOWN_STYLE
+								: undefined
+						}
 						mentions={mentionRuns}
 					>
 						{text}
@@ -1792,3 +1812,5 @@ const MessageRowView: FC<MessageRowProps> = ({
 		</li>
 	);
 };
+
+const MemoMessageRowView = memo(MessageRowView);

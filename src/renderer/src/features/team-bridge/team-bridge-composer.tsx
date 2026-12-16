@@ -95,6 +95,24 @@ const FIELD_LINE_PX = 22.4;
  */
 const FIELD_MAX_HEIGHT = Math.ceil(6 * FIELD_LINE_PX + 16);
 
+/*
+ * THE SCROLL POSITION SURVIVES THE MEASURE. `height: auto` collapses the
+ * scroll range, and a collapsed range takes `scrollTop` with it - so the
+ * measure alone put the field back at its FIRST line on every keystroke.
+ * Past the cap that is the line the author is not looking at: they keep
+ * typing into a box pinned five lines above the caret.
+ */
+function measureFieldHeight(field: HTMLTextAreaElement) {
+	const held = field.scrollTop;
+	field.style.height = "auto";
+	// `scrollHeight` is an integer and the laid-out text is not, so a bare
+	// assignment can leave a sub-pixel overflow that clips the last line.
+	const needed = Math.ceil(field.scrollHeight);
+	field.style.height = `${Math.min(needed, FIELD_MAX_HEIGHT)}px`;
+	field.style.overflowY = needed > FIELD_MAX_HEIGHT ? "auto" : "hidden";
+	if (field.scrollTop !== held) field.scrollTop = held;
+}
+
 /** A stable empty array: a selector that returns a fresh `[]` re-renders forever. */
 const NO_ATTACHMENTS = [] as const;
 
@@ -325,33 +343,17 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 	useLayoutEffect(() => {
 		const field = textareaRef.current;
 		if (!field) return;
-		/*
-		 * THE SCROLL POSITION SURVIVES THE MEASURE. `height: auto` collapses the
-		 * scroll range, and a collapsed range takes `scrollTop` with it - so the
-		 * measure alone put the field back at its FIRST line on every keystroke.
-		 * Past the cap that is the line the author is not looking at: they keep
-		 * typing into a box pinned five lines above the caret. Measured at the cap
-		 * before this line existed, the first line was in view and the caret was
-		 * not.
-		 */
-		const measure = () => {
-			const held = field.scrollTop;
-			field.style.height = "auto";
-			// `scrollHeight` is an integer and the laid-out text is not, so a bare
-			// assignment can leave a sub-pixel overflow that clips the last line.
-			const needed = Math.ceil(field.scrollHeight);
-			field.style.height = `${Math.min(needed, FIELD_MAX_HEIGHT)}px`;
-			field.style.overflowY = needed > FIELD_MAX_HEIGHT ? "auto" : "hidden";
-			if (field.scrollTop !== held) field.scrollTop = held;
-		};
-		measure();
-		/*
-		 * Wrapping changes without an input event when the pane narrows. Observe
-		 * the field itself (also inside MentionField), but ignore height-only
-		 * deliveries caused by our own measurement to avoid a resize feedback loop.
-		 * A queued callback may outlive disconnect or a draft effect replacement.
-		 */
-		if (typeof ResizeObserver === "undefined") return;
+		measureFieldHeight(field);
+	}, [inputValue]);
+	/*
+	 * Wrapping changes without an input event when the pane narrows. Keep this
+	 * ResizeObserver mounted once rather than recreating it on every keystroke,
+	 * and ignore height-only deliveries caused by our own measurement to avoid
+	 * a resize feedback loop.
+	 */
+	useLayoutEffect(() => {
+		const field = textareaRef.current;
+		if (!field || typeof ResizeObserver === "undefined") return;
 		let mounted = true;
 		let width = field.getBoundingClientRect().width;
 		const observer = new ResizeObserver(() => {
@@ -359,14 +361,14 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 			const nextWidth = field.getBoundingClientRect().width;
 			if (nextWidth === width) return;
 			width = nextWidth;
-			measure();
+			measureFieldHeight(field);
 		});
 		observer.observe(field);
 		return () => {
 			mounted = false;
 			observer.disconnect();
 		};
-	}, [inputValue]);
+	}, [textareaRef]);
 
 	/*
 	 * PASTE AND DROP, ON THE BAR RATHER THAN ON AN ANCESTOR.
