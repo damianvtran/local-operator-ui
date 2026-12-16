@@ -77,7 +77,7 @@ export function useInlineCard(
 			disabled={!canReply}
 			onClick={toggle}
 			className={cn(
-				"flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md border border-hairline px-3 py-1.5 text-start text-body-sm text-ink-muted hover:bg-row-hover-surface hover:text-ink focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2 disabled:text-ink-disabled",
+				"flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md border border-hairline px-3 py-1.5 text-start text-body-sm text-ink-muted hover:bg-row-hover-surface hover:text-ink focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2! disabled:text-ink-disabled",
 			)}
 		>
 			<ChevronRight

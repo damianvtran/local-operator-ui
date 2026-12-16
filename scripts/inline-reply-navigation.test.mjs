@@ -122,6 +122,19 @@ const key = (target, digit, options = {}) => {
 };
 const click = (el) => act(() => el.click());
 
+const MARKDOWN_INLINE_BASE_RE =
+	/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]\s*\{[^}]*margin-block:\s*1\.5rem;/;
+const MARKDOWN_INLINE_INTERACTIVE_RE =
+	/\.lo-markdown\s*>\s*:is\(\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\]\)\s*\{[^}]*margin-block:\s*0\.75rem;/;
+const MARKDOWN_INLINE_FIRST_RE =
+	/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:first-child\s*\{[^}]*margin-block-start:\s*0;/;
+const MARKDOWN_INLINE_LAST_RE =
+	/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:last-child\s*\{[^}]*margin-block-end:\s*0;/;
+const MARKDOWN_INLINE_FORBIDDEN_SECTION_RE =
+	/\.lo-markdown\s*>\s*section\[data-lo-inline-ui\]\s*\{/;
+const GLASS_HAIRLINE_COMPENSATION_RE =
+	/html\[data-glass~="canvas"\]\s*:is\([^}]*?\[data-glass-region="canvas"\][^}]*?\[data-glass-region="canvas-content"\][^}]*?\[data-glass-region="canvas-backing"\][^}]*?\[data-glass-region="panel"\][^}]*?\)\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\]\s*\),\s*html\[data-glass~="pane"\]\s*\[data-glass-region="pane"\]\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\]\s*\)\s*\{\s*--color-hairline:\s*color-mix\(\s*in srgb,\s*var\(--lo-ink\)\s*calc\(var\(--lo-glass-control-mix\)\s*\*\s*50%\),\s*var\(--lo-hairline\)\s*\);\s*\}/;
+
 // Render the real provider, widgets and navigator. Only scroll geometry and
 // the row-window reveal are supplied by the test instead of the desktop host.
 function pane(t, records) {
@@ -425,22 +438,81 @@ test("next/previous wrap and reveal the exact widget, including equal offsets in
 });
 
 test("interactive cards share the transparent hairline frame and collapsed spacing while data figures stay unframed", (t) => {
-	const bar = { type: "bar", title: "Regional sales", data: [["North", 7]] };
-	const table = {
-		type: "table",
-		title: "Exact totals",
-		columns: ["Region", "Count"],
-		rows: [["North", "7"]],
-	};
-	const p = pane(t, [row("cards", actions, preferences, bar, table)]);
+	const dataFigures = [
+		{ type: "bar", title: "Regional sales", data: [["North", 7]] },
+		{
+			type: "line",
+			title: "Daily trend",
+			data: [
+				["Mon", 3],
+				["Tue", 5],
+			],
+		},
+		{
+			type: "histogram",
+			title: "Latency buckets",
+			data: [
+				["0-10ms", 4],
+				["10-20ms", 9],
+			],
+		},
+		{
+			type: "pie",
+			title: "Traffic share",
+			data: [
+				["Direct", 6],
+				["Search", 4],
+			],
+		},
+		{
+			type: "scatter",
+			title: "Latency vs load",
+			xLabel: "Load",
+			yLabel: "Latency",
+			data: [
+				[1, 2],
+				[3, 4],
+			],
+		},
+		{
+			type: "series",
+			title: "Quarterly",
+			mode: "grouped",
+			labels: ["Q1", "Q2"],
+			series: [
+				{ label: "A", values: [4, 7] },
+				{ label: "B", values: [2, 5] },
+			],
+		},
+		{
+			type: "heatmap",
+			title: "Activity",
+			columns: ["Mon", "Tue"],
+			rowLabels: ["AM", "PM"],
+			rows: [
+				[1, 2],
+				[3, 4],
+			],
+		},
+		{
+			type: "table",
+			title: "Exact totals",
+			columns: ["Region", "Count"],
+			rows: [["North", "7"]],
+		},
+		{
+			type: "spreadsheet",
+			title: "Budget",
+			columns: ["Item", "Cost"],
+			rows: [["Hosting", 42]],
+		},
+	];
+	const p = pane(t, [row("cards", actions, preferences, ...dataFigures)]);
 
-	const actionsCard = p.query('section[data-lo-inline-ui="actions"]');
-	const prefsCard = p.query('section[data-lo-inline-ui="preferences"]');
-	assert.ok(actionsCard);
-	assert.ok(prefsCard);
-	for (const card of [actionsCard, prefsCard]) {
+	const assertTransparentFrame = (card, expectedTokens) => {
+		assert.ok(card);
 		assert.equal(card.hasAttribute("data-glass-panel"), false);
-		for (const token of ["rounded-md", "border", "border-hairline"]) {
+		for (const token of expectedTokens) {
 			assert.ok(
 				card.classList.contains(token),
 				`Expected ${card.dataset.loInlineUi} card to wear ${token}`,
@@ -453,11 +525,24 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 				`Expected ${card.dataset.loInlineUi} card root not to wear ${forbidden}`,
 			);
 		}
-	}
-	assert.ok(actionsCard.classList.contains("px-3"));
-	assert.ok(actionsCard.classList.contains("pt-3"));
-	assert.ok(actionsCard.classList.contains("pb-1"));
-	assert.ok(prefsCard.classList.contains("p-3"));
+	};
+
+	const actionsCard = p.query('section[data-lo-inline-ui="actions"]');
+	const prefsCard = p.query('section[data-lo-inline-ui="preferences"]');
+	assertTransparentFrame(actionsCard, [
+		"rounded-md",
+		"border",
+		"border-hairline",
+		"px-3",
+		"pt-3",
+		"pb-1",
+	]);
+	assertTransparentFrame(prefsCard, [
+		"rounded-md",
+		"border",
+		"border-hairline",
+		"p-3",
+	]);
 
 	for (const chip of [
 		prefsCard.querySelector("label"),
@@ -482,7 +567,8 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 		},
 	});
 
-	// Dismissing either card renders the framed reopen bar with its inline-ui type.
+	// Dismissing either card renders the framed reopen bar with its inline-ui type
+	// and an !important inset focus ring that beats the unlayered 2px outward reset.
 	for (const type of ["actions", "preferences"]) {
 		click(
 			p.query(`section[data-lo-inline-ui="${type}"] [data-inline-dismiss]`),
@@ -497,6 +583,7 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 			"border-hairline",
 			"px-3",
 			"py-1.5",
+			"focus-visible:-outline-offset-2!",
 		]) {
 			assert.ok(
 				reopen.classList.contains(token),
@@ -505,8 +592,45 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 		}
 	}
 
-	// Data figures remain unframed; spacing alone sets them off from prose.
-	for (const figureType of ["bar", "table"]) {
+	// Reopen preferences and verify disabled (read-only) and submitted states
+	// keep the transparent hairline frame.
+	click(p.query('button[data-inline-reopen][data-lo-inline-ui="preferences"]'));
+	p.mount({ onComposeReply: undefined });
+	const disabledPrefs = p.query('section[data-lo-inline-ui="preferences"]');
+	assert.equal(
+		disabledPrefs.querySelector("[data-inline-preferences-review]").disabled,
+		true,
+	);
+	assertTransparentFrame(disabledPrefs, [
+		"rounded-md",
+		"border",
+		"border-hairline",
+		"p-3",
+	]);
+
+	p.mount({
+		onComposeReply: (next) => {
+			p.staged.push(next);
+			return true;
+		},
+	});
+	const activePrefs = p.query('section[data-lo-inline-ui="preferences"]');
+	click(activePrefs.querySelector("input"));
+	click(activePrefs.querySelector("[data-inline-preferences-review]"));
+	const stagedPrefs = p.staged.at(-1);
+	assert.equal(stagedPrefs.kind, "preferences");
+	act(() => stagedPrefs.sheet.setState({ sent: true }));
+	const submittedPrefs = p.query('section[data-lo-inline-ui="preferences"]');
+	assert.equal(submittedPrefs.dataset.inlinePreferencesState, "sent");
+	assertTransparentFrame(submittedPrefs, [
+		"rounded-md",
+		"border",
+		"border-hairline",
+		"p-3",
+	]);
+
+	// All 9 data figures remain unframed; spacing alone sets them off from prose.
+	for (const { type: figureType } of dataFigures) {
 		const figure = p.query(`figure[data-lo-inline-ui="${figureType}"]`);
 		assert.ok(figure, `Expected figure for ${figureType}`);
 		for (const forbidden of [
@@ -530,22 +654,11 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 		`${src}/features/chat/components/markdown.css`,
 		"utf8",
 	);
-	const baseRule =
-		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]\s*\{[^}]*margin-block:\s*1\.5rem;/;
-	const interactiveRule =
-		/\.lo-markdown\s*>\s*:is\(\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\]\)\s*\{[^}]*margin-block:\s*0\.75rem;/;
-	const firstRule =
-		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:first-child\s*\{[^}]*margin-block-start:\s*0;/;
-	const lastRule =
-		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:last-child\s*\{[^}]*margin-block-end:\s*0;/;
-	assert.doesNotMatch(
-		css,
-		/\.lo-markdown\s*>\s*section\[data-lo-inline-ui\]\s*\{/,
-	);
-	const baseMatch = css.match(baseRule);
-	const interactiveMatch = css.match(interactiveRule);
-	const firstMatch = css.match(firstRule);
-	const lastMatch = css.match(lastRule);
+	assert.doesNotMatch(css, MARKDOWN_INLINE_FORBIDDEN_SECTION_RE);
+	const baseMatch = css.match(MARKDOWN_INLINE_BASE_RE);
+	const interactiveMatch = css.match(MARKDOWN_INLINE_INTERACTIVE_RE);
+	const firstMatch = css.match(MARKDOWN_INLINE_FIRST_RE);
+	const lastMatch = css.match(MARKDOWN_INLINE_LAST_RE);
 	assert.ok(baseMatch, "Expected base inline-ui margin-block: 1.5rem rule");
 	assert.ok(
 		interactiveMatch,
@@ -556,4 +669,13 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 	assert.ok(baseMatch.index < interactiveMatch.index);
 	assert.ok(interactiveMatch.index < firstMatch.index);
 	assert.ok(interactiveMatch.index < lastMatch.index);
+
+	// Glass canvas/pane hairline compensation keeps framed inline cards and
+	// todos legible on translucent glass without changing `glass: off`.
+	const indexCss = readFileSync(`${src}/styles/index.css`, "utf8");
+	assert.match(
+		indexCss,
+		GLASS_HAIRLINE_COMPENSATION_RE,
+		"Expected glass canvas/pane --color-hairline compensation rule targeting actions, preferences, and inline todos at 50% of --lo-glass-control-mix",
+	);
 });

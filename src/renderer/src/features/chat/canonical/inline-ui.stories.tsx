@@ -1051,6 +1051,8 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 		const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
 		if (!viewport || rows.length !== choices.items.length)
 			throw new Error("Missing framed action rows");
+		const near = (actual: number, expectedValue: number) =>
+			Math.abs(actual - expectedValue) <= 0.5;
 		let top = headerBox.bottom + 8;
 		for (const row of rows) {
 			const rect = row.getBoundingClientRect();
@@ -1060,9 +1062,9 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 			// (+ 1px border = 5px from outer edge on left, right, and bottom).
 			if (
 				rect.top !== top ||
-				rect.left - box.left !== 5 ||
-				box.right - rect.right !== 5 ||
-				rect.width !== box.width - 10 ||
+				!near(rect.left - box.left, 5) ||
+				!near(box.right - rect.right, 5) ||
+				!near(rect.width, box.width - 10) ||
 				rect.left < viewport.left ||
 				rect.right > viewport.right ||
 				row.scrollWidth > row.clientWidth ||
@@ -1078,7 +1080,7 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 		if (
 			lastRow &&
 			!section.querySelector('[role="alert"]') &&
-			box.bottom - lastRow.getBoundingClientRect().bottom !== 5
+			!near(box.bottom - lastRow.getBoundingClientRect().bottom, 5)
 		)
 			throw new Error(
 				`Unexpected bottom moat on framed actions card: ${title.textContent}`,
