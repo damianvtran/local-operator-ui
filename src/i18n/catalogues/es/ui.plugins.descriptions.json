@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "Busca páginas, bases de datos y wikis de equipo.",
 	"ui.plugins.descriptions.pagerduty": "Inspecciona incidentes, horarios y alertas de guardia de PagerDuty.",
 	"ui.plugins.descriptions.paypal": "Consulta transacciones, facturas y pedidos de PayPal.",
+	"ui.plugins.descriptions.pergamon": "Consulta conjuntos de datos, versiones, webhooks, aplicaciones y claves de API en Pergamon.",
 	"ui.plugins.descriptions.plaid": "Inspecciona el uso de la API de Plaid, diagnósticos y herramientas de sandbox.",
 	"ui.plugins.descriptions.posthog": "Consulta analítica de producto, embudos y experimentos.",
 	"ui.plugins.descriptions.salesforce": "Consulta registros de CRM, cuentas y pipelines de ventas.",

@@ -2978,8 +2978,8 @@ test("direct sign-in starts browser OAuth immediately without a modal, and falls
 	assert.equal(byText("Continue in browser", fallback), undefined);
 });
 
-test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, installs, and Aida setup drafts", async (t) => {
-	assert.equal(newCuratedCatalogue.length, 30);
+test("all 31 newly added curated plugins resolve descriptions, aliases, hosts, installs, and Aida setup drafts", async (t) => {
+	assert.equal(newCuratedCatalogue.length, 31);
 	const hostChecks = [
 		["mcp.cloudflare.com/mcp", "cloudflare"],
 		["workers.mcp.cloudflare.com/mcp", "cloudflare"],
@@ -3017,6 +3017,9 @@ test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, i
 		["mcp.pagerduty.com/mcp", "pagerduty"],
 		["mcp.eu.pagerduty.com/mcp", "pagerduty"],
 		["mcp.amplitude.com/mcp", "amplitude"],
+		["mcp.pergamonhq.com/mcp", "pergamon"],
+		["mcp.pergamonhq.com/mcp/readonly", "pergamon"],
+		["mcp.qa.pergamonhq.com/mcp", "pergamon"],
 	];
 	for (const [host, expectedId] of hostChecks) {
 		const matched = pluginDirectory(expandedCatalogue, [
@@ -3059,6 +3062,14 @@ test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, i
 	);
 	await enterQuery("dd logs metrics");
 	assert.deepEqual(ids(), ["datadog"]);
+	await enterQuery("public records");
+	assert.deepEqual(ids(), ["pergamon"]);
+	await click(byText("Install", row("pergamon")));
+	await settle(() =>
+		requests.some(
+			({ op, id }) => op === "plugins.install" && id === "pergamon",
+		),
+	);
 	await enterQuery("");
 
 	// All 10 new provider_setup plugins expose Set up with Aida and stage drafts.
@@ -3582,7 +3593,7 @@ test("every curated desktop plugin description is concise, single-sentence, and 
 	const entries = Object.entries(bundledCatalogues.en).filter(([key]) =>
 		key.startsWith("ui.plugins.descriptions."),
 	);
-	assert.equal(entries.length, 45);
+	assert.equal(entries.length, 46);
 	for (const [key, value] of entries) {
 		assert.equal(typeof value, "string", key);
 		const trimmed = value.trim();
@@ -3606,4 +3617,86 @@ test("every curated desktop plugin description is concise, single-sentence, and 
 			`${key}: placeholder documentation prefix`,
 		);
 	}
+});
+
+test("Pergamon renders distinct packaged light/dark logos and groups official prod/QA endpoints only", async (t) => {
+	const provider = (server) =>
+		pluginDirectory(expandedCatalogue, [server]).find(
+			(entry) => entry.servers?.length,
+		)?.plugin.id;
+
+	for (const server of [
+		remote("pergamon", "https://mcp.pergamonhq.com/mcp"),
+		remote("pergamon-readonly", "https://mcp.pergamonhq.com/mcp/readonly"),
+		remote("pergamon-qa", "https://mcp.qa.pergamonhq.com/mcp"),
+		remote("custom-alias", "https://mcp.qa.pergamonhq.com/mcp"),
+		local("pergamon"),
+		local("Pergamon_QA"),
+		local("pergamon-mcp"),
+	]) {
+		assert.equal(
+			provider(server),
+			"pergamon",
+			server.endpoint.url ?? server.name,
+		);
+	}
+	for (const server of [
+		local("pergamon-private"),
+		remote("pergamon", "https://mcp.pergamonhq.com.invalid/mcp"),
+		remote("pergamon", "https://mcp.linear.app/mcp"),
+		remote("pergamon", "http://mcp.pergamonhq.com/mcp"),
+		remote("pergamon", "https://user@mcp.pergamonhq.com/mcp"),
+	]) {
+		assert.equal(
+			provider(server),
+			undefined,
+			server.endpoint.url ?? server.name,
+		);
+	}
+
+	const expectedFiles = ["pergamon-on-light.png", "pergamon-on-dark.png"];
+	const expectedDigests = [
+		"2eb20eca465d24df1e78e3758b666fc8589d3f0922910c9fc694d3ec4898522c",
+		"d3ce7739dbb02baebe9eca1da9207329a23ed89979a41d32d9cba7f962efd07a",
+	];
+	await mount(t, { rows: expandedCatalogue });
+	const initialTheme = useUiPreferencesStore.getState().themeName;
+	t.after(() => useUiPreferencesStore.getState().setTheme(initialTheme));
+	await settle(() => row("pergamon"));
+
+	for (const [index, theme] of [
+		"localOperatorLight",
+		"localOperatorDark",
+	].entries()) {
+		await act(async () => useUiPreferencesStore.getState().setTheme(theme));
+		const tile = row("pergamon");
+		assertDiscoveryOnly(tile);
+		const slot = mark(tile);
+		const img = slot.querySelector("img");
+		assert.ok(img, `pergamon/${theme}: missing image`);
+		const png = readFileSync(
+			new URL(
+				`../src/renderer/src/assets/plugin-logos/${expectedFiles[index]}`,
+				import.meta.url,
+			),
+		);
+		assert.equal(
+			png.subarray(0, 8).toString("hex"),
+			"89504e470d0a1a0a",
+			expectedFiles[index],
+		);
+		assert.equal(
+			createHash("sha256").update(png).digest("hex"),
+			expectedDigests[index],
+			theme,
+		);
+		assert.equal(
+			img.getAttribute("src"),
+			`data:image/png;base64,${png.toString("base64")}`,
+			`pergamon/${theme}: expected ${expectedFiles[index]}`,
+		);
+		assert.equal(img.width, 24);
+		assert.equal(img.height, 24);
+	}
+	assert.notEqual(expectedDigests[0], expectedDigests[1]);
 });

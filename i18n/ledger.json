@@ -15880,8 +15880,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "c10716bc5e49961fa964292abde6c43357ae5d2c8a28c037c7c9268973f35015",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "3fe53ca047987c70791a78893a5518e3005905bee8460693b64b51de432848bf",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -15891,20 +15891,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-es",
+					"instance": "a718a5ed10a4-pergamon-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-es.json",
-					"receipt_sha256": "cd930b66dae014fcc1b7af15f606a3dfc135bc70defb15e12cdc0a7a86fff632",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-es.json",
+					"receipt_sha256": "8f967f3bb4b813a46159fe05ab5e4f94676952d79fbdc9f4649e4e098408e2c4",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean neutral Spanish tú imperative with verbatim Pergamon/API and repo-aligned terminology (versiones, claves de API)."
 				}
 			],
 			"status": "audited",
@@ -15970,6 +15970,30 @@
 							"receipt_sha256": "27ddf7651647b0fc2e3619021a0bd1c902050d651109a98b12f3837ba1f52f8f",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "c10716bc5e49961fa964292abde6c43357ae5d2c8a28c037c7c9268973f35015",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-es.json",
+							"receipt_sha256": "cd930b66dae014fcc1b7af15f606a3dfc135bc70defb15e12cdc0a7a86fff632",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -38089,8 +38113,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "f3eb3166af5e8cd4ff435000f3cdc4452a3ff8ee29769c0504717d5e6c6aea84",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "5fce9e117609fa2743cfda6bc3a348c7fb0b4d41c100bcc6e76f4fd71902795a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -38100,20 +38124,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-fr",
+					"instance": "a718a5ed10a4-pergamon-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-fr.json",
-					"receipt_sha256": "61cff0e25a36209e8eca44a1f0234d079a458ee2fd600566d74e5c1b0a6e18d8",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-fr.json",
+					"receipt_sha256": "ca6546e37bba9dfa61662724b36e685c0189729d961c6f88344d4152cf4ba233",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean French vous imperative with verbatim Pergamon/API and repo-aligned terminology (jeux de données, versions, clés API)."
 				}
 			],
 			"status": "audited",
@@ -38179,6 +38203,30 @@
 							"receipt_sha256": "be490887a2219ecac63ee096bb7eee5258d0119da78e44dc8e38cfe7a20be28f",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "f3eb3166af5e8cd4ff435000f3cdc4452a3ff8ee29769c0504717d5e6c6aea84",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-fr.json",
+							"receipt_sha256": "61cff0e25a36209e8eca44a1f0234d079a458ee2fd600566d74e5c1b0a6e18d8",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -60327,8 +60375,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "9dbf9dc494ef00f4cfbcbc4a4785cae04b37781cb27ecdb1968ce7bffb4d6fc4",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "a695f9467c47055b0103e2a0f5e5a4927781daf011c8c70c38e421d0380eb1f7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -60338,20 +60386,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-hi",
+					"instance": "a718a5ed10a4-pergamon-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-hi.json",
-					"receipt_sha256": "f3c155f26e415ae82ae56507a6430281b7300324609551221ad707ca692e4b99",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-hi.json",
+					"receipt_sha256": "1c36feeb85a65858a48f3491331f81ea826bf54b5ba04e91984b452ff562862e",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean polite Hindi imperative with verbatim Pergamon/API, preserved nukta (रिलीज़), accurate oblique plural (API कुंजियों पर), and danda."
 				}
 			],
 			"status": "audited",
@@ -60417,6 +60465,30 @@
 							"receipt_sha256": "e23b2df0c7cb417829ceca5c46202c67e8342bd2a365d4f2fb5fe17218d114af",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "9dbf9dc494ef00f4cfbcbc4a4785cae04b37781cb27ecdb1968ce7bffb4d6fc4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-hi.json",
+							"receipt_sha256": "f3c155f26e415ae82ae56507a6430281b7300324609551221ad707ca692e4b99",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -82197,8 +82269,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "d30d0d7104186f0d82b80997d0a4e4b873e338773bbce5e2e9348cd73cde8204",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "bb05371d2908af42971dbcda9522255f3a4efd8647af19108ba84d2a9e9e544c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -82208,20 +82280,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-ru",
+					"instance": "a718a5ed10a4-pergamon-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ru.json",
-					"receipt_sha256": "e912cefd80d432b8a9b18cb229bbbb702575f81d31751145c6da98c9af6cdc28",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-ru.json",
+					"receipt_sha256": "2d1db60d5c6f6f8515b006b77c069b77d4101f565d87bb0a5a303422a22c5525",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean Russian вы imperative with verbatim undeclined Pergamon/API and repo-aligned terminology (наборы данных, выпуски, вебхуки, ключи API)."
 				}
 			],
 			"status": "audited",
@@ -82287,6 +82359,30 @@
 							"receipt_sha256": "8bd12f3c233ade33cb6a560ba7d01162b946660e94f34974143bb3ce7e7dce1c",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "d30d0d7104186f0d82b80997d0a4e4b873e338773bbce5e2e9348cd73cde8204",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ru.json",
+							"receipt_sha256": "e912cefd80d432b8a9b18cb229bbbb702575f81d31751145c6da98c9af6cdc28",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -104224,8 +104320,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "23dcae0a4f5911445a53f5c966813b3803bfdbb6d2812fb48d8c6f76b20c4926",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "cb0c18f32c3835a886711737b2728cc15ccc2e7a373cb1a7a6e037b11d515717",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -104235,20 +104331,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-ur",
+					"instance": "a718a5ed10a4-pergamon-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ur.json",
-					"receipt_sha256": "30f213fa6c9427318241bcdfd58584f1b553f5c751a62ccdd214d1f8cb023409",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-ur.json",
+					"receipt_sha256": "00096150dce1cd0d4b12ec73b0329cbd89f599884abc22108d510f54acc38f4e",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean respectful Urdu آپ copy leading with strong RTL (dir=auto safe), verbatim Pergamon/API, native Urdu punctuation, and fribidi-verified order."
 				}
 			],
 			"status": "audited",
@@ -104314,6 +104410,30 @@
 							"receipt_sha256": "93f7824f7ebf7ecc0f1ff60d2b8b51b8e0062d59839e2e53760c86555404cf66",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "23dcae0a4f5911445a53f5c966813b3803bfdbb6d2812fb48d8c6f76b20c4926",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-ur.json",
+							"receipt_sha256": "30f213fa6c9427318241bcdfd58584f1b553f5c751a62ccdd214d1f8cb023409",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -126453,8 +126573,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "810077347dce4dedbcadc6b95ca458d0c1587f1cb2e583ab5e31519fb69370c1",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "32a59211e6baa0403134f9ba6327dc3015b73695cdc06459b7cfeec43784db21",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -126464,20 +126584,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-vi",
+					"instance": "a718a5ed10a4-pergamon-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-vi.json",
-					"receipt_sha256": "e632a8f391a656ce3e3038d2088573a39045c2a44340aa05d52cb38e30071f26",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-vi.json",
+					"receipt_sha256": "ae958b83aa105adcdcded516d40eeaa800433020b8bc6f156d63d2eb91f0c76c",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean pronoun-dropped Vietnamese imperative with verbatim Pergamon/API, repo-aligned terminology, and vi.md first-vowel oa orthography (khóa)."
 				}
 			],
 			"status": "audited",
@@ -126543,6 +126663,30 @@
 							"receipt_sha256": "aa2d0b09e8c425da9a467dd13b48c5cbf23719dde767df474694dfbfee36632b",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "810077347dce4dedbcadc6b95ca458d0c1587f1cb2e583ab5e31519fb69370c1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-vi.json",
+							"receipt_sha256": "e632a8f391a656ce3e3038d2088573a39045c2a44340aa05d52cb38e30071f26",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -149251,8 +149395,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
-			"target_sha256": "2cc22df493b48e57ef0de46e7365febe2a449536c6ab112355cff4d861dfb480",
+			"source_sha256": "69f4da9344243e962802d2b1704d2432c21f1831c26c5a5e714d3c098700b3f1",
+			"target_sha256": "1ba60af4efb14647e6db844049fb9641acf09aa0c6bd25903e4d95d036aa311c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "Gemini 4 Neon",
@@ -149262,20 +149406,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-14",
+					"model": "anthropic/claude-opus-4-7",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-desc-v2-zh-CN",
+					"instance": "a718a5ed10a4-pergamon-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-zh-CN.json",
-					"receipt_sha256": "08f67516b75d1caf170ff5de4198f79c5d5521d516947a8c307629119aba4a9a",
-					"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/a718a5ed10a4-pergamon-zh-CN.json",
+					"receipt_sha256": "a0178130970304c5bc8fa17f81d682d9ca63e684c67453ed2bd92ed9812d2f91",
+					"scope": "Independent source-copy audit of ui.plugins.descriptions.pergamon; 45 prior keys verified byte-identical against HEAD.",
+					"note": "Clean terse Simplified Chinese imperative with verbatim Pergamon/API, full-width 、/。, and zero CJK-Latin spaces per zh-CN.md."
 				}
 			],
 			"status": "audited",
@@ -149341,6 +149485,30 @@
 							"receipt_sha256": "c3a083613dec72e21a21c648f04826157e87ad6cd1d3c57a2d0baa760759fbaa",
 							"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ba152f34e2849d3d031c9452a40f643a4d6d304e575bc9c8ac613f50d456f92a",
+					"target_sha256": "2cc22df493b48e57ef0de46e7365febe2a449536c6ab112355cff4d861dfb480",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-desc-v2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-v2-zh-CN.json",
+							"receipt_sha256": "08f67516b75d1caf170ff5de4198f79c5d5521d516947a8c307629119aba4a9a",
+							"scope": "Source-only audit of 7 updated desktop plugin descriptions (figma, google_developer_knowledge, hubspot, minerva, slack, supabase, vercel); 38 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-v2-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
