@@ -12,9 +12,10 @@ import {
 	hubLinkMark,
 } from "@features/agents/hub-link-view";
 import { hubLinksKey } from "@shared/api/local-operator/hub-link-hooks";
-import type {
-	HubLink,
-	HubUnresolvedLink,
+import {
+	type HubLink,
+	type HubUnresolvedLink,
+	baselineIsKnown,
 } from "@shared/api/local-operator/hub-links";
 import {
 	type HubMark,
@@ -162,15 +163,61 @@ function autoPushBlocked(link: HubLink, mark: HubLinkMarkView): boolean {
 	);
 }
 
+/** Pull states that mean the hub holds a version this copy has not taken. */
+const INCOMING_UPDATE_STATES = new Set(["available", "needs-review"]);
+
 /**
- * Why one origin needs attention, as one sentence.
+ * The sentence for an incoming update the reader has not taken, by mark kind
+ * (the same `ui.hub.updates.detail.*` copy the legacy arm's `hubMarkDetail`
+ * speaks), else null.
+ *
+ * A direction's `classification` (`remote-only`, `both-changed`) is a
+ * merge-SHAPE fact, not a refusal reason: `hubReasonText` has no case for it
+ * and answers its "This action is paused." fallback, which is false for an
+ * update waiting to be taken (Wave 2 review N1). So the shape is named here
+ * instead. Order mirrors `hubLinkView`'s `canApply` gate, which checks the
+ * baseline before the shape: with no recorded baseline, core cannot know what
+ * the reader changed, so that is the decision the reader faces. Only a pull
+ * in an update-bearing state says "a newer version is on the hub" - a
+ * `missing`/`blocked` review must keep its own state sentence.
+ */
+function incomingUpdateReason(
+	link: HubLink,
+	mark: HubLinkMarkView,
+): string | null {
+	if (mark.direction !== "pull") return null;
+	if (!INCOMING_UPDATE_STATES.has(link.pull.state)) return null;
+	if (mark.kind === "available") {
+		return t(
+			link.auto_will_apply
+				? "ui.hub.updates.detail.available_auto"
+				: "ui.hub.updates.detail.available",
+		);
+	}
+	if (mark.kind !== "review") return null;
+	if (!baselineIsKnown(link.baseline_state)) {
+		return t("ui.hub.updates.detail.baseline_unknown");
+	}
+	if (link.pull.classification === "both-changed") {
+		return t("ui.hub.updates.detail.needs_decision");
+	}
+	return null;
+}
+
+/**
+ * The origin's SPECIFIC reason, or null when only its bare state is known.
  *
  * CLASS FIRST (operator restyle, 2026-12-16): a class this app can name gets
  * its own translated sentence ("Couldn't reach the hub. A retry is
  * scheduled."). Core's scrubbed `safe_message` is untranslated server prose
  * framed as "Reason: ...", so it speaks only for a class the app cannot name.
+ * A classification speaks only through a class sentence the app can name or
+ * the update copy above - never through `hubReasonText`'s paused fallback.
  */
-function originIssueReason(link: HubLink, mark: HubLinkMarkView): string {
+function originSpecificReason(
+	link: HubLink,
+	mark: HubLinkMarkView,
+): string | null {
 	const dirStatus = link[mark.direction];
 	const classSentence = knownClassSentence(dirStatus.error_class);
 	if (classSentence) return classSentence;
@@ -180,21 +227,32 @@ function originIssueReason(link: HubLink, mark: HubLinkMarkView): string {
 	if (autoPushBlocked(link, mark) && link.eligibility.reason) {
 		return hubAutoPushUnavailableText(link.eligibility.reason);
 	}
-	if (dirStatus.classification) {
-		return hubReasonText(dirStatus.classification);
-	}
-	return hubDirectionStateText(dirStatus);
+	return (
+		knownClassSentence(dirStatus.classification) ??
+		incomingUpdateReason(link, mark)
+	);
 }
 
-/** The dot's tooltip tail: the same reason as the popover, plus freshness. */
+/** Why one origin needs attention, as one sentence (the popover's reason). */
+function originIssueReason(link: HubLink, mark: HubLinkMarkView): string {
+	return (
+		originSpecificReason(link, mark) ??
+		hubDirectionStateText(link[mark.direction])
+	);
+}
+
+/**
+ * The dot's tooltip tail: the same specific reason as the popover, plus
+ * freshness. A bare state sentence would only restate the mark already in the
+ * label, so a row with no specific reason gets no tail.
+ */
 function originTooltipDetail(link: HubLink, mark: HubLinkMarkView): string {
 	const dirStatus = link[mark.direction];
 	const errored = Boolean(
 		dirStatus.error_class || dirStatus.safe_message?.trim(),
 	);
-	if (!errored && !autoPushBlocked(link, mark) && !dirStatus.classification)
-		return "";
-	const reason = originIssueReason(link, mark);
+	const reason = originSpecificReason(link, mark);
+	if (!reason) return "";
 	const when = errored ? checkedWhen(dirStatus.last_checked_at) : null;
 	return when
 		? `${reason} ${t("ui.hub.status.last_checked", { time: when })}`

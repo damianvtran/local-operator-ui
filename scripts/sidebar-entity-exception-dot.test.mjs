@@ -1483,3 +1483,101 @@ test("D4: a core that cannot take writes disables Retry and says why", async () 
 		await harness.unmount();
 	}
 });
+
+/*
+ * Wave 2 review N1: a direction's `classification` is a merge-shape fact, and
+ * `hubReasonText` answered its "This action is paused." fallback for it, so
+ * every linked update offer read "Changes are available. / This action is
+ * paused." Both the popover reason and the dot's tooltip must name the update.
+ */
+const PAUSED = "This action is paused.";
+
+async function exceptionCopy(link, tone) {
+	const harness = await mountSidebar({
+		hubLinks: { links: [link], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	try {
+		const dot = harness.container.querySelector(
+			`[data-entity-row="team:minerva"] button[data-entity-exception="${tone}"]`,
+		);
+		assert.ok(dot, `linked team draws the ${tone} dot`);
+		await focus(dot);
+		const tip = tooltips();
+		assert.ok(tip.length > 0, "control: focusing the dot shows its tooltip");
+		const tooltip = tip[0].textContent;
+		await pointerClick(dot);
+		const popover = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		assert.ok(popover);
+		return {
+			tooltip,
+			reason:
+				popover.querySelector("[data-entity-exception-reason]")?.textContent ??
+				"",
+			popover: popover.textContent,
+		};
+	} finally {
+		await harness.unmount();
+	}
+}
+
+test("N1: an available remote-only update names the update, never the paused fallback", async () => {
+	const copy = await exceptionCopy(
+		orgTeamLink({
+			pull: {
+				...idleDirection(),
+				state: "available",
+				classification: "remote-only",
+			},
+		}),
+		"available",
+	);
+	assert.equal(copy.reason, "A newer version is on the hub.");
+	assert.ok(
+		copy.tooltip.includes("A newer version is on the hub."),
+		copy.tooltip,
+	);
+	for (const text of [copy.tooltip, copy.popover])
+		assert.equal(text.includes(PAUSED), false, text);
+});
+
+test("N1: a both-changed update that needs review says it needs you, never paused", async () => {
+	const copy = await exceptionCopy(
+		orgTeamLink({
+			pull: {
+				...idleDirection(),
+				state: "available",
+				classification: "both-changed",
+			},
+		}),
+		"warning",
+	);
+	const needsYou =
+		"A newer version is on the hub. You changed this too, so it needs you.";
+	assert.equal(copy.reason, needsYou);
+	assert.ok(copy.tooltip.includes(needsYou), copy.tooltip);
+	for (const text of [copy.tooltip, copy.popover])
+		assert.doesNotMatch(text, /paused/i, text);
+});
+
+test("N1: an unknown baseline update says nothing records the reader's changes", async () => {
+	const copy = await exceptionCopy(
+		orgTeamLink({
+			baseline_state: "adopt-unknown",
+			pull: {
+				...idleDirection(),
+				state: "available",
+				classification: "remote-only",
+			},
+		}),
+		"warning",
+	);
+	const unknown =
+		"A newer version is on the hub, and nothing records what you changed. It needs you.";
+	assert.equal(copy.reason, unknown);
+	assert.ok(copy.tooltip.includes(unknown), copy.tooltip);
+	for (const text of [copy.tooltip, copy.popover])
+		assert.doesNotMatch(text, /paused/i, text);
+});
