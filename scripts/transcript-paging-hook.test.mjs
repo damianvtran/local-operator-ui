@@ -343,6 +343,7 @@ function mountHook(options = {}) {
 	flushInitial();
 	return {
 		close,
+		render,
 		writes,
 		get scrollTop() {
 			return scrollTop;
@@ -2253,6 +2254,40 @@ test("columns that fit without the history box cannot reveal the start", () => {
 			false,
 			"do not move an established row",
 		);
+	} finally {
+		hook.close();
+	}
+});
+
+test("closing paused to-dos returns a short view's borrowed history space before paint", () => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 800, scrollTop: 0 });
+	try {
+		assert.equal(hook.compactStartSlot, true);
+		const plan = document.createElement("section");
+		plan.dataset.inlineTodos = "paused";
+		hook.scroller.append(plan);
+		hook.setScrollHeight(1000);
+		hook.triggerResize();
+		assert.equal(
+			hook.compactStartSlot,
+			false,
+			"the reader can reach the start",
+		);
+		assert.equal(hook.showConversationStart, false, "not a paging gesture");
+
+		plan.remove();
+		hook.setScrollHeight(800);
+		hook.render();
+		assert.equal(hook.compactStartSlot, true, "don't wait for another resize");
+		assert.equal(hook.asked, 0);
+
+		// Real history growth still establishes a permanent reserve.
+		hook.setScrollHeight(1000);
+		hook.triggerResize();
+		assert.equal(hook.compactStartSlot, false);
+		hook.setScrollHeight(800);
+		hook.triggerResize();
+		assert.equal(hook.compactStartSlot, false);
 	} finally {
 		hook.close();
 	}

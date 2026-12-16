@@ -2774,7 +2774,7 @@ test("inline todos: fade a live arrival once, then only new or changed tasks; pr
 	assert.equal(panel.querySelector(".animate-spin"), spinner);
 });
 
-test("inline todos: cold history and preview toggles stay still; a deliberate paused reveal fades", async (t) => {
+test("inline todos: cold history, preview toggles and repeated paused reveals stay still", async (t) => {
 	const tasks = Array.from({ length: 8 }, (_, i) => `Item ${i}`);
 	const records = [
 		userRecord("motion"),
@@ -2792,9 +2792,19 @@ test("inline todos: cold history and preview toggles stay still; a deliberate pa
 	assert.equal(initial.querySelector(".animate-spin"), spinner);
 	assert.equal(document.activeElement, toggle);
 	await mounted.render([...records, answerRecord("answer")], {});
-	await click(mounted.container.querySelector("[data-todo-progress]"));
-	assert.ok(list().classList.contains("lo-transcript-arrival"));
-	assert.deepEqual(todoFades(list()), []);
+	const progress = mounted.container.querySelector("[data-todo-progress]");
+	progress.focus();
+	for (const open of [true, false, true]) {
+		await click(progress);
+		assert.equal(progress.getAttribute("aria-expanded"), String(open));
+		assert.equal(document.activeElement, progress);
+		assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
+		if (open) {
+			assert.equal(planRows(list()).length, tasks.length);
+			assert.equal(list().classList.contains("lo-transcript-arrival"), false);
+			assert.deepEqual(todoFades(list()), []);
+		} else assert.equal(list(), null);
+	}
 });
 
 test("inline todos: reduced motion suppresses list, row and paused reveal fades", async (t) => {
@@ -3308,10 +3318,9 @@ test("inline todos: older compact plan hydrates only its own span on demand, wit
 		opts,
 	);
 	assert.equal(barTrigger(mounted).getAttribute("aria-expanded"), "false");
-	assert.equal(
-		mounted.container.querySelector("[data-inline-todos] bdi")?.textContent,
-		"Original task",
-	);
+	const plan = mounted.container.querySelector("[data-inline-todos]");
+	assert.equal(plan.querySelector("bdi")?.textContent, "Original task");
+	assert.equal(plan.classList.contains("lo-transcript-arrival"), false);
 });
 
 test("inline todos: read-only, failed and unknown newer spans never borrow the session's plan", () => {
