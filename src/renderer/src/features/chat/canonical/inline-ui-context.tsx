@@ -17,6 +17,10 @@ import {
 	useState,
 } from "react";
 
+import {
+	isInlineCardDismissed,
+	writeInlineCardDismissed,
+} from "@shared/store/inline-card-dismissals";
 import { type StoreApi, createStore } from "zustand";
 import type {
 	InlineActions,
@@ -79,7 +83,7 @@ export function inlineCardSlot(recordId: string, ordinal: number) {
 	return JSON.stringify([recordId, ordinal]);
 }
 
-function createSheet(card: ReplyCard) {
+function createSheet(card: ReplyCard, dismissed = false) {
 	const values: AnswerSheet["values"] = Object.create(null);
 	if (card.type === "preferences") {
 		for (const field of card.fields) {
@@ -93,11 +97,15 @@ function createSheet(card: ReplyCard) {
 		values,
 		sending: false,
 		sent: false,
+		...(dismissed ? { dismissed: true } : {}),
 	}));
 }
 
-// The provider outlives virtual rows and conversation switches. No answers in
-// global or persisted state, and a corrected payload never inherits old answers.
+// The provider outlives virtual rows and conversation switches. Answer drafts
+// stay in memory only (never in global or persisted state), while non-sensitive
+// dismissal state persists per conversation and payload fingerprint across
+// conversation switches and reloads. A corrected payload never inherits old
+// answers or a stale dismissal.
 function createRegistry() {
 	const entries = new Map<
 		string,
@@ -114,10 +122,14 @@ function createRegistry() {
 				JSON.stringify(previous.card) === JSON.stringify(card))
 		)
 			return previous;
+		if (previous) {
+			writeInlineCardDismissed(conversation, slot, previous.card, false);
+		}
+		const dismissed = isInlineCardDismissed(conversation, slot, card);
 		const entry = {
 			card,
 			source: crypto.randomUUID(),
-			sheet: createSheet(card),
+			sheet: createSheet(card, dismissed),
 		};
 		entries.set(key, entry);
 		return entry;
@@ -158,13 +170,17 @@ export function useInlineAnswer(
 	slot: string | undefined,
 	id: string,
 ) {
-	const { onComposeReply, conversation, registry } = useInlineUiContext();
+	const {
+		onComposeReply,
+		conversation = null,
+		registry,
+	} = useInlineUiContext();
 	const entry = useMemo(
 		() =>
 			slot && registry
-				? registry(conversation ?? null, slot, value)
+				? registry(conversation, slot, value)
 				: { source: id, sheet: createSheet(value) },
 		[conversation, slot, registry, value, id],
 	);
-	return { onComposeReply, ...entry };
+	return { onComposeReply, conversation, ...entry };
 }

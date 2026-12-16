@@ -636,5 +636,6 @@
 	"ui.chat.canonical.inline_ui.reply.resume_card": "重新打开卡片",
 	"ui.chat.canonical.inline_ui.reply.unanswered": "未回答的卡片",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "上一张未回答的卡片",
-	"ui.chat.canonical.inline_ui.reply.next_card": "下一张未回答的卡片"
+	"ui.chat.canonical.inline_ui.reply.next_card": "下一张未回答的卡片",
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "收起所有未回答的卡片"
 }

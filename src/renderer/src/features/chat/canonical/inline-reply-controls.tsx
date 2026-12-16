@@ -1,6 +1,7 @@
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
+import { writeInlineCardDismissed } from "@shared/store/inline-card-dismissals";
 import { ChevronRight, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
@@ -27,7 +28,7 @@ export function useInlineCard(
 	slot?: string,
 ) {
 	const titleId = useId();
-	const { onComposeReply, source, sheet } = useInlineAnswer(
+	const { onComposeReply, conversation, source, sheet } = useInlineAnswer(
 		value,
 		slot,
 		titleId,
@@ -42,9 +43,11 @@ export function useInlineCard(
 	});
 	const toggle = () => {
 		if (sending || !onComposeReply) return;
-		if (!dismissed && !onComposeReply({ kind: "cancel", source })) return;
+		const nextDismissed = !dismissed;
+		if (nextDismissed && !onComposeReply({ kind: "cancel", source })) return;
 		restore.current = true;
-		sheet.setState({ dismissed: !dismissed });
+		writeInlineCardDismissed(conversation, slot, value, nextDismissed);
+		sheet.setState({ dismissed: nextDismissed });
 	};
 	const canReply =
 		onComposeReply &&

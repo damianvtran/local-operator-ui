@@ -4545,5 +4545,10 @@
 	"ui.chat.canonical.inline_ui.reply.next_card": {
 		"role": "Accessible name of the button that navigates to the next unanswered inline card",
 		"tone": "Concise navigation label"
+	},
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": {
+		"role": "Accessible name and tooltip of the icon button in the unanswered cards bar that dismisses every unanswered inline card",
+		"tone": "Short imperative",
+		"note": "Collapses all unanswered cards in the conversation for later without confirmation; each card can still be reopened individually and this does not decline requests or send answers. Cards currently sending are skipped."
 	}
 }

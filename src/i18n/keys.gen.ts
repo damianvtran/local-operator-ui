@@ -5873,6 +5873,7 @@ export type MessageParams = {
 	"ui.chat.canonical.inline_ui.reply.busy": undefined;
 	"ui.chat.canonical.inline_ui.reply.cancel": undefined;
 	"ui.chat.canonical.inline_ui.reply.change_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": undefined;
 	"ui.chat.canonical.inline_ui.reply.dismiss_card": undefined;
 	"ui.chat.canonical.inline_ui.reply.next_card": undefined;
 	"ui.chat.canonical.inline_ui.reply.previous_card": undefined;
