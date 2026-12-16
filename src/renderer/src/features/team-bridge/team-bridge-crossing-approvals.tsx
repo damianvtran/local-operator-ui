@@ -184,6 +184,14 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 	const singleTenant = entitledTenants.length === 1 ? entitledTenants[0] : null;
 	const shownChannelError = validationError ?? error;
 	const isOrgAdmin = request.review_role === "org_admin";
+	// Derive the live target tenant against `entitledTenants` so a background
+	// refetch that shrinks the allowed org list never leaves a stale selection.
+	const effectiveTenantId =
+		entitledTenants.length > 0
+			? entitledTenants.some((tenant) => tenant.tenant_id === tenantId)
+				? tenantId
+				: entitledTenants[0].tenant_id
+			: tenantId || fallbackTenantId || "";
 
 	return (
 		<Dialog
@@ -208,11 +216,13 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 					className="flex flex-col gap-3"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (pending || !tenantId) return;
+						if (pending || !effectiveTenantId) return;
 						// Defense in depth: never allow accepting into an org outside the allowed list.
 						if (
 							entitledTenants.length > 0 &&
-							!entitledTenants.some((tenant) => tenant.tenant_id === tenantId)
+							!entitledTenants.some(
+								(tenant) => tenant.tenant_id === effectiveTenantId,
+							)
 						) {
 							return;
 						}
@@ -236,7 +246,7 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 						setValidationError(null);
 						onConfirm({
 							requestId: request.id,
-							tenantId,
+							tenantId: effectiveTenantId,
 							channelName: slug,
 						});
 					}}
@@ -250,7 +260,7 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 								{t("ui.teamBridgeCrossing.accept_dialog.org_label")}
 							</label>
 							<Select
-								value={tenantId}
+								value={effectiveTenantId}
 								onValueChange={setTenantId}
 								disabled={pending}
 							>
@@ -324,7 +334,7 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 						<Button
 							type="submit"
 							variant="primary"
-							disabled={pending || !tenantId}
+							disabled={pending || !effectiveTenantId}
 							data-crossing-accept-confirm=""
 						>
 							{pending
@@ -344,7 +354,7 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 	TeamBridgeCrossingApprovalsViewProps
 > = ({
 	requests,
-	candidateTenants = [],
+	candidateTenants,
 	outboundApprovals,
 	inboundApprovals,
 	people = [],
@@ -489,9 +499,8 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 						{requests.map((request) => {
 							const orgName =
 								request.source_tenant_name?.trim() || request.source_tenant_id;
-							const channelDisplay = isolateLtr(
-								`#${request.proposed_channel_name}`,
-							);
+							const channelPlain = `#${request.proposed_channel_name}`;
+							const channelDisplay = isolateLtr(channelPlain);
 							const expires = formatStamp(request.expires_at);
 							const rowBusy = busyId === request.id;
 							const review = resolveCrossingRequestReviewState(request, {
@@ -516,23 +525,28 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 										<Building2 size={15} />
 									</span>
 									<div className="flex min-w-0 flex-1 flex-col gap-1">
-										<div className="flex min-w-0 flex-wrap items-center gap-2">
-											<span className="truncate font-medium text-body-sm text-ink">
-												{channelDisplay}
-											</span>
-											<Badge variant="neutral">
-												{t("ui.teamBridgeCrossing.badge.external_private")}
-											</Badge>
-											{review.reviewRole === "org_admin" && (
-												<Badge
-													variant="info"
-													data-crossing-admin-review-badge=""
+										<div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+											<div className="flex min-w-0 flex-wrap items-center gap-2">
+												<span
+													title={channelPlain}
+													className="truncate font-medium text-body-sm text-ink"
 												>
-													{t("ui.teamBridgeCrossing.badge.admin_review")}
+													{channelDisplay}
+												</span>
+												<Badge variant="neutral">
+													{t("ui.teamBridgeCrossing.badge.external_private")}
 												</Badge>
-											)}
+												{review.reviewRole === "org_admin" && (
+													<Badge
+														variant="info"
+														data-crossing-admin-review-badge=""
+													>
+														{t("ui.teamBridgeCrossing.badge.admin_review")}
+													</Badge>
+												)}
+											</div>
 											{expires && (
-												<span className="ms-auto shrink-0 text-meta text-ink-dim">
+												<span className="shrink-0 text-meta text-ink-dim">
 													{t("ui.teamBridgeCrossing.requests.expires", {
 														time: expires,
 													})}
@@ -668,7 +682,11 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 											<Button
 												type="button"
 												size="sm"
-												variant="ghost"
+												variant={
+													!review.canAccept && review.billingCta === null
+														? "secondary"
+														: "ghost"
+												}
 												disabled={rowBusy}
 												data-crossing-request-decline=""
 												onClick={() => {

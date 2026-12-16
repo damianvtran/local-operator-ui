@@ -1606,7 +1606,7 @@ export type TeamBridgeCrossingReviewRole = z.infer<
 export const teamBridgeCrossingEscalatedOrgSchema = z
 	.object({
 		tenant_id: id,
-		tenant_name: z.string(),
+		tenant_name: z.string().catch(""),
 		status: z.string(),
 	})
 	.passthrough();
@@ -1638,7 +1638,15 @@ export const teamBridgeCrossingRequestSchema = z
 		escalated_for_recipient_label: z.string().optional().catch(undefined),
 		escalated_for_recipient_email: z.string().optional().catch(undefined),
 		escalated_orgs: z
-			.array(teamBridgeCrossingEscalatedOrgSchema)
+			.array(z.unknown())
+			.transform((items) => {
+				const valid: TeamBridgeCrossingEscalatedOrg[] = [];
+				for (const item of items) {
+					const parsed = teamBridgeCrossingEscalatedOrgSchema.safeParse(item);
+					if (parsed.success) valid.push(parsed.data);
+				}
+				return valid;
+			})
 			.optional()
 			.catch(undefined),
 		last_sent_at: z.string(),

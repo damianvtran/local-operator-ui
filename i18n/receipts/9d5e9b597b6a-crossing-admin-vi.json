@@ -1,0 +1,44 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "Gemini",
+	"instance": "9d5e9b597b6a-crossing-admin-vi",
+	"locale": "vi",
+	"namespace": "ui.teamBridgeCrossing",
+	"date": "2026-12-16",
+	"base_head": "ec036dcb621937d04852a42e3f8896523289633e",
+	"head": "96b5691f0ad147a271e4da59e29254f239ea7080",
+	"status": "passed",
+	"key_count": 117,
+	"audited_keys": [
+		"ui.teamBridgeCrossing.badge.admin_review",
+		"ui.teamBridgeCrossing.requests.approve",
+		"ui.teamBridgeCrossing.requests.escalated_for",
+		"ui.teamBridgeCrossing.requests.escalated_for_org",
+		"ui.teamBridgeCrossing.requests.waiting_admin_approval"
+	],
+	"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys verified byte-identical.",
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.teamBridgeCrossing.json",
+		"en_context": "src/i18n/catalogues/en/ui.teamBridgeCrossing.context.json",
+		"vi": "src/i18n/catalogues/vi/ui.teamBridgeCrossing.json"
+	},
+	"sha256": {
+		"en": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+		"vi": "7da218739dec0fc5187313c7627f2e024e47f1c51ccf35fee8ac036f8ada578b"
+	},
+	"context_sha256": "68e30b9835aaf7e94cd97cb045587f25c879e5cb23937ec57ce0a787d3dce2f3",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/vi.md",
+		"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+	},
+	"checks": [
+		"Audited all 5 new admin-escalation keys against English source, context sidecar, glossary.md, vi.md, and sibling catalogues; 112 prior keys byte-identical to ec036dcb.",
+		"Concise bạn register, unconjugated Phê duyệt (glossary phê duyệt, 100% repo parity), endorsed thành viên, consistent quản trị viên, and badge Quản trị viên xem xét (21 chars) fits cleanly.",
+		"Verified placeholders ({recipient}, {org}, {orgs}), precomposed NFC normalization, zero bidi controls, and 76/76 i18n parity/bidi/RTL tests plus non-ledger gates."
+	],
+	"findings": []
+}

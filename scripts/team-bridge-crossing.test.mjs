@@ -2703,3 +2703,442 @@ test("Approvals Crossing Request card handles non-admin recipient waiting-for-ad
 		pendingMount.unmount();
 	}
 });
+
+test("Wave 1 remediation: empty candidateTenants vs undefined, declineTenantId parity, resilient escalated_orgs, stale Accept resync, and D1-D5 UI fixes", async () => {
+	const baseReq = {
+		id: "bcr_rem_1",
+		mode: "new_channel",
+		source_tenant_id: "ten_globex",
+		source_tenant_name: "Globex Corp",
+		source_account_id: "acc_alex",
+		initiator_label: "Alex Rivera",
+		proposed_channel_name: "very-long-cross-org-channel-name",
+		status: "pending",
+		last_sent_at: "2026-12-16T10:00:00Z",
+		created_at: "2026-12-16T10:00:00Z",
+		updated_at: "2026-12-16T10:00:00Z",
+		expires_at: "2026-12-23T10:00:00Z",
+	};
+
+	// MAJOR 3: omitted/null tenant_name or malformed sibling in escalated_orgs must NEVER wipe the array
+	const omittedNameParsed = m.teamBridgeCrossingRequestSchema.parse({
+		...baseReq,
+		review_role: "recipient",
+		escalated_orgs: [
+			{ tenant_id: "ten_acme", status: "pending" },
+			{ tenant_id: "ten_beta", tenant_name: null, status: "pending" },
+			{ bad_shape: true },
+		],
+	});
+	assert.equal(omittedNameParsed.escalated_orgs?.length, 2);
+	assert.equal(omittedNameParsed.escalated_orgs?.[0].tenant_name, "");
+	assert.equal(omittedNameParsed.escalated_orgs?.[1].tenant_name, "");
+	const omittedNameReview = m.resolveCrossingRequestReviewState(
+		omittedNameParsed,
+		{
+			candidateTenants: [],
+			defaultTenantId: "ten_acme",
+		},
+	);
+	assert.equal(omittedNameReview.waitingForAdminApproval, true);
+	assert.equal(
+		omittedNameReview.pendingEscalatedOrgNames,
+		"ten_acme, ten_beta",
+	);
+	assert.equal(omittedNameReview.canAccept, false);
+
+	// MAJOR 1: org_admin with candidateTenants: [] & matching defaultTenantId must NOT synthesize entitled: true
+	const orgAdminEmptyCandidates = m.resolveCrossingRequestReviewState(
+		{
+			...baseReq,
+			review_role: "org_admin",
+			escalated_tenant_id: "ten_acme",
+			escalated_tenant_name: "Acme Corp",
+		},
+		{
+			candidateTenants: [],
+			defaultTenantId: "ten_acme",
+		},
+	);
+	assert.equal(orgAdminEmptyCandidates.canAccept, false);
+	assert.deepEqual(orgAdminEmptyCandidates.acceptTenants, []);
+	assert.equal(orgAdminEmptyCandidates.billingCta, "subscribe");
+	assert.equal(orgAdminEmptyCandidates.unentitledTenantId, "ten_acme");
+
+	// MAJOR 1: explicit candidateTenants: [] on recipient with declined escalation must NOT fall back to defaultTenantId
+	const recipientDeclinedEsc = m.resolveCrossingRequestReviewState(
+		{
+			...baseReq,
+			review_role: "recipient",
+			escalated_orgs: [
+				{ tenant_id: "ten_acme", tenant_name: "Acme Corp", status: "declined" },
+			],
+		},
+		{
+			candidateTenants: [],
+			defaultTenantId: "ten_acme",
+		},
+	);
+	assert.equal(recipientDeclinedEsc.canAccept, false);
+	assert.equal(recipientDeclinedEsc.acceptFallbackTenantId, null);
+
+	// Legacy server omitting BOTH candidateTenants and review_role keeps defaultTenantId fallback
+	const legacyRecipient = m.resolveCrossingRequestReviewState(baseReq, {
+		defaultTenantId: "ten_self",
+	});
+	assert.equal(legacyRecipient.canAccept, true);
+	assert.equal(legacyRecipient.acceptFallbackTenantId, "ten_self");
+
+	// MAJOR 2: declineTenantId matches declineOrgs[0] when explicit escalated_tenant_id is filtered out
+	const filteredAdminReq = {
+		...baseReq,
+		id: "bcr_rem_decline_parity",
+		review_role: "org_admin",
+		escalated_tenant_id: "ten_acme",
+		escalated_tenant_name: "Acme Corp",
+		escalated_orgs: [
+			{ tenant_id: "ten_acme", tenant_name: "Acme Corp", status: "pending" },
+			{ tenant_id: "ten_beta", tenant_name: "Beta Labs", status: "pending" },
+		],
+	};
+	const parityCandidates = [
+		{
+			tenant_id: "ten_acme",
+			tenant_name: "Acme Corp",
+			role: "member",
+			entitled: true,
+			trial_eligible: false,
+		},
+		{
+			tenant_id: "ten_beta",
+			tenant_name: "Beta Labs",
+			role: "owner",
+			entitled: true,
+			trial_eligible: false,
+		},
+	];
+	const parityReview = m.resolveCrossingRequestReviewState(filteredAdminReq, {
+		candidateTenants: parityCandidates,
+	});
+	assert.deepEqual(
+		parityReview.declineOrgs.map((org) => org.tenant_id),
+		["ten_beta"],
+	);
+	assert.equal(parityReview.declineTenantId, "ten_beta");
+
+	// Verify in Approvals DOM: Decline dialog displays Beta Labs AND submits ten_beta,
+	// D3 (Expires has no ms-auto), D4 (sole waiting Decline uses secondary), D5 (title on #channel)
+	const parityDeclines = [];
+	const waitingOnlyReq = {
+		...baseReq,
+		id: "bcr_rem_wait",
+		review_role: "recipient",
+		escalated_orgs: [
+			{ tenant_id: "ten_acme", tenant_name: "Acme Corp", status: "pending" },
+		],
+	};
+	const approvalsMount = mountNode(
+		React.createElement(m.TeamBridgeCrossingApprovalsSectionsView, {
+			requests: [filteredAdminReq, waitingOnlyReq],
+			candidateTenants: parityCandidates,
+			outboundApprovals: [],
+			inboundApprovals: [],
+			defaultTenantId: "ten_acme",
+			onAcceptRequest: () => true,
+			onDeclineRequest: async (requestId, options) => {
+				parityDeclines.push({ requestId, options });
+				return true;
+			},
+			onApproveOutbound: () => true,
+			onRejectOutbound: () => true,
+			onReleaseInbound: () => true,
+			onDiscardInbound: () => true,
+		}),
+	);
+	try {
+		const parityRow = approvalsMount.host.querySelector(
+			'[data-crossing-request-id="bcr_rem_decline_parity"]',
+		);
+		assert.ok(parityRow);
+		// D5: channel span carries plain title tooltip
+		const channelSpan = parityRow.querySelector(
+			'span[title="#very-long-cross-org-channel-name"]',
+		);
+		assert.ok(channelSpan, "D5: truncated #channel span exposes title tooltip");
+		// D3: Expires span does not use ms-auto
+		const expiresSpan = [...parityRow.querySelectorAll("span")].find((el) =>
+			el.textContent?.includes("Expires"),
+		);
+		assert.ok(expiresSpan);
+		assert.ok(
+			!expiresSpan.className.includes("ms-auto"),
+			"D3: Expires span must not strand right-aligned with ms-auto",
+		);
+
+		await act(async () => {
+			parityRow.querySelector("[data-crossing-request-decline]").click();
+		});
+		assert.equal(
+			document
+				.querySelector("[data-crossing-decline-single-org]")
+				?.textContent?.trim(),
+			"Beta Labs",
+		);
+		await act(async () => {
+			document.querySelector("[data-crossing-decline-confirm]").click();
+		});
+		assert.deepEqual(parityDeclines, [
+			{
+				requestId: "bcr_rem_decline_parity",
+				options: { tenantId: "ten_beta" },
+			},
+		]);
+
+		// D4: Waiting row where Decline is the sole action uses secondary (bordered) variant
+		const waitApprovalsRow = approvalsMount.host.querySelector(
+			'[data-crossing-request-id="bcr_rem_wait"]',
+		);
+		assert.ok(waitApprovalsRow);
+		const waitOnlyMount = mountNode(
+			React.createElement(m.TeamBridgeCrossingApprovalsSectionsView, {
+				requests: [waitingOnlyReq],
+				candidateTenants: [],
+				outboundApprovals: [],
+				inboundApprovals: [],
+				defaultTenantId: "ten_acme",
+				onAcceptRequest: () => true,
+				onDeclineRequest: () => true,
+				onApproveOutbound: () => true,
+				onRejectOutbound: () => true,
+				onReleaseInbound: () => true,
+				onDiscardInbound: () => true,
+			}),
+		);
+		try {
+			const soleDecline = waitOnlyMount.host.querySelector(
+				"[data-crossing-request-decline]",
+			);
+			assert.ok(soleDecline);
+			assert.ok(
+				soleDecline.className.includes("border-control"),
+				"D4: sole Decline button on waiting row uses secondary bordered variant",
+			);
+		} finally {
+			waitOnlyMount.unmount();
+		}
+	} finally {
+		approvalsMount.unmount();
+	}
+
+	// MINOR (Accept dialog stale tenantId resync): shrinking entitledTenants while open never no-ops submit
+	const resyncConfirmed = [];
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const qc = new m.QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const tenantA = {
+		tenant_id: "ten_a",
+		tenant_name: "Org A",
+		role: "owner",
+		entitled: true,
+		trial_eligible: false,
+	};
+	const tenantB = {
+		tenant_id: "ten_b",
+		tenant_name: "Org B",
+		role: "owner",
+		entitled: true,
+		trial_eligible: false,
+	};
+	try {
+		// Initially seeded with [tenantB, tenantA] -> initialOrg = ten_b
+		act(() => {
+			root.render(
+				React.createElement(
+					m.QueryClientProvider,
+					{ client: qc },
+					React.createElement(m.TeamBridgeCrossingAcceptDialog, {
+						open: true,
+						request: { ...baseReq, review_role: "org_admin" },
+						entitledTenants: [tenantB, tenantA],
+						onClose: () => {},
+						onConfirm: (input) => resyncConfirmed.push(input),
+					}),
+				),
+			);
+		});
+		// Live refetch shrinks entitledTenants to [tenantA] while open
+		act(() => {
+			root.render(
+				React.createElement(
+					m.QueryClientProvider,
+					{ client: qc },
+					React.createElement(m.TeamBridgeCrossingAcceptDialog, {
+						open: true,
+						request: { ...baseReq, review_role: "org_admin" },
+						entitledTenants: [tenantA],
+						onClose: () => {},
+						onConfirm: (input) => resyncConfirmed.push(input),
+					}),
+				),
+			);
+		});
+		assert.equal(
+			document
+				.querySelector("[data-crossing-accept-single-org]")
+				?.textContent?.trim(),
+			"Org A",
+		);
+		await act(async () => {
+			document.querySelector("[data-crossing-accept-confirm]").click();
+		});
+		assert.deepEqual(resyncConfirmed, [
+			{
+				requestId: "bcr_rem_1",
+				tenantId: "ten_a",
+				channelName: "very-long-cross-org-channel-name",
+			},
+		]);
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		qc.clear();
+	}
+
+	// D1: Pending banner omits billing subtitle when all rows are waitingForAdminApproval
+	const waitingBannerMount = mountNode(
+		React.createElement(m.TeamBridgePendingCrossingRequestsView, {
+			requests: [waitingOnlyReq],
+			candidateTenants: [],
+			trialEligible: true,
+			onDecline: () => true,
+		}),
+	);
+	try {
+		assert.equal(
+			waitingBannerMount.host.querySelector(
+				"[data-crossing-pending-banner-subtitle]",
+			),
+			null,
+			"D1: waiting-only pending banner must omit billing subtitle",
+		);
+	} finally {
+		waitingBannerMount.unmount();
+	}
+
+	// D1 & D2: Pending banner locked to non-trial org derives subscribe header copy (never pitching trial)
+	// and renders single-org readout + multi-org selector in the Decline dialog
+	const lapsedAdminReq = {
+		...baseReq,
+		id: "bcr_banner_lapsed",
+		review_role: "org_admin",
+		escalated_tenant_id: "ten_lapsed",
+		escalated_tenant_name: "Lapsed Org",
+		escalated_orgs: [
+			{ tenant_id: "ten_lapsed", tenant_name: "Lapsed Org", status: "pending" },
+		],
+	};
+	const multiBannerReq = {
+		...baseReq,
+		id: "bcr_banner_multi",
+		review_role: "org_admin",
+		escalated_orgs: [
+			{ tenant_id: "ten_lapsed", tenant_name: "Lapsed Org", status: "pending" },
+			{ tenant_id: "ten_second", tenant_name: "Second Org", status: "pending" },
+		],
+	};
+	const bannerDialogDeclines = [];
+	const lapsedBannerMount = mountNode(
+		React.createElement(m.TeamBridgePendingCrossingRequestsView, {
+			requests: [lapsedAdminReq, multiBannerReq],
+			candidateTenants: [
+				{
+					tenant_id: "ten_unrelated_trial",
+					tenant_name: "Unrelated Trial Org",
+					role: "owner",
+					entitled: false,
+					trial_eligible: true,
+				},
+				{
+					tenant_id: "ten_lapsed",
+					tenant_name: "Lapsed Org",
+					role: "owner",
+					entitled: false,
+					trial_eligible: false,
+				},
+				{
+					tenant_id: "ten_second",
+					tenant_name: "Second Org",
+					role: "owner",
+					entitled: false,
+					trial_eligible: false,
+				},
+			],
+			trialEligible: true,
+			onDecline: async (requestId, options) => {
+				bannerDialogDeclines.push({ requestId, options });
+				return true;
+			},
+		}),
+	);
+	try {
+		const bannerSubtitle = lapsedBannerMount.host.querySelector(
+			"[data-crossing-pending-banner-subtitle]",
+		);
+		assert.ok(bannerSubtitle);
+		assert.ok(
+			bannerSubtitle.textContent?.includes(
+				"Subscribe to the Radient Team plan",
+			),
+			"D1: banner subtitle must match locked non-trial orgs instead of pitching trial from an unrelated candidate",
+		);
+		// D3: banner Expires span omits ms-auto
+		const bannerExpires = [
+			...lapsedBannerMount.host.querySelectorAll("span"),
+		].find((el) => el.textContent?.includes("Expires"));
+		assert.ok(bannerExpires);
+		assert.ok(!bannerExpires.className.includes("ms-auto"));
+
+		// D2: single-org Decline dialog in banner shows locked org readout
+		await act(async () => {
+			lapsedBannerMount.host
+				.querySelector('[data-crossing-no-org-decline="bcr_banner_lapsed"]')
+				.click();
+		});
+		assert.equal(
+			document
+				.querySelector("[data-crossing-no-org-decline-single-org]")
+				?.textContent?.trim(),
+			"Lapsed Org",
+		);
+		await act(async () => {
+			document.querySelector("[data-crossing-no-org-decline-confirm]").click();
+		});
+
+		// D2: multi-org Decline dialog in banner shows org selector
+		await act(async () => {
+			lapsedBannerMount.host
+				.querySelector('[data-crossing-no-org-decline="bcr_banner_multi"]')
+				.click();
+		});
+		const bannerOrgSelect = document.querySelector(
+			"[data-crossing-no-org-decline-org]",
+		);
+		assert.ok(
+			bannerOrgSelect,
+			"D2: multi-org banner Decline dialog must render org selector",
+		);
+		assert.equal(bannerOrgSelect.textContent?.trim(), "Lapsed Org");
+		await act(async () => {
+			document.querySelector("[data-crossing-no-org-decline-confirm]").click();
+		});
+		assert.deepEqual(bannerDialogDeclines, [
+			{ requestId: "bcr_banner_lapsed", options: { tenantId: "ten_lapsed" } },
+			{ requestId: "bcr_banner_multi", options: { tenantId: "ten_lapsed" } },
+		]);
+	} finally {
+		lapsedBannerMount.unmount();
+	}
+});

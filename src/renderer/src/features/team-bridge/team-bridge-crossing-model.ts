@@ -589,6 +589,7 @@ export function resolveCrossingRequestReviewState(
 		splitPerEscalatedOrg?: boolean;
 	} = {},
 ): CrossingRequestReviewState {
+	const hasExplicitCandidates = options.candidateTenants !== undefined;
 	const candidateTenants = options.candidateTenants ?? [];
 	const defaultTenantId = options.defaultTenantId ?? null;
 	const splitPerEscalatedOrg = options.splitPerEscalatedOrg ?? false;
@@ -677,23 +678,7 @@ export function resolveCrossingRequestReviewState(
 			}
 		}
 
-		let acceptTenants = lockedCandidates.filter((tenant) => tenant.entitled);
-		if (
-			acceptTenants.length === 0 &&
-			candidateTenants.length === 0 &&
-			lockedOrgs.length === 1 &&
-			defaultTenantId === lockedOrgs[0].tenant_id
-		) {
-			acceptTenants = [
-				{
-					tenant_id: lockedOrgs[0].tenant_id,
-					tenant_name: lockedOrgs[0].tenant_name,
-					role: "admin",
-					entitled: true,
-					trial_eligible: false,
-				},
-			];
-		}
+		const acceptTenants = lockedCandidates.filter((tenant) => tenant.entitled);
 
 		const canAccept = acceptTenants.length > 0;
 		let billingCta: "trial" | "subscribe" | null = null;
@@ -711,7 +696,7 @@ export function resolveCrossingRequestReviewState(
 					unentitledTenantId = lockedCandidates[0].tenant_id;
 				}
 			} else if (lockedOrgs.length > 0) {
-				billingCta = candidateTenants.length === 0 ? "trial" : "subscribe";
+				billingCta = !hasExplicitCandidates ? "trial" : "subscribe";
 				unentitledTenantId = lockedOrgs[0].tenant_id;
 			}
 		}
@@ -737,7 +722,7 @@ export function resolveCrossingRequestReviewState(
 			billingCta,
 			unentitledTenantId,
 			declineOrgs: lockedOrgs,
-			declineTenantId: explicitId || lockedOrgs[0]?.tenant_id,
+			declineTenantId: lockedOrgs[0]?.tenant_id ?? (explicitId || undefined),
 			waitingForAdminApproval: false,
 		};
 	}
@@ -765,9 +750,14 @@ export function resolveCrossingRequestReviewState(
 		};
 	}
 
-	const canAccept =
-		entitledAdminTenants.length > 0 ||
-		(candidateTenants.length === 0 && Boolean(defaultTenantId));
+	// Legacy defaultTenantId fallback applies strictly when an older server
+	// omitted both `candidate_tenants` and `review_role`. An explicit empty
+	// `candidateTenants: []` must never re-enable a dead-end Accept button.
+	const legacyDefaultFallback =
+		!hasExplicitCandidates &&
+		request.review_role === undefined &&
+		Boolean(defaultTenantId);
+	const canAccept = entitledAdminTenants.length > 0 || legacyDefaultFallback;
 	const trialEligibleTenant = candidateTenants.find(
 		(tenant) => tenant.trial_eligible,
 	);
@@ -793,7 +783,7 @@ export function resolveCrossingRequestReviewState(
 		escalatedOrgDisplay: null,
 		acceptTenants: entitledAdminTenants,
 		acceptFallbackTenantId:
-			entitledAdminTenants.length === 0 && candidateTenants.length === 0
+			entitledAdminTenants.length === 0 && legacyDefaultFallback
 				? defaultTenantId
 				: null,
 		canAccept,
