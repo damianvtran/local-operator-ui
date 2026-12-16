@@ -553,14 +553,15 @@
 	}
 }
 
-/* Slack-calibrated conversational prose density for TeamBridge messages:
- * tighter 1.45 line-height (20.3px at 14px default) and 6px paragraph/list
- * gaps while inheriting --text-body-sm and scaling cleanly with --lo-font-scale. */
+/* Unified conversational prose density for TeamBridge messages:
+ * 1.6 line-height (22.4px at 14px default, matching chat reading prose) and
+ * 8px (0.5rem) paragraph/list gaps while inheriting --text-body-sm and scaling
+ * cleanly with --lo-font-scale. */
 .lo-markdown.team-bridge-message-body {
-	--md-line-height: 1.45;
+	--md-line-height: 1.6;
 }
 .lo-markdown.team-bridge-message-body :is(p, ul, ol) {
-	margin: 0.375rem 0;
+	margin: 0.5rem 0;
 }
 .lo-markdown.team-bridge-message-body :is(p, ul, ol):first-child {
 	margin-top: 0;

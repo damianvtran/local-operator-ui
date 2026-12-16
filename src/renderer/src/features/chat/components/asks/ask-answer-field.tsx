@@ -213,16 +213,13 @@ export const AskAnswerField = ({
 				 * under the reader. Where the property is unsupported the box simply stays
 				 * two lines and scrolls, which is a worse field and never a broken one.
 				 *
-				 * The box (`rounded-md`, `px-2 py-1.5`, `text-body`) is the card's own input
-				 * box, the one its masked secret field wears, so the two read as siblings.
-				 */
-				/*
-				 * The app's type scale, not Tailwind's (design spec, D6): one 12px step
-				 * (`text-meta`) for every metadata line in the card, and the field itself
-				 * on `text-body` so it matches the question it answers.
+				 * The box (`rounded-md`, `px-2 py-1.5`) matches the card's own input box
+				 * geometry, while typography (`text-body-sm leading-[1.6]`, 14px / 22.4px)
+				 * matches the main chat composer so multi-line free-text answers share
+				 * the same line rhythm as chat messages.
 				 */
 				className={cn(
-					"field-sizing-content max-h-40 min-h-14 rounded-md px-2 py-1.5 text-body",
+					"field-sizing-content max-h-40 min-h-14 rounded-md px-2 py-1.5 text-body-sm leading-[1.6]",
 					client && "pe-12",
 				)}
 			/>

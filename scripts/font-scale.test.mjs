@@ -948,9 +948,9 @@ const RE_MUTED_COMMENTARY_PILL_HOVER_RULE =
 const RE_ASSISTANT_PROSE_REDUCED_MOTION_RULE =
 	/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\[data-lo-assistant-prose\]\s+\.lo-markdown,\s*\[data-lo-assistant-prose\]\s+\.lo-markdown\s+:is\([\s\S]*?blockquote,\s*del,[\s\S]*?a\.lo-session-pill[\s\S]*?\)\s*\{\s*transition:\s*none;\s*\}\s*\}/;
 const RE_TB_BODY_LINE_HEIGHT =
-	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.45;\s*\}/;
+	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.6;\s*\}/;
 const RE_TB_BODY_PARA_MARGIN =
-	/\.lo-markdown\.team-bridge-message-body :is\(p, ul, ol\)\s*\{\s*margin:\s*0\.375rem 0;\s*\}/;
+	/\.lo-markdown\.team-bridge-message-body :is\(p, ul, ol\)\s*\{\s*margin:\s*0\.5rem 0;\s*\}/;
 const RE_DESTINATION_ROW_BODY_SM =
 	/const DESTINATION_ROW =\s*"[^"]*\btext-body-sm\b[^"]*";/;
 const RE_STANDALONE_ROW_BODY_SM =
@@ -1006,9 +1006,22 @@ const RE_MUI_BUTTON_142 =
 	/button:\s*\{\s*fontSize: "var\(--text-body-sm\)",\s*lineHeight: 1\.42,/;
 const RE_SCHEDULED_MARKDOWN_CLASS =
 	/<TeamBridgeMarkdown className="team-bridge-message-body text-body-sm">/;
-const RE_TB_EDITOR_TEXTAREA = /className="min-h-16 resize-none text-body-sm"/;
+const RE_TB_EDITOR_TEXTAREA =
+	/className="min-h-16 resize-none text-body-sm leading-\[1\.6\]"/;
 const RE_TB_EDITOR_CONFLICT =
-	/<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm text-ink-muted">/;
+	/<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm leading-\[1\.6\] text-ink-muted">/;
+const RE_COMPOSER_TEXT_BOX_16 =
+	/"w-full whitespace-pre-wrap break-words text-body-sm leading-\[1\.6\]"/;
+const RE_ASK_ANSWER_FIELD_16 =
+	/"field-sizing-content max-h-40 min-h-14 rounded-md px-2 py-1\.5 text-body-sm leading-\[1\.6\]"/;
+const RE_TB_COMPOSER_16 =
+	/className="relative block min-h-9 w-full resize-none bg-transparent px-3 pt-2\.5 pb-1\.5 text-body-sm leading-\[1\.6\] text-ink outline-none placeholder:text-ink-dim disabled:cursor-not-allowed disabled:text-ink-dim"/;
+const RE_TB_THREAD_COMPOSER_16 =
+	/className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3\.5 pt-3 pb-1 text-body-sm leading-\[1\.6\] text-ink outline-none placeholder:text-ink-dim"/;
+const RE_TB_WITHHELD_16 =
+	/<p className="text-body-sm leading-\[1\.6\] text-ink-dim italic">/;
+const RE_TB_SCHEDULED_EDIT_16 =
+	/className=\{`\$\{FIELD\} leading-\[1\.6\] \$\{unavailable \? "resize-none" : ""\}`\}/;
 const RE_CARD_CLOSE_FLOOR =
 	/\.card-close\s*\{[^}]*font-size:\s*max\(10px,\s*calc\(12px \* var\(--lo-font-scale, 1\)\)\);/;
 const RE_CARD_REVIEW_FLOOR =
@@ -1178,6 +1191,42 @@ test("calibrated 100% integer @theme typography ramp, sidebar alignment, TeamBri
 	);
 	assert.match(tbEditor, RE_TB_EDITOR_TEXTAREA);
 	assert.match(tbEditor, RE_TB_EDITOR_CONFLICT);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/chat/components/credential-overlay.tsx",
+			"utf8",
+		),
+		RE_COMPOSER_TEXT_BOX_16,
+	);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/chat/components/asks/ask-answer-field.tsx",
+			"utf8",
+		),
+		RE_ASK_ANSWER_FIELD_16,
+	);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-composer.tsx",
+			"utf8",
+		),
+		RE_TB_COMPOSER_16,
+	);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-thread-pane.tsx",
+			"utf8",
+		),
+		RE_TB_THREAD_COMPOSER_16,
+	);
+	assert.match(tbMessageList, RE_TB_WITHHELD_16);
+	assert.match(
+		readFileSync(
+			"src/renderer/src/features/team-bridge/team-bridge-scheduled.tsx",
+			"utf8",
+		),
+		RE_TB_SCHEDULED_EDIT_16,
+	);
 	const cardCss = readFileSync(
 		"src/renderer/src/approvals-overlay/card.css",
 		"utf8",

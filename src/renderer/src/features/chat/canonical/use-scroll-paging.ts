@@ -2695,6 +2695,17 @@ export function useScrollPaging({
 								? "loading"
 								: "unproven";
 
+	// A paused plan can be the only reason a short view overflows. Make the
+	// start reachable while it's open, but remeasure in the closing commit:
+	// waiting for ResizeObserver would paint the empty 44px header for a frame.
+	const borrowedStart = useRef<{ plan: Element; refresh: () => void } | null>(
+		null,
+	);
+	useLayoutEffect(() => {
+		const borrowed = borrowedStart.current;
+		if (borrowed && !borrowed.plan.isConnected) borrowed.refresh();
+	});
+
 	// A freshly painted conversation that fits needs no empty 44px header. Once
 	// a view has used the reserve for paging, cached rows, or genuinely tall
 	// history, keep it until the view changes: taking it away on a resize or the
@@ -2733,17 +2744,27 @@ export function useScrollPaging({
 		}
 		const refresh = () => {
 			if (el.clientHeight <= 0 || reserveLocked.current) return;
-			if (el.scrollHeight - el.clientHeight - slot.offsetHeight > 1) {
-				reserveLocked.current = true;
-				observer.disconnect();
+			if (borrowedStart.current?.plan.isConnected) return;
+			borrowedStart.current = null;
+			const tall = el.scrollHeight - el.clientHeight - slot.offsetHeight > 1;
+			if (tall) {
+				const plan = el.querySelector('[data-inline-todos="paused"]');
+				if (plan) borrowedStart.current = { plan, refresh };
+				else {
+					reserveLocked.current = true;
+					observer.disconnect();
+				}
 			}
-			setCompactStartSlot(!reserveLocked.current);
+			setCompactStartSlot(!tall);
 		};
 		const observer = new ResizeObserver(refresh);
 		observer.observe(el);
 		if (slot.parentElement) observer.observe(slot.parentElement);
 		refresh();
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+			borrowedStart.current = null;
+		};
 	}, [
 		cachedStartReserve,
 		containerRef,

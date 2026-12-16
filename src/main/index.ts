@@ -42,6 +42,10 @@ import {
 	BACKEND_STATUS_EVENT,
 } from "../shared/backend-status";
 import {
+	COMPUTER_IPC_CHANNELS,
+	COMPUTER_PRODUCT_NAME,
+} from "../shared/computer-use";
+import {
 	type DirectoryListing,
 	EXTERNAL_OPEN_REFUSED_CHANNEL,
 	type ExternalOpenOutcome,
@@ -127,6 +131,7 @@ import {
 } from "./browser/consent-click";
 import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
+import { ComputerHostManager, registerComputerHostIPC } from "./computer-host";
 import { consoleCaptureUrlFor } from "./console/capture-url";
 import {
 	guardForegroundReceipts,
@@ -906,6 +911,62 @@ function createApplicationMenu(): void {
 							target.webContents.getZoomFactor() - 0.1,
 						);
 					},
+				},
+				{ type: "separator" as const },
+				{
+					id: "app-computer",
+					label: COMPUTER_PRODUCT_NAME,
+					submenu: [
+						{
+							id: "app-computer-open",
+							label: t("ui.command_palette.command_palette.open"),
+							click: () => {
+								if (hotkeysAllowed(windowLaunch.mode)) {
+									void computerHost?.showHud("desktop-ui").catch(() => {});
+								}
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"open-pill",
+									);
+								}
+							},
+						},
+						{
+							id: "app-computer-permissions",
+							label: t("ui.browser.extensions.details_permissions"),
+							click: () => {
+								if (hotkeysAllowed(windowLaunch.mode)) {
+									void computerHost
+										?.openPermissionsGuide({
+											permission: "accessibility",
+											open: true,
+										})
+										.catch(() => {});
+								}
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"permissions",
+									);
+								}
+							},
+						},
+						{
+							id: "app-computer-shortcuts",
+							label: t(
+								"ui.settings.navigation.settings_sidebar.keyboard_shortcuts",
+							),
+							click: () => {
+								if (mainWindow && !mainWindow.isDestroyed()) {
+									mainWindow.webContents.send(
+										COMPUTER_IPC_CHANNELS.menuAction,
+										"shortcuts",
+									);
+								}
+							},
+						},
+					],
 				},
 				{ type: "separator" as const },
 				{ role: "togglefullscreen" },
@@ -2364,6 +2425,7 @@ registerSupplementScheme();
  */
 let miniView: MiniView | null = null;
 let miniViewRegistrar: MiniViewRegistrar | null = null;
+let computerHost: ComputerHostManager | null = null;
 let quickSendWatcher: QuickSendWatcher | null = null;
 let localConfigWatcher: QuickSendWatcher | null = null;
 
@@ -4310,6 +4372,76 @@ app
 				reason: `window mode ${windowLaunch.mode} registers no global shortcuts`,
 			};
 		});
+
+		/*
+		 * Local Operator Computer companion lifecycle and Settings/HUD IPC bridge.
+		 *
+		 * Strictly guarded behind `hotkeysAllowed(windowLaunch.mode)` for startup
+		 * so headless QA and `--lo-launch-probe` runs spawn zero native companions,
+		 * touch zero hotkeys, and open zero microphones. IPC handlers remain
+		 * registered (main-window mainFrame only) so Settings can always query
+		 * honest status even in non-interactive modes.
+		 */
+		computerHost = new ComputerHostManager({
+			isPackaged: app.isPackaged,
+			appRoot: app.getAppPath(),
+			resourcesPath: process.resourcesPath,
+			appVersion: app.getVersion(),
+			getBackendRelay: () => ({
+				url: backendService.getBackendUrl(),
+				token: backendService.getDesktopToken(),
+			}),
+			getActiveSessionId: () => {
+				const liveSessionId =
+					desktopNotifier.presence().sessionId?.trim() || "";
+				return liveSessionId || null;
+			},
+			onCancelPlayback: () => {
+				qwenVoice.cancelPlayback();
+			},
+			log: {
+				info: (line) => logger.info(line, LogFileType.BACKEND),
+				warn: (line) => logger.warn(line, LogFileType.BACKEND),
+				error: (line, err) => logger.error(line, LogFileType.BACKEND, err),
+			},
+			onStatusChange: (status) => {
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.statusChanged,
+						status,
+					);
+				}
+			},
+			onShortcutChange: (state) => {
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.shortcutChanged,
+						state,
+					);
+				}
+			},
+		});
+		registerComputerHostIPC({
+			ipcMain,
+			manager: computerHost,
+			isAuthorizedSender: (event) => {
+				const owner = mainWindow;
+				return Boolean(
+					owner &&
+						!owner.isDestroyed() &&
+						event.sender === owner.webContents &&
+						event.senderFrame === owner.webContents.mainFrame,
+				);
+			},
+		});
+		if (hotkeysAllowed(windowLaunch.mode)) {
+			void computerHost.start().catch((error) => {
+				logger.warn(
+					`computer-host: startup deferred/failed: ${String(error)}`,
+					LogFileType.BACKEND,
+				);
+			});
+		}
 
 		/*
 		 * The `lo-supplement:` protocol handler, installed BEFORE the first window
@@ -7214,6 +7346,7 @@ app.on("before-quit", async (event) => {
 	// quit that re-entered after the hold.
 	disposeAllRecordingEncoders();
 	void stopBrowserHost();
+	void computerHost?.stop();
 	/*
 	 * The synchronous tail is done. What remains is the window close Electron
 	 * runs as this listener's synchronous part ends, and the `will-quit` pass
@@ -7246,6 +7379,15 @@ process.on("exit", () => {
 		qwenVoice.stopNow();
 	} catch (error) {
 		logger.error("Voice rig emergency stop failed", LogFileType.BACKEND, error);
+	}
+	try {
+		computerHost?.stopNow();
+	} catch (error) {
+		logger.error(
+			"Computer companion emergency stop failed",
+			LogFileType.BACKEND,
+			error,
+		);
 	}
 	try {
 		backendService.emergencyStopOwned();

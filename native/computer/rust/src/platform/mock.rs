@@ -1,0 +1,388 @@
+//! Deterministic host-agnostic backend for full contract tests across macOS/Win/Linux.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use crate::backend::{
+    encode_rgba_png_base64, AxObservationRaw, BackendError, CapturedFrame, ComputerBackend,
+    PermissionGuideOutcome, ResolvedAction, StatusSnapshot,
+};
+use crate::diff::RawAxNode;
+use crate::geometry::FrameGeometry;
+use crate::protocol::{
+    AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
+};
+
+pub struct MockBackend {
+    pub hud_window_creations: AtomicUsize,
+    pub focus_changes: AtomicUsize,
+    pub screenshot_calls: AtomicUsize,
+    pub voice_calls: AtomicUsize,
+    pub restart_calls: AtomicUsize,
+    pub physical_interrupted: AtomicBool,
+    pub secure_input_active: AtomicBool,
+    pub fail_on_action_index: Mutex<Option<usize>>,
+    pub executed_actions: Mutex<Vec<ResolvedAction>>,
+    pub ax_nodes: Mutex<Vec<RawAxNode>>,
+    pub hud_visible: AtomicBool,
+    pub hud_last_text: Mutex<Option<String>>,
+    pub shortcut_configure_calls: AtomicUsize,
+    pub fail_shortcut_configure: AtomicBool,
+    pub configured_shortcut: Mutex<Option<(String, bool)>>,
+    pub shortcut_callback: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    pub direct_acks: Mutex<Vec<(String, bool, Option<String>, Option<String>)>>,
+    pub lease_acquire_resets: AtomicUsize,
+    pub frame_native: (i64, i64),
+    pub frame_model_visible: (i64, i64),
+}
+
+impl Default for MockBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockBackend {
+    pub fn new() -> Self {
+        Self {
+            hud_window_creations: AtomicUsize::new(0),
+            focus_changes: AtomicUsize::new(0),
+            screenshot_calls: AtomicUsize::new(0),
+            voice_calls: AtomicUsize::new(0),
+            restart_calls: AtomicUsize::new(0),
+            physical_interrupted: AtomicBool::new(false),
+            secure_input_active: AtomicBool::new(false),
+            fail_on_action_index: Mutex::new(None),
+            executed_actions: Mutex::new(Vec::new()),
+            ax_nodes: Mutex::new(vec![
+                RawAxNode {
+                    stable_key: "win_root".to_string(),
+                    parent_stable_key: None,
+                    index: 0,
+                    role: "window".to_string(),
+                    name: "Sample Editor".to_string(),
+                    value: None,
+                    enabled: true,
+                    focused: true,
+                    bounds: Some(Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 800.0,
+                        height: 500.0,
+                    }),
+                    actions: vec!["raise".to_string()],
+                    redacted: false,
+                },
+                RawAxNode {
+                    stable_key: "btn_save".to_string(),
+                    parent_stable_key: Some("win_root".to_string()),
+                    index: 0,
+                    role: "button".to_string(),
+                    name: "Save".to_string(),
+                    value: None,
+                    enabled: true,
+                    focused: false,
+                    bounds: Some(Rect {
+                        x: 16.0,
+                        y: 16.0,
+                        width: 80.0,
+                        height: 32.0,
+                    }),
+                    actions: vec!["press".to_string()],
+                    redacted: false,
+                },
+                RawAxNode {
+                    stable_key: "txt_secret".to_string(),
+                    parent_stable_key: Some("win_root".to_string()),
+                    index: 1,
+                    role: "AXSecureTextField".to_string(),
+                    name: "Password".to_string(),
+                    value: None,
+                    enabled: true,
+                    focused: false,
+                    bounds: Some(Rect {
+                        x: 16.0,
+                        y: 64.0,
+                        width: 200.0,
+                        height: 28.0,
+                    }),
+                    actions: vec!["set_value".to_string()],
+                    redacted: true,
+                },
+            ]),
+            hud_visible: AtomicBool::new(false),
+            hud_last_text: Mutex::new(None),
+            shortcut_configure_calls: AtomicUsize::new(0),
+            fail_shortcut_configure: AtomicBool::new(false),
+            configured_shortcut: Mutex::new(None),
+            shortcut_callback: Mutex::new(None),
+            direct_acks: Mutex::new(Vec::new()),
+            lease_acquire_resets: AtomicUsize::new(0),
+            frame_native: (1600, 1000),
+            frame_model_visible: (800, 500),
+        }
+    }
+
+    pub fn trigger_shortcut(&self) {
+        if let Some(cb) = self.shortcut_callback.lock().unwrap().clone() {
+            cb();
+        }
+    }
+
+    pub fn set_ax_nodes(&self, nodes: Vec<RawAxNode>) {
+        *self.ax_nodes.lock().unwrap() = nodes;
+    }
+
+    pub fn set_physical_interrupted(&self, interrupted: bool) {
+        self.physical_interrupted
+            .store(interrupted, Ordering::SeqCst);
+    }
+
+    pub fn set_fail_on_action_index(&self, idx: Option<usize>) {
+        *self.fail_on_action_index.lock().unwrap() = idx;
+    }
+
+    pub fn executed_actions(&self) -> Vec<ResolvedAction> {
+        self.executed_actions.lock().unwrap().clone()
+    }
+}
+
+impl ComputerBackend for MockBackend {
+    fn status_snapshot(&self) -> StatusSnapshot {
+        StatusSnapshot {
+            capabilities: vec![
+                "ax".into(),
+                "ax_diff".into(),
+                "window_screenshot".into(),
+                "input".into(),
+                "batch".into(),
+                "lease".into(),
+                "permissions_guide".into(),
+                "hud".into(),
+                "voice".into(),
+            ],
+            permissions: PermissionsSnapshot {
+                accessibility: PermissionState::Granted,
+                screen_recording: PermissionState::Granted,
+                microphone: PermissionState::NotDetermined,
+                input: PermissionState::Granted,
+            },
+            frontmost_app_id: Some("com.example.editor".to_string()),
+            displays: vec![DisplayInfo {
+                display_id: "display-1".to_string(),
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1440.0,
+                    height: 900.0,
+                },
+                native_width: 2880,
+                native_height: 1800,
+                scale_x: 2.0,
+                scale_y: 2.0,
+            }],
+        }
+    }
+
+    fn list_apps(&self) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
+        Ok((
+            vec![AppInfo {
+                app_id: "com.example.editor".to_string(),
+                name: "Sample Editor".to_string(),
+                pid: Some(4242),
+                frontmost: true,
+                windows: vec![WindowInfo {
+                    window_id: "win-1".to_string(),
+                    title: "Sample Editor".to_string(),
+                    bounds: Some(Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 800.0,
+                        height: 500.0,
+                    }),
+                    focused: true,
+                    minimized: false,
+                    onscreen: true,
+                }],
+            }],
+            Some("win-1".to_string()),
+        ))
+    }
+
+    fn focus_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
+        self.focus_changes.fetch_add(1, Ordering::SeqCst);
+        let (apps, _) = self.list_apps()?;
+        Ok((apps, target.window_id.clone().or_else(|| Some("win-1".to_string()))))
+    }
+
+    fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
+        self.focus_app(target)
+    }
+
+    fn observe_ax(
+        &self,
+        _target: &Target,
+        _max_depth: Option<usize>,
+    ) -> Result<AxObservationRaw, BackendError> {
+        Ok(AxObservationRaw {
+            nodes: self.ax_nodes.lock().unwrap().clone(),
+            window_title: Some("Sample Editor".to_string()),
+            window_bounds: Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 500.0,
+            }),
+        })
+    }
+
+    fn capture_window_screenshot(
+        &self,
+        _target: &Target,
+        _scale: Option<f64>,
+    ) -> Result<CapturedFrame, BackendError> {
+        self.screenshot_calls.fetch_add(1, Ordering::SeqCst);
+        let rgba = [25u8, 27, 32, 255].repeat(4);
+        let png = encode_rgba_png_base64(2, 2, &rgba)?;
+        Ok(CapturedFrame {
+            geometry: FrameGeometry::new(
+                self.frame_native.0,
+                self.frame_native.1,
+                self.frame_model_visible.0,
+                self.frame_model_visible.1,
+            ),
+            png_base64: png,
+            window_bounds: Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 500.0,
+            }),
+            window_title: Some("Sample Editor".to_string()),
+        })
+    }
+
+    fn execute_action(
+        &self,
+        _target: &Target,
+        action: &ResolvedAction,
+    ) -> Result<Value, BackendError> {
+        let mut list = self.executed_actions.lock().unwrap();
+        let idx = list.len();
+        if let Some(fail_at) = *self.fail_on_action_index.lock().unwrap() {
+            if idx == fail_at {
+                return Err(BackendError::conflict(
+                    "action_failed",
+                    format!("simulated action failure at index {idx}"),
+                    false,
+                ));
+            }
+        }
+        list.push(action.clone());
+        Ok(json!({ "executed_index": idx }))
+    }
+
+    fn permissions_guide(
+        &self,
+        permission: &str,
+        open: bool,
+    ) -> Result<PermissionGuideOutcome, BackendError> {
+        if open {
+            self.hud_window_creations.fetch_add(1, Ordering::SeqCst);
+            self.focus_changes.fetch_add(1, Ordering::SeqCst);
+        }
+        let state = match permission {
+            "microphone" => PermissionState::NotDetermined,
+            _ => PermissionState::Granted,
+        };
+        Ok(PermissionGuideOutcome {
+            state,
+            opened: open,
+            restart_required: false,
+            instructions: format!("Manage {permission} in system privacy settings."),
+        })
+    }
+
+    fn hud_show(&self, _binding_id: &str) -> Result<bool, BackendError> {
+        self.hud_window_creations.fetch_add(1, Ordering::SeqCst);
+        self.hud_visible.store(true, Ordering::SeqCst);
+        Ok(true)
+    }
+
+    fn hud_hide(&self, _binding_id: &str) -> Result<bool, BackendError> {
+        self.hud_visible.store(false, Ordering::SeqCst);
+        Ok(false)
+    }
+
+    fn hud_display(
+        &self,
+        _binding_id: &str,
+        _message_id: &str,
+        text: &str,
+    ) -> Result<bool, BackendError> {
+        self.hud_window_creations.fetch_add(1, Ordering::SeqCst);
+        *self.hud_last_text.lock().unwrap() = Some(text.to_string());
+        Ok(true)
+    }
+
+    fn voice_toggle(
+        &self,
+        enabled: bool,
+        binding_id: &str,
+    ) -> Result<(bool, Option<String>), BackendError> {
+        self.voice_calls.fetch_add(1, Ordering::SeqCst);
+        Ok((enabled, Some(binding_id.to_string())))
+    }
+
+    fn request_restart(&self, _reason: &str) -> Result<(), BackendError> {
+        self.restart_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn configure_shortcut(&self, shortcut: &str, enabled: bool) -> Result<bool, BackendError> {
+        self.shortcut_configure_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_shortcut_configure.load(Ordering::SeqCst) {
+            return Err(BackendError::conflict(
+                "shortcut_taken",
+                format!("shortcut {shortcut:?} is already registered by another app"),
+                false,
+            ));
+        }
+        *self.configured_shortcut.lock().unwrap() = Some((shortcut.to_string(), enabled));
+        Ok(enabled)
+    }
+
+    fn set_shortcut_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        *self.shortcut_callback.lock().unwrap() = Some(callback);
+    }
+
+    fn direct_ack(
+        &self,
+        request_id: &str,
+        accepted: bool,
+        error: Option<&str>,
+        partial_transcript: Option<&str>,
+    ) {
+        self.direct_acks.lock().unwrap().push((
+            request_id.to_string(),
+            accepted,
+            error.map(str::to_string),
+            partial_transcript.map(str::to_string),
+        ));
+    }
+
+    fn on_lease_acquired(&self) {
+        self.lease_acquire_resets.fetch_add(1, Ordering::SeqCst);
+        self.physical_interrupted.store(false, Ordering::SeqCst);
+    }
+
+    fn take_physical_interruption(&self) -> bool {
+        self.physical_interrupted.swap(false, Ordering::SeqCst)
+    }
+
+    fn is_secure_input_active(&self) -> bool {
+        self.secure_input_active.load(Ordering::SeqCst)
+    }
+}
