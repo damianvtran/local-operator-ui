@@ -5837,6 +5837,19 @@ export type MessageParams = {
 	"ui.chat.canonical.inline_ui.preferences.sent": undefined;
 	"ui.chat.canonical.inline_ui.preferences.submit": undefined;
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": undefined;
+	"ui.chat.canonical.inline_ui.reply.add_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.busy": undefined;
+	"ui.chat.canonical.inline_ui.reply.cancel": undefined;
+	"ui.chat.canonical.inline_ui.reply.change_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.next_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.previous_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.replying_to": { label: string };
+	"ui.chat.canonical.inline_ui.reply.resume_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.review_answers": undefined;
+	"ui.chat.canonical.inline_ui.reply.send_answers": undefined;
+	"ui.chat.canonical.inline_ui.reply.unanswered": undefined;
+	"ui.chat.canonical.inline_ui.reply.update_answers": undefined;
 	"ui.chat.canonical.lightbox.filmstrip_aria": {
 		count: number;
 		count_display: string;

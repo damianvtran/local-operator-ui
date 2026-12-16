@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "Sửa",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "Hãy trả lời ít nhất một mục để tiếp tục.",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "Nhập câu trả lời của bạn…",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "Không thể lưu tùy chọn trong chế độ xem này."
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "Không thể lưu tùy chọn trong chế độ xem này.",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "Thêm câu trả lời",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "Đổi câu trả lời",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "Cập nhật câu trả lời",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "Xem lại câu trả lời",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "Gửi câu trả lời",
+	"ui.chat.canonical.inline_ui.reply.cancel": "Hủy trả lời",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "Đang trả lời: {label}",
+	"ui.chat.canonical.inline_ui.reply.busy": "Hoàn tất tin nhắn hoặc xóa nội dung trong ô soạn tin trước khi trả lời.",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "Thu gọn thẻ",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "Mở lại thẻ",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "Thẻ chưa trả lời",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "Thẻ chưa trả lời trước đó",
+	"ui.chat.canonical.inline_ui.reply.next_card": "Thẻ chưa trả lời tiếp theo"
 }
