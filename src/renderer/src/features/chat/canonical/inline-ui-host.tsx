@@ -121,7 +121,8 @@ function InlineTable({ value }: { value: Table }) {
 
 export const InlineUiHost = memo(function InlineUiHost({
 	value,
-}: { value: InlineUi }) {
+	slot,
+}: { value: InlineUi; slot?: string }) {
 	switch (value.type) {
 		case "bar":
 		case "line":
@@ -156,9 +157,9 @@ export const InlineUiHost = memo(function InlineUiHost({
 		case "table":
 			return <InlineTable value={value} />;
 		case "actions":
-			return <InlineActionsCard value={value} />;
+			return <InlineActionsCard slot={slot} value={value} />;
 		case "preferences":
-			return <InlinePreferencesCard value={value} />;
+			return <InlinePreferencesCard slot={slot} value={value} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;

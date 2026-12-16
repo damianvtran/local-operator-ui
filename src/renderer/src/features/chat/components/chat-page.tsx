@@ -168,6 +168,8 @@ import {
 	effectiveGate,
 } from "../ask-queue";
 import { type SentAsk, rememberSentAsk } from "../canonical/inline-asks";
+import { useInlineReplyRows } from "../canonical/inline-reply-delivery";
+import type { ChatSendOptions } from "../canonical/inline-ui-context";
 import { activityFingerprint } from "../canonical/new-activity";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
@@ -793,6 +795,8 @@ function SessionPanel({
 			openAskIds(askQueueView(sessionAskFrame, askOutcomes, sessionId).rows),
 		[sessionAskFrame, askOutcomes, sessionId],
 	);
+	const hasOpenAsk = useRef(false);
+	hasOpenAsk.current = sessionOpenAskIds.length > 0;
 	const askBarMode = useUiPreferencesStore((s) =>
 		sessionId ? s.askBarModeBySession[sessionId] : undefined,
 	);
@@ -2378,7 +2382,7 @@ function SessionPanel({
 		 * the same rules as the keyboard's. Nor does it enable the navigation the
 		 * success path performs - that would yank the reader out of the chat they chose.
 		 */
-		options?: { originBound?: boolean },
+		options?: ChatSendOptions,
 		/*
 		 * Which delivery mode the press selected, from the composer's send-key
 		 * predicate (`composer-send-key.ts`): the chord mode when the press was a
@@ -2511,6 +2515,15 @@ function SessionPanel({
 			// `effectiveGate`, so this door cannot answer a mirrored ask by index
 			// while the ask lane is live.
 			const gate = effectiveGate(canonical.frontend);
+			// An inline reply is ordinary conversation text, never an answer to a
+			// permission/Ask that arrived after the card rendered. Recheck after
+			// attachment encoding and any reconnect wait, immediately before admission.
+			const replyBlocked = () =>
+				options?.inlineReply &&
+				(hasOpenAsk.current ||
+					effectiveGate(streamRef.current.frontend) ||
+					(sessionId && useAsideStore.getState().attached[sessionId]));
+			if (replyBlocked() || (options?.inlineReply && gate)) return false;
 			if (gate && canonical.ownerEpoch && sessionId) {
 				/*
 				 * A SECRET GATE TAKES NO COMPOSER ANSWER, and this is the door that
@@ -2741,6 +2754,7 @@ function SessionPanel({
 				? useAsideStore.getState().attached[sessionId]
 				: undefined;
 			if (sessionId && aside) {
+				if (options?.inlineReply) return false;
 				if (attachments.length > 0) {
 					/*
 					 * An aside carries TEXT ONLY on the wire (the op's body is `text` and the
@@ -3023,6 +3037,7 @@ function SessionPanel({
 			 * it for real rather than pinning it by regex (M2): refusing before
 			 * resolving is the seam's own order.
 			 */
+			if (replyBlocked()) return false;
 			const evaluation = evaluateBusySend({
 				chordDelivery: delivery ?? null,
 				settings: busyDefaultQuery.data?.settings,
@@ -3174,6 +3189,14 @@ function SessionPanel({
 				row?.admissionRequestId ?? "",
 			);
 			if (painted) {
+				// The registry may have buffered the paint across a pane switch.
+				// Only this press's new claim can take custody, never an earlier
+				// failed row still visible during a pre-admission refusal.
+				if (options?.inlineSource && row && row !== previous) {
+					if (!options.inlineSource.sheet.getState().rowOwned)
+						onEchoPainted?.();
+					inlineRows.hold(row.admissionRequestId, options.inlineSource);
+				}
 				/*
 				 * ONE FAILURE, ONE SENTENCE (J4): clear any composer copy an earlier
 				 * attempt left, so only the row speaks. `reportCaughtFailure` is
@@ -5009,6 +5032,12 @@ function SessionPanel({
 					cause: draft.errorCause,
 				}
 			: (draft.undelivered ?? null);
+	const inlineRows = useInlineReplyRows(
+		identity,
+		deliveryTurn?.recordId,
+		admitting || !!draft?.pending,
+		ownerHasIt,
+	);
 	/*
 	 * WHAT `Edit` HANDS BACK, computed once so the press and the dimming beside it
 	 * cannot disagree: `retryDisabled` is spelled as a comparison against THIS
@@ -5065,60 +5094,78 @@ function SessionPanel({
 				 */
 				retryDisabled: composerHoldsEditText,
 				onSendAgain: () => {
+					if (inlineRows.current) {
+						void inlineRows.retry(send, deliveryTurn.text, [
+							...deliveryTurn.attachments,
+						]);
+						return;
+					}
 					void send(deliveryTurn.text, [...deliveryTurn.attachments]);
 				},
-				onEdit: () => {
-					/*
-					 * The payload comes home, merged under the user's typing and refused while
-					 * an attempt is in flight (`returnPayload`), so pressing Edit twice cannot
-					 * double the message. The quoted run rides the composer's own chip path
-					 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
-					 * `$name` the box now holds.
-					 */
-					const restoredDraft = payloadToInlineDraft(deliveryTurn.text);
-					useConversationInputStore.getState().returnPayload(identity, {
-						text: restoredDraft.currentInput,
-						attachments: [...deliveryTurn.attachments],
-						replies: restoredDraft.replies,
-					});
-					/*
-					 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user
-					 * asked to edit the message, which means its row must go - otherwise the
-					 * transcript shows it while the box shows the text to change. "Provable"
-					 * is the store's own fact: `admissionAttempted` means "an admission was
-					 * issued and its outcome is not known", so its absence is not_sent, or the
-					 * ID itself being gone - classes the app knows never reached the session.
-					 * An UNKNOWN outcome keeps its row deliberately: that message may have
-					 * landed, and the row is its fate statement until the server resolves it.
-					 *
-					 * The retraction is LOCAL-ONLY (`retractLocalEcho`): if the owner's own
-					 * row for this id arrived in between, it reports "owner" and removes
-					 * nothing - the delivered-after-all race, lost gently.
-					 */
-					if (draft?.admissionAttempted !== true) {
-						retractLocalEcho(identity, deliveryTurn.recordId);
-						/*
-						 * AND ITS SENTENCE GOES WITH IT (S6): the row was retracted, so the
-						 * failure has no home left to state itself in - and the restart adapter
-						 * re-synthesises exactly the rows that still carry one, so leaving it
-						 * here would resurrect a row the user already retired on the next load.
-						 *
-						 * THE RESOLUTION'S OWN RECORD GOES WITH THEM (design review round 1,
-						 * D2): `undelivered` names the row and the text, and the adapter now
-						 * re-paints from it too - so an Edit that left it behind would
-						 * resurrect the row on the next load by the same argument, one field
-						 * further along.
-						 */
-						if (draftIdentity)
-							useCanonicalSessionsStore.getState().updateDraft(draftIdentity, {
-								error: undefined,
-								errorCode: undefined,
-								errorRetry: undefined,
-								undelivered: undefined,
-							});
-					}
-					input.current?.focusInput();
-				},
+				// An unresolved receipt must keep its statement and its sole retry.
+				// Only a known non-delivery can hand an inline reply back to Edit.
+				onEdit:
+					inlineRows.current && draft?.admissionAttempted
+						? undefined
+						: () => {
+								if (inlineRows.current) {
+									// Never put generated text through the ordinary draft interpreter.
+									if (!inlineRows.edit()) return;
+								} else {
+									/*
+									 * The payload comes home, merged under the user's typing and refused while
+									 * an attempt is in flight (`returnPayload`), so pressing Edit twice cannot
+									 * double the message. The quoted run rides the composer's own chip path
+									 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
+									 * `$name` the box now holds.
+									 */
+									const restoredDraft = payloadToInlineDraft(deliveryTurn.text);
+									useConversationInputStore.getState().returnPayload(identity, {
+										text: restoredDraft.currentInput,
+										attachments: [...deliveryTurn.attachments],
+										replies: restoredDraft.replies,
+									});
+								}
+								/*
+								 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user
+								 * asked to edit the message, which means its row must go - otherwise the
+								 * transcript shows it while the box shows the text to change. "Provable"
+								 * is the store's own fact: `admissionAttempted` means "an admission was
+								 * issued and its outcome is not known", so its absence is not_sent, or the
+								 * ID itself being gone - classes the app knows never reached the session.
+								 * An UNKNOWN outcome keeps its row deliberately: that message may have
+								 * landed, and the row is its fate statement until the server resolves it.
+								 *
+								 * The retraction is LOCAL-ONLY (`retractLocalEcho`): if the owner's own
+								 * row for this id arrived in between, it reports "owner" and removes
+								 * nothing - the delivered-after-all race, lost gently.
+								 */
+								if (draft?.admissionAttempted !== true) {
+									retractLocalEcho(identity, deliveryTurn.recordId);
+									/*
+									 * AND ITS SENTENCE GOES WITH IT (S6): the row was retracted, so the
+									 * failure has no home left to state itself in - and the restart adapter
+									 * re-synthesises exactly the rows that still carry one, so leaving it
+									 * here would resurrect a row the user already retired on the next load.
+									 *
+									 * THE RESOLUTION'S OWN RECORD GOES WITH THEM (design review round 1,
+									 * D2): `undelivered` names the row and the text, and the adapter now
+									 * re-paints from it too - so an Edit that left it behind would
+									 * resurrect the row on the next load by the same argument, one field
+									 * further along.
+									 */
+									if (draftIdentity)
+										useCanonicalSessionsStore
+											.getState()
+											.updateDraft(draftIdentity, {
+												error: undefined,
+												errorCode: undefined,
+												errorRetry: undefined,
+												undelivered: undefined,
+											});
+								}
+								input.current?.focusInput();
+							},
 			}
 		: null;
 	/*
@@ -5940,6 +5987,7 @@ function SessionPanel({
 					rawInfoContent={
 						tab === "raw" ? JSON.stringify(canonical.frontend, null, 2) : ""
 					}
+					inlineReplyEndpoint={inlineRows.endpoint}
 					onSendMessage={stableSend}
 					/*
 					 * THIS PAGE APPLIES THE SEAM: `send` forwards it to `admitChatDraft`

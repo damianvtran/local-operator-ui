@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "编辑",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "至少填写一项以继续。",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "输入你的回答……",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "此视图不支持保存偏好。"
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "此视图不支持保存偏好。",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "添加回答",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "修改回答",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "更新回答",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "核对回答",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "发送回答",
+	"ui.chat.canonical.inline_ui.reply.cancel": "取消回复",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "正在回复：{label}",
+	"ui.chat.canonical.inline_ui.reply.busy": "先完成当前消息或清空输入框，再回复。",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "收起卡片",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "重新打开卡片",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "未回答的卡片",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "上一张未回答的卡片",
+	"ui.chat.canonical.inline_ui.reply.next_card": "下一张未回答的卡片"
 }
