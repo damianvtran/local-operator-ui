@@ -11702,29 +11702,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "6e44f2d8b8bd7eb02a1cd0e8652723b0b33fa5669307eb4337b0bad3ac1f9c91",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "f6c1ca26c018c1e18fd5aa083f7be6418215a9176b6d305563b13e088c409ed3",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "es-ui-common-speech-unionbind-6e44f2d8b8bd",
+					"instance": "89c3569e8bef-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/es-ui-common-speech-unionbind-6e44f2d8b8bd.json",
-					"receipt_sha256": "f11d593df771e4c3a035fc59e06ad78049acb142c1333d5e6b8fd8e462dced63",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-es.json",
+					"receipt_sha256": "c67be7c611f85163f5de648e3ad6a0b2629bc8e69aa22be0defc426fcdd64035",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -11769,6 +11771,29 @@
 							},
 							"receipt": "i18n/receipts/3ac75cca27a3.json",
 							"receipt_sha256": "2257b30cca565c081f02b5d321046ce96fb65d70edf10caafc2197caa4be8728"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "6e44f2d8b8bd7eb02a1cd0e8652723b0b33fa5669307eb4337b0bad3ac1f9c91",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "es-ui-common-speech-unionbind-6e44f2d8b8bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/es-ui-common-speech-unionbind-6e44f2d8b8bd.json",
+							"receipt_sha256": "f11d593df771e4c3a035fc59e06ad78049acb142c1333d5e6b8fd8e462dced63",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -18368,33 +18393,59 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "bb1b43799395cee32f93d5093c72afb4960d1b4ff802d90f14571fa710be20d1",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "7d598d816d1093a7c32549b9cdcf433bf2d2d2c9e42c02963f46b9c68c8a4027",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"instance": "ea3629c2a645",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
+					"instance": "89c3569e8bef-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ea3629c2a645.json",
-					"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
-					"scope": "Full semantic read; exhaustive mechanical checks."
+					"receipt": "i18n/receipts/89c3569e8bef-es.json",
+					"receipt_sha256": "c67be7c611f85163f5de648e3ad6a0b2629bc8e69aa22be0defc426fcdd64035",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "bb1b43799395cee32f93d5093c72afb4960d1b4ff802d90f14571fa710be20d1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"instance": "ea3629c2a645",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ea3629c2a645.json",
+							"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
+							"scope": "Full semantic read; exhaustive mechanical checks."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -33892,29 +33943,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "eba46344017a1eb821d9c2f006aafc9f0818013e6323002ee1c5a94d81bcd8fd",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "cb86d93c5b6f4a34d2fb406827d916473820b3c0a83891a721a509c6e5b05d96",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "fr-ui-common-speech-unionbind-eba46344017a",
+					"instance": "89c3569e8bef-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/fr-ui-common-speech-unionbind-eba46344017a.json",
-					"receipt_sha256": "dc76ffb0341d1c845be5d8d241951c767702317cedf59621e45ddcaff3bd8ef6",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-fr.json",
+					"receipt_sha256": "285008fe04156a785cd0272b8da4931bc27a047de5cbbd9a1a01d957694fa6d7",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -33959,6 +34012,29 @@
 							},
 							"receipt": "i18n/receipts/d94011de0dc0.json",
 							"receipt_sha256": "47b8cc59535099ee6ca1b4b8f2f166eb31ca5e2c63ad0d29f1429cca440aec6b"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "eba46344017a1eb821d9c2f006aafc9f0818013e6323002ee1c5a94d81bcd8fd",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "fr-ui-common-speech-unionbind-eba46344017a",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/fr-ui-common-speech-unionbind-eba46344017a.json",
+							"receipt_sha256": "dc76ffb0341d1c845be5d8d241951c767702317cedf59621e45ddcaff3bd8ef6",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -40777,31 +40853,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "483d7fa4401fcf1d08d59830127d41f8bf202e9452425ccbe82968fd488833e7",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "b7deac5d8df1c63730b1899bd64d82814709929b6e22af17452475d9c08c4abb",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-14",
-				"note": "19 keys translated by LLM reasoning, no translation service. Programme glossary and French style guide from core i18n/; existing UI French terminology retained. Source PR #1057 at c0212c00b8fcb5f028f2ea09b227889fec2b3ad9. Independent audit pending; no rendered French frame."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-17",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "5a1e3239e69c",
+					"instance": "89c3569e8bef-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5a1e3239e69c.json",
-					"receipt_sha256": "569240f5e868624550ea73bfee1fa7df69e3f3ee58c1a707442bdb0cad240618",
-					"scope": "fr ui.settings.speech vs en at the #1057 re-pinned sources - full-file re-audit incl. ::group-off token mirror",
-					"note": "Independent re-audit at the re-pinned head; receipt-backed. Prior comment-based audit records retained as history in superseded. Rendered pixel fit remains a separate PR check."
+					"receipt": "i18n/receipts/89c3569e8bef-fr.json",
+					"receipt_sha256": "285008fe04156a785cd0272b8da4931bc27a047de5cbbd9a1a01d957694fa6d7",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -40825,6 +40901,30 @@
 							"result": "clean-with-findings",
 							"instance": "d9c7f6717d13",
 							"note": "PR #1089 comments 6181141995 and 6181185569 cover all 465 keys at 483205c9; T2/S1/S2/S3 nonblocking pending rendered-fit pass (Partout and Enregistrer alternatives on record); all 13 IDENTICAL_OK rows approved; rendered fit not signed off."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "483d7fa4401fcf1d08d59830127d41f8bf202e9452425ccbe82968fd488833e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-17",
+							"result": "clean",
+							"instance": "5a1e3239e69c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5a1e3239e69c.json",
+							"receipt_sha256": "569240f5e868624550ea73bfee1fa7df69e3f3ee58c1a707442bdb0cad240618",
+							"scope": "fr ui.settings.speech vs en at the #1057 re-pinned sources - full-file re-audit incl. ::group-off token mirror",
+							"note": "Independent re-audit at the re-pinned head; receipt-backed. Prior comment-based audit records retained as history in superseded. Rendered pixel fit remains a separate PR check."
 						}
 					],
 					"status": "audited"
@@ -56211,29 +56311,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "1b31d9e037b81f823fabf987e55dd96f496f6a0200c2a969e04e674f39de11d7",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "89eb032a34366a37c0cd85c458fa278763bfd7e17ba73ff5c95dd1e2a22ef432",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "hi-ui-common-speech-unionbind-1b31d9e037b8",
+					"instance": "89c3569e8bef-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/hi-ui-common-speech-unionbind-1b31d9e037b8.json",
-					"receipt_sha256": "f726757fa9b93933d27e42dc82972990ebb59fb271a8975773d95df203200a97",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-hi.json",
+					"receipt_sha256": "43a3ba61704fd9ad6273fbf4872cb2962946e10022c1d511c308961945a0b580",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -56278,6 +56380,29 @@
 							},
 							"receipt": "i18n/receipts/dab47dfc690a.json",
 							"receipt_sha256": "ddc129330ebb12e139c95c2d1e636b43c46c475d74d775a1b084048d05525871"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "1b31d9e037b81f823fabf987e55dd96f496f6a0200c2a969e04e674f39de11d7",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "hi-ui-common-speech-unionbind-1b31d9e037b8",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/hi-ui-common-speech-unionbind-1b31d9e037b8.json",
+							"receipt_sha256": "f726757fa9b93933d27e42dc82972990ebb59fb271a8975773d95df203200a97",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -63004,34 +63129,60 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "526de9138803d24da4fe9114f420cc07ea2716e46c9761f8b260458c5611c907",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "44dfcb7bc4a65479c86e78699b1aa2da72e106cdd9a8cb7b753d80278116f5ef",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-19",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "a9ae4f038cc4",
+					"instance": "89c3569e8bef-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9ae4f038cc4.json",
-					"receipt_sha256": "ec989e0af2c264081d50d722bc33a6d7956f94477723b0e330af5e1c2101b07d",
-					"scope": "hi ui.settings.speech vs en source — round 1 independent full pass, 19 keys",
-					"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+					"receipt": "i18n/receipts/89c3569e8bef-hi.json",
+					"receipt_sha256": "43a3ba61704fd9ad6273fbf4872cb2962946e10022c1d511c308961945a0b580",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "526de9138803d24da4fe9114f420cc07ea2716e46c9761f8b260458c5611c907",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-19",
+							"result": "clean",
+							"instance": "a9ae4f038cc4",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9ae4f038cc4.json",
+							"receipt_sha256": "ec989e0af2c264081d50d722bc33a6d7956f94477723b0e330af5e1c2101b07d",
+							"scope": "hi ui.settings.speech vs en source — round 1 independent full pass, 19 keys",
+							"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -78167,29 +78318,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "962ed8cbd8648cad2d4bda6a139fe7ebedc09e57efce85fb52f98285f9608330",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "6c41186b86fb96d2864f5e00e1296753f04dfe14a2d2b4f30282d5553a23b032",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "ru-ui-common-speech-unionbind-962ed8cbd864",
+					"instance": "89c3569e8bef-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ru-ui-common-speech-unionbind-962ed8cbd864.json",
-					"receipt_sha256": "cf6739ce694cf8a123060dc6369bf6b14a51b2c991c9753c152a426fd95ae989",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-ru.json",
+					"receipt_sha256": "8fe67eab4fa8d3c6cc7ec6376b29fa797e1abf09ddac5fb85578416296732fa6",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -78236,6 +78389,29 @@
 							"receipt": "i18n/receipts/23463a773a32-canvas.json",
 							"receipt_sha256": "d5e7cddbe80bae8dbee4ade1a2a8c28d75f5608c27e9270bd7a9800abd7b696a",
 							"scope": "Remediation delta only: every ru value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical English/context hashes and the per-namespace target hashes recor"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "962ed8cbd8648cad2d4bda6a139fe7ebedc09e57efce85fb52f98285f9608330",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "ru-ui-common-speech-unionbind-962ed8cbd864",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ru-ui-common-speech-unionbind-962ed8cbd864.json",
+							"receipt_sha256": "cf6739ce694cf8a123060dc6369bf6b14a51b2c991c9753c152a426fd95ae989",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -84846,35 +85022,60 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "8ebfb041b5c937ec009bea3ea850e820ccbf2368a41b3e108503416c8faeaeba",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "d5d703d5fb4849182014a87fc8bae03e402a2f5277510fd53ca434c079485571",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18",
-				"note": "Committed translator receipt i18n/receipts/ui-ru-batch-2.json; SHA256 f1f87e85aef2c2414d7c54e0aee8a56dd0c2ce95f9405e1a83334de2b62c4845."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"instance": "69efd21a56e0",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
+					"instance": "89c3569e8bef-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/69efd21a56e0.json",
-					"receipt_sha256": "8542404943d1e679b2f4d5ff9cd60e29dd499aacae63fdea990be0e608845330",
-					"scope": "Full copy audit, all keys in this namespace, PR #1181 head 65ad12e7675a132e4a677ecf7aef95f227379525",
-					"note": "Actual automatic-fallback model; fresh tranche-2 chunk-D audit-run instance. Copy only, not rendered fit or release eligibility."
+					"receipt": "i18n/receipts/89c3569e8bef-ru.json",
+					"receipt_sha256": "8fe67eab4fa8d3c6cc7ec6376b29fa797e1abf09ddac5fb85578416296732fa6",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "8ebfb041b5c937ec009bea3ea850e820ccbf2368a41b3e108503416c8faeaeba",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"instance": "69efd21a56e0",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/69efd21a56e0.json",
+							"receipt_sha256": "8542404943d1e679b2f4d5ff9cd60e29dd499aacae63fdea990be0e608845330",
+							"scope": "Full copy audit, all keys in this namespace, PR #1181 head 65ad12e7675a132e4a677ecf7aef95f227379525",
+							"note": "Actual automatic-fallback model; fresh tranche-2 chunk-D audit-run instance. Copy only, not rendered fit or release eligibility."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -100282,29 +100483,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "19ac3e37f1d0ee23f74feedcfda56104b556daa6ee81092610d002493c1453cf",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "88d1cd40f64929187710a82d4ad99a3bca15650d810d39ed6394e9362a3aab9c",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "ur-ui-common-speech-unionbind-19ac3e37f1d0",
+					"instance": "89c3569e8bef-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ur-ui-common-speech-unionbind-19ac3e37f1d0.json",
-					"receipt_sha256": "f89a0ab271566fbb71a631c02b153381e18e51463d62050def7c98d7e174f226",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-ur.json",
+					"receipt_sha256": "caf29d215136cb12dc455eaf478594105ae9516ad66701be583525f7d7a5a1d8",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -100351,6 +100554,29 @@
 							"receipt": "i18n/receipts/21fe6c635cf3.json",
 							"receipt_sha256": "3719777f6a0ad81c384b6152f2a44dd20f9f645e6555ae08b7d3c959e39d64c0",
 							"scope": "Remediation delta only: every value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical hashes recorded below."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "19ac3e37f1d0ee23f74feedcfda56104b556daa6ee81092610d002493c1453cf",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "ur-ui-common-speech-unionbind-19ac3e37f1d0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ur-ui-common-speech-unionbind-19ac3e37f1d0.json",
+							"receipt_sha256": "f89a0ab271566fbb71a631c02b153381e18e51463d62050def7c98d7e174f226",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -106946,34 +107172,60 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "b29d6dfbe153da98a21a928a2615a9ace5151db35bd7f6c37eebc76ae13b1e6b",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "467d168cb78006256da12bd60250ad37e8aec8791b99effa7eb7991090603994",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-19",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "4fef4415bb3f",
+					"instance": "89c3569e8bef-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4fef4415bb3f.json",
-					"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
-					"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
-					"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+					"receipt": "i18n/receipts/89c3569e8bef-ur.json",
+					"receipt_sha256": "caf29d215136cb12dc455eaf478594105ae9516ad66701be583525f7d7a5a1d8",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "b29d6dfbe153da98a21a928a2615a9ace5151db35bd7f6c37eebc76ae13b1e6b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-19",
+							"result": "clean",
+							"instance": "4fef4415bb3f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4fef4415bb3f.json",
+							"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
+							"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
+							"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -122438,29 +122690,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "4af3f4cbfcc5f4f3f23e0b7f9aec6f130856137ff60247c4b1852016058bf48b",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "4d35552c4eb94f43275d8e5df742fe0654eee01a69dd7ad1b5cb689d7059dda0",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "vi-ui-common-speech-unionbind-4af3f4cbfcc5",
+					"instance": "89c3569e8bef-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vi-ui-common-speech-unionbind-4af3f4cbfcc5.json",
-					"receipt_sha256": "44e61d235bc7d7257daf97a612d7a618259130c953d36db62158d635918bb103",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-vi.json",
+					"receipt_sha256": "bf6bc31fb130c334d7cfdac4245b039e2ba7bf2427c642a5ad2e7d3417a15d63",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -122505,6 +122759,29 @@
 							},
 							"receipt": "i18n/receipts/b928c7f0c96d.json",
 							"receipt_sha256": "fa09631a6ef82d9b05796a237dfc2542b700a7dcbe952ee1dfcd2638787c6bc2"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "4af3f4cbfcc5f4f3f23e0b7f9aec6f130856137ff60247c4b1852016058bf48b",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "vi-ui-common-speech-unionbind-4af3f4cbfcc5",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vi-ui-common-speech-unionbind-4af3f4cbfcc5.json",
+							"receipt_sha256": "44e61d235bc7d7257daf97a612d7a618259130c953d36db62158d635918bb103",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -129390,34 +129667,60 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "8634710919101d4e787d232dea59d7f814b9bb552e190ab148dd159e6ce3bfd9",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "1ce16f92ac94770e5bb3ab473d247823affd9858d191dcf49cbde80efab5cb9c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "9e3f8a2b6c47",
+					"instance": "89c3569e8bef-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e3f8a2b6c47.json",
-					"receipt_sha256": "8d032c3981834cee2a412dca0012528b697b81f214aae00328f79f1b3bb17711",
-					"scope": "full namespace; post-remediation verification of round-1 native audit findings",
-					"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+					"receipt": "i18n/receipts/89c3569e8bef-vi.json",
+					"receipt_sha256": "bf6bc31fb130c334d7cfdac4245b039e2ba7bf2427c642a5ad2e7d3417a15d63",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "8634710919101d4e787d232dea59d7f814b9bb552e190ab148dd159e6ce3bfd9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"instance": "9e3f8a2b6c47",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9e3f8a2b6c47.json",
+							"receipt_sha256": "8d032c3981834cee2a412dca0012528b697b81f214aae00328f79f1b3bb17711",
+							"scope": "full namespace; post-remediation verification of round-1 native audit findings",
+							"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -145138,29 +145441,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.common.speech",
-			"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
-			"target_sha256": "21728b9f581a8e8a0030131a1d97e25b073bea507aa76253b76a43bf60e01b9a",
+			"source_sha256": "0466fceca0a0afc7fef7f65f77091aa0968dc39454bfb417f922cfc014a4b68f",
+			"target_sha256": "452a7d954adab39d1f920e06612ef7526de66d8b69d8ff0580cae07e2d5b9d2f",
 			"translator": {
-				"agent": "translator",
-				"model": "openrouter/moonshotai/kimi-k3.1-pro",
-				"date": "2026-10-24"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-25",
+					"agent": "i18n-auditor",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "zh-cn-ui-common-speech-unionbind-21728b9f581a",
+					"instance": "89c3569e8bef-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/zh-cn-ui-common-speech-unionbind-21728b9f581a.json",
-					"receipt_sha256": "2af102495e34c781cf24affb554615f676ce81e3d9e4e21d0d6c700c708aa6cc",
-					"scope": "convergence re-bind of the merged union bytes at 404902650f"
+					"receipt": "i18n/receipts/89c3569e8bef-zh-CN.json",
+					"receipt_sha256": "d4738bc2dc4d21f6a8f12d5357a5769a2360613c0d0c11da7f707f934f972233",
+					"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
@@ -145205,6 +145510,29 @@
 							},
 							"receipt": "i18n/receipts/93ed237d2e46.json",
 							"receipt_sha256": "2752cfdbaca9d7d26792aea54cffcc37ab0aeaa090674aa113a84ef3dbd0c6e0"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb2374781dbadb335a53d7183ec24291cb6178b28a7c42d21a6293df184cfb09",
+					"target_sha256": "21728b9f581a8e8a0030131a1d97e25b073bea507aa76253b76a43bf60e01b9a",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-25",
+							"result": "clean",
+							"instance": "zh-cn-ui-common-speech-unionbind-21728b9f581a",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/zh-cn-ui-common-speech-unionbind-21728b9f581a.json",
+							"receipt_sha256": "2af102495e34c781cf24affb554615f676ce81e3d9e4e21d0d6c700c708aa6cc",
+							"scope": "convergence re-bind of the merged union bytes at 404902650f"
 						}
 					],
 					"status": "audited"
@@ -152350,34 +152678,60 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
-			"target_sha256": "38e50bd3225759ba58070b8e269ca5edf881408d9d5d557854038d03287c7c68",
+			"source_sha256": "842be0e9bb32f9009ef972427294fe70770e90b963216bc32fefd921f1dbe350",
+			"target_sha256": "e1693c1c846eaf49d859b4dccd4069596bc7a9b6118237b23323a478af4d3524",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-16",
+				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "37675258247c",
+					"instance": "89c3569e8bef-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/37675258247c.json",
-					"receipt_sha256": "76bff713ad227dc3b457b96b465a669fb73f33f59fdbfc372b59764b9c241ef7",
-					"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
-					"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+					"receipt": "i18n/receipts/89c3569e8bef-zh-CN.json",
+					"receipt_sha256": "d4738bc2dc4d21f6a8f12d5357a5769a2360613c0d0c11da7f707f934f972233",
+					"scope": "Wave 2 delta audit of 23 Radient Voice Lock keys (incl. mic_input_level) in ui.settings.speech at 7761e7cff87; 19 prior keys unchanged.",
+					"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "36b1321c4660c345b6c40dfa753e0e233228a66868cfe78218c4ce573609574d",
+					"target_sha256": "38e50bd3225759ba58070b8e269ca5edf881408d9d5d557854038d03287c7c68",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"instance": "37675258247c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/37675258247c.json",
+							"receipt_sha256": "76bff713ad227dc3b457b96b465a669fb73f33f59fdbfc372b59764b9c241ef7",
+							"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
+							"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
