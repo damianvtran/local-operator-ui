@@ -1895,8 +1895,9 @@ test("the waveform meters the recorder's one stream and only the recorder stops 
 		scale() {},
 		clearRect() {},
 		beginPath() {},
-		roundRect() {},
-		fill() {},
+		moveTo() {},
+		lineTo() {},
+		stroke() {},
 	});
 	window.AudioContext = class {
 		createAnalyser() {
