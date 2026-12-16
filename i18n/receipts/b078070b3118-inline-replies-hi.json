@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "b078070b3118",
+  "instance": "b078070b3118-inline-replies-hi",
+  "model": "openai/gpt-6.3-astra",
+  "model_source": "Session runtime, no fallback indicated. Locale suffixes identify receipts of the same independent consolidated pass.",
+  "date": "2026-12-15",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "07b1322307d3d1aa438e29838bb1136fd954e146",
+  "translation_commit": "713f95103d541e028e1cd98ee6447c21a5744414",
+  "locale": "hi",
+  "namespace": "ui.chat.canonical",
+  "source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+  "context_sha256": "c6fa1b801e3e74e26b51c2fc0c997696a50e1c9ba7786fef93bd70e78ae52b37",
+  "target_sha256": "32a5824bbc1436f70590ebe2b1b7a1305685305ce8725ffc5decdb20c0d2c9ed",
+  "translator": {
+    "agent": "i18n-translator",
+    "job": "48e2cac94e8d",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-15",
+    "provenance": "Session, job, date and served model confirmed by manager; no fallback.",
+    "session": "dbe303baa0f4"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+  "audited_keys": [
+    "ui.chat.canonical.inline_ui.reply.add_answer",
+    "ui.chat.canonical.inline_ui.reply.change_answer",
+    "ui.chat.canonical.inline_ui.reply.update_answers",
+    "ui.chat.canonical.inline_ui.reply.review_answers",
+    "ui.chat.canonical.inline_ui.reply.send_answers",
+    "ui.chat.canonical.inline_ui.reply.cancel",
+    "ui.chat.canonical.inline_ui.reply.replying_to",
+    "ui.chat.canonical.inline_ui.reply.busy",
+    "ui.chat.canonical.inline_ui.reply.dismiss_card",
+    "ui.chat.canonical.inline_ui.reply.resume_card",
+    "ui.chat.canonical.inline_ui.reply.unanswered",
+    "ui.chat.canonical.inline_ui.reply.previous_card",
+    "ui.chat.canonical.inline_ui.reply.next_card"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.canonical.json",
+    "context": "src/i18n/catalogues/en/ui.chat.canonical.context.json",
+    "hi": "src/i18n/catalogues/hi/ui.chat.canonical.json"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style": {
+      "path": "i18n/style-guides/hi.md",
+      "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+    }
+  },
+  "linguistic_review": "Polite imperatives and familiar कंपोज़र. देख लें does not send; छिपाएँ and फिर से खोलें describe reversible hiding. Both navigation labels retain बिना जवाब वाला and the hint ends with a danda.",
+  "direction": "ltr",
+  "namespace_keys": 638,
+  "format": "NFC. Only replying_to has an argument: one plain {label}. No plurals, selects, markup, code, manual bidi controls or explicit width budgets. Unanswered count is separate.",
+  "limits": "Source and desktop translation runtime only; no claim of visual fit, native shaping or end-to-end interaction QA.",
+  "prior_translator_provenance": {
+    "source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+    "target_sha256": "a0e18043edd8de3a18d881785c1f137681c133bb5fcd90e8392fb1268981f977",
+    "translator": {
+      "agent": "i18n-translator",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+    }
+  },
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "verification": "Generator freshness, duplicate-key, context and coverage checks passed. FormatJS AST and desktop t()/translateRaw() matched all 13 entries. Five label samples, missing argument, English fallback, unknown key and expanded en-XA controls checked."
+}

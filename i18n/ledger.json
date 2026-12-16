@@ -3430,30 +3430,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "9f0a2bf8988ff6369a13f83112a4afea7bddc216223c31aba3659c83583f98e7",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "8afc7002bece89926325b00c02aade864b864db0f8c58b4f9392cc02010f0a9c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "de7e209a2f07-es",
+					"instance": "b078070b3118-inline-replies-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-es.json",
-					"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-es.json",
+					"receipt_sha256": "cb3e3a438ee4fb055c11c882409e432b659ab32bc1473822da7147ed3abc8379",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -4651,6 +4652,29 @@
 							"receipt_sha256": "d24043d1d7d82998a69caee6696ed85932d407cdbc1c31e233b179ead16dea49",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "9f0a2bf8988ff6369a13f83112a4afea7bddc216223c31aba3659c83583f98e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-es.json",
+							"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -19137,30 +19161,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "8d813244cdd869832aee60bc243cf1b80ff022d754fe0924756942ca290e5730",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "038d901775f75e12ed6fdf69d3d364cc227e233619bdd9e62544a345fa338be1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-fr",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "b078070b3118-inline-replies-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-fr.json",
-					"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-fr.json",
+					"receipt_sha256": "0f40b0c9e5cf1cb48345a160dd1acf60b5c5e5e459888c1e2a4fadddef083f8e",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -20409,6 +20434,29 @@
 							"receipt_sha256": "6229a8557ef847c0fa8c175d81677b3a6bce57cd582e6808ed86a4a60a5bd33f",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "8d813244cdd869832aee60bc243cf1b80ff022d754fe0924756942ca290e5730",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-fr.json",
+							"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -35359,30 +35407,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "a0e18043edd8de3a18d881785c1f137681c133bb5fcd90e8392fb1268981f977",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "32a5824bbc1436f70590ebe2b1b7a1305685305ce8725ffc5decdb20c0d2c9ed",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-hi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "b078070b3118-inline-replies-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-hi.json",
-					"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-hi.json",
+					"receipt_sha256": "a7652d4f045747c001009f2c579e60b7c037423fcf36ca0e0507846fdc3eb9c2",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -36607,6 +36656,29 @@
 							"receipt_sha256": "105eb10dda74000ec2299914ba3bb382caa46da248af06213f047524a2311e8f",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "a0e18043edd8de3a18d881785c1f137681c133bb5fcd90e8392fb1268981f977",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-hi.json",
+							"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -51114,30 +51186,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "efb9fc29152667f76502f351f8775369c6262041d7ac8ee7cfbad1cbb7f9b44a",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "f7ea00ed32993bccc84338159ed4f7284df30b60880293010598400aea7ea6c8",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-ru",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "b078070b3118-inline-replies-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ru.json",
-					"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-ru.json",
+					"receipt_sha256": "3a6b20b4747c8970656362b17ff53157cb8d5747e82109f385d6a0db4cf7807d",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -52338,6 +52411,29 @@
 							"receipt_sha256": "48a80876b11eaa0a39f70292471ca8d8919982b79ea1a290e3c8c0d99ddbe5ed",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "efb9fc29152667f76502f351f8775369c6262041d7ac8ee7cfbad1cbb7f9b44a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ru.json",
+							"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -66898,30 +66994,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "326e046b844e33ba26abe50829042ecf98cec32e314685895d57de550f596aa8",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "8ea2f047ac02953d1f54e1353d37c93e4b892330b9cb9fdff9386260c5b7e184",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-ur",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "b078070b3118-inline-replies-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ur.json",
-					"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-ur.json",
+					"receipt_sha256": "2e239fd73fb692b0fcbcb45c0a573ba1afc80d466e5f2bd54a06f247967560c6",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -68190,6 +68287,29 @@
 							"receipt_sha256": "10e43da81ec8a72f3375d2e88bc053c34be8e056a55d005a0faabcffc28ee8ca",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "326e046b844e33ba26abe50829042ecf98cec32e314685895d57de550f596aa8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ur.json",
+							"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -82620,30 +82740,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "e6d3540da61c8cdd673e6c677140a16b10c5b000ab9f7534089aeb8e7ae8edfc",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "229efb6ed1ae569ce199f33f15c6fd6f9b9884690089ad9b5a9b996634d288fc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-vi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "b078070b3118-inline-replies-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 4,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-vi.json",
-					"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-vi.json",
+					"receipt_sha256": "69f9d252a10447ed1089f25fb8f98fe6f300cab39e791a7593113a7b183b62d4",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -83880,6 +84001,29 @@
 							"receipt_sha256": "abdff600da37739ba3dbab0eb0128b96e9f08f5c42838909bfa5662242f5c51c",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "e6d3540da61c8cdd673e6c677140a16b10c5b000ab9f7534089aeb8e7ae8edfc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 4,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-vi.json",
+							"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -99101,30 +99245,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
-			"target_sha256": "04a5b4392e5c0b4df6df65cf2db05e6748176f213cb8321504aa59ab55f9fdab",
+			"source_sha256": "37291f0ae8b7bf4886862576c3db243fc64b992747568ba7cd3ed7af69e0b76d",
+			"target_sha256": "be651cbdfdf8fa08652ea43c0727006fa06eefa012ecea34e5d5d593f54ba54c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-12",
-				"note": "Only ui.chat.canonical.transcript.checklist_failed by session 0221b4360d42 (job 427b78c30ca5). Prior provenance in the receipt and base ledger."
+				"date": "2026-12-15",
+				"note": "Only the 13 inline_ui.reply.* additions by session dbe303baa0f4 (job 48e2cac94e8d). Earlier translator metadata retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "de7e209a2f07-zh-CN",
+					"instance": "b078070b3118-inline-replies-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
-					"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b078070b3118-inline-replies-zh-CN.json",
+					"receipt_sha256": "a06570b05ddc04894dfecfb79521691ef797707f375a55fb1fdbf9f82bfc8af3",
+					"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+					"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -100337,6 +100482,29 @@
 							"receipt_sha256": "9112635f340c798452aa59f102ef864c5809f69e205f6a058bb3b9e5cbf4d0db",
 							"scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
 							"note": "Independent one-key audit. See i18n/audits/evidence/desktop-checklist-a9e5b711fb6e-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5589e542bd1d9593b6bc79b4fad7ad9b9052671bebaab30eb4286b4552812a97",
+					"target_sha256": "04a5b4392e5c0b4df6df65cf2db05e6748176f213cb8321504aa59ab55f9fdab",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
+							"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
