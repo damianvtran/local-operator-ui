@@ -345,7 +345,10 @@ import {
 	TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD,
 	teamBridgeThreadsAvailable,
 } from "./team-bridge-thread-gate";
-import { TeamBridgeThreadPane } from "./team-bridge-thread-pane";
+import {
+	TeamBridgeThreadPane,
+	type ThreadScheduleAttempts,
+} from "./team-bridge-thread-pane";
 import {
 	type ThreadTarget,
 	threadTargetFromSearch,
@@ -454,6 +457,11 @@ type SendAttempt = {
 };
 const sendAttempts = new Map<string, SendAttempt>();
 onDraftRevocation(() => sendAttempts.clear());
+
+// A thread's unresolved POST must also outlive both the Scheduled quick view
+// and the target-keyed page. Revocation drops it with the owner's drafts.
+const threadSchedules: ThreadScheduleAttempts = new Map();
+onDraftRevocation(() => threadSchedules.clear());
 
 /**
  * The catalogue's own sentence for each upload refusal this send can produce, so
@@ -1655,6 +1663,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			setThreadSelection(threadLink);
 		}
 	}, [threadLink, threadsAvailable]);
+	const threadKey = JSON.stringify([
+		selfAccountId,
+		threadSelection?.tenantId,
+		threadSelection?.conversationId,
+		threadSelection?.rootId,
+	]);
 	const mergedView = scope === TEAM_BRIDGE_ALL_SCOPE;
 	const identityKnown = selfAccountId !== undefined;
 
@@ -5146,7 +5160,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							})
 						) : (
 							<TeamBridgeThreadPane
-								key={`${selfAccountId}:${threadSelection.tenantId}:${threadSelection.conversationId}:${threadSelection.rootId}`}
+								key={threadKey}
+								scheduleScope={{
+									attempts: threadSchedules,
+									key: threadKey,
+									current: isDraftCurrent,
+								}}
 								target={threadSelection}
 								canMessagePerson={(sender) =>
 									messageTarget(sender, threadSelection.tenantId) !== null

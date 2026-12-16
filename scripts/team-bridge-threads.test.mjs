@@ -7,7 +7,9 @@ import { JSDOM } from "jsdom";
 // Execute the shipped model and render the real pane, not a second state map.
 const bundle = await build({
 	stdin: {
-		contents: `export {TeamBridgeMessageList} from './src/renderer/src/features/team-bridge/team-bridge-message-list'; export {manageThreadFocus} from './src/renderer/src/features/team-bridge/team-bridge-thread-focus'; export * from './src/renderer/src/features/team-bridge/team-bridge-thread-read'; export {TeamBridgeApi, requireBridgeWriteAccount} from './src/renderer/src/shared/api/local-operator/team-bridge-api'; export {teamBridgeOpenPath} from './src/shared/team-bridge-notify'; export {threadSummary} from './src/renderer/src/features/team-bridge/team-bridge-threads-model'; export {TeamBridgeThreadPane, TeamBridgeThreadPaneView} from './src/renderer/src/features/team-bridge/team-bridge-thread-pane'; export {teamBridgeMessageSchema} from './src/shared/team-bridge-contract'; export {QueryClient, QueryClientProvider} from '@tanstack/react-query'; export {createRoot} from 'react-dom/client'; export {act} from 'react'; export {createElement} from 'react'; export {renderToStaticMarkup} from 'react-dom/server';`,
+		contents: `export {radientUserKeys} from './src/renderer/src/shared/hooks/radient-account-authority';
+export {teamBridgeKeys} from './src/renderer/src/features/team-bridge/use-team-bridge';
+export {TeamBridgeMessageList} from './src/renderer/src/features/team-bridge/team-bridge-message-list'; export {manageThreadFocus} from './src/renderer/src/features/team-bridge/team-bridge-thread-focus'; export * from './src/renderer/src/features/team-bridge/team-bridge-thread-read'; export {TeamBridgeApi, requireBridgeWriteAccount} from './src/renderer/src/shared/api/local-operator/team-bridge-api'; export {teamBridgeOpenPath} from './src/shared/team-bridge-notify'; export {threadSummary} from './src/renderer/src/features/team-bridge/team-bridge-threads-model'; export {TeamBridgeThreadPane, TeamBridgeThreadPaneView} from './src/renderer/src/features/team-bridge/team-bridge-thread-pane'; export {teamBridgeMessageSchema} from './src/shared/team-bridge-contract'; export {QueryClient, QueryClientProvider} from '@tanstack/react-query'; export {createRoot} from 'react-dom/client'; export {act} from 'react'; export {createElement} from 'react'; export {renderToStaticMarkup} from 'react-dom/server';`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -388,6 +390,15 @@ async function withThreadPane(exercise) {
 			mutations: { retry: false, gcTime: 0 },
 		},
 	});
+	client.setQueryData(mod.radientUserKeys.user(), {
+		account: { id: "acct_captured" },
+	});
+	client.setQueryData(mod.teamBridgeKeys.statusFor("acct_captured"), {
+		account_id: "acct_captured",
+		state: "ready",
+		local: { enabled: true },
+		read_only: false,
+	});
 	const app = mod.createRoot(document.getElementById("app"));
 	try {
 		api.send = async (...args) => calls.push(["send", ...args]);
@@ -526,6 +537,13 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
 		client.setQueryData(scheduledKey, []);
 		const field = host.querySelector("textarea");
 		const clock = host.querySelector('button[aria-label="Schedule message"]');
+		const hint = document.getElementById(
+			field.getAttribute("aria-describedby"),
+		);
+		assert.ok(
+			hint?.textContent.includes("Shift+Enter"),
+			"compact mode keeps the full shortcut explanation",
+		);
 		assert.ok(clock.disabled, "an empty draft cannot be scheduled");
 		await typeInto(field, "  Later reply  ");
 		await mod.act(async () => clock.click());
@@ -535,7 +553,10 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
 				(item) => item.textContent === label,
 			);
 			assert.ok(button && !button.disabled, label);
-			await mod.act(async () => button.click());
+			await mod.act(async () => {
+				button.focus();
+				button.click();
+			});
 		};
 		const tomorrow = new Date();
 		tomorrow.setDate(tomorrow.getDate() + 1);
@@ -548,6 +569,12 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
 		await typeInto(dialog.querySelector('input[type="datetime-local"]'), local);
 		await action(dialog, "Review schedule");
 		assert.equal(requests.length, 0, "review does not dispatch");
+		const statusKey = mod.teamBridgeKeys.statusFor("acct_captured");
+		const status = client.getQueryData(statusKey);
+		client.setQueryData(statusKey, { ...status, read_only: true });
+		await action(dialog, "Confirm schedule");
+		assert.equal(requests.length, 0, "lost write authority fences Confirm");
+		client.setQueryData(statusKey, status);
 		await action(dialog, "Confirm schedule");
 		assert.ok(
 			dialog.querySelector('[role="alert"]'),
@@ -566,11 +593,20 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
 		assert.deepEqual(requests[1], {
 			op: "team_bridge.scheduled.create",
 			client_ref: requests[1].client_ref,
+			expected_account_id: "acct_captured",
 			tenant_id: "tenant_a",
 			conversation_id: root.conversation_id,
 			thread_root_id: root.id,
 			body: "Later reply",
 			send_at: tomorrow.toISOString(),
+		});
+		client.setQueryData(mod.radientUserKeys.user(), {
+			account: { id: "acct_changed" },
+		});
+		await action(host, "Retry previous schedule");
+		assert.equal(requests.length, 2, "a changed owner cannot retry");
+		client.setQueryData(mod.radientUserKeys.user(), {
+			account: { id: "acct_captured" },
 		});
 		for (const reason of ["lost response", "wrong root"]) {
 			assert.equal(field.disabled, true, reason);
@@ -595,6 +631,10 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
 		assert.ok(
 			host.querySelector("output").textContent.includes("Message scheduled"),
 		);
+		assert.ok(
+			document.activeElement === field,
+			"retiring Retry returns to the reply",
+		);
 		assert.equal(
 			calls.some(([op]) => op === "send"),
 			false,
@@ -613,12 +653,19 @@ test("thread scheduling keeps refused text, holds unconfirmed destinations and r
  * required parameter is what makes deleting a call site's `expectedAccountId`
  * fail `check-types` instead of shipping a reply the guarded route 422s.
  */
-test("a send cannot be attempted without a captured account", () => {
+test("a reply cannot be sent or scheduled without a captured account", async () => {
 	assert.equal(mod.requireBridgeWriteAccount("acct_captured"), "acct_captured");
 	for (const missing of [undefined, ""]) {
 		assert.throws(
 			() => mod.requireBridgeWriteAccount(missing),
 			/Team Bridge write account required/,
+		);
+		await assert.rejects(
+			mod.TeamBridgeApi.scheduledCreate({
+				thread_root_id: root.id,
+				expected_account_id: missing,
+			}),
+			{ message: "Team Bridge write account required" },
 		);
 	}
 });

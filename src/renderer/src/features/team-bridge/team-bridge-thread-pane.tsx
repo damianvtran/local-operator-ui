@@ -32,7 +32,10 @@ import {
 	TeamBridgeAttachmentStrip,
 	attachmentPasteHandlers,
 } from "./team-bridge-attachments";
-import { isAttachmentNotFound } from "./team-bridge-attachments-model";
+import {
+	type DraftAttachment,
+	isAttachmentNotFound,
+} from "./team-bridge-attachments-model";
 import {
 	TeamBridgeDictationFailure,
 	TeamBridgeMicrophone,
@@ -45,6 +48,7 @@ import {
 	type TeamBridgeMessageEditContext,
 	TeamBridgeMessageList,
 } from "./team-bridge-message-list";
+import { useBridgeOwner } from "./team-bridge-owner";
 import { TeamBridgeScheduleDialog } from "./team-bridge-scheduled";
 import { canResetScheduleAttempt } from "./team-bridge-scheduling";
 import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-gate";
@@ -82,6 +86,23 @@ type ReplySchedule = {
 	attachmentIds: string[];
 };
 
+// The page owns only unresolved creates, never ordinary reply drafts or
+// image bytes. A reopened pane joins the original request without posting.
+type ScheduleRecovery = {
+	attempt: ReplySchedule;
+	attachments: DraftAttachment[];
+	pending?: Promise<unknown>;
+	retry: boolean;
+};
+export type ThreadScheduleAttempts = Map<string, ScheduleRecovery>;
+
+function scheduleMayReset(entry: ScheduleRecovery, error: unknown) {
+	return canResetScheduleAttempt(
+		entry.retry ? entry.attempt.sendAt : undefined,
+		(error as { status?: number | null })?.status,
+	);
+}
+
 export type ThreadPaneProps = {
 	root: TeamBridgeMessage | null;
 	replies: readonly TeamBridgeMessage[];
@@ -106,6 +127,12 @@ export type ThreadPaneProps = {
 		vaultItems?: readonly TeamBridgeVaultItemRef[],
 	) => Promise<unknown>;
 	onSchedule?: (attempt: ReplySchedule) => Promise<unknown>;
+	scheduleCurrent?: () => boolean;
+	scheduleScope?: {
+		attempts: ThreadScheduleAttempts;
+		key: string;
+		current: () => boolean;
+	};
 	recordingProbe?: TeamBridgeRecordingProbe;
 	readOnly?: boolean;
 	/*
@@ -202,6 +229,8 @@ function TeamBridgeThreadPaneBody({
 	onRetry,
 	onSend,
 	onSchedule,
+	scheduleCurrent,
+	scheduleScope,
 	recordingProbe,
 	readOnly = false,
 	hasMore = false,
@@ -264,7 +293,12 @@ function TeamBridgeThreadPaneBody({
 		if (!pane.current || state !== "ready" || !onRead) return;
 		return observeDisplayedThreadReplies(pane.current, replies, onRead);
 	}, [replies, state, onRead]);
-	const [draft, setDraft] = useState("");
+	// The pane is keyed by the entire destination, including the author. Look
+	// up recovery once per mount even if the root row is still loading.
+	const [restored] = useState(() =>
+		scheduleScope?.attempts.get(scheduleScope.key),
+	);
+	const [draft, setDraft] = useState(restored?.attempt.draft ?? "");
 	/* Typing indicators: fed only by the field's own change events; `draft` is
 	   read to stop when a send or a clear empties the box. */
 	const typing = useTeamBridgeTypingEmitter(typingTarget, draft);
@@ -277,14 +311,26 @@ function TeamBridgeThreadPaneBody({
 		fieldRef: replyField,
 	});
 	const [sending, setSending] = useState(false);
-	const [scheduling, setScheduling] = useState(false);
+	const [scheduling, setScheduling] = useState(Boolean(restored?.pending));
 	const [scheduleOpen, setScheduleOpen] = useState(false);
 	const [scheduleResult, setScheduleResult] = useState<
 		"success" | "failed" | null
 	>(null);
-	const [held, setHeld] = useState<ReplySchedule | null>(null);
+	const [held, setHeld] = useState<ReplySchedule | null>(
+		restored?.attempt ?? null,
+	);
 	const clock = useRef<HTMLButtonElement>(null);
 	const reasonId = useId();
+	const hintId = useId();
+	const retryOwnedFocus = useRef(false);
+	// A successful Retry retires its own button without closing a dialog.
+	// Don't reclaim the keyboard after a deliberate focus handoff or remount.
+	useLayoutEffect(() => {
+		if (scheduling || !retryOwnedFocus.current) return;
+		retryOwnedFocus.current = false;
+		if (!held && document.activeElement === document.body)
+			replyField.current?.focus({ preventScroll: true });
+	}, [held, scheduling]);
 	const writable = !readOnly && state === "ready";
 	const blocked = !writable || sending || scheduling || held !== null;
 	const dictation = useTeamBridgeDictation({
@@ -317,11 +363,14 @@ function TeamBridgeThreadPaneBody({
 		conversationId,
 	});
 	const images = useTeamBridgeAttachments({
-		scopeKey: `${tenantId ?? ""}|${conversationId ?? ""}|${root?.id ?? ""}`,
+		scopeKey:
+			scheduleScope?.key ??
+			`${tenantId ?? ""}|${conversationId ?? ""}|${root?.id ?? ""}`,
 		accountId,
 		tenantId,
 		conversationId: conversationId ?? null,
 		capability: conversationId && tenantId ? attachmentCapability : null,
+		persisted: restored?.attempt === held ? restored.attachments : undefined,
 	});
 	const pending = useRef<{
 		body: string;
@@ -386,9 +435,60 @@ function TeamBridgeThreadPaneBody({
 		!images.held &&
 		!files.busy &&
 		!files.blocked;
+	// The creating pane settles the page entry even after unmount. A pane
+	// reopened mid-flight observes the same promise and only updates its own UI.
+	const settleSchedule = (
+		entry: ScheduleRecovery,
+		result: { ok: true } | { ok: false; error: unknown },
+	) => {
+		const { attempt } = entry;
+		setScheduling(false);
+		if (result.ok) {
+			pending.current = null;
+			images.clearSent(attempt.attachmentIds);
+			setDraft((current) => (current === attempt.draft ? "" : current));
+			setHeld(null);
+			setScheduleResult("success");
+			return;
+		}
+		if (scheduleMayReset(entry, result.error)) {
+			setHeld(null);
+			if (attempt.attachmentIds.length && isAttachmentNotFound(result.error)) {
+				images.markExpired(attempt.attachmentIds);
+				setScheduleOpen(false);
+			}
+		} else {
+			setHeld(attempt);
+			setScheduleOpen(false);
+		}
+		setScheduleResult("failed");
+	};
+	const settleRef = useRef(settleSchedule);
+	settleRef.current = settleSchedule;
+	useEffect(() => {
+		if (!restored?.pending) return;
+		let active = true;
+		void restored.pending.then(
+			() => {
+				if (active) settleRef.current(restored, { ok: true });
+			},
+			(error) => {
+				if (active) settleRef.current(restored, { ok: false, error });
+			},
+		);
+		return () => {
+			active = false;
+		};
+	}, [restored]);
+
 	const schedule = async (sendAt: string) => {
 		if (
 			!onSchedule ||
+			(scheduleCurrent && !scheduleCurrent()) ||
+			(scheduleScope &&
+				(!scheduleScope.current() ||
+					(scheduleScope.attempts.get(scheduleScope.key)?.attempt ?? null) !==
+						held)) ||
 			!writable ||
 			lock.current ||
 			dictation.busy ||
@@ -408,33 +508,44 @@ function TeamBridgeThreadPaneBody({
 		// Share the immediate send's press-time lock. A lost response must never
 		// fall back to sending now, or silently mint a second delivery intent.
 		lock.current = true;
+		retryOwnedFocus.current = Boolean(
+			held && pane.current?.contains(document.activeElement),
+		);
 		setScheduling(true);
 		setScheduleResult(null);
 		setFailed(false);
 		typing.onSendStart();
+		const entry: ScheduleRecovery = {
+			attempt,
+			retry: Boolean(held),
+			attachments: images.chips.flatMap((chip) =>
+				chip.attachment ? [chip.attachment] : [],
+			),
+		};
 		try {
-			await onSchedule(attempt);
-			pending.current = null;
-			images.clearSent(attempt.attachmentIds);
-			setDraft((current) => (current === attempt.draft ? "" : current));
-			setHeld(null);
-			setScheduleResult("success");
+			scheduleScope?.attempts.set(scheduleScope.key, entry);
+			entry.pending = onSchedule(attempt);
+			await entry.pending;
+			if (scheduleScope?.attempts.get(scheduleScope.key) === entry)
+				scheduleScope.attempts.delete(scheduleScope.key);
+			settleSchedule(entry, { ok: true });
 		} catch (error) {
-			const status = (error as { status?: number | null })?.status;
-			if (!canResetScheduleAttempt(held?.sendAt, status)) {
-				// Retain the exact body, IDs and instant, even if a later retry refuses.
-				setHeld(attempt);
-				setScheduleOpen(false);
-			} else if (attempt.attachmentIds.length && isAttachmentNotFound(error)) {
-				images.markExpired(attempt.attachmentIds);
-				setScheduleOpen(false);
+			// A later refusal says nothing about an earlier ambiguous write.
+			// Never resurrect revoked work or overwrite a newer attempt.
+			if (scheduleScope?.attempts.get(scheduleScope.key) === entry) {
+				if (scheduleMayReset(entry, error))
+					scheduleScope.attempts.delete(scheduleScope.key);
+				else
+					scheduleScope.attempts.set(scheduleScope.key, {
+						...entry,
+						pending: undefined,
+					});
 			}
-			setScheduleResult("failed");
+			settleSchedule(entry, { ok: false, error });
 			throw error;
 		} finally {
 			typing.onSendEnd();
 			lock.current = false;
-			setScheduling(false);
 		}
 	};
 	const submit = async () => {
@@ -693,7 +804,14 @@ function TeamBridgeThreadPaneBody({
 							}
 							onDiscard={() => {
 								if (lock.current) return;
+								if (
+									scheduleScope &&
+									scheduleScope.attempts.get(scheduleScope.key)?.attempt !==
+										held
+								)
+									return;
 								setHeld(null);
+								scheduleScope?.attempts.delete(scheduleScope.key);
 								setScheduleResult(null);
 							}}
 						/>
@@ -719,7 +837,7 @@ function TeamBridgeThreadPaneBody({
 					<div
 						data-glass-region="composer"
 						data-bridge-composer="thread"
-						className="rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
+						className="@container/reply rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
 						{...(writable && !held && !scheduling
 							? attachmentPasteHandlers(images, files)
 							: {})}
@@ -747,8 +865,10 @@ function TeamBridgeThreadPaneBody({
 								aria-label={t("ui.teamBridge.replies.placeholder")}
 								placeholder={t("ui.teamBridge.replies.placeholder")}
 								value={draft}
-								disabled={!writable || Boolean(held)}
-								aria-describedby={held ? reasonId : undefined}
+								disabled={!writable || scheduling || Boolean(held)}
+								aria-describedby={
+									held ? reasonId : dictation.busy ? undefined : hintId
+								}
 								onChange={(e) => {
 									setScheduleResult(null);
 									setDraft(e.target.value);
@@ -783,7 +903,8 @@ function TeamBridgeThreadPaneBody({
 							) : (
 								<>
 									<span
-										className="min-w-0 flex-1 truncate ps-1.5 text-meta-sm text-ink-dim"
+										id={hintId}
+										className="sr-only min-w-0 flex-1 text-meta-sm text-ink-dim [overflow-wrap:anywhere] @min-[20rem]/reply:not-sr-only @min-[20rem]/reply:ps-1.5"
 										title={t("ui.teamBridge.composer.hint")}
 									>
 										{t("ui.teamBridge.composer.hint")}
@@ -849,7 +970,7 @@ function TeamBridgeThreadPaneBody({
 							open={scheduleOpen}
 							onOpenChange={setScheduleOpen}
 							busy={scheduling}
-							returnFocus={clock}
+							returnFocus={canSchedule ? clock : replyField}
 							onSchedule={schedule}
 						/>
 					)}
@@ -897,6 +1018,7 @@ export type ThreadPaneMountProps = {
 	filesCapability?: TeamBridgeFilesCapability | null;
 	recordingProbe?: TeamBridgeRecordingProbe;
 	schedulingEnabled?: boolean;
+	scheduleScope?: ThreadPaneProps["scheduleScope"];
 	/** `team_bridge_typing` is enabled: report this pane's typing and show others'. */
 	typingEnabled?: boolean;
 };
@@ -922,9 +1044,11 @@ function TeamBridgeThreadPaneMount({
 	filesCapability,
 	recordingProbe,
 	schedulingEnabled = false,
+	scheduleScope,
 	typingEnabled = false,
 }: ThreadPaneMountProps) {
 	const client = useQueryClient();
+	const owner = useBridgeOwner(accountId);
 	const { tenantId, conversationId, rootId } = target;
 	const typingTarget = useMemo(
 		() =>
@@ -1070,12 +1194,15 @@ function TeamBridgeThreadPaneMount({
 			onRead={acknowledge}
 			onRetry={() => void query.refetch()}
 			recordingProbe={recordingProbe}
+			scheduleScope={scheduleScope}
+			scheduleCurrent={owner.isCurrent}
 			onSchedule={
 				schedulingEnabled && accountId && tenantId && conversationId && rootId
 					? async ({ draft, sendAt, clientRef, attachmentIds }) => {
 							// Use the pane's captured target, never the channel draft or the
 							// currently selected conversation after an async boundary.
 							const receipt = await TeamBridgeApi.scheduledCreate({
+								expected_account_id: accountId,
 								tenant_id: tenantId,
 								conversation_id: conversationId,
 								thread_root_id: rootId,

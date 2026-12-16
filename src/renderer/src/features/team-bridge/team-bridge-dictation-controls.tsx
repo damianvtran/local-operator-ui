@@ -54,6 +54,7 @@ export function TeamBridgeDictationFailure({
 				variant="link"
 				size="sm"
 				className="h-7 shrink-0 px-2 underline"
+				onFocus={dictation.onActionFocus}
 				onClick={dictation.retry}
 			>
 				{t("ui.common.actions.retry")}
@@ -123,6 +124,7 @@ export function TeamBridgeRecordingStrip({
 					className="shrink-0 text-success hover:bg-success-wash hover:text-success"
 					aria-label={t("ui.chat.composer.confirm_recording")}
 					title={t("ui.chat.composer.confirm_recording_hint")}
+					onFocus={dictation.onActionFocus}
 					onClick={dictation.confirm}
 				>
 					<Check aria-hidden="true" />
@@ -139,6 +141,7 @@ export function TeamBridgeRecordingStrip({
 				className="shrink-0 text-danger hover:bg-danger-wash hover:text-danger"
 				aria-label={t("ui.chat.composer.cancel_recording")}
 				title={t("ui.chat.composer.cancel_recording_hint")}
+				onFocus={dictation.onActionFocus}
 				onClick={
 					dictation.isRecording
 						? dictation.cancel
@@ -229,6 +232,7 @@ export function TeamBridgeMicrophone({
 			 * to the KEYBOARD's activation only (`detail === 0`), which is how a
 			 * reader who never touched a pointer gets the same control.
 			 */
+			onFocus={dictation.onActionFocus}
 			onPointerDown={dictation.onMicPress}
 			onClick={(event) => {
 				if (event.detail === 0) void dictation.start();

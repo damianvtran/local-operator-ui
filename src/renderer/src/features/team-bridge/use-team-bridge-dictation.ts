@@ -7,9 +7,11 @@ import {
 	useSpeechToTextManager,
 } from "@shared/hooks/use-speech-to-text-manager";
 import {
+	type FocusEvent,
 	type PointerEvent as ReactPointerEvent,
 	type RefObject,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -71,6 +73,10 @@ export function useTeamBridgeDictation(
 		{ start, stop },
 		() => {
 			if (!canRecord || busy || micBusy) return false;
+			// The narrow thread dock hides (but doesn't unmount) the channel.
+			const field = fieldRef.current;
+			if (!field || window.getComputedStyle(field).visibility === "hidden")
+				return false;
 			// Never fall through to the other draft if this field is blocked, or
 			// steal a shortcut from a scheduling dialog. With neither field focused,
 			// preserve the channel's existing window-level shortcut.
@@ -100,11 +106,29 @@ export function useTeamBridgeDictation(
 		return () => window.clearInterval(tick);
 	}, [isRecording]);
 
+	// A focused mic, strip action or Retry can disappear at the next commit.
+	// Only repair focus lost with that control, never a deliberate handoff
+	// while permission or transcription was pending.
+	const focusedAction = useRef<HTMLButtonElement | null>(null);
+	const onActionFocus = (event: FocusEvent<HTMLButtonElement>) => {
+		focusedAction.current = event.currentTarget;
+	};
+	useLayoutEffect(() => {
+		const button = focusedAction.current;
+		if (!button) return;
+		if (!button.isConnected && document.activeElement === document.body)
+			fieldRef.current?.focus({ preventScroll: true });
+		if (document.activeElement !== button) focusedAction.current = null;
+	});
+
 	// The mic button is replaced by the strip on press. Its pointerup would
 	// be lost on unmount; the window and this hook outlive both controls.
 	const press = useRef<{ id: number; at: number } | null>(null);
 	const onMicPress = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		if (event.button !== 0 || micBusy || !canRecord) return;
+		// A press can retire the button before the browser even focuses it.
+		event.preventDefault();
+		fieldRef.current?.focus({ preventScroll: true });
 		press.current = { id: event.pointerId, at: performance.now() };
 		void start();
 	};
@@ -132,16 +156,33 @@ export function useTeamBridgeDictation(
 	/*
 	 * ESCAPE AND ENTER DURING A TAKE. Escape cancels, Enter confirms - the two
 	 * doors the strip's controls already are, reachable from the keys a person's
-	 * hands are already on. Claimed only while a take exists, so neither key is
-	 * taken from the field in any other state.
+	 * hands are already on. One physical press belongs to the take through
+	 * keyup: a short clip or fast transcript can finish before auto-repeat.
 	 */
+	const claimed = useRef(new Set<string>());
 	useEffect(() => {
-		if (!busy) return undefined;
+		const onKeyUp = (event: KeyboardEvent) => {
+			claimed.current.delete(event.key);
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			// An IME owns its confirmation key, even while the microphone is live.
-			if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
-				return;
+			if (event.isComposing || event.keyCode === 229) return;
 			if (event.key !== "Enter" && event.key !== "Escape") return;
+			if (event.repeat && claimed.current.has(event.key)) {
+				event.preventDefault();
+				event.stopPropagation();
+				return;
+			}
+			// Also recover a release outside the window on the next fresh press.
+			if (!event.repeat) claimed.current.delete(event.key);
+			if (!busy) return;
+			// The hold manager cancels on Escape ahead of this listener. It
+			// already consumed the first keydown, not the rest of the press.
+			if (event.defaultPrevented) {
+				if (event.key === "Escape" && (isRecording || isPreparing))
+					claimed.current.add(event.key);
+				return;
+			}
 			const target = event.target;
 			// A tap removes the focused mic (focus can land on body). Do not
 			// consume a sibling editor's keys or override a focused Cancel button.
@@ -150,8 +191,16 @@ export function useTeamBridgeDictation(
 					!fieldRef.current?.closest("[data-bridge-composer]")?.contains(target)
 				)
 					return;
-				if (event.key === "Enter" && target.closest("button")) return;
+				if (event.key === "Enter" && target.closest("button")) {
+					claimed.current.add(event.key);
+					return;
+				}
+			} else if (isTranscribing && useBridgeMicBusy.getState()) {
+				// An untargeted key belongs to the live recorder, regardless of
+				// which composer's listener was registered first.
+				return;
 			}
+			claimed.current.add(event.key);
 			event.preventDefault();
 			event.stopPropagation();
 			if (event.repeat || isTranscribing) return;
@@ -166,8 +215,21 @@ export function useTeamBridgeDictation(
 		};
 		// Capture before the thread reader's native Escape-to-close listener.
 		window.addEventListener("keydown", onKeyDown, true);
-		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [busy, isRecording, isTranscribing, fieldRef, confirm, cancel, stop]);
+		window.addEventListener("keyup", onKeyUp, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("keyup", onKeyUp, true);
+		};
+	}, [
+		busy,
+		isPreparing,
+		isRecording,
+		isTranscribing,
+		fieldRef,
+		confirm,
+		cancel,
+		stop,
+	]);
 
-	return { ...dictation, elapsedMs, busy, micBusy, onMicPress };
+	return { ...dictation, elapsedMs, busy, micBusy, onMicPress, onActionFocus };
 }
