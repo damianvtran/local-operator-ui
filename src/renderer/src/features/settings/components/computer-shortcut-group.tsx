@@ -20,6 +20,7 @@ import {
 } from "../../../../../shared/computer-use";
 import { physicalKey } from "../../../../../shared/recording-shortcut";
 import { rendererPlatform } from "../../../mini-view/renderer-platform";
+import { ComputerPermissionHandoffCard } from "../../computer/components/computer-permission-handoff-card";
 
 export interface ComputerShortcutKeyEvent {
 	key: string;
@@ -721,6 +722,11 @@ export const ComputerShortcutGroup: FC = () => {
 					{t("ui.settings.updates.app_updates_section.state_unavailable")}
 				</output>
 			)}
+
+			<ComputerPermissionHandoffCard
+				requiredPermissions={["accessibility", "screen_recording"]}
+				initialApproved={true}
+			/>
 		</div>
 	);
 };

@@ -727,7 +727,7 @@ const App: FC = () => {
 	 */
 	useEffect(() => {
 		const unsubscribe = window.api?.computer?.onMenuAction?.((action) => {
-			if (action === "shortcuts") {
+			if (action === "shortcuts" || action === "permissions") {
 				openSettings({ panel: "shortcuts" });
 			}
 		});

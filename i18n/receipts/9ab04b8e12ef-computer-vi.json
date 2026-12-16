@@ -1,0 +1,24 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google-vertex/gemini-4-neon",
+	"instance": "9ab04b8e12ef-computer-vi",
+	"locale": "vi",
+	"namespace": "ui.computer",
+	"date": "2026-12-15",
+	"status": "passed",
+	"sha256": {
+		"en": "23029a30b37a9230f6c99f7e1b5385c11a7bc5fcd054cd679d86e854b70149b0",
+		"vi": "c331750d2786b686eef68e4d98c2f8d99215523ab2e8b3f24af809ccdf9feef1"
+	},
+	"context_sha256": "b6afa97a247ef070e550bbde8ca4c5fda7b8770b0033aab7eb5a9db4dcb8520a",
+	"key_count": 17,
+	"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
+	"checks": [
+		"SHA-256 of English source, context sidecar, and target catalogue derived directly from bytes on disk in worktree computer-use-phase2.",
+		"ICU MessageFormat parsed with @formatjs/icu-messageformat-parser: 17/17 keys valid with exact placeholder parity ({target}, {permission}) and key/order parity against en/ui.computer.json.",
+		"Mechanical hygiene verified: 100% NFC normalization, zero manual bidi control characters, zero invisible/ZW chars, no ASCII quotes/ellipses, exact verbatim 'Local Operator Computer' preservation across all 6 keys containing it.",
+		"OS permission labels (Accessibility, Input Monitoring, Microphone, Screen Recording) and System Settings verified against macOS SecurityPrivacyExtension/UniversalAccessPref localization tables and existing ui.browser.media_access / ui.settings.appearance.window_glass / ui.chat.approval catalogues.",
+		"Glossary (~/local-operator/i18n/glossary.md) and locale style guide (~/local-operator/i18n/style-guides/<locale>.md) verified for register, punctuation, CJK spacing, Hindi nukta, French U+2019, Russian guillemets, and Urdu RTL logical order."
+	],
+	"findings": []
+}

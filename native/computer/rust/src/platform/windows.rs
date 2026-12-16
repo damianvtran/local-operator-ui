@@ -1204,6 +1204,7 @@ impl ComputerBackend for WindowsBackend {
                 "permissions_guide".to_string(),
                 "hud".to_string(),
                 "voice".to_string(),
+                "cursor".to_string(),
             ],
             permissions: PermissionsSnapshot {
                 accessibility: PermissionState::Granted,
@@ -1727,5 +1728,11 @@ impl ComputerBackend for WindowsBackend {
 
     fn is_secure_input_active(&self) -> bool {
         is_secure_desktop_active()
+    }
+
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        crate::cursor::create_default_cursor_controller()
     }
 }

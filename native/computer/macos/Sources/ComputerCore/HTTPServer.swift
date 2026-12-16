@@ -76,13 +76,20 @@ public protocol ComputerHostHandler: Sendable {
     func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
     func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult
+    func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult
     func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult
     /// Invoked after the HTTP `/restart` JSON response has been flushed to the socket.
     func didFlushRestartResponse(params: RestartParams)
+    /// Invoked when `ComputerHTTPServer.stop()` tears down listeners so in-flight long-polls unblock immediately.
+    func serverDidStop()
 }
 
 public extension ComputerHostHandler {
+    func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        CursorStateResult(ok: true, visible: params.mode != .hidden, mode: params.mode)
+    }
     func didFlushRestartResponse(params: RestartParams) {}
+    func serverDidStop() {}
 }
 
 /// Constant-time byte comparison to prevent timing leaks on session and control keys.
@@ -115,6 +122,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
     public let sessionKey: String
     public let controlKey: String
     private let handler: any ComputerHostHandler
+    private let directEventQueue: DirectEventQueue?
 
     private let listenerQueue = DispatchQueue(label: "com.local-operator.computer.http-listener", attributes: .concurrent)
     private let stateLock = NSLock()
@@ -141,12 +149,14 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         instanceId: String,
         sessionKey: String,
         controlKey: String,
-        handler: any ComputerHostHandler
+        handler: any ComputerHostHandler,
+        directEventQueue: DirectEventQueue? = nil
     ) {
         self.instanceId = instanceId
         self.sessionKey = sessionKey
         self.controlKey = controlKey
         self.handler = handler
+        self.directEventQueue = directEventQueue
     }
 
     public var port: UInt16 {
@@ -205,8 +215,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         }
     }
 
-    /// Stops accepting connections cleanly and closes active keep-alive sockets.
+    /// Stops accepting connections cleanly, unblocks any in-flight long-polls, and closes active keep-alive sockets.
     public func stop() {
+        directEventQueue?.shutdown()
+        handler.serverDidStop()
         stateLock.lock()
         let active = listener
         listener = nil
@@ -829,6 +841,16 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             case "/batch":
                 let params = try decodeParams(BatchParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleBatch(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/cursor/state":
+                // Authorized for any valid session key (both agent_tool and direct_ui).
+                let params = try decodeParams(CursorStateParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleCursorState(context: context, params: params)
                 return DispatchOutcome(
                     responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
                     keepAlive: keepAlive,

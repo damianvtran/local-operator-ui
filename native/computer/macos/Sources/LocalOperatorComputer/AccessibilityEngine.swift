@@ -561,6 +561,175 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return policy.isSecureAXField(role: role, subrole: subrole)
     }
 
+    /// Pure testable helper resolving the typing I-beam target point from AX caret bounds first,
+    /// falling back to the focused element's midpoint ONLY when caret bounds are nil or empty.
+    public static func resolveInsertionPoint(caretBounds: CGRect?, elementBounds: CGRect?) -> CGPoint? {
+        CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretBounds, elementBounds: elementBounds)
+    }
+
+    /// Resolves the PID of a running application matching `bundleId`, if any.
+    public func runningAppPID(bundleId: String) -> pid_t? {
+        findRunningApp(bundleId: bundleId)?.processIdentifier
+    }
+
+    /// Resolves the exact screen-space (top-left Quartz logical) text insertion caret midpoint
+    /// `(midX, midY)` for the focused UI element in `pid` via `kAXSelectedTextRangeAttribute`
+    /// and `kAXBoundsForRangeParameterizedAttribute`, falling back to that focused element's
+    /// midpoint ONLY when caret bounds are unavailable or empty.
+    public func focusedInsertionPoint(pid: pid_t) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.2)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focusedRef
+        else {
+            return nil
+        }
+        return resolveInsertionPoint(forFocusedElement: focusedRef as! AXUIElement)
+    }
+
+    /// Resolves the exact insertion caret point for `target` (by PID first, then system-wide focused element).
+    public func focusedInsertionPoint(target: Target? = nil) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        if let target, let pid = runningAppPID(bundleId: target.appId),
+           let pt = focusedInsertionPoint(pid: pid)
+        {
+            return pt
+        }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.2)
+        var sysFocusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
+           let sysFocusedRef
+        {
+            return resolveInsertionPoint(forFocusedElement: sysFocusedRef as! AXUIElement)
+        }
+        return nil
+    }
+
+    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element in `pid`.
+    public func focusedElementCenter(pid: pid_t) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.2)
+        var focusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+           let focusedRef,
+           let rect = copyBounds(focusedRef as! AXUIElement),
+           rect.width > 0, rect.height > 0
+        {
+            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+        }
+        return nil
+    }
+
+    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element
+    /// so the agent cursor overlay can morph to `.typing` directly over active text inputs.
+    public func focusedElementCenter(target: Target? = nil) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+
+        // 1. Try target application's focused element first (most accurate for leased target).
+        if let target, let pid = runningAppPID(bundleId: target.appId),
+           let center = focusedElementCenter(pid: pid)
+        {
+            return center
+        }
+
+        // 2. Fall back to system-wide focused element.
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.2)
+        var sysFocusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
+           let sysFocusedRef,
+           let rect = copyBounds(sysFocusedRef as! AXUIElement),
+           rect.width > 0, rect.height > 0
+        {
+            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+        }
+        return nil
+    }
+
+    private func resolveInsertionPoint(forFocusedElement element: AXUIElement) -> CGPoint? {
+        let caretBounds = copyCaretBounds(for: element)
+        let elementBounds = copyBounds(element).map {
+            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+        }
+        return Self.resolveInsertionPoint(caretBounds: caretBounds, elementBounds: elementBounds)
+    }
+
+    private func copyCaretBounds(for element: AXUIElement) -> CGRect? {
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef,
+              CFGetTypeID(rangeRef) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+        let rangeVal = rangeRef as! AXValue
+        var cfRange = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(rangeVal, .cfRange, &cfRange), cfRange.location >= 0 else {
+            return nil
+        }
+
+        // Primary path: query exact bounds for the current selection/insertion CFRange.
+        if let caretRect = copyBoundsForRange(element: element, rangeValue: rangeVal),
+           CursorCaretGeometry.isValidCaretRect(caretRect)
+        {
+            return caretRect
+        }
+
+        // Chromium/Electron fallback: some web editors return empty bounds for a zero-length
+        // range; probe the immediately preceding character and place the caret at its trailing edge.
+        if cfRange.length == 0, cfRange.location > 0 {
+            var prevRange = CFRange(location: cfRange.location - 1, length: 1)
+            if let prevVal = AXValueCreate(.cfRange, &prevRange),
+               let prevRect = copyBoundsForRange(element: element, rangeValue: prevVal),
+               CursorCaretGeometry.isValidCaretRect(prevRect)
+            {
+                return CGRect(x: prevRect.maxX, y: prevRect.origin.y, width: 0, height: prevRect.height)
+            }
+        }
+
+        return nil
+    }
+
+    private func copyBoundsForRange(element: AXUIElement, rangeValue: AXValue) -> CGRect? {
+        var boundsRef: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element,
+            kAXBoundsForRangeParameterizedAttribute as CFString,
+            rangeValue,
+            &boundsRef
+        ) == .success,
+              let boundsRef,
+              CFGetTypeID(boundsRef) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+        var cgRect = CGRect.zero
+        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect) else {
+            return nil
+        }
+        return cgRect
+    }
+
+    /// Resolves the screen-space (top-left Quartz logical) center of a cached AX element ref (`e1`, `e2`, ...)
+    /// so semantic `ax_action` calls can show visual cursor feedback at the target control.
+    public func cachedElementCenter(target: Target, ref: String) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        lock.lock()
+        let element = elementCache[target]?[ref]
+        lock.unlock()
+        guard let element,
+              let rect = copyBounds(element),
+              rect.width > 0, rect.height > 0
+        else {
+            return nil
+        }
+        return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+    }
+
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
     public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
         guard let app = findRunningApp(bundleId: target.appId) else { return nil }

@@ -55,6 +55,7 @@ export const COMPUTER_IPC_CHANNELS = {
 	shortcutSave: "computer:shortcut-save",
 	shortcutChanged: "computer:shortcut-changed",
 	permissionsGuide: "computer:permissions-guide",
+	approveAndGuide: "computer:approveAndGuide",
 	voiceToggle: "computer:voice-toggle",
 	hudShow: "computer:hud-show",
 	hudHide: "computer:hud-hide",
@@ -71,10 +72,19 @@ export interface ComputerRestartResponse {
 	old_instance_id: string | null;
 }
 
+export interface ComputerVoiceLatencyMetrics {
+	onset_detect_ms?: number | null;
+	eos_detect_ms?: number | null;
+	trim_saved_ms?: number | null;
+	queue_wait_ms?: number | null;
+	audio_duration_ms?: number | null;
+}
+
 export interface ComputerDirectEvent {
 	seq: number;
 	kind:
 		| "direct_submit"
+		| "voice_onset"
 		| "voice_utterance"
 		| "direct_cancel"
 		| "shortcut_delivered"
@@ -88,6 +98,7 @@ export interface ComputerDirectEvent {
 	shortcut: string | null;
 	delivery_count: number | null;
 	timestamp: number;
+	voice_metrics?: ComputerVoiceLatencyMetrics | null;
 }
 
 export const COMPUTER_SHORTCUT_STATUSES = [
@@ -163,6 +174,52 @@ export interface ComputerPermissionGuideResponse {
 	opened: boolean;
 	restart_required: boolean;
 	instructions: string;
+}
+
+export type ComputerApprovalScope = "session" | "persistent";
+
+export interface ComputerApproveAndGuideRequest {
+	appId?: string | null;
+	sessionId?: string | null;
+	scope?: ComputerApprovalScope;
+	requiredPermissions?: ComputerPermissionName[];
+}
+
+export interface ComputerApproveAndGuideResponse {
+	approved: boolean;
+	appId: string | null;
+	missingPermissions: ComputerPermissionName[];
+	permissions: Partial<ComputerPermissionsSnapshot>;
+	guideOpened: boolean;
+	guidePermission: ComputerPermissionName | null;
+	ready: boolean;
+	/** HTTP status when the backend returned an error response (e.g. 403 hard_denied_surface, 500). */
+	status?: number;
+	errorCode?: string | null;
+	errorMessage?: string | null;
+	/** Legacy alias mirroring `errorMessage` for callers that read `.message`. */
+	message?: string;
+}
+
+export type ComputerPermissionHandoffReason =
+	| "os_permission_missing"
+	| "app_approval_required";
+
+export interface ComputerPermissionHandoffWire {
+	kind: "computer_permission_required";
+	reason: ComputerPermissionHandoffReason;
+	missing_permissions: ComputerPermissionName[];
+	required_permissions?: ComputerPermissionName[];
+	app_id?: string | null;
+	app_name?: string | null;
+	action_label?: string | null;
+	task_label?: string | null;
+	session_id?: string | null;
+	scope?: ComputerApprovalScope;
+}
+
+export interface ComputerPermissionHandoffDetails {
+	permission_handoff: ComputerPermissionHandoffWire;
 }
 
 export interface ComputerVoiceToggleRequest {
@@ -463,6 +520,277 @@ export function validateComputerShortcut(
 		normalized: parsed.normalized,
 		display: formatComputerShortcutDisplay(parsed.normalized, platform),
 	};
+}
+
+/**
+ * Upper bounds for a bounded `computer` tool `permission_handoff` receipt
+ * admitted by the canonical transcript reducer (live + cold history reload).
+ * Legitimate core payloads are ~250 bytes; 4 KiB leaves ample headroom for
+ * long bundle identifiers while rejecting bloated or arbitrary payloads.
+ */
+export const COMPUTER_PERMISSION_HANDOFF_MAX_BYTES = 4_096;
+const HANDOFF_MAX_APP_ID_CHARS = 256;
+const HANDOFF_MAX_APP_NAME_CHARS = 128;
+const HANDOFF_MAX_LABEL_CHARS = 160;
+const HANDOFF_MAX_SESSION_ID_CHARS = 128;
+const HANDOFF_MAX_PERMISSION_ITEMS = 8;
+
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) {
+			return true;
+		}
+	}
+	return false;
+}
+
+const ALLOWLISTED_COMPUTER_PERMISSIONS: ReadonlySet<ComputerPermissionName> =
+	new Set(["accessibility", "screen_recording", "microphone", "input"]);
+
+const APPROVABLE_COMPUTER_ERROR_CODES: ReadonlySet<string> = new Set([
+	"permission_denied",
+	"policy_denied",
+]);
+
+function readBoundedHandoffString(
+	value: unknown,
+	maxChars: number,
+): { ok: true; value: string | null } | { ok: false } {
+	if (value === undefined || value === null) return { ok: true, value: null };
+	if (typeof value !== "string") return { ok: false };
+	const trimmed = value.trim();
+	if (trimmed.length === 0) return { ok: true, value: null };
+	if (trimmed.length > maxChars || hasControlChar(trimmed)) {
+		return { ok: false };
+	}
+	return { ok: true, value: trimmed };
+}
+
+function readBoundedPermissionList(
+	value: unknown,
+): { ok: true; list: ComputerPermissionName[] } | { ok: false } {
+	if (value === undefined || value === null) return { ok: true, list: [] };
+	if (!Array.isArray(value) || value.length > HANDOFF_MAX_PERMISSION_ITEMS) {
+		return { ok: false };
+	}
+	const list: ComputerPermissionName[] = [];
+	for (const item of value) {
+		if (typeof item !== "string") return { ok: false };
+		const perm = item as ComputerPermissionName;
+		if (ALLOWLISTED_COMPUTER_PERMISSIONS.has(perm) && !list.includes(perm)) {
+			list.push(perm);
+		}
+	}
+	return { ok: true, list };
+}
+
+/**
+ * Strictly validate and project a bounded `computer` tool error receipt
+ * carrying `permission_handoff` (`kind === "computer_permission_required"`).
+ *
+ * Rejects non-error receipts (`ok: true`), non-approvable refusals
+ * (`hard_denied_surface`, `requires_approval: false`, generic error codes),
+ * invalid reasons, malformed/oversized strings, and payloads over 4 KiB.
+ * Returns ONLY the projected allowlisted fields so arbitrary wire fields never
+ * enter the transcript record.
+ */
+export function sanitizeComputerPermissionHandoffDetails(
+	rawContainer: unknown,
+): ComputerPermissionHandoffDetails | null {
+	if (
+		!rawContainer ||
+		typeof rawContainer !== "object" ||
+		Array.isArray(rawContainer)
+	) {
+		return null;
+	}
+	const container = rawContainer as Record<string, unknown>;
+	if ("ok" in container && container.ok !== false) {
+		return null;
+	}
+	if (container.__fault === "aborted" || container.__fault === "skipped") {
+		return null;
+	}
+	if ("code" in container && container.code !== undefined) {
+		if (
+			typeof container.code !== "string" ||
+			!APPROVABLE_COMPUTER_ERROR_CODES.has(container.code)
+		) {
+			return null;
+		}
+	}
+	if (
+		container.details &&
+		typeof container.details === "object" &&
+		!Array.isArray(container.details) &&
+		(container.details as Record<string, unknown>).requires_approval === false
+	) {
+		return null;
+	}
+
+	const rawHandoff = container.permission_handoff;
+	if (
+		!rawHandoff ||
+		typeof rawHandoff !== "object" ||
+		Array.isArray(rawHandoff)
+	) {
+		return null;
+	}
+	try {
+		const encoded = JSON.stringify(rawHandoff);
+		if (
+			new TextEncoder().encode(encoded).byteLength >
+			COMPUTER_PERMISSION_HANDOFF_MAX_BYTES
+		) {
+			return null;
+		}
+	} catch {
+		return null;
+	}
+
+	const handoff = rawHandoff as Record<string, unknown>;
+	if (handoff.kind !== "computer_permission_required") {
+		return null;
+	}
+	if (
+		handoff.reason !== "os_permission_missing" &&
+		handoff.reason !== "app_approval_required"
+	) {
+		return null;
+	}
+	const reason: ComputerPermissionHandoffReason = handoff.reason;
+	if (
+		container.code === "permission_denied" &&
+		reason !== "os_permission_missing"
+	) {
+		return null;
+	}
+	if (
+		container.code === "policy_denied" &&
+		reason !== "app_approval_required"
+	) {
+		return null;
+	}
+
+	const appIdRes = readBoundedHandoffString(
+		handoff.app_id,
+		HANDOFF_MAX_APP_ID_CHARS,
+	);
+	const appNameRes = readBoundedHandoffString(
+		handoff.app_name,
+		HANDOFF_MAX_APP_NAME_CHARS,
+	);
+	const actionLabelRes = readBoundedHandoffString(
+		handoff.action_label,
+		HANDOFF_MAX_LABEL_CHARS,
+	);
+	const taskLabelRes = readBoundedHandoffString(
+		handoff.task_label,
+		HANDOFF_MAX_LABEL_CHARS,
+	);
+	const sessionIdRes = readBoundedHandoffString(
+		handoff.session_id,
+		HANDOFF_MAX_SESSION_ID_CHARS,
+	);
+	if (
+		!appIdRes.ok ||
+		!appNameRes.ok ||
+		!actionLabelRes.ok ||
+		!taskLabelRes.ok ||
+		!sessionIdRes.ok
+	) {
+		return null;
+	}
+
+	let scope: ComputerApprovalScope | undefined;
+	if (handoff.scope !== undefined && handoff.scope !== null) {
+		if (handoff.scope !== "session" && handoff.scope !== "persistent") {
+			return null;
+		}
+		scope = handoff.scope;
+	}
+
+	const missingRes = readBoundedPermissionList(handoff.missing_permissions);
+	const requiredRes = readBoundedPermissionList(handoff.required_permissions);
+	if (!missingRes.ok || !requiredRes.ok) {
+		return null;
+	}
+
+	if (reason === "app_approval_required" && !appIdRes.value) {
+		return null;
+	}
+	if (
+		reason === "os_permission_missing" &&
+		missingRes.list.length === 0 &&
+		requiredRes.list.length === 0
+	) {
+		return null;
+	}
+
+	const projected: ComputerPermissionHandoffWire = {
+		kind: "computer_permission_required",
+		reason,
+		missing_permissions: missingRes.list,
+		...(requiredRes.list.length > 0
+			? { required_permissions: requiredRes.list }
+			: {}),
+		...(appIdRes.value ? { app_id: appIdRes.value } : {}),
+		...(appNameRes.value ? { app_name: appNameRes.value } : {}),
+		...(actionLabelRes.value ? { action_label: actionLabelRes.value } : {}),
+		...(taskLabelRes.value ? { task_label: taskLabelRes.value } : {}),
+		...(sessionIdRes.value ? { session_id: sessionIdRes.value } : {}),
+		...(scope ? { scope } : {}),
+	};
+
+	return { permission_handoff: projected };
+}
+
+function sameStringList(
+	a: readonly string[] | undefined,
+	b: readonly string[] | undefined,
+): boolean {
+	if (a === b) return true;
+	const left = a ?? [];
+	const right = b ?? [];
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i += 1) {
+		if (left[i] !== right[i]) return false;
+	}
+	return true;
+}
+
+/**
+ * Field-equality gate for projected `ComputerPermissionHandoffDetails` so the
+ * transcript reducer returns `previous` by reference on reconnect/history replay.
+ */
+export function sameComputerPermissionHandoffDetails(
+	next: ComputerPermissionHandoffDetails,
+	previous: Record<string, unknown> | null | undefined,
+): boolean {
+	if (!previous || typeof previous !== "object") return false;
+	const prevKeys = Object.keys(previous);
+	if (prevKeys.length !== 1 || prevKeys[0] !== "permission_handoff") {
+		return false;
+	}
+	const prevRaw = previous.permission_handoff;
+	if (!prevRaw || typeof prevRaw !== "object" || Array.isArray(prevRaw)) {
+		return false;
+	}
+	const a = next.permission_handoff;
+	const b = prevRaw as Partial<ComputerPermissionHandoffWire>;
+	return (
+		a.kind === b.kind &&
+		a.reason === b.reason &&
+		(a.app_id ?? null) === (b.app_id ?? null) &&
+		(a.app_name ?? null) === (b.app_name ?? null) &&
+		(a.action_label ?? null) === (b.action_label ?? null) &&
+		(a.task_label ?? null) === (b.task_label ?? null) &&
+		(a.session_id ?? null) === (b.session_id ?? null) &&
+		(a.scope ?? undefined) === (b.scope ?? undefined) &&
+		sameStringList(a.missing_permissions, b.missing_permissions) &&
+		sameStringList(a.required_permissions, b.required_permissions)
+	);
 }
 
 export { CANONICAL_MODIFIERS };

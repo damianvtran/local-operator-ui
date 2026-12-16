@@ -56,6 +56,8 @@ import type {
 } from "../shared/combined-update";
 import {
 	COMPUTER_IPC_CHANNELS,
+	type ComputerApproveAndGuideRequest,
+	type ComputerApproveAndGuideResponse,
 	type ComputerCompanionStatus,
 	type ComputerMenuAction,
 	type ComputerPermissionGuideRequest,
@@ -2092,6 +2094,21 @@ const api = {
 					handler,
 				);
 		},
+		onStatus: (
+			callback: (status: ComputerCompanionStatus) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, status: unknown) => {
+				if (status !== null && typeof status === "object") {
+					callback(status as ComputerCompanionStatus);
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.statusChanged, handler);
+			return () =>
+				ipcRenderer.removeListener(
+					COMPUTER_IPC_CHANNELS.statusChanged,
+					handler,
+				);
+		},
 		getShortcut: (): Promise<ComputerShortcutState> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.shortcutGet),
 		validateShortcut: (
@@ -2123,6 +2140,10 @@ const api = {
 			request: ComputerPermissionGuideRequest,
 		): Promise<ComputerPermissionGuideResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.permissionsGuide, request),
+		approveAndGuide: (
+			request?: ComputerApproveAndGuideRequest,
+		): Promise<ComputerApproveAndGuideResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.approveAndGuide, request ?? {}),
 		toggleVoice: (
 			request: ComputerVoiceToggleRequest,
 		): Promise<ComputerVoiceToggleResponse> =>

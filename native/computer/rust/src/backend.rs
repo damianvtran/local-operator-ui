@@ -262,6 +262,14 @@ pub trait ComputerBackend: Send + Sync {
     fn is_secure_input_active(&self) -> bool {
         false
     }
+
+    /// Return the cursor feedback overlay controller for this platform backend.
+    /// Defaults to a strictly headless no-op controller (used by `MockBackend` and tests).
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        Arc::new(crate::cursor::NoopCursorOverlayController)
+    }
 }
 
 /// Encode an RGBA8 buffer to base64 PNG (used by Windows/Linux/mock capture paths).

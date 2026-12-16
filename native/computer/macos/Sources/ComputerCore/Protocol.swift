@@ -10,6 +10,7 @@ public enum ComputerProtocol {
     public static let maxEnvelopeBytes: Int = 16 * 1024 * 1024
     public static let maxBatchSize: Int = 64
     public static let maxWaitMs: Int = 60_000
+    public static let maxDirectEventsWaitMs: Int = 30_000
     public static let minDragMs: Int = 100
     public static let maxDragMs: Int = 5_000
     public static let maxTextLength: Int = 100_000
@@ -30,6 +31,7 @@ public enum ComputerProtocol {
         "permissions_guide",
         "hud",
         "voice",
+        "cursor",
     ]
 }
 
@@ -2309,10 +2311,20 @@ public struct ShortcutTestResult: Codable, Equatable, Sendable {
 public struct DirectEventsParams: Decodable, Equatable, Sendable {
     public let afterSeq: Int
     public let ackSeq: Int
+    public let waitMs: Int?
 
-    public init(afterSeq: Int = 0, ackSeq: Int = 0) {
+    public var clampedWaitMs: Int {
+        max(0, min(ComputerProtocol.maxDirectEventsWaitMs, waitMs ?? 0))
+    }
+
+    public init(afterSeq: Int = 0, ackSeq: Int = 0, waitMs: Int? = nil) {
         self.afterSeq = afterSeq
         self.ackSeq = ackSeq
+        if let waitMs {
+            self.waitMs = max(0, min(ComputerProtocol.maxDirectEventsWaitMs, waitMs))
+        } else {
+            self.waitMs = nil
+        }
     }
 
     public init(from decoder: Decoder) throws {
@@ -2320,7 +2332,8 @@ public struct DirectEventsParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/direct/events params must be a JSON object.")
         }
-        for key in dict.keys where key != "after_seq" && key != "ack_seq" {
+        let allowed: Set<String> = ["after_seq", "ack_seq", "wait_ms"]
+        for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
         if let afterVal = dict["after_seq"], afterVal != .null {
@@ -2339,11 +2352,60 @@ public struct DirectEventsParams: Decodable, Equatable, Sendable {
         } else {
             self.ackSeq = 0
         }
+        if let waitVal = dict["wait_ms"], waitVal != .null {
+            guard case let .int(v) = waitVal, v >= 0 else {
+                throw RequestValidationError.invalidParams("/direct/events 'wait_ms' must be a non-negative integer.")
+            }
+            self.waitMs = Int(min(Int64(ComputerProtocol.maxDirectEventsWaitMs), max(0, v)))
+        } else {
+            self.waitMs = nil
+        }
+    }
+}
+
+public struct VoiceLatencyMetrics: Codable, Equatable, Sendable {
+    public let onsetDetectMs: Double
+    public let eosDetectMs: Double
+    public let trimSavedMs: Double
+    public let queueWaitMs: Double?
+    public let audioDurationMs: Double
+
+    enum CodingKeys: String, CodingKey {
+        case onsetDetectMs = "onset_detect_ms"
+        case eosDetectMs = "eos_detect_ms"
+        case trimSavedMs = "trim_saved_ms"
+        case queueWaitMs = "queue_wait_ms"
+        case audioDurationMs = "audio_duration_ms"
+    }
+
+    public init(
+        onsetDetectMs: Double,
+        eosDetectMs: Double,
+        trimSavedMs: Double,
+        queueWaitMs: Double? = nil,
+        audioDurationMs: Double
+    ) {
+        self.onsetDetectMs = onsetDetectMs
+        self.eosDetectMs = eosDetectMs
+        self.trimSavedMs = trimSavedMs
+        self.queueWaitMs = queueWaitMs
+        self.audioDurationMs = audioDurationMs
+    }
+
+    public func withQueueWaitMs(_ measuredQueueWaitMs: Double) -> VoiceLatencyMetrics {
+        VoiceLatencyMetrics(
+            onsetDetectMs: onsetDetectMs,
+            eosDetectMs: eosDetectMs,
+            trimSavedMs: trimSavedMs,
+            queueWaitMs: measuredQueueWaitMs,
+            audioDurationMs: audioDurationMs
+        )
     }
 }
 
 public enum DirectEventKind: String, Codable, Equatable, Sendable {
     case directSubmit = "direct_submit"
+    case voiceOnset = "voice_onset"
     case voiceUtterance = "voice_utterance"
     case directCancel = "direct_cancel"
     case shortcutDelivered = "shortcut_delivered"
@@ -2362,6 +2424,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
     public let shortcut: String?
     public let deliveryCount: Int?
     public let timestamp: Double
+    public let voiceMetrics: VoiceLatencyMetrics?
 
     enum CodingKeys: String, CodingKey {
         case seq
@@ -2375,6 +2438,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         case shortcut
         case deliveryCount = "delivery_count"
         case timestamp
+        case voiceMetrics = "voice_metrics"
     }
 
     public init(
@@ -2388,7 +2452,8 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         reason: String? = nil,
         shortcut: String? = nil,
         deliveryCount: Int? = nil,
-        timestamp: Double = Date().timeIntervalSince1970
+        timestamp: Double = Date().timeIntervalSince1970,
+        voiceMetrics: VoiceLatencyMetrics? = nil
     ) {
         self.seq = seq
         self.kind = kind
@@ -2401,6 +2466,24 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         self.shortcut = shortcut
         self.deliveryCount = deliveryCount
         self.timestamp = timestamp
+        self.voiceMetrics = voiceMetrics
+    }
+
+    public func withVoiceMetrics(_ metrics: VoiceLatencyMetrics?) -> DirectEvent {
+        DirectEvent(
+            seq: seq,
+            kind: kind,
+            requestId: requestId,
+            bindingId: bindingId,
+            text: text,
+            audioB64: audioB64,
+            sampleRate: sampleRate,
+            reason: reason,
+            shortcut: shortcut,
+            deliveryCount: deliveryCount,
+            timestamp: timestamp,
+            voiceMetrics: metrics
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2416,6 +2499,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         try c.encode(shortcut, forKey: .shortcut)
         try c.encode(deliveryCount, forKey: .deliveryCount)
         try c.encode(timestamp, forKey: .timestamp)
+        try c.encodeIfPresent(voiceMetrics, forKey: .voiceMetrics)
     }
 }
 
@@ -2500,5 +2584,136 @@ public struct DirectAckResult: Codable, Equatable, Sendable {
     public init(ok: Bool = true, requestId: String) {
         self.ok = ok
         self.requestId = requestId
+    }
+}
+
+// MARK: - Visible On-Screen Agent Cursor Overlay Contracts
+
+public enum CursorMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case hidden
+    case pointer
+    case hover
+    case click
+    case doubleClick = "double_click"
+    case typing
+    case dragOpen = "drag_open"
+    case dragClosed = "drag_closed"
+    case scroll
+    case thinking
+}
+
+public struct CursorStateParams: Codable, Equatable, Sendable {
+    public let mode: CursorMode
+    public let x: Double?
+    public let y: Double?
+    public let displayId: String?
+    public let label: String?
+    public let ttlMs: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case mode
+        case x
+        case y
+        case displayId = "display_id"
+        case label
+        case ttlMs = "ttl_ms"
+    }
+
+    public init(
+        mode: CursorMode,
+        x: Double? = nil,
+        y: Double? = nil,
+        displayId: String? = nil,
+        label: String? = nil,
+        ttlMs: Int? = nil
+    ) {
+        self.mode = mode
+        self.x = x
+        self.y = y
+        self.displayId = displayId
+        self.label = label
+        self.ttlMs = ttlMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/cursor/state params must be a JSON object.")
+        }
+        let allowed: Set<String> = ["mode", "x", "y", "display_id", "label", "ttl_ms"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawMode) = dict["mode"], let parsedMode = CursorMode(rawValue: rawMode) else {
+            throw RequestValidationError.invalidParams("/cursor/state requires valid 'mode'.")
+        }
+        self.mode = parsedMode
+
+        func parseOptionalFiniteDouble(_ key: String) throws -> Double? {
+            guard let v = dict[key], v != .null else { return nil }
+            switch v {
+            case let .double(d):
+                guard d.isFinite else {
+                    throw RequestValidationError.invalidParams("/cursor/state '\(key)' must be a finite number.")
+                }
+                return d
+            case let .int(i):
+                return Double(i)
+            default:
+                throw RequestValidationError.invalidParams("/cursor/state '\(key)' must be a number or null.")
+            }
+        }
+
+        self.x = try parseOptionalFiniteDouble("x")
+        self.y = try parseOptionalFiniteDouble("y")
+
+        if let dispVal = dict["display_id"], dispVal != .null {
+            guard case let .string(s) = dispVal else {
+                throw RequestValidationError.invalidParams("/cursor/state 'display_id' must be a string or null.")
+            }
+            self.displayId = s
+        } else {
+            self.displayId = nil
+        }
+
+        if let labelVal = dict["label"], labelVal != .null {
+            guard case let .string(s) = labelVal else {
+                throw RequestValidationError.invalidParams("/cursor/state 'label' must be a string or null.")
+            }
+            self.label = s
+        } else {
+            self.label = nil
+        }
+
+        if let ttlVal = dict["ttl_ms"], ttlVal != .null {
+            guard case let .int(v) = ttlVal, v >= 0 else {
+                throw RequestValidationError.invalidParams("/cursor/state 'ttl_ms' must be a non-negative integer.")
+            }
+            self.ttlMs = Int(min(Int64(ComputerProtocol.maxWaitMs), v))
+        } else {
+            self.ttlMs = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mode, forKey: .mode)
+        try c.encodeIfPresent(x, forKey: .x)
+        try c.encodeIfPresent(y, forKey: .y)
+        try c.encodeIfPresent(displayId, forKey: .displayId)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(ttlMs, forKey: .ttlMs)
+    }
+}
+
+public struct CursorStateResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let visible: Bool
+    public let mode: CursorMode
+
+    public init(ok: Bool = true, visible: Bool, mode: CursorMode) {
+        self.ok = ok
+        self.visible = visible
+        self.mode = mode
     }
 }

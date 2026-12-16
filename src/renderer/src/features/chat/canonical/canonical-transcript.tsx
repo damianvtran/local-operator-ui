@@ -49,6 +49,10 @@ import {
 	type AidaWakeStatusProps,
 } from "@features/aida/aida-wake-status";
 import {
+	ComputerPermissionHandoffCard,
+	extractComputerPermissionHandoff,
+} from "@features/computer/components/computer-permission-handoff-card";
+import {
 	FlagLine,
 	FlagLinesProvider,
 	useFlaggedItem,
@@ -3191,6 +3195,10 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
+	const computerHandoff =
+		record.toolName === "computer" && record.isError && !record.stopped
+			? extractComputerPermissionHandoff(record.details)
+			: null;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3265,6 +3273,21 @@ const ToolRow = memo(function ToolRow({
 				details={details}
 				media={media}
 			/>
+			{computerHandoff ? (
+				<div className="mt-2 ms-5 max-w-xl min-w-0">
+					<ComputerPermissionHandoffCard
+						appId={computerHandoff.appId}
+						appName={computerHandoff.appName}
+						taskLabel={computerHandoff.taskLabel}
+						actionLabel={computerHandoff.actionLabel}
+						sessionId={computerHandoff.sessionId ?? scope?.sessionId ?? null}
+						scope={computerHandoff.scope}
+						reason={computerHandoff.reason}
+						requiredPermissions={computerHandoff.requiredPermissions}
+						initialMissingPermissions={computerHandoff.missingPermissions}
+					/>
+				</div>
+			) : null}
 		</MessageContainer>
 	);
 });
