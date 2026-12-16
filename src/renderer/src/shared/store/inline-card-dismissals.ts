@@ -29,7 +29,7 @@
 const STORAGE_KEY = "lo-inline-card-dismissals";
 const MAX_CONVERSATIONS = 256;
 const MAX_SLOTS_PER_CONVERSATION = 64;
-const HEX_FINGERPRINT_RE = /^[0-9a-f]+$/;
+const HEX_FINGERPRINT_RE = /^[0-9a-f]{16}$/;
 
 type StoredPayload = {
 	v: 1;
@@ -222,7 +222,11 @@ export function writeInlineCardDismissed(
 		return;
 	}
 	const slots = store.get(conversation);
-	if (!slots || !slots.delete(slot)) return;
+	// Guard clearing by payload fingerprint so retiring an older card at
+	// `(conversation, slot)` never erases a newer card's persisted dismissal
+	// (e.g., written via cross-window sync).
+	if (!slots || slots.get(slot) !== inlineCardFingerprint(card)) return;
+	slots.delete(slot);
 	store.delete(conversation);
 	if (slots.size > 0) {
 		store.set(conversation, slots);
@@ -257,7 +261,7 @@ export function dismissInlineCards(
 	persist(store);
 }
 
-/** Forget every persisted dismissal for one conversation (e.g., on 404). */
+/** Forget every persisted dismissal for one conversation (e.g., on delete or 404). */
 export function forgetInlineCardDismissals(
 	conversation: string | null | undefined,
 ): void {

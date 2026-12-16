@@ -111,6 +111,7 @@ function createRegistry() {
 		string,
 		{ card: ReplyCard; source: string; sheet: StoreApi<AnswerSheet> }
 	>();
+	const unsubscribes = new Map<string, () => void>();
 	return (conversation: string | null, slot: string, card: ReplyCard) => {
 		const key = JSON.stringify([conversation, slot]);
 		const previous = entries.get(key);
@@ -123,15 +124,28 @@ function createRegistry() {
 		)
 			return previous;
 		if (previous) {
+			unsubscribes.get(key)?.();
+			unsubscribes.delete(key);
 			writeInlineCardDismissed(conversation, slot, previous.card, false);
 		}
 		const dismissed = isInlineCardDismissed(conversation, slot, card);
+		const sheet = createSheet(card, dismissed);
+		// Keep persisted dismissal state in sync for every `true -> false`
+		// transition (`toggle()` reopen, `useInlineReplyRows.edit()`, and
+		// `acceptInlineReply()`), while keeping `dismissAll()`'s batched write
+		// on the `false -> true` direction.
+		const unsubscribe = sheet.subscribe((state, prev) => {
+			if (prev.dismissed && !state.dismissed) {
+				writeInlineCardDismissed(conversation, slot, card, false);
+			}
+		});
 		const entry = {
 			card,
 			source: crypto.randomUUID(),
-			sheet: createSheet(card, dismissed),
+			sheet,
 		};
 		entries.set(key, entry);
+		unsubscribes.set(key, unsubscribe);
 		return entry;
 	};
 }

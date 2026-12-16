@@ -46,7 +46,11 @@ export function useInlineCard(
 		const nextDismissed = !dismissed;
 		if (nextDismissed && !onComposeReply({ kind: "cancel", source })) return;
 		restore.current = true;
-		writeInlineCardDismissed(conversation, slot, value, nextDismissed);
+		// Reopen (`true -> false`) is cleared uniformly by the registry sheet
+		// subscription alongside `useInlineReplyRows.edit()` and `acceptInlineReply()`.
+		if (nextDismissed) {
+			writeInlineCardDismissed(conversation, slot, value, true);
+		}
 		sheet.setState({ dismissed: nextDismissed });
 	};
 	const canReply =

@@ -42,6 +42,7 @@ const bundle = await build({
 		export { InlineUiHost } from './inline-ui-host';
 		export { InlineUiProvider, inlineCardSlot } from './inline-ui-context';
 		export { InlineReplyNavigation } from './inline-reply-navigation';
+		export { acceptInlineReply, useInlineReplyRows } from './inline-reply-delivery';
 		export {
 			__resetInlineCardDismissals,
 			dismissInlineCards,
@@ -76,6 +77,8 @@ const {
 	InlineUiProvider,
 	inlineCardSlot,
 	InlineReplyNavigation,
+	acceptInlineReply,
+	useInlineReplyRows,
 	__resetInlineCardDismissals,
 	dismissInlineCards,
 	forgetInlineCardDismissals,
@@ -148,7 +151,7 @@ const MARKDOWN_INLINE_LAST_RE =
 const MARKDOWN_INLINE_FORBIDDEN_SECTION_RE =
 	/\.lo-markdown\s*>\s*section\[data-lo-inline-ui\]\s*\{/;
 const GLASS_HAIRLINE_COMPENSATION_RE =
-	/html\[data-glass~="canvas"\]\s*:is\([^}]*?\[data-glass-region="canvas"\][^}]*?\[data-glass-region="canvas-content"\][^}]*?\[data-glass-region="canvas-backing"\][^}]*?\[data-glass-region="panel"\][^}]*?\)\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\]\s*\),\s*html\[data-glass~="pane"\]\s*\[data-glass-region="pane"\]\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\]\s*\)\s*\{\s*--color-hairline:\s*color-mix\(\s*in srgb,\s*var\(--lo-ink\)\s*calc\(var\(--lo-glass-control-mix\)\s*\*\s*50%\),\s*var\(--lo-hairline\)\s*\);\s*\}/;
+	/html\[data-glass~="canvas"\]\s*:is\([^}]*?\[data-glass-region="canvas"\][^}]*?\[data-glass-region="canvas-content"\][^}]*?\[data-glass-region="canvas-backing"\][^}]*?\[data-glass-region="panel"\][^}]*?\)\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\],\s*\[data-inline-unanswered\]\s*\),\s*html\[data-glass~="pane"\]\s*\[data-glass-region="pane"\]\s*:is\(\s*\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\],\s*\[data-inline-todos\],\s*\[data-inline-unanswered\]\s*\)\s*\{\s*--color-hairline:\s*color-mix\(\s*in srgb,\s*var\(--lo-ink\)\s*calc\(var\(--lo-glass-control-mix\)\s*\*\s*50%\),\s*var\(--lo-hairline\)\s*\);\s*\}/;
 
 // Render the real provider, widgets and navigator. Only scroll geometry and
 // the row-window reveal are supplied by the test instead of the desktop host.
@@ -712,7 +715,7 @@ test("interactive cards share the transparent hairline frame and collapsed spaci
 	assert.match(
 		indexCss,
 		GLASS_HAIRLINE_COMPENSATION_RE,
-		"Expected glass canvas/pane --color-hairline compensation rule targeting actions, preferences, and inline todos at 50% of --lo-glass-control-mix",
+		"Expected glass canvas/pane --color-hairline compensation rule targeting actions, preferences, inline todos, and unanswered bar at 50% of --lo-glass-control-mix",
 	);
 });
 
@@ -1069,4 +1072,174 @@ test("dismiss-all dismisses mounted and windowed cards in one batched write, can
 	act(() => sendingReply.sheet.setState({ sending: false }));
 	assert.equal(p2.query("[data-inline-dismiss-all]").disabled, false);
 	p2.unmount();
+});
+
+test("delivery-driven reopens (`useInlineReplyRows.edit` and `acceptInlineReply`) clear persisted dismissals so remount stays active (R1-1)", (t) => {
+	t.after(() => __resetInlineCardDismissals());
+
+	// 1. Real `useInlineReplyRows.edit()` flow: failed optimistic send holds
+	// `rowOwned: true`, user dismisses the card (persisting to localStorage),
+	// then clicks Edit on the failed row (`rowOwned: false, dismissed: false`).
+	const editEl = document.body.appendChild(document.createElement("div"));
+	const editRoot = createRoot(editEl);
+	t.after(() => {
+		act(() => editRoot.unmount());
+		editEl.remove();
+	});
+	let rowsApi;
+	function RowsHarness() {
+		rowsApi = useInlineReplyRows("conv-r1-edit", "echo-1", false, false);
+		return null;
+	}
+	act(() => editRoot.render(h(RowsHarness)));
+
+	const editPane = pane(t, [row("r1", preferences)], {
+		conversation: "conv-r1-edit",
+	});
+	click(editPane.query("input"));
+	click(editPane.query("[data-inline-preferences-review]"));
+	const stagedEdit = editPane.staged.at(-1);
+	assert.equal(stagedEdit.kind, "preferences");
+	rowsApi.endpoint.current = () => true;
+	act(() => {
+		stagedEdit.sheet.setState({ rowOwned: true });
+		rowsApi.hold("echo-1", stagedEdit);
+	});
+	click(editPane.query("[data-inline-dismiss]"));
+	const slot = inlineCardSlot("r1", 0);
+	assert.equal(editPane.count(), 0);
+	assert.equal(isInlineCardDismissed("conv-r1-edit", slot, preferences), true);
+	assert.ok(window.localStorage.getItem("lo-inline-card-dismissals"));
+
+	let edited = false;
+	act(() => {
+		edited = rowsApi.edit();
+	});
+	assert.equal(edited, true);
+	assert.equal(editPane.count(), 1);
+	assert.equal(isInlineCardDismissed("conv-r1-edit", slot, preferences), false);
+	assert.equal(window.localStorage.getItem("lo-inline-card-dismissals"), null);
+
+	// Full provider unmount + remount must keep the card active, not re-collapsed.
+	editPane.unmount();
+	const editRemount = pane(t, [row("r1", structuredClone(preferences))], {
+		conversation: "conv-r1-edit",
+	});
+	assert.equal(editRemount.count(), 1);
+	assert.equal(editRemount.query("[data-inline-reopen]"), null);
+	editRemount.unmount();
+
+	// 2. Real `acceptInlineReply()` flow: card is dismissed while `rowOwned: true`,
+	// then reconnect or retry accepts the reply (`sent: true, dismissed: false`).
+	const acceptPane = pane(t, [row("r1", preferences)], {
+		conversation: "conv-r1-accept",
+	});
+	click(acceptPane.query("input"));
+	click(acceptPane.query("[data-inline-preferences-review]"));
+	const stagedAccept = acceptPane.staged.at(-1);
+	act(() => stagedAccept.sheet.setState({ rowOwned: true }));
+	click(acceptPane.query("[data-inline-dismiss]"));
+	assert.equal(
+		isInlineCardDismissed("conv-r1-accept", slot, preferences),
+		true,
+	);
+	assert.ok(window.localStorage.getItem("lo-inline-card-dismissals"));
+
+	act(() => acceptInlineReply(stagedAccept));
+	assert.equal(
+		isInlineCardDismissed("conv-r1-accept", slot, preferences),
+		false,
+	);
+	assert.equal(window.localStorage.getItem("lo-inline-card-dismissals"), null);
+
+	acceptPane.unmount();
+	const acceptRemount = pane(t, [row("r1", structuredClone(preferences))], {
+		conversation: "conv-r1-accept",
+	});
+	assert.equal(acceptRemount.count(), 1);
+	assert.equal(acceptRemount.query("[data-inline-reopen]"), null);
+	acceptRemount.unmount();
+});
+
+test("clearing an older payload never deletes a newer card's persisted dismissal at the same slot (R1-3)", (t) => {
+	t.after(() => __resetInlineCardDismissals());
+
+	const cardA = preferences;
+	const cardB = { ...preferences, title: "Revised Plan B" };
+	const slot = inlineCardSlot("r-slot", 0);
+
+	// 1. Direct store guard: clearing `cardA` leaves `cardB`'s dismissal intact.
+	writeInlineCardDismissed("conv-r13", slot, cardB, true);
+	writeInlineCardDismissed("conv-r13", slot, cardA, false);
+	assert.equal(isInlineCardDismissed("conv-r13", slot, cardB), true);
+	const stored = JSON.parse(
+		window.localStorage.getItem("lo-inline-card-dismissals"),
+	);
+	assert.equal(
+		stored.byConversation["conv-r13"][slot],
+		inlineCardFingerprint(cardB),
+	);
+
+	// 2. Registry replacement with cross-window sync: window is mounted on
+	// `cardA` while another window has already persisted `cardB`'s dismissal;
+	// replacing `cardA -> cardB` must keep `cardB` dismissed.
+	__resetInlineCardDismissals();
+	const p = pane(t, [row("r-slot", cardA)], { conversation: "conv-r13-sync" });
+	assert.equal(p.count(), 1);
+	window.localStorage.setItem(
+		"lo-inline-card-dismissals",
+		JSON.stringify({
+			v: 1,
+			byConversation: {
+				"conv-r13-sync": {
+					[slot]: inlineCardFingerprint(cardB),
+				},
+			},
+		}),
+	);
+	window.dispatchEvent(
+		new window.StorageEvent("storage", { key: "lo-inline-card-dismissals" }),
+	);
+	p.mount({ records: [row("r-slot", cardB)] });
+	assert.equal(p.count(), 0);
+	assert.ok(p.query("[data-inline-reopen]"));
+	assert.equal(isInlineCardDismissed("conv-r13-sync", slot, cardB), true);
+	p.unmount();
+});
+
+test("malformed or non-16-hex fingerprints in localStorage are rejected and never re-persisted (R1-4)", (t) => {
+	t.after(() => __resetInlineCardDismissals());
+
+	const validSlot = inlineCardSlot("valid", 0);
+	const validFp = inlineCardFingerprint(actions);
+	window.localStorage.setItem(
+		"lo-inline-card-dismissals",
+		JSON.stringify({
+			v: 1,
+			byConversation: {
+				"conv-bad-hex": {
+					short: "deadbeef",
+					len15: "0123456789abcde",
+					len17: "0123456789abcdef0",
+					oversized: "a".repeat(256),
+					uppercase: "0123456789ABCDEF",
+					[validSlot]: validFp,
+				},
+			},
+		}),
+	);
+
+	// Reading parses only the exact 16-lowercase-hex entry.
+	assert.equal(isInlineCardDismissed("conv-bad-hex", validSlot, actions), true);
+	// A subsequent write flushes the sanitized cache back to localStorage,
+	// proving none of the malformed/oversized hex entries are re-persisted.
+	const otherSlot = inlineCardSlot("other", 0);
+	writeInlineCardDismissed("conv-bad-hex", otherSlot, preferences, true);
+	const persisted = JSON.parse(
+		window.localStorage.getItem("lo-inline-card-dismissals"),
+	);
+	assert.deepEqual(Object.keys(persisted.byConversation["conv-bad-hex"]), [
+		validSlot,
+		otherSlot,
+	]);
 });
