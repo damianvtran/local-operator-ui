@@ -114,8 +114,6 @@ import {
 } from "@features/chat/pickers/picker-registry";
 import type { SessionAskFrame } from "@features/chat/session-asks";
 import { ApprovalModePicker } from "@features/chat/session-status/approval-mode";
-import { dictationCost } from "@features/chat/session-status/dictation-cost";
-import { SessionCostPopover } from "@features/chat/session-status/session-cost-popover";
 import {
 	bandYieldsToRadientIssue,
 	composerModelAccessReading,
@@ -125,7 +123,6 @@ import {
 } from "@features/chat/session-status/session-model";
 import { SessionModelAccessBand } from "@features/chat/session-status/session-model-access";
 import {
-	READING_BUTTON,
 	SessionStatusStrip,
 	type SessionStatusStripProps,
 } from "@features/chat/session-status/session-status-strip";
@@ -1314,6 +1311,8 @@ export type MessageInputProps = {
 	reserveConversationChrome?: boolean;
 	/** Inert strip only, between local creation and the session's first snapshot. */
 	openingPreview?: CanonicalFrontendState | null;
+	/** Only the initiating pane's first, still-unanswered prompt may bridge a receipt. */
+	openingRequestId?: string | null;
 	/** The transcript and strip announce a sustained opening gap together. */
 	deferReconnectNotice?: boolean;
 	/**
@@ -2170,6 +2169,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			dictatedAwayDelivery = false,
 			sessionStatus,
 			openingPreview,
+			openingRequestId,
 			deferReconnectNotice,
 			onSlashCommand,
 			onSlashNote,
@@ -2212,6 +2212,41 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			(cwdWritePath?.kind === "move"
 				? undefined
 				: agentData?.current_working_directory);
+		// Admission can retire the staged row before the first spend snapshot.
+		// Keep the same reading through that gap, scoped to the opening echo;
+		// never restore a claim to the editor or carry it to a different prompt.
+		const takes = chatDictation?.takes;
+		const openingReceipt = useRef<{
+			requestId: string;
+			takes: NonNullable<typeof takes>;
+		} | null>(null);
+		useLayoutEffect(() => {
+			if (!openingRequestId) openingReceipt.current = null;
+			else if (takes?.length)
+				openingReceipt.current = { requestId: openingRequestId, takes };
+		}, [openingRequestId, takes]);
+		const draftTakes =
+			takes ??
+			(chatDictation?.sessionId &&
+			openingRequestId &&
+			openingReceipt.current?.requestId === openingRequestId
+				? openingReceipt.current.takes
+				: undefined);
+		const shelfStatus: MessageInputProps["sessionStatus"] =
+			sessionStatus ??
+			(draftTakes?.length
+				? { frontend: null, draft: !chatDictation?.sessionId }
+				: undefined);
+		// /usage opens a machine panel without a conversation. Expose only that
+		// action, never the draft's command dispatcher, to the readings.
+		const onViewDraftUsage = useMemo(
+			() =>
+				onSlashCommand
+					? () => void onSlashCommand({ name: "usage", args: "" })
+					: undefined,
+			[onSlashCommand],
+		);
+
 		/*
 		 * Track per-conversation whether each reserved chrome slot started EMPTY on
 		 * Frame 1 (round 4, D1). Cached revisits mount with shelf/activity chrome
@@ -2221,7 +2256,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * reused composer never leaks one conversation's arrival state into another.
 		 */
 		const shelfHasContent = Boolean(
-			shelfStart || cwdToShow !== undefined || sessionStatus?.frontend,
+			shelfStart ||
+				cwdToShow !== undefined ||
+				sessionStatus?.frontend ||
+				draftTakes?.length,
 		);
 		const chromeArrivalKey = conversationId ?? "";
 		const chromeArrivalRef = useRef<{
@@ -2571,8 +2609,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const { canUseRadientSpeech, speechBlock } = recordingProbe;
 		const canEnableRecordingFeature =
 			chatDictation?.available ?? canUseRadientSpeech;
-		const draftCost =
-			chatDictation?.takes && dictationCost(chatDictation.takes);
 
 		/*
 		 * ONE MICROPHONE, TWO INPUT MODES (design spec `voice-composer/SPEC.md` §3).
@@ -11495,22 +11531,18 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									}
 								/>
 							)}
-							{draftCost && (
-								<SessionCostPopover
-									cost={draftCost}
-									className={cn(READING_BUTTON, "composer-dock-dictation")}
-								/>
-							)}
-							{sessionStatus && (
+							{shelfStatus && (
 								<ErrorBoundary
 									fallbackRender={() => null}
 									resetKeys={[conversationId]}
 								>
 									<SessionStatusStrip
 										composerPickerHost={composerPickerHost}
-										frontend={sessionStatus.frontend ?? openingPreview ?? null}
+										frontend={shelfStatus.frontend ?? openingPreview ?? null}
 										deferHeldLabel={deferReconnectNotice}
-										onCommand={sessionStatus.onCommand}
+										onCommand={shelfStatus.onCommand}
+										draftTakes={draftTakes}
+										onViewDraftUsage={onViewDraftUsage}
 										// The control dispatcher also exists while commands are offline.
 										// Consult its locale-scoped registry, not the draft or the model.
 										usageAvailable={
@@ -11520,28 +11552,28 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													name === "usage" && destination === "usage",
 											)
 										}
-										effortEntities={sessionStatus.effortEntities}
-										draft={sessionStatus.draft || Boolean(openingPreview)}
-										onOpenDraftPicker={sessionStatus.onOpenDraftPicker}
-										draftResolution={sessionStatus.draftResolution}
-										held={sessionStatus.held}
-										contextHeld={sessionStatus.contextHeld}
-										readingsDropped={sessionStatus.readingsDropped}
-										pendingModel={sessionStatus.pendingModel}
+										effortEntities={shelfStatus.effortEntities}
+										draft={shelfStatus.draft || Boolean(openingPreview)}
+										onOpenDraftPicker={shelfStatus.onOpenDraftPicker}
+										draftResolution={shelfStatus.draftResolution}
+										held={shelfStatus.held}
+										contextHeld={shelfStatus.contextHeld}
+										readingsDropped={shelfStatus.readingsDropped}
+										pendingModel={shelfStatus.pendingModel}
 										pendingEffort={
-											sessionStatus.settingsIntents
-												? intentOverride(sessionStatus.settingsIntents.slots)
+											shelfStatus.settingsIntents
+												? intentOverride(shelfStatus.settingsIntents.slots)
 														.effort
-												: (sessionStatus.pendingEffort ?? null)
+												: (shelfStatus.pendingEffort ?? null)
 										}
-										withholdContext={sessionStatus.withholdContext}
-										contextReadOnly={sessionStatus.contextReadOnly}
-										jobDuration={sessionStatus.jobDuration}
+										withholdContext={shelfStatus.withholdContext}
+										contextReadOnly={shelfStatus.contextReadOnly}
+										jobDuration={shelfStatus.jobDuration}
 										pendingModelQueued={
-											sessionStatus.settingsIntents?.slots?.model?.state ===
+											shelfStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"
 										}
-										costChannels={sessionStatus.costChannels}
+										costChannels={shelfStatus.costChannels}
 									/>
 								</ErrorBoundary>
 							)}

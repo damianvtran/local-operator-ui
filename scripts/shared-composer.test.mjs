@@ -155,6 +155,8 @@ for (const [key, value] of Object.entries({
 	HTMLButtonElement: window.HTMLButtonElement,
 	Element: window.Element,
 	Node: window.Node,
+	NodeFilter: window.NodeFilter,
+	CustomEvent: window.CustomEvent,
 	Event: window.Event,
 	KeyboardEvent: window.KeyboardEvent,
 	InputEvent: window.InputEvent,
@@ -3512,10 +3514,12 @@ test("New Chat: Insert transcript follows the tail once and prices the draft wit
 		assert.equal(takes.length, 1);
 		field.scrollTop = 30;
 		await frame.rerender({ chatDictation: { ...chatDictation, takes } });
+		const cost = frame.container.querySelector(
+			".composer-dock-readings .composer-dock-context + .composer-dock-cost",
+		);
+		assert.equal(cost?.textContent, "$0.000341");
 		assert.ok(
-			frame.container
-				.querySelector('[aria-label^="Dictation cost"]')
-				?.textContent.includes("$0.000341"),
+			cost.getAttribute("aria-label").startsWith("Estimated usage value"),
 		);
 		assert.equal(
 			field.scrollTop,
@@ -3531,6 +3535,193 @@ test("New Chat: Insert transcript follows the tail once and prices the draft wit
 		await frame.unmount();
 		transcription.restore();
 		mic.next = null;
+	}
+});
+
+test("a priced draft forwards pending resolution and the pane's retry through the shelf", async () => {
+	useConversationInputStore.setState(RESET);
+	const draft = { draft: true, frontend: null };
+	const frame = await mountAt("draft:resolution", {
+		chatDictation: { available: true, takes: [draftDictation(speechResult)] },
+		sessionStatus: { ...draft, draftResolution: { status: "pending" } },
+	});
+	try {
+		assert.ok(frame.container.textContent.includes("Resolving the model"));
+		let retries = 0;
+		await frame.rerender({
+			sessionStatus: {
+				...draft,
+				draftResolution: { status: "failed", retry: () => retries++ },
+			},
+		});
+		const retry = frame.container.querySelector('button[aria-label^="Model:"]');
+		assert.equal(retry.textContent, "Retry");
+		await act(async () => retry.click());
+		assert.equal(retries, 1);
+		assert.ok(frame.container.querySelector(".composer-dock-cost"));
+	} finally {
+		await frame.unmount();
+	}
+});
+
+// jsdom parses container queries but has no layout. Match the compact rules
+// against the real changing trigger, including :focus after Radix closes.
+const COMPACT_SHELF =
+	/@container composer-dock \(width <= 360px\) \{[\s\S]*?\n\}/;
+function compactShelfStyle() {
+	const sheet = window.document.createElement("style");
+	sheet.textContent = readFileSync(
+		"src/renderer/src/styles/index.css",
+		"utf8",
+	).match(COMPACT_SHELF)[0];
+	window.document.head.append(sheet);
+	const rules = [...sheet.sheet.cssRules[0].cssRules];
+	sheet.remove();
+	return (element, property) =>
+		rules.findLast(
+			({ selectorText, style }) =>
+				style[property] && element.matches(selectorText),
+		)?.style[property];
+}
+
+test("one usage button follows the empty wheel through preview, admission and the live reading", async () => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	const id = "555555555555";
+	const takes = [draftDictation(speechResult)];
+	const openingRequestId = "opening-claim";
+	const draft = { available: true, takes };
+	const frame = await mountAt(key, {
+		cwd: "~/example",
+		chatDictation: draft,
+		onSlashCommand: async () => assert.fail("commands not advertised"),
+	});
+	const shelf = frame.container.querySelector("[data-lo-composer-shelf]");
+	const reading = () => {
+		const buttons = shelf.querySelectorAll("button[aria-haspopup=dialog]");
+		const costs = [...buttons].filter((button) =>
+			button.textContent.includes("$"),
+		);
+		assert.equal(costs.length, 1);
+		assert.ok(
+			costs[0].matches(
+				".composer-dock-readings .composer-dock-context + .composer-dock-cost",
+			),
+		);
+		return costs[0];
+	};
+	try {
+		const button = reading();
+		assert.equal(
+			button.previousElementSibling.querySelectorAll("svg circle").length,
+			1,
+		);
+		assert.equal(button.textContent, "$0.000341");
+		const compact = compactShelfStyle();
+		const folder = shelf.querySelector("[data-lo-cwd-chip]");
+		assert.equal(compact(folder, "flex"), "1 0 calc(var(--spacing) * 7)");
+		assert.equal(compact(button, "flex-shrink"), "1");
+		assert.equal(
+			compact(button.firstElementChild, "text-overflow"),
+			"ellipsis",
+		);
+		assert.notEqual(compact(button, "display"), "none");
+		await act(async () => button.click());
+		const panel = window.document.querySelector(
+			'[role="dialog"][data-lo-floating]',
+		);
+		assert.ok(panel.textContent.includes("Breakdown"));
+		assert.ok(!panel.textContent.includes("View usage"));
+		const preview = { context_window: 10000 };
+		for (const frontend of [null, preview]) {
+			await frame.rerender({
+				openingRequestId,
+				sessionStatus: { draft: true, frontend },
+			});
+			assert.equal(reading(), button, "preview must not remount the trigger");
+		}
+		// The store drops the staged row on admission, even if the stream
+		// hasn't connected or the first snapshot has no priced usage yet.
+		const promoted = {
+			conversationId: id,
+			openingRequestId,
+			chatDictation: { available: true, sessionId: id },
+		};
+		for (const frontend of [null, { session_id: id }]) {
+			await frame.rerender({
+				...promoted,
+				openingPreview: frontend ? null : preview,
+				sessionStatus: { frontend },
+			});
+			assert.equal(reading(), button);
+			assert.equal(button.textContent, "$0.000341");
+		}
+		const disclosure = panel.querySelector("button[aria-expanded]");
+		await act(async () => {
+			disclosure.focus();
+			disclosure.click();
+		});
+		assert.ok(window.document.activeElement === disclosure);
+		const live = {
+			frontend: {
+				session_id: id,
+				cumulative_parent_cost: 3,
+				cost_knowledge: "exact",
+				active_duration_s: 21,
+				context_tokens: 4500,
+				context_window: 10000,
+			},
+		};
+		for (const receipts of [takes, undefined]) {
+			await frame.rerender({
+				...promoted,
+				sessionStatus: live,
+				chatDictation: { ...promoted.chatDictation, takes: receipts },
+			});
+			assert.equal(reading(), button);
+			assert.equal(
+				button.textContent,
+				"$3.00",
+				"never add receipts to the published total",
+			);
+			assert.ok(button.nextElementSibling.matches("[data-lo-duration]"));
+			assert.ok(panel.isConnected && panel.textContent.includes("$3.00"));
+			assert.ok(!panel.textContent.includes("$0.000341"));
+			assert.notEqual(compact(button, "display"), "none", "retain the anchor");
+			assert.equal(compact(button.nextElementSibling, "display"), "none");
+			assert.ok(
+				window.document.activeElement === panel,
+				"Breakdown was removed",
+			);
+		}
+		await act(async () => {
+			panel.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(button.getAttribute("aria-expanded"), "false");
+		assert.ok(window.document.activeElement === button);
+		assert.notEqual(compact(button, "display"), "none", "visible focus return");
+		await act(async () => frame.textarea().focus());
+		assert.equal(
+			compact(button, "display"),
+			"none",
+			"closed live policy resumes",
+		);
+		await frame.rerender({
+			...promoted,
+			openingRequestId: "different-claim",
+			sessionStatus: { frontend: null },
+		});
+		assert.equal(shelf.querySelector(".composer-dock-cost"), null);
+	} finally {
+		await frame.unmount();
+		state.discardDraft(key);
 	}
 });
 
@@ -4178,8 +4369,7 @@ test("Edit after failed admission clears the promoted draft's takes, not the ret
 		component: (props) => h(QueryClientProvider, { client }, h(Editor, props)),
 	});
 	try {
-		const cost = () =>
-			frame.container.querySelector('[aria-label^="Dictation cost"]');
+		const cost = () => frame.container.querySelector(".composer-dock-cost");
 		assert.ok(cost());
 		assert.equal(frame.textarea().value, speechResult.text);
 		await editField(frame.textarea(), "");

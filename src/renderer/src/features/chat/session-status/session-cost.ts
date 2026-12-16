@@ -393,7 +393,7 @@ export function microUsdText(micro: number, precise = false): string {
 }
 
 // Display in funding order, not by provider or the order in which calls ran.
-const FUNDING_SOURCES = [
+export const FUNDING_SOURCES = [
 	"subscription",
 	"extra_credits",
 	"api_key",

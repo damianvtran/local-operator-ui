@@ -4621,10 +4621,12 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	justify-content: flex-end;
 }
 
-/* With a draft receipt between cwd and context, let the directory elide
- * rather than squeezing the readings over the last digits of the price. */
-.composer-dock-dictation ~ .composer-dock-readings {
-	flex-shrink: 0;
+/* Let the directory elide first. Compact shelves reserve the folder's
+ * minimum before giving the remaining space to the receipt below. */
+@container composer-dock (width > 360px) {
+	.composer-dock-readings:has(.composer-dock-dictation) {
+		flex-shrink: 0;
+	}
 }
 
 .composer-dock-compact
@@ -4639,13 +4641,45 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* Spend optional metadata first; model, attach and Send stay in the editor.
  * The directory's full path stays available in the trigger and its menu. */
 @container composer-dock (width <= 360px) {
-	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-duration,
-	.composer-dock-dictation
-		~ .composer-dock-readings
-		.composer-dock-context
-		> span.font-mono,
-	.composer-dock-cost {
+	/* A published total replaces the receipt in place. Keep the portal's
+	 * anchor (and Escape's focus target) until the reader leaves it. */
+	.composer-dock-cost:not(
+			.composer-dock-dictation,
+			[aria-expanded="true"],
+			:focus
+		),
+	.composer-dock-readings:has(
+			.composer-dock-cost:is(
+					.composer-dock-dictation,
+					[aria-expanded="true"],
+					:focus
+				)
+		)
+		:is(.composer-dock-duration, .composer-dock-context > span.font-mono) {
 		display: none;
+	}
+
+	/* Grow the directory from the icon plus its padding, not the path's
+	 * intrinsic width. Only then elide long localized amounts. */
+	.composer-dock-shelf:has(
+			.composer-dock-cost:is(
+					.composer-dock-dictation,
+					[aria-expanded="true"],
+					:focus
+				)
+		)
+		[data-lo-cwd-chip] {
+		flex: 1 0 calc(var(--spacing) * 7);
+	}
+
+	.composer-dock-cost {
+		flex-shrink: 1;
+	}
+
+	.composer-dock-cost > bdi {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.composer-dock [data-lo-cwd-chip] > button {
@@ -4654,7 +4688,6 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 }
 
 @container composer-dock (width <= 240px) {
-	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-context,
 	.composer-dock-duration,
 	.composer-dock [data-lo-cwd-chip] > button > svg.lucide-chevron-down,
 	.composer-dock [data-composer-picker] > svg.lucide-chevron-down {
@@ -4684,6 +4717,36 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* At the pane floor the model can still be identified by its accessible
  * name and tooltip. Keep distinct buttons alongside the recording trio. */
 @container composer-dock (width <= 180px) {
+	/* At the 172px chat-column floor only 114px remain inside the dock.
+	 * Keep the folder and wheel apart, spending padding before digits. The
+	 * popover retains full precision even at enlarged text scales. */
+	.composer-dock-shelf:has(
+			.composer-dock-cost:is(
+					.composer-dock-dictation,
+					[aria-expanded="true"],
+					:focus
+				)
+		) {
+		padding-inline: 0;
+
+		& [data-lo-cwd-chip] {
+			flex: 0 0 calc(var(--spacing) * 6);
+		}
+
+		&
+			:is(
+				[data-lo-cwd-chip] > button,
+				.composer-dock-context,
+				.composer-dock-cost
+			) {
+			padding-inline: 0;
+		}
+
+		& .composer-dock-cost > bdi {
+			font-size: var(--text-meta-sm);
+		}
+	}
+
 	:is(.composer-dock-pickers, .composer-dock-picker-host)
 		> [data-composer-picker] {
 		flex: 0 1 auto;

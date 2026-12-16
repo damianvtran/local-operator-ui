@@ -3739,6 +3739,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									stopConfirmation={soundStopConfirmation}
 									sessionStatus={sessionStatus}
 									openingPreview={waitingForSnapshot ? preview.current : null}
+									openingRequestId={
+										opening &&
+										!canonical.view.missing &&
+										!canonical.view.failure
+											? canonical.startingAfterId
+											: null
+									}
 									deferReconnectNotice={deferReconnectNotice}
 									onSlashCommand={onSlashCommand}
 									onSlashNote={onSlashNote}
