@@ -64,6 +64,10 @@ import {
  * says so in one quiet line, and that line IS the create action ("No channels
  * yet. Create one"). A missing header would hide where channels live from a
  * new organization, which is exactly when the reader needs to learn the rail.
+ * When at least one external channel exists, a dedicated "External channels"
+ * section sits directly below Channels so cross-organization rooms stay
+ * visually separated from internal ones without cluttering organizations that
+ * have none.
  *
  * A PERSON'S ROW IS THEIR DM. There is no separate "@ Ben" conversation row
  * beside Ben's People row: selecting Ben highlights Ben, the thread pane shows
@@ -398,6 +402,42 @@ export const RailSection: FC<{
 				children
 			)}
 		</section>
+	);
+};
+
+/**
+ * The dedicated "External channels" sidebar section, placed right below
+ * Channels whenever the reader has at least one external channel.
+ *
+ * HIDDEN WHEN EMPTY: organizations without any external channels get zero
+ * extra rail chrome (they can still start one from the Channels "…" menu).
+ * Once an external channel exists, separating it into its own section makes
+ * the cross-organization trust boundary unmistakable while keeping every row's
+ * selection, unread, mute, draft, and context-menu behavior identical to
+ * internal channels.
+ */
+export const ExternalChannelsRailSection: FC<{
+	count: number;
+	onStartExternalChannel?: () => void;
+	children: ReactNode;
+}> = ({ count, onStartExternalChannel, children }) => {
+	useI18nLocale();
+	if (count <= 0) return null;
+	return (
+		<RailSection
+			id="team-bridge-external-channels-heading"
+			title={t("ui.teamBridgeCrossing.rail.section_external")}
+			add={
+				onStartExternalChannel
+					? {
+							label: t("ui.teamBridgeCrossing.start_dialog.title"),
+							onAdd: onStartExternalChannel,
+						}
+					: undefined
+			}
+		>
+			{children}
+		</RailSection>
 	);
 };
 
