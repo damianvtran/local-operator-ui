@@ -551,7 +551,7 @@ test("withdraw is a separate control and reports the host's answer", async () =>
 		await until(() => q('[data-testid="guard-fp-withdraw"]'), "withdraw"),
 	);
 	await until(() => q('[data-fp-state="withdrawal_pending"]'), "pending");
-	assert.equal(q('[data-testid="guard-fp-withdraw"]'), null);
+	assert.ok(q('[data-testid="guard-fp-withdraw"]'));
 	assert.match(
 		q('[data-testid="guard-fp-live-region"]').textContent,
 		/Radient hasn't confirmed yet/,
@@ -623,7 +623,7 @@ test("paused and every delivery status render with the right announcement role",
 
 /* ------------------------------------------------------ truthful copy */
 
-test("the card keeps legacy copy when off and adds the limits only while reports may send", async () => {
+test("the card never excludes prior sends, and distinguishes conditional and active limits", async () => {
 	const scope = guardWorkScope({
 		tenant_id: "ten_acme",
 		available: true,
@@ -649,25 +649,26 @@ test("the card keeps legacy copy when off and adds the limits only while reports
 		onSendReport: () => true,
 	};
 	await render(createElement(GuardWorkSessionsCard, props));
-	assert.match(
-		q('[data-testid="guard-work-disclosure"]').textContent,
-		/^Nothing is shared until/,
+	const disclosure = q('[data-testid="guard-work-disclosure"]').textContent;
+	assert.ok(
+		disclosure.includes("Making a session private stops further sharing."),
 	);
 	assert.equal(q('[data-testid="guard-work-pause-fp-limits"]'), null);
-	await render(
-		createElement(GuardWorkSessionsCard, {
-			...props,
-			falsePositiveMaySend: true,
-		}),
-	);
-	assert.doesNotMatch(
-		q('[data-testid="guard-work-disclosure"]').textContent,
-		/^Nothing is shared until/,
-	);
-	assert.match(
-		q('[data-testid="guard-work-pause-fp-limits"]').textContent,
-		/before you finish the session.*can't be recalled/,
-	);
+	for (const mode of ["conditional", "active"]) {
+		await render(
+			createElement(GuardWorkSessionsCard, {
+				...props,
+				falsePositiveLimits: mode,
+			}),
+		);
+		const limit = q('[data-testid="guard-work-pause-fp-limits"]').textContent;
+		assert.equal(
+			limit.startsWith("If you allow agent reports"),
+			mode === "conditional",
+		);
+		assert.ok(limit.includes("before you finish the session"));
+		assert.ok(limit.includes("can't be recalled"));
+	}
 });
 
 test("English catalogue has every new key with context and no 'never shared' claim", async () => {
@@ -679,7 +680,7 @@ test("English catalogue has every new key with context and no 'never shared' cla
 	);
 	const fpKeys = Object.keys(en).filter((k) => k.startsWith("ui.guard.fp_"));
 	assert.ok(fpKeys.length >= 25);
-	for (const key of [...fpKeys, "ui.guard.work_disclosure_fp"]) {
+	for (const key of [...fpKeys, "ui.guard.work_disclosure"]) {
 		assert.ok(ctx[key], `context for ${key}`);
 	}
 	assert.equal(
@@ -798,4 +799,96 @@ test("a pending withdrawal keeps an explicit withdraw retry", async () => {
 		() => ops().includes("guard.workFalsePositive.withdraw"),
 		"withdraw sent",
 	);
+});
+
+const choiceBox = () => q('[data-testid="guard-fp-checkbox"]');
+const readyBox = () => choiceBox() && !choiceBox().disabled && choiceBox();
+const refreshChoice = () =>
+	act(async () => {
+		await client.invalidateQueries({
+			queryKey: ["desktop", "guard", "work-false-positive"],
+		});
+	});
+
+test("unresolved accept consumes the tick; recovery is explicit, unchecked and independently withdrawable", async () => {
+	let state = "off";
+	script = STATE_ROUTES(() => ok(fp({ state })), {
+		"guard.workFalsePositive.offer": () => ok({ ...freshOffer(), state }),
+		"guard.workFalsePositive.accept": () => {
+			state = "granting";
+			return ok(fp({ state }));
+		},
+		"guard.workFalsePositive.withdraw": () => {
+			state = "withdrawal_pending";
+			return ok(fp({ state }));
+		},
+	});
+	await mount();
+	await click(await until(readyBox, "initial offer"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+	await click(
+		await until(() => {
+			const retry = q('[data-testid="guard-fp-retry-offer"]');
+			return retry && !retry.disabled && retry;
+		}, "explicit recovery"),
+	);
+	const box = await until(readyBox, "recovery offer");
+	assert.equal(offerCount, 2);
+	assert.equal(box.getAttribute("aria-checked"), "false");
+	assert.equal(q('[data-testid="guard-fp-confirm"]').disabled, true);
+	assert.equal(document.body.textContent.includes("Agent reports: Off"), false);
+	await click(q('[data-testid="guard-fp-withdraw"]'));
+	await until(() => q('[data-fp-state="withdrawal_pending"]'), "withdrawal");
+});
+
+test("pause, authority loss and read errors discard the gesture; a repeated offer cannot be accepted", async () => {
+	let reply = ok(fp());
+	const first = freshOffer();
+	script = STATE_ROUTES(() => reply, {
+		"guard.workFalsePositive.offer": () => ok(first),
+	});
+	await mount();
+	await click(await until(readyBox, "first choice"));
+	reply = ok(fp({ paused: true }));
+	await refreshChoice();
+	await until(() => choiceBox()?.disabled, "paused");
+	assert.equal(choiceBox().getAttribute("aria-checked"), "false");
+	reply = ok(fp());
+	await refreshChoice();
+	await until(
+		() => q('[data-testid="guard-fp-offer-failed"]'),
+		"reused offer rejected",
+	);
+	script["guard.workFalsePositive.offer"] = () => ok(freshOffer());
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	await click(await until(readyBox, "new choice"));
+	await mount({ canAnswer: false });
+	assert.equal(choiceBox().disabled, true);
+	await mount();
+	assert.equal(
+		(await until(readyBox, "restored choice")).getAttribute("aria-checked"),
+		"false",
+	);
+	reply = { status: 500, body: { detail: "unreadable" } };
+	await refreshChoice();
+	await until(() => q('[data-fp-state="unreadable"]'), "failed GET");
+	assert.equal(choiceBox(), null);
+	assert.equal(ops().includes("guard.workFalsePositive.accept"), false);
+});
+
+test("account changes and wrong-tenant replies cannot expose prior receipts", async () => {
+	let reply = ok(fp({ state: "active", receipt_id: "old_receipt" }));
+	script = STATE_ROUTES(() => reply);
+	await mount({ accountId: "member_one" });
+	await until(() => q('[data-testid="guard-fp-receipt"]'), "prior receipt");
+	reply = ok(
+		fp({
+			tenant_id: "other_org",
+			state: "active",
+			receipt_id: "foreign_receipt",
+		}),
+	);
+	await mount({ accountId: "member_two" });
+	await until(() => q('[data-fp-state="unreadable"]'), "mismatched reply");
+	assert.equal(q('[data-testid="guard-fp-receipt"]'), null);
 });

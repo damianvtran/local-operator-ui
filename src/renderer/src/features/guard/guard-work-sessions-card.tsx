@@ -866,8 +866,9 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
  */
 export const GuardOrgWorkSessions: FC<{
 	org: GuardOrg;
+	accountId?: string;
 	canAnswer?: boolean;
-}> = ({ org, canAnswer = true }) => {
+}> = ({ org, accountId, canAnswer = true }) => {
 	const sharing = isGuardOrgSharing(org);
 	const workScope = useGuardWorkScope(org.tenant, { enabled: sharing });
 	const saveTeams = useSaveGuardWorkTeams();
@@ -876,6 +877,7 @@ export const GuardOrgWorkSessions: FC<{
 	const sendReport = useSendGuardReport();
 	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(org.tenant, {
 		enabled: sharing,
+		accountId,
 	});
 
 	const [pausePhase, setPausePhase] = useState<GuardWorkPausePhase>("idle");
@@ -992,7 +994,11 @@ export const GuardOrgWorkSessions: FC<{
 			/>
 			{/* Separate purpose, separate grant: the manual Send a report flow above is untouched. Renders nothing without the host feature. */}
 			<GuardOrgWorkFalsePositive
-				key={org.tenant}
+				accountId={accountId}
+				policyGen={workScope.data.policy_gen}
+				workPaused={
+					workScope.data.paused || pausePhase !== "idle" || saveTeams.isPending
+				}
 				tenantId={org.tenant}
 				orgName={org.org}
 				canAnswer={canAnswer}

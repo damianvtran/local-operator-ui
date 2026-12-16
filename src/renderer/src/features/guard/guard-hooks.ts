@@ -91,6 +91,10 @@ export const guardKeys = {
 		["desktop", "guard", "work-scope", tenantId] as const,
 	workFalsePositive: (tenantId: string) =>
 		["desktop", "guard", "work-false-positive", tenantId] as const,
+	// A member change need not change the tenant. Keep prior receipts and late
+	// mutation replies out of the next account's Settings observer.
+	workChoice: (tenantId: string, accountId: string) =>
+		["desktop", "guard", "work-false-positive", tenantId, accountId] as const,
 	sessionScopeAll: ["desktop", "guard", "session"] as const,
 	sessionScope: (sessionId: string) =>
 		["desktop", "guard", "session", sessionId] as const,
@@ -354,6 +358,9 @@ export function useSaveGuardWorkTeams() {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
 			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
+			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 		},
 	});
@@ -384,6 +391,9 @@ export function usePauseGuardWork() {
 		onSettled: (_data, _error, tenantId) => {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
+			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
 			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 			void client.invalidateQueries({ queryKey: guardKeys.sessionScopeAll });
@@ -416,6 +426,9 @@ export function useResumeGuardWork() {
 		onSettled: (_data, _error, tenantId) => {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
+			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
 			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 		},
@@ -473,12 +486,15 @@ export const GUARD_FALSE_POSITIVE_ACTIVE_POLL_MS = 5_000;
  */
 export function useGuardWorkFalsePositive(
 	tenantId: string | undefined,
-	{ enabled = true }: { enabled?: boolean } = {},
+	{
+		enabled = true,
+		accountId = "",
+	}: { enabled?: boolean; accountId?: string } = {},
 ) {
 	const routes = useGuardWorkFalsePositiveRoutes();
 	const active = routes && enabled && Boolean(tenantId);
 	return useQuery<GuardWorkFalsePositive | null>({
-		queryKey: guardKeys.workFalsePositive(tenantId ?? ""),
+		queryKey: guardKeys.workChoice(tenantId ?? "", accountId),
 		enabled: active,
 		queryFn: async () =>
 			tenantId
@@ -492,6 +508,7 @@ export function useGuardWorkFalsePositive(
 				: null,
 		retry: false,
 		staleTime: 10_000,
+		refetchOnMount: "always",
 		// Never serve one open's answer (or another account's receipt) to the next: an
 		// unobserved entry is dropped at once, so each open reads fresh host state.
 		gcTime: 0,
@@ -512,10 +529,13 @@ export function useGuardWorkFalsePositive(
  */
 export function useGuardWorkFalsePositiveLimitsMode(
 	tenantId: string | undefined,
-	{ enabled = true }: { enabled?: boolean } = {},
+	{
+		enabled = true,
+		accountId = "",
+	}: { enabled?: boolean; accountId?: string } = {},
 ): GuardWorkFalsePositiveLimitsMode {
 	const routes = useGuardWorkFalsePositiveRoutes();
-	const state = useGuardWorkFalsePositive(tenantId, { enabled });
+	const state = useGuardWorkFalsePositive(tenantId, { enabled, accountId });
 	return guardWorkFalsePositiveLimitsMode(
 		routes && enabled,
 		state.isError ? null : state.data,
@@ -549,7 +569,7 @@ export function useOfferGuardWorkFalsePositive() {
  * digest are echoed exactly as the fresh offer served them; nothing is hashed or
  * rewritten here. Fired only from the section's explicit confirm button.
  */
-export function useAcceptGuardWorkFalsePositive() {
+export function useAcceptGuardWorkFalsePositive(accountId: string) {
 	const client = useQueryClient();
 	return useMutation({
 		retry: false,
@@ -572,8 +592,8 @@ export function useAcceptGuardWorkFalsePositive() {
 				}),
 			),
 		onSuccess: (updated, { tenantId }) => {
-			if (updated) {
-				client.setQueryData(guardKeys.workFalsePositive(tenantId), updated);
+			if (updated?.state === "active") {
+				client.setQueryData(guardKeys.workChoice(tenantId, accountId), updated);
 			}
 		},
 		onSettled: (_data, _error, { tenantId }) => {
@@ -585,7 +605,7 @@ export function useAcceptGuardWorkFalsePositive() {
 }
 
 /** Independent withdrawal (`POST .../withdraw`): the safe-direction undo, never gated on a fresh offer. */
-export function useWithdrawGuardWorkFalsePositive() {
+export function useWithdrawGuardWorkFalsePositive(accountId: string) {
 	const client = useQueryClient();
 	return useMutation({
 		retry: false,
@@ -601,7 +621,7 @@ export function useWithdrawGuardWorkFalsePositive() {
 			),
 		onSuccess: (updated, tenantId) => {
 			if (updated) {
-				client.setQueryData(guardKeys.workFalsePositive(tenantId), updated);
+				client.setQueryData(guardKeys.workChoice(tenantId, accountId), updated);
 			}
 		},
 		onSettled: (_data, _error, tenantId) => {
