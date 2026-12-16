@@ -2,7 +2,7 @@
  * Inline interactive `actions` generative UI card.
  *
  * Keep choices in reading order on the answer's own ground. A single trailing
- * glyph distinguishes sending a reply from opening Settings or navigating.
+ * glyph distinguishes composing a reply from opening Settings or navigating.
  */
 
 import { openSettings } from "@features/settings/settings-dialog-store";
@@ -48,15 +48,14 @@ function InlineActionsCardInner({
 }) {
 	useI18nLocale();
 	const titleId = useId();
-	const { onSendPrompt } = useInlineUiContext();
+	const { onComposeReply } = useInlineUiContext();
 	const [sentIndices, setSentIndices] = useState<ReadonlySet<number>>(
 		() => new Set(),
 	);
-	const [sendingIndex, setSendingIndex] = useState<number | null>(null);
-	const [sendError, setSendError] = useState<string | null>(null);
+	const [blocked, setBlocked] = useState(false);
 
 	const handleItemClick = useCallback(
-		async (item: InlineActionItem, index: number) => {
+		(item: InlineActionItem, index: number) => {
 			if (item.target) {
 				const resolved = resolveInlineActionTarget(item.target);
 				if (resolved.kind === "settings") {
@@ -66,29 +65,18 @@ function InlineActionsCardInner({
 				}
 				return;
 			}
-			if (!onSendPrompt || sendingIndex !== null || sentIndices.has(index)) {
-				return;
-			}
-			setSendingIndex(index);
-			setSendError(null);
-			try {
-				const outcome = await onSendPrompt(item.prompt);
-				if (outcome === false) {
-					setSendError(t("ui.chat.canonical.send_failure.generic"));
-					return;
-				}
-				setSentIndices((prev) => {
-					const next = new Set(prev);
-					next.add(index);
-					return next;
-				});
-			} catch {
-				setSendError(t("ui.chat.canonical.send_failure.generic"));
-			} finally {
-				setSendingIndex((current) => (current === index ? null : current));
-			}
+			if (!item.prompt || !onComposeReply || sentIndices.has(index)) return;
+			setBlocked(
+				!onComposeReply({
+					kind: "prompt",
+					source: titleId,
+					label: item.label,
+					text: item.prompt,
+					onAccepted: () => setSentIndices((prev) => new Set(prev).add(index)),
+				}),
+			);
 		},
-		[onRoute, onSendPrompt, sendingIndex, sentIndices],
+		[onRoute, onComposeReply, sentIndices, titleId],
 	);
 
 	return (
@@ -119,15 +107,10 @@ function InlineActionsCardInner({
 					const isPrompt = item.prompt !== undefined;
 					const isSettings = Boolean(item.target?.startsWith("settings:"));
 					const isSent = sentIndices.has(index);
-					const isSending = sendingIndex === index;
-					const promptUnavailable = isPrompt && !onSendPrompt;
+					const promptUnavailable = isPrompt && !onComposeReply;
 					const routeUnavailable =
 						item.target !== undefined && !isSettings && !onRoute;
-					const disabled =
-						promptUnavailable ||
-						routeUnavailable ||
-						isSent ||
-						(isPrompt && sendingIndex !== null);
+					const disabled = promptUnavailable || routeUnavailable || isSent;
 					const disabledResting = disabled && !isSent;
 					const AffordanceIcon = isSent
 						? Check
@@ -142,7 +125,6 @@ function InlineActionsCardInner({
 							key={`${index}-${item.label}`}
 							type="button"
 							disabled={disabled}
-							aria-busy={isSending || undefined}
 							title={
 								promptUnavailable || routeUnavailable
 									? t("ui.chat.canonical.inline_ui.actions.send_unavailable")
@@ -153,7 +135,7 @@ function InlineActionsCardInner({
 							}
 							data-inline-action-target={item.target}
 							data-inline-action-sent={isSent ? "true" : undefined}
-							onClick={() => void handleItemClick(item, index)}
+							onClick={() => handleItemClick(item, index)}
 							className={cn(
 								ACTIVITY_ROW_MEASURE,
 								"group flex min-h-11 min-w-0 items-start gap-3 rounded-sm py-2 text-start text-body-sm leading-[1.6]",
@@ -202,12 +184,12 @@ function InlineActionsCardInner({
 					);
 				})}
 			</div>
-			{sendError ? (
+			{blocked ? (
 				<p
 					role="alert"
 					className={cn("wrap-anywhere text-body-sm text-danger")}
 				>
-					{sendError}
+					{t("ui.chat.canonical.inline_ui.reply.busy")}
 				</p>
 			) : null}
 		</section>

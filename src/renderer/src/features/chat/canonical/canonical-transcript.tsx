@@ -278,7 +278,7 @@ import {
 	TodoProgress,
 	useInlineTodos,
 } from "./inline-todos";
-import { InlineUiProvider } from "./inline-ui-context";
+import { type ComposeInlineReply, InlineUiProvider } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -754,12 +754,9 @@ export type CanonicalTranscriptProps = {
 	 */
 	aidaWake?: Omit<AidaWakeStatusProps, "footWorking"> | null;
 	/**
-	 * Send handler for interactive inline generative UI cards (`actions` prompt
-	 * tiles and `preferences` cards). Omitted on read-only or unavailable panes.
+	 * Stages an editable reply. Omitted on read-only or unavailable panes.
 	 */
-	onSendPrompt?: (
-		text: string,
-	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
+	onComposeReply?: ComposeInlineReply;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -5482,7 +5479,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	aidaWake = null,
-	onSendPrompt,
+	onComposeReply,
 	frontend,
 	transcript,
 	inlineAskFeed,
@@ -11609,7 +11606,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	return (
 		<FlagLinesProvider sessionId={sessionId}>
-			<InlineUiProvider onSendPrompt={onSendPrompt}>
+			<InlineUiProvider onComposeReply={onComposeReply}>
 				<ChecklistContext.Provider value={checklist}>
 					<ToolFileCanvas.Provider value={toolCanvas}>
 						{transcriptColumn}
