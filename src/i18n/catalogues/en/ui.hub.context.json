@@ -1,11 +1,19 @@
 {
 	"ui.hub.auto_sync.label": {
 		"role": "disclosure label",
-		"note": "Personal setting for the selected private Hub organization. Followed by the confirmed selection (a list, Off, or Sync everything)."
+		"note": "Personal device setting for the selected private Hub organization. Followed by the confirmed categories and update preference, or Off if no categories are enabled."
 	},
 	"ui.hub.auto_sync.everything": {
 		"role": "selection summary",
 		"note": "All three kinds of newly shared items (teams, agents and skills) are added automatically; this is not a sync-now action."
+	},
+	"ui.hub.auto_sync.new_only": {
+		"role": "selection summary",
+		"note": "Default. Newly shared items in the selected categories download automatically, without subscribing to later changes. Existing subscriptions are unaffected."
+	},
+	"ui.hub.auto_sync.with_updates": {
+		"role": "selection summary",
+		"note": "New automatic downloads in the selected categories will also subscribe to future changes. This does not apply retroactively."
 	},
 	"ui.hub.auto_sync.select_all": {
 		"role": "button",
@@ -13,11 +21,23 @@
 	},
 	"ui.hub.auto_sync.clear_all": {
 		"role": "button",
-		"note": "Immediately turn off automatic import for all three kinds. Deselects all checkboxes; never deletes items."
+		"note": "Immediately turn off automatic import for all three kinds. Clears the category checkboxes only; never deletes items or forgets the update preference."
 	},
 	"ui.hub.auto_sync.description": {
 		"role": "explanation",
 		"note": "The choice applies to new items, not updates to items already linked. A team can bring in agents on its roster even when standalone agents are not selected."
+	},
+	"ui.hub.auto_sync.subscribe": {
+		"role": "optional checkbox label",
+		"note": "Opt in to receiving subsequent changes to new items downloaded automatically from this private hub. One choice across all enabled categories. Incoming updates only, never publishing."
+	},
+	"ui.hub.auto_sync.subscribe_help": {
+		"role": "checkbox explanation",
+		"note": "The preference applies going forward only. It does not subscribe or unsubscribe any existing items. Users can still subscribe manually per item."
+	},
+	"ui.hub.auto_sync.subscribe_disabled": {
+		"role": "disabled checkbox explanation",
+		"note": "When no download categories are selected, the remembered update preference is inactive until the user selects at least one category."
 	},
 	"ui.hub.auto_sync.loading": {
 		"role": "status",

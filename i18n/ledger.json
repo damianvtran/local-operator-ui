@@ -9460,31 +9460,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "13e0a7fbbeb47009e58020f317deefbe8491206215ba66c3916e2190b67a8227",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "c19083a4736f93d12a68438e6bbc4108048556707eb6d3dd31e54a71ad8431db",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-es.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-es.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-es",
+					"instance": "aa840b37f2f1-hub-download-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-es.json",
-					"receipt_sha256": "947043feb9a841995b233e6f6993ef3f2263fc9dc5c07c355ad9528b45cb5bc5",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in es and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-es.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-es.json",
+					"receipt_sha256": "35fcfc2c045b8368517de02fe5d0856ed42a85e5c38268ddadb5dfe8fe450251",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-es.json"
 				}
 			],
 			"status": "audited",
@@ -9694,6 +9694,30 @@
 							"receipt_sha256": "1fae42f9bbc17bba488cbfe885daa9c7aed19f408e60d593dde1278d88ed8ef3",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-es.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "13e0a7fbbeb47009e58020f317deefbe8491206215ba66c3916e2190b67a8227",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-es.json",
+							"receipt_sha256": "947043feb9a841995b233e6f6993ef3f2263fc9dc5c07c355ad9528b45cb5bc5",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in es and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-es.json"
 						}
 					],
 					"status": "audited"
@@ -25477,32 +25501,32 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "5140a4bfa90e7a572e86001ffc103432f5adffda56b24a4a8986b50fce61b4f7",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "7c2f4d7f981d85452622ed3e31921656d94e6188a04c059928a27081a82c10fc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-fr.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-fr.json."
 			},
 			"status": "audited",
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-fr",
+					"instance": "aa840b37f2f1-hub-download-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-fr.json",
-					"receipt_sha256": "618d6cbee357db5e882ec01db8d8f5d9b7ac39605837283153a690bc1c0f7e84",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in fr and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-fr.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-fr.json",
+					"receipt_sha256": "d3cba82275e101af70f8b44b9532b7b725f45c6d38f71f012db78894857adf18",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-fr.json"
 				}
 			],
 			"superseded": [
@@ -25735,6 +25759,30 @@
 							"receipt_sha256": "a1ec5e3ef410a0cf49ac30dd645807ba90dd9870e61ca32030c28a885a31ad7e",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-fr.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "5140a4bfa90e7a572e86001ffc103432f5adffda56b24a4a8986b50fce61b4f7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-fr.json",
+							"receipt_sha256": "618d6cbee357db5e882ec01db8d8f5d9b7ac39605837283153a690bc1c0f7e84",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in fr and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-fr.json"
 						}
 					],
 					"status": "audited"
@@ -41589,31 +41637,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "46d184d9aec0b35f546cdfd5fa26bad4c21cd3b8f08d5f0dea2e80a7eef48ee2",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "efe5686585a490eaedef9d7535a023053f1f0c14db7cfccc8b5418a389cf95f9",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-hi.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-hi.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-hi",
+					"instance": "aa840b37f2f1-hub-download-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-hi.json",
-					"receipt_sha256": "729df53c5869fbf128fb8bff913fe696582773b0b813cfc27a118684c6eee2f0",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in hi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-hi.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-hi.json",
+					"receipt_sha256": "2b025ed3098ca043dc78ebb3a8ebeadbcdd127ff77ee0a3c4ba85f70c0ab9f3a",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-hi.json"
 				}
 			],
 			"status": "audited",
@@ -41824,6 +41872,30 @@
 							"receipt_sha256": "7c390fe7ed21c04207583b309554d0a087ff5124f577c1dbee32f07b9d628740",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-hi.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "46d184d9aec0b35f546cdfd5fa26bad4c21cd3b8f08d5f0dea2e80a7eef48ee2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-hi.json",
+							"receipt_sha256": "729df53c5869fbf128fb8bff913fe696582773b0b813cfc27a118684c6eee2f0",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in hi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-hi.json"
 						}
 					],
 					"status": "audited"
@@ -57340,31 +57412,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "1a7b2ba3b77d9903d5b94ac3ae1c98d2ee33e47cdf61c03528e34fefe52405de",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "ca9fb297a37f8f423cd560b5dc2cf758d906df8d133d34e63d78b5ac689cebfa",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-ru.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-ru.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-ru",
+					"instance": "aa840b37f2f1-hub-download-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ru.json",
-					"receipt_sha256": "4c32a7641a8a0c28dff7860d2e3ca4e7b1a1358aa9fe0038d3880bdfa0142b6d",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ru and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ru.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-ru.json",
+					"receipt_sha256": "2f948b85ff0fa4a6d13d6059685ad36e99ae516ef815b6090c75e94c4044827e",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-ru.json"
 				}
 			],
 			"status": "audited",
@@ -57574,6 +57646,30 @@
 							"receipt_sha256": "cb020ae865ce6db4a0cf643a41701b7f05cfe723005e0d74ede4fc3372082021",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ru.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "1a7b2ba3b77d9903d5b94ac3ae1c98d2ee33e47cdf61c03528e34fefe52405de",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ru.json",
+							"receipt_sha256": "4c32a7641a8a0c28dff7860d2e3ca4e7b1a1358aa9fe0038d3880bdfa0142b6d",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ru and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ru.json"
 						}
 					],
 					"status": "audited"
@@ -73220,31 +73316,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "769bd7691cea4c0600c8722390ca851a83d38729cdb40c8c4e44a80fc3cb90ba",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "64e7b8711d2c617cf2298990be4520d63704dda9c6ba37fa248392f7fdbd46f9",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-ur.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-ur.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-ur",
+					"instance": "aa840b37f2f1-hub-download-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ur.json",
-					"receipt_sha256": "ebff35d2e4ebd406b40255fb7223c9656927b7744bf82b09e3c024f50a817a09",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ur and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ur.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-ur.json",
+					"receipt_sha256": "3bfbee2bc496a031183f6456acb286a2faa439414217faa16d9b5d3e51540de3",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-ur.json"
 				}
 			],
 			"status": "audited",
@@ -73479,6 +73575,30 @@
 							"receipt_sha256": "769f39c84788b6a2b8ff75a60ffabcde566b23d4827680ba06241de47b323c93",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ur.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "769bd7691cea4c0600c8722390ca851a83d38729cdb40c8c4e44a80fc3cb90ba",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ur.json",
+							"receipt_sha256": "ebff35d2e4ebd406b40255fb7223c9656927b7744bf82b09e3c024f50a817a09",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ur and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ur.json"
 						}
 					],
 					"status": "audited"
@@ -89132,31 +89252,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "aa5e9cebeed1c9274d3f196aa2069c0e6c940051f953a8adf866ec87c68fbb94",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "de6f54c8402fec0e574b3aebb43a9d444163ea41af8415e598c0e06215671da6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-vi.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 8 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-vi.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-vi",
+					"instance": "aa840b37f2f1-hub-download-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-vi.json",
-					"receipt_sha256": "bf1da5e89937430f6417aed2ac902952d2ff80b4812001064e41935db1a66ae6",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in vi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-vi.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-vi.json",
+					"receipt_sha256": "90ede2be30453a3b1ea94b7776699e147b36235d234e2d8b064200a8beccf5b4",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 3 revised targets. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-vi.json"
 				}
 			],
 			"status": "audited",
@@ -89367,6 +89487,30 @@
 							"receipt_sha256": "dde0fc969008a8fd33da7214173103810192a6feead20f19b3aaf3e35aa82dd0",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-vi.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "aa5e9cebeed1c9274d3f196aa2069c0e6c940051f953a8adf866ec87c68fbb94",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-vi.json",
+							"receipt_sha256": "bf1da5e89937430f6417aed2ac902952d2ff80b4812001064e41935db1a66ae6",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in vi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-vi.json"
 						}
 					],
 					"status": "audited"
@@ -105716,31 +105860,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.hub",
-			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
-			"target_sha256": "fb8dcf11d6c72062f27664fc25a8959459a7bf922f189d768999f28d677b2426",
+			"source_sha256": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+			"target_sha256": "7139ad670a13e75183f35df31efeac3bf6bcd3fa78615952d2fe1a3ff58c6cca",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-15",
-				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json."
+				"date": "2026-12-16",
+				"note": "Auto-download delta only: 7 changed or new target values, job ffa8621ab79f, session 73ccb95d57d8. Prior attribution in i18n/receipts/aa840b37f2f1-hub-download-zh-cn.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-15",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "aa840b37f2f1-hub-sync-zh-cn",
+					"instance": "aa840b37f2f1-hub-download-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json",
-					"receipt_sha256": "0bd97e2271febcd37de460b1f68220eecb1a0b4411d4a3771d3cd61f4df09c9f",
-					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in zh-CN and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
-					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-download-zh-cn.json",
+					"receipt_sha256": "27cb8a4aed2a0d65097de1e44bcbfe54490940429d8c035be7296cad4d361832",
+					"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 2 revised targets; 全部 rechecked unchanged. Translation only; no visual or implementation verdict.",
+					"note": "Auto-download delta: future updates opt-in, existing subscriptions unchanged, later individual choice. ICU, brand, RTL and runtime lookups passed. i18n/receipts/aa840b37f2f1-hub-download-zh-cn.json"
 				}
 			],
 			"status": "audited",
@@ -105975,6 +106119,30 @@
 							"receipt_sha256": "a95375af0e7c74282f5eb9dcad447bfed43a28c99aa424cdc2e9ca4aea5529bd",
 							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
 							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-zh-cn.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+					"target_sha256": "fb8dcf11d6c72062f27664fc25a8959459a7bf922f189d768999f28d677b2426",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "aa840b37f2f1-hub-sync-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json",
+							"receipt_sha256": "0bd97e2271febcd37de460b1f68220eecb1a0b4411d4a3771d3cd61f4df09c9f",
+							"scope": "Round 1: seven new ui.hub.auto_sync.* keys in zh-CN and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+							"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json"
 						}
 					],
 					"status": "audited"

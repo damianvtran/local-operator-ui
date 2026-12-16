@@ -32,7 +32,7 @@ import {
 	LINK_PREVIEW_MAX_URL_CHARS,
 	type LinkPreviewBridge,
 } from "./link-preview";
-import { orgAutoSyncSchema } from "./org-auto-sync";
+import { orgAutoSyncWriteSchema } from "./org-auto-sync";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
@@ -4678,7 +4678,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 								request_id: requestId,
 								payload:
 									operation === "org_auto_sync.set"
-										? orgAutoSyncSchema
+										? orgAutoSyncWriteSchema
 										: z.object({ enabled: z.boolean() }).strict(),
 							});
 					const result = shape.safeParse(fields);

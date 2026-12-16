@@ -58,7 +58,9 @@ import { configure, expect, screen, userEvent, waitFor } from "@storybook/test";
 import type { DesktopResponse } from "../../../../shared/desktop-contract";
 import {
 	type OrgAutoSync,
-	orgAutoSyncSchema,
+	type OrgAutoSyncWrite,
+	orgAutoSyncWriteSchema,
+	sameOrgAutoSync,
 } from "../../../../shared/org-auto-sync";
 import "../../styles/index.css";
 import { AgentHubPage } from "./agent-hub-page";
@@ -82,7 +84,7 @@ type BridgeRequest = {
 		tenant_id?: string;
 		account_id?: string;
 		request_id?: string;
-		payload?: { enabled?: boolean } & Partial<OrgAutoSync>;
+		payload?: { enabled?: boolean } & Partial<OrgAutoSyncWrite>;
 	};
 };
 
@@ -261,7 +263,7 @@ type BridgeBehaviour = {
 	autoSync?: {
 		initial: Record<string, OrgAutoSync>;
 		firstReadFails?: boolean;
-		firstWrite?: "fail" | "hold";
+		firstWrite?: "fail" | "hold" | "concurrent";
 	};
 	teamSubscription?: {
 		initial: Record<string, boolean>;
@@ -675,10 +677,27 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 						return { status: 503, body: { detail: "Fixture read failed" } };
 					}
 					if (operation.endsWith(".set")) {
-						const value =
-							operation === "org_auto_sync.set"
-								? orgAutoSyncSchema.safeParse(request.control.payload).data
-								: request.control.payload?.enabled;
+						let value: boolean | OrgAutoSync | undefined;
+						if (operation === "org_auto_sync.set") {
+							const write = orgAutoSyncWriteSchema.safeParse(
+								request.control.payload,
+							);
+							let current = subscriptions.get(tenantId);
+							if (write.success && typeof current === "object") {
+								if (subscriptionFirstWrite === "concurrent") {
+									subscriptionFirstWrite = undefined;
+									current = { ...current, team: false };
+									subscriptions.set(tenantId, current);
+								}
+								const { expected, ...desired } = write.data;
+								if (!sameOrgAutoSync(expected, current))
+									return {
+										status: 409,
+										body: { detail: { code: "org_auto_sync_changed" } },
+									};
+								value = desired;
+							}
+						} else value = request.control.payload?.enabled;
 						if (!request.control.request_id || value === undefined)
 							return {
 								status: 422,
@@ -2167,8 +2186,18 @@ const renderAutoSync = (
 		skillsCapability: true,
 		autoSync: {
 			initial: {
-				[ORGS[0].tenant_id]: { team: true, agent: true, skill: true },
-				[ORGS[1].tenant_id]: { team: false, agent: false, skill: true },
+				[ORGS[0].tenant_id]: {
+					team: true,
+					agent: true,
+					skill: true,
+					subscribe: false,
+				},
+				[ORGS[1].tenant_id]: {
+					team: false,
+					agent: false,
+					skill: true,
+					subscribe: true,
+				},
 			},
 			...options,
 		},
@@ -2182,7 +2211,7 @@ const expandSync = async () => {
 	return screen.findByRole("checkbox", { name: t("ui.hub.pages.tab.agents") });
 };
 
-/** Interactive across all three private tabs. Northwind starts with Skills only. */
+/** Meridian uses the defaults. Northwind downloads only Skills, with updates. */
 export const PrivateAutoSync: Story = {
 	render: () =>
 		renderAutoSync(`body:has([data-testid="org-teams-empty"]) ${syncTrigger}`),
@@ -2208,6 +2237,47 @@ export const PrivateAutoSyncSkills: Story = {
 		await openSkillsTab();
 		await expandSync();
 		await screen.findByText(t("ui.hub.skills.remote_empty"));
+		releaseFocus();
+	},
+};
+
+/** Clearing categories leaves Northwind's update preference checked but inactive. */
+export const PrivateAutoSyncOff: Story = {
+	render: () =>
+		renderAutoSync(
+			'[data-testid="org-auto-sync"] [role="checkbox"][disabled][aria-checked="true"]',
+		),
+	play: async () => {
+		await chooseScope("Northwind Lab");
+		await expandSync();
+		await userEvent.click(
+			screen.getByRole("button", { name: t("ui.hub.auto_sync.clear_all") }),
+		);
+		const updates = screen.getByRole("checkbox", {
+			name: t("ui.hub.auto_sync.subscribe"),
+		});
+		await waitFor(() => expect(updates).toBeDisabled());
+		await expect(updates).toBeChecked();
+		releaseFocus();
+	},
+};
+
+/** The Teams opt-out made elsewhere wins; the user can review and edit afresh. */
+export const PrivateAutoSyncChanged: Story = {
+	render: () =>
+		renderAutoSync(
+			'[data-testid="org-auto-sync"]:has([role="checkbox"]:not([aria-disabled])) output:not(:empty)',
+			{ firstWrite: "concurrent" },
+		),
+	play: async () => {
+		await openSubscriptionFixture();
+		const agents = await expandSync();
+		await userEvent.click(agents);
+		await screen.findByText(t("ui.hub.subscriptions.policy_changed"));
+		await expect(agents).toBeChecked();
+		await expect(
+			screen.getByRole("checkbox", { name: t("ui.hub.pages.tab.teams") }),
+		).not.toBeChecked();
 		releaseFocus();
 	},
 };

@@ -1,10 +1,12 @@
 import {
 	type OrgAutoSync,
+	type OrgAutoSyncWrite,
 	orgAutoSyncSchema,
+	sameOrgAutoSync,
 } from "../../../../../shared/org-auto-sync";
 import { radientProxy, radientProxyData } from "./proxy";
 
-export type { OrgAutoSync };
+export type { OrgAutoSync, OrgAutoSyncWrite };
 
 export async function getOrgAutoSync(
 	accountId: string,
@@ -22,7 +24,7 @@ export async function getOrgAutoSync(
 export async function setOrgAutoSync(
 	accountId: string,
 	tenantId: string,
-	payload: OrgAutoSync,
+	payload: OrgAutoSyncWrite,
 	requestId: string,
 ): Promise<OrgAutoSync> {
 	const confirmed = orgAutoSyncSchema.parse(
@@ -35,12 +37,8 @@ export async function setOrgAutoSync(
 		}),
 	);
 	// Even a one-checkbox change submits the full selection. Don't acknowledge
-	// a reply that silently changed a different kind in the same operation.
-	if (
-		confirmed.team !== payload.team ||
-		confirmed.agent !== payload.agent ||
-		confirmed.skill !== payload.skill
-	)
+	// a reply that silently changed another category or the update opt-in.
+	if (!sameOrgAutoSync(confirmed, payload))
 		throw new Error("Auto-sync change was not acknowledged");
 	return confirmed;
 }

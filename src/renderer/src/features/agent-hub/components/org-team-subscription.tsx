@@ -1,5 +1,7 @@
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import {
 	type OrgAutoSync,
+	type OrgAutoSyncWrite,
 	getOrgAutoSync,
 	getOrgTeamSubscription,
 	setOrgAutoSync,
@@ -21,11 +23,24 @@ import { orgRefusalFromError } from "../org-access";
 
 const writeKeyPrefix = "org-team-subscription-write";
 type Preference = boolean | OrgAutoSync;
-type Intent = { preference: Preference; requestId: string };
-type Attempt = { intent: Intent } & (
-	| { status: "pending"; previous: Preference; retrying: boolean }
-	| { status: "error"; error: unknown; denied: boolean; uncertain: boolean }
-);
+// Keep the original precondition with the request ID: a remount may already
+// show newer data when an uncertain write is retried.
+type Intent = { preference: boolean | OrgAutoSyncWrite; requestId: string };
+type Attempt =
+	| { status: "changed" }
+	| {
+			status: "pending";
+			intent: Intent;
+			previous: Preference;
+			retrying: boolean;
+	  }
+	| {
+			status: "error";
+			intent: Intent;
+			error: unknown;
+			denied: boolean;
+			uncertain: boolean;
+	  };
 
 function AutoSyncSelector({
 	selection,
@@ -45,6 +60,7 @@ function AutoSyncSelector({
 	const selected = kinds.filter(([kind]) => selection[kind]);
 	const all = selected.length === kinds.length;
 	const none = selected.length === 0;
+	const updatesLocked = locked || none;
 	const summary = all
 		? t("ui.hub.auto_sync.everything")
 		: none
@@ -55,11 +71,20 @@ function AutoSyncSelector({
 			triggerClassName="min-h-8 w-fit max-w-full rounded-sm text-body-sm text-ink-muted hover:text-ink"
 			chevronClassName="text-ink-dim"
 			summary={
-				<span className="flex flex-wrap items-baseline gap-x-2">
+				<span className="min-w-0 text-start">
 					<span className="font-medium text-ink">
 						{t("ui.hub.auto_sync.label")}
 					</span>
-					<span>{summary}</span>
+					{" · "}
+					{summary}
+					{!none && (
+						<>
+							{" · "}
+							{selection.subscribe
+								? t("ui.hub.auto_sync.with_updates")
+								: t("ui.hub.auto_sync.new_only")}
+						</>
+					)}
 				</span>
 			}
 		>
@@ -110,7 +135,12 @@ function AutoSyncSelector({
 								className="aria-disabled:text-ink-disabled aria-disabled:hover:bg-transparent"
 								onClick={() => {
 									if (!disabled)
-										onChange({ team: enable, agent: enable, skill: enable });
+										onChange({
+											...selection,
+											team: enable,
+											agent: enable,
+											skill: enable,
+										});
 								}}
 							>
 								{enable
@@ -121,6 +151,42 @@ function AutoSyncSelector({
 					})}
 				</div>
 			</fieldset>
+			<div className="pt-1">
+				<label
+					htmlFor={`${id}-subscribe`}
+					className={cn(
+						"flex min-h-8 w-fit items-center gap-2 text-body-sm",
+						updatesLocked ? "text-ink-disabled" : "cursor-pointer text-ink",
+					)}
+				>
+					<Checkbox
+						id={`${id}-subscribe`}
+						aria-label={t("ui.hub.auto_sync.subscribe")}
+						aria-describedby={`${id}-subscribe-help`}
+						checked={selection.subscribe}
+						disabled={none}
+						aria-disabled={updatesLocked || undefined}
+						data-disabled={updatesLocked ? "" : undefined}
+						onCheckedChange={(checked) => {
+							if (
+								!updatesLocked &&
+								typeof checked === "boolean" &&
+								checked !== selection.subscribe
+							)
+								onChange({ ...selection, subscribe: checked });
+						}}
+					/>
+					{t("ui.hub.auto_sync.subscribe")}
+				</label>
+				<p
+					id={`${id}-subscribe-help`}
+					className="ps-6 text-meta text-ink-muted"
+				>
+					{none
+						? t("ui.hub.auto_sync.subscribe_disabled")
+						: t("ui.hub.auto_sync.subscribe_help")}
+				</p>
+			</div>
 		</Disclosure>
 	);
 }
@@ -145,9 +211,9 @@ export function OrgTeamSubscription({
 	const scopedRead = { queryKey: key, exact: true } as const;
 	const scopedWrite = { mutationKey: key, exact: true } as const;
 	const writeKey = [writeKeyPrefix, authorityToken, tenantId, mode] as const;
-	// Keep only the outstanding intent, independent of a mounted mutation
-	// observer or its GC timer. Scope changes must not turn a lost reply into a
-	// fresh, opposite write; a receipt retry is the only ack for that intent.
+	// Keep the outstanding intent or conflict notice independent of a mounted
+	// mutation observer or its GC timer. Scope changes must not turn a lost
+	// reply into a fresh, opposite write; only a receipt can ack that intent.
 	const { data: attempt } = useQuery<Attempt | null>({
 		queryKey: writeKey,
 		queryFn: skipToken,
@@ -173,17 +239,19 @@ export function OrgTeamSubscription({
 					? getOrgAutoSync(accountId, tenantId)
 					: getOrgTeamSubscription(accountId, tenantId),
 			);
-			// A re-entry read may supersede a definite denial, but not an uncertain
-			// write or a denial that arrived after this read was commissioned.
+			// Re-entry can supersede a conflict notice or definite denial, but not
+			// an uncertain write or a notice newer than this read.
 			signal.throwIfAborted();
 			if (
-				prior?.status === "error" &&
-				prior.denied &&
+				(prior?.status === "changed" ||
+					(prior?.status === "error" && prior.denied)) &&
 				client.getQueryData(writeKey) === prior
 			)
 				client.setQueryData<Attempt | null>(
 					writeKey,
-					prior.uncertain ? { ...prior, denied: false } : null,
+					prior.status === "error" && prior.uncertain
+						? { ...prior, denied: false }
+						: null,
 				);
 			return preference;
 		},
@@ -195,6 +263,27 @@ export function OrgTeamSubscription({
 		retryOnMount: true,
 		retry: false,
 	});
+	const finishWrite = async (confirmed?: Preference) => {
+		// A GET sent during a save may predate the write. Neither a conflict nor
+		// a replayed receipt tells us what's current: keep the controls locked
+		// through a fresh GET. If that fails, Retry must read, not write again.
+		await client.cancelQueries(scopedRead);
+		const pending = client.getQueryData<Attempt>(writeKey);
+		if (currentAccount()) {
+			if (
+				confirmed === undefined ||
+				(autoSync && pending?.status === "pending" && pending.retrying)
+			)
+				await client.refetchQueries(scopedRead);
+			else client.setQueryData(key, confirmed);
+		}
+		if (currentAccount())
+			client.setQueryData<Attempt | null>(
+				writeKey,
+				confirmed === undefined ? { status: "changed" } : null,
+			);
+		else client.removeQueries({ queryKey: writeKey, exact: true });
+	};
 	const write = useMutation({
 		mutationKey: key,
 		mutationFn: ({ preference, requestId }: Intent) =>
@@ -204,16 +293,15 @@ export function OrgTeamSubscription({
 					: setOrgAutoSync(accountId, tenantId, preference, requestId),
 			),
 		retry: false,
-		onSuccess: async (confirmed) => {
-			// A GET sent during a pending save can carry the old value. Cancel it
-			// before publishing the ack to the original scope's cache.
-			await client.cancelQueries(scopedRead);
-			if (currentAccount()) {
-				client.setQueryData(key, confirmed);
-				client.setQueryData(writeKey, null);
-			} else client.removeQueries({ queryKey: writeKey, exact: true });
-		},
+		onSuccess: (confirmed) => finishWrite(confirmed),
 		onError: (error, intent) => {
+			if (
+				autoSync &&
+				error instanceof DesktopControlError &&
+				error.status === 409 &&
+				error.code === "org_auto_sync_changed"
+			)
+				return finishWrite();
 			if (!currentAccount()) {
 				client.removeQueries({ queryKey: writeKey, exact: true });
 				return;
@@ -245,7 +333,8 @@ export function OrgTeamSubscription({
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [retryFocused, setRetryFocused] = useState(false);
 	const confirmed = saving ? attempt.previous : read.data;
-	const busy = saving || write.isPending || read.isFetching;
+	const reading = read.isFetching || (autoSync && read.isPaused);
+	const busy = saving || write.isPending || reading;
 	const failedWrite = attempt?.status === "error";
 	const failed = read.isError || failedWrite;
 	useEffect(() => {
@@ -267,7 +356,7 @@ export function OrgTeamSubscription({
 
 	const submit = (intent: Intent) => {
 		// A refetch can finish just before React paints its result. A checkbox
-		// built from that previous frame would overwrite the other two kinds.
+		// built from that previous frame would submit a superseded snapshot.
 		const latest = client.getQueryState<Preference>(key);
 		if (
 			busy ||
@@ -275,8 +364,8 @@ export function OrgTeamSubscription({
 			confirmed === undefined ||
 			!currentAccount() ||
 			client.isMutating(scopedWrite) ||
-			client.isFetching(scopedRead) ||
 			latest?.status !== "success" ||
+			latest.fetchStatus !== "idle" ||
 			latest.data !== confirmed ||
 			client.getQueryData(writeKey) !== attempt
 		)
@@ -292,7 +381,7 @@ export function OrgTeamSubscription({
 	const status =
 		saving || write.isPending
 			? t("ui.common.forms.editable_field.saving")
-			: read.isFetching || read.isPending
+			: reading || read.isPending
 				? autoSync
 					? t("ui.hub.auto_sync.loading")
 					: t("ui.hub.teams.subscription.loading")
@@ -319,7 +408,10 @@ export function OrgTeamSubscription({
 						selection={confirmed}
 						locked={busy || failed}
 						onChange={(preference) =>
-							submit({ preference, requestId: crypto.randomUUID() })
+							submit({
+								preference: { ...preference, expected: confirmed },
+								requestId: crypto.randomUUID(),
+							})
 						}
 					/>
 				)
@@ -357,6 +449,11 @@ export function OrgTeamSubscription({
 						failed && !busy ? "text-danger" : "text-ink-muted",
 					)}
 				>
+					{attempt?.status === "changed" && (
+						<span className="block">
+							{t("ui.hub.subscriptions.policy_changed")}
+						</span>
+					)}
 					{status}
 				</output>
 				{(failed || retryFocused) && (

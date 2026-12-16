@@ -1052,21 +1052,202 @@ const syncAction = (dom, name) =>
 	);
 const syncStatus = (dom) =>
 	autoSyncRow(dom)?.querySelector("output")?.textContent;
-const allKinds = { team: true, agent: true, skill: true };
-const noKinds = { team: false, agent: false, skill: false };
+const allKinds = { team: true, agent: true, skill: true, subscribe: false };
+const noKinds = { team: false, agent: false, skill: false, subscribe: false };
+const updates = "Also subscribe to updates";
+const selection = ({ team, agent, skill, subscribe }) => ({
+	team,
+	agent,
+	skill,
+	subscribe,
+});
 const syncRead = (tenantId) => ({
 	...subscriptionRead(tenantId),
 	operation: "org_auto_sync.get",
 });
 
-test("one private selector follows tabs and saves all eight selections, never the legacy switch", async () => {
+test("a stale mounted private selection cannot reverse another writer's Teams opt-out", async () => {
+	let current = allKinds;
+	const mounted = await mountPage({
+		signedIn: true,
+		autoSyncVersion: 1,
+		subscriptionReply: ({ payload }) => {
+			if (!payload) return ok({ data: current });
+			if (payload.expected?.team !== current.team)
+				return subscriptionRefusal(409, "org_auto_sync_changed");
+			current = selection(payload);
+			return ok({ data: current });
+		},
+	});
+	const { dom, queryClient, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(() => syncTrigger(dom), "initial selection");
+		await click(dom, syncTrigger(dom));
+		current = { ...allKinds, team: false };
+		await click(dom, syncChoice(dom, "Skills"));
+		await settle(
+			() => subscriptionCalls.length >= 2 && !queryClient.isMutating(),
+			"write settled",
+		);
+		assert.equal(current.team, false, "Skills must not re-enable Teams");
+		await settle(
+			() => syncChoice(dom, "Teams").getAttribute("aria-checked") === "false",
+			"reloaded the concurrent change",
+		);
+		assert.equal(
+			syncStatus(dom),
+			"This policy changed elsewhere. Review the latest values before trying again.",
+		);
+		assert.equal(autoSyncRow(dom).querySelector("output + button"), null);
+		assert.deepEqual(subscriptionCalls, [
+			syncRead(),
+			subscriptionCalls[1],
+			syncRead(),
+		]);
+		assert.deepEqual(subscriptionCalls[1].payload.expected, allKinds);
+		await click(dom, syncChoice(dom, "Skills"));
+		await settle(() => !current.skill, "a new, deliberate edit is accepted");
+		assert.deepEqual(subscriptionCalls[3].payload.expected, {
+			...allKinds,
+			team: false,
+		});
+		assert.equal(current.team, false);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("a replayed private receipt after a dropped reply cannot resurrect Teams", async () => {
+	let current = allKinds;
+	let receipt;
+	const mounted = await mountPage({
+		signedIn: true,
+		autoSyncVersion: 1,
+		subscriptionReply: ({ payload }) => {
+			if (!payload) return ok({ data: current });
+			if (receipt) return ok({ data: receipt });
+			receipt = selection(payload);
+			current = receipt;
+			return { status: 503 };
+		},
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(() => syncTrigger(dom), "initial selection");
+		await click(dom, syncTrigger(dom));
+		await click(dom, syncChoice(dom, "Skills"));
+		await settle(
+			() => syncStatus(dom) === "Couldn’t confirm the change.",
+			"lost reply",
+		);
+		current = { ...current, team: false };
+		await click(dom, orgChip(dom, "public"));
+		await openOrg(dom);
+		await settle(
+			() =>
+				subscriptionCalls.length === 3 &&
+				syncStatus(dom) === "Couldn’t confirm the change.",
+			"uncertain intent retained across remount",
+		);
+		await click(dom, syncTrigger(dom));
+		assert.equal(
+			syncChoice(dom, "Teams").getAttribute("aria-checked"),
+			"false",
+		);
+		await click(dom, autoSyncRow(dom).querySelector("output + button"));
+		await settle(
+			() => subscriptionCalls.length >= 4 && !syncStatus(dom),
+			"replay settled",
+		);
+		assert.deepEqual(subscriptionCalls[3], subscriptionCalls[1]);
+		assert.equal(
+			syncChoice(dom, "Teams").getAttribute("aria-checked"),
+			"false",
+			"receipt is not current state",
+		);
+		assert.deepEqual(subscriptionCalls.slice(4), [syncRead()]);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("a failed reconciliation keeps stale values locked and retries only the read", async (t) => {
+	for (const conflict of [true, false]) {
+		await t.test(conflict ? "stale selection" : "receipt replay", async () => {
+			const refresh = Promise.withResolvers();
+			let reads = 0;
+			let writes = 0;
+			const mounted = await mountPage({
+				signedIn: true,
+				autoSyncVersion: 1,
+				subscriptionReply: ({ payload }) => {
+					if (!payload) {
+						if (++reads === 1) return ok({ data: allKinds });
+						if (reads === 2) return refresh.promise;
+						return ok({ data: { ...allKinds, team: false } });
+					}
+					writes++;
+					if (conflict)
+						return subscriptionRefusal(409, "org_auto_sync_changed");
+					return writes === 1
+						? { status: 503 }
+						: ok({ data: selection(payload) });
+				},
+			});
+			const { dom, subscriptionCalls } = mounted;
+			const retry = () => autoSyncRow(dom).querySelector("output + button");
+			try {
+				await openOrg(dom);
+				await settle(() => syncTrigger(dom), "initial selection");
+				await click(dom, syncTrigger(dom));
+				await click(dom, syncChoice(dom, updates));
+				if (!conflict) {
+					await settle(retry, "an uncertain write offers receipt retry");
+					await click(dom, retry());
+				}
+				await settle(() => reads === 2, "authoritative read started");
+				const optIn = syncChoice(dom, updates);
+				assert.equal(optIn.getAttribute("aria-disabled"), "true");
+				assert.equal(optIn.getAttribute("aria-checked"), "false");
+				await click(dom, optIn);
+				refresh.resolve({ status: 503 });
+				await settle(
+					() => syncStatus(dom).includes("Couldn’t load sync settings."),
+					"read failed",
+				);
+				if (conflict)
+					assert.ok(syncStatus(dom).includes("This policy changed elsewhere."));
+				assert.equal(optIn.getAttribute("aria-disabled"), "true");
+				await click(dom, retry());
+				await settle(
+					() => !optIn.hasAttribute("aria-disabled"),
+					"fresh read unlocked the controls",
+				);
+				assert.equal(
+					syncChoice(dom, "Teams").getAttribute("aria-checked"),
+					"false",
+				);
+				assert.deepEqual(subscriptionCalls.slice(-2), [syncRead(), syncRead()]);
+				assert.equal(writes, conflict ? 1 : 2);
+			} finally {
+				refresh.resolve({ status: 503 });
+				await mounted.teardown();
+			}
+		});
+	}
+});
+
+test("one private selector follows tabs and keeps the updates opt-in independent for all eight category combinations", async () => {
 	const mounted = await mountPage({
 		signedIn: true,
 		orgTeamRows: 0,
 		orgs: [{ ...membership, role: "member" }],
 		autoSyncVersion: 1,
 		subscriptionVersion: 1,
-		subscriptionReply: ({ payload }) => ok({ data: payload ?? allKinds }),
+		subscriptionReply: ({ payload }) =>
+			ok({ data: payload ? selection(payload) : allKinds }),
 	});
 	const { dom, subscriptionCalls } = mounted;
 	try {
@@ -1075,7 +1256,9 @@ test("one private selector follows tabs and saves all eight selections, never th
 		assert.deepEqual(subscriptionCalls, [syncRead()]);
 		assert.equal(subscriptionRow(dom), null);
 		await settle(
-			() => syncTrigger(dom)?.textContent.includes("Sync everything"),
+			() =>
+				syncTrigger(dom)?.textContent ===
+				"Auto-download · Everything · New items only",
 			"confirmed all",
 		);
 		const trigger = syncTrigger(dom);
@@ -1094,22 +1277,28 @@ test("one private selector follows tabs and saves all eight selections, never th
 				"Existing subscriptions stay as they are.",
 			),
 		);
+		assert.equal(
+			autoSyncRow(dom).querySelectorAll('[role="checkbox"]').length,
+			4,
+		);
+		assert.equal(
+			syncChoice(dom, updates).getAttribute("aria-checked"),
+			"false",
+		);
 		const requests = new Set();
-		for (const [label, expected, summary] of [
-			["Clear all", noKinds, "Off"],
-			["Skills", { ...noKinds, skill: true }, "Skills"],
-			["Teams", { ...allKinds, agent: false }, "Teams, Skills"],
-			["Skills", { ...noKinds, team: true }, "Teams"],
-			["Agents", { ...allKinds, skill: false }, "Teams, Agents"],
-			["Teams", { ...noKinds, agent: true }, "Agents"],
-			["Skills", { ...allKinds, team: false }, "Agents, Skills"],
-			["Select all", allKinds, "Sync everything"],
-		]) {
+		let previous = allKinds;
+		const save = async (label, desired, summary) => {
+			const suffix =
+				summary === "Off"
+					? ""
+					: desired.subscribe
+						? " · With updates"
+						: " · New items only";
 			await click(dom, syncChoice(dom, label) ?? syncAction(dom, label));
 			await settle(
 				() =>
 					subscriptionCalls.length === requests.size + 2 &&
-					trigger.textContent === `Auto-sync${summary}` &&
+					trigger.textContent === `Auto-download · ${summary}${suffix}` &&
 					!syncStatus(dom) &&
 					!syncChoice(dom, "Teams").hasAttribute("aria-disabled"),
 				`confirmed ${summary}`,
@@ -1120,24 +1309,53 @@ test("one private selector follows tabs and saves all eight selections, never th
 			assert.deepEqual(intent, {
 				...syncRead(),
 				operation: "org_auto_sync.set",
-				payload: expected,
+				payload: { ...desired, expected: previous },
 			});
+			previous = desired;
 			for (const [name, kind] of [
 				["Teams", "team"],
 				["Agents", "agent"],
 				["Skills", "skill"],
+				[updates, "subscribe"],
 			]) {
 				assert.equal(
 					syncChoice(dom, name).getAttribute("aria-checked"),
-					String(expected[kind]),
+					String(desired[kind]),
 				);
 			}
+			const optIn = syncChoice(dom, updates);
+			assert.equal(optIn.disabled, summary === "Off");
+			if (optIn.disabled) {
+				assert.ok(
+					autoSyncRow(dom).textContent.includes(
+						"Select a category to enable updates.",
+					),
+				);
+				await click(dom, optIn);
+				assert.equal(subscriptionCalls.length, requests.size + 1);
+			}
+		};
+		for (const subscribe of [false, true]) {
+			if (subscribe)
+				await save(updates, { ...allKinds, subscribe }, "Everything");
+			for (const [label, categories, summary] of [
+				["Clear all", noKinds, "Off"],
+				["Skills", { ...noKinds, skill: true }, "Skills"],
+				["Teams", { ...allKinds, agent: false }, "Teams, Skills"],
+				["Skills", { ...noKinds, team: true }, "Teams"],
+				["Agents", { ...allKinds, skill: false }, "Teams, Agents"],
+				["Teams", { ...noKinds, agent: true }, "Agents"],
+				["Skills", { ...allKinds, team: false }, "Agents, Skills"],
+				["Select all", allKinds, "Everything"],
+			])
+				await save(label, { ...categories, subscribe }, summary);
 		}
+		await save(updates, allKinds, "Everything");
 		await click(dom, trigger);
 		assert.equal(syncChoice(dom, "Skills"), null);
 		await click(dom, orgChip(dom, "public"));
 		assert.equal(autoSyncRow(dom), null);
-		assert.equal(subscriptionCalls.length, 9);
+		assert.equal(subscriptionCalls.length, 19);
 	} finally {
 		await mounted.teardown();
 	}
@@ -1156,9 +1374,12 @@ test("auto-sync fails closed on malformed reads, then retries a mismatched ack w
 		subscriptionReply: ({ payload }) => {
 			if (!payload)
 				return ok({
-					data: ++reads === 1 ? { team: true, skill: "false" } : allKinds,
+					data:
+						++reads === 1
+							? { team: true, skill: "false" }
+							: { ...allKinds, skill: !writes },
 				});
-			return ++writes === 1 ? pending : ok({ data: payload });
+			return ++writes === 1 ? pending : ok({ data: selection(payload) });
 		},
 	});
 	const { dom, subscriptionCalls } = mounted;
@@ -1189,12 +1410,17 @@ test("auto-sync fails closed on malformed reads, then retries a mismatched ack w
 		await click(dom, syncChoice(dom, "Teams"));
 		await click(dom, syncAction(dom, "Clear all"));
 		assert.equal(writes, 1);
-		finishWrite(ok({ data: { ...noKinds, team: true } }));
+		await click(dom, syncChoice(dom, updates));
+		assert.equal(writes, 1);
+		finishWrite(ok({ data: { ...allKinds, skill: false, subscribe: true } }));
 		await settle(
 			() => syncStatus(dom) === "Couldn’t confirm the change.",
-			"another kind differs from intent",
+			"update consent differs from intent",
 		);
-		assert.ok(syncTrigger(dom).textContent.includes("Sync everything"));
+		assert.equal(
+			syncTrigger(dom).textContent,
+			"Auto-download · Everything · New items only",
+		);
 		await click(dom, skills);
 		assert.equal(writes, 1);
 		const retryWrite = autoSyncRow(dom).querySelector("output + button");
@@ -1211,6 +1437,7 @@ test("auto-sync fails closed on malformed reads, then retries a mismatched ack w
 			syncRead(),
 			subscriptionCalls[2],
 			subscriptionCalls[2],
+			syncRead(),
 		]);
 	} finally {
 		await mounted.teardown();
@@ -1275,7 +1502,10 @@ test("a private sync write cannot leak across tenants or be overtaken by a remou
 		);
 		write.resolve(ok({ data: { ...allKinds, agent: false } }));
 		await settle(
-			() => syncTrigger(dom)?.textContent.endsWith("Teams, Skills"),
+			() =>
+				syncTrigger(dom)?.textContent.endsWith(
+					"Teams, Skills · New items only",
+				),
 			"ack wins",
 		);
 		await act(async () => stale.resolve(ok({ data: allKinds })));
@@ -1296,7 +1526,11 @@ test("a private selection requires direct data, not a nested Hub envelope or ext
 		{ ...allKinds, other: true },
 		{ team: true, skill: true },
 		{ ...allKinds, agent: 1 },
+		{ team: true, agent: true, skill: true },
+		{ ...allKinds, subscribe: 0 },
+		{ ...allKinds, expected: allKinds },
 	];
+	const cases = replies.length;
 	const mounted = await mountPage({
 		signedIn: true,
 		autoSyncVersion: 1,
@@ -1305,7 +1539,7 @@ test("a private selection requires direct data, not a nested Hub envelope or ext
 	const { dom, subscriptionCalls } = mounted;
 	try {
 		await openOrg(dom);
-		for (let index = 0; index < 4; index++) {
+		for (let index = 0; index < cases; index++) {
 			await settle(
 				() =>
 					subscriptionCalls.length === index + 1 &&
@@ -1318,7 +1552,7 @@ test("a private selection requires direct data, not a nested Hub envelope or ext
 			if (!replies.length) break;
 			await click(dom, autoSyncRow(dom).querySelector("button"));
 		}
-		assert.deepEqual(subscriptionCalls, Array(4).fill(syncRead()));
+		assert.deepEqual(subscriptionCalls, Array(cases).fill(syncRead()));
 	} finally {
 		await mounted.teardown();
 	}
@@ -1329,7 +1563,8 @@ test("a just-refreshed selection cannot be overwritten by a stale checkbox handl
 	const mounted = await mountPage({
 		signedIn: true,
 		autoSyncVersion: 1,
-		subscriptionReply: ({ payload }) => ok({ data: payload ?? current }),
+		subscriptionReply: ({ payload }) =>
+			ok({ data: payload ? selection(payload) : current }),
 	});
 	const { dom, queryClient, subscriptionCalls } = mounted;
 	try {
@@ -1355,9 +1590,9 @@ test("a just-refreshed selection cannot be overwritten by a stale checkbox handl
 			"fresh click was accepted",
 		);
 		assert.deepEqual(subscriptionCalls.at(-1).payload, {
-			team: true,
+			...current,
 			agent: false,
-			skill: false,
+			expected: current,
 		});
 	} finally {
 		await mounted.teardown();
