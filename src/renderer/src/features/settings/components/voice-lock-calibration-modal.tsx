@@ -47,7 +47,7 @@ import {
 
 const DEFAULT_STEP_ADVANCE_DELAY_MS = 700;
 const DEFAULT_RETRY_REARM_DELAY_MS = 900;
-const SAVING_SPINNER_DELAY_MS = 180;
+const LISTENING_MANUAL_FINISH_DELAY_MS = 1500;
 
 const KNOWN_ENROLLMENT_CODES: ReadonlySet<string> = new Set([
 	"enrollment_too_short",
@@ -230,12 +230,15 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	useI18nLocale();
 	const consentCheckboxId = useId();
 	const mountedRef = useRef(true);
+	const sessionIdRef = useRef(0);
 	const attemptIdRef = useRef(0);
 	const consentRequestIdRef = useRef(0);
 	const captureHandleRef = useRef<GuidedVoiceCaptureHandle | null>(null);
 	const captureAbortRef = useRef<AbortController | null>(null);
 	const phaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const spinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const manualFinishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
 	const stageHeadingRef = useRef<HTMLHeadingElement | null>(null);
 	const doneButtonRef = useRef<HTMLButtonElement | null>(null);
 	const onConsentLoadedRef = useRef(onConsentLoaded);
@@ -280,6 +283,9 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		null,
 	);
 	const [voicedMs, setVoicedMs] = useState(storyPreview?.voicedMs ?? 0);
+	const [captureElapsedMs, setCaptureElapsedMs] = useState(0);
+	const [listeningManualFinishReady, setListeningManualFinishReady] =
+		useState(false);
 	const [captureLowSignal, setCaptureLowSignal] = useState(
 		storyPreview?.lowSignal ?? false,
 	);
@@ -302,7 +308,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	const [canRetrySubmit, setCanRetrySubmit] = useState(false);
 	const [micErrorDetail, setMicErrorDetail] = useState<string | null>(null);
 	const [showSavingSpinner, setShowSavingSpinner] = useState(
-		storyPreview?.showSpinnerImmediate ?? false,
+		storyPreview?.showSpinnerImmediate ?? true,
 	);
 	const [radientProviderSelected, setRadientProviderSelected] = useState(
 		storyPreview?.radientProviderSelected ?? false,
@@ -315,16 +321,17 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		}
 	}, []);
 
-	const clearSpinnerTimer = useCallback(() => {
-		if (spinnerTimerRef.current !== null) {
-			clearTimeout(spinnerTimerRef.current);
-			spinnerTimerRef.current = null;
+	const clearManualFinishTimer = useCallback(() => {
+		if (manualFinishTimerRef.current !== null) {
+			clearTimeout(manualFinishTimerRef.current);
+			manualFinishTimerRef.current = null;
 		}
 	}, []);
 
 	const cancelActiveCapture = useCallback(() => {
 		attemptIdRef.current += 1;
 		clearPhaseTimer();
+		clearManualFinishTimer();
 		const pendingAbort = captureAbortRef.current;
 		captureAbortRef.current = null;
 		pendingAbort?.abort();
@@ -334,27 +341,30 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		if (mountedRef.current) {
 			setActiveStream(null);
 			setActiveAnalyser(null);
+			setCaptureElapsedMs(0);
+			setListeningManualFinishReady(false);
 			setCaptureLowSignal(false);
 			setCaptureClipping(false);
 			setIdleNudge(false);
 		}
-	}, [clearPhaseTimer]);
+	}, [clearManualFinishTimer, clearPhaseTimer]);
 
 	useEffect(() => {
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
+			sessionIdRef.current += 1;
 			attemptIdRef.current += 1;
 			consentRequestIdRef.current += 1;
 			clearPhaseTimer();
-			clearSpinnerTimer();
+			clearManualFinishTimer();
 			captureAbortRef.current?.abort();
 			captureAbortRef.current = null;
 			const active = captureHandleRef.current;
 			captureHandleRef.current = null;
 			active?.cancel();
 		};
-	}, [clearPhaseTimer, clearSpinnerTimer]);
+	}, [clearManualFinishTimer, clearPhaseTimer]);
 
 	const formatEnrollmentError = useCallback((error: unknown, code: string) => {
 		if (code !== "unknown") {
@@ -418,14 +428,11 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 			sample: RecordedVoiceClip | null;
 		}) => {
 			if (storyPreview) return;
+			const sessionId = sessionIdRef.current;
 			cancelActiveCapture();
 			setCanRetrySubmit(false);
 			setStage("saving");
-			setShowSavingSpinner(false);
-			clearSpinnerTimer();
-			spinnerTimerRef.current = setTimeout(() => {
-				if (mountedRef.current) setShowSavingSpinner(true);
-			}, SAVING_SPINNER_DELAY_MS);
+			setShowSavingSpinner(true);
 
 			try {
 				let saved: VoiceProfile;
@@ -450,8 +457,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 						is_default: true,
 					});
 				}
-				clearSpinnerTimer();
-				if (!mountedRef.current) return;
+				if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
 
 				// Call onSuccess BEFORE painting Done so Settings reflects the active
 				// profile and auto-enabled mode immediately behind the modal scrim.
@@ -470,18 +476,21 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 				} catch {
 					// Enrollment succeeded server-side; still land cleanly on Done.
 				}
-				if (!mountedRef.current) return;
+				if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
 				setRadientProviderSelected(radientSelected);
 				setStage("done");
 			} catch (error) {
-				clearSpinnerTimer();
-				if (!mountedRef.current) return;
+				if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
 				const code = resolveEnrollmentErrorCode(error);
 				const message = formatEnrollmentError(error, code);
 
-				// Server rejected an outdated consent token: return to consent with
-				// the disclosure open while keeping both recorded clips intact.
+				// Server rejected an outdated consent token: clear stale consent
+				// immediately so old terms cannot be re-submitted while fresh terms
+				// load, and return to consent with disclosure open while keeping both
+				// recorded clips intact.
 				if (code === "consent_version_stale") {
+					consentRef.current = null;
+					setConsent(null);
 					setConsentAccepted(false);
 					setTermsOpen(true);
 					setErrorCode(code);
@@ -517,7 +526,11 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					const attemptId = ++attemptIdRef.current;
 					clearPhaseTimer();
 					phaseTimerRef.current = setTimeout(() => {
-						if (attemptIdRef.current !== attemptId || !mountedRef.current)
+						if (
+							attemptIdRef.current !== attemptId ||
+							sessionIdRef.current !== sessionId ||
+							!mountedRef.current
+						)
 							return;
 						void beginCaptureForStageRef.current(targetStage, {
 							preserveCoaching: true,
@@ -547,7 +560,11 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					const attemptId = ++attemptIdRef.current;
 					clearPhaseTimer();
 					phaseTimerRef.current = setTimeout(() => {
-						if (attemptIdRef.current !== attemptId || !mountedRef.current)
+						if (
+							attemptIdRef.current !== attemptId ||
+							sessionIdRef.current !== sessionId ||
+							!mountedRef.current
+						)
 							return;
 						void beginCaptureForStageRef.current(fallbackStage, {
 							preserveCoaching: true,
@@ -564,7 +581,6 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		[
 			cancelActiveCapture,
 			clearPhaseTimer,
-			clearSpinnerTimer,
 			defaultSensitivity,
 			formatEnrollmentError,
 			loadConsent,
@@ -589,6 +605,8 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 			setPreviousSpeakingStage(targetStage);
 			setCaptureState("listening");
 			setVoicedMs(0);
+			setCaptureElapsedMs(0);
+			setListeningManualFinishReady(false);
 			setCaptureLowSignal(false);
 			setCaptureClipping(false);
 			setIdleNudge(false);
@@ -622,6 +640,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 						if (attemptIdRef.current !== attemptId || !mountedRef.current)
 							return;
 						setVoicedMs(progress.voicedMs);
+						setCaptureElapsedMs(progress.elapsedMs);
 						setCaptureLowSignal(progress.lowSignal);
 						setCaptureClipping(progress.clipping);
 					},
@@ -636,10 +655,13 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					) => {
 						if (attemptIdRef.current !== attemptId || !mountedRef.current)
 							return;
+						clearManualFinishTimer();
 						captureHandleRef.current = null;
 						captureAbortRef.current = null;
 						setActiveStream(null);
 						setActiveAnalyser(null);
+						setCaptureElapsedMs(0);
+						setListeningManualFinishReady(false);
 						setCaptureLowSignal(false);
 						setCaptureClipping(false);
 
@@ -718,10 +740,13 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 						) {
 							return;
 						}
+						clearManualFinishTimer();
 						captureHandleRef.current = null;
 						captureAbortRef.current = null;
 						setActiveStream(null);
 						setActiveAnalyser(null);
+						setCaptureElapsedMs(0);
+						setListeningManualFinishReady(false);
 						if (isMicrophoneAccessError(err)) {
 							setMicErrorDetail(null);
 							setStage("mic_error");
@@ -749,6 +774,11 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 				captureHandleRef.current = handle;
 				setActiveStream(handle.stream);
 				setActiveAnalyser(handle.analyser);
+				clearManualFinishTimer();
+				manualFinishTimerRef.current = setTimeout(() => {
+					if (attemptIdRef.current !== attemptId || !mountedRef.current) return;
+					setListeningManualFinishReady(true);
+				}, LISTENING_MANUAL_FINISH_DELAY_MS);
 			} catch (error) {
 				if (
 					attemptIdRef.current !== attemptId ||
@@ -778,6 +808,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		},
 		[
 			cancelActiveCapture,
+			clearManualFinishTimer,
 			clearPhaseTimer,
 			retryRearmDelayMs,
 			stepAdvanceDelayMs,
@@ -791,9 +822,9 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	useEffect(() => {
 		if (storyPreview) return;
 		if (!open) {
+			sessionIdRef.current += 1;
 			consentRequestIdRef.current += 1;
 			cancelActiveCapture();
-			clearSpinnerTimer();
 			setConsentAccepted(false);
 			setTermsOpen(false);
 			setStep1Clip(null);
@@ -809,13 +840,14 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 			setOtherClipSavedNotice(false);
 			setCanRetrySubmit(false);
 			setMicErrorDetail(null);
-			setShowSavingSpinner(false);
+			setShowSavingSpinner(true);
 			setRadientProviderSelected(false);
 			setStage(mode === "add-sample" ? "sample" : "consent");
 			setCaptureState("listening");
 			return;
 		}
 
+		sessionIdRef.current += 1;
 		setConsentAccepted(false);
 		setTermsOpen(false);
 		setStep1Clip(null);
@@ -831,7 +863,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		setOtherClipSavedNotice(false);
 		setCanRetrySubmit(false);
 		setMicErrorDetail(null);
-		setShowSavingSpinner(false);
+		setShowSavingSpinner(true);
 		setRadientProviderSelected(false);
 
 		if (mode === "enroll") {
@@ -846,28 +878,26 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 			void beginCaptureForStageRef.current("sample");
 		}
 		return () => {
+			sessionIdRef.current += 1;
 			consentRequestIdRef.current += 1;
 			cancelActiveCapture();
-			clearSpinnerTimer();
 		};
-	}, [
-		open,
-		mode,
-		loadConsent,
-		cancelActiveCapture,
-		clearSpinnerTimer,
-		storyPreview,
-	]);
+	}, [open, mode, loadConsent, cancelActiveCapture, storyPreview]);
 
 	// Focus management on stage transitions: focus the stage title on speaking
-	// steps and focus the primary Done CTA when setup completes.
+	// and mic-error steps, and focus the primary Done CTA when setup completes.
 	useEffect(() => {
 		if (!open || storyPreview) return;
 		if (stage === "done") {
 			doneButtonRef.current?.focus();
 			return;
 		}
-		if (stage === "step1" || stage === "step2" || stage === "sample") {
+		if (
+			stage === "step1" ||
+			stage === "step2" ||
+			stage === "sample" ||
+			stage === "mic_error"
+		) {
 			stageHeadingRef.current?.focus();
 		}
 	}, [open, stage, storyPreview]);
@@ -878,13 +908,13 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 				return;
 			}
 			if (!nextOpen) {
+				sessionIdRef.current += 1;
 				consentRequestIdRef.current += 1;
 				cancelActiveCapture();
-				clearSpinnerTimer();
 			}
 			onOpenChange(nextOpen);
 		},
-		[cancelActiveCapture, clearSpinnerTimer, onOpenChange, stage],
+		[cancelActiveCapture, onOpenChange, stage],
 	);
 
 	const handleConsentContinue = () => {
@@ -971,6 +1001,15 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		(mode === "add-sample"
 			? sampleClip !== null
 			: step1Clip !== null && step2Clip !== null);
+	// Always offer "Done speaking" once speech is detected (or on MediaRecorder
+	// fallback), and after 1.5 s of active listening so no speaker can ever get
+	// trapped without a manual completion action.
+	const showDoneSpeaking =
+		captureState === "speaking" ||
+		(captureState === "listening" &&
+			activeStream !== null &&
+			(captureElapsedMs >= LISTENING_MANUAL_FINISH_DELAY_MS ||
+				listeningManualFinishReady));
 
 	return (
 		<Dialog open={open} onOpenChange={handleDialogOpenChange}>
@@ -1019,9 +1058,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 									key={segment}
 									className={cn(
 										"h-1 flex-1 rounded-full transition-colors",
-										segment <= stepperValue
-											? "bg-accent"
-											: "bg-[color-mix(in_srgb,var(--lo-ink)_16%,transparent)]",
+										segment <= stepperValue ? "bg-accent" : "bg-control",
 									)}
 								/>
 							))}
@@ -1032,7 +1069,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 				{/* Stage 1: Consent (enroll only) */}
 				{stage === "consent" && (
 					<>
-						<div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto px-8 pt-2 pb-4">
+						<div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto overscroll-contain px-8 pt-2 pb-4">
 							<div className="flex flex-col items-center gap-2.5 text-center">
 								<div
 									aria-hidden="true"
@@ -1099,6 +1136,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 											<Disclosure
 												open={termsOpen}
 												onOpenChange={setTermsOpen}
+												chevronClassName="text-ink-muted"
 												summary={
 													<span className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
 														<span className="text-body-sm text-ink-muted">
@@ -1106,13 +1144,13 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 																"ui.settings.speech.voice_lock.consent_terms_label",
 															)}
 														</span>
-														<span className="shrink-0 font-mono text-mono-sm text-ink-dim">
+														<span className="shrink-0 whitespace-nowrap font-mono text-mono-sm text-ink-dim">
 															{consent.consent_version}
 														</span>
 													</span>
 												}
 											>
-												<ul className="mt-1.5 flex max-h-36 flex-col gap-1.5 overflow-y-auto rounded-md bg-sunken px-3.5 py-2.5 text-meta text-ink-muted">
+												<ul className="flex flex-col gap-2 text-meta text-ink-muted">
 													{remainingDisclosureItems.map(([key, line]) => (
 														<li key={key}>{line}</li>
 													))}
@@ -1141,7 +1179,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 												}}
 												className="mt-0.5"
 											/>
-											<span>
+											<span className="min-w-0">
 												{t("ui.settings.speech.voice_lock.consent_checkbox", {
 													version: consent.consent_version,
 												})}
@@ -1234,15 +1272,15 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 								aria-live="polite"
 								className="flex min-h-12 w-full max-w-[420px] flex-col items-center justify-center gap-2"
 							>
-								{retryCoaching ? (
+								{retryCoaching && captureState !== "step_complete" && (
 									<div
 										data-voice-lock-error={retryErrorCode ?? "quality_retry"}
 										className="flex flex-col items-center gap-1 text-body-sm text-ink"
 									>
-										<span className="flex items-center justify-center gap-1.5">
+										<span className="flex items-start gap-1.5 text-start">
 											<TriangleAlert
 												aria-hidden="true"
-												className="size-4 shrink-0 text-warning"
+												className="mt-0.5 size-4 shrink-0 text-warning"
 											/>
 											<span>{retryCoaching}</span>
 										</span>
@@ -1254,7 +1292,8 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 											</span>
 										)}
 									</div>
-								) : captureState === "step_complete" ? (
+								)}
+								{captureState === "step_complete" ? (
 									<span className="font-medium text-body-sm text-success">
 										{t("ui.settings.speech.voice_lock.walkthrough_status", {
 											status: "got_it",
@@ -1311,13 +1350,13 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 											/>
 										</div>
 									</>
-								) : (
+								) : captureState === "listening" ? (
 									<span className="text-body-sm text-ink-muted">
 										{t("ui.settings.speech.voice_lock.walkthrough_status", {
 											status: idleNudge ? "idle_nudge" : "listening",
 										})}
 									</span>
-								)}
+								) : null}
 							</div>
 						</div>
 
@@ -1346,7 +1385,6 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 										<Button
 											type="button"
 											variant="ghost"
-											size="sm"
 											data-voice-lock-pause-mic=""
 											onClick={handleTogglePauseMic}
 										>
@@ -1362,18 +1400,16 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 									<Button
 										type="button"
 										variant="primary"
-										size="sm"
 										data-voice-lock-retry-submit=""
 										onClick={handleRetrySubmit}
 									>
 										{t("ui.common.actions.retry_again")}
 									</Button>
 								)}
-								{captureState === "speaking" && (
+								{showDoneSpeaking && (
 									<Button
 										type="button"
 										variant="primary"
-										size="sm"
 										data-voice-lock-done-speaking=""
 										onClick={handleDoneSpeaking}
 									>

@@ -78,6 +78,7 @@ export type SpeechDetector = {
 export type GuidedVoiceCaptureProgress = {
 	voicedMs: number;
 	targetMs: number;
+	elapsedMs: number;
 	rms: number;
 	lowSignal: boolean;
 	clipping: boolean;
@@ -111,8 +112,13 @@ export const GUIDED_IDLE_NUDGE_MS = 8000;
 
 const CALIBRATION_WINDOW_MS = 350;
 const ONSET_SUSTAIN_MS = 180;
-const NOISE_FLOOR_MIN = 0.004;
-const NOISE_FLOOR_MAX = 0.04;
+const NOISE_FLOOR_MIN = 0.0015;
+const NOISE_FLOOR_MAX = 0.015;
+const NOISE_FLOOR_MAX_QUIET = 0.012;
+const AMBIENT_CEILING_NORMAL = 0.015;
+const AMBIENT_CEILING_QUIET = 0.0055;
+const EARLY_ONSET_NORMAL = 0.022;
+const EARLY_ONSET_QUIET = 0.0055;
 const PRE_ROLL_KEEP_MS = 500;
 const TRIM_PRE_SPEECH_MS = 300;
 const TRIM_POST_SPEECH_MS = 350;
@@ -232,14 +238,27 @@ export function createSpeechDetector(options: {
 	step: VoiceCaptureStep;
 }): SpeechDetector {
 	const isQuiet = options.step === "quiet";
-	const onsetFloor = isQuiet ? 0.013 : 0.018;
-	const holdFloor = isQuiet ? 0.008 : 0.011;
-	const liveLowSignalFloor = isQuiet ? 0.0065 : 0.013;
+	// Step 2 ("quiet") aligns onset/hold/low-signal floors with
+	// `evaluateLocalClipQuality`'s 0.0045 quiet floor so soft speech (0.006–0.012
+	// RMS over 0.002–0.003 room noise) triggers speaking cleanly while keeping
+	// `liveLowSignalFloor > holdFloor` so the live "Speak a little louder" cue is
+	// genuinely reachable in `[holdFloor, liveLowSignalFloor)`.
+	const onsetFloor = isQuiet ? 0.0055 : 0.018;
+	const holdFloor = isQuiet ? 0.0035 : 0.011;
+	const liveLowSignalFloor = isQuiet ? 0.0045 : 0.013;
+	const onsetMultiplier = isQuiet ? 2.0 : 2.6;
+	const holdMultiplier = isQuiet ? 1.4 : 1.8;
+	const defaultNoiseFloor = isQuiet ? 0.0025 : 0.004;
+	const noiseFloorMax = isQuiet ? NOISE_FLOOR_MAX_QUIET : NOISE_FLOOR_MAX;
+	const ambientCeiling = isQuiet
+		? AMBIENT_CEILING_QUIET
+		: AMBIENT_CEILING_NORMAL;
+	const earlyOnsetThreshold = isQuiet ? EARLY_ONSET_QUIET : EARLY_ONSET_NORMAL;
 
 	let firstFrameMs: number | null = null;
 	let calibrated = false;
-	const calibrationRms: number[] = [];
-	let noiseFloor = 0.008;
+	const ambientCalibrationRms: number[] = [];
+	let noiseFloor = defaultNoiseFloor;
 
 	let state: "listening" | "speaking" = "listening";
 	let onsetCandidateStartMs: number | null = null;
@@ -255,6 +274,42 @@ export function createSpeechDetector(options: {
 	const voicedRmsList: number[] = [];
 	let voicedFrameCount = 0;
 	let clippedFrameCount = 0;
+
+	const seedAmbientNoiseFloor = () => {
+		if (ambientCalibrationRms.length > 0) {
+			noiseFloor = clamp(
+				percentile(ambientCalibrationRms, 0.1),
+				NOISE_FLOOR_MIN,
+				noiseFloorMax,
+			);
+		} else {
+			noiseFloor = defaultNoiseFloor;
+		}
+	};
+
+	const commitOnset = (nowMs: number) => {
+		state = "speaking";
+		speechStartMs = onsetCandidateStartMs;
+		speechEndMs = nowMs;
+		voicedMs += onsetCandidateMs;
+		trailingSilenceMs = 0;
+		for (const r of onsetCandidateRms) {
+			voicedRmsList.push(r);
+		}
+		voicedFrameCount += onsetCandidateRms.length;
+		clippedFrameCount += onsetCandidateClipped;
+		onsetCandidateStartMs = null;
+		onsetCandidateMs = 0;
+		onsetCandidateRms = [];
+		onsetCandidateClipped = 0;
+	};
+
+	const resetOnsetCandidate = () => {
+		onsetCandidateStartMs = null;
+		onsetCandidateMs = 0;
+		onsetCandidateRms = [];
+		onsetCandidateClipped = 0;
+	};
 
 	const getMetrics = (): LocalClipQualityMetrics => ({
 		voicedMs,
@@ -280,15 +335,43 @@ export function createSpeechDetector(options: {
 			}
 
 			// Phase 1: Initial 350 ms ambient room-noise floor calibration.
+			// Never let immediate-onset speech (starting at t = 0..130 ms while the
+			// phrase is already on screen) poison `noiseFloor`: only sub-ceiling
+			// ambient frames seed the 10th-percentile floor, and sustained speech
+			// frames above `earlyOnsetThreshold` promote immediately to `"speaking"`.
 			if (!calibrated) {
-				calibrationRms.push(rms);
-				// Use the lower-median (40th percentile) so a brief bump during the
-				// opening 350 ms never artificially pins the noise floor to speech level.
-				noiseFloor = clamp(
-					percentile(calibrationRms, 0.4),
-					NOISE_FLOOR_MIN,
-					NOISE_FLOOR_MAX,
-				);
+				if (rms < ambientCeiling) {
+					ambientCalibrationRms.push(rms);
+				}
+				seedAmbientNoiseFloor();
+
+				if (rms >= earlyOnsetThreshold) {
+					if (onsetCandidateStartMs === null) {
+						onsetCandidateStartMs = Math.max(0, nowMs - dt);
+					}
+					onsetCandidateMs += dt;
+					onsetCandidateRms.push(rms);
+					if (clipping) onsetCandidateClipped += 1;
+
+					if (onsetCandidateMs >= ONSET_SUSTAIN_MS) {
+						calibrated = true;
+						commitOnset(nowMs);
+						return {
+							state,
+							voicedMs,
+							targetMs: GUIDED_TARGET_VOICED_MS,
+							rms,
+							lowSignal: false,
+							clipping,
+							action: "none",
+							speechStartMs,
+							speechEndMs,
+						};
+					}
+				} else {
+					resetOnsetCandidate();
+				}
+
 				if (nowMs - firstFrameMs >= CALIBRATION_WINDOW_MS) {
 					calibrated = true;
 				}
@@ -305,8 +388,8 @@ export function createSpeechDetector(options: {
 				};
 			}
 
-			const onsetThreshold = Math.max(noiseFloor * 2.6, onsetFloor);
-			const holdThreshold = Math.max(noiseFloor * 1.8, holdFloor);
+			const onsetThreshold = Math.max(noiseFloor * onsetMultiplier, onsetFloor);
+			const holdThreshold = Math.max(noiseFloor * holdMultiplier, holdFloor);
 
 			if (state === "listening") {
 				if (rms >= onsetThreshold) {
@@ -318,32 +401,17 @@ export function createSpeechDetector(options: {
 					if (clipping) onsetCandidateClipped += 1;
 
 					if (onsetCandidateMs >= ONSET_SUSTAIN_MS) {
-						state = "speaking";
-						speechStartMs = onsetCandidateStartMs;
-						speechEndMs = nowMs;
-						voicedMs += onsetCandidateMs;
-						trailingSilenceMs = 0;
-						for (const r of onsetCandidateRms) {
-							voicedRmsList.push(r);
-						}
-						voicedFrameCount += onsetCandidateRms.length;
-						clippedFrameCount += onsetCandidateClipped;
-						onsetCandidateStartMs = null;
-						onsetCandidateMs = 0;
-						onsetCandidateRms = [];
-						onsetCandidateClipped = 0;
+						commitOnset(nowMs);
 					}
 				} else {
-					onsetCandidateStartMs = null;
-					onsetCandidateMs = 0;
-					onsetCandidateRms = [];
-					onsetCandidateClipped = 0;
-					// Gently track noise floor downward during quiet intervals.
+					resetOnsetCandidate();
+					// Track noise floor downward smoothly during quiet intervals so
+					// ambient estimates remain anchored to the lowest room frames.
 					if (rms < noiseFloor) {
 						noiseFloor = clamp(
-							noiseFloor * 0.94 + rms * 0.06,
+							noiseFloor * 0.9 + rms * 0.1,
 							NOISE_FLOOR_MIN,
-							NOISE_FLOOR_MAX,
+							noiseFloorMax,
 						);
 					}
 				}
@@ -381,7 +449,7 @@ export function createSpeechDetector(options: {
 					noiseFloor = clamp(
 						noiseFloor * 0.97 + rms * 0.03,
 						NOISE_FLOOR_MIN,
-						NOISE_FLOOR_MAX,
+						noiseFloorMax,
 					);
 				}
 			}
@@ -692,17 +760,19 @@ export async function startGuidedVoiceCapture(options: {
 	if (AudioCtx) {
 		try {
 			const ctx = new AudioCtx();
+			// Assign immediately so any throw during source/analyser/processor
+			// setup closes the freshly constructed AudioContext in `teardownWebAudio`.
+			audioCtx = ctx;
 			if (
 				typeof ctx.createMediaStreamSource === "function" &&
 				typeof ctx.createAnalyser === "function"
 			) {
 				const src = ctx.createMediaStreamSource(stream);
+				sourceNode = src;
 				const node = ctx.createAnalyser();
 				node.fftSize = 1024;
 				node.smoothingTimeConstant = 0.6;
 				src.connect(node);
-				audioCtx = ctx;
-				sourceNode = src;
 				analyser = node;
 
 				if (
@@ -710,16 +780,16 @@ export async function startGuidedVoiceCapture(options: {
 					typeof ctx.createGain === "function"
 				) {
 					const proc = ctx.createScriptProcessor(2048, 1, 1);
+					processorNode = proc;
 					const gain = ctx.createGain();
+					silentGain = gain;
 					gain.gain.value = 0;
 					src.connect(proc);
 					proc.connect(gain);
 					gain.connect(ctx.destination);
-					processorNode = proc;
-					silentGain = gain;
 				}
 			} else {
-				ctx.close().catch(() => {});
+				teardownWebAudio();
 			}
 		} catch {
 			teardownWebAudio();
@@ -862,6 +932,7 @@ export async function startGuidedVoiceCapture(options: {
 			options.onProgress?.({
 				voicedMs: frame.voicedMs,
 				targetMs: frame.targetMs,
+				elapsedMs: accumulatedMs,
 				rms: frame.rms,
 				lowSignal: frame.lowSignal,
 				clipping: frame.clipping,
@@ -1049,6 +1120,7 @@ export async function startGuidedVoiceCapture(options: {
 		options.onProgress?.({
 			voicedMs: elapsedMs,
 			targetMs: GUIDED_TARGET_VOICED_MS,
+			elapsedMs,
 			rms: 0.04,
 			lowSignal: false,
 			clipping: false,
@@ -1075,15 +1147,47 @@ export async function startGuidedVoiceCapture(options: {
 					resolve();
 					return;
 				}
+				const settleInactive = () => {
+					settled = true;
+					teardownWebAudio();
+					options.signal?.removeEventListener("abort", onAbort);
+					stopStreamTracks(stream);
+					pendingFinishResolve = null;
+					if (chunks.length > 0) {
+						const durationMs = Math.max(0, performance.now() - startedAt);
+						const mimeType = recorder.mimeType || chosenMime || "audio/webm";
+						const baseMime = mimeType.split(";")[0]?.trim() || "audio/webm";
+						const ext = extensionForMimeType(baseMime);
+						const blob = new Blob(chunks, { type: baseMime });
+						const clip: RecordedVoiceClip = {
+							file: new File([blob], `${options.fileBaseName}.${ext}`, {
+								type: baseMime,
+							}),
+							durationMs,
+						};
+						const fallbackMetrics: LocalClipQualityMetrics = {
+							voicedMs: Math.max(durationMs, GUIDED_TARGET_VOICED_MS),
+							medianVoicedRms: 0.05,
+							p75VoicedRms: 0.08,
+							noiseFloor: 0.006,
+							clippedFrameRatio: 0,
+						};
+						options.onCaptured?.(clip, { ok: true, metrics: fallbackMetrics });
+					} else {
+						options.onError?.(new Error("Recorder was not active."));
+					}
+					resolve();
+				};
 				pendingFinishResolve = resolve;
 				clearTimers();
 				if (recorder.state !== "inactive") {
-					recorder.stop();
+					try {
+						recorder.stop();
+					} catch {
+						settleInactive();
+					}
 				} else {
-					settled = true;
-					stopStreamTracks(stream);
-					pendingFinishResolve = null;
-					resolve();
+					settleInactive();
 				}
 			}),
 		stop: () =>
@@ -1190,11 +1294,13 @@ export async function startVoiceClipRecorder(options: {
 		if (AudioCtx) {
 			try {
 				const ctx = new AudioCtx();
+				// Assign immediately so throws in `createAnalyser` / `createMediaStreamSource`
+				// still close `ctx` inside `closeAudioMeter`.
+				audioCtx = ctx;
 				const node = ctx.createAnalyser();
 				node.fftSize = 1024;
 				const source = ctx.createMediaStreamSource(stream);
 				source.connect(node);
-				audioCtx = ctx;
 				analyser = node;
 				floatSamples = new Float32Array(new ArrayBuffer(node.fftSize * 4));
 				byteSamples = new Uint8Array(new ArrayBuffer(node.fftSize));

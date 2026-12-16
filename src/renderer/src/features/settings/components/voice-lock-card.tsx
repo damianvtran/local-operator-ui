@@ -1101,6 +1101,15 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		!profilesQuery.isError &&
 		!activeProfile;
 
+	// Avoid rendering a duplicate compatibility row when `registryDisabled` is
+	// already surfaced by the single warning Alert above.
+	const showStatusBand =
+		!showUncalibratedLead &&
+		!activeProfile &&
+		(!hasRadientSession ||
+			(!registryDisabled &&
+				(profilesQuery.isPending || profilesQuery.isError)));
+
 	const showElevenLabsMismatch =
 		voiceProviders.provider === "elevenlabs" && config.mode === "voiceprint";
 	const radientProviderReady =
@@ -1138,7 +1147,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 							onClick={() => void handleModeChange(mode)}
 							onKeyDown={(event) => handleModeKeyDown(event, idx)}
 							className={cn(
-								"rounded-sm px-2.5 py-1.5 text-center text-body-sm transition-colors",
+								"min-w-0 rounded-sm px-2.5 py-1.5 text-center text-body-sm transition-colors",
 								selected
 									? "bg-elevated font-medium text-ink"
 									: "text-ink-muted hover:text-ink",
@@ -1179,7 +1188,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								disabled={presetDisabled}
 								onClick={() => void handleSensitivityChange(preset)}
 								className={cn(
-									"rounded-sm px-2.5 py-1.5 text-center text-body-sm transition-colors",
+									"min-w-0 rounded-sm px-2.5 py-1.5 text-center text-body-sm transition-colors",
 									selected
 										? "bg-elevated font-medium text-ink"
 										: "text-ink-muted hover:text-ink",
@@ -1207,6 +1216,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 			<div className="border-hairline border-t pt-3">
 				<Disclosure
 					defaultOpen={false}
+					chevronClassName="text-ink-muted"
 					triggerData={{ "data-voice-lock-advanced-toggle": "" }}
 					summary={
 						<span className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-body-sm text-ink-muted">
@@ -1274,7 +1284,11 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		) : null;
 
 	return (
-		<Card data-voice-lock-card="" className="border-hairline bg-surface">
+		<Card
+			data-voice-lock-card=""
+			padding="none"
+			className="border-hairline bg-surface"
+		>
 			<CardContent className="flex flex-col gap-5 p-4 text-start">
 				{/* Header row */}
 				<div className="flex items-start justify-between gap-3">
@@ -1376,8 +1390,8 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				{/* Sensitivity segmented control (shown when mode !== "off") */}
 				{sensitivityControl}
 
-				{/* Non-calibrated status bands (signed-out, daemon-unsupported, loading, error) */}
-				{!showUncalibratedLead && !activeProfile && (
+				{/* Non-calibrated status bands (signed-out, loading, error) */}
+				{showStatusBand && (
 					<div
 						data-voice-lock-profile=""
 						className="flex flex-col gap-3 rounded-md bg-sunken px-4 py-3.5"
@@ -1389,22 +1403,6 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 							>
 								<span className="text-body-sm text-ink-muted">
 									{t("ui.common.speech.voice_lock.error_personal_auth")}
-								</span>
-								<Button
-									type="button"
-									variant="secondary"
-									size="sm"
-									data-voice-lock-calibrate=""
-									disabled
-								>
-									<Mic aria-hidden="true" className="size-3.5" />
-									{t("ui.settings.speech.voice_lock.setup_cta")}
-								</Button>
-							</div>
-						) : registryDisabled ? (
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<span className="text-body-sm text-ink-muted">
-									{t("ui.common.errors.desktop_backend_compatibility")}
 								</span>
 								<Button
 									type="button"
@@ -1570,7 +1568,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 											<div
 												data-voice-lock-match-fill=""
 												className={cn(
-													"h-full transition-all",
+													"h-full transition-[width] duration-base",
 													testResult.matched ? "bg-success" : "bg-ink-dim",
 												)}
 												style={{ width: `${scorePct}%` }}

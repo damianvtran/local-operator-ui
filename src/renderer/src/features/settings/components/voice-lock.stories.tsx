@@ -282,6 +282,7 @@ export const ModalSaving: Story = {
 		<ModalFrame
 			preview={{
 				stage: "saving",
+				showSpinnerImmediate: true,
 			}}
 		/>
 	),
