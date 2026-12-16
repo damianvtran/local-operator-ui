@@ -31,6 +31,7 @@ import {
 	deleteAcrossToken,
 	insertMention,
 	rebaseTokens,
+	sameMentionTokens,
 	serializeMentions,
 } from "./tokens";
 
@@ -97,6 +98,20 @@ export type MentionAutocomplete = {
 
 const NO_TOKENS: MentionToken[] = [];
 
+function activeMentionQuery(
+	text: string,
+	caret: number | null,
+	tokens: readonly MentionToken[],
+) {
+	if (caret === null || !text.includes("@")) return null;
+	const found = findMentionQuery(text, caret);
+	if (!found) return null;
+	// Inside an existing pill is not a new query.
+	if (tokens.some((t) => found.start >= t.start && found.start < t.end))
+		return null;
+	return found;
+}
+
 /**
  * How many (text, token map) pairs an undo may reach back through. A draft's
  * own pill-bearing history is short - a handful of picks and deletes - and the
@@ -114,10 +129,24 @@ export function useMentionAutocomplete(input: {
 	const { draftKey, text, setText, fieldRef, listboxId } = input;
 	const source = useMentionSource();
 	const enabled = source !== null;
-	const storageKey = mentionDraftStorageKey(source?.draftOwner, draftKey);
+	const ownerAccountId = source?.draftOwner?.accountId;
+	const ownerTenantId = source?.draftOwner?.tenantId;
+	const storageKey = useMemo(
+		() =>
+			ownerAccountId && ownerTenantId
+				? mentionDraftStorageKey(
+						{ accountId: ownerAccountId, tenantId: ownerTenantId },
+						draftKey,
+					)
+				: null,
+		[ownerAccountId, ownerTenantId, draftKey],
+	);
 	// A scope change also retires in-memory tokens/history without requiring
 	// the parent to unmount us. Missing ownership must never reuse another map.
-	const tokenKey = storageKey ?? JSON.stringify(["unresolved", draftKey]);
+	const tokenKey = useMemo(
+		() => storageKey ?? JSON.stringify(["unresolved", draftKey]),
+		[storageKey, draftKey],
+	);
 
 	/*
 	 * THE TOKEN MAP. Seeded from the persisted sidecar for this draft key (a
@@ -138,15 +167,21 @@ export function useMentionAutocomplete(input: {
 		},
 		[storageKey, writeStored],
 	);
-	const [tokens, setTokens] = useState<MentionToken[]>(() =>
-		stored ? rebaseTokens(stored.text, text, stored.tokens) : NO_TOKENS,
-	);
+	const [tokens, setTokens] = useState<MentionToken[]>(() => {
+		if (!stored) return NO_TOKENS;
+		const rebased = rebaseTokens(stored.text, text, stored.tokens);
+		return rebased.length === 0 ? NO_TOKENS : rebased;
+	});
+	const tokensRef = useRef(tokens);
+	tokensRef.current = tokens;
 	const lastText = useRef(text);
 	// The text owner can deliver its draft a render after this synchronous
 	// sidecar. Keep that snapshot until matching text or an actual field edit;
 	// an empty hydration render is NOT a deletion of the user's draft.
 	const pendingRestore = useRef(stored && stored.text !== text ? stored : null);
 	const [interactionText, setInteractionText] = useState<string | null>(null);
+	const interactionTextRef = useRef(interactionText);
+	interactionTextRef.current = interactionText;
 	const caretInteraction = useRef(false);
 	const applyingEdit = useRef<{ text: string; tokens: MentionToken[] } | null>(
 		null,
@@ -191,6 +226,8 @@ export function useMentionAutocomplete(input: {
 	const pendingEmojiIntent = useRef<EmojiInputIntent | null>(null);
 	const emojiSequence = useRef(0);
 	const [emojiIntent, setEmojiIntent] = useState<EmojiInputIntent | null>(null);
+	const emojiIntentRef = useRef(emojiIntent);
+	emojiIntentRef.current = emojiIntent;
 	/** The map this text last had, newest first; undefined when never seen. */
 	const snapshotTokens = useCallback(
 		(value: string): MentionToken[] | undefined => {
@@ -230,7 +267,11 @@ export function useMentionAutocomplete(input: {
 		const next = stored
 			? rebaseTokens(stored.text, text, stored.tokens)
 			: NO_TOKENS;
-		if (next !== tokens) setTokens(next);
+		const stableNext = next.length === 0 ? NO_TOKENS : next;
+		if (!sameMentionTokens(tokens, stableNext)) {
+			tokensRef.current = stableNext;
+			setTokens(stableNext);
+		}
 	} else if (lastText.current !== text) {
 		const pending = pendingRestore.current;
 		// A field edit is `edited` whichever way it was announced: an ordinary
@@ -255,13 +296,17 @@ export function useMentionAutocomplete(input: {
 			pending?.text === text
 				? rebaseTokens(text, text, pending.tokens)
 				: (restored ?? rebaseTokens(lastText.current, text, tokens));
+		const stableNext = next.length === 0 ? NO_TOKENS : next;
 		if (pending?.text === text) pendingRestore.current = null;
 		if (!edited) {
-			setInteractionText(null);
+			if (interactionText !== null) setInteractionText(null);
 			caretInteraction.current = false;
 		}
 		lastText.current = text;
-		setTokens(next);
+		if (!sameMentionTokens(tokens, stableNext)) {
+			tokensRef.current = stableNext;
+			setTokens(stableNext);
+		}
 	}
 	/*
 	 * ADOPT AND RETIRE THE NATIVE EDIT AFTER COMMIT, not during render (see the
@@ -271,10 +316,27 @@ export function useMentionAutocomplete(input: {
 	 * next keystroke's listener always writes a fresh value. Its setState runs
 	 * with the committed `text`, never from a native `input` listener, so it
 	 * cannot revert a key (see `nativeEditText`).
+	 *
+	 * Skip updating React state when the committed text cannot open a mention
+	 * query at the current caret so ordinary prose typing stays one commit per
+	 * keystroke instead of triggering a second synchronous layout-effect commit.
 	 */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: once per committed `text`; `typedText` is that commit's own reading.
 	useLayoutEffect(() => {
-		if (typedText) setInteractionText(text);
+		if (typedText) {
+			const field = fieldRef.current;
+			const at =
+				field && field.selectionStart === field.selectionEnd
+					? clampCaret(tokensRef.current, field.selectionStart, "forward")
+					: null;
+			const hasQuery =
+				at !== null && activeMentionQuery(text, at, tokensRef.current) !== null;
+			const nextInteraction = hasQuery ? text : null;
+			if (interactionTextRef.current !== nextInteraction) {
+				interactionTextRef.current = nextInteraction;
+				setInteractionText(nextInteraction);
+			}
+		}
 		nativeEditText.current = null;
 	}, [text]);
 	useEffect(() => {
@@ -289,6 +351,9 @@ export function useMentionAutocomplete(input: {
 	}, [persistDraft, text, tokens]);
 
 	const [caret, setCaret] = useState<number | null>(null);
+	const caretRef = useRef(caret);
+	caretRef.current = caret;
+	const lastCaretRef = useRef<number | null>(null);
 	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 	const [active, setActive] = useState(0);
 	const [notice, setNotice] = useState<MentionNotice | null>(null);
@@ -298,12 +363,7 @@ export function useMentionAutocomplete(input: {
 		// Hydration/remount is not an autocomplete gesture, even in an
 		// autofocus field. Only input or an intentional caret interaction arms it.
 		if (!enabled || caret === null || interactionText !== text) return null;
-		const found = findMentionQuery(text, caret);
-		if (!found) return null;
-		// Inside an existing pill is not a new query.
-		if (tokens.some((t) => found.start >= t.start && found.start < t.end))
-			return null;
-		return found;
+		return activeMentionQuery(text, caret, tokens);
 	}, [enabled, caret, text, tokens, interactionText]);
 
 	const ranked = useMemo(
@@ -346,20 +406,35 @@ export function useMentionAutocomplete(input: {
 	}, [queryText]);
 
 	const syncCaret = useCallback(
-		(direction: "backward" | "forward" = "forward") => {
+		(direction: "backward" | "forward" = "forward"): number | null => {
 			const field = fieldRef.current;
-			if (!field) return;
+			if (!field) return null;
 			if (field.selectionStart !== field.selectionEnd) {
-				setCaret(null);
-				return;
+				lastCaretRef.current = null;
+				if (caretRef.current !== null) {
+					caretRef.current = null;
+					setCaret(null);
+				}
+				return null;
 			}
 			const at = field.selectionStart;
 			// The caret may not rest inside a pill.
-			const clamped = clampCaret(tokens, at, direction);
+			const clamped = clampCaret(tokensRef.current, at, direction);
 			if (clamped !== at) field.setSelectionRange(clamped, clamped);
-			setCaret(clamped);
+			lastCaretRef.current = clamped;
+			// Only commit caret into React state when an `@query` exists at this
+			// caret (or when clearing a prior query), keeping plain typing at 1
+			// commit per keystroke.
+			const hasQuery =
+				activeMentionQuery(field.value, clamped, tokensRef.current) !== null;
+			const nextCaret = hasQuery ? clamped : null;
+			if (caretRef.current !== nextCaret) {
+				caretRef.current = nextCaret;
+				setCaret(nextCaret);
+			}
+			return clamped;
 		},
-		[fieldRef, tokens],
+		[fieldRef],
 	);
 
 	/*
@@ -384,7 +459,14 @@ export function useMentionAutocomplete(input: {
 		// Retire on an authoritative non-input commit, not during render. A
 		// refused send restoring identical old text must not resurrect old intent.
 		if (!current) pendingEmojiIntent.current = null;
-		setEmojiIntent(current ? intent : null);
+		// Shortcodes always start with `:`; plain text cannot open an emoji query,
+		// and clearing to `null` still lets useEmojiAutocomplete reset dismissals
+		// when a dismissed `:` is deleted.
+		const nextIntent = current && intent && text.includes(":") ? intent : null;
+		if (emojiIntentRef.current !== nextIntent) {
+			emojiIntentRef.current = nextIntent;
+			setEmojiIntent(nextIntent);
+		}
 	}, [text, tokenKey]);
 
 	/*
@@ -410,10 +492,17 @@ export function useMentionAutocomplete(input: {
 			const field = fieldRef.current;
 			pendingRestore.current = null;
 			applyingEdit.current = next;
+			const stableTokens = next.tokens.length === 0 ? NO_TOKENS : next.tokens;
+			const hasQuery =
+				activeMentionQuery(next.text, next.caret, stableTokens) !== null;
 			// Write the pair before the text setter/native input persists text.
 			// Otherwise a synchronous unmount can strand text without identities.
-			persistDraft(next.text, next.tokens);
-			setInteractionText(next.text);
+			persistDraft(next.text, stableTokens);
+			const nextInteraction = hasQuery ? next.text : null;
+			if (interactionTextRef.current !== nextInteraction) {
+				interactionTextRef.current = nextInteraction;
+				setInteractionText(nextInteraction);
+			}
 			let native = false;
 			if (field && range) {
 				field.focus();
@@ -431,9 +520,17 @@ export function useMentionAutocomplete(input: {
 			}
 			applyingEdit.current = null;
 			lastText.current = next.text;
-			setTokens(next.tokens);
+			tokensRef.current = stableTokens;
+			setTokens((prev) =>
+				sameMentionTokens(prev, stableTokens) ? prev : stableTokens,
+			);
 			if (!native) setText(next.text);
-			setCaret(next.caret);
+			lastCaretRef.current = next.caret;
+			const nextCaret = hasQuery ? next.caret : null;
+			if (caretRef.current !== nextCaret) {
+				caretRef.current = nextCaret;
+				setCaret(nextCaret);
+			}
 			// The caret is placed after React writes the value.
 			requestAnimationFrame(() => {
 				const current = fieldRef.current;
@@ -556,7 +653,14 @@ export function useMentionAutocomplete(input: {
 					event.preventDefault();
 					const to = forward ? hit.end : hit.start;
 					field.setSelectionRange(to, to);
-					setCaret(to);
+					lastCaretRef.current = to;
+					const hasQuery =
+						activeMentionQuery(text, to, tokensRef.current) !== null;
+					const nextCaret = hasQuery ? to : null;
+					if (caretRef.current !== nextCaret) {
+						caretRef.current = nextCaret;
+						setCaret(nextCaret);
+					}
 					return true;
 				}
 			}
@@ -570,7 +674,6 @@ export function useMentionAutocomplete(input: {
 			const native = event.nativeEvent as Event & { isComposing?: boolean };
 			composing.current = Boolean(native.isComposing);
 			const field = event.currentTarget;
-			if (caretInteraction.current) setInteractionText(text);
 			const intent = pendingEmojiIntent.current;
 			if (
 				intent &&
@@ -578,12 +681,27 @@ export function useMentionAutocomplete(input: {
 					field.selectionEnd !== intent.selectionEnd)
 			) {
 				pendingEmojiIntent.current = null;
-				setEmojiIntent(null);
+				if (emojiIntentRef.current !== null) {
+					emojiIntentRef.current = null;
+					setEmojiIntent(null);
+				}
 			}
-			const previous = caret ?? field.selectionStart;
-			syncCaret(field.selectionStart < previous ? "backward" : "forward");
+			const previous = lastCaretRef.current ?? field.selectionStart;
+			const clamped = syncCaret(
+				field.selectionStart < previous ? "backward" : "forward",
+			);
+			if (caretInteraction.current) {
+				const hasQuery =
+					clamped !== null &&
+					activeMentionQuery(text, clamped, tokensRef.current) !== null;
+				const nextInteraction = hasQuery ? text : null;
+				if (interactionTextRef.current !== nextInteraction) {
+					interactionTextRef.current = nextInteraction;
+					setInteractionText(nextInteraction);
+				}
+			}
 		},
-		[caret, syncCaret, text],
+		[syncCaret, text],
 	);
 
 	// Composition events do not all reach `onSelect`; track them directly.
@@ -640,7 +758,7 @@ export function useMentionAutocomplete(input: {
 				applyingEdit.current?.text === field.value
 					? applyingEdit.current.tokens
 					: ((jumped ? snapshotTokens(field.value) : undefined) ??
-						rebaseTokens(lastText.current, field.value, tokens));
+						rebaseTokens(lastText.current, field.value, tokensRef.current));
 			persistDraft(field.value, next);
 		};
 		const armCaret = () => {
@@ -658,15 +776,7 @@ export function useMentionAutocomplete(input: {
 			field.removeEventListener("pointerdown", armCaret);
 			field.removeEventListener("keydown", armCaret);
 		};
-	}, [
-		fieldRef,
-		enabled,
-		syncCaret,
-		snapshotTokens,
-		tokens,
-		persistDraft,
-		tokenKey,
-	]);
+	}, [fieldRef, enabled, syncCaret, snapshotTokens, persistDraft, tokenKey]);
 
 	const activeKeys = useMemo(
 		() =>

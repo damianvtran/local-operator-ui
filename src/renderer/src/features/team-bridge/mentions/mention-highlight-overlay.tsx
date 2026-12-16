@@ -25,8 +25,12 @@ export const MentionHighlightOverlay: FC<{
 }> = ({ fieldRef, text, tokens }) => {
 	const overlay = useRef<HTMLDivElement>(null);
 	const source = useMentionSource();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: text and tokens are re-measure triggers; the metrics are read from the field itself.
+	const hasTokens = tokens.length > 0;
+	// Metrics, font/scale observers, and resize tracking only mount once pills
+	// exist; plain typing after a pill never recreates observers or re-reads
+	// getComputedStyle on every keystroke.
 	useLayoutEffect(() => {
+		if (!hasTokens) return;
 		const field = fieldRef.current;
 		const node = overlay.current;
 		if (!field || !node) return;
@@ -37,10 +41,10 @@ export const MentionHighlightOverlay: FC<{
 			node.scrollTop = field.scrollTop;
 		};
 		syncMetrics();
-		const sync = () => {
+		const syncScroll = () => {
 			node.scrollTop = field.scrollTop;
 		};
-		field.addEventListener("scroll", sync);
+		field.addEventListener("scroll", syncScroll);
 		const rootObserver =
 			typeof MutationObserver !== "undefined"
 				? new MutationObserver(syncMetrics)
@@ -49,14 +53,37 @@ export const MentionHighlightOverlay: FC<{
 			attributes: true,
 			attributeFilter: ["data-font-family", "data-font-scale"],
 		});
+		const resizeObserver =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(syncMetrics)
+				: null;
+		resizeObserver?.observe(field);
 		document.fonts?.addEventListener?.("loadingdone", syncMetrics);
 		return () => {
-			field.removeEventListener("scroll", sync);
+			field.removeEventListener("scroll", syncScroll);
 			rootObserver?.disconnect();
+			resizeObserver?.disconnect();
 			document.fonts?.removeEventListener?.("loadingdone", syncMetrics);
 		};
-	}, [fieldRef, text, tokens]);
-	if (tokens.length === 0) return null;
+	}, [fieldRef, hasTokens]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `text` triggers scroll and autogrow height alignment after typing without recomputing text metrics.
+	useLayoutEffect(() => {
+		if (!hasTokens) return;
+		const field = fieldRef.current;
+		const node = overlay.current;
+		if (!field || !node) return;
+		if (node.scrollTop !== field.scrollTop) node.scrollTop = field.scrollTop;
+		if (field.style.height && node.style.height !== field.style.height) {
+			node.style.height = field.style.height;
+		}
+		if (
+			field.style.overflowY &&
+			node.style.overflowY !== field.style.overflowY
+		) {
+			node.style.overflowY = field.style.overflowY;
+		}
+	}, [fieldRef, text, hasTokens]);
+	if (!hasTokens) return null;
 	return (
 		<div
 			ref={overlay}
