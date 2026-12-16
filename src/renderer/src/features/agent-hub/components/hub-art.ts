@@ -1,14 +1,20 @@
 // Only resolve shipped artwork. The Hub supplies names and categories, never
 // image URLs; Vite bundles just this directory for offline and private use.
 const teamArt = new Set([
+	"business-operations",
 	"content",
 	"data-quality",
 	"data-science",
 	"delivery-team",
 	"engineering-platform",
+	"financial-analysis",
 	"investigations",
 	"knowledge-work",
 	"local-operator-development",
+	"market-research",
+	"marketing",
+	"presentations",
+	"product-design",
 	"software-development",
 	"support-desk",
 ]);
