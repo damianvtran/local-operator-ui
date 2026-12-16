@@ -31,7 +31,6 @@ import {
 	hasPendingAttachmentIntake,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
-import { forgetInlineCardDismissals } from "@shared/store/inline-card-dismissals";
 import { type StateCreator, create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import { t } from "../../../../i18n/messages";
@@ -140,6 +139,7 @@ import {
 	isChatImageRef,
 	pendingMessageMedia,
 } from "./chat-draft-media";
+import { forgetInlineCardDismissals } from "./inline-card-dismissals";
 
 /**
  * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
