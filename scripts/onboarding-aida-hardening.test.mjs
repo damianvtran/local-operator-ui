@@ -1038,12 +1038,15 @@ test("F2 + D4: inline actions & preferences keep unsent state on false/rejection
 	try {
 		// 1. InlineActionsCard: false outcome -> stays unsent, renders alert, retry succeeds
 		let actionCalls = 0;
+		const retry = Promise.withResolvers();
 		const actionsValue = {
 			type: "actions",
 			title: "Next steps",
 			items: [
-				{ label: "Route tile", target: "agents" },
+				{ label: "Browse agents", target: "agents" },
+				{ label: "Open settings", target: "settings:general" },
 				{ label: "Ask Aida", prompt: "Help me set up a team." },
+				{ label: "Compare teams", prompt: "Compare the available teams." },
 			],
 		};
 		await act(async () => {
@@ -1055,7 +1058,7 @@ test("F2 + D4: inline actions & preferences keep unsent state on false/rejection
 							actionCalls += 1;
 							if (actionCalls === 1) return false;
 							if (actionCalls === 2) throw new Error("network failure");
-							return true;
+							return retry.promise;
 						},
 					},
 					React.createElement(InlineActionsCard, { value: actionsValue }),
@@ -1063,17 +1066,30 @@ test("F2 + D4: inline actions & preferences keep unsent state on false/rejection
 			);
 		});
 
-		// D4: routeUnavailable tile carries a title tooltip
-		const routeBtn = container.querySelector(
-			'[data-inline-action-kind="route"]',
+		// One native button per choice, with a single decorative trailing mark.
+		const actions = container.querySelector('[data-lo-inline-ui="actions"]');
+		assert.equal(
+			actions.getAttribute("aria-labelledby"),
+			actions.querySelector("h3").id,
 		);
-		assert.equal(routeBtn?.disabled, true);
-		assert.match(routeBtn?.getAttribute("title") ?? "", /unavailable/i);
-
-		const promptBtn = container.querySelector(
-			'[data-inline-action-kind="prompt"]',
+		assert.equal(actions.hasAttribute("data-glass-panel"), false);
+		const buttons = [...actions.querySelectorAll("button")];
+		assert.deepEqual(
+			buttons.map((button) => button.dataset.inlineActionKind),
+			["route", "settings", "prompt", "prompt"],
 		);
-		assert.ok(promptBtn);
+		for (const [index, button] of buttons.entries()) {
+			assert.equal(button.type, "button");
+			assert.equal(button.textContent, actionsValue.items[index].label);
+			assert.equal(button.querySelectorAll("svg").length, 1);
+			assert.ok(button.lastElementChild.matches('svg[aria-hidden="true"]'));
+			assert.ok(button.lastElementChild.classList.contains("rtl:scale-x-[-1]"));
+			assert.equal(button.className.includes("opacity-"), false);
+		}
+		const [routeBtn, settingsBtn, promptBtn, otherPrompt] = buttons;
+		assert.equal(routeBtn.disabled, true);
+		assert.ok(routeBtn.classList.contains("text-ink-disabled"));
+		assert.match(routeBtn.getAttribute("title") ?? "", /unavailable/i);
 
 		// First click -> returns false -> must NOT mark sent, must show alert
 		await act(async () => {
@@ -1099,13 +1115,23 @@ test("F2 + D4: inline actions & preferences keep unsent state on false/rejection
 			/Your message wasn't sent\./,
 		);
 
-		// Third click -> succeeds -> marks sent & clears alert
-		await act(async () => {
-			promptBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
+		// Sending locks only the replies; a successful retry retires only its row.
+		await act(async () => promptBtn.click());
+		assert.equal(promptBtn.getAttribute("aria-busy"), "true");
+		assert.equal(promptBtn.disabled, true);
+		assert.equal(otherPrompt.disabled, true);
+		assert.equal(settingsBtn.disabled, false);
+		assert.equal(container.querySelector('[role="alert"]'), null);
+		await act(async () => retry.resolve(true));
+		assert.equal(promptBtn.hasAttribute("aria-busy"), false);
 		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), "true");
+		assert.equal(promptBtn.disabled, true);
+		assert.equal(otherPrompt.disabled, false);
+		assert.equal(promptBtn.querySelectorAll("svg").length, 1);
+		assert.equal(
+			promptBtn.lastElementChild.classList.contains("rtl:scale-x-[-1]"),
+			false,
+		);
 		assert.equal(container.querySelector('[role="alert"]'), null);
 
 		// 2. InlinePreferencesCard: empty submit reveals hint + focuses first control; false/reject stay editing with alert
@@ -1455,18 +1481,7 @@ test("D1/D2/D3/D5/D6/D8/D9/D11: installer scrollability, valid Tailwind tokens, 
 		true,
 	);
 
-	// D3 + D6 + D9: InlineActionsCard & InlinePreferencesCard tokens, container query, glass, zero opacity on disabled
-	const actionsSrc = source(
-		"src/renderer/src/features/chat/canonical/inline-ui-actions-card.tsx",
-	);
-	assert.match(actionsSrc, /data-glass-panel="subtle"/);
-	assert.match(actionsSrc, /@container/);
-	assert.match(actionsSrc, /@\[460px\]:grid-cols-2/);
-	assert.match(actionsSrc, /bg-accent-wash/);
-	assert.match(actionsSrc, /border-control/);
-	assert.match(actionsSrc, /rtl:scale-x-\[-1\]/);
-	assert.doesNotMatch(actionsSrc, /opacity-(60|65|90)/);
-
+	// Preferences remain a form surface. Action rows are exercised in the DOM above.
 	const prefsSrc = source(
 		"src/renderer/src/features/chat/canonical/inline-ui-preferences-card.tsx",
 	);
