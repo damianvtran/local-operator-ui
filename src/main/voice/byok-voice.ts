@@ -140,6 +140,8 @@ export interface ByokVoicePort {
 	 */
 	retry(): void;
 	stop(): void;
+	/** Interrupt active spoken playback without tearing down the voice session. */
+	cancelPlayback?(): void;
 }
 
 export type ByokVoiceDeps = {
@@ -317,6 +319,11 @@ export class ByokVoice implements ByokVoicePort {
 		this.active = false;
 		this.slot = null;
 		this.shutdown();
+	}
+
+	/** Immediately interrupt any active spoken reply without tearing down the voice session. */
+	cancelPlayback(): void {
+		this.stopReply();
 	}
 
 	/** `voice-page:take`: one finished utterance's WAV, from the page's own contents. */

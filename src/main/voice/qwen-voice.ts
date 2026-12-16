@@ -429,6 +429,31 @@ export class QwenVoice {
 		return this.getStatus();
 	}
 
+	/**
+	 * Interrupt any active TTS/audio playback immediately (e.g. when the Computer
+	 * companion emits `direct_cancel` on Esc, Stop, ⌘., or voice barge-in) without
+	 * tearing down the voice rig.
+	 *
+	 * Guards on `this.enabled`, clears `playing`/`relayed`, sends `cancel_all`
+	 * whenever the Gateway is running (covering pre-playback / relayed text as
+	 * well as active playback), stops BYOK playback, and recycles the hidden Qwen
+	 * WebUI page so audio already queued in the page is silenced immediately
+	 * (matching `applySlot`'s U3 stop pattern).
+	 */
+	cancelPlayback(): void {
+		if (!this.enabled) return;
+		this.deps.byok?.cancelPlayback?.();
+		this.playing = false;
+		this.relayed = [];
+		if (this.deps.gateway.running) {
+			this.deps.gateway.send({ type: "cancel_all" });
+		}
+		if (this.status.rig === "ready" && this.status.webui_url && !this.paused) {
+			this.deps.page.close();
+			this.openPage(this.status.webui_url);
+		}
+	}
+
 	/** One frame off the machine feed (main's own subscription). */
 	observeFrame(frame: { type?: string; payload?: unknown }): void {
 		if (!this.enabled) return;

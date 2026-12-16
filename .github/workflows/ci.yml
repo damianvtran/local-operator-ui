@@ -255,7 +255,11 @@ jobs:
           node --test scripts/appimage-update-info.test.mjs
           node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs
           node --test scripts/upload-release.test.mjs
+          node --test scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs scripts/computer-host.test.mjs
           bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs
+          if command -v cargo >/dev/null 2>&1; then
+            cargo test --locked --manifest-path native/computer/rust/Cargo.toml
+          fi
 
       - name: Run the tree-wide guard tests
         id: check_guards

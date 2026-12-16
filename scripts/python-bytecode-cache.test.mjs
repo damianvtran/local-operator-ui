@@ -2494,6 +2494,27 @@ const SPAWN_SITES = [
 		/^\s*file,\s*args,/,
 		"the ONE async helper (`capture`) behind the footprint guard (§9 layer 3): it enumerates the s2s group with `ps -o pid= -g <pgid>` and sums it with `footprint -f bytes --noCategories <pids>`, the only reading that counts Metal/GPU buffers - `ps` RSS reports the CPU side only and the leak the budget guard exists for is Metal. ASYNC on purpose (review M4): the 5 s poll runs on the main thread. Neither tool starts an interpreter",
 	),
+	runsCommand(
+		"src/main/computer-host.ts",
+		"execFileSync",
+		1,
+		/^\s*command,\s*args,/,
+		"`defaultExecRunner` behind `verifyMacosBundleSignature`: runs `/usr/bin/codesign` (`--verify --deep --strict` and `-dvv`) to validate the signed `Local Operator Computer.app` Swift bundle and extract its CDHash before atomic staging; `/usr/bin/codesign` is a macOS system utility and starts no Python interpreter",
+	),
+	runsCommand(
+		"src/main/computer-host.ts",
+		"spawn",
+		1,
+		/^\s*"\/usr\/bin\/open",\s*openArgs,/,
+		"launches the signed, staged macOS `Local Operator Computer.app` Swift bundle via LaunchServices (`/usr/bin/open -g -n -a <bundlePath> --env LOCAL_OPERATOR_COMPUTER_MANAGED=1 --args ...`) so macOS TCC attributes Accessibility/Input/Screen Recording permissions to the companion `.app` instead of the parent Electron process; `/usr/bin/open` starts the native Swift companion and never runs a Python interpreter",
+	),
+	runsCommand(
+		"src/main/computer-host.ts",
+		"spawn",
+		2,
+		/^\s*executablePath,\s*args,/,
+		"spawns the native Local Operator Computer companion directly when not launching a macOS `.app` bundle (the compiled Rust binary on Windows/Linux, or an explicit standalone executable in unpackaged dev/tests); it runs the native companion binary directly and never starts a bundled Python interpreter",
+	),
 ];
 
 test("every child-process spawn site is enumerated, and the python ones carry the guards", () => {
