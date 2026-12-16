@@ -524,14 +524,17 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * failure treatment it has always had.
 	 */
 	const orgRefusal = activeOrg ? orgRefusalFromError(error) : null;
-	const canSubscribeToTeams =
+	const autoSync = desktopFeatureEnabled(capabilities.data, "org_auto_sync");
+	const canConfigureSync =
 		isAuthenticated &&
 		membershipsQuery.isSuccess &&
 		!orgRefusal &&
 		!orgRefusalFromError(teamsQuery.error) &&
+		!orgRefusalFromError(skillsQuery.error) &&
 		orgSurfaceReady(orgState) &&
 		!capabilities.isError &&
-		desktopFeatureEnabled(capabilities.data, "org_team_subscription");
+		(autoSync ||
+			desktopFeatureEnabled(capabilities.data, "org_team_subscription"));
 
 	/*
 	 * `keepPreviousData` leaves the previous page's records in `data` while the
@@ -961,9 +964,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 				</div>
 				{/* This controls the selected organization, not any particular tab or
 				    team. Keep it next to scope even when its catalogue is empty. */}
-				{canSubscribeToTeams && accountId && orgScopeId && (
+				{canConfigureSync && accountId && orgScopeId && (
 					<OrgTeamSubscription
-						key={JSON.stringify([authorityToken, orgScopeId])}
+						key={JSON.stringify([authorityToken, orgScopeId, autoSync])}
+						autoSync={autoSync}
 						accountId={accountId}
 						tenantId={orgScopeId}
 						authorityToken={authorityToken}

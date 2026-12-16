@@ -402,6 +402,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/shared/guard-work-scope.ts",
 	"src/shared/journal-order-query.ts",
 	"src/shared/link-preview.ts",
+	"src/shared/org-auto-sync.ts",
 	"src/shared/profile-consent.ts",
 ]);
 
