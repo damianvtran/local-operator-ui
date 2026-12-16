@@ -5,57 +5,25 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Check, CornerDownLeft } from "lucide-react";
-import { useId, useState } from "react";
-import { createStore, useStore } from "zustand";
-import { type AnswerSheet, useInlineUiContext } from "./inline-ui-context";
+import { useState } from "react";
+import { InlineKeycap, useInlineCard } from "./inline-reply-controls";
+import { choiceDigit } from "./inline-reply-focus";
 import {
-	type InlinePreferenceField,
 	type InlinePreferenceTextField,
 	type InlinePreferences,
 	formatPreferencesResponse,
 } from "./inline-ui-parts";
 
-type PreferenceValues = Record<string, string | string[]>;
-
 const BULLET_PREFIX_RE = /^-\s*/;
 
-function createEmptyValues(): PreferenceValues {
-	return Object.create(null) as PreferenceValues;
-}
-
-function initialValuesFor(
-	fields: readonly InlinePreferenceField[],
-): PreferenceValues {
-	const initial = createEmptyValues();
-	for (const field of fields) {
-		const fieldValue =
-			field.kind === "multi"
-				? field.default
-					? [...field.default]
-					: []
-				: (field.default ?? "");
-		Object.defineProperty(initial, field.id, {
-			value: fieldValue,
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
-	}
-	return initial;
-}
-
-export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
+export function InlinePreferencesCard({
+	value,
+	slot,
+}: { value: InlinePreferences; slot?: string }) {
 	useI18nLocale();
-	const titleId = useId();
-	const { onComposeReply } = useInlineUiContext();
-	const [sheet] = useState(() =>
-		createStore<AnswerSheet>(() => ({
-			values: initialValuesFor(value.fields),
-			sending: false,
-			sent: false,
-		})),
-	);
-	const { values, sending, sent: submitted } = useStore(sheet);
+	const { titleId, onComposeReply, source, sheet, state, dismiss, collapsed } =
+		useInlineCard(value, slot);
+	const { values, sending, sent: submitted } = state;
 	const [blocked, setBlocked] = useState(false);
 	const [emptyHintVisible, setEmptyHintVisible] = useState(false);
 	const formatted = formatPreferencesResponse(value, values);
@@ -68,7 +36,7 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 		}
 		const staged = onComposeReply({
 			kind: "preferences",
-			source: titleId,
+			source,
 			card: value,
 			sheet,
 			field,
@@ -81,8 +49,10 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 		sheet.setState({ values: { ...values, [id]: next } });
 	};
 
+	if (collapsed) return collapsed;
 	return (
 		<section
+			data-inline-card={slot ?? titleId}
 			aria-labelledby={titleId}
 			data-lo-inline-ui="preferences"
 			data-inline-preferences-state={submitted ? "sent" : "editing"}
@@ -122,7 +92,9 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 						<Check aria-hidden="true" className={cn("size-3")} />
 						{t("ui.chat.canonical.inline_ui.preferences.sent")}
 					</span>
-				) : null}
+				) : (
+					dismiss
+				)}
 			</div>
 
 			{submitted ? (
@@ -225,15 +197,20 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 									<div
 										role="radiogroup"
 										aria-label={field.label}
-										className={cn("flex flex-wrap gap-1.5")}
+										data-inline-choices={!controlsDisabled ? "" : undefined}
+										className={cn("group/choices flex flex-wrap gap-1.5")}
 									>
-										{field.options.map((option) => {
+										{field.options.map((option, index) => {
+											const digit = onComposeReply
+												? choiceDigit(index)
+												: undefined;
 											const isSelected = selected === option;
 											return (
 												<label
 													key={option}
 													className={cn(
-														"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-meta font-medium transition-colors",
+														"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
+														!digit && "ps-3",
 														"has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2",
 														controlsDisabled
 															? "cursor-default border-hairline bg-sunken text-ink-disabled"
@@ -244,6 +221,7 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 												>
 													<input
 														type="radio"
+														data-inline-digit={digit}
 														name={fieldId}
 														value={option}
 														checked={isSelected}
@@ -251,10 +229,11 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 														onChange={() => choose(field.id, option)}
 														className={cn("sr-only")}
 													/>
+													<InlineKeycap digit={digit} />
 													{isSelected ? (
 														<Check
 															aria-hidden="true"
-															className={cn("size-3")}
+															className={cn("absolute end-1.5 size-3")}
 														/>
 													) : null}
 													{option}
@@ -274,14 +253,21 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 								>
 									{field.label}
 								</legend>
-								<div className={cn("flex flex-wrap gap-1.5")}>
-									{field.options.map((option) => {
+								<div
+									data-inline-choices={!controlsDisabled ? "" : undefined}
+									className={cn("group/choices flex flex-wrap gap-1.5")}
+								>
+									{field.options.map((option, index) => {
+										const digit = onComposeReply
+											? choiceDigit(index)
+											: undefined;
 										const isPressed = selectedList.includes(option);
 										return (
 											<button
 												key={option}
 												type="button"
 												aria-pressed={isPressed}
+												data-inline-digit={digit}
 												disabled={controlsDisabled}
 												onClick={() =>
 													choose(
@@ -292,7 +278,8 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 													)
 												}
 												className={cn(
-													"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-meta font-medium transition-colors",
+													"relative inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border py-1 ps-1 pe-5 text-meta font-medium wrap-anywhere transition-colors",
+													!digit && "ps-3",
 													"focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
 													controlsDisabled
 														? "cursor-default border-hairline bg-sunken text-ink-disabled"
@@ -301,8 +288,12 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 															: "cursor-pointer border-control bg-canvas text-ink-muted hover:border-ink-dim hover:text-ink",
 												)}
 											>
+												<InlineKeycap digit={digit} />
 												{isPressed ? (
-													<Check aria-hidden="true" className={cn("size-3")} />
+													<Check
+														aria-hidden="true"
+														className={cn("absolute end-1.5 size-3")}
+													/>
 												) : null}
 												{option}
 											</button>

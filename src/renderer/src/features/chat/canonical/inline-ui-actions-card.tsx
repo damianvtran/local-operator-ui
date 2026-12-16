@@ -10,17 +10,20 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { ArrowRight, ArrowUpRight, Check, CornerDownLeft } from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { ACTIVITY_ROW_MEASURE } from "../components/trace/intent-shimmer";
-import { useInlineUiContext } from "./inline-ui-context";
+import { InlineKeycap, useInlineCard } from "./inline-reply-controls";
+import { choiceDigit } from "./inline-reply-focus";
 import {
 	type InlineActionItem,
 	type InlineActions,
 	resolveInlineActionTarget,
 } from "./inline-ui-parts";
 
-function RouterBackedActionsCard({ value }: { value: InlineActions }) {
+type ActionProps = { value: InlineActions; slot?: string };
+
+function RouterBackedActionsCard({ value, slot }: ActionProps) {
 	const navigate = useNavigate();
 	const onRoute = useCallback(
 		(path: string) => {
@@ -28,30 +31,28 @@ function RouterBackedActionsCard({ value }: { value: InlineActions }) {
 		},
 		[navigate],
 	);
-	return <InlineActionsCardInner value={value} onRoute={onRoute} />;
+	return <InlineActionsCardInner value={value} slot={slot} onRoute={onRoute} />;
 }
 
-export function InlineActionsCard({ value }: { value: InlineActions }) {
+export function InlineActionsCard({ value, slot }: ActionProps) {
 	const inRouter = useInRouterContext();
 	if (inRouter) {
-		return <RouterBackedActionsCard value={value} />;
+		return <RouterBackedActionsCard value={value} slot={slot} />;
 	}
-	return <InlineActionsCardInner value={value} onRoute={null} />;
+	return <InlineActionsCardInner value={value} slot={slot} onRoute={null} />;
 }
 
 function InlineActionsCardInner({
 	value,
+	slot,
 	onRoute,
-}: {
-	value: InlineActions;
+}: ActionProps & {
 	onRoute: ((path: string) => void) | null;
 }) {
 	useI18nLocale();
-	const titleId = useId();
-	const { onComposeReply } = useInlineUiContext();
-	const [sentIndices, setSentIndices] = useState<ReadonlySet<number>>(
-		() => new Set(),
-	);
+	const { titleId, source, sheet, state, onComposeReply, dismiss, collapsed } =
+		useInlineCard(value, slot);
+	const { sentIndices, sending, sent } = state;
 	const [blocked, setBlocked] = useState(false);
 
 	const handleItemClick = useCallback(
@@ -65,52 +66,82 @@ function InlineActionsCardInner({
 				}
 				return;
 			}
-			if (!item.prompt || !onComposeReply || sentIndices.has(index)) return;
+			if (!item.prompt || !onComposeReply || sending || sentIndices?.has(index))
+				return;
 			setBlocked(
 				!onComposeReply({
 					kind: "prompt",
-					source: titleId,
+					source,
+					sheet,
 					label: item.label,
 					text: item.prompt,
-					onAccepted: () => setSentIndices((prev) => new Set(prev).add(index)),
+					onAccepted: () =>
+						sheet.setState((prev) => ({
+							sent: true,
+							sentIndices: new Set(prev.sentIndices).add(index),
+						})),
 				}),
 			);
 		},
-		[onRoute, onComposeReply, sentIndices, titleId],
+		[onRoute, onComposeReply, sentIndices, sending, sheet, source],
 	);
 
+	if (collapsed) return collapsed;
+	let promptIndex = 0;
 	return (
 		<section
+			data-inline-card={slot ?? titleId}
 			aria-labelledby={titleId}
 			data-lo-inline-ui="actions"
 			className={cn("flex min-w-0 flex-col gap-2 text-start")}
 		>
-			<div className={cn("flex min-w-0 flex-col gap-1")}>
-				<h3
-					id={titleId}
-					className={cn("wrap-anywhere text-heading font-semibold text-ink")}
-				>
-					{value.title}
-				</h3>
-				{value.description ? (
-					<p
-						className={cn(
-							"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
-						)}
+			<div className={cn("flex min-w-0 items-start justify-between gap-3")}>
+				<div className={cn("flex min-w-0 flex-col gap-1")}>
+					<h3
+						id={titleId}
+						className={cn("wrap-anywhere text-heading font-semibold text-ink")}
 					>
-						{value.description}
-					</p>
-				) : null}
+						{value.title}
+					</h3>
+					{value.description ? (
+						<p
+							className={cn(
+								"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
+							)}
+						>
+							{value.description}
+						</p>
+					) : null}
+				</div>
+				{dismiss}
 			</div>
-			<div className={cn("flex min-w-0 flex-col")}>
+			<div
+				data-inline-choices={
+					onComposeReply &&
+					!sent &&
+					!sending &&
+					value.items.some((item) => item.prompt)
+						? ""
+						: undefined
+				}
+				className={cn("group/choices flex min-w-0 flex-col")}
+			>
 				{value.items.map((item, index) => {
 					const isPrompt = item.prompt !== undefined;
 					const isSettings = Boolean(item.target?.startsWith("settings:"));
-					const isSent = sentIndices.has(index);
+					const isSent = sentIndices?.has(index) ?? false;
+					const digit =
+						isPrompt && onComposeReply && !sent
+							? choiceDigit(promptIndex++)
+							: undefined;
 					const promptUnavailable = isPrompt && !onComposeReply;
 					const routeUnavailable =
 						item.target !== undefined && !isSettings && !onRoute;
-					const disabled = promptUnavailable || routeUnavailable || isSent;
+					const disabled =
+						promptUnavailable ||
+						routeUnavailable ||
+						isSent ||
+						(isPrompt && sending);
 					const disabledResting = disabled && !isSent;
 					const AffordanceIcon = isSent
 						? Check
@@ -133,6 +164,7 @@ function InlineActionsCardInner({
 							data-inline-action-kind={
 								isPrompt ? "prompt" : isSettings ? "settings" : "route"
 							}
+							data-inline-digit={digit}
 							data-inline-action-target={item.target}
 							data-inline-action-sent={isSent ? "true" : undefined}
 							onClick={() => handleItemClick(item, index)}
@@ -168,6 +200,7 @@ function InlineActionsCardInner({
 									</span>
 								) : null}
 							</span>
+							<InlineKeycap digit={digit} />
 							<AffordanceIcon
 								aria-hidden="true"
 								className={cn(
@@ -177,7 +210,6 @@ function InlineActionsCardInner({
 										? "text-accent"
 										: !disabledResting &&
 												"text-ink-muted group-hover:text-ink group-focus-visible:text-ink",
-									isSending && "animate-pulse motion-reduce:animate-none",
 								)}
 							/>
 						</button>

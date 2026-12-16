@@ -270,6 +270,7 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import { InlineReplyNavigation } from "./inline-reply-navigation";
 import type { TodoSpan } from "./inline-todo-model";
 import {
 	InlineTodoList,
@@ -278,7 +279,11 @@ import {
 	TodoProgress,
 	useInlineTodos,
 } from "./inline-todos";
-import { type ComposeInlineReply, InlineUiProvider } from "./inline-ui-context";
+import {
+	type ComposeInlineReply,
+	InlineUiProvider,
+	inlineCardSlot,
+} from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -2298,11 +2303,13 @@ const AssistantRow = memo(function AssistantRow({
 		if (!record.inlineUi || record.inlineUi.text !== record.text) return;
 		// The wire addresses untrimmed prose. Quotes and surrounding whitespace
 		// do not paint in this Markdown container; neither changes the stored text.
-		return record.inlineUi.widgets.map(({ offset, value }) => ({
+		return record.inlineUi.widgets.map(({ offset, value }, ordinal) => ({
 			offset: Math.max(0, Math.min(offset - bodyStart, bodyContent.length)),
-			node: <InlineUiHost value={value} />,
+			node: (
+				<InlineUiHost value={value} slot={inlineCardSlot(record.id, ordinal)} />
+			),
 		}));
-	}, [record.inlineUi, record.text, bodyStart, bodyContent.length]);
+	}, [record.id, record.inlineUi, record.text, bodyStart, bodyContent.length]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
 	 * renderer is handed `bodyContent` as received: every received character is in
@@ -8150,6 +8157,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * gate advancing on its own schedule may claim focus for its next
 			 * question, the same as after a press into the empty box.
 			 */
+			// A click on a choice card's heading/legend is a request to use
+			// that card. Keep the existing hand-off for ordinary transcript prose.
+			if (
+				verdict === "focus" &&
+				event.target instanceof Element &&
+				event.target
+					.closest("[data-inline-card]")
+					?.querySelector("[data-inline-choices]")
+			) {
+				event.currentTarget.focus({ preventScroll: true });
+				return;
+			}
 			if (verdict === "focus") focusComposer(conversationId);
 		},
 		[selectionInsideTranscript, conversationId],
@@ -10408,6 +10427,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		});
 	};
 
+	const composeCard =
+		gate ||
+		collapsed ||
+		holdPlaceholder ||
+		paneUnavailable ||
+		stale ||
+		(sessionId && sessionId !== conversation)
+			? undefined
+			: onComposeReply;
 	const transcriptColumn = (
 		/*
 		 * The pane COLUMN, and the scroll box is one child of it.
@@ -11576,6 +11604,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					</div>
 				</div>
 			</div>
+			{composeCard && (
+				<InlineReplyNavigation
+					key={conversation}
+					records={shownRecords}
+					containerRef={containerRef}
+					onReveal={jumpToSearchHit}
+				/>
+			)}
 			{/*
 			 * The in-thread search overlay (`⌘F`), mounted HERE rather than in the
 			 * scroller: it floats over the transcript and must not scroll with it,
@@ -11606,7 +11642,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	return (
 		<FlagLinesProvider sessionId={sessionId}>
-			<InlineUiProvider onComposeReply={onComposeReply}>
+			<InlineUiProvider
+				conversation={conversation}
+				onComposeReply={composeCard}
+			>
 				<ChecklistContext.Provider value={checklist}>
 					<ToolFileCanvas.Provider value={toolCanvas}>
 						{transcriptColumn}
