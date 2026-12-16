@@ -1084,7 +1084,12 @@ const MessageRow: FC<{
 	local?: boolean;
 	delivery?: TeamBridgeRowPresentation["delivery"];
 	windowItem?: string;
-}> = memo(({ reactionContext, rowKey, local = false, ...props }) => {
+}> = memo(function MessageRow({
+	reactionContext,
+	rowKey,
+	local = false,
+	...props
+}) {
 	const reactable = Boolean(reactionContext) && props.message.body !== null;
 	/* ONE COMPONENT TYPE AND ONE KEY FOR EVERY STATE OF A ROW (#1511). Keyed on the
 	   ROW identity, not the message id: an optimistic row and its server

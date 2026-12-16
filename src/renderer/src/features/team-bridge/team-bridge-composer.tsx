@@ -102,6 +102,15 @@ const FIELD_MAX_HEIGHT = Math.ceil(6 * FIELD_LINE_PX + 16);
  * Past the cap that is the line the author is not looking at: they keep
  * typing into a box pinned five lines above the caret.
  */
+/** The composer's single autogrow observer and the field it currently watches. */
+type AutogrowObservation = {
+	observer: ResizeObserver;
+	field: HTMLTextAreaElement | null;
+	/** Last observed width; height-only deliveries are our own measurement. */
+	width: number;
+	mounted: boolean;
+};
+
 function measureFieldHeight(field: HTMLTextAreaElement) {
 	const held = field.scrollTop;
 	field.style.height = "auto";
@@ -346,29 +355,56 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 		measureFieldHeight(field);
 	}, [inputValue]);
 	/*
-	 * Wrapping changes without an input event when the pane narrows. Keep this
-	 * ResizeObserver mounted once rather than recreating it on every keystroke,
-	 * and ignore height-only deliveries caused by our own measurement to avoid
-	 * a resize feedback loop.
+	 * Wrapping changes without an input event when the pane narrows. ONE
+	 * ResizeObserver lives for the composer's lifetime rather than being torn
+	 * down and rebuilt on every keystroke, and height-only deliveries caused by
+	 * our own measurement are ignored to avoid a resize feedback loop. A queued
+	 * callback may outlive disconnect, hence the `mounted` guard.
+	 */
+	const autogrow = useRef<AutogrowObservation | null>(null);
+	useLayoutEffect(() => {
+		if (typeof ResizeObserver === "undefined") return;
+		const state: AutogrowObservation = {
+			field: null,
+			width: 0,
+			mounted: true,
+			observer: new ResizeObserver(() => {
+				const field = state.field;
+				if (!state.mounted || !field) return;
+				const nextWidth = field.getBoundingClientRect().width;
+				if (nextWidth === state.width) return;
+				state.width = nextWidth;
+				measureFieldHeight(field);
+			}),
+		};
+		autogrow.current = state;
+		return () => {
+			state.mounted = false;
+			state.observer.disconnect();
+			if (autogrow.current === state) autogrow.current = null;
+		};
+	}, []);
+	/*
+	 * THE OBSERVED FIELD FOLLOWS THE LIVE TEXTAREA. `MentionField` renders a bare
+	 * fragment while mentions are inert and a wrapping `<div>` once a mention
+	 * source arrives, so the `<textarea>` REMOUNTS without any keystroke (the page
+	 * composer renders before its destination resolves). Re-point the single
+	 * observer at the new node on whichever commit swapped it; an unchanged node
+	 * costs one identity comparison per commit - no observer churn and no
+	 * `getBoundingClientRect()` on ordinary keystrokes. The remounted node also
+	 * lost its inline height, so it is re-measured here.
 	 */
 	useLayoutEffect(() => {
+		const state = autogrow.current;
 		const field = textareaRef.current;
-		if (!field || typeof ResizeObserver === "undefined") return;
-		let mounted = true;
-		let width = field.getBoundingClientRect().width;
-		const observer = new ResizeObserver(() => {
-			if (!mounted) return;
-			const nextWidth = field.getBoundingClientRect().width;
-			if (nextWidth === width) return;
-			width = nextWidth;
-			measureFieldHeight(field);
-		});
-		observer.observe(field);
-		return () => {
-			mounted = false;
-			observer.disconnect();
-		};
-	}, [textareaRef]);
+		if (!state || state.field === field) return;
+		if (state.field) state.observer.unobserve(state.field);
+		state.field = field;
+		if (!field) return;
+		state.width = field.getBoundingClientRect().width;
+		state.observer.observe(field);
+		measureFieldHeight(field);
+	});
 
 	/*
 	 * PASTE AND DROP, ON THE BAR RATHER THAN ON AN ANCESTOR.

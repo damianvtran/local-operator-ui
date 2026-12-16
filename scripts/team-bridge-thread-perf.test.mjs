@@ -191,9 +191,17 @@ Intl.DateTimeFormat = new Proxy(RealDTF, {
 	},
 });
 
-// Real-style ResizeObserver: delivers an initial observation on observe() just
-// like Chromium/Electron does, and exposes manual resize delivery for D3 tests.
+// Real-style ResizeObserver, in Chromium/Electron's ORDER: the initial
+// observation is never delivered inside observe(); it arrives in the next
+// rendering update, AFTER that frame's requestAnimationFrame callbacks (HTML
+// "update the rendering": rAF callbacks, then layout, then resize observations).
+// `pumpFrame` reproduces that order, so the waveform's first paint and first
+// frame genuinely run before any entry exists and the bound below is proven
+// rather than stub-guaranteed. Manual resize delivery is exposed for the D3
+// check. Only the canvas gets an initial entry: the stub's scope is the
+// waveform, and other observers keep their no-op behaviour.
 const activeResizeObservers = new Set();
+const pendingResizeDeliveries = [];
 class RealStyleResizeObserver {
 	constructor(callback) {
 		this.callback = callback;
@@ -203,15 +211,18 @@ class RealStyleResizeObserver {
 		this.targets.add(node);
 		activeResizeObservers.add(this);
 		if (node?.tagName === "CANVAS") {
-			this.callback([
-				{
-					target: node,
-					contentRect: {
-						width: canvasBox.width,
-						height: canvasBox.height,
+			pendingResizeDeliveries.push(() => {
+				if (!this.targets.has(node)) return;
+				this.callback([
+					{
+						target: node,
+						contentRect: {
+							width: canvasBox.width,
+							height: canvasBox.height,
+						},
 					},
-				},
-			]);
+				]);
+			});
 		}
 	}
 	unobserve(node) {
@@ -232,6 +243,60 @@ function triggerCanvasResize(width, height) {
 	}
 }
 installGlobal("ResizeObserver", RealStyleResizeObserver);
+
+/*
+ * AN INJECTED CLOCK FOR THE RECORDING PHASE, so the elapsed-readout count is
+ * exact rather than a function of how fast the host sleeps: `performance.now()`
+ * reads a virtual time, and `window.setInterval` (what the readout schedules on)
+ * fires only when the test advances that time. Handles start far above jsdom's
+ * own so a late `clearInterval` can never cancel an unrelated real timer.
+ */
+function installVirtualClock() {
+	const savedSet = dom.window.setInterval;
+	const savedClear = dom.window.clearInterval;
+	let now = performance.now();
+	let seq = 1_000_000;
+	const intervals = new Map();
+	Object.defineProperty(performance, "now", {
+		configurable: true,
+		writable: true,
+		value: () => now,
+	});
+	dom.window.setInterval = (fn, ms = 0, ...args) => {
+		seq += 1;
+		const period = Math.max(1, Number(ms) || 0);
+		intervals.set(seq, { fn, period, due: now + period, args });
+		return seq;
+	};
+	dom.window.clearInterval = (id) => {
+		if (intervals.has(id)) intervals.delete(id);
+		else savedClear.call(dom.window, id);
+	};
+	return {
+		advance(ms) {
+			const target = now + ms;
+			for (;;) {
+				let next = null;
+				for (const timer of intervals.values())
+					if (timer.due <= target && (!next || timer.due < next.due))
+						next = timer;
+				if (!next) break;
+				now = next.due;
+				next.due += next.period;
+				next.fn(...next.args);
+			}
+			now = target;
+		},
+		activeIntervals: () => intervals.size,
+		restoreNow() {
+			Reflect.deleteProperty(performance, "now");
+		},
+		restoreTimers() {
+			dom.window.setInterval = savedSet;
+			dom.window.clearInterval = savedClear;
+		},
+	};
+}
 installGlobal(
 	"IntersectionObserver",
 	class {
@@ -754,36 +819,54 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 		assert.ok(micBtn, "B3: microphone button must render");
 
 		// Measure mount + 60 RAF frames on the waveform canvas too.
+		const clock = installVirtualClock();
 		resetCounts();
 		tracing = true;
 		await act(async () => {
 			micBtn.click();
 		});
-		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
-		});
+		// Settle the take's async start (permission, recorder, meter session)
+		// with bounded macrotask turns, never a wall-clock sleep.
+		for (
+			let turn = 0;
+			turn < 50 &&
+			!(
+				document.querySelector("[data-dictation-elapsed]") &&
+				rafQueue.length > 0
+			);
+			turn += 1
+		) {
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+		}
 		const mountGcs = counts.gcsCalls;
 		const mountBcr = counts.bcrCalls;
 		tracing = false;
 
 		const elapsedNode = document.querySelector("[data-dictation-elapsed]");
 		assert.ok(elapsedNode, "B3: recording elapsed readout must mount");
+		assert.ok(rafQueue.length > 0, "B3: waveform draw loop must start");
+		assert.equal(elapsedNode.textContent, "0:00");
 
+		// 11 x 200 ms of VIRTUAL time: whole seconds turn over at 1000 and 2000.
 		resetCounts();
 		tracing = true;
-		const recStart = performance.now();
+		const recWallStart = Date.now();
 		for (let step = 0; step < 11; step += 1) {
 			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 200));
+				clock.advance(200);
 			});
 		}
-		const recDurationMs = Math.round(performance.now() - recStart);
+		const recWallMs = Date.now() - recWallStart;
 		tracing = false;
+		clock.restoreNow();
 		const elapsedAfter = elapsedNode.textContent;
 		const b3 = {
 			isRec: Boolean(elapsedNode),
 			elapsedText: elapsedAfter,
-			durationMs: recDurationMs,
+			virtualMs: 2200,
+			wallMs: recWallMs,
 			paneCommits: counts.paneCommits,
 			paneActualMs: +counts.paneActualMs.toFixed(2),
 			paneBodyRenders: counts.paneBody,
@@ -796,10 +879,10 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 			dtfCalls: counts.dtfCalls,
 		};
 
-		assert.notEqual(
+		assert.equal(
 			elapsedAfter,
-			"0:00",
-			"B3: elapsed readout must advance while recording",
+			"0:02",
+			"B3: elapsed readout must read 0:02 after 2.2 s of recording",
 		);
 		assert.equal(b3.paneBodyRenders, 0, "B3: pane body must not re-render");
 		assert.equal(b3.composerRenders, 0, "B3: composer must not re-render");
@@ -812,49 +895,75 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 			"B3: closed schedule dialog must not render",
 		);
 		assert.equal(b3.dtfCalls, 0, "B3: no Intl.DateTimeFormat during recording");
-		assert.ok(
-			b3.elapsedReadoutRenders >= 1 && b3.elapsedReadoutRenders <= 3,
-			`B3: leaf elapsed readout must tick at ~1 Hz, got ${b3.elapsedReadoutRenders}`,
+		assert.equal(
+			b3.elapsedReadoutRenders,
+			2,
+			"B3: the leaf readout commits once per whole second (1 Hz), not per 200 ms poll",
 		);
 
-		// B4: 60 RAF frames of AudioRecordingWaveform under real-style ResizeObserver
+		// B4: 60 RAF frames of AudioRecordingWaveform under real-style ResizeObserver.
+		// One rendering update: this frame's rAF callbacks, then any resize
+		// observations queued since the last update (Chromium's order).
+		const pumpFrame = (time) => {
+			for (const item of rafQueue.splice(0)) if (!item.cancelled) item.cb(time);
+			for (const deliver of pendingResizeDeliveries.splice(0)) deliver();
+		};
+		assert.equal(
+			pendingResizeDeliveries.length,
+			1,
+			"B4: the canvas observation is still pending before the first frame",
+		);
 		resetCounts();
 		tracing = true;
 		const wfStart = performance.now();
 		let frameTime = 1000;
-		for (let frame = 0; frame < 60; frame += 1) {
+		frameTime += 16.67;
+		pumpFrame(frameTime);
+		const firstFrameBcr = counts.bcrCalls;
+		const firstFrameGcs = counts.gcsCalls;
+		resetCounts();
+		for (let frame = 1; frame < 60; frame += 1) {
 			frameTime += 16.67;
-			const batch = rafQueue.splice(0);
-			for (const item of batch) if (!item.cancelled) item.cb(frameTime);
+			pumpFrame(frameTime);
 		}
 		const wfMs = performance.now() - wfStart;
 		tracing = false;
 		const b4 = {
 			frames: 60,
 			totalMs: +wfMs.toFixed(2),
-			gcsCalls: counts.gcsCalls,
-			bcrCalls: counts.bcrCalls,
-			mountPlusFramesGcs: mountGcs + counts.gcsCalls,
-			mountPlusFramesBcr: mountBcr + counts.bcrCalls,
+			mountBcr,
+			mountGcs,
+			firstFrameBcr,
+			firstFrameGcs,
+			steadyFramesBcr: counts.bcrCalls,
+			steadyFramesGcs: counts.gcsCalls,
 		};
 
-		assert.equal(
-			b4.gcsCalls,
-			0,
-			"B4: waveform must not call getComputedStyle during steady RAF frames",
-		);
-		assert.equal(
-			b4.bcrCalls,
-			0,
-			"B4: waveform must not call getBoundingClientRect during steady RAF frames",
+		// Before the first observation the waveform reads its box directly: at
+		// mount (the effect's initial read and the take's first paint, both in the
+		// same task, before any entry can exist) and for the one frame that
+		// precedes delivery. Bounded, and never again once an entry has arrived.
+		assert.ok(
+			b4.mountBcr <= 2,
+			`B4: mount reads the canvas rect at most twice (initial read + first paint), got ${b4.mountBcr}`,
 		);
 		assert.ok(
-			b4.mountPlusFramesGcs <= 1,
-			`B4: waveform mount+60 frames getComputedStyle must be <= 1, got ${b4.mountPlusFramesGcs}`,
+			b4.firstFrameBcr <= 1,
+			`B4: the frame before the first observation reads the rect at most once, got ${b4.firstFrameBcr}`,
+		);
+		assert.equal(
+			b4.steadyFramesBcr,
+			0,
+			"B4: after the first observation no frame calls getBoundingClientRect",
 		);
 		assert.ok(
-			b4.mountPlusFramesBcr <= 1,
-			`B4: waveform mount+60 frames getBoundingClientRect must be <= 1, got ${b4.mountPlusFramesBcr}`,
+			b4.mountGcs <= 1,
+			`B4: theme color is read once at mount, got ${b4.mountGcs}`,
+		);
+		assert.equal(
+			b4.firstFrameGcs + b4.steadyFramesGcs,
+			0,
+			"B4: no frame calls getComputedStyle",
 		);
 
 		// Verify D3 mid-take resize via ResizeObserver updates bitmap with 0 BCR calls
@@ -862,9 +971,7 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 		tracing = true;
 		triggerCanvasResize(160, 24);
 		frameTime += 100;
-		for (const item of rafQueue.splice(0)) {
-			if (!item.cancelled) item.cb(frameTime);
-		}
+		pumpFrame(frameTime);
 		tracing = false;
 		const canvas = document.querySelector("canvas");
 		assert.equal(
@@ -886,9 +993,7 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 		document.documentElement.setAttribute("data-theme", "solar");
 		await Promise.resolve();
 		frameTime += 100;
-		for (const item of rafQueue.splice(0)) {
-			if (!item.cancelled) item.cb(frameTime);
-		}
+		pumpFrame(frameTime);
 		tracing = false;
 		assert.ok(
 			lastStrokeStyles.some((style) => String(style).includes("255, 0, 128")),
@@ -906,6 +1011,12 @@ test("Team Bridge thread composer isolates typing, mention pills, dictation, wav
 		await act(async () => {
 			cancelBtn.click();
 		});
+		assert.equal(
+			clock.activeIntervals(),
+			0,
+			"the elapsed readout clears its interval when the take ends",
+		);
+		clock.restoreTimers();
 
 		// B5: Open & close Schedule send dialog
 		if (!textarea.value.trim()) {
