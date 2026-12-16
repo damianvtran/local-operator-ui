@@ -4311,6 +4311,11 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 
 			// 5b. OS-only standalone setup when companion is stopped/offline -> explicit companion_unavailable!
 			await manager.stop({ force: true });
+			await new Promise((ok) => companionServer.close(ok));
+			companionServer = null;
+			rmSync(join(configDir, "run", "computer-use", "host.json"), {
+				force: true,
+			});
 			const res5OfflineComp = await approveHandler(
 				{ trusted: true },
 				{ requiredPermissions: ["accessibility"] },
