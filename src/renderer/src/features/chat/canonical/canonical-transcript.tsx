@@ -4340,6 +4340,22 @@ const DeferredTranscriptRows = ({ render }: { render: () => ReactNode }) => (
 	<>{render()}</>
 );
 
+function ForkPoint() {
+	return (
+		<div
+			data-lo-fork-point=""
+			className="mb-4 flex items-center gap-3 text-ink-dim text-meta"
+		>
+			<span className="h-px flex-1 bg-hairline" />
+			<span className="flex min-w-0 items-center gap-1.5 text-center [overflow-wrap:anywhere]">
+				<GitFork aria-hidden="true" className="size-3.5 shrink-0" />
+				{t("ui.chat.fork_point.label")}
+			</span>
+			<span className="h-px flex-1 bg-hairline" />
+		</div>
+	);
+}
+
 const TranscriptRow = memo(function TranscriptRow({
 	row,
 	sessionCwd,
@@ -4785,22 +4801,10 @@ const TranscriptRow = memo(function TranscriptRow({
 				 * every line in the row, which is the gutter D11 measured and deleted.
 				 * Same wrapper, so the 32px turn gap still sits above the mark.
 				 */}
+				{row.forkPoint && <ForkPoint />}
 				{opensTurn && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
-				{row.forkPoint && (
-					<div
-						data-lo-fork-point=""
-						className="mb-4 flex items-center gap-3 text-ink-dim text-meta"
-					>
-						<span className="h-px flex-1 bg-hairline" />
-						<span className="flex min-w-0 items-center gap-1.5 text-center [overflow-wrap:anywhere]">
-							<GitFork aria-hidden="true" className="size-3.5 shrink-0" />
-							{t("ui.chat.fork_point.label")}
-						</span>
-						<span className="h-px flex-1 bg-hairline" />
-					</div>
-				)}
 				{body}
 				{/* Expanded transcript mode has a raw tool row instead of a summary. */}
 				{todos && <TodoProgress view={todos} />}
