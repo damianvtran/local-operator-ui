@@ -110,6 +110,7 @@ assert.ok(sidebarRole);
 const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
+ export {TeamBridgeThreadPaneView} from "./src/renderer/src/features/team-bridge/team-bridge-thread-pane";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
  export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
  export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
@@ -168,7 +169,7 @@ let container;
 let root;
 let restore = () => {};
 
-const mount = async (outcome, onSendMessage = () => true) => {
+const mount = async (outcome, onSendMessage = () => true, thread = null) => {
 	restore = m.installDictationFixture(outcome);
 	service = new m.QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -191,6 +192,7 @@ const mount = async (outcome, onSendMessage = () => true) => {
 					},
 					onSendMessage,
 				}),
+				thread,
 			),
 		);
 	});
@@ -216,10 +218,10 @@ const pointer = (type) => {
 };
 
 /** A press a reader makes: a tap, so the take stays live. */
-const pressMic = async () => {
+const pressMic = async (button = mic()) => {
 	await act(async () => {
-		mic().dispatchEvent(pointer("pointerdown"));
-		mic().dispatchEvent(pointer("pointerup"));
+		button.dispatchEvent(pointer("pointerdown"));
+		button.dispatchEvent(pointer("pointerup"));
 	});
 };
 
@@ -238,9 +240,94 @@ beforeEach(() => {
 afterEach(async () => {
 	if (root) await act(async () => root.unmount());
 	container?.remove();
+	service?.clear();
 	restore();
 	root = undefined;
 	container = undefined;
+});
+
+test("a thread take edits only the reply; Escape cancels the take before closing the pane", async (t) => {
+	const sent = [];
+	let closes = 0;
+	m.useConversationInputStore
+		.getState()
+		.setComposerText(CONVERSATION, "channel draft");
+	await mount(
+		{ kind: "text", text: "spoken reply" },
+		(text) => sent.push(text),
+		React.createElement(m.TeamBridgeThreadPaneView, {
+			root: {
+				id: "bcmsg_root0001",
+				conversation_id: CONVERSATION,
+				seq: 1,
+				sender: { account_id: "acct_a", kind: "human", display_label: "Ada" },
+				body: "Question",
+				origin: "human",
+				created_at: "2026-10-21T10:00:00Z",
+			},
+			conversationId: CONVERSATION,
+			tenantId: "tenant_a",
+			accountId: "acct_captured",
+			state: "ready",
+			replies: [],
+			labelFor: (sender) => sender.display_label,
+			onClose: () => closes++,
+			onRetry() {},
+			onSend: async (text) => sent.push(text),
+			recordingProbe: { canUseRadientSpeech: true, speechBlock: "checking" },
+		}),
+	);
+	const thread = container.querySelector('[data-bridge-composer="thread"]');
+	const reply = thread.querySelector("textarea");
+	const channel = bar().querySelector("textarea");
+	const threadMic = () =>
+		thread.querySelector('button[aria-label="Start recording"]');
+	const pressEscape = async () => {
+		await act(async () => {
+			reply.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+	};
+	await act(async () => {
+		reply.focus();
+		Object.getOwnPropertyDescriptor(
+			HTMLTextAreaElement.prototype,
+			"value",
+		).set.call(reply, "typed");
+		reply.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await pressMic(threadMic());
+	assert.ok(thread.querySelector("[data-dictation-strip]"));
+	assert.equal(bar().querySelector("[data-dictation-strip]"), null);
+	assert.equal(
+		mic().disabled,
+		true,
+		"the channel cannot start a competing capture",
+	);
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await pressEscape();
+	await act(async () => t.mock.timers.runAll());
+	assert.equal(closes, 0);
+	assert.equal(strip(), null);
+	assert.equal(reply.value, "typed");
+	assert.equal(mic().disabled, false);
+	await pressMic(threadMic());
+	now += m.MIN_DICTATION_CLIP_MS + 1;
+	await click(thread.querySelector('button[aria-label="Confirm recording"]'));
+	await act(async () => t.mock.timers.runAll());
+	assert.equal(reply.value, "typed spoken reply");
+	assert.equal(channel.value, "channel draft");
+	assert.deepEqual(sent, [], "confirm inserts text, not a message");
+	await pressEscape();
+	assert.equal(closes, 1, "the idle pane still owns Escape");
 });
 
 test("the idle bar carries a microphone and NO recording strip", async () => {

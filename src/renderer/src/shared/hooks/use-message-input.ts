@@ -49,6 +49,7 @@ import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { t } from "../../../../i18n/messages";
+import { joinTranscript } from "../lib/join-transcript";
 // The chip objects this module writes back when a refusal hands a payload over
 // are minted here rather than carried from the send, exactly as the composer's
 // own restore writes them (`message-input.tsx`'s `addAttachment(conversationId,
@@ -265,24 +266,8 @@ export const retireDraftApplies = (
  */
 export const historyRecallEngages = (value: string): boolean => value === "";
 
-/**
- * The boundary between a draft and a transcript that lands on it (design round
- * 1, D2; UX round 1, U2). Plain concatenation glued "overhaul" to "dictated"
- * on the exact landing path this change re-publishes, and the joined word
- * shipped as the sent message; the baseline records show it carried, which is
- * why it is fixed HERE rather than deferred - this PR is the path's owner now.
- *
- * One space is added when the two sides would otherwise touch: the draft is
- * non-empty and does not end in whitespace, and the transcript does not begin
- * with it. Nothing changes when either side already had a boundary, so a draft
- * ending in a space and a transcript starting with one both join exactly as
- * before.
- */
-export const joinTranscript = (draft: string, text: string): string => {
-	if (!draft) return text;
-	if (/\s$/.test(draft) || /^\s/.test(text)) return draft + text;
-	return `${draft} ${text}`;
-};
+// Preserve the existing chat import while thread replies use the pure helper.
+export { joinTranscript };
 
 /*
  * THE BOX'S ONE SENTENCE PER STATE (chat redesign §G1/§G3).

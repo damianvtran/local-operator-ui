@@ -5146,7 +5146,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							})
 						) : (
 							<TeamBridgeThreadPane
-								key={`${threadSelection.tenantId}:${threadSelection.conversationId}:${threadSelection.rootId}`}
+								key={`${selfAccountId}:${threadSelection.tenantId}:${threadSelection.conversationId}:${threadSelection.rootId}`}
 								target={threadSelection}
 								canMessagePerson={(sender) =>
 									messageTarget(sender, threadSelection.tenantId) !== null
@@ -5166,7 +5166,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								labelFor={(sender) =>
 									labelFor(sender, threadSelection.tenantId)
 								}
-								readOnly={readOnly}
+								readOnly={!canCompose}
+								recordingProbe={recordingProbe}
+								schedulingEnabled={Boolean(onSchedule)}
 								reactionContext={reactionContext}
 								editContext={editContext}
 								accountId={selfAccountId}
