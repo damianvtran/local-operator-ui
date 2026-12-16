@@ -1,7 +1,7 @@
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { ambiguousTargetsIn } from "../../utils/link-grammar";
+import { remarkGfm } from "../../utils/remark-gfm";
 import { remarkLinkifyTargets } from "../../utils/remark-linkify-targets";
 import { containsRenderableMath } from "../markdown-math";
 import {

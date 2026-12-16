@@ -2,9 +2,9 @@ import {
 	htmlToMarkdown,
 	markdownToHtml,
 } from "@features/chat/components/canvas/wysiwyg-utils";
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkGfm } from "../../chat/utils/remark-gfm";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
