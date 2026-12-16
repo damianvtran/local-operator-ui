@@ -206,6 +206,18 @@ test("the level falls with the release rate rather than snapping", () => {
 	assert.ok(AUDIO_RELEASE > 0 && AUDIO_RELEASE <= 1);
 });
 
+test("skipping unsampled slots ages both gain and release like silence", () => {
+	const { state } = run([0.6]);
+	for (const gap of [1, 5, 100]) {
+		for (const raw of [0, 0.03]) {
+			const expected = run([...Array(gap).fill(0), raw], state).state;
+			const actual = advanceAudioLevel(state, raw, gap).state;
+			assert.ok(Math.abs(actual.shown - expected.shown) < 1e-12);
+			assert.ok(Math.abs(actual.reference - expected.reference) < 1e-12);
+		}
+	}
+});
+
 test("the reducer is pure: same inputs, same outputs, no mutation", () => {
 	const frozen = Object.freeze({ ...INITIAL_AUDIO_LEVEL_STATE });
 	const first = run([0.02, 0.3, 0.05].concat(Array(5).fill(0.1)), frozen);

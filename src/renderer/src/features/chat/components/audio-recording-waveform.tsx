@@ -4,7 +4,7 @@ import { cn } from "@shared/lib/utils";
 
 import { acquireAudioMeterStream } from "./audio-meter-stream";
 import {
-	type AudioLevelState,
+	AUDIO_LEVEL_TICKS_PER_SECOND,
 	INITIAL_AUDIO_LEVEL_STATE,
 	advanceAudioLevel,
 } from "./audio-recording-levels";
@@ -18,7 +18,9 @@ import {
 	sliceNewestSamples,
 } from "./audio-recording-waveform-layout";
 
-const FRAMES_TO_SKIP = 4; // Throttle visual pushes to ~15/s (matches level reducer decay)
+// The dictation strip moves a 4px slot per tick. Subdivide the history
+// at CSS-pixel steps (60/s); a fresh attack never waits for one of them.
+const HISTORY_FRAME_MS = 1000 / (4 * AUDIO_LEVEL_TICKS_PER_SECOND);
 const DEFAULT_MIN_BAR_HEIGHT = 2;
 const DEFAULT_MAX_BAR_HEIGHT = 34;
 
@@ -143,29 +145,11 @@ export const AudioRecordingWaveform = ({
 	spacingRatio = WAVEFORM_DEFAULT_SPACING_RATIO,
 }: AudioRecordingWaveformProps): JSX.Element => {
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
-	const animationFrameRef = useRef<number | undefined>(undefined);
-	const analyserRef = useRef<AnalyserNode | null>(null);
-	/*
-	 * `getFloatTimeDomainData` takes a view over a plain `ArrayBuffer`
-	 * (`Float32Array<ArrayBuffer>`), not a `Float32Array` over
-	 * `ArrayBufferLike`: a SharedArrayBuffer-backed view is not a writable
-	 * destination the analyser will fill. This buffer is only ever created by
-	 * the `new Float32Array(fftSize)` call below.
-	 *
-	 * A float view, where the treatment this replaced took bytes: the level is
-	 * the window's RMS, and 8-bit samples quantize quiet speech into the same
-	 * few levels the old display failed to show.
-	 */
-	const dataArrayRef = useRef<Float32Array<ArrayBuffer> | null>(null);
 	const resolvedCapacity = resolveWaveformBufferCapacity({
 		barCount,
 		barPitch,
 		bufferCapacity,
 	});
-	const levelsRef = useRef<number[]>(Array(resolvedCapacity).fill(0));
-	const levelStateRef = useRef<AudioLevelState>(INITIAL_AUDIO_LEVEL_STATE);
-	const frameCountRef = useRef(0);
-
 	// Layout/height parameters live in a ref so prop tweaks never tear down a live AudioContext.
 	const layoutConfigRef = useRef({
 		barCount,
@@ -225,12 +209,25 @@ export const AudioRecordingWaveform = ({
 			return { width, height };
 		};
 
-		// Initialize rolling level buffer and reducer memory for this take.
-		levelsRef.current = Array(resolvedCapacity).fill(0);
-		levelStateRef.current = INITIAL_AUDIO_LEVEL_STATE;
-		frameCountRef.current = 0;
+		// Keep one older sample for interpolation at the left edge, even when
+		// the canvas spans the entire buffer. All state belongs to this take.
+		let levels = Array<number>(layoutConfigRef.current.bufferCapacity + 1).fill(
+			0,
+		);
+		const reducedMotion = window.matchMedia?.(
+			"(prefers-reduced-motion: reduce)",
+		);
+		let animationFrame: number;
+		let origin: number | undefined;
+		let tick = 0;
+		let lastFrame = 0;
+		let nextPaint = 0;
+		let skipped = 0;
+		let peak = 0;
+		let committed = INITIAL_AUDIO_LEVEL_STATE;
+		let preview = committed;
 
-		const drawWaveform = () => {
+		const drawWaveform = (progress: number) => {
 			const { width, height } = syncCanvasToBox();
 			ctx.clearRect(0, 0, Math.max(0, width), Math.max(0, height));
 
@@ -258,69 +255,117 @@ export const AudioRecordingWaveform = ({
 			 * read returns "" before the theme is applied.
 			 */
 			const accent = getComputedStyle(canvas).color;
-			const visibleLevels = sliceNewestSamples(
-				levelsRef.current,
-				layout.visibleCount,
-			);
+			const quiet = `color-mix(in srgb, ${accent} 30%, transparent)`;
+			const first = levels.length - layout.visibleCount;
 			const centerY = height / 2;
-
-			for (let i = 0; i < visibleLevels.length; i++) {
+			ctx.lineCap = "round";
+			let thickness = 0;
+			let muted: boolean | undefined;
+			for (let i = 0; i < layout.visibleCount; i++) {
+				// Morph adjacent heights in fixed slots, so silent dots don't slide
+				// or shimmer. Never interpolate away the live bar's instant attack.
+				const before = levels[first + i - 1];
+				const next = levels[first + i];
+				const level =
+					i === layout.visibleCount - 1 && next > before
+						? next
+						: before + (next - before) * progress;
 				const barHeight = levelToBarHeight(
-					visibleLevels[i],
+					level,
 					config.minBarHeight,
 					config.maxBarHeight,
 				);
-				const x = i * layout.slotWidth + layout.barSpacing / 2;
-				const y = centerY - barHeight / 2;
+				if (barHeight <= 0) continue;
+				const diameter = Math.min(layout.barWidth, barHeight);
 
 				// The muted tint marks bars with no signal: the level pipeline's
 				// zero (and the release's vanishing tail) rather than a height a
 				// quiet-but-live bar could reach.
 				const isMinimalData =
 					barHeight <= config.minBarHeight + WAVEFORM_QUIET_BAR_MARGIN;
-				ctx.fillStyle = isMinimalData
-					? `color-mix(in srgb, ${accent} 30%, transparent)`
-					: accent;
-
-				// Draw rounded rectangle (pill shape)
-				ctx.beginPath();
-				ctx.roundRect(x, y, layout.barWidth, barHeight, layout.radius);
-				ctx.fill();
+				// A round-capped segment has the same pill outline without
+				// constructing a rounded rect for every bar. Batch like strokes.
+				if (muted !== isMinimalData || thickness !== diameter) {
+					if (muted !== undefined) ctx.stroke();
+					muted = isMinimalData;
+					thickness = diameter;
+					ctx.lineWidth = thickness;
+					ctx.strokeStyle = muted ? quiet : accent;
+					ctx.beginPath();
+				}
+				// Short floor bars can be wider than tall (Team Bridge).
+				const centerX = (i + 0.5) * layout.slotWidth;
+				const dx = (layout.barWidth - diameter) / 2;
+				const dy = (barHeight - diameter) / 2;
+				ctx.moveTo(centerX - dx, centerY - dy);
+				ctx.lineTo(centerX + dx, centerY + dy);
 			}
+			if (muted !== undefined) ctx.stroke();
 		};
 
-		/*
-		 * Update loop: read the analyser's time-domain window, run it through the
-		 * level pipeline, and draw. The window's RMS is the loudness the bars
-		 * show - not the frequency average the old display used, whose value for
-		 * speech stayed near the floor whatever was said.
-		 */
-		const updateLoop = () => {
-			if (cancelled) {
-				return;
-			}
-			if (analyserRef.current && dataArrayRef.current) {
-				analyserRef.current.getFloatTimeDomainData(dataArrayRef.current);
-				let sum = 0;
-				const data = dataArrayRef.current;
-				for (let i = 0; i < data.length; i++) {
-					sum += data[i] * data[i];
+		const start = (analyser?: AnalyserNode) => {
+			// Float samples preserve quiet speech that byte quantization loses.
+			const data = analyser && new Float32Array(analyser.fftSize);
+			drawWaveform(0);
+			const update = (now: number) => {
+				if (cancelled) return;
+				origin ??= now;
+				const position = ((now - origin) * AUDIO_LEVEL_TICKS_PER_SECOND) / 1000;
+				const slot = Math.floor(position);
+				const elapsed = slot - tick;
+				const size = layoutConfigRef.current.bufferCapacity + 1;
+				const previousLive = levels[levels.length - 1];
+				if (levels.length !== size) {
+					const retained = sliceNewestSamples(levels, size);
+					levels = [...Array(size - retained.length).fill(0), ...retained];
 				}
-				const rms = data.length ? Math.sqrt(sum / data.length) : 0;
-				frameCountRef.current += 1;
-				// The pipeline advances one bar per PUSH, not per frame: its decay
-				// and release are per-tick rates, and a per-frame advance would
-				// make them drift with the display's refresh rate.
-				if (frameCountRef.current > FRAMES_TO_SKIP) {
-					const step = advanceAudioLevel(levelStateRef.current, rms);
-					levelStateRef.current = step.state;
-					levelsRef.current.shift();
-					levelsRef.current.push(step.level);
-					frameCountRef.current = 0;
-					drawWaveform();
+				if (elapsed > 0) {
+					// Commit the peak just once. A suspended rAF can skip many
+					// slots; leave those empty in one bounded buffer operation.
+					levels.copyWithin(0, elapsed);
+					levels.fill(0, Math.max(0, size - elapsed));
+					committed = preview;
+					skipped = elapsed - 1;
+					peak = 0;
+					tick = slot;
 				}
-			}
-			animationFrameRef.current = requestAnimationFrame(updateLoop);
+
+				if (analyser && data) {
+					analyser.getFloatTimeDomainData(data);
+					let sum = 0;
+					for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+					const rms =
+						data.length && Number.isFinite(sum)
+							? Math.sqrt(sum / data.length)
+							: 0;
+					if (elapsed > 0 || rms > peak) {
+						peak = rms;
+						// Preview from the same completed state for the entire slot.
+						// Faster refresh must not speed up release or gain.
+						preview = advanceAudioLevel(committed, peak, skipped).state;
+						levels[size - 1] = preview.shown;
+					}
+				} else if (elapsed > 0) {
+					// The fallback is decorative, not an amplitude to normalize.
+					levels[size - 1] = 0.15 + Math.random() * 0.75;
+				}
+				// Pick the refresh nearest the next motion step. A hard deadline
+				// makes tiny rAF jitter alternate 1- and 3-frame gaps at 120 Hz.
+				const due = now + (now - lastFrame) / 2 >= nextPaint;
+				lastFrame = now;
+				const live = levels[size - 1];
+				// Even at rest, re-check theme and geometry once per history tick.
+				if (
+					elapsed > 0 ||
+					live > previousLive ||
+					(due && live > 0 && !reducedMotion?.matches)
+				) {
+					drawWaveform(reducedMotion?.matches ? 1 : position - slot);
+					nextPaint = now + HISTORY_FRAME_MS;
+				}
+				animationFrame = requestAnimationFrame(update);
+			};
+			animationFrame = requestAnimationFrame(update);
 		};
 
 		// The take already owns the microphone. Meter those exact samples without
@@ -337,12 +382,7 @@ export const AudioRecordingWaveform = ({
 				if (cancelled) {
 					return;
 				}
-				analyserRef.current = analyser;
-				dataArrayRef.current = new Float32Array(analyser.fftSize);
-				// Paint the muted baseline immediately on frame 0 so the strip never
-				// flashes blank while waiting for the first throttled push.
-				drawWaveform();
-				updateLoop();
+				start(analyser);
 			},
 			onError: (error) => {
 				if (cancelled) {
@@ -352,39 +392,16 @@ export const AudioRecordingWaveform = ({
 					"Could not access microphone for waveform visualization:",
 					error,
 				);
-				drawWaveform();
-				// Fallback to a random animation. Deliberately NOT through the level
-				// pipeline: it is fed a made-up band rather than an amplitude, and
-				// normalizing a random walk would just pin it to the lane's top.
-				const randomLoop = () => {
-					if (cancelled) {
-						return;
-					}
-					const randLevel = 0.15 + Math.random() * 0.75;
-					frameCountRef.current += 1;
-					if (frameCountRef.current > FRAMES_TO_SKIP) {
-						levelsRef.current.shift();
-						levelsRef.current.push(randLevel);
-						frameCountRef.current = 0;
-						drawWaveform();
-					}
-					animationFrameRef.current = requestAnimationFrame(randomLoop);
-				};
-				randomLoop();
+				start();
 			},
 		});
 
 		return () => {
 			cancelled = true;
-			if (animationFrameRef.current !== undefined) {
-				cancelAnimationFrame(animationFrameRef.current);
-				animationFrameRef.current = undefined;
-			}
-			analyserRef.current = null;
-			dataArrayRef.current = null;
+			cancelAnimationFrame(animationFrame);
 			session.stop();
 		};
-	}, [isRecording, stream, resolvedCapacity]);
+	}, [isRecording, stream]);
 
 	return <canvas ref={canvasRef} className={className} />;
 };

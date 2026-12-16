@@ -35,10 +35,12 @@
  *   the lane's ceiling, and the tallest bars keep their rounded ends clear of
  *   the canvas edge.
  *
- * The decay and release rates are per TICK, tuned for the ~15 Hz the
- * component pushes at; the component's `FRAMES_TO_SKIP` is the one place that
- * decides the rate.
+ * Decay and release are per history tick, not per screen refresh. Previewing a
+ * slot's peak uses the last completed tick's state until that slot closes.
  */
+
+/** The history timebase the per-tick reference decay and release are tuned to. */
+export const AUDIO_LEVEL_TICKS_PER_SECOND = 15;
 
 /** Below this raw RMS the input reads as room tone rather than speech. */
 export const AUDIO_NOISE_FLOOR = 0.015;
@@ -77,24 +79,27 @@ export type AudioLevelStep = {
 
 /**
  * One tick of the pipeline: the raw amplitude (0..1) in, the level the bar is
- * drawn at (0..1) and the next state out. Pure: same state and raw, same step.
+ * drawn at (0..1) and the next state out. After a suspended animation loop,
+ * age unsampled ticks as silence in one step, never replay the newest sample.
  */
 export const advanceAudioLevel = (
 	state: AudioLevelState,
 	raw: number,
+	skippedTicks = 0,
 ): AudioLevelStep => {
 	const amplitude = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
 	const gated = Math.max(0, amplitude - AUDIO_NOISE_FLOOR);
 	const reference = Math.max(
 		gated,
-		state.reference * AUDIO_REFERENCE_DECAY,
+		state.reference * AUDIO_REFERENCE_DECAY ** (skippedTicks + 1),
 		AUDIO_REFERENCE_FLOOR,
 	);
 	const gain = gated / (reference * AUDIO_HEADROOM);
 	const curved = Math.min(1, gain ** AUDIO_LEVEL_GAMMA);
+	const previous = state.shown * (1 - AUDIO_RELEASE) ** skippedTicks;
 	const shown =
-		curved >= state.shown
+		curved >= previous
 			? curved
-			: state.shown + (curved - state.shown) * AUDIO_RELEASE;
+			: previous + (curved - previous) * AUDIO_RELEASE;
 	return { state: { reference, shown }, level: shown };
 };
