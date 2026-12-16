@@ -385,6 +385,8 @@ const bundle = await build({
 			} from "./src/renderer/src/shared/hooks/use-message-input";
 			export { resolvePushToTalkBinding, isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { useAsideStore } from "./src/renderer/src/shared/store/aside-store";
+			export { COMPOSER_ASK_DIGIT_HOLD_ATTR } from "./src/renderer/src/features/chat/ask-digit-hold";
 			export { useCanonicalSessionsStore, paneDraftKey, admitChatDraft, SEND_FAILURE_COPY } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { paintPendingSend, __registerEchoTarget, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export {
@@ -446,6 +448,8 @@ const {
 	t,
 	resolvePushToTalkBinding,
 	useConversationInputStore,
+	useAsideStore,
+	COMPOSER_ASK_DIGIT_HOLD_ATTR,
 	useCanonicalSessionsStore,
 	dictatedSends,
 	useDictatedSendStore,
@@ -6266,4 +6270,97 @@ test("Retry re-sends the SAME bytes, and the second answer lands them (transient
 	await frame.unmount();
 	transcription.restore();
 	mic.next = null;
+});
+
+test("MessageInput sets COMPOSER_ASK_DIGIT_HOLD_ATTR during non-ordinary composition modes and clears it when idle", async () => {
+	useConversationInputStore.setState(RESET);
+	useAsideStore.setState({ streams: {}, attached: {} });
+	mic.calls = 0;
+	mic.next = async () => fakeStream();
+	const frame = await mountReplyFixture(async () => true);
+	try {
+		const field = frame.textarea();
+		assert.equal(
+			field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR),
+			false,
+			"ordinary idle empty composer does not hold AskBar digit shortcuts",
+		);
+
+		// 1. Staged attachment holds even with empty textarea value.
+		await act(async () => {
+			useConversationInputStore
+				.getState()
+				.addAttachment(A, { id: "att-1", path: "/tmp/demo.png" });
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await act(async () => {
+			useConversationInputStore.getState().clearAttachments(A);
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+
+		// 2. Staged quoted reply holds even with empty textarea value.
+		await act(async () => {
+			useConversationInputStore
+				.getState()
+				.addReply(A, { id: "rep-1", text: "quoted line" });
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await act(async () => {
+			useConversationInputStore.getState().clearReplies(A);
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+
+		// 3. IME compositionstart / compositionend toggles hold.
+		await act(async () => {
+			field.dispatchEvent(
+				new window.Event("compositionstart", { bubbles: true }),
+			);
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await act(async () => {
+			field.dispatchEvent(
+				new window.Event("compositionend", { bubbles: true }),
+			);
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+
+		// 4. Attached `/btw` aside holds even with empty textarea value.
+		await frame.rerender({ asideSessionId: A });
+		await act(async () => {
+			useAsideStore.getState().attachAside(A);
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await act(async () => {
+			useAsideStore.setState({ streams: {}, attached: {} });
+		});
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+
+		// 5. Active inline reply holds even when its editor text is cleared to empty.
+		await frame.click(inlinePrompt);
+		await editField(field, "");
+		assert.equal(field.value, "");
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await frame.press("Escape");
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+
+		// 6. Active dictation recording holds while recording and clears when cancelled.
+		await startTake(frame);
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), true);
+		await act(async () => {
+			window.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await settle();
+		assert.equal(field.hasAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR), false);
+	} finally {
+		useConversationInputStore.setState(RESET);
+		useAsideStore.setState({ streams: {}, attached: {} });
+		await frame.unmount();
+		mic.next = null;
+	}
 });
