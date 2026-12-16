@@ -117,6 +117,29 @@ import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
  */
 export const ANCHOR_HOLD_MS = 1200;
 
+function isAnchorHeader(row: HTMLElement) {
+	return (
+		row.hasAttribute("data-lo-layout-anchor") ||
+		row.hasAttribute("data-run-ids")
+	);
+}
+
+// Select and remeasure the same *point*. A turn's trigger can sit below its
+// avatar inside the slot. Comparing the trigger to the shell manufactures that
+// inset as drift on every recut, even with no change to the transcript.
+function measureRow(row: HTMLElement) {
+	const header = isAnchorHeader(row);
+	// A header owns only its trigger, not its entire expanded body. Otherwise
+	// a late diff above a visible child would hold the offscreen parent.
+	const target = header
+		? (row.querySelector<HTMLElement>("button[aria-expanded]") ?? row)
+		: row;
+	return {
+		point: header ? "header" : "record",
+		rect: target.getBoundingClientRect(),
+	} as const;
+}
+
 type ScrollPosition = { fromTail: number; range: number };
 
 // Only a held reader can claim layout motion. Shrink must make the previous
@@ -794,16 +817,6 @@ export function useScrollPaging({
 		const rows = el.querySelectorAll<HTMLElement>(
 			"[data-record-id], [data-lo-layout-anchor]",
 		);
-		const measureRow = (row: HTMLElement) => {
-			// A header marker owns only its trigger, not its entire expanded body.
-			// Otherwise a late diff/image ABOVE the visible child would hold the
-			// offscreen parent instead of the reader's actual record.
-			const point =
-				row.dataset.loLayoutAnchor || row.hasAttribute("data-run-ids")
-					? (row.querySelector<HTMLElement>("button[aria-expanded]") ?? row)
-					: row;
-			return point.getBoundingClientRect();
-		};
 		let start = 0;
 		if (rows.length > 8) {
 			// Rows inside the normal-flow transcript column are vertically monotonic;
@@ -812,14 +825,14 @@ export function useScrollPaging({
 			let hi = rows.length;
 			while (lo < hi) {
 				const mid = (lo + hi) >>> 1;
-				if (measureRow(rows[mid]).bottom <= top) lo = mid + 1;
+				if (measureRow(rows[mid]).rect.bottom <= top) lo = mid + 1;
 				else hi = mid;
 			}
 			start = lo;
 		}
 		for (let i = start; i < rows.length; i += 1) {
 			const row = rows[i];
-			const rect = measureRow(row);
+			const { rect, point } = measureRow(row);
 			// The first row whose BOTTOM is still below the viewport top: the row
 			// the reader is actually looking at, including one scrolled halfway off.
 			// A large step can land entirely inside a spacer before the window's
@@ -844,6 +857,7 @@ export function useScrollPaging({
 				if (!id) continue;
 				return {
 					id,
+					point,
 					viewportOffset: rect.top - top,
 					extent: el.scrollHeight,
 				};
@@ -865,7 +879,7 @@ export function useScrollPaging({
 	 * mounts nothing new above the window) moved it 24px.
 	 */
 	const measureHeld = useCallback(
-		(id: string): AnchorSample | null => {
+		(id: string, point?: AnchorSample["point"]): AnchorSample | null => {
 			const el = containerRef.current;
 			if (!el) return null;
 			// Guard `CSS.escape` for minimal/JSDOM hosts where global `CSS` is absent.
@@ -874,7 +888,14 @@ export function useScrollPaging({
 			let row: HTMLElement | null = null;
 			if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
 				const escapedId = CSS.escape(id);
-				row = el.querySelector<HTMLElement>(
+				// The first expanded child can share its id with both the summary
+				// and the slot. Prefer the actual record if we sampled that child;
+				// fall back to the surviving header only when it has folded away.
+				if (point === "record")
+					row = el.querySelector<HTMLElement>(
+						`[data-record-id="${escapedId}"]:not([data-run-ids]), [data-ask-request-id="${escapedId}"]`,
+					);
+				row ??= el.querySelector<HTMLElement>(
 					`[data-record-id="${escapedId}"], [data-lo-layout-anchor="${escapedId}"], [data-ask-request-id="${escapedId}"]`,
 				);
 			} else {
@@ -887,16 +908,20 @@ export function useScrollPaging({
 						candidate.dataset.loLayoutAnchor === id ||
 						candidate.dataset.askRequestId === id
 					) {
-						row = candidate;
-						break;
+						if (point !== "record" || !isAnchorHeader(candidate)) {
+							row = candidate;
+							break;
+						}
+						row ??= candidate;
 					}
 				}
 			}
 			if (!row) return null;
+			const measured = measureRow(row);
 			return {
 				id,
-				viewportOffset:
-					row.getBoundingClientRect().top - el.getBoundingClientRect().top,
+				point: measured.point,
+				viewportOffset: measured.rect.top - el.getBoundingClientRect().top,
 				extent: el.scrollHeight,
 			};
 		},
@@ -1075,7 +1100,7 @@ export function useScrollPaging({
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
 			return;
 		}
-		const after = measureHeld(held.id);
+		const after = measureHeld(held.id, held.point);
 		if (
 			shift === "translation" &&
 			after?.viewportOffset !== held.viewportOffset
@@ -1180,12 +1205,13 @@ export function useScrollPaging({
 								el.scrollTop >= 0
 							)
 								return;
-							const after = measureHeld(sample.id);
-							if (!after || after.extent <= sample.extent) return;
+							const after = measureHeld(sample.id, sample.point);
+							if (!after) return;
 							const growth = after.extent - sample.extent;
 							const drift = after.viewportOffset - sample.viewportOffset;
 							const current = el.scrollTop;
 							if (prepend) {
+								if (growth <= 0) return;
 								// A new key may have moved again during commit. Undo only the
 								// added range, never that real step. Require an impossible trip
 								// across the entire old range, a translated point inside it and
@@ -1232,15 +1258,33 @@ export function useScrollPaging({
 									Math.abs(drift + current - scrollTop) > 1
 								)
 									return;
-							} else if (current !== scrollTop || drift >= 0) return;
+							} else {
+								// This sample already includes the reader's latest step. At
+								// unchanged scrollTop only layout moved the keyed point. A
+								// recut above can outweigh a wrap below, or a send minimum
+								// can absorb both. Neither the sign nor the net range tells
+								// us the displacement. Yield to any newer native offset.
+								if (
+									current !== scrollTop ||
+									after.point !== sample.point ||
+									drift === 0
+								)
+									return;
+							}
 							// Credit a real step even when the browser coalesces its scroll
 							// event with this write. Never report the layout delta as input.
 							const nativeTop = prepend ? current + growth : scrollTop;
 							const step = motion ? -nativeTop - motion.fromTail : 0;
-							writeLayout(prepend ? growth : drift);
+							writeLayout(prepend ? growth : drift, !prepend);
 							if (prepend && motion?.source === "key")
 								motion.correctedOrigin = true;
-							if (!prepend) travel.current.fromTail += current - el.scrollTop;
+							if (!prepend) {
+								// A rounded-away layout write never rebased the offset. The
+								// next scroll still includes the step; don't count it twice.
+								const written = el.scrollTop;
+								if (written === current) return;
+								travel.current.fromTail += current - written;
+							}
 							if (motion && step !== 0) {
 								motion.pendingStep = (motion.pendingStep ?? 0) + step;
 								anchor.current.sample = null;
@@ -1755,7 +1799,9 @@ export function useScrollPaging({
 						 */
 						const el = containerRef.current;
 						const anchorAfter =
-							anchorBefore === null ? null : measureHeld(anchorBefore.id);
+							anchorBefore === null
+								? null
+								: measureHeld(anchorBefore.id, anchorBefore.point);
 						state.current = settle(
 							noteSettled(state.current, {
 								hiddenRowsAfter: after,
@@ -2405,7 +2451,7 @@ export function useScrollPaging({
 				const shift = held && !step && rangeShift(motion, range, fromTail);
 				let stationary = shift === "clamp" || shift === "wall";
 				if (shift === "translation" && held) {
-					const after = measureHeld(held.id);
+					const after = measureHeld(held.id, held.point);
 					if (after) {
 						// With rounded growth the visible residual can even point
 						// the other way. Don't infer a drag against the row's travel.

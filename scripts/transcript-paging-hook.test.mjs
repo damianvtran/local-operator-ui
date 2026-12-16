@@ -947,6 +947,120 @@ test("a witnessed browser translation cannot hide a second layout before scroll 
 	}
 });
 
+test("window commits follow the selected disclosure point, not the enclosing slot", async (t) => {
+	for (const expanded of [false, true]) {
+		await t.test(expanded ? "first child" : "turn head", (t) => {
+			const hook = mountHook({ ...START_OPTIONS, scrollHeight: 6000 });
+			t.after(hook.close);
+			// A marked TurnSummary follows the avatar inside the entry shell.
+			// When open, its first rendered record can carry the very same id.
+			const summary = hook.scroller.querySelector("[data-record-id]");
+			const slot = document.createElement("div");
+			slot.dataset.loLayoutAnchor = summary.dataset.recordId;
+			summary.replaceWith(slot);
+			slot.append(summary);
+			summary.dataset.runIds = summary.dataset.recordId;
+			const button = document.createElement("button");
+			button.setAttribute("aria-expanded", String(expanded));
+			summary.append(button);
+			const child = document.createElement("div");
+			child.dataset.recordId = summary.dataset.recordId;
+			if (expanded) summary.append(child);
+			let below = 0;
+			let inside = 0;
+			const rect = (inset, height) => {
+				const top = (expanded ? -50 : 40) + inset - hook.scrollTop - below;
+				return { top, bottom: top + height };
+			};
+			slot.getBoundingClientRect = () => rect(0, expanded ? 400 : 54);
+			summary.getBoundingClientRect = () => rect(24, expanded ? 376 : 30);
+			button.getBoundingClientRect = () => rect(24, 30);
+			child.getBoundingClientRect = () => rect(60 + inside, 340);
+			const y = () => (expanded ? child : button).getBoundingClientRect().top;
+			for (const step of [12, 8, -5, 4]) {
+				const before = y();
+				hook.readerInput(-step);
+				reach(hook, hook.scrollTop - step);
+				hook.emitInput("scrollend");
+				hook.layout.begin();
+				hook.layout.commit();
+				assert.equal(y() - before, step, "recut preserves the exact step");
+			}
+			assert.deepEqual(hook.writes, []);
+			const landed = y();
+			// A later layout really does move this point; keep the standing hold.
+			below = 22;
+			if (expanded) inside = 16;
+			hook.setScrollHeight(6022);
+			hook.triggerResize();
+			assert.equal(y(), landed);
+		});
+	}
+});
+
+test("a recut and reflow in the same commit preserve each wheel step, not the net extent", (t) => {
+	const { hook, top, growAbove } = mountReverseReader(t, 6000, -5100);
+	// A cold spacer above the reader shrinks by more than a wrap below.
+	// At a fixed send minimum, the same redistribution changes no extent.
+	for (const [step, above, below, anchored] of [
+		[17, -30, 22, false],
+		[12, -18, 18, false],
+		[-5, 0, -22, false],
+		[9, -4, 22, true],
+	]) {
+		const before = top();
+		hook.readerInput(-step);
+		hook.setScrollTop(hook.scrollTop - step);
+		// Both orderings occur: a recut from scroll, or a stream commit
+		// ahead of delivery, including a reversal with a queued own-write.
+		if (step > 0) hook.scrollEvent();
+		const mutation = hook.layout.captureMutation(false);
+		hook.layout.begin();
+		growAbove(above);
+		hook.setScrollHeight(hook.scroller.scrollHeight + below);
+		if (anchored) hook.setScrollTop(hook.scrollTop - below);
+		hook.bumpRowCount(0);
+		mutation?.commit();
+		hook.layout.commit();
+		if (step < 0) hook.scrollEvent();
+		assert.equal(top() - before, step, `travel with ${above + below}px net`);
+	}
+	// A new offset between render and commit, even without another wheel
+	// event, invalidates the correction. Don't undo a coalesced reversal.
+	const before = top();
+	hook.readerInput(-6);
+	reach(hook, hook.scrollTop - 6);
+	const interrupted = hook.layout.captureMutation(false);
+	growAbove(-2);
+	hook.setScrollTop(hook.scrollTop + 4);
+	interrupted.commit();
+	assert.equal(top() - before, 2);
+	assert.deepEqual(hook.writes, [-5139, -5169, -5142]);
+});
+
+test("a rounded-away recut does not double-credit a step before a reversal", (t) => {
+	const hook = mountHook({ ...START_OPTIONS, applyScrollTop: roundToPixel });
+	t.after(hook.close);
+	hook.readerInput(-4);
+	hook.setScrollTop(-54);
+	hook.setRowTop(124);
+	for (const y of [124.25, 124.5]) {
+		const recut = hook.layout.captureMutation(false);
+		hook.setRowTop(y);
+		recut.commit();
+		assert.equal(hook.scrollTop, -54);
+	}
+	// The first scroll event covers both the 4px and its reversal. Neither
+	// rounded write actually rebased the offset; there is no residual trip.
+	hook.setRowTop(120.5);
+	reach(hook, -50);
+	hook.layout.begin();
+	hook.setRowTop(132.5);
+	hook.layout.commit();
+	assert.equal(hook.scrollTop, -38, "the stationary row still gets its hold");
+	assert.deepEqual(hook.writes, [-53.75, -38], "reuse the witnessed no-op");
+});
+
 test("a second wheel cannot hide undelivered travel from a stream wrap", (t) => {
 	const hook = mountHook({
 		...START_OPTIONS,

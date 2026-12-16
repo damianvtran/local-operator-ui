@@ -1676,6 +1676,8 @@ export const isExhausted = (state: PagingState): boolean =>
  */
 export type AnchorSample = {
 	id: string;
+	/** A disclosure and the first record inside it can share a backend id. */
+	point?: "header" | "record";
 	viewportOffset: number;
 	extent: number;
 };
