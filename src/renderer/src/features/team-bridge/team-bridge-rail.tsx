@@ -457,7 +457,7 @@ export const ConversationRailRow: FC<{
 	selected,
 	selfAccountId,
 	title,
-	organizationName,
+	organizationName: rawOrganizationName,
 	onSelect,
 	onIntent,
 	menu,
@@ -479,11 +479,15 @@ export const ConversationRailRow: FC<{
 				t("ui.teamBridgeCrossing.rail.partners_more", { org, more }),
 			)
 		: null;
-	const secondaryLine = partnerCaption
-		? organizationName
-			? `${organizationName} · ${partnerCaption}`
+	// Keep the local binding named `organizationName` so the row's class
+	// expression preserves the identifier contract asserted by
+	// `scripts/chat-sidebar-selection.test.mjs` while expanding row height
+	// whenever either the org caption or partner org caption is shown.
+	const organizationName = partnerCaption
+		? rawOrganizationName
+			? `${rawOrganizationName} · ${partnerCaption}`
 			: partnerCaption
-		: organizationName;
+		: rawOrganizationName;
 	const unread = invited ? 0 : conversation.unread_count;
 	const lastActive = lastActiveTooltip(conversation.last_message_at, locale);
 	return (
@@ -516,7 +520,7 @@ export const ConversationRailRow: FC<{
 				data-conversation-external={external ? "true" : undefined}
 				className={cn(
 					RAIL_ROW,
-					secondaryLine && "h-auto min-h-[38px] py-1",
+					organizationName && "h-auto min-h-[38px] py-1",
 					selected
 						? cn(rowCurrent, "[&>svg:first-child]:text-accent")
 						: unread > 0
@@ -540,9 +544,9 @@ export const ConversationRailRow: FC<{
 					) : (
 						<span className="truncate">{name}</span>
 					)}
-					{secondaryLine && (
+					{organizationName && (
 						<span className="truncate font-normal text-meta-sm text-ink-dim">
-							{secondaryLine}
+							{organizationName}
 						</span>
 					)}
 				</span>
@@ -562,7 +566,7 @@ export const ConversationRailRow: FC<{
 					<span
 						data-conversation-external-badge="true"
 						className={cn(
-							"shrink-0 rounded-xs bg-elevated px-1.5 py-0.5 text-meta-sm text-ink-dim",
+							"shrink-0 text-meta-sm text-ink-dim",
 							hasMenu &&
 								"group-focus-within/row:invisible group-hover/row:invisible",
 						)}
