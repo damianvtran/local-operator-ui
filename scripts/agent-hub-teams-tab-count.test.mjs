@@ -9,7 +9,7 @@
  *
  * 1. THE PUBLIC COUNT IS `total_records`, NOT THE ROWS ON SCREEN. The public
  *    team catalogue is paginated, so a page of three rows under a catalogue of
- *    nine must not paint "3". The same total must appear on the library's own
+ *    sixteen must not paint "3". The same total must appear on the library's own
  *    count line, because two observers of one query disagreeing about the
  *    number is the defect this surface exists to prevent.
  *
@@ -323,10 +323,8 @@ const mountPage = async ({
 		const url = new URL(String(input));
 		if (url.pathname === "/v1/teams") {
 			const page = Number(url.searchParams.get("page") ?? 1);
-			publicTeamReads.push({
-				page,
-				perPage: Number(url.searchParams.get("per_page") ?? 12),
-			});
+			const perPage = Number(url.searchParams.get("per_page"));
+			publicTeamReads.push({ page, perPage });
 			if (failPublicTeams) {
 				return jsonResponse(500, { detail: "The catalogue is unavailable." });
 			}
@@ -334,10 +332,9 @@ const mountPage = async ({
 				msg: "Teams listed successfully",
 				result: {
 					page,
-					per_page: 12,
-					// Deliberately NOT the number of rows below: the page holds a
-					// short page while the catalogue's total says nine.
-					total_pages: Math.max(1, Math.ceil(publicTotal / 12)),
+					per_page: perPage,
+					// The short page deliberately holds fewer rows than the total.
+					total_pages: Math.max(1, Math.ceil(publicTotal / perPage)),
 					total_records: publicTotal,
 					records: rows(publicPageRows),
 				},
@@ -596,13 +593,13 @@ const text = (dom) => dom.window.document.body.textContent ?? "";
  * callback is what `useTopLevelRegex` reports, and hoisting changes nothing
  * about what is asserted.
  */
-const NINE_TEAMS = /9 teams in the public hub/;
+const SIXTEEN_TEAMS = /16 teams in the public hub/;
 
 test("the public Teams tab counts total_records, not the page's rows", async () => {
-	const mounted = await mountPage({ publicTotal: 9, publicPageRows: 3 });
+	const mounted = await mountPage({ publicTotal: 16, publicPageRows: 3 });
 	try {
 		await settle(
-			() => tabCount(mounted.dom, "teams") === "9",
+			() => tabCount(mounted.dom, "teams") === "16",
 			"the tab carries the catalogue's total",
 		);
 		assert.equal(
@@ -625,13 +622,13 @@ test("the public Teams tab counts total_records, not the page's rows", async () 
 		);
 		assert.deepEqual(
 			mounted.publicTeamReads[0],
-			{ page: 1, perPage: 12 },
+			{ page: 1, perPage: 100 },
 			"and it observes the library's own page 1",
 		);
 
 		await click(mounted.dom, tab(mounted.dom, "teams"));
 		await settle(
-			() => NINE_TEAMS.test(text(mounted.dom)),
+			() => SIXTEEN_TEAMS.test(text(mounted.dom)),
 			"the library's own count line states the same total",
 		);
 		assert.equal(
@@ -675,7 +672,7 @@ test("the public Teams tab counts total_records, not the page's rows", async () 
 		);
 		assert.deepEqual(
 			entries[0].queryKey,
-			["public-teams", "list", { page: 1, perPage: 12 }],
+			["public-teams", "list", { page: 1, perPage: 100 }],
 			"under the key the library's first page registers",
 		);
 	} finally {
@@ -912,7 +909,7 @@ test("a failed catalogue read leaves the tab blank, not zero", async () => {
 				mounted.queryClient.getQueryState([
 					"public-teams",
 					"list",
-					{ page: 1, perPage: 12 },
+					{ page: 1, perPage: 100 },
 				])?.status === "error",
 			"the public catalogue really failed (its one retry included)",
 		);
