@@ -86,10 +86,13 @@ function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 	);
 }
 
-function CostSummary({ cost }: { cost: SessionCost }) {
-	const { channels } = cost;
+function CostSummary({ cost }: Pick<Props, "cost">) {
+	const draft = "takes" in cost;
+	const channels = draft ? undefined : cost.channels;
 	const unpriced = cost.text.startsWith(UNPRICEABLE_TEXT);
-	const { funding: sources = [], toolsAmount } = channels ?? {};
+	const { funding: sources = [], toolsAmount } = draft
+		? cost
+		: (channels ?? {});
 	const mixed = sources.length > 1;
 	return (
 		<>
@@ -112,7 +115,7 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 					)}
 				</p>
 			)}
-			{mixed && (
+			{mixed && sources.every(({ micro }) => Number.isSafeInteger(micro)) && (
 				// Weight the same validated rows as the legend by exact micro-USD,
 				// not rounded strings. No minimum width that exaggerates tiny shares.
 				<div aria-hidden="true" className="flex h-1 shrink-0">
@@ -155,21 +158,21 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 					</div>
 				);
 			})}
-			{!sources.length && !unpriced && cost.total !== 0 && (
+			{!draft && !sources.length && !unpriced && cost.total !== 0 && (
 				<p className="text-ink-muted">
 					{t("ui.chat.session_spend.popup.unknown")}
 				</p>
 			)}
 			{/* A recovered tool record can predate the tracking marker. Never
 			    call a reading with that subtotal model-only. */}
-			{!channels?.tracked && toolsAmount === undefined && (
+			{!draft && !channels?.tracked && toolsAmount === undefined && (
 				<p className="text-meta text-ink-muted">
 					{t("ui.chat.session_spend.popup.models_only")}
 				</p>
 			)}
 			{(unpriced
 				? toolsAmount !== null
-				: cost.isFloor || cost.knowledge === "unknown") && (
+				: cost.isFloor || (!draft && cost.knowledge === "unknown")) && (
 				<p className="text-meta text-ink-muted">
 					{unpriced
 						? t("ui.chat.session_spend.popup.unpriced")
@@ -182,13 +185,12 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 
 type DictationCost = NonNullable<ReturnType<typeof dictationCost>>;
 
-function DictationContents({ cost }: { cost: DictationCost }) {
+function DictationDetails({ cost }: { cost: DictationCost }) {
 	return (
-		<>
-			<div className={cn(row, "font-medium")}>
-				<span>{t("ui.chat.session_spend.dictation.title")}</span>
-				<bdi className={money}>{cost.text}</bdi>
-			</div>
+		<section className="flex flex-col gap-2">
+			<h3 className="font-medium text-ink">
+				{t("ui.chat.session_spend.dictation.title")}
+			</h3>
 			{cost.takes.map((take) => {
 				const covered = take.funding === "subscription";
 				const amount =
@@ -230,7 +232,7 @@ function DictationContents({ cost }: { cost: DictationCost }) {
 					</div>
 				);
 			})}
-		</>
+		</section>
 	);
 }
 
@@ -245,8 +247,8 @@ function CostContents({
 	cost,
 	heldNote,
 	action,
-}: { cost: SessionCost; heldNote?: string; action: ReactNode }) {
-	const { channels } = cost;
+}: { cost: Props["cost"]; heldNote?: string; action: ReactNode }) {
+	const channels = "takes" in cost ? undefined : cost.channels;
 	const { byAgent = [], bySource } = channels?.breakdown ?? {};
 	const child = channels && childAmount(channels);
 	const agents =
@@ -256,7 +258,12 @@ function CostContents({
 					{ name: t("ui.chat.overview.section.subagents"), amount: child },
 				]
 			: byAgent;
-	const hasDetails = agents.length || bySource?.length || channels?.rows.length;
+	const hasDetails = Boolean(
+		"takes" in cost ||
+			agents.length ||
+			bySource?.length ||
+			channels?.rows.length,
+	);
 
 	const [expanded, setExpanded] = useState(false);
 	const scroll = useRef<HTMLDivElement>(null);
@@ -281,9 +288,10 @@ function CostContents({
 			>
 				<CostSummary cost={cost} />
 				{heldNote && <p className="text-ink-muted text-meta">{heldNote}</p>}
-				{expanded && (
+				{expanded && hasDetails && (
 					<div ref={details} className="flex flex-col gap-2 text-meta">
 						<div aria-hidden="true" className="divider-inset h-px" />
+						{"takes" in cost && <DictationDetails cost={cost} />}
 						<DetailGroup
 							title={t("ui.chat.session_spend.popup.agents")}
 							rows={agents}
@@ -407,14 +415,9 @@ export function SessionCostPopover({
 		>
 			<PopoverTrigger
 				ref={trigger}
-				aria-label={t(
-					"takes" in cost
-						? "ui.chat.session_spend.dictation.trigger"
-						: "ui.chat.session_spend.popup.trigger",
-					{
-						amount: isolateLtr(cost.text),
-					},
-				)}
+				aria-label={t("ui.chat.session_spend.popup.trigger", {
+					amount: isolateLtr(cost.text),
+				})}
 				className={className}
 				onPointerEnter={enter}
 				onPointerLeave={leave}
@@ -433,11 +436,7 @@ export function SessionCostPopover({
 			</PopoverTrigger>
 			<PopoverContent
 				ref={panel}
-				aria-label={t(
-					"takes" in cost
-						? "ui.chat.session_spend.dictation.title"
-						: "ui.chat.session_spend.popup.title",
-				)}
+				aria-label={t("ui.chat.session_spend.popup.title")}
 				side="top"
 				sideOffset={0}
 				collisionPadding={8}
@@ -458,11 +457,7 @@ export function SessionCostPopover({
 				}}
 				className="flex max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 overflow-y-auto overscroll-contain p-3 [overflow-wrap:anywhere]"
 			>
-				{"takes" in cost ? (
-					<DictationContents cost={cost} />
-				) : (
-					<CostContents cost={cost} heldNote={heldNote} action={action} />
-				)}
+				<CostContents cost={cost} heldNote={heldNote} action={action} />
 			</PopoverContent>
 		</Popover>
 	);

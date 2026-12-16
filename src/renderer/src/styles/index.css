@@ -4621,9 +4621,9 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	justify-content: flex-end;
 }
 
-/* With a draft receipt between cwd and context, let the directory elide
- * rather than squeezing the readings over the last digits of the price. */
-.composer-dock-dictation ~ .composer-dock-readings {
+/* Let the directory elide first. A draft's only spend record belongs
+ * beside the wheel even in a compact pane, until the session takes over. */
+.composer-dock-readings:has(.composer-dock-dictation) {
 	flex-shrink: 0;
 }
 
@@ -4639,12 +4639,11 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* Spend optional metadata first; model, attach and Send stay in the editor.
  * The directory's full path stays available in the trigger and its menu. */
 @container composer-dock (width <= 360px) {
-	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-duration,
-	.composer-dock-dictation
-		~ .composer-dock-readings
+	.composer-dock-readings:has(.composer-dock-dictation) .composer-dock-duration,
+	.composer-dock-readings:has(.composer-dock-dictation)
 		.composer-dock-context
 		> span.font-mono,
-	.composer-dock-cost {
+	.composer-dock-cost:not(.composer-dock-dictation) {
 		display: none;
 	}
 
@@ -4654,7 +4653,6 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 }
 
 @container composer-dock (width <= 240px) {
-	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-context,
 	.composer-dock-duration,
 	.composer-dock [data-lo-cwd-chip] > button > svg.lucide-chevron-down,
 	.composer-dock [data-composer-picker] > svg.lucide-chevron-down {
@@ -4684,6 +4682,37 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* At the pane floor the model can still be identified by its accessible
  * name and tooltip. Keep distinct buttons alongside the recording trio. */
 @container composer-dock (width <= 180px) {
+	/* At the 172px chat-column floor only 114px remain inside the dock.
+	 * Keep the folder and wheel apart, spending padding before digits. The
+	 * popover retains full precision even at enlarged text scales. */
+	.composer-dock-shelf:has(.composer-dock-dictation) {
+		padding-inline: 0;
+
+		& [data-lo-cwd-chip] {
+			flex: 0 0 calc(var(--spacing) * 6);
+		}
+
+		&
+			:is(
+				[data-lo-cwd-chip] > button,
+				.composer-dock-context,
+				.composer-dock-dictation
+			) {
+			padding-inline: 0;
+		}
+
+		& :is(.composer-dock-readings, .composer-dock-dictation) {
+			flex-shrink: 1;
+		}
+
+		& .composer-dock-dictation > bdi {
+			font-size: var(--text-meta-sm);
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
+
 	:is(.composer-dock-pickers, .composer-dock-picker-host)
 		> [data-composer-picker] {
 		flex: 0 1 auto;

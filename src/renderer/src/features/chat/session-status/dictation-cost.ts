@@ -2,6 +2,7 @@ import type { RadientTranscriptionResponseData } from "@shared/api/local-operato
 import { formatNumber, t } from "@shared/i18n";
 import {
 	FLOOR_MARK,
+	FUNDING_SOURCES,
 	type FundingSource,
 	UNPRICEABLE_TEXT,
 	microUsdText,
@@ -79,8 +80,7 @@ export function draftDictation(
 	};
 }
 
-export function dictationCost(takes: readonly DraftDictation[]) {
-	if (!takes.length) return null;
+function dictationTotal(takes: readonly DraftDictation[]) {
 	// Covered API-equivalent usage belongs beside its recording, never in
 	// the amount the user owes. Keep integer precision until the display edge.
 	const metered = takes.filter((item) => item.funding !== "subscription");
@@ -99,7 +99,30 @@ export function dictationCost(takes: readonly DraftDictation[]) {
 		: (partial && !total) || !Number.isSafeInteger(total)
 			? UNPRICEABLE_TEXT
 			: `${partial ? FLOOR_MARK : estimated ? "≈" : ""}${microUsdText(total, true)}`;
-	return { text, takes };
+	return { text, partial, metered: metered.length > 0 };
+}
+
+export function dictationCost(takes: readonly DraftDictation[]) {
+	if (!takes.length) return null;
+	const { text, partial, metered } = dictationTotal(takes);
+	// Share the session legend, but never turn a covered recording into a
+	// charge or guess a share of the bar for an unpriced take. API-equivalent
+	// amounts are weights only; the breakdown labels each one explicitly.
+	const funding = FUNDING_SOURCES.flatMap((source) => {
+		const group = takes.filter((take) => take.funding === source);
+		if (!group.length) return [];
+		const micro = group.some((take) => take.micro === null)
+			? undefined
+			: group.reduce((sum, take) => sum + (take.micro ?? 0), 0);
+		return [{ source, micro, amount: dictationTotal(group).text }];
+	});
+	return {
+		text,
+		takes,
+		funding,
+		isFloor: partial,
+		toolsAmount: !metered ? undefined : text === UNPRICEABLE_TEXT ? null : text,
+	};
 }
 
 // Protocol identifiers stay stable across locales; never derive funding
