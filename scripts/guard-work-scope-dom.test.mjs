@@ -763,7 +763,7 @@ test("Work sessions card renders empty and selected states, disclosure copy, 4 p
 	);
 	assert.equal(
 		q('[data-testid="guard-work-disclosure"]').textContent,
-		"Nothing is shared until a work session is finished and checked on this device. Temporary and private sessions never share. The local check excludes personal, mixed, and uncertain sessions, but can miss context.",
+		"Work session activity is shared only after a session is finished and checked on this device, except for any mistaken-block reports you've allowed agents to send. Making a session private stops further sharing. The local check excludes personal, mixed, and uncertain sessions, but can miss context.",
 	);
 
 	// Open Team Picker -> verify all 4 grouped sections & disabled other-org local team.
