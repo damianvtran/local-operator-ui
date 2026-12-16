@@ -114,6 +114,7 @@ for (const [key, value] of Object.entries({
 		 * userAgent crashed the whole file before a single mount (measured).
 		 */
 		userAgent: window.navigator.userAgent,
+		onLine: window.navigator.onLine,
 		mediaDevices: {
 			getUserMedia: (constraints) => {
 				mic.calls += 1;
@@ -368,7 +369,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
-			export { hasTranscriber, recordDictation, pendingDictationSession } from "./src/renderer/src/features/chat/use-chat-dictation";
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+			export { useChatDictation, hasTranscriber, recordDictation, pendingDictationSession } from "./src/renderer/src/features/chat/use-chat-dictation";
 			export { draftDictation, dictationCost, dictationName } from "./src/renderer/src/features/chat/session-status/dictation-cost";
 			export {
 				COMPOSER_PLACEHOLDER,
@@ -418,6 +420,9 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	QueryClient,
+	QueryClientProvider,
+	useChatDictation,
 	hasTranscriber,
 	pendingDictationSession,
 	recordDictation,
@@ -3442,6 +3447,11 @@ test("STT paths require a transcriber, and unpriced, estimated and covered takes
 	});
 	assert.equal(dictationCost([plan]).text, "Included");
 	assert.equal(dictationCost([plan, billed]).text, "$0.000341");
+	assert.equal(dictationCost([estimated, direct]).text, "$—");
+	assert.equal(
+		dictationCost([billed, plan, estimated, direct]).text,
+		"≥$0.000341",
+	);
 });
 
 test("New Chat: Insert transcript follows the tail once and prices the draft without a Send", async () => {
@@ -3499,14 +3509,7 @@ test("New Chat: Insert transcript follows the tail once and prices the draft wit
 			30,
 			"spend and layout changes do not steal the reader’s position",
 		);
-		const setter = Object.getOwnPropertyDescriptor(
-			window.HTMLTextAreaElement.prototype,
-			"value",
-		).set;
-		await act(async () => {
-			setter.call(field, "");
-			field.dispatchEvent(new window.Event("input", { bubbles: true }));
-		});
+		await editField(field, "");
 		assert.equal(
 			useCanonicalSessionsStore.getState().drafts[key].dictation,
 			undefined,
@@ -3537,6 +3540,131 @@ test("dictation across an earlier first Send follows creation, never a prewarm o
 		pendingDictationSession(key, new AbortController().signal),
 		undefined,
 	);
+});
+
+// The native setter bypasses React's value tracker, just like a keystroke.
+async function editField(field, value) {
+	const setter = Object.getOwnPropertyDescriptor(
+		window.HTMLTextAreaElement.prototype,
+		"value",
+	).set;
+	await act(async () => {
+		setter.call(field, value);
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+}
+
+for (const destination of [A, B]) {
+	test(`a delayed Insert follows its promoted draft, not another pane (${destination})`, async () => {
+		useConversationInputStore.setState(RESET);
+		resetDictatedSendsForTests();
+		mic.next = async () => fakeStream();
+		transcription.install([OK_TRANSCRIPT(speechResult.text)]);
+		const release = transcription.hold();
+		const state = useCanonicalSessionsStore.getState();
+		const key = state.stageDraft();
+		state.updateDraft(key, { pending: true });
+		const frame = await mountAt(key, {
+			chatDictation: {
+				available: true,
+				pendingSession: (signal) => pendingDictationSession(key, signal),
+			},
+		});
+		try {
+			const field = frame.textarea();
+			Object.defineProperty(field, "scrollHeight", {
+				configurable: true,
+				get: () => (field.value.length > 50 ? 1400 : 36),
+			});
+			await startTake(frame);
+			await act(async () => frame.record("Insert transcript").click());
+			await settle();
+			assert.equal(transcription.calls.length, 0);
+			state.updateDraft(key, { sessionId: A });
+			state.finishDraft(key, A);
+			await frame.rerender({
+				conversationId: destination,
+				chatDictation: { available: true, sessionId: destination },
+			});
+			assert.equal(transcription.calls[0].request.fields.session_id, A);
+			assert.equal(
+				frame.textarea(),
+				field,
+				"the same mount has changed identity",
+			);
+			const typed = "New text while processing";
+			await editField(field, typed);
+			await act(async () => release());
+			await settle();
+			const here = destination === A;
+			const expected = here
+				? `${typed} ${speechResult.text}`
+				: speechResult.text;
+			assert.equal(field.value, here ? expected : typed);
+			assert.equal(field.scrollTop, here ? 1400 : 0);
+			assert.equal(field.selectionEnd, field.value.length);
+			const box = useConversationInputStore.getState();
+			assert.equal(box.getCurrentInput(key), "");
+			assert.equal(box.getCurrentInput(A), expected);
+			if (!here) assert.equal(box.getCurrentInput(B), typed);
+		} finally {
+			release();
+			await frame.unmount();
+			transcription.restore();
+			mic.next = null;
+		}
+		const back = await mountAt(A);
+		try {
+			assert.ok(back.textarea().value.endsWith(speechResult.text));
+		} finally {
+			await back.unmount();
+		}
+	});
+}
+
+test("Edit after failed admission clears the promoted draft's takes, not the retry pin", async () => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	const id = "444444444444";
+	state.updateDraft(key, {
+		sessionId: id,
+		submittedText: speechResult.text,
+		submittedSttReceiptIds: [speechResult.stt_receipt_id],
+		admissionAttempted: false,
+		dictation: [draftDictation(speechResult)],
+	});
+	useConversationInputStore.getState().returnPayload(id, {
+		text: speechResult.text,
+		attachments: [],
+		replies: [],
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	function Editor(props) {
+		const chatDictation = useChatDictation(id, id, true, RECORDING_PROBE);
+		return h(MessageInput, { ...props, chatDictation });
+	}
+	const frame = await mountAt(id, {
+		component: (props) => h(QueryClientProvider, { client }, h(Editor, props)),
+	});
+	try {
+		const cost = () =>
+			frame.container.querySelector('[aria-label^="Dictation cost"]');
+		assert.ok(cost());
+		assert.equal(frame.textarea().value, speechResult.text);
+		await editField(frame.textarea(), "");
+		await editField(frame.textarea(), "unrelated typed message");
+		assert.equal(cost(), null);
+		const row = useCanonicalSessionsStore.getState().drafts[key];
+		assert.equal(row.dictation, undefined);
+		assert.deepEqual(row.submittedSttReceiptIds, [speechResult.stt_receipt_id]);
+	} finally {
+		await frame.unmount();
+		client.clear();
+		state.discardDraft(key);
+	}
 });
 
 test("a transcript parked behind a send reveals the tail only after its text is written", async () => {

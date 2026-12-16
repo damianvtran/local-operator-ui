@@ -84,8 +84,13 @@ export function dictationCost(takes: readonly DraftDictation[]) {
 	// Covered API-equivalent usage belongs beside its recording, never in
 	// the amount the user owes. Keep integer precision until the display edge.
 	const metered = takes.filter((item) => item.funding !== "subscription");
-	const total = metered.reduce((sum, item) => sum + (item.micro ?? 0), 0);
 	const partial = metered.some((item) => item.micro === null);
+	// A partial total is a lower bound. An estimate may overshoot the final
+	// charge, so only include it when the whole total can be marked approximate.
+	const total = metered.reduce(
+		(sum, item) => sum + (partial && item.estimated ? 0 : (item.micro ?? 0)),
+		0,
+	);
 	const estimated = metered.some(
 		(item) => item.estimated && item.micro !== null,
 	);

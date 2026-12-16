@@ -2851,12 +2851,21 @@ function clearPaintedVerdictEcho(
 	retractLocalEcho(composerIdentityFor(draftKey, sessionId), recordId);
 }
 
+function draftReceiptIds(draft: ChatDraft): string[] {
+	return (
+		draft.dictation?.flatMap((take) =>
+			take.receiptId ? [take.receiptId] : [],
+		) ?? []
+	);
+}
+
 /**
  * Whether the payload a composer holds is the one the claim was issued for.
  *
  * The retry rule's one comparison, and it is over the payload the OWNER will
  * see: the normalized text (the composer's `buildSendPayload` output, reply
- * wrappers and all) and the attachment PATHS in order.
+ * wrappers and all), the attachment PATHS in order, and any changed dictation
+ * receipts after a definite refusal.
  *
  * PATHS rather than the encoded images beside them, deliberately. Images travel
  * as re-encoded bytes, and the encoder is not promised to be byte-stable across
@@ -2872,6 +2881,19 @@ function payloadMatchesClaim(
 	attachments: readonly string[],
 ): boolean {
 	if (claim.submittedText !== text) return false;
+	// Identical words can be a new recording. After a definite refusal a
+	// discarded or replaced take changes the body and needs a fresh ID. For
+	// an uncertain admission we must replay the original pin verbatim, even
+	// if the editable copy was cleared or the capability changed meanwhile.
+	if (claim.admissionAttempted === false && claim.submittedSttReceiptIds) {
+		const pinned = claim.submittedSttReceiptIds;
+		const current = draftReceiptIds(claim);
+		if (
+			current.length !== pinned.length ||
+			current.some((id, index) => id !== pinned[index])
+		)
+			return false;
+	}
 	const claimed = claim.submittedAttachments ?? [];
 	if (claimed.length !== attachments.length) return false;
 	return claimed.every((path, index) => path === attachments[index]);
@@ -3695,7 +3717,7 @@ export async function admitChatDraft(
 	 * request id for an unchanged re-send. That is the case the id exists to cover:
 	 * the owner de-duplicates by it, and a busy owner that had in fact queued the
 	 * command would answer the re-send as a SECOND message. So the payload decides
-	 * (normalized text and attachment paths, in order - see `payloadMatchesClaim`),
+	 * (text, ordered paths and any replaced takes - see `payloadMatchesClaim`),
 	 * not the class: the same message replays under the id it was first issued with,
 	 * and an edited one is a new message with its own.
 	 */
@@ -3758,9 +3780,7 @@ export async function admitChatDraft(
 	const sttReceiptIds = replay
 		? previous?.submittedSttReceiptIds
 		: input.sttReceipts && !draft.peer
-			? draft.dictation?.flatMap((take) =>
-					take.receiptId ? [take.receiptId] : [],
-				)
+			? draftReceiptIds(draft)
 			: undefined;
 	/*
 	 * THE SAME PINNING RULE GOVERNS `delivery`, FOR THE SAME REASON: it is part

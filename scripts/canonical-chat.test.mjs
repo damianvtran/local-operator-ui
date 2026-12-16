@@ -724,6 +724,54 @@ test("dictation receipt IDs freeze on admission, replay unchanged and retire wit
 	);
 });
 
+test("refused dictation replays unchanged but never reuses a discarded take", async () => {
+	for (const step of ["retry", "retype", "record"]) {
+		reset();
+		const prompt = { ...input, sttReceipts: true };
+		const id = "222222222222";
+		let refusing = true;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op === "sessions.list")
+				return { sessions: [], truncated: false };
+			if (request.op === "sessions.create") {
+				if (step === "record" && refusing)
+					throw new DesktopControlError(422, "create refused");
+				return { session_id: id };
+			}
+			if (refusing) throw new DesktopControlError(422, "message refused");
+			return { status: "admitted" };
+		};
+		const state = store.getState();
+		const key = state.stageDraft();
+		state.updateDraft(key, { dictation: [{ receiptId: "original" }] });
+		await assert.rejects(admitChatDraft(key, prompt), /refused/);
+		const row = store.getState().drafts[key];
+		assert.equal(row.admissionAttempted, false);
+		assert.equal(row.sessionId, step === "record" ? undefined : id);
+		assert.deepEqual(row.submittedSttReceiptIds, ["original"]);
+		if (step !== "retry") {
+			// Edit and empty the field. Even re-typing the exact same text
+			// isn't a retry after its associated receipt was discarded.
+			state.updateDraft(key, { error: undefined, dictation: undefined });
+			if (step === "record")
+				state.updateDraft(key, { dictation: [{ receiptId: "replacement" }] });
+		}
+		refusing = false;
+		await admitChatDraft(key, prompt, row.sessionId);
+		const last = calls.findLast((call) => call.op === "sessions.message");
+		assert.equal(last.requestId === row.admissionRequestId, step === "retry");
+		assert.deepEqual(
+			last.sttReceiptIds,
+			step === "retry"
+				? ["original"]
+				: step === "record"
+					? ["replacement"]
+					: undefined,
+		);
+	}
+});
+
 test("the admission seam stores against the session the send created, and its answer is what is sent", async () => {
 	reset();
 	const order = [];

@@ -4,7 +4,10 @@ import {
 	useCredentials,
 	type useRadientCredentialProbe,
 } from "@shared/hooks/use-credentials";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	paneDraftKey,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { draftDictation } from "./session-status/dictation-cost";
@@ -86,8 +89,14 @@ export function useChatDictation(
 		enabled: advertised && online,
 		refetchOnWindowFocus: false,
 	});
+	// The panel starts using the session ID at create, but a refused first
+	// message still belongs to its staged row. Edit and Send must agree on
+	// that owner even when the pane was reopened through the sidebar.
+	const owner = useCanonicalSessionsStore((state) =>
+		sessionId ? paneDraftKey(null, sessionId, state.drafts) : key,
+	);
 	const takes = useCanonicalSessionsStore((state) =>
-		!sessionId ? state.drafts[key]?.dictation : undefined,
+		owner ? state.drafts[owner]?.dictation : undefined,
 	);
 	const available =
 		online &&
@@ -109,12 +118,12 @@ export function useChatDictation(
 									recordDictation(key, result),
 						clear: () => {
 							const store = useCanonicalSessionsStore.getState();
-							if (store.drafts[key]?.dictation)
-								store.updateDraft(key, { dictation: undefined });
+							if (owner && store.drafts[owner]?.dictation)
+								store.updateDraft(owner, { dictation: undefined });
 						},
 					}
 				: undefined,
-		[advertised, online, paths.data, available, sessionId, takes, key],
+		[advertised, online, paths.data, available, sessionId, takes, key, owner],
 	);
 }
 

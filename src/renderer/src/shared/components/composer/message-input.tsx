@@ -2459,7 +2459,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		/*
 		 * WHAT HAS ALREADY BEEN SENT, and why it is a ref rather than a dependency.
 		 * `handleSendAudio` is re-created whenever the text writer's identity moves
-		 * (`appendTranscriptText` -> `appendToDraft` -> `handleChange`), which happens
+		 * (`appendTranscriptText` follows the conversation), which happens
 		 * on renders this composer does not control. The auto-send effect lists it
 		 * because the send IS that callback's, so identity churn alone used to re-fire
 		 * a send whose take was still in state. Measured on the #1087 rig: one failed
@@ -8916,7 +8916,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						chatDictation?.record?.(response.result);
 					if (response.result?.text) {
 						const newText = response.result?.text || "";
-						sawDictationRef.current = true;
+						const destination = sessionId ?? conversationId;
+						if (conversationIdRef.current === destination)
+							sawDictationRef.current = true;
 						const pending = dictatedSendRef.current;
 						/*
 						 * IS THIS MOUNT STILL THE ONE HOLDING THE CONVERSATION? (bug 2) Two facts,
@@ -8956,7 +8958,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						 * text beside them. `appendTranscriptText` carries the wait that makes
 						 * the two writes one (its contract is in `use-message-input`).
 						 */
-						appendTranscriptText(newText, Boolean(chatDictation));
+						// A first Send can promote this draft while the upload waits.
+						// Follow only its resolved session, never the active pane.
+						appendTranscriptText(newText, Boolean(chatDictation), destination);
 						if (dictatedSendRef.current) {
 							// The words are in (or parked for a send's clear); the check
 							// effect below decides whether the box is exactly what the press
@@ -9072,7 +9076,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					}
 				}
 			},
-			[appendTranscriptText, endDictatedSend, chatDictation],
+			[appendTranscriptText, endDictatedSend, chatDictation, conversationId],
 		);
 		/*
 		 * THE RECORDER'S DOOR TO THE TAKE (bug 2's shape (c)). An `onstop` can fire after
