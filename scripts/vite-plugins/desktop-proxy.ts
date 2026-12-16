@@ -315,12 +315,17 @@ export function desktopProxyPlugin(): Plugin {
 						res.end(JSON.stringify({ detail: "Invalid media operation." }));
 						return;
 					}
+					const opName =
+						typeof operation === "object" && operation !== null
+							? (operation as { op?: unknown }).op
+							: undefined;
 					const uploadLimit =
-						typeof operation === "object" &&
-						operation !== null &&
-						(operation as { op?: unknown }).op === "voice_profile.create"
+						opName === "voice_profile.create"
 							? 20 * 1024 * 1024
-							: 16 * 1024 * 1024;
+							: opName === "voice_profile.add_sample" ||
+									opName === "voice_profile.test"
+								? 10 * 1024 * 1024
+								: 16 * 1024 * 1024;
 					const chunks: Buffer[] = [];
 					let total = 0;
 					for await (const chunk of req) {

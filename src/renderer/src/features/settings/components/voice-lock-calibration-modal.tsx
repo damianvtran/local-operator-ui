@@ -19,11 +19,13 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@shared/components/ui";
-import { t } from "@shared/i18n";
+import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { voiceLockFailureMessage } from "@shared/lib/voice-lock-dictation";
 import {
 	type RecordedVoiceClip,
 	type VoiceClipRecorderHandle,
+	isVoiceClipCancelledError,
 	startVoiceClipRecorder,
 } from "@shared/lib/voice-lock-recorder";
 import { Check, Mic, Square } from "lucide-react";
@@ -76,7 +78,17 @@ export function resolveEnrollmentErrorCode(error: unknown): string {
 }
 
 function formatSeconds(ms: number): string {
-	return (ms / 1000).toFixed(1);
+	return formatNumber(ms / 1000, {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+	});
+}
+
+const STEP_HEADING_COLON_RE = /[:：]/;
+
+function extractStepHeading(prompt: string): string {
+	const split = prompt.split(STEP_HEADING_COLON_RE);
+	return split[0]?.trim() || prompt;
 }
 
 export type VoiceLockCalibrationModalProps = {
@@ -86,6 +98,7 @@ export type VoiceLockCalibrationModalProps = {
 	defaultSensitivity: VoiceLockSensitivity;
 	onOpenChange: (open: boolean) => void;
 	onSuccess: (profile: VoiceProfile) => void;
+	onConsentLoaded?: (consent: VoiceProfileConsent) => void;
 };
 
 /**
@@ -95,7 +108,7 @@ export type VoiceLockCalibrationModalProps = {
  * from `GET /v1/stt/voice-profiles/consent` and displays the exact server
  * privacy/retention disclosure text before collecting:
  *   - Step 1: 5–8 s normal voice sample
- *   - Step 2: 5–8 s quieter / off-axis sample (improves quiet recall like S3)
+ *   - Step 2: 5–8 s quieter / off-axis sample (required for enrollment; improves quiet recall like S3)
  */
 export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	open,
@@ -104,10 +117,17 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	defaultSensitivity,
 	onOpenChange,
 	onSuccess,
+	onConsentLoaded,
 }) => {
 	useI18nLocale();
 	const consentCheckboxId = useId();
 	const recorderRef = useRef<VoiceClipRecorderHandle | null>(null);
+	const recordAbortRef = useRef<AbortController | null>(null);
+	const attemptIdRef = useRef(0);
+	const consentRequestIdRef = useRef(0);
+	const mountedRef = useRef(true);
+	const onConsentLoadedRef = useRef(onConsentLoaded);
+	onConsentLoadedRef.current = onConsentLoaded;
 
 	const [consent, setConsent] = useState<VoiceProfileConsent | null>(null);
 	const [consentLoading, setConsentLoading] = useState(false);
@@ -121,40 +141,82 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
 	const cancelActiveRecording = useCallback(() => {
+		attemptIdRef.current += 1;
+		recordAbortRef.current?.abort();
+		recordAbortRef.current = null;
 		const active = recorderRef.current;
 		recorderRef.current = null;
 		active?.cancel();
-		setRecordingStep(null);
-		setElapsedMs(0);
-	}, []);
-
-	const loadConsent = useCallback(async () => {
-		setConsentLoading(true);
-		setErrorCode(null);
-		setErrorMessage(null);
-		try {
-			const data = await VoiceProfileApi.getVoiceProfileConsent();
-			setConsent(data);
-		} catch (error) {
-			const code = resolveEnrollmentErrorCode(error);
-			setErrorCode(code);
-			setErrorMessage(
-				code !== "unknown"
-					? t("ui.settings.speech.voice_lock.enrollment_error", { code })
-					: error instanceof Error && error.message
-						? error.message
-						: t("ui.settings.speech.voice_lock.enrollment_error", {
-								code: "unknown",
-							}),
-			);
-		} finally {
-			setConsentLoading(false);
+		if (mountedRef.current) {
+			setRecordingStep(null);
+			setElapsedMs(0);
 		}
 	}, []);
 
 	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			attemptIdRef.current += 1;
+			consentRequestIdRef.current += 1;
+			recordAbortRef.current?.abort();
+			recordAbortRef.current = null;
+			const active = recorderRef.current;
+			recorderRef.current = null;
+			active?.cancel();
+		};
+	}, []);
+
+	const loadConsent = useCallback(
+		async (options?: { preserveError?: boolean }) => {
+			const requestId = ++consentRequestIdRef.current;
+			setConsentLoading(true);
+			if (!options?.preserveError) {
+				setErrorCode(null);
+				setErrorMessage(null);
+			}
+			try {
+				const data = await VoiceProfileApi.getVoiceProfileConsent();
+				if (consentRequestIdRef.current !== requestId || !mountedRef.current) {
+					return;
+				}
+				setConsent(data);
+				onConsentLoadedRef.current?.(data);
+			} catch (error) {
+				if (consentRequestIdRef.current !== requestId || !mountedRef.current) {
+					return;
+				}
+				const code = resolveEnrollmentErrorCode(error);
+				setErrorCode(code);
+				setErrorMessage(
+					code !== "unknown"
+						? t("ui.settings.speech.voice_lock.enrollment_error", { code })
+						: (voiceLockFailureMessage(error) ??
+								(error instanceof Error && error.message
+									? error.message
+									: t("ui.settings.speech.voice_lock.enrollment_error", {
+											code: "unknown",
+										}))),
+				);
+			} finally {
+				if (consentRequestIdRef.current === requestId && mountedRef.current) {
+					setConsentLoading(false);
+				}
+			}
+		},
+		[],
+	);
+
+	useEffect(() => {
 		if (!open) {
+			consentRequestIdRef.current += 1;
 			cancelActiveRecording();
+			setConsentAccepted(false);
+			setStep1Clip(null);
+			setStep2Clip(null);
+			setErrorCode(null);
+			setErrorMessage(null);
+			setSubmitting(false);
 			return;
 		}
 		setConsentAccepted(false);
@@ -170,21 +232,48 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 			setConsentLoading(false);
 		}
 		return () => {
+			consentRequestIdRef.current += 1;
 			cancelActiveRecording();
 		};
 	}, [open, mode, loadConsent, cancelActiveRecording]);
 
+	const handleDialogOpenChange = useCallback(
+		(nextOpen: boolean) => {
+			if (!nextOpen) {
+				consentRequestIdRef.current += 1;
+				cancelActiveRecording();
+			}
+			onOpenChange(nextOpen);
+		},
+		[cancelActiveRecording, onOpenChange],
+	);
+
 	const handleToggleRecord = async (step: 1 | 2) => {
 		setErrorCode(null);
 		setErrorMessage(null);
-		if (recordingStep === step && recorderRef.current) {
+		if (recordingStep === step) {
+			// If getUserMedia is still in flight, Stop cancels the pending acquisition.
+			if (!recorderRef.current) {
+				cancelActiveRecording();
+				return;
+			}
+			const attemptId = attemptIdRef.current;
 			const active = recorderRef.current;
 			recorderRef.current = null;
+			recordAbortRef.current = null;
 			try {
 				const clip = await active.stop();
+				if (attemptIdRef.current !== attemptId || !mountedRef.current) return;
 				if (step === 1) setStep1Clip(clip);
 				else setStep2Clip(clip);
 			} catch (error) {
+				if (
+					attemptIdRef.current !== attemptId ||
+					isVoiceClipCancelledError(error) ||
+					!mountedRef.current
+				) {
+					return;
+				}
 				setErrorMessage(
 					error instanceof Error && error.message
 						? error.message
@@ -193,13 +282,18 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 							}),
 				);
 			} finally {
-				setRecordingStep(null);
-				setElapsedMs(0);
+				if (attemptIdRef.current === attemptId && mountedRef.current) {
+					setRecordingStep(null);
+					setElapsedMs(0);
+				}
 			}
 			return;
 		}
 
 		cancelActiveRecording();
+		const attemptId = attemptIdRef.current;
+		const abortController = new AbortController();
+		recordAbortRef.current = abortController;
 		setRecordingStep(step);
 		setElapsedMs(0);
 		try {
@@ -211,17 +305,40 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 						: step === 1
 							? "voice-lock-normal"
 							: "voice-lock-quiet",
-				onTick: (ms) => setElapsedMs(ms),
+				signal: abortController.signal,
+				onTick: (ms) => {
+					if (attemptIdRef.current === attemptId && mountedRef.current) {
+						setElapsedMs(ms);
+					}
+				},
 				onAutoStop: (clip) => {
+					if (attemptIdRef.current !== attemptId || !mountedRef.current) return;
 					recorderRef.current = null;
+					recordAbortRef.current = null;
 					setRecordingStep(null);
 					setElapsedMs(0);
 					if (step === 1) setStep1Clip(clip);
 					else setStep2Clip(clip);
 				},
 			});
+			if (
+				attemptIdRef.current !== attemptId ||
+				abortController.signal.aborted ||
+				!mountedRef.current
+			) {
+				handle.cancel();
+				return;
+			}
 			recorderRef.current = handle;
 		} catch (error) {
+			if (
+				attemptIdRef.current !== attemptId ||
+				isVoiceClipCancelledError(error) ||
+				!mountedRef.current
+			) {
+				return;
+			}
+			recordAbortRef.current = null;
 			setRecordingStep(null);
 			setElapsedMs(0);
 			setErrorMessage(
@@ -235,8 +352,10 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 	};
 
 	const handleSubmit = async () => {
-		if (!step1Clip || submitting) return;
-		if (mode === "enroll" && (!consent || !consentAccepted)) return;
+		if (!step1Clip || submitting || recordingStep !== null) return;
+		if (mode === "enroll" && (!consent || !consentAccepted || !step2Clip)) {
+			return;
+		}
 		if (mode === "add-sample" && !profileId) return;
 
 		setSubmitting(true);
@@ -250,9 +369,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					step1Clip.file,
 				);
 			} else {
-				const files = step2Clip
-					? [step1Clip.file, step2Clip.file]
-					: [step1Clip.file];
+				const files = [step1Clip.file, (step2Clip as RecordedVoiceClip).file];
 				saved = await VoiceProfileApi.createVoiceProfile({
 					files,
 					consent_accepted: true,
@@ -261,22 +378,33 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					is_default: true,
 				});
 			}
+			if (!mountedRef.current) return;
 			onSuccess(saved);
-			onOpenChange(false);
+			handleDialogOpenChange(false);
 		} catch (error) {
+			if (!mountedRef.current) return;
 			const code = resolveEnrollmentErrorCode(error);
 			setErrorCode(code);
 			setErrorMessage(
-				t("ui.settings.speech.voice_lock.enrollment_error", { code }),
+				code !== "unknown"
+					? t("ui.settings.speech.voice_lock.enrollment_error", { code })
+					: (voiceLockFailureMessage(error) ??
+							(error instanceof Error && error.message
+								? error.message
+								: t("ui.settings.speech.voice_lock.enrollment_error", {
+										code: "unknown",
+									}))),
 			);
 			// Server rejected a stale consent token: immediately fetch the newest
 			// terms and require fresh explicit opt-in while keeping recorded clips.
 			if (code === "consent_version_stale") {
 				setConsentAccepted(false);
-				void loadConsent();
+				void loadConsent({ preserveError: true });
 			}
 		} finally {
-			setSubmitting(false);
+			if (mountedRef.current) {
+				setSubmitting(false);
+			}
 		}
 	};
 
@@ -284,27 +412,49 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 		!submitting &&
 		recordingStep === null &&
 		step1Clip !== null &&
-		(mode === "add-sample" || (consent !== null && consentAccepted));
+		(mode === "add-sample"
+			? Boolean(profileId)
+			: consent !== null && consentAccepted && step2Clip !== null);
 
 	const disclosureItems = consent
-		? [
-				consent.disclosure.summary,
-				consent.disclosure.enrollment_processing,
-				consent.disclosure.storage_and_encryption,
-				consent.disclosure.retention_and_erasure,
-				consent.disclosure.batch_scratch_handling,
-				consent.disclosure.transcription_vendor_terms,
-			].filter((line) => line.trim().length > 0)
+		? (
+				[
+					["summary", consent.disclosure.summary],
+					["enrollment_processing", consent.disclosure.enrollment_processing],
+					["storage_and_encryption", consent.disclosure.storage_and_encryption],
+					["retention_and_erasure", consent.disclosure.retention_and_erasure],
+					["batch_scratch_handling", consent.disclosure.batch_scratch_handling],
+					[
+						"transcription_vendor_terms",
+						consent.disclosure.transcription_vendor_terms,
+					],
+				] as const
+			).filter(([, line]) => line.trim().length > 0)
 		: [];
 
+	const step1Prompt = t("ui.settings.speech.voice_lock.step_prompt", {
+		step: mode === "add-sample" ? "sample" : "normal",
+	});
+	const step2Prompt = t("ui.settings.speech.voice_lock.step_prompt", {
+		step: "quiet",
+	});
+	const step1ActionLabel =
+		recordingStep === 1
+			? t("ui.common.speech.speak_control.stop")
+			: t("ui.chat.composer.start_recording");
+	const step2ActionLabel =
+		recordingStep === 2
+			? t("ui.common.speech.speak_control.stop")
+			: t("ui.chat.composer.start_recording");
+
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog open={open} onOpenChange={handleDialogOpenChange}>
 			<DialogContent
 				closeDisabled={submitting}
-				className="max-w-lg"
+				className="flex max-h-[calc(100vh-2rem)] max-w-lg flex-col overflow-hidden"
 				data-voice-lock-calibration-modal=""
 			>
-				<DialogHeader>
+				<DialogHeader className="shrink-0">
 					<DialogTitle>
 						{mode === "add-sample"
 							? t("ui.settings.speech.voice_lock.add_sample")
@@ -315,7 +465,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					</DialogDescription>
 				</DialogHeader>
 
-				<div className="flex flex-col gap-4">
+				<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pe-1">
 					{mode === "enroll" && (
 						<section
 							data-voice-lock-consent=""
@@ -326,15 +476,15 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 									<Spinner />
 									{t("ui.settings.speech.voice_lock.modal_status", {
 										status: "loading_consent",
-										seconds: "0.0",
+										seconds: formatSeconds(0),
 									})}
 								</p>
 							)}
 							{!consentLoading && consent && (
 								<>
 									<ul className="flex max-h-40 flex-col gap-1.5 overflow-y-auto text-meta text-ink-muted">
-										{disclosureItems.map((line) => (
-											<li key={line}>{line}</li>
+										{disclosureItems.map(([key, line]) => (
+											<li key={key}>{line}</li>
 										))}
 									</ul>
 									<label
@@ -346,9 +496,17 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 											data-voice-lock-consent-checkbox=""
 											checked={consentAccepted}
 											disabled={submitting}
-											onCheckedChange={(checked) =>
-												setConsentAccepted(checked === true)
-											}
+											onCheckedChange={(checked) => {
+												const next = checked === true;
+												setConsentAccepted(next);
+												if (!next) {
+													// Revoking consent immediately aborts any pending/active take (D1).
+													cancelActiveRecording();
+												} else if (errorCode === "consent_version_stale") {
+													setErrorCode(null);
+													setErrorMessage(null);
+												}
+											}}
 											className="mt-0.5"
 										/>
 										<span>
@@ -375,21 +533,19 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 					)}
 
 					<section className="flex flex-col gap-2 rounded-md border border-hairline p-3">
-						<p className="text-body-sm text-ink">
-							{t("ui.settings.speech.voice_lock.step_prompt", {
-								step: mode === "add-sample" ? "sample" : "normal",
-							})}
-						</p>
+						<p className="text-body-sm text-ink">{step1Prompt}</p>
 						<div className="flex items-center gap-3">
 							<Button
 								type="button"
 								variant={recordingStep === 1 ? "danger" : "secondary"}
 								size="sm"
 								data-voice-lock-record-step1=""
+								aria-label={`${step1ActionLabel} — ${extractStepHeading(step1Prompt)}`}
 								disabled={
 									submitting ||
-									recordingStep === 2 ||
-									(mode === "enroll" && !consentAccepted)
+									(recordingStep !== 1 &&
+										(recordingStep === 2 ||
+											(mode === "enroll" && !consentAccepted)))
 								}
 								onClick={() => void handleToggleRecord(1)}
 							>
@@ -427,22 +583,20 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 
 					{mode === "enroll" && (
 						<section className="flex flex-col gap-2 rounded-md border border-hairline p-3">
-							<p className="text-body-sm text-ink">
-								{t("ui.settings.speech.voice_lock.step_prompt", {
-									step: "quiet",
-								})}
-							</p>
+							<p className="text-body-sm text-ink">{step2Prompt}</p>
 							<div className="flex items-center gap-3">
 								<Button
 									type="button"
 									variant={recordingStep === 2 ? "danger" : "secondary"}
 									size="sm"
 									data-voice-lock-record-step2=""
+									aria-label={`${step2ActionLabel} — ${extractStepHeading(step2Prompt)}`}
 									disabled={
 										submitting ||
-										recordingStep === 1 ||
-										!consentAccepted ||
-										step1Clip === null
+										(recordingStep !== 2 &&
+											(recordingStep === 1 ||
+												!consentAccepted ||
+												step1Clip === null))
 									}
 									onClick={() => void handleToggleRecord(2)}
 								>
@@ -478,24 +632,25 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 							</div>
 						</section>
 					)}
-
-					{errorMessage && (
-						<Alert
-							variant="warning"
-							role="alert"
-							data-voice-lock-error={errorCode ?? "unknown"}
-						>
-							{errorMessage}
-						</Alert>
-					)}
 				</div>
 
-				<DialogFooter>
+				{errorMessage && (
+					<Alert
+						variant="warning"
+						role="alert"
+						className="shrink-0"
+						data-voice-lock-error={errorCode ?? "unknown"}
+					>
+						{errorMessage}
+					</Alert>
+				)}
+
+				<DialogFooter className="shrink-0">
 					<Button
 						type="button"
 						variant="secondary"
 						disabled={submitting}
-						onClick={() => onOpenChange(false)}
+						onClick={() => handleDialogOpenChange(false)}
 					>
 						{t("ui.common.actions.cancel")}
 					</Button>
@@ -511,7 +666,7 @@ export const VoiceLockCalibrationModal: FC<VoiceLockCalibrationModalProps> = ({
 								<Spinner />
 								{t("ui.settings.speech.voice_lock.modal_status", {
 									status: "saving",
-									seconds: "0.0",
+									seconds: formatSeconds(0),
 								})}
 							</>
 						) : (

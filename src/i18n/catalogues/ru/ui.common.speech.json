@@ -22,5 +22,5 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock временно недоступен, поэтому диктовка без фильтра не вставлена. Повторите попытку или проверьте настройки Voice Lock.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock не смог подтвердить фильтрацию голосов в этом ответе. Проверьте настройки Voice Lock или обновите Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Для Voice Lock нужен личный вход в Radient. Войдите в Radient в настройках или переключите режим Voice Lock.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Речь»."
+	"ui.common.speech.voice_lock.error_profile_needed": "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание»."
 }

@@ -170,8 +170,9 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			op: z.literal("stt.transcribe"),
 			fileName: z.string().min(1).max(255),
 			mimeType: z.string().min(1).max(128),
-			// Only recording facts may cross this boundary: the renderer can't
-			// select an upstream or post a price alongside its audio.
+			// Only recording facts and optional Voice Lock overrides may cross this
+			// boundary: the renderer can't select an upstream or post a price
+			// alongside its audio.
 			fields: z
 				.object({
 					composer: z.literal("true"),
@@ -181,6 +182,16 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 						.refine(
 							(value) => Number.isFinite(Number(value)) && Number(value) > 0,
 						)
+						.optional(),
+					speaker_isolation: z
+						.enum(["off", "first_speaker", "voiceprint"])
+						.optional(),
+					voice_profile_id: z.string().min(1).max(128).optional(),
+					isolation_sensitivity: z
+						.enum(["relaxed", "standard", "strict"])
+						.optional(),
+					isolation_fail_mode: z
+						.enum(["closed", "degraded_passthrough"])
 						.optional(),
 				})
 				.strict(),
@@ -1656,6 +1667,7 @@ export async function requestDesktopMediaOutcome(
 					 */
 					...((request.op === "notification_sounds.upload" ||
 						request.op === "sessions.files.content" ||
+						request.op === "stt.transcribe" ||
 						request.op === "transcription.create" ||
 						request.op.startsWith("voice_profile.")) &&
 					declaredCode !== undefined

@@ -109,6 +109,14 @@ const rendererBundle = await build({
 				voiceLockFailureMessage,
 			} from "./src/renderer/src/shared/lib/voice-lock-dictation";
 			export { VoiceLockCard } from "./src/renderer/src/features/settings/components/voice-lock-card";
+			export { VoiceLockCalibrationModal } from "./src/renderer/src/features/settings/components/voice-lock-calibration-modal";
+			export { useDraftDictation } from "./src/renderer/src/shared/hooks/use-draft-dictation";
+			export {
+				getVoiceLockConfig,
+				setVoiceLockConfig,
+				resetVoiceLockConfigForTest,
+			} from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
+			export { setLocale } from "./src/i18n";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -186,6 +194,11 @@ const {
 	evaluateTranscriptionVoiceLock,
 	voiceLockConfigFromSettings,
 	VoiceLockCard,
+	VoiceLockCalibrationModal,
+	useDraftDictation,
+	getVoiceLockConfig,
+	resetVoiceLockConfigForTest,
+	setLocale,
 } = await import(rendererBundlePath.href);
 const { requestDesktopMedia } = await import(mainBundlePath.href);
 
@@ -319,6 +332,92 @@ test("parseSpeakerIsolation validates every field strictly and rejects malformed
 		parseSpeakerIsolation({ ...valid, filter_latency_ms: -5 }),
 		null,
 	);
+	// M3: reject contradictory mode/applied/degraded/outcome combinations.
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: true,
+			mode: "none",
+			outcome: "matched",
+			degraded: false,
+		}),
+		null,
+	);
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: false,
+			mode: "voiceprint",
+			outcome: "matched",
+			degraded: true,
+		}),
+		null,
+	);
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: false,
+			mode: "voiceprint",
+			outcome: "matched",
+			degraded: false,
+		}),
+		null,
+	);
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: false,
+			mode: "voiceprint",
+			outcome: "none",
+			degraded: true,
+		}),
+		null,
+	);
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: true,
+			mode: "voiceprint",
+			outcome: "none",
+			degraded: false,
+		}),
+		null,
+	);
+	assert.equal(
+		parseSpeakerIsolation({
+			...valid,
+			applied: false,
+			mode: "first_speaker",
+			outcome: "first_speaker_kept",
+			degraded: false,
+		}),
+		null,
+	);
+	// m3: cosine bounds [-1, 1] and strict optional string validation.
+	assert.equal(
+		parseVoiceProfileTestResult(makeTestResponse({ score: 1.5 })),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileTestResult(makeTestResponse({ threshold: -1.5 })),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileTestResult(makeTestResponse({ model_id: 123 })),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileList({
+			profiles: [makeProfile({ consent_accepted_at: 42 })],
+		}),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileList({
+			profiles: [makeProfile({ last_used_at: {} })],
+		}),
+		null,
+	);
 });
 
 test("TranscriptionApi.createTranscription preserves #5334 attribution (cost, provider, receipt) and parses speaker_isolation", async () => {
@@ -361,6 +460,7 @@ test("TranscriptionApi.createTranscription preserves #5334 attribution (cost, pr
 		const res = await TranscriptionApi.createTranscription(
 			"http://127.0.0.1:1111",
 			{
+				composer: true,
 				file: new File([new Uint8Array([1, 2, 3, 4])], "take.webm", {
 					type: "audio/webm",
 				}),
@@ -379,7 +479,8 @@ test("TranscriptionApi.createTranscription preserves #5334 attribution (cost, pr
 		});
 		assert.equal(res.result.speaker_isolation?.outcome, "matched");
 		assert.equal(res.result.speaker_isolation?.background_words_filtered, 6);
-		assert.equal(sentOps[0].op, "transcription.create");
+		assert.equal(sentOps[0].op, "stt.transcribe");
+		assert.equal(sentOps[0].fields.composer, "true");
 		assert.equal(sentOps[0].fields.speaker_isolation, "voiceprint");
 		assert.equal(sentOps[0].fields.voice_profile_id, "vp_primary");
 		assert.equal(sentOps[0].fields.isolation_sensitivity, "standard");
@@ -492,6 +593,21 @@ test("VoiceProfileApi calls all 7 media relay operations and validates responses
 		const tested = await VoiceProfileApi.testVoiceProfile("vp_api_1", clip);
 		assert.equal(tested.matched, true);
 		await VoiceProfileApi.deleteVoiceProfile("vp_api_1");
+		// m5: 0-byte clip is rejected client-side before hitting desktopMedia.
+		const emptyClip = new File([new Uint8Array([])], "empty.webm", {
+			type: "audio/webm",
+		});
+		await assert.rejects(
+			() =>
+				VoiceProfileApi.createVoiceProfile({
+					files: [emptyClip],
+					consent_accepted: true,
+					consent_version: consent.consent_version,
+				}),
+			(err) =>
+				err instanceof VoiceProfileRequestError &&
+				err.refusalCode === "enrollment_audio_invalid",
+		);
 		assert.deepEqual(opsSeen, [
 			"voice_profile.consent",
 			"voice_profile.list",
@@ -538,7 +654,7 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 			},
 		},
 		voiceprintCfg,
-		{ attendedComposer: true },
+		"attended_composer",
 	);
 	assert.equal(noTarget.kind, "empty");
 	assert.equal(noTarget.hint, "Only background speech detected");
@@ -563,7 +679,7 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 			},
 		},
 		voiceprintCfg,
-		{ attendedComposer: true },
+		"attended_composer",
 	);
 	assert.equal(shortClip.kind, "empty");
 	assert.equal(shortClip.hint, "Speech too short to verify voice");
@@ -588,7 +704,7 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 			},
 		},
 		voiceprintCfg,
-		{ attendedComposer: true },
+		"attended_composer",
 	);
 	assert.equal(matchedFiltered.kind, "insert");
 	assert.equal(matchedFiltered.text, "open pull request");
@@ -620,11 +736,11 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 	assert.equal(closedReject.kind, "reject");
 	assert.equal(closedReject.code, "isolation_unavailable");
 
-	// degraded_passthrough under failMode="degraded_passthrough" on unattended path -> STILL FAIL CLOSED
+	// degraded_passthrough under failMode="degraded_passthrough" on autonomous path -> STILL FAIL CLOSED
 	const unattendedReject = evaluateTranscriptionVoiceLock(
 		degradedPayload,
 		{ ...voiceprintCfg, failMode: "degraded_passthrough" },
-		"unattended",
+		"autonomous",
 	);
 	assert.equal(unattendedReject.kind, "reject");
 	assert.equal(unattendedReject.code, "isolation_unavailable");
@@ -655,6 +771,86 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 	assert.equal(unacknowledged.kind, "reject");
 	assert.equal(unacknowledged.code, "isolation_unacknowledged");
 
+	// D2 + M3: first_speaker with failMode="closed" MUST fail closed on malformed {} and degraded_passthrough.
+	const firstSpeakerClosed = {
+		mode: "first_speaker",
+		sensitivity: "standard",
+		profileId: "default",
+		failMode: "closed",
+	};
+	const firstSpeakerMalformed = evaluateTranscriptionVoiceLock(
+		{
+			text: "test transcript",
+			provider: "radient",
+			status: "completed",
+			speaker_isolation: {},
+		},
+		firstSpeakerClosed,
+		"attended_composer",
+	);
+	assert.equal(firstSpeakerMalformed.kind, "reject");
+	assert.equal(firstSpeakerMalformed.code, "isolation_unacknowledged");
+
+	const firstSpeakerDegradedClosed = evaluateTranscriptionVoiceLock(
+		{
+			text: "test transcript",
+			provider: "radient",
+			status: "completed",
+			speaker_isolation: {
+				applied: false,
+				mode: "first_speaker",
+				outcome: "degraded_passthrough",
+				degraded: true,
+				speakers_detected: 1,
+				target_speakers_kept: [],
+				target_confidence: null,
+				background_words_filtered: 0,
+			},
+		},
+		firstSpeakerClosed,
+		"attended_composer",
+	);
+	assert.equal(firstSpeakerDegradedClosed.kind, "reject");
+	assert.equal(firstSpeakerDegradedClosed.code, "isolation_unavailable");
+
+	const firstSpeakerValid = evaluateTranscriptionVoiceLock(
+		{
+			text: "kept first speaker",
+			provider: "radient",
+			status: "completed",
+			speaker_isolation: {
+				applied: true,
+				mode: "first_speaker",
+				outcome: "first_speaker_kept",
+				degraded: false,
+				speakers_detected: 2,
+				target_speakers_kept: ["speaker_0"],
+				target_confidence: null,
+				background_words_filtered: 3,
+			},
+		},
+		firstSpeakerClosed,
+		"attended_composer",
+	);
+	assert.equal(firstSpeakerValid.kind, "insert");
+	assert.equal(firstSpeakerValid.text, "kept first speaker");
+	assert.equal(firstSpeakerValid.hint, "Ignored background speech");
+
+	// Mode "off" preserves pass-through when server sends no speaker_isolation.
+	const offPass = evaluateTranscriptionVoiceLock(
+		{ text: "plain dictation", provider: "radient", status: "completed" },
+		{
+			mode: "off",
+			sensitivity: "standard",
+			profileId: "default",
+			failMode: "closed",
+		},
+		"attended_composer",
+	);
+	assert.equal(offPass.kind, "insert");
+	assert.equal(offPass.text, "plain dictation");
+	assert.equal(offPass.degradedWarning, null);
+
 	// RFC §10.2 desktop mic capture constraints
 	assert.deepEqual(VOICE_LOCK_AUDIO_CONSTRAINTS, {
 		echoCancellation: true,
@@ -681,6 +877,18 @@ test("requestDesktopMedia routes all Voice Lock proxy ops and forwards structure
 			bodyText,
 		});
 
+		if (req.url === "/v1/stt/transcriptions" && req.method === "POST") {
+			res.writeHead(503, { "Content-Type": "application/json" });
+			res.end(
+				JSON.stringify({
+					detail: {
+						code: "isolation_unavailable",
+						message: "Voice Lock service unavailable",
+					},
+				}),
+			);
+			return;
+		}
 		if (req.url === "/v1/stt/voice-profiles/consent" && req.method === "GET") {
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ result: FULL_CONSENT }));
@@ -870,6 +1078,30 @@ test("requestDesktopMedia routes all Voice Lock proxy ops and forwards structure
 	);
 	assert.equal(badId.kind, "error");
 	assert.equal(badId.status, 422);
+
+	// B1: stt.transcribe hits POST /v1/stt/transcriptions and forwards Voice Lock refusal codes
+	const sttRefusal = await requestDesktopMedia(
+		{
+			op: "stt.transcribe",
+			fileName: "take.webm",
+			mimeType: "audio/webm",
+			fields: {
+				composer: "true",
+				speaker_isolation: "voiceprint",
+				isolation_fail_mode: "closed",
+			},
+		},
+		new Uint8Array([1, 2, 3, 4]),
+		baseUrl,
+		"synthetic-bearer",
+	);
+	assert.equal(sttRefusal.kind, "error");
+	assert.equal(sttRefusal.status, 503);
+	assert.equal(sttRefusal.refusal?.code, "isolation_unavailable");
+	const sttReq = received.find((r) => r.url === "/v1/stt/transcriptions");
+	assert.ok(sttReq, "stt.transcribe routed to POST /v1/stt/transcriptions");
+	assert.equal(sttReq.method, "POST");
+	assert.ok(sttReq.bodyText.includes('name="composer"\r\n\r\ntrue'));
 });
 
 // ---------------------------------------------------------------------------
@@ -1146,7 +1378,15 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	await flush();
 	assert.equal(step1Btn.disabled, false);
 
-	// Record Step 1 (start -> stop)
+	// Record Step 1 (start -> stop): D5 requires BOTH Step 1 and Step 2 for enrollment!
+	const step2Btn = document.body.querySelector(
+		"[data-voice-lock-record-step2]",
+	);
+	// D9: Step 1 and Step 2 buttons carry distinct accessible names.
+	assert.notEqual(
+		step1Btn.getAttribute("aria-label"),
+		step2Btn.getAttribute("aria-label"),
+	);
 	await act(async () => {
 		step1Btn.click();
 	});
@@ -1156,10 +1396,14 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	});
 	await flush();
 
-	// Record Step 2 (start -> stop)
-	const step2Btn = document.body.querySelector(
-		"[data-voice-lock-record-step2]",
+	const submitBtn = document.body.querySelector("[data-voice-lock-submit]");
+	assert.equal(
+		submitBtn.disabled,
+		true,
+		"D5: Save stays disabled until Step 2 is also recorded",
 	);
+
+	// Record Step 2 (start -> stop)
 	assert.equal(step2Btn.disabled, false);
 	await act(async () => {
 		step2Btn.click();
@@ -1171,7 +1415,6 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	await flush();
 
 	// First submit triggers enrollment_low_snr -> friendly retry alert shown
-	const submitBtn = document.body.querySelector("[data-voice-lock-submit]");
 	assert.equal(submitBtn.disabled, false);
 	await act(async () => {
 		submitBtn.click();
@@ -1227,8 +1470,14 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	const matchBar = container.querySelector("[data-voice-lock-match-bar]");
 	assert.equal(matchBar.getAttribute("role"), "meter");
 	assert.equal(matchBar.getAttribute("aria-valuenow"), "88");
+	// D6: logical-origin RTL-safe double-stroke threshold marker (no raw `left`)
+	const marker = container.querySelector("[data-voice-lock-threshold-marker]");
+	assert.ok(marker, "threshold marker rendered");
+	assert.equal(marker.style.left, "");
+	assert.equal(marker.style.insetInlineStart, "65%");
+	assert.ok(marker.className.includes("bg-surface"));
 
-	// Delete Profile (two-step confirmation)
+	// Delete Profile (two-step confirmation: D8 named destructive action + safe Cancel focus + M4 profile_id reset)
 	const deleteBtn = container.querySelector("[data-voice-lock-delete]");
 	await act(async () => {
 		deleteBtn.click();
@@ -1237,6 +1486,11 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 	const confirmDeleteBtn = container.querySelector(
 		"[data-voice-lock-confirm-delete]",
 	);
+	const cancelDeleteBtn = container.querySelector(
+		"[data-voice-lock-cancel-delete]",
+	);
+	assert.equal(confirmDeleteBtn.textContent, "Delete profile");
+	assert.equal(document.activeElement, cancelDeleteBtn);
 	await act(async () => {
 		confirmDeleteBtn.click();
 	});
@@ -1245,6 +1499,12 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		mediaOps.some(
 			(m) => m.op === "voice_profile.delete" && m.profileId === "vp_calibrated",
 		),
+	);
+	assert.ok(
+		edits.some(
+			(e) => e.key === "stt.voice_lock.profile_id" && e.value === "default",
+		),
+		"M4: deleting active profile resets stt.voice_lock.profile_id to default",
 	);
 
 	// VoiceLock config parser handles unknown values by falling back safely
@@ -1267,7 +1527,637 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 });
 
 // ---------------------------------------------------------------------------
-// 5. Zero client-side ML weights / runtime dependencies guard
+// 5. Wave-1 regression tests (D1/M2, M1/D4/D9, D3, M3 cold-start, M4/D6/D7/I4)
+// ---------------------------------------------------------------------------
+
+test("D1/M2: late getUserMedia grant after unmount or modal dismiss stops tracks without recording or uploading", async (t) => {
+	const prevMediaDevices = globalThis.navigator?.mediaDevices;
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevMedia = globalThis.window.api.desktop.media;
+
+	let pendingResolve = null;
+	let trackStops = 0;
+	let recorderConstructed = 0;
+	const testCalls = [];
+
+	Object.defineProperty(globalThis.navigator, "mediaDevices", {
+		configurable: true,
+		value: {
+			getUserMedia: () =>
+				new Promise((resolve) => {
+					pendingResolve = resolve;
+				}),
+		},
+	});
+	globalThis.MediaRecorder = class TrackingRecorder {
+		static isTypeSupported() {
+			return true;
+		}
+		constructor() {
+			recorderConstructed += 1;
+			this.state = "inactive";
+		}
+		start() {
+			this.state = "recording";
+		}
+		stop() {
+			this.state = "inactive";
+		}
+	};
+	globalThis.window.api.desktop.media = async (op) => {
+		if (op.op === "voice_profile.list") {
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: { profiles: [makeProfile()] } },
+			};
+		}
+		if (op.op === "voice_profile.consent") {
+			return { status: 200, kind: "json", body: { result: FULL_CONSENT } };
+		}
+		if (op.op === "voice_profile.test" || op.op === "voice_profile.create") {
+			testCalls.push(op.op);
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: makeTestResponse() },
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+	t.after(() => {
+		Object.defineProperty(globalThis.navigator, "mediaDevices", {
+			configurable: true,
+			value: prevMediaDevices,
+		});
+		globalThis.MediaRecorder = prevRecorder;
+		globalThis.window.api.desktop.media = prevMedia;
+	});
+
+	// Case A: unmount VoiceLockCard while Test Mic getUserMedia is pending
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+
+	await act(async () => {
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(VoiceLockCard, {
+					settings: makeVoiceLockSettings({ mode: "voiceprint" }),
+					hasRadientSession: true,
+					onSettingsChanged: async () => {},
+				}),
+			),
+		);
+	});
+	await flush();
+
+	const testMicBtn = container.querySelector("[data-voice-lock-test-mic]");
+	assert.ok(testMicBtn);
+	await act(async () => {
+		testMicBtn.click();
+	});
+	assert.ok(pendingResolve, "getUserMedia is pending");
+
+	// Unmount Settings card before permission prompt resolves
+	await act(async () => {
+		root.unmount();
+	});
+	const lateTrack = {
+		stop() {
+			trackStops += 1;
+		},
+	};
+	await act(async () => {
+		pendingResolve({ getTracks: () => [lateTrack] });
+	});
+	await flush();
+
+	assert.equal(trackStops, 1, "late mic track stopped immediately");
+	assert.equal(
+		recorderConstructed,
+		0,
+		"MediaRecorder never constructed after unmount",
+	);
+	assert.deepEqual(
+		testCalls,
+		[],
+		"voice_profile.test never called after unmount",
+	);
+
+	// Case B: dismiss calibration modal while Step 1 getUserMedia is pending
+	pendingResolve = null;
+	const modalRoot = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			modalRoot.unmount();
+		});
+	});
+	const renderModal = async (open) => {
+		await act(async () => {
+			modalRoot.render(
+				createElement(VoiceLockCalibrationModal, {
+					open,
+					mode: "enroll",
+					defaultSensitivity: "standard",
+					onOpenChange: () => {},
+					onSuccess: () => {},
+				}),
+			);
+		});
+		await flush();
+	};
+	await renderModal(true);
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-consent-checkbox]").click();
+	});
+	await flush();
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-record-step1]").click();
+	});
+	assert.ok(pendingResolve, "modal getUserMedia is pending");
+
+	await renderModal(false);
+	await act(async () => {
+		pendingResolve({ getTracks: () => [lateTrack] });
+	});
+	await flush();
+
+	assert.equal(trackStops, 2, "modal late mic track stopped immediately");
+	assert.equal(
+		recorderConstructed,
+		0,
+		"MediaRecorder never started after modal close",
+	);
+	assert.deepEqual(testCalls, [], "voice_profile.create never called");
+});
+
+test("M1/D4/D9/D1: consent_version_stale preserves alert banner, modal bounds height, and revoking consent cancels active take", async (t) => {
+	const mic = installFakeMic();
+	const prevMedia = globalThis.window.api.desktop.media;
+	let consentCalls = 0;
+	globalThis.window.api.desktop.media = async (op) => {
+		if (op.op === "voice_profile.consent") {
+			consentCalls += 1;
+			return {
+				status: 200,
+				kind: "json",
+				body: {
+					result: {
+						...FULL_CONSENT,
+						consent_version: `2026-12-16.v${consentCalls}`,
+					},
+				},
+			};
+		}
+		if (op.op === "voice_profile.create") {
+			return {
+				status: 409,
+				kind: "error",
+				detail: "Consent version stale",
+				refusal: { code: "consent_version_stale" },
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+	t.after(() => {
+		mic.restore();
+		globalThis.window.api.desktop.media = prevMedia;
+	});
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	});
+
+	await act(async () => {
+		root.render(
+			createElement(VoiceLockCalibrationModal, {
+				open: true,
+				mode: "enroll",
+				defaultSensitivity: "standard",
+				onOpenChange: () => {},
+				onSuccess: () => {},
+			}),
+		);
+	});
+	await flush();
+
+	// D4: viewport-bounded scrollable dialog panel
+	const dialogEl = document.body.querySelector(
+		"[data-voice-lock-calibration-modal]",
+	);
+	assert.ok(dialogEl.className.includes("max-h-[calc(100vh-2rem)]"));
+	assert.ok(dialogEl.className.includes("overflow-hidden"));
+
+	const checkbox = document.body.querySelector(
+		"[data-voice-lock-consent-checkbox]",
+	);
+	const step1Btn = document.body.querySelector(
+		"[data-voice-lock-record-step1]",
+	);
+	const step2Btn = document.body.querySelector(
+		"[data-voice-lock-record-step2]",
+	);
+	await act(async () => {
+		checkbox.click();
+	});
+	await flush();
+
+	// D1: unchecking consent mid-take cancels active recording immediately
+	await act(async () => {
+		step1Btn.click();
+	});
+	await flush();
+	assert.equal(step1Btn.disabled, false, "Stop is never disabled while active");
+	await act(async () => {
+		checkbox.click();
+	});
+	await flush();
+	assert.ok(
+		step1Btn.textContent.includes("Start recording"),
+		"consent withdrawal cancelled active recording",
+	);
+
+	// Re-consent, record both steps, submit -> 409 consent_version_stale
+	await act(async () => {
+		checkbox.click();
+	});
+	await flush();
+	for (const btn of [step1Btn, step2Btn]) {
+		await act(async () => {
+			btn.click();
+		});
+		await flush();
+		await act(async () => {
+			btn.click();
+		});
+		await flush();
+	}
+	await act(async () => {
+		document.body.querySelector("[data-voice-lock-submit]").click();
+	});
+	await flush();
+
+	assert.equal(consentCalls, 2, "stale consent triggered refresh");
+	const staleAlert = document.body.querySelector(
+		'[data-voice-lock-error="consent_version_stale"]',
+	);
+	assert.ok(
+		staleAlert,
+		"M1/D9: consent_version_stale alert banner stays visible after consent reload",
+	);
+	assert.ok(staleAlert.textContent.includes("Privacy disclosure updated"));
+});
+
+test("D3 & M3 cold-start: useDraftDictation hydrates Voice Lock config and paints warning frame BEFORE unfiltered text insertion", async (t) => {
+	const mic = installFakeMic();
+	const prevReq = globalThis.window.api.desktop.request;
+	const prevMedia = globalThis.window.api.desktop.media;
+	const prevRaf = globalThis.window.requestAnimationFrame;
+	const prevCancelRaf = globalThis.window.cancelAnimationFrame;
+
+	// Controlled rAF queue to observe frame-by-frame DOM state (D3).
+	const rafQueue = new Map();
+	let nextRafId = 1;
+	globalThis.window.requestAnimationFrame = (cb) => {
+		const id = nextRafId++;
+		rafQueue.set(id, cb);
+		return id;
+	};
+	globalThis.window.cancelAnimationFrame = (id) => {
+		rafQueue.delete(id);
+	};
+	const stepFrame = async () => {
+		const batch = [...rafQueue.entries()];
+		rafQueue.clear();
+		await act(async () => {
+			for (const [, cb] of batch) cb(performance.now());
+		});
+	};
+
+	const seenOps = [];
+	globalThis.window.api.desktop.request = async (req) => {
+		if (req.op === "settings.list") {
+			return {
+				status: 200,
+				body: {
+					result: {
+						settings: makeVoiceLockSettings({
+							mode: "voiceprint",
+							failMode: "degraded_passthrough",
+						}),
+					},
+				},
+			};
+		}
+		return { status: 200, body: { result: {} } };
+	};
+	globalThis.window.api.desktop.media = async (op) => {
+		seenOps.push(op);
+		return {
+			status: 200,
+			kind: "json",
+			body: {
+				status: 200,
+				result: {
+					text: "unfiltered staged words",
+					provider: "radient",
+					status: "completed",
+					speaker_isolation: {
+						applied: false,
+						mode: "voiceprint",
+						outcome: "degraded_passthrough",
+						degraded: true,
+						speakers_detected: 1,
+						target_speakers_kept: [],
+						target_confidence: null,
+						background_words_filtered: 0,
+					},
+				},
+			},
+		};
+	};
+	t.after(() => {
+		mic.restore();
+		globalThis.window.api.desktop.request = prevReq;
+		globalThis.window.api.desktop.media = prevMedia;
+		globalThis.window.requestAnimationFrame = prevRaf;
+		globalThis.window.cancelAnimationFrame = prevCancelRaf;
+		resetVoiceLockConfigForTest();
+	});
+
+	resetVoiceLockConfigForTest();
+	const inserted = [];
+	let apiRef = null;
+	function Harness() {
+		const d = useDraftDictation({
+			id: "ask-cold-start",
+			canRecord: true,
+			onTranscript: (text) => inserted.push(text),
+		});
+		apiRef = d;
+		return createElement(
+			"div",
+			null,
+			d.voiceLockNotice
+				? createElement(
+						"div",
+						{
+							"data-voice-lock-notice": d.voiceLockNotice.kind,
+							role: "alert",
+						},
+						d.voiceLockNotice.message,
+					)
+				: null,
+		);
+	}
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	});
+
+	await act(async () => {
+		root.render(createElement(Harness));
+	});
+	await flush();
+
+	// M3: cold-start mount hydrated Voice Lock config from daemon settings.
+	assert.equal(getVoiceLockConfig().mode, "voiceprint");
+	assert.equal(getVoiceLockConfig().failMode, "degraded_passthrough");
+
+	// Start -> wait >250ms -> confirm recording to trigger stt.transcribe.
+	await act(async () => {
+		await apiRef.start();
+	});
+	await new Promise((r) => setTimeout(r, 270));
+	await act(async () => {
+		apiRef.confirm();
+	});
+	await flush();
+
+	// B1: draft dictation routed through stt.transcribe with composer="true".
+	assert.equal(seenOps[0]?.op, "stt.transcribe");
+	assert.equal(seenOps[0]?.fields?.composer, "true");
+
+	// D3 intermediate warning-only frame (Frame 1): warning banner IS painted, text NOT yet inserted!
+	const bannerFrame1 = container.querySelector(
+		'[data-voice-lock-notice="warning"]',
+	);
+	assert.ok(bannerFrame1, "Frame 1: persistent warning banner is mounted");
+	assert.deepEqual(
+		inserted,
+		[],
+		"Frame 1: unfiltered text MUST NOT be inserted before warning paints",
+	);
+
+	// Advance frame 1 -> still warning-only (queues frame 2 after browser paint)
+	await stepFrame();
+	assert.deepEqual(
+		inserted,
+		[],
+		"After rAF 1: still waiting for painted warning frame before inserting",
+	);
+
+	// Advance frame 2 -> unfiltered text commits while warning remains visible
+	await stepFrame();
+	await flush(2);
+	assert.deepEqual(inserted, ["unfiltered staged words"]);
+	assert.ok(
+		container.querySelector('[data-voice-lock-notice="warning"]'),
+		"Warning banner stays visible after text commits",
+	);
+});
+
+test("M4/D6/D7/I4: signed-out/older-daemon gating, 403 error alert, live WebAudio RMS meter, and locale formatting", async (t) => {
+	const mic = installFakeMic();
+	const prevMedia = globalThis.window.api.desktop.media;
+	const prevAudioCtx = globalThis.AudioContext;
+
+	let listStatus = 403;
+	globalThis.window.api.desktop.media = async (op) => {
+		if (op.op === "voice_profile.list") {
+			if (listStatus === 403) {
+				return {
+					status: 403,
+					kind: "error",
+					detail: "Personal sign-in required",
+					refusal: { code: "personal_auth_required" },
+				};
+			}
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: { profiles: [makeProfile()] } },
+			};
+		}
+		if (op.op === "voice_profile.test") {
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: makeTestResponse() },
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+	globalThis.AudioContext = class FakeAudioContext {
+		constructor() {
+			this.state = "running";
+		}
+		createAnalyser() {
+			return {
+				fftSize: 1024,
+				getFloatTimeDomainData(buf) {
+					buf.fill(0.15);
+				},
+			};
+		}
+		createMediaStreamSource() {
+			return { connect() {} };
+		}
+		async close() {
+			this.state = "closed";
+		}
+	};
+	t.after(() => {
+		mic.restore();
+		globalThis.window.api.desktop.media = prevMedia;
+		globalThis.AudioContext = prevAudioCtx;
+		setLocale("en");
+	});
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+
+	// M4: signed out + older daemon (settings: []) disables controls and shows sign-in guidance
+	await act(async () => {
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(VoiceLockCard, {
+					settings: [],
+					hasRadientSession: false,
+					onSettingsChanged: async () => {},
+				}),
+			),
+		);
+	});
+	await flush();
+	assert.equal(
+		container.querySelector(
+			'[data-voice-lock-mode-option="voiceprint"] input[type="radio"]',
+		).disabled,
+		true,
+	);
+	assert.equal(
+		container.querySelector("[data-voice-lock-calibrate]").disabled,
+		true,
+	);
+	assert.ok(
+		!container.textContent.includes("No voice profile calibrated yet"),
+		"signed-out card does not falsely claim empty profile list",
+	);
+
+	// D7: 403 error from profile list renders retryable alert, not empty state
+	await act(async () => {
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(VoiceLockCard, {
+					settings: makeVoiceLockSettings({ mode: "voiceprint" }),
+					hasRadientSession: true,
+					onSettingsChanged: async () => {},
+				}),
+			),
+		);
+	});
+	await flush();
+	assert.ok(
+		container.querySelector("[data-voice-lock-profiles-error]"),
+		"D7: 403 renders error alert",
+	);
+	assert.ok(
+		!container.textContent.includes("No voice profile calibrated yet"),
+		"D7: 403 never renders empty-profile state",
+	);
+
+	// Retry succeeds -> D6 live WebAudio RMS meter + I4 French decimal comma formatting
+	listStatus = 200;
+	await act(async () => {
+		container.querySelector("[data-voice-lock-profiles-retry]").click();
+	});
+	await flush();
+
+	const testMicBtn = container.querySelector("[data-voice-lock-test-mic]");
+	await act(async () => {
+		testMicBtn.click();
+	});
+	await new Promise((r) => setTimeout(r, 90));
+	await flush(2);
+	const micBar = container.querySelector("[data-voice-lock-mic-level-bar]");
+	assert.ok(micBar, "D6: live RMS mic level bar rendered while recording");
+	assert.equal(micBar.getAttribute("aria-label"), "Microphone input level");
+	assert.ok(
+		Number(micBar.getAttribute("aria-valuenow")) > 0,
+		"D6: live WebAudio RMS level updated > 0",
+	);
+
+	// Stop -> run Test Mic in French locale to verify I4 decimal commas
+	setLocale("fr");
+	await act(async () => {
+		testMicBtn.click();
+	});
+	await flush();
+	const frResult = container.querySelector(
+		'[data-voice-lock-test-result="matched"]',
+	);
+	assert.ok(frResult);
+	assert.ok(
+		frResult.textContent.includes("0,88") &&
+			frResult.textContent.includes("0,65") &&
+			frResult.textContent.includes("24,5"),
+		`I4: French locale formats decimals with commas (got: ${frResult.textContent})`,
+	);
+});
+
+// ---------------------------------------------------------------------------
+// 6. Zero client-side ML weights / runtime dependencies guard
 // ---------------------------------------------------------------------------
 
 test("Voice Lock files introduce zero client-side ML weights or runtimes", () => {

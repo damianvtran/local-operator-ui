@@ -174,6 +174,8 @@ import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut"
 import {
 	SpeechToTextPriority,
 	getVoiceLockConfig,
+	hasHydratedVoiceLockConfig,
+	refreshPushToTalkBinding,
 	resolvePushToTalkBinding,
 	setDictationActive,
 	useSpeechToTextManager,
@@ -188,7 +190,9 @@ import {
 import { cn } from "@shared/lib/utils";
 import {
 	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	type VoiceLockNotice,
 	evaluateTranscriptionVoiceLock,
+	waitForWarningPaint,
 } from "@shared/lib/voice-lock-dictation";
 import { useAsideStore } from "@shared/store/aside-store";
 import {
@@ -2502,10 +2506,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			message: string;
 			retry: boolean;
 		} | null>(null);
-		const [voiceLockNotice, setVoiceLockNotice] = useState<{
-			kind: "warning" | "info";
-			message: string;
-		} | null>(null);
+		const [voiceLockNotice, setVoiceLockNotice] =
+			useState<VoiceLockNotice | null>(null);
 		const [dictationRetry, setDictationRetry] = useState(0);
 		/*
 		 * WHAT HAS ALREADY BEEN SENT, and why it is a ref rather than a dependency.
@@ -9048,9 +9050,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					const response = await TranscriptionApi.createTranscriptionWithRetry(
 						apiConfig.baseUrl,
 						{
+							composer: true,
 							...(chatDictation
 								? {
-										composer: true,
 										sessionId,
 										audioDurationS: takeSeconds.current.get(take),
 									}
@@ -9084,8 +9086,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					if (
 						controller.signal.aborted ||
 						(target && target !== inlineOwner.current)
-					)
+					) {
+						endDictatedSend();
 						return;
+					}
+					if (!hasHydratedVoiceLockConfig()) {
+						await refreshPushToTalkBinding();
+						if (
+							controller.signal.aborted ||
+							(target && target !== inlineOwner.current)
+						) {
+							endDictatedSend();
+							return;
+						}
+					}
 					const verdict = evaluateTranscriptionVoiceLock(
 						response.result,
 						getVoiceLockConfig(),
@@ -9112,12 +9126,32 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						const newText = verdict.text;
 						if (target) {
 							if (verdict.degradedWarning !== null) {
+								if (!mountedRef.current || target !== inlineOwner.current) {
+									setDictationFailure(null);
+									setAudioBlob(null);
+									return;
+								}
 								setVoiceLockNotice({
 									kind: "warning",
 									message: verdict.degradedWarning,
 								});
 								showWarningToast(verdict.degradedWarning);
-							} else if (verdict.hint !== null) {
+								setDictationFailure(null);
+								setAudioBlob(null);
+								setIsTranscribingOwn(false);
+								const painted = await waitForWarningPaint(controller.signal);
+								if (
+									!painted ||
+									controller.signal.aborted ||
+									!mountedRef.current ||
+									target !== inlineOwner.current
+								) {
+									return;
+								}
+								appendInline(target, newText);
+								return;
+							}
+							if (verdict.hint !== null) {
 								setVoiceLockNotice({ kind: "info", message: verdict.hint });
 							} else {
 								setVoiceLockNotice(null);
@@ -9128,8 +9162,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							return;
 						}
 						const destination = sessionId ?? conversationId;
-						if (conversationIdRef.current === destination)
-							sawDictationRef.current = true;
 						const pending = dictatedSendRef.current;
 						/*
 						 * IS THIS MOUNT STILL THE ONE HOLDING THE CONVERSATION? (bug 2) Two facts,
@@ -9167,16 +9199,49 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							);
 							return;
 						}
-						// Degraded passthrough warning MUST render before text insertion
-						// and cancel one-press auto-send so the person reviews unfiltered text.
 						if (verdict.degradedWarning !== null) {
+							// Degraded unfiltered dictation is only permitted while this exact
+							// attended composer is still mounted on the origin conversation.
+							if (
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								endDictatedSend();
+								setDictationFailure(null);
+								setAudioBlob(null);
+								return;
+							}
+							// Paint the persistent warning banner FIRST on frame N (and cancel
+							// one-press auto-send) BEFORE committing unfiltered text on frame N+1.
+							endDictatedSend();
 							setVoiceLockNotice({
 								kind: "warning",
 								message: verdict.degradedWarning,
 							});
 							showWarningToast(verdict.degradedWarning);
-							endDictatedSend();
-						} else if (verdict.hint !== null) {
+							setDictationFailure(null);
+							setAudioBlob(null);
+							setIsTranscribingOwn(false);
+							const painted = await waitForWarningPaint(controller.signal);
+							if (
+								!painted ||
+								controller.signal.aborted ||
+								!mountedRef.current ||
+								conversationIdRef.current !== destination
+							) {
+								return;
+							}
+							sawDictationRef.current = true;
+							appendTranscriptText(
+								newText,
+								Boolean(chatDictation),
+								destination,
+							);
+							return;
+						}
+						if (conversationIdRef.current === destination)
+							sawDictationRef.current = true;
+						if (verdict.hint !== null) {
 							setVoiceLockNotice({ kind: "info", message: verdict.hint });
 						} else {
 							setVoiceLockNotice(null);
@@ -9192,7 +9257,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						// A first Send can promote this draft while the upload waits.
 						// Follow only its resolved session, never the active pane.
 						appendTranscriptText(newText, Boolean(chatDictation), destination);
-						if (dictatedSendRef.current && verdict.degradedWarning === null) {
+						if (dictatedSendRef.current) {
 							// The words are in (or parked for a send's clear); the check
 							// effect below decides whether the box is exactly what the press
 							// would have sent.
@@ -12624,37 +12689,40 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									restoreFocus={() => textareaRef.current?.focus()}
 								/>
 							)}
-							{voiceLockNotice !== null && !isTranscribing && (
-								<div
-									data-voice-lock-notice={voiceLockNotice.kind}
-									role={voiceLockNotice.kind === "warning" ? "alert" : "status"}
-									className={cn(
-										"mt-1 flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
-										voiceLockNotice.kind === "warning"
-											? "border border-warning-border bg-warning-wash text-ink"
-											: "text-ink-muted",
-									)}
-								>
-									{voiceLockNotice.kind === "warning" && (
-										<CircleAlert
-											aria-hidden="true"
-											className="size-3.5 shrink-0 text-warning"
-										/>
-									)}
-									<span className="min-w-0 flex-1">
-										{voiceLockNotice.message}
-									</span>
-									<Button
-										type="button"
-										variant="ghost"
-										size="icon-sm"
-										aria-label={t("ui.common.actions.dismiss")}
-										onClick={() => setVoiceLockNotice(null)}
+							{voiceLockNotice !== null &&
+								(voiceLockNotice.kind === "warning" || !isTranscribing) && (
+									<div
+										data-voice-lock-notice={voiceLockNotice.kind}
+										role={
+											voiceLockNotice.kind === "warning" ? "alert" : "status"
+										}
+										className={cn(
+											"mt-1 flex items-center gap-2 rounded-md px-2 py-1 text-body-sm",
+											voiceLockNotice.kind === "warning"
+												? "border border-warning-border bg-warning-wash text-ink"
+												: "text-ink-muted",
+										)}
 									>
-										<X aria-hidden="true" className="size-3.5" />
-									</Button>
-								</div>
-							)}
+										{voiceLockNotice.kind === "warning" && (
+											<CircleAlert
+												aria-hidden="true"
+												className="size-3.5 shrink-0 text-warning"
+											/>
+										)}
+										<span className="min-w-0 flex-1">
+											{voiceLockNotice.message}
+										</span>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon-sm"
+											aria-label={t("ui.common.actions.dismiss")}
+											onClick={() => setVoiceLockNotice(null)}
+										>
+											<X aria-hidden="true" className="size-3.5" />
+										</Button>
+									</div>
+								)}
 							{dictationFailure !== null &&
 								!isTranscribing &&
 								audioBlob !== null && (

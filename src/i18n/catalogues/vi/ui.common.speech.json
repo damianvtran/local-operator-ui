@@ -22,5 +22,5 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock tạm thời không khả dụng nên nội dung đọc chính tả chưa lọc không được chèn vào. Thử lại hoặc kiểm tra cài đặt Voice Lock.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock không thể xác minh bộ lọc người nói cho phản hồi này. Kiểm tra cài đặt Voice Lock hoặc cập nhật Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock cần đăng nhập Radient cá nhân. Đăng nhập Radient trong Cài đặt hoặc chuyển chế độ Voice Lock.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng nói."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc."
 }

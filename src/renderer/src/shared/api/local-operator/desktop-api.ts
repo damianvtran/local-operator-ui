@@ -1932,6 +1932,7 @@ export async function desktopMedia(
 				: {}),
 			// The upload/Voice Lock refusal code, as main's relay forwards it (dev-proxy twin).
 			...((request.op === "notification_sounds.upload" ||
+				request.op === "stt.transcribe" ||
 				request.op === "transcription.create" ||
 				request.op.startsWith("voice_profile.")) &&
 			declaredCode !== undefined

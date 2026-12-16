@@ -22,5 +22,5 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock عارضی طور پر دستیاب نہیں، اس لیے بغیر فلٹر ڈکٹیشن شامل نہیں کی گئی۔ دوبارہ کوشش کریں یا Voice Lock کی ترتیبات چیک کریں۔",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock اس جواب پر بولنے والے کی فلٹرنگ کی تصدیق نہیں کر سکا۔ Voice Lock کی ترتیبات چیک کریں یا Local Operator اپ ڈیٹ کریں۔",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock کے لیے ذاتی Radient سائن ان درکار ہے۔ ترتیبات میں Radient سائن ان کریں یا Voice Lock موڈ تبدیل کریں۔",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر میں اپنی آواز کیلیبریٹ کریں۔"
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔"
 }

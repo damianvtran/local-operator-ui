@@ -190,21 +190,37 @@ let bindingGeneration = 0;
  */
 let resolvedVoiceLockConfig: VoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
 let voiceLockConfigGeneration = 0;
+let voiceLockConfigHydrated = false;
 
 /** Read the current cached Voice Lock dictation config. */
 export const getVoiceLockConfig = (): VoiceLockConfig =>
 	resolvedVoiceLockConfig;
+
+/** Whether the Voice Lock config has been hydrated from daemon settings or a local write. */
+export const hasHydratedVoiceLockConfig = (): boolean =>
+	voiceLockConfigHydrated;
 
 /** Apply a freshly persisted Voice Lock config update immediately. */
 export const setVoiceLockConfig = (
 	update: Partial<VoiceLockConfig>,
 ): VoiceLockConfig => {
 	voiceLockConfigGeneration += 1;
+	voiceLockConfigHydrated = true;
 	resolvedVoiceLockConfig = {
 		...resolvedVoiceLockConfig,
 		...update,
 	};
 	return resolvedVoiceLockConfig;
+};
+
+/**
+ * Reset the cached Voice Lock config to its unhydrated cold-start default.
+ * Test seam only — production callers rely on `refreshPushToTalkBinding`.
+ */
+export const resetVoiceLockConfigForTest = (): void => {
+	voiceLockConfigGeneration += 1;
+	voiceLockConfigHydrated = false;
+	resolvedVoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
 };
 
 /**
@@ -284,16 +300,20 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
 					});
-					const row = settings.settings.find(
-						(setting) => setting.key === "keymap.push_to_talk",
-					);
-					if (generation === bindingGeneration) {
-						applyPushToTalkValue(row?.value);
-					}
-					if (voiceLockGen === voiceLockConfigGeneration) {
-						resolvedVoiceLockConfig = voiceLockConfigFromSettings(
-							settings.settings,
+					const rows = Array.isArray(settings?.settings)
+						? settings.settings
+						: null;
+					if (rows) {
+						const row = rows.find(
+							(setting) => setting.key === "keymap.push_to_talk",
 						);
+						if (generation === bindingGeneration) {
+							applyPushToTalkValue(row?.value);
+						}
+						if (voiceLockGen === voiceLockConfigGeneration) {
+							resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+							voiceLockConfigHydrated = true;
+						}
 					}
 				} catch {
 					/* Keep the last resolution (see the doc above). */

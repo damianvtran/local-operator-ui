@@ -251,6 +251,12 @@
 		"length": "Button label; one line. English is 8 characters.",
 		"note": "Records a short test clip and scores it against the enrolled voice profile."
 	},
+	"ui.settings.speech.voice_lock.mic_input_level": {
+		"role": "Label and accessible name for the live WebAudio RMS microphone level meter shown while recording a Test Mic take",
+		"tone": "Plain technical label.",
+		"length": "Short label above a compact level meter; one line. English is 22 characters.",
+		"note": "Describes real-time microphone input loudness (RMS), distinct from the post-stop voiceprint similarity score."
+	},
 	"ui.settings.speech.voice_lock.test_result": {
 		"role": "Result readout beneath the live Test Mic match bar",
 		"tone": "Compact technical readout.",

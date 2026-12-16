@@ -22,5 +22,5 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock est temporairement indisponible ; aucune dictée non filtrée n’a été insérée. Réessayez ou vérifiez les paramètres de Voice Lock.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock n’a pas pu vérifier le filtrage des voix sur cette réponse. Vérifiez les paramètres de Voice Lock ou mettez à jour Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock nécessite une connexion personnelle à Radient. Connectez-vous à Radient dans les paramètres ou changez le mode Voice Lock.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix de l’assistant."
 }

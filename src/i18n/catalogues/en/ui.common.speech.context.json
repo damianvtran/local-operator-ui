@@ -137,8 +137,8 @@
 	},
 	"ui.common.speech.voice_lock.error_profile_needed": {
 		"role": "Actionable dictation failure message when no calibrated Voice Lock profile exists or recalibration is required",
-		"tone": "Factual refusal pointing to Settings → Speech.",
-		"length": "Error toast sentence; wraps naturally. English is 86 characters.",
-		"note": "Shown for voice_profile_not_found or voice_profile_recalibration_required. Keep \"Voice Lock\" intact."
+		"tone": "Factual refusal pointing to Settings → Speech voicing.",
+		"length": "Error toast sentence; wraps naturally. English is 94 characters.",
+		"note": "Shown for voice_profile_not_found or voice_profile_recalibration_required. Keep \"Voice Lock\" intact and match each locale's exact ui.settings.navigation.settings_sidebar.speech_voicing label."
 	}
 }

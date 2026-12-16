@@ -22,5 +22,5 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock अभी उपलब्ध नहीं है, इसलिए बिना फ़िल्टर वाला डिक्टेशन नहीं जोड़ा गया। फिर कोशिश करें या Voice Lock सेटिंग्स जाँचें।",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock इस प्रतिक्रिया पर स्पीकर फ़िल्टरिंग सत्यापित नहीं कर सका। Voice Lock सेटिंग्स जाँचें या Local Operator अपडेट करें।",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock के लिए निजी Radient साइन-इन ज़रूरी है। सेटिंग्स में Radient में साइन इन करें या Voice Lock मोड बदलें।",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → स्पीच में अपनी आवाज़ कैलिब्रेट करें।"
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → बोलने की आवाज़ में अपनी आवाज़ कैलिब्रेट करें।"
 }

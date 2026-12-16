@@ -12,8 +12,11 @@ import type {
 } from "@shared/api/local-operator/types";
 import { Spinner } from "@shared/components/common/spinner";
 import { Alert, Button, Card, CardContent } from "@shared/components/ui";
-import { setVoiceLockConfig } from "@shared/hooks/use-speech-to-text-manager";
-import { t } from "@shared/i18n";
+import {
+	getVoiceLockConfig,
+	setVoiceLockConfig,
+} from "@shared/hooks/use-speech-to-text-manager";
+import { formatDate, formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -24,12 +27,14 @@ import {
 } from "@shared/lib/voice-lock-dictation";
 import {
 	type VoiceClipRecorderHandle,
+	isVoiceClipCancelledError,
 	startVoiceClipRecorder,
 } from "@shared/lib/voice-lock-recorder";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mic, ShieldCheck, Square, Trash2 } from "lucide-react";
 import {
 	type FC,
+	type KeyboardEvent,
 	useCallback,
 	useEffect,
 	useId,
@@ -52,14 +57,25 @@ const SENSITIVITIES: readonly VoiceLockSensitivity[] = [
 	"standard",
 	"strict",
 ];
-const MAX_SAMPLES_PER_PROFILE = 4;
+const DEFAULT_MAX_SAMPLES_PER_PROFILE = 4;
 const TEST_MIC_MAX_MS = 5000;
 
 function formatCalibrationDate(iso: string | undefined): string {
 	if (!iso) return "—";
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return iso;
-	return parsed.toLocaleDateString();
+	return formatDate(parsed, {
+		year: "numeric",
+		month: "numeric",
+		day: "numeric",
+	});
+}
+
+function formatSeconds(ms: number): string {
+	return formatNumber(ms / 1000, {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+	});
 }
 
 function resolveActiveProfile(
@@ -101,6 +117,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		() => hasVoiceLockRegistrySettings(settings),
 		[settings],
 	);
+	const registryDisabled = !hasRegistrySettings;
 	const config = useMemo(
 		() => voiceLockConfigFromSettings(settings),
 		[settings],
@@ -134,32 +151,109 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	const [modalMode, setModalMode] = useState<"enroll" | "add-sample" | null>(
 		null,
 	);
+	const [maxSamplesPerProfile, setMaxSamplesPerProfile] = useState(
+		DEFAULT_MAX_SAMPLES_PER_PROFILE,
+	);
 
-	// Live Test Mic state
+	// Focus management refs (D8)
+	const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+	const modalTriggerRef = useRef<HTMLElement | null>(null);
+	const restoreDeleteFocusRef = useRef(false);
+
+	// Live Test Mic state + abort/attempt tracking (D1/M2/D6)
+	const mountedRef = useRef(true);
 	const testRecorderRef = useRef<VoiceClipRecorderHandle | null>(null);
+	const testAbortRef = useRef<AbortController | null>(null);
+	const testAttemptIdRef = useRef(0);
 	const [testRecording, setTestRecording] = useState(false);
 	const [testElapsedMs, setTestElapsedMs] = useState(0);
+	const [testMicLevel, setTestMicLevel] = useState(0);
 	const [testSubmitting, setTestSubmitting] = useState(false);
 	const [testResult, setTestResult] = useState<VoiceProfileTestResult | null>(
 		null,
 	);
 
 	const cancelTestRecording = useCallback(() => {
+		testAttemptIdRef.current += 1;
+		const pendingAbort = testAbortRef.current;
+		testAbortRef.current = null;
+		pendingAbort?.abort();
 		const active = testRecorderRef.current;
 		testRecorderRef.current = null;
 		active?.cancel();
-		setTestRecording(false);
-		setTestElapsedMs(0);
+		if (mountedRef.current) {
+			setTestRecording(false);
+			setTestElapsedMs(0);
+			setTestMicLevel(0);
+		}
 	}, []);
 
-	useEffect(() => () => cancelTestRecording(), [cancelTestRecording]);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			cancelTestRecording();
+		};
+	}, [cancelTestRecording]);
+
+	// Move focus to the safe Cancel action when entering Delete confirmation,
+	// and restore focus to Delete trigger when leaving via Cancel / Escape (D8).
+	useEffect(() => {
+		if (confirmDelete) {
+			cancelDeleteRef.current?.focus();
+			return;
+		}
+		if (restoreDeleteFocusRef.current) {
+			restoreDeleteFocusRef.current = false;
+			deleteTriggerRef.current?.focus();
+		}
+	}, [confirmDelete]);
+
+	const openModal = useCallback((nextMode: "enroll" | "add-sample") => {
+		modalTriggerRef.current =
+			typeof document !== "undefined" &&
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+		setModalMode(nextMode);
+	}, []);
+
+	const handleModalOpenChange = useCallback((nextOpen: boolean) => {
+		if (!nextOpen) {
+			setModalMode(null);
+			const trigger = modalTriggerRef.current;
+			modalTriggerRef.current = null;
+			if (trigger) {
+				const restore = () => {
+					if (
+						typeof document !== "undefined" &&
+						trigger.isConnected &&
+						(!document.activeElement ||
+							document.activeElement === document.body)
+					) {
+						trigger.focus();
+					}
+				};
+				if (typeof window !== "undefined" && window.requestAnimationFrame) {
+					window.requestAnimationFrame(restore);
+				} else {
+					setTimeout(restore, 0);
+				}
+			}
+		}
+	}, []);
+
+	const persistSetting = async (key: string, value: string) => {
+		await desktopResult({ op: "settings.edit", key, value });
+		await onSettingsChanged();
+	};
 
 	const writeSetting = async (key: string, value: string) => {
 		setSaving(true);
 		setCardError(null);
 		try {
-			await desktopResult({ op: "settings.edit", key, value });
-			await onSettingsChanged();
+			await persistSetting(key, value);
 		} catch (error) {
 			setCardError(
 				voiceLockFailureMessage(error) ??
@@ -176,25 +270,45 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	};
 
 	const handleModeChange = async (next: VoiceLockMode) => {
-		if (saving || next === config.mode) return;
+		if (saving || registryDisabled || next === config.mode) return;
+		if (next === "voiceprint" && !hasRadientSession) return;
+		const previous = config.mode;
+		const trigger =
+			typeof document !== "undefined" &&
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
 		setVoiceLockConfig({ mode: next });
 		try {
 			await writeSetting(VOICE_LOCK_SETTING_KEYS.mode, next);
-			// Contextual zero-nag calibration when enabling My Voice Only with no profile yet.
-			if (next === "voiceprint" && !activeProfile && hasRadientSession) {
+			// Contextual zero-nag calibration when enabling My Voice Only with a
+			// verified empty profile list (never while profilesQuery is still pending).
+			if (
+				next === "voiceprint" &&
+				hasRadientSession &&
+				!profilesQuery.isPending &&
+				!profilesQuery.isError &&
+				!activeProfile
+			) {
+				modalTriggerRef.current = trigger;
 				setModalMode("enroll");
 			}
 		} catch {
-			setVoiceLockConfig({ mode: config.mode });
+			setVoiceLockConfig({ mode: previous });
 		}
 	};
 
 	const handleSensitivityChange = async (next: VoiceLockSensitivity) => {
-		if (saving || next === config.sensitivity) return;
+		if (saving || registryDisabled || next === config.sensitivity) return;
+		const previous = config.sensitivity;
+		setSaving(true);
+		setCardError(null);
 		setVoiceLockConfig({ sensitivity: next });
+		let settingPersisted = false;
 		try {
-			await writeSetting(VOICE_LOCK_SETTING_KEYS.sensitivity, next);
-			if (activeProfile) {
+			await persistSetting(VOICE_LOCK_SETTING_KEYS.sensitivity, next);
+			settingPersisted = true;
+			if (activeProfile && hasRadientSession) {
 				await VoiceProfileApi.updateVoiceProfile(activeProfile.id, {
 					sensitivity: next,
 				});
@@ -203,7 +317,14 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				});
 			}
 		} catch (error) {
-			setVoiceLockConfig({ sensitivity: config.sensitivity });
+			if (settingPersisted) {
+				try {
+					await persistSetting(VOICE_LOCK_SETTING_KEYS.sensitivity, previous);
+				} catch {
+					// Best-effort rollback of daemon registry setting.
+				}
+			}
+			setVoiceLockConfig({ sensitivity: previous });
 			setCardError(
 				voiceLockFailureMessage(error) ??
 					(error instanceof Error && error.message
@@ -212,27 +333,46 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								"ui.settings.speech.speech_section.the_setting_could_not_be_saved",
 							)),
 			);
+		} finally {
+			setSaving(false);
 		}
 	};
 
 	const handleFailModeChange = async (next: VoiceLockFailMode) => {
-		if (saving || next === config.failMode) return;
+		if (saving || registryDisabled || next === config.failMode) return;
+		const previous = config.failMode;
 		setVoiceLockConfig({ failMode: next });
 		try {
 			await writeSetting(VOICE_LOCK_SETTING_KEYS.failMode, next);
 		} catch {
-			setVoiceLockConfig({ failMode: config.failMode });
+			setVoiceLockConfig({ failMode: previous });
 		}
 	};
 
 	const handleDeleteProfile = async () => {
 		if (!activeProfile || deleting) return;
+		const deletedId = activeProfile.id;
+		cancelTestRecording();
 		setDeleting(true);
 		setCardError(null);
 		try {
-			await VoiceProfileApi.deleteVoiceProfile(activeProfile.id);
+			await VoiceProfileApi.deleteVoiceProfile(deletedId);
 			setConfirmDelete(false);
 			setTestResult(null);
+			// Clear dangling stt.voice_lock.profile_id when deleting the active profile (M4).
+			if (
+				hasRegistrySettings &&
+				(config.profileId === deletedId ||
+					getVoiceLockConfig().profileId === deletedId ||
+					config.profileId !== "default")
+			) {
+				try {
+					await persistSetting(VOICE_LOCK_SETTING_KEYS.profileId, "default");
+					setVoiceLockConfig({ profileId: "default" });
+				} catch {
+					// Profile deletion already succeeded; next settings sync will reconcile.
+				}
+			}
 			await queryClient.invalidateQueries({ queryKey: voiceLockKeys.profiles });
 		} catch (error) {
 			setCardError(
@@ -244,11 +384,27 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 							})),
 			);
 		} finally {
-			setDeleting(false);
+			if (mountedRef.current) {
+				setDeleting(false);
+			}
 		}
 	};
 
-	const runMicTest = async (profile: VoiceProfile, file: File) => {
+	const handleDeleteConfirmKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			restoreDeleteFocusRef.current = true;
+			setConfirmDelete(false);
+		}
+	};
+
+	const runMicTest = async (
+		profile: VoiceProfile,
+		file: File,
+		attemptId: number,
+	) => {
+		if (testAttemptIdRef.current !== attemptId || !mountedRef.current) return;
 		setTestSubmitting(true);
 		setCardError(null);
 		try {
@@ -257,30 +413,58 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 				file,
 				config.sensitivity,
 			);
+			if (testAttemptIdRef.current !== attemptId || !mountedRef.current) return;
 			setTestResult(res);
 		} catch (error) {
+			if (testAttemptIdRef.current !== attemptId || !mountedRef.current) return;
 			const code = resolveEnrollmentErrorCode(error);
 			setCardError(
-				voiceLockFailureMessage(error) ??
-					t("ui.settings.speech.voice_lock.enrollment_error", { code }),
+				code !== "unknown"
+					? t("ui.settings.speech.voice_lock.enrollment_error", { code })
+					: (voiceLockFailureMessage(error) ??
+							(error instanceof Error && error.message
+								? error.message
+								: t("ui.settings.speech.voice_lock.enrollment_error", {
+										code: "unknown",
+									}))),
 			);
 		} finally {
-			setTestSubmitting(false);
+			if (testAttemptIdRef.current === attemptId && mountedRef.current) {
+				setTestSubmitting(false);
+			}
 		}
 	};
 
 	const handleToggleTestMic = async () => {
-		if (!activeProfile || testSubmitting) return;
+		if (!activeProfile || !hasRadientSession || testSubmitting || deleting)
+			return;
 		setCardError(null);
-		if (testRecording && testRecorderRef.current) {
+		if (testRecording) {
+			if (!testRecorderRef.current) {
+				// Clicking Stop while getUserMedia is still pending cancels acquisition (D1/M2).
+				cancelTestRecording();
+				return;
+			}
+			const attemptId = testAttemptIdRef.current;
 			const active = testRecorderRef.current;
 			testRecorderRef.current = null;
+			testAbortRef.current = null;
 			setTestRecording(false);
 			setTestElapsedMs(0);
+			setTestMicLevel(0);
 			try {
 				const clip = await active.stop();
-				await runMicTest(activeProfile, clip.file);
+				if (testAttemptIdRef.current !== attemptId || !mountedRef.current)
+					return;
+				await runMicTest(activeProfile, clip.file, attemptId);
 			} catch (error) {
+				if (
+					testAttemptIdRef.current !== attemptId ||
+					isVoiceClipCancelledError(error) ||
+					!mountedRef.current
+				) {
+					return;
+				}
 				setCardError(
 					error instanceof Error && error.message
 						? error.message
@@ -292,25 +476,61 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 			return;
 		}
 
+		cancelTestRecording();
+		const attemptId = testAttemptIdRef.current;
+		const abortController = new AbortController();
+		testAbortRef.current = abortController;
 		setTestResult(null);
 		setTestRecording(true);
 		setTestElapsedMs(0);
+		setTestMicLevel(0);
 		try {
 			const handle = await startVoiceClipRecorder({
 				maxDurationMs: TEST_MIC_MAX_MS,
 				fileBaseName: "voice-lock-test",
-				onTick: (ms) => setTestElapsedMs(ms),
+				signal: abortController.signal,
+				onTick: (ms) => {
+					if (testAttemptIdRef.current === attemptId && mountedRef.current) {
+						setTestElapsedMs(ms);
+					}
+				},
+				onLevel: (level) => {
+					if (testAttemptIdRef.current === attemptId && mountedRef.current) {
+						setTestMicLevel(level);
+					}
+				},
 				onAutoStop: (clip) => {
+					if (testAttemptIdRef.current !== attemptId || !mountedRef.current)
+						return;
 					testRecorderRef.current = null;
+					testAbortRef.current = null;
 					setTestRecording(false);
 					setTestElapsedMs(0);
-					void runMicTest(activeProfile, clip.file);
+					setTestMicLevel(0);
+					void runMicTest(activeProfile, clip.file, attemptId);
 				},
 			});
+			if (
+				testAttemptIdRef.current !== attemptId ||
+				abortController.signal.aborted ||
+				!mountedRef.current
+			) {
+				handle.cancel();
+				return;
+			}
 			testRecorderRef.current = handle;
 		} catch (error) {
+			if (
+				testAttemptIdRef.current !== attemptId ||
+				isVoiceClipCancelledError(error) ||
+				!mountedRef.current
+			) {
+				return;
+			}
+			testAbortRef.current = null;
 			setTestRecording(false);
 			setTestElapsedMs(0);
+			setTestMicLevel(0);
 			setCardError(
 				error instanceof Error && error.message
 					? error.message
@@ -326,13 +546,8 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		await queryClient.invalidateQueries({ queryKey: voiceLockKeys.profiles });
 		if (hasRegistrySettings) {
 			try {
-				await desktopResult({
-					op: "settings.edit",
-					key: VOICE_LOCK_SETTING_KEYS.profileId,
-					value: profile.id,
-				});
+				await persistSetting(VOICE_LOCK_SETTING_KEYS.profileId, profile.id);
 				setVoiceLockConfig({ profileId: profile.id });
-				await onSettingsChanged();
 			} catch {
 				// Profile is enrolled; settings refresh can catch up on next edit.
 			}
@@ -345,6 +560,18 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	const thresholdPct = testResult
 		? Math.max(0, Math.min(100, Math.round(testResult.threshold * 100)))
 		: 0;
+	const liveLevelPct = Math.max(
+		0,
+		Math.min(100, Math.round(testMicLevel * 100)),
+	);
+	const profileQueryErrorMessage = profilesQuery.isError
+		? (voiceLockFailureMessage(profilesQuery.error) ??
+			(profilesQuery.error instanceof Error && profilesQuery.error.message
+				? profilesQuery.error.message
+				: t(
+						"ui.settings.speech.speech_section.speech_settings_could_not_be_loaded",
+					)))
+		: null;
 
 	return (
 		<Card data-voice-lock-card="" className="border-hairline bg-surface">
@@ -364,30 +591,47 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					</div>
 				</div>
 
+				{registryDisabled && (
+					<Alert variant="warning" data-voice-lock-daemon-unsupported="">
+						{t("ui.common.errors.desktop_backend_compatibility")}
+					</Alert>
+				)}
+
 				{/* Mode selector */}
 				<fieldset className="flex flex-col gap-2 border-0 p-0">
 					<legend className="mb-1 font-medium text-body-sm text-ink">
 						{t("ui.settings.speech.voice_lock.mode_label")}
 					</legend>
-					{MODES.map((mode) => (
-						<label
-							key={mode}
-							data-voice-lock-mode-option={mode}
-							className="flex cursor-pointer items-center gap-2 text-body-sm text-ink"
-						>
-							<input
-								type="radio"
-								name={modeGroupId}
-								value={mode}
-								checked={config.mode === mode}
-								disabled={saving}
-								onChange={() => void handleModeChange(mode)}
-							/>
-							<span>
-								{t("ui.settings.speech.voice_lock.mode_option", { mode })}
-							</span>
-						</label>
-					))}
+					{MODES.map((mode) => {
+						const modeDisabled =
+							saving ||
+							registryDisabled ||
+							(mode === "voiceprint" && !hasRadientSession);
+						return (
+							<label
+								key={mode}
+								data-voice-lock-mode-option={mode}
+								className={cn(
+									"flex items-center gap-2 text-body-sm text-ink",
+									modeDisabled
+										? "cursor-not-allowed opacity-60"
+										: "cursor-pointer",
+								)}
+							>
+								<input
+									type="radio"
+									name={modeGroupId}
+									value={mode}
+									checked={config.mode === mode}
+									disabled={modeDisabled}
+									onChange={() => void handleModeChange(mode)}
+								/>
+								<span>
+									{t("ui.settings.speech.voice_lock.mode_option", { mode })}
+								</span>
+							</label>
+						);
+					})}
 				</fieldset>
 
 				{/* Sensitivity preset selector */}
@@ -406,7 +650,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								}
 								data-voice-lock-sensitivity={preset}
 								aria-pressed={config.sensitivity === preset}
-								disabled={saving}
+								disabled={saving || registryDisabled}
 								onClick={() => void handleSensitivityChange(preset)}
 							>
 								{t("ui.settings.speech.voice_lock.sensitivity_option", {
@@ -424,28 +668,38 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					</legend>
 					<label
 						data-voice-lock-fail-mode="closed"
-						className="flex cursor-pointer items-center gap-2 text-body-sm text-ink"
+						className={cn(
+							"flex items-center gap-2 text-body-sm text-ink",
+							saving || registryDisabled
+								? "cursor-not-allowed opacity-60"
+								: "cursor-pointer",
+						)}
 					>
 						<input
 							type="radio"
 							name={failModeGroupId}
 							value="closed"
 							checked={config.failMode === "closed"}
-							disabled={saving}
+							disabled={saving || registryDisabled}
 							onChange={() => void handleFailModeChange("closed")}
 						/>
 						<span>{t("ui.settings.speech.voice_lock.fail_mode_closed")}</span>
 					</label>
 					<label
 						data-voice-lock-fail-mode="degraded_passthrough"
-						className="flex cursor-pointer items-center gap-2 text-body-sm text-ink"
+						className={cn(
+							"flex items-center gap-2 text-body-sm text-ink",
+							saving || registryDisabled
+								? "cursor-not-allowed opacity-60"
+								: "cursor-pointer",
+						)}
 					>
 						<input
 							type="radio"
 							name={failModeGroupId}
 							value="degraded_passthrough"
 							checked={config.failMode === "degraded_passthrough"}
-							disabled={saving}
+							disabled={saving || registryDisabled}
 							onChange={() => void handleFailModeChange("degraded_passthrough")}
 						/>
 						<span>
@@ -459,7 +713,70 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					data-voice-lock-profile=""
 					className="flex flex-col gap-3 rounded-md border border-hairline bg-sunken p-3"
 				>
-					{activeProfile ? (
+					{!hasRadientSession ? (
+						<div
+							data-voice-lock-signed-out=""
+							className="flex flex-wrap items-center justify-between gap-2"
+						>
+							<span className="text-body-sm text-ink-muted">
+								{t("ui.common.speech.voice_lock.error_personal_auth")}
+							</span>
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								data-voice-lock-calibrate=""
+								disabled
+							>
+								<Mic aria-hidden="true" className="size-3.5" />
+								{t("ui.settings.speech.voice_lock.calibrate")}
+							</Button>
+						</div>
+					) : registryDisabled ? (
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="text-body-sm text-ink-muted">
+								{t("ui.common.errors.desktop_backend_compatibility")}
+							</span>
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								data-voice-lock-calibrate=""
+								disabled
+							>
+								<Mic aria-hidden="true" className="size-3.5" />
+								{t("ui.settings.speech.voice_lock.calibrate")}
+							</Button>
+						</div>
+					) : profilesQuery.isPending ? (
+						<p
+							data-voice-lock-profiles-loading=""
+							className="flex items-center gap-2 text-body-sm text-ink-muted"
+						>
+							<Spinner />
+							{t("ui.settings.navigation.settings_page.loading_settings")}
+						</p>
+					) : profilesQuery.isError ? (
+						<div
+							data-voice-lock-profiles-error=""
+							className="flex flex-col gap-2"
+						>
+							<Alert variant="warning" role="alert">
+								{profileQueryErrorMessage}
+							</Alert>
+							<div className="flex items-center justify-end">
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									data-voice-lock-profiles-retry=""
+									onClick={() => void profilesQuery.refetch()}
+								>
+									{t("ui.common.actions.retry")}
+								</Button>
+							</div>
+						</div>
+					) : activeProfile ? (
 						<>
 							<p className="text-body-sm text-ink">
 								{t("ui.settings.speech.voice_lock.profile_summary", {
@@ -477,10 +794,10 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 									size="sm"
 									data-voice-lock-add-sample=""
 									disabled={
-										activeProfile.vector_count >= MAX_SAMPLES_PER_PROFILE ||
+										activeProfile.vector_count >= maxSamplesPerProfile ||
 										deleting
 									}
-									onClick={() => setModalMode("add-sample")}
+									onClick={() => openModal("add-sample")}
 								>
 									{t("ui.settings.speech.voice_lock.add_sample")}
 								</Button>
@@ -490,12 +807,13 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 									size="sm"
 									data-voice-lock-recalibrate=""
 									disabled={deleting}
-									onClick={() => setModalMode("enroll")}
+									onClick={() => openModal("enroll")}
 								>
 									{t("ui.settings.speech.voice_lock.recalibrate")}
 								</Button>
 								{!confirmDelete ? (
 									<Button
+										ref={deleteTriggerRef}
 										type="button"
 										variant="ghost"
 										size="sm"
@@ -507,7 +825,10 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										{t("ui.settings.speech.voice_lock.delete_profile")}
 									</Button>
 								) : (
-									<div className="flex items-center gap-1.5">
+									<div
+										className="flex items-center gap-1.5"
+										onKeyDown={handleDeleteConfirmKeyDown}
+									>
 										<Button
 											type="button"
 											variant="danger"
@@ -516,14 +837,19 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 											disabled={deleting}
 											onClick={() => void handleDeleteProfile()}
 										>
-											{t("ui.common.actions.confirmation_modal.confirm")}
+											{t("ui.settings.speech.voice_lock.delete_profile")}
 										</Button>
 										<Button
+											ref={cancelDeleteRef}
 											type="button"
 											variant="ghost"
 											size="sm"
+											data-voice-lock-cancel-delete=""
 											disabled={deleting}
-											onClick={() => setConfirmDelete(false)}
+											onClick={() => {
+												restoreDeleteFocusRef.current = true;
+												setConfirmDelete(false);
+											}}
 										>
 											{t("ui.common.actions.cancel")}
 										</Button>
@@ -557,53 +883,90 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 											</>
 										)}
 									</Button>
-									{testRecording && (
-										<span className="text-meta tabular-nums text-ink-muted">
-											{t("ui.settings.speech.voice_lock.modal_status", {
-												status: "recording",
-												seconds: (testElapsedMs / 1000).toFixed(1),
-											})}
-										</span>
-									)}
 									{testSubmitting && (
 										<span className="flex items-center gap-1.5 text-meta text-ink-muted">
 											<Spinner />
 											{t("ui.settings.speech.voice_lock.modal_status", {
 												status: "testing",
-												seconds: "0.0",
+												seconds: formatSeconds(0),
 											})}
 										</span>
 									)}
 								</div>
 
-								{testResult && (
+								{testRecording && (
+									<div
+										data-voice-lock-mic-level-panel=""
+										className="flex flex-col gap-1"
+									>
+										<div className="flex items-center justify-between gap-2 text-meta text-ink-muted">
+											<span>
+												{t("ui.settings.speech.voice_lock.mic_input_level")}
+											</span>
+											<span className="tabular-nums">
+												{t("ui.settings.speech.voice_lock.modal_status", {
+													status: "recording",
+													seconds: formatSeconds(testElapsedMs),
+												})}
+											</span>
+										</div>
+										<div
+											role="meter"
+											aria-label={t(
+												"ui.settings.speech.voice_lock.mic_input_level",
+											)}
+											aria-valuemin={0}
+											aria-valuemax={100}
+											aria-valuenow={liveLevelPct}
+											data-voice-lock-mic-level-bar=""
+											className="relative h-2 w-full overflow-hidden rounded-full bg-elevated"
+										>
+											<div
+												className="h-full bg-accent transition-[width] duration-75"
+												style={{ width: `${liveLevelPct}%` }}
+											/>
+										</div>
+									</div>
+								)}
+
+								{testResult && !testRecording && (
 									<div
 										data-voice-lock-test-result={
 											testResult.matched ? "matched" : "ignored"
 										}
 										className="flex flex-col gap-1.5"
 									>
-										<div
-											role="meter"
-											aria-label={t("ui.settings.speech.voice_lock.test_mic")}
-											aria-valuemin={0}
-											aria-valuemax={100}
-											aria-valuenow={scorePct}
-											data-voice-lock-match-bar=""
-											className="relative h-2 w-full overflow-hidden rounded-full bg-elevated"
-										>
+										<div className="relative flex h-3 items-center">
 											<div
-												className={cn(
-													"h-full transition-all",
-													testResult.matched ? "bg-success" : "bg-ink-dim",
-												)}
-												style={{ width: `${scorePct}%` }}
-											/>
+												role="meter"
+												aria-label={t("ui.settings.speech.voice_lock.test_mic")}
+												aria-valuemin={0}
+												aria-valuemax={100}
+												aria-valuenow={scorePct}
+												data-voice-lock-match-bar=""
+												className="relative h-2 w-full overflow-hidden rounded-full bg-elevated"
+											>
+												<div
+													data-voice-lock-match-fill=""
+													className={cn(
+														"h-full transition-all",
+														testResult.matched ? "bg-success" : "bg-ink-dim",
+													)}
+													style={{ width: `${scorePct}%` }}
+												/>
+											</div>
+											{/* Double-stroke logical-origin threshold marker: >=5.16:1 surface/success and >=8.58:1 ink/surface across all themes, RTL-aligned via insetInlineStart (D6). */}
 											<div
 												aria-hidden="true"
-												className="absolute inset-y-0 w-0.5 bg-ink"
-												style={{ left: `${thresholdPct}%` }}
-											/>
+												data-voice-lock-threshold-marker=""
+												className="pointer-events-none absolute inset-y-0 w-1 rounded-xs bg-surface px-px"
+												style={{
+													insetInlineStart: `${thresholdPct}%`,
+													marginInlineStart: "-2px",
+												}}
+											>
+												<div className="h-full w-full rounded-xs bg-ink" />
+											</div>
 										</div>
 										<p
 											className={cn(
@@ -613,9 +976,18 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										>
 											{t("ui.settings.speech.voice_lock.test_result", {
 												verdict: testResult.matched ? "matched" : "ignored",
-												score: testResult.score.toFixed(2),
-												threshold: testResult.threshold.toFixed(2),
-												snr: testResult.snr_db.toFixed(1),
+												score: formatNumber(testResult.score, {
+													minimumFractionDigits: 2,
+													maximumFractionDigits: 2,
+												}),
+												threshold: formatNumber(testResult.threshold, {
+													minimumFractionDigits: 2,
+													maximumFractionDigits: 2,
+												}),
+												snr: formatNumber(testResult.snr_db, {
+													minimumFractionDigits: 1,
+													maximumFractionDigits: 1,
+												}),
 											})}
 										</p>
 									</div>
@@ -632,7 +1004,8 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								variant="secondary"
 								size="sm"
 								data-voice-lock-calibrate=""
-								onClick={() => setModalMode("enroll")}
+								disabled={!hasRadientSession || registryDisabled}
+								onClick={() => openModal("enroll")}
 							>
 								<Mic aria-hidden="true" className="size-3.5" />
 								{t("ui.settings.speech.voice_lock.calibrate")}
@@ -652,8 +1025,11 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					mode={modalMode ?? "enroll"}
 					profileId={activeProfile?.id}
 					defaultSensitivity={config.sensitivity}
-					onOpenChange={(nextOpen) => {
-						if (!nextOpen) setModalMode(null);
+					onOpenChange={handleModalOpenChange}
+					onConsentLoaded={(loaded) => {
+						if (loaded.max_samples_per_profile > 0) {
+							setMaxSamplesPerProfile(loaded.max_samples_per_profile);
+						}
 					}}
 					onSuccess={(profile) => {
 						void handleCalibrationSuccess(profile);

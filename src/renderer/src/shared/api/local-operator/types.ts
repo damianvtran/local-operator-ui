@@ -882,7 +882,10 @@ export type UpdateVoiceProfileParams = {
  * Based on the multipart/form-data for the /v1/transcriptions endpoint.
  */
 export type CreateTranscriptionParams = {
-	/** Only canonical chat opts in. Other editors keep the legacy endpoint. */
+	/**
+	 * Attended desktop dictation surfaces opt into `POST /v1/stt/transcriptions`
+	 * (`composer=true`) so Voice Lock isolation and #5334 attribution apply.
+	 */
 	composer?: true;
 	sessionId?: string;
 	audioDurationS?: number;

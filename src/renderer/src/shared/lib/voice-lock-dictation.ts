@@ -123,6 +123,73 @@ export function hasVoiceLockRegistrySettings(
  */
 export type VoiceLockDictationSurface = "attended_composer" | "autonomous";
 
+export type VoiceLockNotice = {
+	kind: "warning" | "info";
+	message: string;
+};
+
+/**
+ * Wait for the browser to commit and paint the current warning frame BEFORE
+ * committing unfiltered degraded-passthrough text on a subsequent frame (D3).
+ *
+ * Waiting two animation frames guarantees at least one painted frame where the
+ * persistent warning banner is visibly rendered while the draft still holds no
+ * unfiltered text, regardless of when an observer's frame callback registered.
+ * Returns `false` immediately if `signal` aborts before commit.
+ */
+export function waitForWarningPaint(signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(false);
+	const useRaf =
+		typeof window !== "undefined" &&
+		typeof window.requestAnimationFrame === "function" &&
+		typeof window.cancelAnimationFrame === "function";
+
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		let handle1: number | ReturnType<typeof setTimeout> | null = null;
+		let handle2: number | ReturnType<typeof setTimeout> | null = null;
+
+		const cleanup = () => {
+			if (handle1 !== null) {
+				if (useRaf) window.cancelAnimationFrame(handle1 as number);
+				else clearTimeout(handle1);
+				handle1 = null;
+			}
+			if (handle2 !== null) {
+				if (useRaf) window.cancelAnimationFrame(handle2 as number);
+				else clearTimeout(handle2);
+				handle2 = null;
+			}
+			signal?.removeEventListener("abort", onAbort);
+		};
+
+		const finish = (ok: boolean) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(ok);
+		};
+
+		const onAbort = () => finish(false);
+		signal?.addEventListener("abort", onAbort, { once: true });
+
+		const schedule = (fn: () => void) =>
+			useRaf ? window.requestAnimationFrame(fn) : setTimeout(fn, 0);
+
+		handle1 = schedule(() => {
+			handle1 = null;
+			if (settled || signal?.aborted) {
+				finish(false);
+				return;
+			}
+			handle2 = schedule(() => {
+				handle2 = null;
+				finish(!signal?.aborted);
+			});
+		});
+	});
+}
+
 export type VoiceLockDictationVerdict =
 	| {
 			kind: "insert";
@@ -160,7 +227,7 @@ export function evaluateTranscriptionVoiceLock(
 	const hasText = text.trim().length > 0;
 	const isolation = parseSpeakerIsolation(result?.speaker_isolation);
 
-	if (config.mode === "voiceprint") {
+	if (config.mode === "voiceprint" || config.mode === "first_speaker") {
 		if (isolation === null) {
 			return {
 				kind: "reject",
@@ -169,8 +236,11 @@ export function evaluateTranscriptionVoiceLock(
 			};
 		}
 
+		const expectedMatchedOutcome =
+			config.mode === "voiceprint" ? "matched" : "first_speaker_kept";
+
 		if (
-			isolation.mode === "voiceprint" &&
+			isolation.mode === config.mode &&
 			isolation.applied === true &&
 			isolation.degraded === false
 		) {
@@ -186,7 +256,7 @@ export function evaluateTranscriptionVoiceLock(
 					hint: t("ui.common.speech.voice_lock.insufficient_audio"),
 				};
 			}
-			if (isolation.outcome === "matched") {
+			if (isolation.outcome === expectedMatchedOutcome) {
 				if (!hasText) {
 					return {
 						kind: "empty",
@@ -211,7 +281,7 @@ export function evaluateTranscriptionVoiceLock(
 		}
 
 		if (
-			isolation.mode === "voiceprint" &&
+			isolation.mode === config.mode &&
 			isolation.applied === false &&
 			isolation.degraded === true &&
 			isolation.outcome === "degraded_passthrough"
@@ -247,9 +317,10 @@ export function evaluateTranscriptionVoiceLock(
 		};
 	}
 
-	// Mode is "off" or "first_speaker" — still honour explicit server-reported
+	// Mode is intentionally "off" — preserve normal pass-through when the server
+	// did not isolate, while still honouring explicit valid server-reported
 	// speaker_isolation outcomes (for example when the daemon enforced Voice Lock
-	// before this window refreshed settings, or under first_speaker mode).
+	// before this window refreshed settings).
 	if (isolation !== null) {
 		if (isolation.outcome === "no_target_speech") {
 			return {
@@ -268,7 +339,10 @@ export function evaluateTranscriptionVoiceLock(
 			isolation.degraded &&
 			!isolation.applied
 		) {
-			if (surface !== "attended_composer") {
+			if (
+				config.failMode !== "degraded_passthrough" ||
+				surface !== "attended_composer"
+			) {
 				return {
 					kind: "reject",
 					code: "isolation_unavailable",
@@ -290,6 +364,8 @@ export function evaluateTranscriptionVoiceLock(
 		}
 		if (
 			hasText &&
+			isolation.applied &&
+			!isolation.degraded &&
 			(isolation.outcome === "matched" ||
 				isolation.outcome === "first_speaker_kept") &&
 			isolation.background_words_filtered > 0

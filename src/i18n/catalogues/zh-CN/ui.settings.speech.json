@@ -37,6 +37,7 @@
 	"ui.settings.speech.voice_lock.step_prompt": "{step, select, normal {第1步（共2步） · 正常音量（5–8秒）：“打开设置面板并检查当前工作区的部署状态。”} quiet {第2步（共2步） · 轻声或稍向后仰（5–8秒）：“总结今天的发布说明并显示待审核项目。”} sample {添加麦克风样本（5–8秒）：“打开设置面板并检查当前工作区的部署状态。”} other {自然朗读5–8秒。}}",
 	"ui.settings.speech.voice_lock.enrollment_error": "{code, select, enrollment_too_short {录音过短。自然朗读5–8秒后重试。} enrollment_low_snr {背景噪音过大。靠近麦克风后重试。} enrollment_clipped {音频削波失真。离麦克风稍远一点后重试。} enrollment_multi_speaker_detected {检测到不止一个声音。在安静环境中独自录音后重试。} consent_version_stale {隐私说明已更新。查看最新条款并重新确认。} personal_auth_required {Voice Lock需要个人Radient登录。先在“设置”中登录Radient。} other {声音校准失败。检查麦克风后重试。}}",
 	"ui.settings.speech.voice_lock.test_mic": "测试麦克风",
+	"ui.settings.speech.voice_lock.mic_input_level": "麦克风输入电平",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {匹配} ignored {已忽略} other {已忽略}} · 得分{score}（阈值{threshold}） · 信噪比{snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "保存声纹",
 	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {正在加载隐私说明……} recording {正在录音……{seconds}秒} recorded {已录音（{seconds}秒）} saving {正在保存声纹……} testing {正在测试麦克风……} other {已就绪}}"

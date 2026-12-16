@@ -15318,6 +15318,7 @@ export type MessageParams = {
 	"ui.settings.speech.voice_lock.fail_mode_closed": undefined;
 	"ui.settings.speech.voice_lock.fail_mode_label": undefined;
 	"ui.settings.speech.voice_lock.fail_mode_passthrough": undefined;
+	"ui.settings.speech.voice_lock.mic_input_level": undefined;
 	"ui.settings.speech.voice_lock.modal_status": {
 		status: string;
 		seconds: string;

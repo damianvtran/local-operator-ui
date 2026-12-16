@@ -28,6 +28,26 @@ const SPEAKER_ISOLATION_OUTCOMES: readonly SpeakerIsolationOutcome[] = [
 	"first_speaker_kept",
 ];
 
+const FILTERED_ISOLATION_OUTCOMES: ReadonlySet<SpeakerIsolationOutcome> =
+	new Set([
+		"matched",
+		"first_speaker_kept",
+		"no_target_speech",
+		"insufficient_audio",
+	]);
+
+const VOICE_PROFILE_SINGLE_MAX_BYTES = 10 * 1024 * 1024;
+
+function parseOptionalStringField(
+	record: Record<string, unknown>,
+	key: string,
+): { ok: true; value?: string } | { ok: false } {
+	const raw = record[key];
+	if (raw === undefined || raw === null) return { ok: true };
+	if (typeof raw !== "string") return { ok: false };
+	return { ok: true, value: raw };
+}
+
 const VOICE_LOCK_SENSITIVITIES: readonly VoiceLockSensitivity[] = [
 	"relaxed",
 	"standard",
@@ -102,9 +122,28 @@ export function parseSpeakerIsolation(
 
 	// Contradictory flags cannot be trusted for a fail-closed biometric gate.
 	if (value.applied && value.degraded) return null;
+	if (value.mode === "none" && value.applied) return null;
 	if (
 		value.outcome === "degraded_passthrough" &&
 		(value.applied || !value.degraded)
+	) {
+		return null;
+	}
+	if (
+		value.degraded &&
+		(value.outcome !== "degraded_passthrough" || value.applied)
+	) {
+		return null;
+	}
+	if (
+		value.applied &&
+		(value.outcome === "none" || value.outcome === "degraded_passthrough")
+	) {
+		return null;
+	}
+	if (
+		FILTERED_ISOLATION_OUTCOMES.has(value.outcome) &&
+		(!value.applied || value.degraded || value.mode === "none")
 	) {
 		return null;
 	}
@@ -217,6 +256,16 @@ export function parseVoiceProfile(value: unknown): VoiceProfile | null {
 	if (typeof value.created_at !== "string") return null;
 	if (typeof value.updated_at !== "string") return null;
 
+	const consentAcceptedAt = parseOptionalStringField(
+		value,
+		"consent_accepted_at",
+	);
+	if (!consentAcceptedAt.ok) return null;
+	const lastUsedAt = parseOptionalStringField(value, "last_used_at");
+	if (!lastUsedAt.ok) return null;
+	const expiresAt = parseOptionalStringField(value, "expires_at");
+	if (!expiresAt.ok) return null;
+
 	return {
 		id: value.id,
 		label: value.label,
@@ -226,17 +275,15 @@ export function parseVoiceProfile(value: unknown): VoiceProfile | null {
 		vector_dim: value.vector_dim,
 		vector_count: value.vector_count,
 		consent_version: value.consent_version,
-		...(typeof value.consent_accepted_at === "string"
-			? { consent_accepted_at: value.consent_accepted_at }
+		...(consentAcceptedAt.value !== undefined
+			? { consent_accepted_at: consentAcceptedAt.value }
 			: {}),
 		created_at: value.created_at,
 		updated_at: value.updated_at,
-		...(typeof value.last_used_at === "string"
-			? { last_used_at: value.last_used_at }
+		...(lastUsedAt.value !== undefined
+			? { last_used_at: lastUsedAt.value }
 			: {}),
-		...(typeof value.expires_at === "string"
-			? { expires_at: value.expires_at }
-			: {}),
+		...(expiresAt.value !== undefined ? { expires_at: expiresAt.value } : {}),
 	};
 }
 
@@ -307,12 +354,19 @@ export function parseVoiceProfileTestResult(
 		return null;
 	}
 	if (!isVoiceLockSensitivity(value.sensitivity)) return null;
-	if (typeof value.score !== "number" || !Number.isFinite(value.score)) {
+	if (
+		typeof value.score !== "number" ||
+		!Number.isFinite(value.score) ||
+		value.score < -1 ||
+		value.score > 1
+	) {
 		return null;
 	}
 	if (
 		typeof value.threshold !== "number" ||
-		!Number.isFinite(value.threshold)
+		!Number.isFinite(value.threshold) ||
+		value.threshold < -1 ||
+		value.threshold > 1
 	) {
 		return null;
 	}
@@ -342,9 +396,11 @@ export function parseVoiceProfileTestResult(
 			presetMatches[key] = entry;
 		}
 	}
+	const modelId = parseOptionalStringField(value, "model_id");
+	if (!modelId.ok) return null;
 	return {
 		profile_id: value.profile_id,
-		...(typeof value.model_id === "string" ? { model_id: value.model_id } : {}),
+		...(modelId.value !== undefined ? { model_id: modelId.value } : {}),
 		sensitivity: value.sensitivity,
 		score: value.score,
 		threshold: value.threshold,
@@ -491,6 +547,22 @@ export const VoiceProfileApi = {
 		for (let i = 0; i < params.files.length; i += 1) {
 			const file = params.files[i];
 			const bytes = new Uint8Array(await file.arrayBuffer());
+			if (bytes.byteLength === 0) {
+				throw new VoiceProfileRequestError(
+					400,
+					"Recorded audio clip is empty.",
+					undefined,
+					"enrollment_audio_invalid",
+				);
+			}
+			if (bytes.byteLength > VOICE_PROFILE_SINGLE_MAX_BYTES) {
+				throw new VoiceProfileRequestError(
+					413,
+					"Recorded audio clip exceeds the 10 MiB upload limit.",
+					undefined,
+					"payload_too_large",
+				);
+			}
 			buffers.push(bytes);
 			totalBytes += bytes.byteLength;
 			parts.push({
@@ -571,6 +643,22 @@ export const VoiceProfileApi = {
 		file: File,
 	): Promise<VoiceProfile> => {
 		const bytes = new Uint8Array(await file.arrayBuffer());
+		if (bytes.byteLength === 0) {
+			throw new VoiceProfileRequestError(
+				400,
+				"Recorded audio clip is empty.",
+				undefined,
+				"enrollment_audio_invalid",
+			);
+		}
+		if (bytes.byteLength > VOICE_PROFILE_SINGLE_MAX_BYTES) {
+			throw new VoiceProfileRequestError(
+				413,
+				"Recorded audio clip exceeds the 10 MiB upload limit.",
+				undefined,
+				"payload_too_large",
+			);
+		}
 		const result = await desktopMedia(
 			{
 				op: "voice_profile.add_sample",
@@ -600,6 +688,22 @@ export const VoiceProfileApi = {
 		sensitivity?: VoiceLockSensitivity,
 	): Promise<VoiceProfileTestResult> => {
 		const bytes = new Uint8Array(await file.arrayBuffer());
+		if (bytes.byteLength === 0) {
+			throw new VoiceProfileRequestError(
+				400,
+				"Recorded audio clip is empty.",
+				undefined,
+				"enrollment_audio_invalid",
+			);
+		}
+		if (bytes.byteLength > VOICE_PROFILE_SINGLE_MAX_BYTES) {
+			throw new VoiceProfileRequestError(
+				413,
+				"Recorded audio clip exceeds the 10 MiB upload limit.",
+				undefined,
+				"payload_too_large",
+			);
+		}
 		const result = await desktopMedia(
 			{
 				op: "voice_profile.test",
