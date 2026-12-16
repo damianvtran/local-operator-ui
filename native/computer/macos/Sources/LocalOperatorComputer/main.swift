@@ -50,6 +50,28 @@ if let outDirPath = flagValue("--render-qa-snapshots") {
     }
 }
 
+// 2b. `--qa-render-cursor <dir>`: deterministic offscreen 2x Retina PNG snapshots of all
+//     Skydive-style agent cursor modes on both dark and light backdrops + composite sheet.
+//     Strictly headless (`.prohibited` activation policy) — ZERO visible windows or focus steals!
+if let cursorOutPath = flagValue("--qa-render-cursor") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let outURL = URL(fileURLWithPath: (cursorOutPath as NSString).expandingTildeInPath, isDirectory: true)
+    do {
+        let artifacts = try MainActor.assumeIsolated {
+            try QASnapshotRenderer.renderCursorSnapshots(to: outURL)
+        }
+        print("Rendered \(artifacts.count) cursor QA snapshots into \(outURL.path)")
+        for item in artifacts {
+            print("  - \(item.filename) (\(item.pixelWidth)x\(item.pixelHeight) px @ \(item.scale)x)")
+        }
+        exit(0)
+    } catch {
+        fputs("Failed to render cursor QA snapshots: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 // 3. `--verify-pill-editing`: 100% HEADLESS offscreen AppKit verification of D1 (PillTextField
 //    typing, field editor attachment, IME marked text, Enter submit, draft preservation/restore),
 //    D2 (1280x900 non-overlapping detached placement), D4 (ResponseCard NSAccessibility semantics),
@@ -76,7 +98,8 @@ let options = CompanionLaunchOptions(
     disableHotkey: args.contains("--no-hotkey") || isHeadless,
     afterTCCRestart: args.contains("--after-tcc-restart"),
     openPermissionsWizard: args.contains("--permissions-wizard"),
-    managedByHost: args.contains("--managed")
+    managedByHost: args.contains("--managed"),
+    isHeadless: isHeadless
 )
 
 let delegate = CompanionAppDelegate(options: options)

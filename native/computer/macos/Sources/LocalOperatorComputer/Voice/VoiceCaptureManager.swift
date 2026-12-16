@@ -3,16 +3,20 @@ import Foundation
 import ComputerCore
 
 /// Continuous voice capture manager using `AVAudioEngine` with VoiceProcessingIO AEC
-/// and a lightweight RMS energy speech-envelope VAD.
+/// and `VoiceVADEngine` (250 ms pre-speech ring buffer, adaptive noise-floor EMA,
+/// dual-threshold 260/340 ms endpointing, trailing dead-air WAV trim, and early `voice_onset`).
 ///
 /// Hard invariants:
 /// 1. **Zero idle mic**: OFF by default — NO `AVAudioEngine` is allocated or started until
 ///    explicitly toggled ON via an authorized direct-UI gesture or control channel call.
-/// 2. **Barge-in**: Detecting speech onset while speaking immediately invokes `onBargeIn`
-///    so TTS playback cuts cleanly without waiting for an utterance boundary.
-/// 3. **Clean teardown**: Toggling OFF immediately removes the input tap, stops and
+/// 2. **Barge-in & early onset**: Detecting speech onset immediately invokes `onSpeechOnset`
+///    (and `onBargeIn` when TTS is speaking) so TTS playback cuts cleanly and STT pre-warms
+///    without waiting for an utterance boundary.
+/// 3. **Realtime-safe tap**: 512-frame tap (~10.6 ms at 48 kHz) reusing a pre-allocated
+///    output `AVAudioPCMBuffer` to avoid per-callback audio-thread allocations.
+/// 4. **Clean teardown**: Toggling OFF immediately removes the input tap, stops and
 ///    deallocates `AVAudioEngine`, closing the macOS orange mic indicator dot.
-/// 4. **V7 invariant**: Spoken utterances are routed ONLY as text/audio drafts to the bound
+/// 5. **V7 invariant**: Spoken utterances are routed ONLY as text/audio drafts to the bound
 ///    session; voice NEVER approves guardrails or destructive actions.
 public final class VoiceCaptureManager: @unchecked Sendable {
     public struct Utterance: Sendable {
@@ -20,9 +24,11 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         public let wavData: Data
         public let durationSeconds: Double
         public let peakRMS: Float
+        public let metrics: VoiceLatencyMetrics
     }
 
     public typealias SpeechStateCallback = @Sendable (_ speechDetected: Bool) -> Void
+    public typealias SpeechOnsetCallback = @Sendable (_ bindingId: String, _ onsetDetectMs: Double) -> Void
     public typealias BargeInCallback = @Sendable () -> Void
     public typealias UtteranceCallback = @Sendable (Utterance) -> Void
 
@@ -32,19 +38,15 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     private var activeBindingId: String?
     private var isSpeakingPlayback = false
 
-    // Lightweight RMS speech-envelope VAD state (16 kHz mono PCM)
-    private var inSpeech = false
-    private var speechFrames: [Int16] = []
-    private var silenceFrameCount: Int = 0
-    private var peakRMS: Float = 0
     private let targetSampleRate: Double = 16_000.0
-    private let speechOnsetRMSThreshold: Float = 0.018
-    private let speechReleaseRMSThreshold: Float = 0.010
-    private let trailingSilenceSamples: Int = 11_200 // 700 ms at 16 kHz
-    private let minUtteranceSamples: Int = 4_000 // 250 ms minimum
-    private let maxUtteranceSamples: Int = 16_000 * 30 // 30 s cap
+    private let tapBufferSize: AVAudioFrameCount = 512 // ~10.6 ms at 48 kHz
+    private let vadEngine = VoiceVADEngine()
+    // Pre-allocated output buffer reused across audio tap callbacks (guarded by audio tap thread / lock).
+    private var reusableOutputBuffer: AVAudioPCMBuffer?
+    private var fallbackInt16Scratch: [Int16] = []
 
     private var onSpeechStateChanged: SpeechStateCallback?
+    private var onSpeechOnset: SpeechOnsetCallback?
     private var onBargeIn: BargeInCallback?
     private var onUtterance: UtteranceCallback?
 
@@ -56,11 +58,13 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
     public func setCallbacks(
         onSpeechStateChanged: @escaping SpeechStateCallback,
+        onSpeechOnset: SpeechOnsetCallback? = nil,
         onBargeIn: @escaping BargeInCallback,
         onUtterance: @escaping UtteranceCallback
     ) {
         lock.lock()
         self.onSpeechStateChanged = onSpeechStateChanged
+        self.onSpeechOnset = onSpeechOnset
         self.onBargeIn = onBargeIn
         self.onUtterance = onUtterance
         lock.unlock()
@@ -107,8 +111,21 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
         lock.lock()
         if enabled, audioEngine != nil {
-            activeBindingId = bindingId
+            var wasInSpeech = false
+            var stateCb: SpeechStateCallback?
+            if activeBindingId != bindingId {
+                // Wipe pre-roll ring buffer, pending onset frames, residual samples, and active
+                // speech state under lock before switching sessions so zero audio from the prior
+                // binding can leak into the new binding's first utterance.
+                let (_, previousInSpeech) = vadEngine.transitionBinding(to: bindingId)
+                wasInSpeech = previousInSpeech
+                stateCb = onSpeechStateChanged
+                activeBindingId = bindingId
+            }
             lock.unlock()
+            if wasInSpeech {
+                stateCb?(false)
+            }
             return
         }
         lock.unlock()
@@ -138,9 +155,20 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         }
 
         let converter = AVAudioConverter(from: hardwareFormat, to: targetFormat)
-        let bufferSize: AVAudioFrameCount = 1024
+        let ratio = targetFormat.sampleRate / max(1.0, hardwareFormat.sampleRate)
+        // Generous 4× headroom avoids reallocations even when CoreAudio delivers coalesced tap buffers.
+        let initialOutCapacity = AVAudioFrameCount(max(512, Int(ceil(Double(tapBufferSize) * ratio * 4.0)) + 64))
+        let preallocatedOut = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: initialOutCapacity)
 
-        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: hardwareFormat) { [weak self] buffer, _ in
+        lock.lock()
+        reusableOutputBuffer = preallocatedOut
+        fallbackInt16Scratch.removeAll(keepingCapacity: true)
+        fallbackInt16Scratch.reserveCapacity(Int(initialOutCapacity))
+        vadEngine.reset()
+        vadEngine.transitionBinding(to: bindingId)
+        lock.unlock()
+
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: hardwareFormat) { [weak self] buffer, _ in
             self?.processAudioBuffer(buffer, converter: converter, targetFormat: targetFormat)
         }
 
@@ -149,6 +177,9 @@ public final class VoiceCaptureManager: @unchecked Sendable {
             try engine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
+            lock.lock()
+            reusableOutputBuffer = nil
+            lock.unlock()
             throw ComputerAPIError(
                 httpStatus: 500,
                 code: "audio_start_failed",
@@ -160,10 +191,6 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         audioEngine = engine
         enabled = true
         activeBindingId = bindingId
-        inSpeech = false
-        speechFrames.removeAll(keepingCapacity: false)
-        silenceFrameCount = 0
-        peakRMS = 0
         lock.unlock()
     }
 
@@ -172,13 +199,13 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         lock.lock()
         let engine = audioEngine
         audioEngine = nil
-        let wasInSpeech = inSpeech
+        let wasInSpeech = vadEngine.isInSpeech
         enabled = false
         activeBindingId = nil
-        inSpeech = false
-        speechFrames.removeAll(keepingCapacity: false)
-        silenceFrameCount = 0
-        peakRMS = 0
+        vadEngine.reset()
+        vadEngine.clearBinding()
+        reusableOutputBuffer = nil
+        fallbackInt16Scratch.removeAll(keepingCapacity: false)
         let stateCb = onSpeechStateChanged
         lock.unlock()
 
@@ -192,18 +219,44 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - RMS Energy VAD & WAV Packaging
+    // MARK: - Realtime-Safe Audio Tap -> VoiceVADEngine
 
     private func processAudioBuffer(
         _ buffer: AVAudioPCMBuffer,
         converter: AVAudioConverter?,
         targetFormat: AVAudioFormat
     ) {
-        let samples: [Int16]
+        var triggerBargeIn = false
+        var onsetEvents: [(bindingId: String, onsetDetectMs: Double)] = []
+        var speechTransitions: [Bool] = []
+        var completedUtterances: [Utterance] = []
+        var stateCb: SpeechStateCallback?
+        var onsetCb: SpeechOnsetCallback?
+        var bargeInCb: BargeInCallback?
+        var utteranceCb: UtteranceCallback?
+
+        lock.lock()
+        guard enabled, let bindingId = activeBindingId else {
+            lock.unlock()
+            return
+        }
+        stateCb = onSpeechStateChanged
+        onsetCb = onSpeechOnset
+        bargeInCb = onBargeIn
+        utteranceCb = onUtterance
+
+        let vadEvents: [VoiceVADEngine.Event]
         if let converter {
-            let ratio = targetFormat.sampleRate / buffer.format.sampleRate
-            let outCapacity = AVAudioFrameCount(max(1, Int(Double(buffer.frameLength) * ratio) + 16))
-            guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else { return }
+            let ratio = targetFormat.sampleRate / max(1.0, buffer.format.sampleRate)
+            let neededCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(buffer.frameLength) * ratio)) + 32))
+            if reusableOutputBuffer == nil || (reusableOutputBuffer?.frameCapacity ?? 0) < neededCapacity {
+                reusableOutputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: neededCapacity)
+            }
+            guard let outBuf = reusableOutputBuffer else {
+                lock.unlock()
+                return
+            }
+            outBuf.frameLength = outBuf.frameCapacity
             var provided = false
             var err: NSError?
             let status = converter.convert(to: outBuf, error: &err) { _, outStatus in
@@ -215,81 +268,57 @@ public final class VoiceCaptureManager: @unchecked Sendable {
                 outStatus.pointee = .haveData
                 return buffer
             }
-            guard status != .error, let ptr = outBuf.int16ChannelData else { return }
+            guard status != .error, let ptr = outBuf.int16ChannelData else {
+                lock.unlock()
+                return
+            }
             let count = Int(outBuf.frameLength)
-            samples = Array(UnsafeBufferPointer(start: ptr[0], count: count))
+            guard count > 0 else {
+                lock.unlock()
+                return
+            }
+            vadEvents = vadEngine.process(UnsafeBufferPointer(start: ptr[0], count: count))
         } else if let floatPtr = buffer.floatChannelData {
             let count = Int(buffer.frameLength)
+            guard count > 0 else {
+                lock.unlock()
+                return
+            }
+            fallbackInt16Scratch.removeAll(keepingCapacity: true)
+            if fallbackInt16Scratch.capacity < count {
+                fallbackInt16Scratch.reserveCapacity(count)
+            }
             let buf = UnsafeBufferPointer(start: floatPtr[0], count: count)
-            samples = buf.map { Int16(max(-1.0, min(1.0, $0)) * 32767.0) }
+            for sample in buf {
+                fallbackInt16Scratch.append(Int16(max(-1.0, min(1.0, sample)) * 32767.0))
+            }
+            vadEvents = vadEngine.process(fallbackInt16Scratch)
         } else {
-            return
-        }
-
-        guard !samples.isEmpty else { return }
-
-        // Compute normalized RMS envelope in [0, 1].
-        var sumSq: Double = 0
-        for s in samples {
-            let norm = Double(s) / 32768.0
-            sumSq += norm * norm
-        }
-        let rms = Float(sqrt(sumSq / Double(samples.count)))
-
-        var triggerBargeIn = false
-        var speechTransition: Bool?
-        var completedUtterance: Utterance?
-        var stateCb: SpeechStateCallback?
-        var bargeInCb: BargeInCallback?
-        var utteranceCb: UtteranceCallback?
-
-        lock.lock()
-        guard enabled, let bindingId = activeBindingId else {
             lock.unlock()
             return
         }
-        stateCb = onSpeechStateChanged
-        bargeInCb = onBargeIn
-        utteranceCb = onUtterance
 
-        if !inSpeech {
-            if rms >= speechOnsetRMSThreshold {
-                inSpeech = true
-                speechTransition = true
-                silenceFrameCount = 0
-                peakRMS = rms
-                speechFrames.removeAll(keepingCapacity: true)
-                speechFrames.append(contentsOf: samples)
+        for ev in vadEvents {
+            switch ev {
+            case let .speechOnset(onsetDetectMs):
+                speechTransitions.append(true)
+                onsetEvents.append((bindingId: bindingId, onsetDetectMs: onsetDetectMs))
                 if isSpeakingPlayback {
                     isSpeakingPlayback = false
                     triggerBargeIn = true
                 }
-            }
-        } else {
-            speechFrames.append(contentsOf: samples)
-            peakRMS = max(peakRMS, rms)
-            if rms < speechReleaseRMSThreshold {
-                silenceFrameCount += samples.count
-            } else {
-                silenceFrameCount = 0
-            }
-
-            if silenceFrameCount >= trailingSilenceSamples || speechFrames.count >= maxUtteranceSamples {
-                inSpeech = false
-                speechTransition = false
-                if speechFrames.count >= minUtteranceSamples {
-                    let wav = Self.encodeWAV(pcm16: speechFrames, sampleRate: Int(targetSampleRate))
-                    let duration = Double(speechFrames.count) / targetSampleRate
-                    completedUtterance = Utterance(
+            case .speechEnded:
+                speechTransitions.append(false)
+            case let .utterance(u):
+                completedUtterances.append(
+                    Utterance(
                         bindingId: bindingId,
-                        wavData: wav,
-                        durationSeconds: duration,
-                        peakRMS: peakRMS
+                        wavData: u.wavData,
+                        durationSeconds: u.durationSeconds,
+                        peakRMS: u.peakRMS,
+                        metrics: u.metrics
                     )
-                }
-                speechFrames.removeAll(keepingCapacity: false)
-                silenceFrameCount = 0
-                peakRMS = 0
+                )
             }
         }
         lock.unlock()
@@ -297,49 +326,19 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         if triggerBargeIn {
             bargeInCb?()
         }
-        if let speechTransition {
-            stateCb?(speechTransition)
+        for onset in onsetEvents {
+            onsetCb?(onset.bindingId, onset.onsetDetectMs)
         }
-        if let completedUtterance {
-            utteranceCb?(completedUtterance)
+        for transition in speechTransitions {
+            stateCb?(transition)
+        }
+        for utterance in completedUtterances {
+            utteranceCb?(utterance)
         }
     }
 
     /// Encodes 16-bit signed mono little-endian PCM samples into a RIFF/WAVE container.
     public static func encodeWAV(pcm16: [Int16], sampleRate: Int) -> Data {
-        let numChannels: UInt16 = 1
-        let bitsPerSample: UInt16 = 16
-        let byteRate = UInt32(sampleRate) * UInt32(numChannels) * UInt32(bitsPerSample / 8)
-        let blockAlign = numChannels * (bitsPerSample / 8)
-        let dataSize = UInt32(pcm16.count * MemoryLayout<Int16>.size)
-        let riffSize = UInt32(36) + dataSize
-
-        var data = Data(capacity: Int(44 + dataSize))
-        data.append(contentsOf: "RIFF".utf8)
-        appendLE(&data, riffSize)
-        data.append(contentsOf: "WAVE".utf8)
-        data.append(contentsOf: "fmt ".utf8)
-        appendLE(&data, UInt32(16)) // PCM chunk size
-        appendLE(&data, UInt16(1))  // PCM format
-        appendLE(&data, numChannels)
-        appendLE(&data, UInt32(sampleRate))
-        appendLE(&data, byteRate)
-        appendLE(&data, blockAlign)
-        appendLE(&data, bitsPerSample)
-        data.append(contentsOf: "data".utf8)
-        appendLE(&data, dataSize)
-
-        pcm16.withUnsafeBufferPointer { buf in
-            if let base = buf.baseAddress {
-                let raw = UnsafeRawBufferPointer(start: base, count: Int(dataSize))
-                data.append(contentsOf: raw)
-            }
-        }
-        return data
-    }
-
-    private static func appendLE<T: FixedWidthInteger>(_ data: inout Data, _ value: T) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        VoiceVADEngine.encodeWAV(pcm16: pcm16, sampleRate: sampleRate)
     }
 }

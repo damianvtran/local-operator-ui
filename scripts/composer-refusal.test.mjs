@@ -9,7 +9,7 @@ import { contractSource } from "./contrast-contract-source.mjs";
  * KEYSTROKE without dropping the caret, and it must refuse the keystroke itself
  * rather than trusting the attribute to.
  *
- * `readOnly={isInputDisabled}` is what stops the edit: a browser applies no edit
+ * `isInputDisabled` in `readOnly` is what stops the edit: a browser applies no edit
  * to a read-only field and fires no `input` event, so `onChange` never runs.
  * What it does NOT stop is `keydown` - so without the guard at the top of
  * `handleComposerKeyDown`, Enter submits from a box the app has just told the
@@ -69,11 +69,22 @@ const CHIP_LAYER =
 /* The refusal contract                                                 */
 /* ------------------------------------------------------------------ */
 
+const RE_COMPOSER_READ_ONLY =
+	/readOnly=\{\s*isInputDisabled \|\| inline\.review \|\| inline\.sending\s*\}/;
+const RE_FORM_SUBMIT =
+	/const handleSubmit = \(e: FormEvent\) => \{\s*e\.preventDefault\(\);\s*runSubmit\(\);/;
+const RE_GUARDED_SUBMIT =
+	/^const runSubmit[^{}]+\{\s*if \(isInputDisabled\) return false;[\s\S]*?if \(inline\.active\) \{\s*if \(!dictated\) void inline\.submit\(\);[\s\S]*?submitCapture\(\)/;
+const RE_REFUSED_SLOT =
+	/refused:\s*isInputDisabled\s*\|\|\s*sendRefused\s*\|\|\s*Boolean\(\s*inline\.active && \(inlineDictating \|\| inline\.sending \|\| serverOffline\),?\s*\),/;
+const RE_DICTATION_GUARD =
+	/!isInputDisabled &&\s*!isRecording &&\s*!isTranscribing &&\s*!inlineSpeechBlocked &&\s*canEnableRecordingFeature/;
+
 test("the composer's textarea refuses input with `readOnly`, never `disabled`", () => {
 	const source = code(COMPOSER);
 	assert.match(
 		source,
-		/readOnly=\{isInputDisabled\}/,
+		RE_COMPOSER_READ_ONLY,
 		"the refusal attribute: a disabled control cannot refuse a keystroke without dropping the caret, and on the unavailable arm it never gets it back",
 	);
 	assert.doesNotMatch(
@@ -147,11 +158,13 @@ test("every path that TYPES INTO or SUBMITS the composer answers to the refusal"
 	const source = code(COMPOSER);
 
 	const submit = source.slice(
-		source.indexOf("const handleSubmit = (e: FormEvent)"),
+		source.indexOf("const runSubmit = (dictated = false)"),
+		source.indexOf("const runSubmitRef ="),
 	);
+	assert.match(submit, RE_FORM_SUBMIT);
 	assert.match(
-		submit.slice(0, submit.indexOf("submitCapture()")),
-		/if \(isInputDisabled\) return;/,
+		submit,
+		RE_GUARDED_SUBMIT,
 		"`handleSubmit` runs `submitCapture`/`applyPlan`/`submitMessage` and has no keydown of its own to refuse: without this guard a click submits for a conversation this machine does not have and clears the reader's sentence",
 	);
 
@@ -197,7 +210,7 @@ test("every path that TYPES INTO or SUBMITS the composer answers to the refusal"
 	);
 	assert.match(
 		source,
-		/refused: isInputDisabled \|\| sendRefused,/,
+		RE_REFUSED_SLOT,
 		"and the role is told about the refusal",
 	);
 	assert.match(
@@ -221,7 +234,7 @@ test("every path that TYPES INTO or SUBMITS the composer answers to the refusal"
 	);
 	assert.match(
 		source,
-		/!isInputDisabled &&\s*!isRecording &&\s*!isTranscribing &&\s*canEnableRecordingFeature/,
+		RE_DICTATION_GUARD,
 		"and the speech-to-text manager's gate refuses with it too - the hold path reaches the composer around the button, and this is the whole predicate it answers to",
 	);
 });

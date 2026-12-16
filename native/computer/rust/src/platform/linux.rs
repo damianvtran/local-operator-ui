@@ -773,6 +773,9 @@ impl ComputerBackend for LinuxBackend {
                         .map(|(_, info)| info.app_id.clone());
                     let displays = x11_displays(&conn, screen_num);
                     return StatusSnapshot {
+                        // Intentionally omit `"cursor"` on Linux: LinuxCursorOverlayController
+                        // does not render a visual desktop overlay, so /status and /cursor/state
+                        // report cursor overlay support honestly as false.
                         capabilities: vec![
                             "ax".to_string(),
                             "ax_diff".to_string(),
@@ -1362,5 +1365,11 @@ impl ComputerBackend for LinuxBackend {
             }
         }
         false
+    }
+
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        crate::cursor::create_default_cursor_controller()
     }
 }

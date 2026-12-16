@@ -42,13 +42,17 @@ import {
 	COMPUTER_PROTO_VERSION,
 	COMPUTER_RUST_BINARY_UNIX,
 	COMPUTER_RUST_BINARY_WIN,
+	type ComputerApproveAndGuideRequest,
+	type ComputerApproveAndGuideResponse,
 	type ComputerCompanionStatus,
 	type ComputerDirectEvent,
 	type ComputerPermissionGuideRequest,
 	type ComputerPermissionGuideResponse,
+	type ComputerPermissionName,
 	type ComputerPermissionsSnapshot,
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
+	type ComputerVoiceLatencyMetrics,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
@@ -72,8 +76,19 @@ const LAUNCH_SERVICES_HEALTH_TIMEOUT_MS = 8_000;
 const DIRECT_SPAWN_HEALTH_TIMEOUT_MS = 5_000;
 const PID_WATCH_INTERVAL_MS = 500;
 const TRAILING_SLASH_RE = /\/$/;
-const DIRECT_POLL_ACTIVE_MS = 150;
-const DIRECT_POLL_IDLE_MS = 300;
+const DIRECT_LONG_POLL_WAIT_MS = 15_000;
+const DIRECT_LONG_POLL_HTTP_TIMEOUT_MS = DIRECT_LONG_POLL_WAIT_MS + 5_000;
+const DIRECT_POLL_REARM_MS = 10;
+const DIRECT_POLL_IDLE_MS = 200;
+const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
+const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
+const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
+const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
+	"accessibility",
+	"screen_recording",
+	"microphone",
+	"input",
+]);
 const STALE_HEARTBEAT_S = 45;
 const ASSISTANT_REPLY_TIMEOUT_MS = 120_000;
 const ASSISTANT_POLL_INTERVAL_MS = 200;
@@ -85,6 +100,75 @@ const PLACEHOLDER_BINDING_IDS = new Set([
 	"default",
 	"hud",
 ]);
+
+const VOICE_METRIC_KEYS = [
+	"onset_detect_ms",
+	"eos_detect_ms",
+	"trim_saved_ms",
+	"queue_wait_ms",
+	"audio_duration_ms",
+] as const;
+
+/**
+ * Project ONLY allowlisted finite numeric latency fields from wire `voice_metrics`.
+ * Drops all unknown, non-numeric, NaN/Infinity, string, or nested object fields so
+ * telemetry logs, snapshots, and hooks can never carry transcript/audio/secret text.
+ */
+export function sanitizeVoiceMetrics(
+	raw: unknown,
+): ComputerVoiceLatencyMetrics | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return null;
+	}
+	const source = raw as Record<string, unknown>;
+	const projected: ComputerVoiceLatencyMetrics = {};
+	let hasAny = false;
+	for (const key of VOICE_METRIC_KEYS) {
+		const value = source[key];
+		if (typeof value === "number" && Number.isFinite(value)) {
+			projected[key] = value;
+			hasAny = true;
+		}
+	}
+	return hasAny ? projected : null;
+}
+
+/**
+ * Return a safe, token-free short error reason for main-process diagnostics.
+ * Never logs raw thrown Error objects or messages that might include URLs,
+ * headers, or bearer tokens.
+ */
+function safeErrorReason(error: unknown): string {
+	if (error instanceof Error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		const name = error.name || "Error";
+		return code ? `${name}(${String(code)})` : name;
+	}
+	return "unknown_error";
+}
+
+function isLegacyWaitMsRejection(res: {
+	ok: false;
+	code: string;
+	message: string;
+	httpStatus?: number;
+}): boolean {
+	const code = res.code.toLowerCase();
+	if (code === "invalid_params" || code === "bad_request") {
+		return true;
+	}
+	if (res.httpStatus === 400) {
+		const msg = res.message.toLowerCase();
+		return (
+			msg.includes("wait_ms") ||
+			msg.includes("unknown field") ||
+			msg.includes("unknown_field") ||
+			msg.includes("unexpected") ||
+			msg.includes("invalid")
+		);
+	}
+	return false;
+}
 
 function isPlaceholderBindingId(bindingId: string): boolean {
 	const trimmed = bindingId.trim();
@@ -886,6 +970,14 @@ export function readHostDiscoveryRecord(
 	}
 }
 
+export interface ComputerVoiceDispatchMetrics {
+	seq: number;
+	kind: "voice_onset" | "voice_utterance";
+	queueToHostMs: number | null;
+	hostToDispatchMs: number | null;
+	voiceMetrics: ComputerVoiceLatencyMetrics | null;
+}
+
 export interface ComputerHostManagerOptions {
 	platform?: NodeJS.Platform | string;
 	arch?: string;
@@ -899,8 +991,10 @@ export interface ComputerHostManagerOptions {
 	getBackendRelay?: () => { url: string; token: string | null } | null;
 	/** Optional resolver for the active desktop session ID when a direct event omits a concrete session binding. */
 	getActiveSessionId?: () => string | null;
-	/** Optional hook invoked immediately on `direct_cancel` to interrupt any active TTS/audio playback. */
+	/** Optional hook invoked immediately on `direct_cancel` or `voice_onset` to interrupt any active TTS/audio playback. */
 	onCancelPlayback?: (sessionId: string | null) => void;
+	/** Optional hook receiving numeric-only voice dispatch latency metrics (never audio/transcript). */
+	onVoiceMetrics?: (metrics: ComputerVoiceDispatchMetrics) => void;
 	/** Optional logger callbacks. */
 	log?: {
 		info: (msg: string) => void;
@@ -944,6 +1038,9 @@ export class ComputerHostManager {
 	} | null;
 	private readonly getActiveSessionId?: () => string | null;
 	private readonly onCancelPlayback?: (sessionId: string | null) => void;
+	private readonly onVoiceMetrics?: (
+		metrics: ComputerVoiceDispatchMetrics,
+	) => void;
 	private readonly log: {
 		info: (msg: string) => void;
 		warn: (msg: string) => void;
@@ -969,7 +1066,14 @@ export class ComputerHostManager {
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
 	private pidWatchTimer: ReturnType<typeof setInterval> | null = null;
 	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
+	private directPollAbortController: AbortController | null = null;
 	private directPollRunning = false;
+	private consecutiveFastEmptyPolls = 0;
+	private legacyDirectEventsNoWaitMs = false;
+	private legacyDirectEventsInstanceId: string | null = null;
+	private lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
+	private lastVoicePrewarmAtMs = 0;
+	private lastVoiceDispatchMetrics: ComputerVoiceDispatchMetrics | null = null;
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
 	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
@@ -999,6 +1103,7 @@ export class ComputerHostManager {
 		this.getBackendRelay = options.getBackendRelay;
 		this.getActiveSessionId = options.getActiveSessionId;
 		this.onCancelPlayback = options.onCancelPlayback;
+		this.onVoiceMetrics = options.onVoiceMetrics;
 		this.log = options.log ?? {
 			info: () => {},
 			warn: () => {},
@@ -1129,6 +1234,8 @@ export class ComputerHostManager {
 		if (ready) {
 			this.lastDirectEventSeq = 0;
 			this.ackedDirectEventSeq = 0;
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = this.ownedInstanceId;
 			this.startHealthMonitor();
 			if (launched.mode === "launchservices") {
 				this.startPidWatch();
@@ -1385,6 +1492,8 @@ export class ComputerHostManager {
 		this.child = null;
 		this.ownedPid = null;
 		this.ownedInstanceId = null;
+		this.legacyDirectEventsNoWaitMs = false;
+		this.legacyDirectEventsInstanceId = null;
 		this.bindingSessions.clear();
 		this.pendingBinds.clear();
 		this.stopDirectEventPoller();
@@ -1612,8 +1721,10 @@ export class ComputerHostManager {
 			if (!armed.ok) {
 				return { delivered: false, state: this.shortcutState };
 			}
-			// Accelerate poller cadence while test is armed.
-			this.scheduleDirectEventPoll(DIRECT_POLL_ACTIVE_MS);
+			// If no long-poll is currently parked, arm immediately so delivery wakes in < 1 ms.
+			if (!this.directPollRunning) {
+				this.scheduleDirectEventPoll(DIRECT_POLL_REARM_MS);
+			}
 		}
 		const delivered = await new Promise<boolean>((resolvePromise) => {
 			const timer = setTimeout(() => {
@@ -1732,9 +1843,12 @@ export class ComputerHostManager {
 			sessionId?: string;
 			includeControlKey: boolean;
 			invocationSource: "direct_ui" | "agent_tool";
+			timeoutMs?: number;
+			signal?: AbortSignal;
 		},
 	): Promise<
-		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
+		| { ok: true; result: TResult }
+		| { ok: false; code: string; message: string; httpStatus?: number }
 	> {
 		const record = readHostDiscoveryRecord(this.env);
 		if (!record) {
@@ -1777,6 +1891,10 @@ export class ComputerHostManager {
 			lease_id: null,
 			params,
 		};
+		const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 5_000);
+		const signal = options.signal
+			? AbortSignal.any([options.signal, timeoutSignal])
+			: timeoutSignal;
 		try {
 			const res = await this.fetchImpl(
 				`http://127.0.0.1:${record.port}${endpoint}`,
@@ -1784,10 +1902,10 @@ export class ComputerHostManager {
 					method: "POST",
 					headers,
 					body: JSON.stringify(envelope),
-					signal: AbortSignal.timeout(5_000),
+					signal,
 				},
 			);
-			const payload = (await res.json()) as {
+			const payload = (await res.json().catch(() => ({}))) as {
 				ok?: boolean;
 				result?: TResult;
 				error?: { code?: string; message?: string };
@@ -1800,8 +1918,16 @@ export class ComputerHostManager {
 				code: payload.error?.code ?? "internal_error",
 				message:
 					payload.error?.message ?? `Companion returned HTTP ${res.status}`, // i18n: ignore main-process diagnostic, renderer keys copy on code
+				httpStatus: res.status,
 			};
 		} catch (error) {
+			if (options.signal?.aborted) {
+				return {
+					ok: false,
+					code: "aborted",
+					message: "Companion RPC aborted.", // i18n: ignore main-process diagnostic
+				};
+			}
 			return {
 				ok: false,
 				code: "host_unavailable",
@@ -1818,13 +1944,17 @@ export class ComputerHostManager {
 		endpoint: string,
 		params: Record<string, unknown>,
 		sessionId = "desktop-ui",
+		options?: { timeoutMs?: number; signal?: AbortSignal },
 	): Promise<
-		{ ok: true; result: TResult } | { ok: false; code: string; message: string }
+		| { ok: true; result: TResult }
+		| { ok: false; code: string; message: string; httpStatus?: number }
 	> {
 		return await this.postCompanionRpc<TResult>(endpoint, params, {
 			sessionId,
 			includeControlKey: true,
 			invocationSource: "direct_ui",
+			timeoutMs: options?.timeoutMs,
+			signal: options?.signal,
 		});
 	}
 
@@ -1893,6 +2023,342 @@ export class ComputerHostManager {
 			throw new Error(`${res.code}: ${res.message}`);
 		}
 		return res.result;
+	}
+
+	/**
+	 * Approval Card -> Drag-to-Settings follow-through:
+	 * 1. App approval failure (`appId` provided, backend unavailable / 4xx / 5xx /
+	 *    network error / malformed 2xx JSON / `approved !== true`): returns an
+	 *    explicit error (`errorCode`, `errorMessage`, `guideOpened: false`,
+	 *    `ready: false`) and NEVER falls through to standalone OS setup or opens
+	 *    the settings guide.
+	 * 2. App approval succeeded (`approved === true`, or backend-managed OS-only
+	 *    request): if `missingPermissions` is non-empty and backend returned
+	 *    `guide_opened: false`, falls back to `openPermissionsGuide(firstMissing)`
+	 *    on the managed companion and refreshes status.
+	 * 3. OS-only standalone setup (`appId == null`, no backend relay): inspects
+	 *    companion permissions directly and opens the guide for the first missing
+	 *    permission; returns explicit `companion_unavailable` or `guide_failed`
+	 *    when offline or guide opening fails.
+	 */
+	async approveAndGuidePermissions(
+		req: ComputerApproveAndGuideRequest = {},
+	): Promise<ComputerApproveAndGuideResponse> {
+		const appId =
+			typeof req.appId === "string" && req.appId.trim().length > 0
+				? req.appId.trim()
+				: null;
+		const sessionId =
+			typeof req.sessionId === "string" && req.sessionId.trim().length > 0
+				? req.sessionId.trim()
+				: this.getActiveSessionId?.()?.trim() || null;
+		const scope = req.scope === "session" ? "session" : "persistent";
+		const requiredPermissions: ComputerPermissionName[] = [];
+		if (Array.isArray(req.requiredPermissions)) {
+			for (const perm of req.requiredPermissions) {
+				if (
+					VALID_PERMISSION_NAMES.has(perm) &&
+					!requiredPermissions.includes(perm)
+				) {
+					requiredPermissions.push(perm);
+				}
+			}
+		}
+		if (requiredPermissions.length === 0) {
+			requiredPermissions.push("accessibility");
+		}
+
+		const computeMissing = (
+			perms: Partial<ComputerPermissionsSnapshot> | null | undefined,
+		): ComputerPermissionName[] =>
+			requiredPermissions.filter((perm) => perms?.[perm] !== "granted");
+
+		const readLivePermissions = async (): Promise<{
+			running: boolean;
+			permissions: Partial<ComputerPermissionsSnapshot>;
+			missingPermissions: ComputerPermissionName[];
+		}> => {
+			const status = await this.refreshStatus().catch(() => this.lastStatus);
+			const permissions: Partial<ComputerPermissionsSnapshot> =
+				status.permissions ? { ...status.permissions } : {};
+			return {
+				running: status.running,
+				permissions,
+				missingPermissions: computeMissing(status.permissions),
+			};
+		};
+
+		const makeFailure = (params: {
+			status?: number;
+			errorCode: string;
+			errorMessage: string;
+			permissions?: Partial<ComputerPermissionsSnapshot>;
+			missingPermissions?: ComputerPermissionName[];
+		}): ComputerApproveAndGuideResponse => ({
+			approved: false,
+			appId,
+			missingPermissions: params.missingPermissions ?? [],
+			permissions: params.permissions ?? {},
+			guideOpened: false,
+			guidePermission: null,
+			ready: false,
+			...(typeof params.status === "number" ? { status: params.status } : {}),
+			errorCode: params.errorCode,
+			errorMessage: params.errorMessage,
+			message: params.errorMessage,
+		});
+
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+
+		// Mode 1a: App approval requested without a backend relay -> fail explicitly,
+		// never falling through into standalone OS setup or opening the guide.
+		if (appId && !hasBackendRelay) {
+			const live = await readLivePermissions();
+			return makeFailure({
+				errorCode: "backend_unavailable",
+				errorMessage: "Local Operator backend is unavailable for app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
+		}
+
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/approve-and-guide`;
+			let res: Response;
+			try {
+				res = await this.fetchImpl(endpoint, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${relay.token}`,
+					},
+					body: JSON.stringify({
+						...(appId ? { app_id: appId } : {}),
+						...(sessionId ? { session_id: sessionId } : {}),
+						scope,
+						required_permissions: requiredPermissions,
+					}),
+					signal: AbortSignal.timeout(10_000),
+				});
+			} catch (error) {
+				this.log.warn(
+					`[computer] approve-and-guide backend request failed (${safeErrorReason(error)})`,
+				);
+				const live = await readLivePermissions();
+				return makeFailure({
+					errorCode: "backend_unreachable",
+					errorMessage:
+						"Could not reach Local Operator backend for computer permission approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			let parsedBody: unknown = null;
+			let jsonValid = false;
+			try {
+				parsedBody = await res.json();
+				jsonValid =
+					parsedBody !== null &&
+					typeof parsedBody === "object" &&
+					!Array.isArray(parsedBody);
+			} catch {
+				jsonValid = false;
+			}
+			const body = (jsonValid ? parsedBody : {}) as {
+				result?: unknown;
+				detail?: { code?: string; message?: string } | string;
+				approved?: unknown;
+				app_id?: unknown;
+				missing_permissions?: unknown;
+				permissions?: unknown;
+				guide_opened?: unknown;
+				guide_permission?: unknown;
+				ready?: unknown;
+			};
+
+			// Mode 1b: Pass through ALL 4xx and 5xx backend failures explicitly
+			// without opening the permission guide or claiming approval.
+			if (!res.ok) {
+				const detailObj =
+					typeof body.detail === "object" &&
+					body.detail !== null &&
+					!Array.isArray(body.detail)
+						? body.detail
+						: null;
+				const errorCode =
+					typeof detailObj?.code === "string" && detailObj.code.trim()
+						? detailObj.code.trim()
+						: `http_${res.status}`;
+				const errorMessage =
+					typeof detailObj?.message === "string" && detailObj.message.trim()
+						? detailObj.message.trim()
+						: typeof body.detail === "string" && body.detail.trim()
+							? body.detail.trim()
+							: `Backend refused computer permission approval (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode,
+					errorMessage,
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			// Mode 1c: Reject malformed or schema-invalid 2xx responses explicitly.
+			const unwrapped = (
+				body.result &&
+				typeof body.result === "object" &&
+				!Array.isArray(body.result)
+					? body.result
+					: body
+			) as Record<string, unknown>;
+			if (!jsonValid || typeof unwrapped.approved !== "boolean") {
+				this.log.warn(
+					`[computer] approve-and-guide returned invalid 2xx payload (status=${res.status})`,
+				);
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode: "invalid_backend_response",
+					errorMessage:
+						"Local Operator backend returned an invalid approval response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			const approved = unwrapped.approved;
+			// If app approval was requested, backend MUST confirm `approved === true`.
+			if (appId && !approved) {
+				const live = await readLivePermissions();
+				return makeFailure({
+					status: res.status,
+					errorCode: "approval_not_granted",
+					errorMessage: "Backend did not confirm app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					permissions: live.permissions,
+					missingPermissions: live.missingPermissions,
+				});
+			}
+
+			const resolvedAppId =
+				typeof unwrapped.app_id === "string" ? unwrapped.app_id : appId;
+			let permissions: Partial<ComputerPermissionsSnapshot> =
+				unwrapped.permissions &&
+				typeof unwrapped.permissions === "object" &&
+				!Array.isArray(unwrapped.permissions)
+					? {
+							...(unwrapped.permissions as Partial<ComputerPermissionsSnapshot>),
+						}
+					: {};
+			let missingPermissions: ComputerPermissionName[] = Array.isArray(
+				unwrapped.missing_permissions,
+			)
+				? unwrapped.missing_permissions.filter(
+						(item): item is ComputerPermissionName =>
+							typeof item === "string" &&
+							VALID_PERMISSION_NAMES.has(item as ComputerPermissionName),
+					)
+				: computeMissing(permissions);
+			let guideOpened = Boolean(unwrapped.guide_opened);
+			let guidePermission: ComputerPermissionName | null =
+				typeof unwrapped.guide_permission === "string" &&
+				VALID_PERMISSION_NAMES.has(
+					unwrapped.guide_permission as ComputerPermissionName,
+				)
+					? (unwrapped.guide_permission as ComputerPermissionName)
+					: null;
+
+			// Mode 2: App approval succeeded (or backend OS-only request), OS
+			// permissions are still missing, and backend did not open the guide ->
+			// fall back to opening the guide directly on the managed companion.
+			if (!guideOpened && missingPermissions.length > 0) {
+				const firstMissing = missingPermissions[0];
+				const guide = await this.openPermissionsGuide({
+					permission: firstMissing,
+					open: true,
+				}).catch(() => null);
+				if (guide?.opened) {
+					guideOpened = true;
+					guidePermission = firstMissing;
+				}
+			}
+
+			const refreshed = await this.refreshStatus().catch(() => null);
+			if (refreshed?.running && refreshed.permissions) {
+				permissions = { ...refreshed.permissions };
+				missingPermissions = computeMissing(refreshed.permissions);
+			}
+			const ready =
+				missingPermissions.length === 0 &&
+				(Boolean(unwrapped.ready) ||
+					(appId ? approved : Boolean(refreshed?.running)));
+
+			return {
+				approved,
+				appId: resolvedAppId,
+				missingPermissions,
+				permissions,
+				guideOpened,
+				guidePermission,
+				ready,
+				errorCode: null,
+				errorMessage: null,
+			};
+		}
+
+		// Mode 3: OS-only standalone setup (`appId == null`, no backend relay) —
+		// inspect companion permissions directly and open the guide if missing.
+		const live = await readLivePermissions();
+		if (!live.running) {
+			return makeFailure({
+				errorCode: "companion_unavailable",
+				errorMessage: "Local Operator Computer companion is not running.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
+		}
+		if (live.missingPermissions.length === 0) {
+			return {
+				approved: false,
+				appId: null,
+				missingPermissions: [],
+				permissions: live.permissions,
+				guideOpened: false,
+				guidePermission: null,
+				ready: true,
+				errorCode: null,
+				errorMessage: null,
+			};
+		}
+
+		const firstMissing = live.missingPermissions[0];
+		const guide = await this.openPermissionsGuide({
+			permission: firstMissing,
+			open: true,
+		}).catch(() => null);
+		if (!guide?.opened) {
+			return makeFailure({
+				errorCode: "guide_failed",
+				errorMessage: "Could not open System Settings permissions guide.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				permissions: live.permissions,
+				missingPermissions: live.missingPermissions,
+			});
+		}
+		await this.refreshStatus().catch(() => null);
+		return {
+			approved: false,
+			appId: null,
+			missingPermissions: live.missingPermissions,
+			permissions: live.permissions,
+			guideOpened: true,
+			guidePermission: firstMissing,
+			ready: false,
+			errorCode: null,
+			errorMessage: null,
+		};
 	}
 
 	async toggleVoice(
@@ -2023,8 +2489,11 @@ export class ComputerHostManager {
 	}
 
 	private startDirectEventPoller(): void {
-		if (this.directPollTimer || !this.ownedInstanceId) return;
-		this.scheduleDirectEventPoll(DIRECT_POLL_IDLE_MS);
+		if (this.directPollTimer || this.directPollRunning || !this.ownedInstanceId)
+			return;
+		this.consecutiveFastEmptyPolls = 0;
+		this.lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
+		this.scheduleDirectEventPoll(DIRECT_POLL_REARM_MS);
 	}
 
 	private scheduleDirectEventPoll(delayMs: number): void {
@@ -2045,6 +2514,11 @@ export class ComputerHostManager {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
 		}
+		if (this.directPollAbortController) {
+			this.directPollAbortController.abort();
+			this.directPollAbortController = null;
+		}
+		this.consecutiveFastEmptyPolls = 0;
 		for (const task of this.activeDirectTasks.values()) {
 			task.controller.abort();
 		}
@@ -2053,44 +2527,90 @@ export class ComputerHostManager {
 
 	private async runDirectEventPollTick(): Promise<void> {
 		if (!this.ownedInstanceId) return;
-		const hadActivity = await this.pollDirectEventsOnce();
-		if (!this.ownedInstanceId) return;
-		const nextDelay =
-			hadActivity ||
-			this.pendingShortcutTestResolve !== null ||
-			this.activeDirectTasks.size > 0
-				? DIRECT_POLL_ACTIVE_MS
-				: DIRECT_POLL_IDLE_MS;
-		this.scheduleDirectEventPoll(nextDelay);
+		await this.pollDirectEventsOnce();
+		if (!this.ownedInstanceId || this.stopping) return;
+		this.scheduleDirectEventPoll(this.lastDirectPollDelayMs);
+	}
+
+	getLastVoiceMetrics(): ComputerVoiceDispatchMetrics | null {
+		return this.lastVoiceDispatchMetrics;
 	}
 
 	/**
-	 * Poll `POST /direct/events` once for our owned companion and dispatch every
-	 * pending event (`direct_submit`, `voice_utterance`, `direct_cancel`,
-	 * `shortcut_delivered`, `restart_requested`). Returns `true` if any event
-	 * was processed.
+	 * Long-poll `POST /direct/events` (`wait_ms: 15_000`) for our owned companion
+	 * and dispatch every pending event (`direct_submit`, `voice_onset`,
+	 * `voice_utterance`, `direct_cancel`, `shortcut_delivered`, `restart_requested`).
+	 *
+	 * - Wakes in `< 1 ms` when a Phase 2 companion pushes an event, re-arming
+	 *   after a tiny `10 ms` yield instead of sleeping `150–300 ms`.
+	 * - Smoothly falls back to `DIRECT_POLL_IDLE_MS` (`200 ms`) against older
+	 *   binaries that ignore `wait_ms` and return empty in `< 100 ms` repeatedly,
+	 *   preventing any CPU hot-spin.
+	 * - Aborts immediately on `stop()` / `stopNow()` so shutdown never waits 15 s.
 	 *
 	 * U2 concurrency invariant: `direct_submit` and `voice_utterance` run as
 	 * tracked async tasks with `AbortController`s rather than blocking the poller,
-	 * so a subsequent `direct_cancel` interrupts in-flight turns & playback immediately.
+	 * so a subsequent `direct_cancel` or `voice_onset` interrupts immediately.
 	 */
-	async pollDirectEventsOnce(): Promise<boolean> {
+	async pollDirectEventsOnce(
+		waitMs: number = DIRECT_LONG_POLL_WAIT_MS,
+	): Promise<boolean> {
 		if (!this.ownedInstanceId || this.directPollRunning) {
 			return false;
 		}
+		if (this.legacyDirectEventsInstanceId !== this.ownedInstanceId) {
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = this.ownedInstanceId;
+		}
 		this.directPollRunning = true;
+		const pollController = new AbortController();
+		this.directPollAbortController = pollController;
+		const clampedWaitMs = Math.max(0, Math.min(30_000, Math.round(waitMs)));
+		const startedAt = performance.now();
 		try {
-			const res = await this.postDirectControl<{
-				events: ComputerDirectEvent[];
-				latest_seq: number;
-			}>("/direct/events", {
+			const baseParams = {
 				after_seq: this.lastDirectEventSeq,
 				ack_seq: this.ackedDirectEventSeq,
-			});
+			};
+			const sendWaitMs = !this.legacyDirectEventsNoWaitMs;
+			let res = await this.postDirectControl<{
+				events: ComputerDirectEvent[];
+				latest_seq: number;
+			}>(
+				"/direct/events",
+				sendWaitMs ? { ...baseParams, wait_ms: clampedWaitMs } : baseParams,
+				"desktop-ui",
+				{
+					timeoutMs: sendWaitMs
+						? Math.max(DIRECT_LONG_POLL_HTTP_TIMEOUT_MS, clampedWaitMs + 5_000)
+						: 5_000,
+					signal: pollController.signal,
+				},
+			);
+			// Strict legacy proto-1 companions reject unknown `wait_ms` with
+			// `invalid_params` / HTTP 400. Downgrade for this companion instance and
+			// retry immediately once without `wait_ms` so pending events are never lost.
+			if (!res.ok && sendWaitMs && isLegacyWaitMsRejection(res)) {
+				const retryRes = await this.postDirectControl<{
+					events: ComputerDirectEvent[];
+					latest_seq: number;
+				}>("/direct/events", baseParams, "desktop-ui", {
+					timeoutMs: 5_000,
+					signal: pollController.signal,
+				});
+				if (retryRes.ok) {
+					this.legacyDirectEventsNoWaitMs = true;
+					this.legacyDirectEventsInstanceId = this.ownedInstanceId;
+				}
+				res = retryRes;
+			}
+			const receivedAtMs = Date.now();
+			const elapsedMs = performance.now() - startedAt;
 			if (!res.ok || !Array.isArray(res.result.events)) {
-				if (!res.ok) {
+				if (!res.ok && res.code !== "aborted") {
 					this.checkOwnedPidLiveness();
 				}
+				this.lastDirectPollDelayMs = DIRECT_POLL_IDLE_MS;
 				return false;
 			}
 			const events = res.result.events;
@@ -2101,17 +2621,36 @@ export class ComputerHostManager {
 				) {
 					this.lastDirectEventSeq = res.result.latest_seq;
 				}
+				if (this.legacyDirectEventsNoWaitMs) {
+					this.lastDirectPollDelayMs = DIRECT_POLL_IDLE_MS;
+				} else if (
+					clampedWaitMs > 0 &&
+					elapsedMs < LEGACY_FAST_EMPTY_THRESHOLD_MS
+				) {
+					this.consecutiveFastEmptyPolls += 1;
+					this.lastDirectPollDelayMs =
+						this.consecutiveFastEmptyPolls >= LEGACY_FAST_EMPTY_STREAK_LIMIT
+							? DIRECT_POLL_IDLE_MS
+							: DIRECT_POLL_REARM_MS;
+				} else {
+					this.consecutiveFastEmptyPolls = 0;
+					this.lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
+				}
 				return false;
 			}
+			this.consecutiveFastEmptyPolls = 0;
+			this.lastDirectPollDelayMs = this.legacyDirectEventsNoWaitMs
+				? DIRECT_POLL_IDLE_MS
+				: DIRECT_POLL_REARM_MS;
 			for (const ev of events) {
 				if (typeof ev.seq === "number" && ev.seq > this.lastDirectEventSeq) {
 					this.lastDirectEventSeq = ev.seq;
 				}
 				try {
-					await this.handleDirectEvent(ev);
+					await this.handleDirectEvent(ev, receivedAtMs);
 				} catch (error) {
 					this.log.warn(
-						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${String(error)}`,
+						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${safeErrorReason(error)}`,
 					);
 				}
 				if (typeof ev.seq === "number" && ev.seq > this.ackedDirectEventSeq) {
@@ -2120,7 +2659,77 @@ export class ComputerHostManager {
 			}
 			return true;
 		} finally {
+			if (this.directPollAbortController === pollController) {
+				this.directPollAbortController = null;
+			}
 			this.directPollRunning = false;
+		}
+	}
+
+	/**
+	 * Lightweight, non-blocking, debounced (at most once per 10 s) loopback
+	 * keep-alive & desktop voice route pre-warm triggered on `voice_onset`.
+	 * Calls the real `GET /v1/desktop/voice` route (`desktop_voice.py`); this
+	 * warms the local loopback HTTP connection pool and backend route only —
+	 * upstream STT provider sockets are intentionally not called by
+	 * `/v1/desktop/voice`.
+	 */
+	private triggerVoicePrewarm(): void {
+		const now = Date.now();
+		if (now - this.lastVoicePrewarmAtMs < VOICE_PREWARM_DEBOUNCE_MS) {
+			return;
+		}
+		const relay = this.getBackendRelay?.();
+		if (!relay?.url || !relay.token) {
+			return;
+		}
+		this.lastVoicePrewarmAtMs = now;
+		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+		void this.fetchImpl(endpoint, {
+			method: "GET",
+			headers: {
+				Authorization: `Bearer ${relay.token}`,
+			},
+			signal: AbortSignal.timeout(2_500),
+		})
+			.then(async (res) => {
+				// Drain body so the keep-alive HTTP connection returns cleanly to the pool.
+				await res.arrayBuffer().catch(() => {});
+			})
+			.catch(() => {
+				// Best-effort loopback connection pre-warm; never disrupts active voice turns.
+			});
+	}
+
+	private recordVoiceMetrics(metrics: ComputerVoiceDispatchMetrics): void {
+		const safeMetrics: ComputerVoiceDispatchMetrics = {
+			seq: Number.isFinite(metrics.seq) ? metrics.seq : 0,
+			kind: metrics.kind,
+			queueToHostMs:
+				typeof metrics.queueToHostMs === "number" &&
+				Number.isFinite(metrics.queueToHostMs)
+					? metrics.queueToHostMs
+					: null,
+			hostToDispatchMs:
+				typeof metrics.hostToDispatchMs === "number" &&
+				Number.isFinite(metrics.hostToDispatchMs)
+					? metrics.hostToDispatchMs
+					: null,
+			voiceMetrics: sanitizeVoiceMetrics(metrics.voiceMetrics),
+		};
+		this.lastVoiceDispatchMetrics = safeMetrics;
+		this.log.info(
+			`[computer] ${safeMetrics.kind} latency ${JSON.stringify({
+				seq: safeMetrics.seq,
+				queueToHostMs: safeMetrics.queueToHostMs,
+				hostToDispatchMs: safeMetrics.hostToDispatchMs,
+				voiceMetrics: safeMetrics.voiceMetrics,
+			})}`,
+		);
+		try {
+			this.onVoiceMetrics?.(safeMetrics);
+		} catch {
+			// Telemetry hook failures never affect voice execution.
 		}
 	}
 
@@ -2631,7 +3240,9 @@ export class ComputerHostManager {
 			submitted: false,
 		};
 		this.activeDirectTasks.set(bindingId, task);
-		this.scheduleDirectEventPoll(DIRECT_POLL_ACTIVE_MS);
+		if (!this.directPollRunning) {
+			this.scheduleDirectEventPoll(DIRECT_POLL_REARM_MS);
+		}
 		void (async () => {
 			try {
 				await run(task);
@@ -2664,7 +3275,10 @@ export class ComputerHostManager {
 		}).catch(() => {});
 	}
 
-	private async handleDirectEvent(event: ComputerDirectEvent): Promise<void> {
+	private async handleDirectEvent(
+		event: ComputerDirectEvent,
+		receivedAtMs: number = Date.now(),
+	): Promise<void> {
 		const bindingId = event.binding_id || "desktop-ui";
 		const requestId =
 			event.request_id && UUID_RE.test(event.request_id)
@@ -2679,6 +3293,40 @@ export class ComputerHostManager {
 			}
 			case "restart_requested": {
 				void this.restartCompanion(event.reason || "after_tcc_restart");
+				return;
+			}
+			case "voice_onset": {
+				const activeTask = this.activeDirectTasks.get(bindingId);
+				const sessionId =
+					this.bindingSessions.get(bindingId) ??
+					activeTask?.sessionId ??
+					this.getActiveSessionId?.()?.trim() ??
+					null;
+				// Immediately cut TTS playback (< 20 ms barge-in) the moment speech starts.
+				try {
+					this.onCancelPlayback?.(sessionId);
+				} catch (error) {
+					this.log.warn(
+						`[computer] onCancelPlayback hook failed on voice_onset: ${String(error)}`,
+					);
+				}
+				// Fire lightweight debounced (10 s) STT/voice connection pre-warm.
+				this.triggerVoicePrewarm();
+				const queueToHostMs =
+					typeof event.timestamp === "number" &&
+					Number.isFinite(event.timestamp)
+						? Math.max(
+								0,
+								Math.round((receivedAtMs - event.timestamp * 1000) * 100) / 100,
+							)
+						: null;
+				this.recordVoiceMetrics({
+					seq: event.seq,
+					kind: "voice_onset",
+					queueToHostMs,
+					hostToDispatchMs: Math.max(0, Date.now() - receivedAtMs),
+					voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
+				});
 				return;
 			}
 			case "direct_cancel": {
@@ -2756,6 +3404,23 @@ export class ComputerHostManager {
 					) {
 						task.submitted = true;
 					}
+					const queueToHostMs =
+						typeof event.timestamp === "number" &&
+						Number.isFinite(event.timestamp)
+							? Math.max(
+									0,
+									Math.round((receivedAtMs - event.timestamp * 1000) * 100) /
+										100,
+								)
+							: null;
+					const hostToDispatchMs = Math.max(0, Date.now() - receivedAtMs);
+					this.recordVoiceMetrics({
+						seq: event.seq,
+						kind: "voice_utterance",
+						queueToHostMs,
+						hostToDispatchMs,
+						voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
+					});
 					const relayRes = await this.relayVoiceUtterance(
 						{
 							sessionId,
@@ -3089,6 +3754,8 @@ export class ComputerHostManager {
 			this.child = null;
 			this.ownedPid = null;
 			this.ownedInstanceId = null;
+			this.legacyDirectEventsNoWaitMs = false;
+			this.legacyDirectEventsInstanceId = null;
 
 			if (child) {
 				const alreadyExited =
@@ -3202,6 +3869,7 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.shortcutTest,
 		COMPUTER_IPC_CHANNELS.shortcutSave,
 		COMPUTER_IPC_CHANNELS.permissionsGuide,
+		COMPUTER_IPC_CHANNELS.approveAndGuide,
 		COMPUTER_IPC_CHANNELS.voiceToggle,
 		COMPUTER_IPC_CHANNELS.hudShow,
 		COMPUTER_IPC_CHANNELS.hudHide,
@@ -3251,6 +3919,13 @@ export function registerComputerHostIPC(options: {
 		async (event, req: ComputerPermissionGuideRequest) => {
 			assertTrusted(event);
 			return await manager.openPermissionsGuide(req);
+		},
+	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.approveAndGuide,
+		async (event, req?: ComputerApproveAndGuideRequest) => {
+			assertTrusted(event);
+			return await manager.approveAndGuidePermissions(req ?? {});
 		},
 	);
 	ipcMain.handle(

@@ -4480,5 +4480,70 @@
 	"ui.chat.canonical.inline_ui.preferences.send_unavailable": {
 		"role": "Hint when submitting preferences is unavailable in a read-only view",
 		"tone": "Neutral"
+	},
+	"ui.chat.canonical.inline_ui.reply.add_answer": {
+		"role": "Button on an unanswered text field in an inline card",
+		"tone": "Short imperative",
+		"note": "Opens the main chat composer to type or dictate an answer for this field."
+	},
+	"ui.chat.canonical.inline_ui.reply.change_answer": {
+		"role": "Button on an answered text field in an inline card",
+		"tone": "Short imperative",
+		"note": "Opens the main chat composer to edit just this answer."
+	},
+	"ui.chat.canonical.inline_ui.reply.update_answers": {
+		"role": "Button on an inline card with previously accepted answers",
+		"tone": "Short imperative",
+		"note": "Reopens the answers in the chat composer for editing. Does not send them."
+	},
+	"ui.chat.canonical.inline_ui.reply.review_answers": {
+		"role": "Button on an inline card to review answers in the chat composer",
+		"tone": "Short imperative",
+		"note": "Opens the answers for review without sending them. Sending is a separate action."
+	},
+	"ui.chat.canonical.inline_ui.reply.send_answers": {
+		"role": "Accessible name of the main chat composer send button while replying to an inline card",
+		"tone": "Short imperative",
+		"note": "Sends the answers to the assistant."
+	},
+	"ui.chat.canonical.inline_ui.reply.cancel": {
+		"role": "Accessible name of the remove button on the reply chip in the chat composer",
+		"tone": "Short imperative",
+		"note": "Cancels the current reply without sending it."
+	},
+	"ui.chat.canonical.inline_ui.reply.replying_to": {
+		"role": "Chip identifying what the user is replying to in the chat composer",
+		"tone": "Brief status",
+		"placeholders": {
+			"label": "The prompt, card title or field label the user is answering. May be a full question."
+		}
+	},
+	"ui.chat.canonical.inline_ui.reply.busy": {
+		"role": "Hint when the chat composer is already in use and cannot start a card reply",
+		"tone": "Direct, actionable",
+		"note": "A draft, attachment or incompatible mode is in the way. The existing content is not cleared automatically."
+	},
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": {
+		"role": "Button on an active inline card",
+		"tone": "Short imperative",
+		"note": "Collapses the card for later. It can be reopened; this does not decline the request or send an answer."
+	},
+	"ui.chat.canonical.inline_ui.reply.resume_card": {
+		"role": "Button on a dismissed inline card",
+		"tone": "Short imperative",
+		"note": "Makes the card active again so the user can answer it."
+	},
+	"ui.chat.canonical.inline_ui.reply.unanswered": {
+		"role": "Heading for the list of inline cards still awaiting an answer",
+		"tone": "Compact label",
+		"note": "The count follows as a separate numeral. Do not add a count placeholder or punctuation."
+	},
+	"ui.chat.canonical.inline_ui.reply.previous_card": {
+		"role": "Accessible name of the button that navigates to the previous unanswered inline card",
+		"tone": "Concise navigation label"
+	},
+	"ui.chat.canonical.inline_ui.reply.next_card": {
+		"role": "Accessible name of the button that navigates to the next unanswered inline card",
+		"tone": "Concise navigation label"
 	}
 }

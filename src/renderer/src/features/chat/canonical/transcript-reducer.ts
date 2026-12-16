@@ -230,8 +230,11 @@ function toolResultFacts(
 	raw: unknown,
 	previous: Record<string, unknown> | null | undefined,
 	failed: boolean,
+	isError: boolean = failed,
 ) {
-	const details = preferToolResultDetails(toolName, raw, previous);
+	const details = preferToolResultDetails(toolName, raw, previous, {
+		isError,
+	});
 	if (toolName !== "video_status" || failed || details?.state !== "completed")
 		return { details };
 	const video = videoReceiptOf({ ...details, job: details.job_id });
@@ -5094,6 +5097,7 @@ function durableRecordBody(
 				providerPayload.details,
 				previous?.kind === "tool" ? (previous.details ?? null) : null,
 				Boolean(payload.is_error) || interrupted,
+				interrupted ? false : Boolean(payload.is_error),
 			),
 		};
 	}
@@ -10121,6 +10125,7 @@ export function applyEvent(
 					result.details,
 					base.details,
 					claimsFailure || interruptedFault,
+					killedByUserStop || interruptedFault ? false : claimsFailure,
 				),
 			});
 		}

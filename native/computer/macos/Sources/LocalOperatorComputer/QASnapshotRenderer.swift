@@ -232,6 +232,248 @@ public final class QASnapshotRenderer {
         return artifacts
     }
 
+    /// Renders offscreen 2× Retina PNG proofs for all Skydive-style AgentCursorOverlay modes
+    /// across dark and light backdrops plus a labeled composite sheet (`--qa-render-cursor <dir>`).
+    /// Runs strictly offscreen with ZERO visible windows or focus changes.
+    public static func renderCursorSnapshots(to outputDir: URL) throws -> [RenderedArtifact] {
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        var artifacts: [RenderedArtifact] = []
+
+        struct CursorSpec {
+            let filename: String
+            let title: String
+            let mode: CursorMode
+            let label: String?
+            let progress: CGFloat
+            let description: String
+        }
+
+        let specs: [CursorSpec] = [
+            CursorSpec(
+                filename: "cursor-pointer.png",
+                title: "Pointer + Micro-Pill",
+                mode: .pointer,
+                label: "Clicking Send",
+                progress: 0.0,
+                description: "Skydive-style angled charcoal pointer arrow with 1.75pt white outline and micro-pill label on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-hover.png",
+                title: "Hover Halo",
+                mode: .hover,
+                label: "Hovering Button",
+                progress: 0.0,
+                description: "Angled pointer arrow with translucent Local Operator cyan hover halo behind tip on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-click-ripple.png",
+                title: "Click Ripple",
+                mode: .click,
+                label: nil,
+                progress: 0.36,
+                description: "Click press scale-down + expanding cyan ripple ring centered on exact click hotspot on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-double-click-ripple.png",
+                title: "Double-Click Ripple",
+                mode: .doubleClick,
+                label: nil,
+                progress: 0.44,
+                description: "Double-click dual concentric expanding cyan ripple rings centered on click hotspot on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-typing-ibeam.png",
+                title: "Typing I-Beam",
+                mode: .typing,
+                label: "Typing",
+                progress: 0.25,
+                description: "High-contrast dark/white I-beam cursor + pulsing cyan caret glow + keyboard pill badge on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-drag-open.png",
+                title: "Drag Open Hand",
+                mode: .dragOpen,
+                label: nil,
+                progress: 0.0,
+                description: "Crisp CoreGraphics vector open-hand cursor with white outline on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-drag-closed.png",
+                title: "Drag Grabbing Hand",
+                mode: .dragClosed,
+                label: "Dragging",
+                progress: 0.0,
+                description: "Crisp CoreGraphics vector closed grabbing hand + tactile cyan ring on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-scroll.png",
+                title: "Scroll Chevrons",
+                mode: .scroll,
+                label: nil,
+                progress: 0.0,
+                description: "Angled pointer arrow + crisp vertical ↑↓ scroll-chevron badge on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-thinking.png",
+                title: "Thinking Ring",
+                mode: .thinking,
+                label: "Observing",
+                progress: 0.20,
+                description: "Angled pointer arrow + breathing/rotating translucent cyan ring around tail on dark & light backdrops"
+            ),
+        ]
+
+        for spec in specs {
+            artifacts.append(try renderDualBackdropCursorSnapshot(
+                to: outputDir,
+                filename: spec.filename,
+                title: spec.title,
+                mode: spec.mode,
+                label: spec.label,
+                progress: spec.progress,
+                description: spec.description
+            ))
+        }
+
+        // Labeled composite sheet of all 9 visible cursor states on both dark and light backdrops.
+        artifacts.append(try renderCursorCompositeSheet(
+            to: outputDir,
+            filename: "cursor-states-sheet.png",
+            specs: specs.map { ($0.title, $0.mode, $0.label, $0.progress) }
+        ))
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let manifestData = try encoder.encode(artifacts)
+        try manifestData.write(to: outputDir.appendingPathComponent("manifest.json"), options: .atomic)
+
+        return artifacts
+    }
+
+    private static func renderDualBackdropCursorSnapshot(
+        to dir: URL,
+        filename: String,
+        title: String,
+        mode: CursorMode,
+        label: String?,
+        progress: CGFloat,
+        description: String
+    ) throws -> RenderedArtifact {
+        let size = NSSize(width: 480, height: 156)
+        let appearance = NSAppearance(named: .darkAqua)!
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance) {
+            CursorDualTileView(
+                frame: NSRect(origin: .zero, size: size),
+                title: title,
+                mode: mode,
+                label: label,
+                progress: progress
+            )
+        }
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(size.width),
+            logicalHeight: Int(size.height),
+            pixelWidth: Int(size.width) * 2,
+            pixelHeight: Int(size.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func renderCursorCompositeSheet(
+        to dir: URL,
+        filename: String,
+        specs: [(title: String, mode: CursorMode, label: String?, progress: CGFloat)]
+    ) throws -> RenderedArtifact {
+        let cols = 3
+        let rows = Int(ceil(Double(specs.count) / Double(cols)))
+        let tileW: CGFloat = 420
+        let tileH: CGFloat = 152
+        let gap: CGFloat = 14
+        let pad: CGFloat = 20
+        let headerH: CGFloat = 46
+        let sheetW = pad * 2 + CGFloat(cols) * tileW + CGFloat(cols - 1) * gap
+        let sheetH = pad * 2 + headerH + CGFloat(rows) * tileH + CGFloat(rows - 1) * gap
+        let size = NSSize(width: sheetW, height: sheetH)
+        let appearance = NSAppearance(named: .darkAqua)!
+
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance) {
+            let root = CursorSheetRootView(frame: NSRect(origin: .zero, size: size))
+            for (idx, item) in specs.enumerated() {
+                let col = idx % cols
+                let row = idx / cols
+                let x = pad + CGFloat(col) * (tileW + gap)
+                let y = pad + headerH + CGFloat(row) * (tileH + gap)
+                let tile = CursorDualTileView(
+                    frame: NSRect(x: x, y: y, width: tileW, height: tileH),
+                    title: "\(item.title) (\(item.mode.rawValue))",
+                    mode: item.mode,
+                    label: item.label,
+                    progress: item.progress
+                )
+                root.addSubview(tile)
+            }
+            return root
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(size.width),
+            logicalHeight: Int(size.height),
+            pixelWidth: Int(size.width) * 2,
+            pixelHeight: Int(size.height) * 2,
+            scale: 2,
+            description: "Composite 2x Retina showcase sheet of all 9 visible AgentCursorOverlay modes across dark & light backdrops"
+        )
+    }
+
+    private static func renderOffscreenView(
+        size: NSSize,
+        scale: Int,
+        appearance: NSAppearance,
+        build: () -> NSView
+    ) throws -> Data {
+        let root = build()
+        root.appearance = appearance
+        root.layoutSubtreeIfNeeded()
+
+        let pixelW = Int(size.width) * scale
+        let pixelH = Int(size.height) * scale
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw NSError(domain: "QASnapshotRenderer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create bitmap rep"])
+        }
+        rep.size = size
+
+        appearance.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                root.displayIgnoringOpacity(root.bounds, in: ctx)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "QASnapshotRenderer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+        }
+        return pngData
+    }
+
     /// 100% HEADLESS offscreen AppKit verification suite (`--verify-pill-editing`).
     /// Never calls `orderFront` / `makeKeyAndOrderFront` and never steals focus!
     public static func runHeadlessAppKitVerification() -> Bool {
@@ -383,7 +625,112 @@ public final class QASnapshotRenderer {
         let activeOutcome = failingHotkeys.setEmergencyStopActive(true)
         check(activeOutcome.status == .taken, "setEmergencyStopActive(true) fails closed instead of swallowing RegisterEventHotKey error")
 
+        // 7. Phase 2: AgentCursorPanel & headless AgentCursorOverlay invariants (ZERO visible windows!).
+        let cursorPanel = AgentCursorPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 260, height: 120))
+        check(cursorPanel.ignoresMouseEvents == true, "AgentCursorPanel.ignoresMouseEvents == true (click-through)")
+        check(cursorPanel.sharingType == .none, "AgentCursorPanel.sharingType == .none (excluded from vision screenshots)")
+        check(cursorPanel.canBecomeKey == false, "AgentCursorPanel.canBecomeKey == false (never steals key focus)")
+        check(cursorPanel.canBecomeMain == false, "AgentCursorPanel.canBecomeMain == false (never becomes main)")
+        check(cursorPanel.isOpaque == false && cursorPanel.hasShadow == false, "AgentCursorPanel is transparent without system shadow")
+        check(!cursorPanel.isVisible, "AgentCursorPanel stays offscreen during headless verification")
+
+        // Multi-monitor CG top-left -> AppKit bottom-left coordinate conversion invariant.
+        let origin = AgentCursorOverlay.panelOrigin(
+            forCGPoint: CGPoint(x: 500, y: 300),
+            primaryDisplayHeight: 1000,
+            panelSize: AgentCursorView.canvasSize,
+            hotspot: AgentCursorView.hotspot
+        )
+        check(
+            origin == CGPoint(x: 452, y: 628),
+            "AgentCursorOverlay.panelOrigin maps CG (500,300) on 1000pt primary display to AppKit (452,628), got \(origin)"
+        )
+        // Secondary display positioned above primary (negative CG Y).
+        let aboveOrigin = AgentCursorOverlay.panelOrigin(
+            forCGPoint: CGPoint(x: 200, y: -400),
+            primaryDisplayHeight: 1000,
+            panelSize: AgentCursorView.canvasSize,
+            hotspot: AgentCursorView.hotspot
+        )
+        check(
+            aboveOrigin == CGPoint(x: 152, y: 1328),
+            "AgentCursorOverlay.panelOrigin maps secondary display above primary CG (200,-400) to AppKit (152,1328), got \(aboveOrigin)"
+        )
+
+        // Headless AgentCursorOverlay updates pure data state without creating NSPanel.
+        let headlessOverlay = AgentCursorOverlay(isHeadless: true)
+        let resClick = headlessOverlay.apply(params: CursorStateParams(mode: .click, x: 320, y: 240, label: "Clicking Send"))
+        check(resClick.visible && resClick.mode == .click, "Headless AgentCursorOverlay records visible click state")
+        check(!headlessOverlay.hasCreatedPanel, "Headless AgentCursorOverlay creates ZERO NSPanels")
+        headlessOverlay.transitionToThinkingIfVisible()
+        check(headlessOverlay.snapshot.mode == .thinking, "transitionToThinkingIfVisible transitions visible cursor to .thinking")
+        headlessOverlay.hideImmediately()
+        check(!headlessOverlay.snapshot.visible && headlessOverlay.snapshot.mode == .hidden, "hideImmediately clears visible cursor state")
+        headlessOverlay.transitionToThinkingIfVisible()
+        check(!headlessOverlay.snapshot.visible, "transitionToThinkingIfVisible NEVER pops up a hidden cursor")
+
+        // R5: Queued present() dropped when hide() runs before main-queue execution.
+        let queuedBlocks = HeadlessQueueBox()
+        let renderedModes = HeadlessModesBox()
+        let gatedOverlay = AgentCursorOverlay(
+            isHeadless: true,
+            mainDispatcher: { block in queuedBlocks.append(block) },
+            presentationSinkForTesting: { mode, _ in renderedModes.append(mode) }
+        )
+        _ = gatedOverlay.present(mode: .click, cgPoint: CGPoint(x: 240, y: 180), label: "Click", ttlMs: 4_000)
+        gatedOverlay.hide()
+        queuedBlocks.drain()
+        check(
+            renderedModes.all().isEmpty && !gatedOverlay.snapshot.visible,
+            "AgentCursorOverlay drops stale queued present() when hide() executes before main queue drains"
+        )
+
+        // D4: AccessibilityEngine.resolveInsertionPoint prefers caret bounds over 800x600 field midpoint.
+        let editorBounds = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let caretA = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect(x: 140, y: 130, width: 0, height: 18),
+            elementBounds: editorBounds
+        )
+        let caretB = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect(x: 720, y: 540, width: 2, height: 18),
+            elementBounds: editorBounds
+        )
+        let fallbackPt = AccessibilityEngine.resolveInsertionPoint(
+            caretBounds: CGRect.zero,
+            elementBounds: editorBounds
+        )
+        check(caretA == CGPoint(x: 140, y: 139), "AccessibilityEngine.resolveInsertionPoint uses 0-width caret midpoint (got \(String(describing: caretA)))")
+        check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
+        check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
+
         return failures.isEmpty
+    }
+
+    private final class HeadlessQueueBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var blocks: [@Sendable () -> Void] = []
+        func append(_ block: @escaping @Sendable () -> Void) {
+            lock.withLock { blocks.append(block) }
+        }
+        func drain() {
+            let pending = lock.withLock {
+                let copy = blocks
+                blocks.removeAll()
+                return copy
+            }
+            for block in pending { block() }
+        }
+    }
+
+    private final class HeadlessModesBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var modes: [CursorMode] = []
+        func append(_ mode: CursorMode) {
+            lock.withLock { modes.append(mode) }
+        }
+        func all() -> [CursorMode] {
+            lock.withLock { modes }
+        }
     }
 
     private enum BackdropStyle {
@@ -718,6 +1065,156 @@ public final class QASnapshotRenderer {
                     .paragraphStyle: style,
                 ]
             )
+        }
+    }
+
+    private final class CursorSheetRootView: NSView {
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            HUDPalette.hex(0x0B0E14).setFill()
+            bounds.fill()
+
+            let title = "Local Operator — Agent Cursor Overlay States (2× Retina · Dark & Light Backdrops)" as NSString
+            title.draw(
+                at: NSPoint(x: 20, y: 18),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+                    .foregroundColor: HUDPalette.hex(0xF1F5F9),
+                ]
+            )
+            let subtitle = "Click-through NSPanel · sharingType = .none (excluded from screenshots) · CoreGraphics vector paths" as NSString
+            subtitle.draw(
+                at: NSPoint(x: 20, y: 38),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .regular),
+                    .foregroundColor: HUDPalette.hex(0x94A3B8),
+                ]
+            )
+        }
+    }
+
+    private final class CursorDualTileView: NSView {
+        private let title: String
+        private let mode: CursorMode
+        private let label: String?
+        private let progress: CGFloat
+        override var isFlipped: Bool { true }
+
+        init(frame: NSRect, title: String, mode: CursorMode, label: String?, progress: CGFloat) {
+            self.title = title
+            self.mode = mode
+            self.label = label
+            self.progress = progress
+            super.init(frame: frame)
+            wantsLayer = false
+            buildCursorSubviews()
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        private func buildCursorSubviews() {
+            let headerH: CGFloat = 26
+            let halfW = bounds.width / 2.0
+            let bodyH = bounds.height - headerH
+            let targetHotspotInHalf = CGPoint(x: min(56, halfW * 0.26), y: headerH + bodyH * 0.46)
+
+            // Dark half cursor
+            let darkCursor = AgentCursorView(frame: NSRect(
+                x: targetHotspotInHalf.x - AgentCursorView.hotspot.x,
+                y: targetHotspotInHalf.y - AgentCursorView.hotspot.y,
+                width: AgentCursorView.canvasSize.width,
+                height: AgentCursorView.canvasSize.height
+            ))
+            darkCursor.configure(mode: mode, label: label, animationProgress: progress)
+            addSubview(darkCursor)
+
+            // Light half cursor
+            let lightCursor = AgentCursorView(frame: NSRect(
+                x: halfW + targetHotspotInHalf.x - AgentCursorView.hotspot.x,
+                y: targetHotspotInHalf.y - AgentCursorView.hotspot.y,
+                width: AgentCursorView.canvasSize.width,
+                height: AgentCursorView.canvasSize.height
+            ))
+            lightCursor.configure(mode: mode, label: label, animationProgress: progress)
+            addSubview(lightCursor)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let corner: CGFloat = 12
+            let clipPath = NSBezierPath(roundedRect: bounds, xRadius: corner, yRadius: corner)
+            NSGraphicsContext.saveGraphicsState()
+            clipPath.addClip()
+
+            let headerH: CGFloat = 26
+            let halfW = bounds.width / 2.0
+            let bodyH = bounds.height - headerH
+
+            // Header bar
+            HUDPalette.hex(0x161B26).setFill()
+            NSRect(x: 0, y: 0, width: bounds.width, height: headerH).fill()
+
+            // Left dark backdrop swatch
+            let darkRect = NSRect(x: 0, y: headerH, width: halfW, height: bodyH)
+            NSGradient(starting: HUDPalette.hex(0x0E1117), ending: HUDPalette.hex(0x1C2333))?
+                .draw(in: darkRect, angle: 135)
+
+            // Right light backdrop swatch
+            let lightRect = NSRect(x: halfW, y: headerH, width: halfW, height: bodyH)
+            NSGradient(starting: HUDPalette.hex(0xFFFFFF), ending: HUDPalette.hex(0xE2E8F0))?
+                .draw(in: lightRect, angle: 135)
+
+            // Subtle hotspot alignment crosshairs so visual QA can verify pixel-exact hotspot registration.
+            let targetHotspotX = min(56, halfW * 0.26)
+            let targetHotspotY = headerH + bodyH * 0.46
+            drawCrosshair(at: CGPoint(x: targetHotspotX, y: targetHotspotY), color: HUDPalette.hex(0xFFFFFF, alpha: 0.14))
+            drawCrosshair(at: CGPoint(x: halfW + targetHotspotX, y: targetHotspotY), color: HUDPalette.hex(0x0F172A, alpha: 0.14))
+
+            // Divider line between dark and light halves
+            HUDPalette.hex(0x64748B, alpha: 0.35).setFill()
+            NSRect(x: halfW - 0.5, y: headerH, width: 1, height: bodyH).fill()
+
+            // Header title & dark/light tags
+            (title as NSString).draw(
+                at: NSPoint(x: 10, y: 6),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: HUDPalette.hex(0xF8FAFC),
+                ]
+            )
+            ("DARK" as NSString).draw(
+                at: NSPoint(x: 8, y: bounds.height - 16),
+                withAttributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 8.5, weight: .medium),
+                    .foregroundColor: HUDPalette.hex(0x94A3B8, alpha: 0.7),
+                ]
+            )
+            ("LIGHT" as NSString).draw(
+                at: NSPoint(x: halfW + 8, y: bounds.height - 16),
+                withAttributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 8.5, weight: .medium),
+                    .foregroundColor: HUDPalette.hex(0x475569, alpha: 0.7),
+                ]
+            )
+
+            NSGraphicsContext.restoreGraphicsState()
+
+            // Outer hairline border
+            let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: corner - 0.5, yRadius: corner - 0.5)
+            border.lineWidth = 1.0
+            HUDPalette.hex(0xFFFFFF, alpha: 0.12).setStroke()
+            border.stroke()
+        }
+
+        private func drawCrosshair(at pt: CGPoint, color: NSColor) {
+            color.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 0.75
+            path.move(to: NSPoint(x: pt.x - 10, y: pt.y))
+            path.line(to: NSPoint(x: pt.x + 10, y: pt.y))
+            path.move(to: NSPoint(x: pt.x, y: pt.y - 10))
+            path.line(to: NSPoint(x: pt.x, y: pt.y + 10))
+            path.stroke()
         }
     }
 }

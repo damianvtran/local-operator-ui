@@ -28,28 +28,30 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 use crate::backend::{BackendError, ComputerBackend, ResolvedAction};
+use crate::cursor::CursorOverlayState;
 use crate::diff::AxDiffEngine;
 use crate::discovery::{
     remove_host_record_if_owned, write_restart_checkpoint, RestartCheckpoint,
 };
 use crate::geometry::FrameGeometry;
+use crate::input::{drive_cursor_after_action, drive_cursor_before_action};
 use crate::lease::{now_unix_s, LeaseManager};
 use crate::policy::{check_node_input_allowed, check_target_allowed};
 use crate::protocol::{
     empty_details, parse_strict_envelope, parse_strict_params, runtime_arch, runtime_platform,
     validate_action, ActParams, Action, AppsParams, AppsResult, BatchParams, BatchResult,
-    DirectAckParams, DirectAckResult, DirectEvent, DirectEventsParams, DirectEventsResult,
-    ErrorEnvelope, Frame, HealthResponse, HudDisplayParams, HudDisplayResult, HudHideParams,
-    HudShowParams, HudVisibilityResult, InvocationSource, LeaseParams, LeaseResult, Observation,
-    ObserveParams, PermissionsGuideParams, PermissionsGuideResult, Receipt, RequestEnvelope,
-    RestartParams, RestartResult, ShortcutConfigureParams, ShortcutConfigureResult,
-    ShortcutTestParams, ShortcutTestResult, StatusParams, StatusResult, SuccessEnvelope, Target,
-    VoiceToggleParams, VoiceToggleResult, HEADER_CONTROL_KEY, HEADER_INSTANCE_ID,
-    HEADER_SESSION_KEY, MAX_BODY_BYTES, PROTO_VERSION,
+    CursorStateParams, CursorStateResult, DirectAckParams, DirectAckResult, DirectEvent,
+    DirectEventKind, DirectEventsParams, DirectEventsResult, ErrorEnvelope, Frame, HealthResponse,
+    HudDisplayParams, HudDisplayResult, HudHideParams, HudShowParams, HudVisibilityResult,
+    InvocationSource, LeaseParams, LeaseResult, Observation, ObserveParams, PermissionsGuideParams,
+    PermissionsGuideResult, Receipt, RequestEnvelope, RestartParams, RestartResult,
+    ShortcutConfigureParams, ShortcutConfigureResult, ShortcutTestParams, ShortcutTestResult,
+    StatusParams, StatusResult, SuccessEnvelope, Target, VoiceToggleParams, VoiceToggleResult,
+    HEADER_CONTROL_KEY, HEADER_INSTANCE_ID, HEADER_SESSION_KEY, MAX_BODY_BYTES, PROTO_VERSION,
 };
 
 #[derive(Debug, Clone)]
@@ -134,7 +136,9 @@ pub struct ServerConfig {
 pub struct DaemonState {
     pub config: ServerConfig,
     pub backend: Arc<dyn ComputerBackend>,
+    pub cursor: CursorOverlayState,
     mutable: Mutex<MutableState>,
+    direct_event_notify: Arc<Notify>,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -144,10 +148,13 @@ impl DaemonState {
         backend: Arc<dyn ComputerBackend>,
     ) -> (Arc<Self>, watch::Receiver<bool>) {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let cursor = CursorOverlayState::new(backend.create_cursor_overlay_controller());
         let state = Arc::new(Self {
             config,
             backend: Arc::clone(&backend),
+            cursor,
             mutable: Mutex::new(MutableState::new()),
+            direct_event_notify: Arc::new(Notify::new()),
             shutdown_tx,
         });
         let weak = Arc::downgrade(&state);
@@ -160,7 +167,9 @@ impl DaemonState {
     }
 
     pub fn trigger_shutdown(&self) {
+        self.cursor.hide();
         let _ = self.shutdown_tx.send(true);
+        self.direct_event_notify.notify_waiters();
     }
 
     pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
@@ -172,11 +181,13 @@ impl DaemonState {
         if let Ok(mut guard) = self.mutable.lock() {
             guard.leases.interrupt_by_user();
         }
+        // Immediately hide the agent cursor overlay when the human takes back control.
+        self.cursor.hide();
     }
 
     /// Record a native global shortcut press and enqueue a `shortcut_delivered` direct event.
     pub fn record_shortcut_delivered(&self) {
-        if let Ok(mut guard) = self.mutable.lock() {
+        let pushed = if let Ok(mut guard) = self.mutable.lock() {
             let now = now_unix_s();
             guard.shortcut_delivery_count += 1;
             guard.shortcut_last_delivered_at = Some(now);
@@ -185,7 +196,7 @@ impl DaemonState {
             let count = guard.shortcut_delivery_count;
             guard.push_event(DirectEvent {
                 seq: 0,
-                kind: "shortcut_delivered".to_string(),
+                kind: DirectEventKind::ShortcutDelivered,
                 request_id: None,
                 binding_id: None,
                 text: None,
@@ -195,14 +206,25 @@ impl DaemonState {
                 shortcut: Some(shortcut),
                 delivery_count: Some(count),
                 timestamp: now,
+                voice_metrics: None,
             });
+            true
+        } else {
+            false
+        };
+        if pushed {
+            self.direct_event_notify.notify_waiters();
         }
     }
 
-    /// Enqueue a direct UI event (e.g. `direct_submit`, `voice_utterance`, `direct_cancel`, `restart_requested`).
+    /// Enqueue a direct UI event (e.g. `direct_submit`, `voice_onset`, `voice_utterance`, `direct_cancel`, `restart_requested`).
     pub fn enqueue_direct_event(&self, event: DirectEvent) -> DirectEvent {
-        let mut guard = self.mutable.lock().unwrap();
-        guard.push_event(event)
+        let pushed = {
+            let mut guard = self.mutable.lock().unwrap();
+            guard.push_event(event)
+        };
+        self.direct_event_notify.notify_waiters();
+        pushed
     }
 }
 
@@ -521,6 +543,9 @@ async fn dispatch_post(
                 };
                 (lease, m.listening, tier)
             };
+            if interrupted {
+                state.cursor.hide();
+            }
             let result = StatusResult {
                 platform: runtime_platform().to_string(),
                 arch: runtime_arch().to_string(),
@@ -532,6 +557,48 @@ async fn dispatch_post(
                 active_lease,
                 listening,
                 capture_tier,
+            };
+            json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
+        }
+
+        "/cursor/state" => {
+            let params: CursorStateParams = match parse_strict_params(&envelope.params) {
+                Ok(p) => p,
+                Err(msg) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        inst,
+                        &req_id,
+                        "invalid_params",
+                        msg,
+                        false,
+                        empty_details(),
+                    );
+                }
+            };
+            if let Err(msg) = params.validate() {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    inst,
+                    &req_id,
+                    "invalid_params",
+                    msg,
+                    false,
+                    empty_details(),
+                );
+            }
+            let supported = state.cursor.is_supported();
+            let snap = state.cursor.apply(params);
+            let result = CursorStateResult {
+                supported,
+                mode: snap.mode,
+                visible: supported && snap.visible,
+                x: snap.x,
+                y: snap.y,
+                display_id: snap.display_id,
+                label: snap.label,
+                ttl_ms: snap.ttl_ms,
+                updated_at: snap.updated_at,
             };
             json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
         }
@@ -994,21 +1061,26 @@ async fn dispatch_post(
                     }
                 }
                 "release" => {
-                    match m
+                    let release_res = m
                         .leases
-                        .release(&envelope.session_id, envelope.lease_id.as_deref())
-                    {
-                        Ok(released) => json_response(
-                            StatusCode::OK,
-                            &SuccessEnvelope::new(
-                                inst,
-                                &req_id,
-                                LeaseResult {
-                                    lease_id: released.as_ref().map(|l| l.lease_id.clone()),
-                                    lease: None,
-                                },
-                            ),
-                        ),
+                        .release(&envelope.session_id, envelope.lease_id.as_deref());
+                    drop(m);
+                    match release_res {
+                        Ok(released) => {
+                            // Always hide the agent cursor overlay immediately on lease release.
+                            state.cursor.hide();
+                            json_response(
+                                StatusCode::OK,
+                                &SuccessEnvelope::new(
+                                    inst,
+                                    &req_id,
+                                    LeaseResult {
+                                        lease_id: released.as_ref().map(|l| l.lease_id.clone()),
+                                        lease: None,
+                                    },
+                                ),
+                            )
+                        }
                         Err(err) => error_response(
                             StatusCode::CONFLICT,
                             inst,
@@ -1348,27 +1420,53 @@ async fn dispatch_post(
                     );
                 }
             };
-            let mut m = state.mutable.lock().unwrap();
-            if params.ack_seq > 0 {
-                while m
-                    .direct_events
-                    .front()
-                    .map(|e| e.seq <= params.ack_seq)
-                    .unwrap_or(false)
-                {
-                    m.direct_events.pop_front();
+            let wait_ms = params.wait_ms.unwrap_or(0).min(30_000);
+            let mut shutdown_rx = state.subscribe_shutdown();
+
+            // Register the waiter BEFORE locking and inspecting the queue so a
+            // concurrent `enqueue_direct_event` between unlock and `.await` can
+            // NEVER lose a wakeup (guaranteed < 1 ms delivery).
+            let notified = state.direct_event_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let (mut events, mut latest_seq) = {
+                let mut m = state.mutable.lock().unwrap();
+                if params.ack_seq > 0 {
+                    while m
+                        .direct_events
+                        .front()
+                        .map(|e| e.seq <= params.ack_seq)
+                        .unwrap_or(false)
+                    {
+                        m.direct_events.pop_front();
+                    }
                 }
-            }
-            let events: Vec<DirectEvent> = m
-                .direct_events
-                .iter()
-                .filter(|e| e.seq > params.after_seq)
-                .cloned()
-                .collect();
-            let result = DirectEventsResult {
-                events,
-                latest_seq: m.latest_direct_seq,
+                let evs: Vec<DirectEvent> = m
+                    .direct_events
+                    .iter()
+                    .filter(|e| e.seq > params.after_seq)
+                    .cloned()
+                    .collect();
+                (evs, m.latest_direct_seq)
             };
+
+            if events.is_empty() && wait_ms > 0 && !*shutdown_rx.borrow() {
+                tokio::select! {
+                    _ = tokio::time::timeout(Duration::from_millis(wait_ms), notified) => {}
+                    _ = shutdown_rx.changed() => {}
+                }
+                let m = state.mutable.lock().unwrap();
+                events = m
+                    .direct_events
+                    .iter()
+                    .filter(|e| e.seq > params.after_seq)
+                    .cloned()
+                    .collect();
+                latest_seq = m.latest_direct_seq;
+            }
+
+            let result = DirectEventsResult { events, latest_seq };
             json_response(StatusCode::OK, &SuccessEnvelope::new(inst, &req_id, result))
         }
 
@@ -1807,9 +1905,13 @@ async fn execute_single_action(
     };
 
     let started = std::time::Instant::now();
+    // Auto-drive cross-platform agent cursor overlay transitions for pointer/keyboard actions.
+    drive_cursor_before_action(&state.cursor, &resolved);
+
     // Execute wait asynchronously without blocking worker thread; other actions go to backend.
-    let mut details = match resolved {
+    let exec_result: Result<Value, BackendError> = match &resolved {
         ResolvedAction::Wait { duration_ms } => {
+            let duration_ms = *duration_ms;
             if duration_ms > 0 {
                 // Check interruption in 50ms slices during wait so user yield is immediate.
                 let mut remaining = duration_ms;
@@ -1819,6 +1921,11 @@ async fn execute_single_action(
                     remaining -= step;
                     if state.backend.take_physical_interruption() {
                         state.notify_physical_input();
+                        drive_cursor_after_action(
+                            &state.cursor,
+                            &resolved,
+                            Some("user_interrupted"),
+                        );
                         return Err(BackendError::conflict(
                             "user_interrupted",
                             "physical user input interrupted wait; lease revoked",
@@ -1827,9 +1934,22 @@ async fn execute_single_action(
                     }
                 }
             }
-            json!({ "waited_ms": duration_ms })
+            Ok(json!({ "waited_ms": duration_ms }))
         }
-        other => state.backend.execute_action(&obs.target, &other)?,
+        other => state.backend.execute_action(&obs.target, other),
+    };
+    let mut details = match exec_result {
+        Ok(d) => {
+            drive_cursor_after_action(&state.cursor, &resolved, None);
+            d
+        }
+        Err(err) => {
+            if err.code == "user_interrupted" {
+                state.notify_physical_input();
+            }
+            drive_cursor_after_action(&state.cursor, &resolved, Some(err.code));
+            return Err(err);
+        }
     };
 
     if let Value::Object(ref mut map) = details {

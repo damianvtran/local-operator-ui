@@ -36,6 +36,7 @@ let package = Package(
             dependencies: [],
             path: "Sources/ComputerCore",
             linkerSettings: [
+                .linkedFramework("CoreGraphics"),
                 .linkedFramework("Network"),
                 .linkedFramework("Security"),
                 .linkedFramework("CryptoKit"),

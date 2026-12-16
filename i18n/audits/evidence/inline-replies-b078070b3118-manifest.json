@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "date": "2026-12-15",
+  "namespace": "ui.chat.canonical",
+  "reviewed_worktree_base": "07b1322307d3d1aa438e29838bb1136fd954e146",
+  "translation_commit": "713f95103d541e028e1cd98ee6447c21a5744414",
+  "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.canonical/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "Each immutable receipt is the record for its canonical_record path, not an additional file or independent pass. All seven locale records belong to one audit session.",
+  "translator": {
+    "agent": "i18n-translator",
+    "job": "48e2cac94e8d",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-15",
+    "provenance": "Session, job, date and served model confirmed by manager; no fallback.",
+    "session": "dbe303baa0f4"
+  },
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "b078070b3118",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-15",
+    "independent": true,
+    "provenance": "Session runtime; no fallback indicated."
+  },
+  "guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "records": [
+    {
+      "locale": "es",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/es/ui.chat.canonical/b078070b3118-inline-replies-es/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-es",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-es.json",
+      "receipt_sha256": "cb3e3a438ee4fb055c11c882409e432b659ab32bc1473822da7147ed3abc8379",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "fr",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/fr/ui.chat.canonical/b078070b3118-inline-replies-fr/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-fr",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-fr.json",
+      "receipt_sha256": "0f40b0c9e5cf1cb48345a160dd1acf60b5c5e5e459888c1e2a4fadddef083f8e",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/hi/ui.chat.canonical/b078070b3118-inline-replies-hi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-hi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-hi.json",
+      "receipt_sha256": "a7652d4f045747c001009f2c579e60b7c037423fcf36ca0e0507846fdc3eb9c2",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/ru/ui.chat.canonical/b078070b3118-inline-replies-ru/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-ru",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-ru.json",
+      "receipt_sha256": "3a6b20b4747c8970656362b17ff53157cb8d5747e82109f385d6a0db4cf7807d",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/ur/ui.chat.canonical/b078070b3118-inline-replies-ur/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-ur",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-ur.json",
+      "receipt_sha256": "2e239fd73fb692b0fcbcb45c0a573ba1afc80d466e5f2bd54a06f247967560c6",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/vi/ui.chat.canonical/b078070b3118-inline-replies-vi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-vi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-vi.json",
+      "receipt_sha256": "69f9d252a10447ed1089f25fb8f98fe6f300cab39e791a7593113a7b183b62d4",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.chat.canonical",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.chat.canonical/b078070b3118-inline-replies-zh-CN/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-15",
+      "result": "clean",
+      "instance": "b078070b3118-inline-replies-zh-CN",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/b078070b3118-inline-replies-zh-CN.json",
+      "receipt_sha256": "a06570b05ddc04894dfecfb79521691ef797707f375a55fb1fdbf9f82bfc8af3",
+      "scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
+      "note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+    }
+  ]
+}

@@ -275,6 +275,29 @@ public final class LeaseManager: @unchecked Sendable {
         try validate(leaseId: leaseId, sessionId: sessionId, requiredMode: requiredMode)
     }
 
+    /// Side-effect-free active lease check safe to invoke from cursor presentation gates
+    /// without ever triggering revocation callbacks or re-entering overlay locks.
+    public func isLeaseCurrentlyValid(
+        leaseId: String,
+        sessionId: String,
+        requiredMode: LeaseMode? = nil
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard interruptedLeaseIDs[leaseId] == nil else { return false }
+        guard let existing = active,
+              existing.leaseId == leaseId,
+              existing.sessionId == sessionId,
+              clock() < existing.expiresAt
+        else {
+            return false
+        }
+        if let requiredMode, existing.mode != requiredMode {
+            return false
+        }
+        return true
+    }
+
     /// Immediately yields desktop control upon physical user mouse/keyboard input or emergency stop.
     /// Revokes the active lease, invokes teardown synchronously, and never auto-resumes.
     @discardableResult

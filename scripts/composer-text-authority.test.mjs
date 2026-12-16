@@ -531,6 +531,11 @@ test("a late delivery takes the delivered words out of the box", async () => {
  * user reaches for. The refusal belongs to the store, which is where a second
  * admission is actually refused.
  */
+const RE_DESTINATION_LABEL =
+	/aria-label=\{\s*inline\.preferences\s*\?\s*t\(\s*"ui\.chat\.canonical\.inline_ui\.reply\.send_answers",?\s*\)\s*:\s*aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/;
+const RE_REFUSED_SLOT =
+	/refused:\s*isInputDisabled\s*\|\|\s*sendRefused\s*\|\|\s*Boolean\(\s*inline\.active && \(inlineDictating \|\| inline\.sending \|\| serverOffline\),?\s*\),/;
+
 test("the send control is pressable while a send is in flight", () => {
 	const composer = readFileSync(
 		"src/renderer/src/shared/components/composer/message-input.tsx",
@@ -551,10 +556,7 @@ test("the send control is pressable while a send is in flight", () => {
 	 */
 	// Match the actual destination-aware label, not prose mentioning its English
 	// tail within a fixed-size window: that can select a different button.
-	const at =
-		/aria-label=\{\s*aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/.exec(
-			composer,
-		)?.index;
+	const at = RE_DESTINATION_LABEL.exec(composer)?.index;
 	const copy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.composer.json", "utf8"),
 	);
@@ -592,7 +594,7 @@ test("the send control is pressable while a send is in flight", () => {
 	);
 	assert.match(
 		composer,
-		/refused: isInputDisabled \|\| sendRefused,/,
+		RE_REFUSED_SLOT,
 		"a box that refuses input must still disable the press",
 	);
 });
