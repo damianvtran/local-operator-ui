@@ -133,6 +133,20 @@ const TEAM_BRIDGE_APPROVAL_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.holds.deliver",
 	"team_bridge.holds.discard",
+	/* Account-scoped Team Bridge Crossing ops (summary, read-only channel
+	   listings/detail, requests, approvals): no tenant required when querying or
+	   acting across the signed-in account. */
+	"team_bridge.crossing.summary",
+	"team_bridge.crossing.requests.list",
+	"team_bridge.crossing.requests.decline",
+	"team_bridge.crossing.channels.list",
+	"team_bridge.crossing.channels.get",
+	"team_bridge.crossing.outbound_approvals.list",
+	"team_bridge.crossing.outbound_approvals.approve",
+	"team_bridge.crossing.outbound_approvals.reject",
+	"team_bridge.crossing.inbound_approvals.list",
+	"team_bridge.crossing.inbound_approvals.release",
+	"team_bridge.crossing.inbound_approvals.discard",
 ]);
 const teamBridgeApprovalSelection = z
 	.array(
@@ -5600,6 +5614,216 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * TEAM BRIDGE CROSSING (RFC §5.1, 1:1 with `/v1/desktop/team-bridge/crossing/*`).
+	 * Account-scoped summary/requests/approvals work for any signed-in account
+	 * (including personal/free accounts with pending invitations); channel ops
+	 * are tenant-pinned and fail closed on non-external conversations server-side.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.summary"),
+			expected_account_id: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.list"),
+			expected_account_id: id.optional(),
+			direction: z.enum(["incoming", "outgoing"]).optional(),
+			status: z
+				.enum([
+					"pending",
+					"accepted",
+					"declined",
+					"withdrawn",
+					"expired",
+					"canceled",
+				])
+				.optional(),
+			tenant_id: id.optional(),
+			limit: z.number().int().min(1).max(200).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.create"),
+			expected_account_id: id.optional(),
+			tenant_id: id.optional(),
+			mode: z.enum(["new_channel", "existing_channel"]),
+			conversation_id: id.optional(),
+			target_email: z.string().min(3).max(320),
+			proposed_channel_name: z.string().max(128).optional(),
+			proposed_topic: z.string().max(512).optional(),
+			note: z.string().max(500).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.accept"),
+			expected_account_id: id.optional(),
+			request_id: id,
+			tenant_id: id,
+			channel_name: z.string().max(128).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.decline"),
+			expected_account_id: id.optional(),
+			request_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.withdraw"),
+			expected_account_id: id.optional(),
+			tenant_id: id.optional(),
+			request_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.requests.resend"),
+			expected_account_id: id.optional(),
+			tenant_id: id.optional(),
+			request_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.list"),
+			expected_account_id: id.optional(),
+			tenant_id: id.optional(),
+			status: z.enum(["open", "archived"]).optional(),
+			limit: z.number().int().min(1).max(200).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.get"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			tenant_id: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.update"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			tenant_id: id.optional(),
+			local_name: z.string().max(128).optional(),
+			topic: z.string().max(512).nullable().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.policy"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			tenant_id: id.optional(),
+			agent_outbound_policy: z
+				.enum(["approval_required", "auto_send"])
+				.optional(),
+			agent_inbound_policy: z
+				.enum(["auto_engage", "approval_required"])
+				.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.members.add"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			tenant_id: id.optional(),
+			members: z
+				.array(
+					z
+						.object({
+							account_id: id,
+							kind: z.enum(["human", "agent"]),
+							endpoint_id: id.optional(),
+							display_label: z.string().min(1).max(64),
+						})
+						.strict(),
+				)
+				.min(1)
+				.max(200),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.members.remove"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			account_id: id,
+			endpoint_id: id.optional(),
+			tenant_id: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.channels.disconnect"),
+			expected_account_id: id.optional(),
+			conversation_id: id,
+			tenant_id: id.optional(),
+			target_tenant_id: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.outbound_approvals.list"),
+			expected_account_id: id.optional(),
+			status: z
+				.enum(["pending", "approved", "rejected", "expired", "canceled"])
+				.optional(),
+			tenant_id: id.optional(),
+			conversation_id: id.optional(),
+			limit: z.number().int().min(1).max(200).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.outbound_approvals.approve"),
+			expected_account_id: id.optional(),
+			approval_id: id,
+			body: z.string().max(32_768).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.outbound_approvals.reject"),
+			expected_account_id: id.optional(),
+			approval_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.inbound_approvals.list"),
+			expected_account_id: id.optional(),
+			status: z
+				.enum(["pending", "released", "discarded", "expired"])
+				.optional(),
+			tenant_id: id.optional(),
+			conversation_id: id.optional(),
+			limit: z.number().int().min(1).max(200).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.inbound_approvals.release"),
+			expected_account_id: id.optional(),
+			approval_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.crossing.inbound_approvals.discard"),
+			expected_account_id: id.optional(),
+			approval_id: id,
+		})
+		.strict(),
+	/*
 	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5, §6.12).
 	 * Strictly read-only status/listing proxies; reveal and Put are NEVER exposed
 	 * to Electron renderer or main process so plaintext secrets never cross IPC.
@@ -9460,6 +9684,12 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"team_bridge.crossing.summary",
+	"team_bridge.crossing.requests.list",
+	"team_bridge.crossing.channels.list",
+	"team_bridge.crossing.channels.get",
+	"team_bridge.crossing.outbound_approvals.list",
+	"team_bridge.crossing.inbound_approvals.list",
 	"vault.status",
 	"vault.item.status",
 	"vault.vaults.list",
@@ -14196,6 +14426,268 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/team-bridge/directory?tenant_id=${encodeURIComponent(request.tenant_id)}`,
 				method: "GET",
+			};
+		case "team_bridge.crossing.summary": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/summary${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.requests.list": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.direction) query.set("direction", request.direction);
+			if (request.status) query.set("status", request.status);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.limit !== undefined)
+				query.set("limit", String(request.limit));
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/requests${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.requests.create":
+			return {
+				path: "/v1/desktop/team-bridge/crossing/requests",
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					mode: request.mode,
+					...(request.conversation_id
+						? { conversation_id: request.conversation_id }
+						: {}),
+					target_email: request.target_email,
+					...(request.proposed_channel_name !== undefined
+						? { proposed_channel_name: request.proposed_channel_name }
+						: {}),
+					...(request.proposed_topic !== undefined
+						? { proposed_topic: request.proposed_topic }
+						: {}),
+					...(request.note !== undefined ? { note: request.note } : {}),
+				},
+			};
+		case "team_bridge.crossing.requests.accept":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/requests/${encodeURIComponent(request.request_id)}/accept`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					tenant_id: request.tenant_id,
+					...(request.channel_name !== undefined
+						? { channel_name: request.channel_name }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.requests.decline":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/requests/${encodeURIComponent(request.request_id)}/decline`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.requests.withdraw": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/requests/${encodeURIComponent(request.request_id)}${suffix}`,
+				method: "DELETE",
+			};
+		}
+		case "team_bridge.crossing.requests.resend":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/requests/${encodeURIComponent(request.request_id)}/resend`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+				},
+			};
+		case "team_bridge.crossing.channels.list": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.status) query.set("status", request.status);
+			if (request.limit !== undefined)
+				query.set("limit", String(request.limit));
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.channels.get": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.channels.update":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}`,
+				method: "PATCH",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					...(request.local_name !== undefined
+						? { local_name: request.local_name }
+						: {}),
+					...(request.topic !== undefined ? { topic: request.topic } : {}),
+				},
+			};
+		case "team_bridge.crossing.channels.policy":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}/policy`,
+				method: "PATCH",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					...(request.agent_outbound_policy !== undefined
+						? { agent_outbound_policy: request.agent_outbound_policy }
+						: {}),
+					...(request.agent_inbound_policy !== undefined
+						? { agent_inbound_policy: request.agent_inbound_policy }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.channels.members.add":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}/members`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					members: request.members,
+				},
+			};
+		case "team_bridge.crossing.channels.members.remove": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.endpoint_id) query.set("endpoint_id", request.endpoint_id);
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}/members/${encodeURIComponent(request.account_id)}${suffix}`,
+				method: "DELETE",
+			};
+		}
+		case "team_bridge.crossing.channels.disconnect":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/channels/${encodeURIComponent(request.conversation_id)}/disconnect`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					...(request.target_tenant_id
+						? { target_tenant_id: request.target_tenant_id }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.outbound_approvals.list": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.status) query.set("status", request.status);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.conversation_id)
+				query.set("conversation_id", request.conversation_id);
+			if (request.limit !== undefined)
+				query.set("limit", String(request.limit));
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/outbound-approvals${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.outbound_approvals.approve":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/outbound-approvals/${encodeURIComponent(request.approval_id)}/approve`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+					...(request.body !== undefined ? { body: request.body } : {}),
+				},
+			};
+		case "team_bridge.crossing.outbound_approvals.reject":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/outbound-approvals/${encodeURIComponent(request.approval_id)}/reject`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.inbound_approvals.list": {
+			const query = new URLSearchParams();
+			if (request.expected_account_id)
+				query.set("expected_account_id", request.expected_account_id);
+			if (request.status) query.set("status", request.status);
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			if (request.conversation_id)
+				query.set("conversation_id", request.conversation_id);
+			if (request.limit !== undefined)
+				query.set("limit", String(request.limit));
+			const suffix = query.size > 0 ? `?${query.toString()}` : "";
+			return {
+				path: `/v1/desktop/team-bridge/crossing/inbound-approvals${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.crossing.inbound_approvals.release":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/inbound-approvals/${encodeURIComponent(request.approval_id)}/release`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+				},
+			};
+		case "team_bridge.crossing.inbound_approvals.discard":
+			return {
+				path: `/v1/desktop/team-bridge/crossing/inbound-approvals/${encodeURIComponent(request.approval_id)}/discard`,
+				method: "POST",
+				body: {
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+				},
 			};
 		/*
 		 * RADIENT VAULT METADATA-ONLY DESKTOP PROXIES (C4 Spec §5.2).

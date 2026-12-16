@@ -1,6 +1,10 @@
 import { t } from "@shared/i18n";
 import { MessagesSquare } from "lucide-react";
 import { requestsWaitingLabel } from "./team-bridge-approvals-model";
+import {
+	crossingAttentionBreakdown,
+	isCrossingEnabled,
+} from "./team-bridge-crossing-model";
 import { useVisibleHeldCount } from "./team-bridge-held-hide-preference";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
@@ -14,6 +18,10 @@ import {
 	useTeamBridgeUnread,
 } from "./use-team-bridge";
 import { useApprovalRequests } from "./use-team-bridge-approvals";
+import {
+	useCrossingFeedInvalidation,
+	useCrossingSummary,
+} from "./use-team-bridge-crossing";
 import { useHeldMessages } from "./use-team-bridge-holds";
 
 /**
@@ -114,10 +122,35 @@ export function useTeamBridgeNavItem(
 	   decided on the same Approvals panel the badge opens (B4b). */
 	const holds = useHeldMessages(ready);
 	const visibleHeld = useVisibleHeldCount(holds.data);
+	/* Gate Crossing live feed & summary strictly on `status.data.crossing_enabled`
+	   so `BRIDGE_CROSSING_ENABLED=false` causes zero polling or retries (B3).
+	   When `unread` already succeeded, Go `omitempty` omitted keys are authoritative
+	   0s, so `/crossing/summary` only runs as a fallback when `unread` is unavailable
+	   (e.g. a signed-in account with no Team org yet). */
+	const crossingEnabled =
+		enabled && Boolean(accountId) && isCrossingEnabled(status.data);
+	useCrossingFeedInvalidation(crossingEnabled);
+	const crossingSummary = useCrossingSummary(
+		crossingEnabled && !(ready && unread.data),
+	);
 	if (!enabled) return null;
 	const requestCount = ready ? (requests.data?.pending_count ?? 0) : 0;
 	const heldCount = ready ? visibleHeld : 0;
-	const waiting = requestCount + heldCount;
+	const crossing = crossingEnabled
+		? crossingAttentionBreakdown(
+				crossingSummary.data,
+				ready ? unread.data : undefined,
+				{
+					summaryUpdatedAt: crossingSummary.dataUpdatedAt,
+					unreadUpdatedAt: unread.dataUpdatedAt,
+				},
+			)
+		: { requests: 0, outbound: 0, inbound: 0, total: 0 };
+	const waiting = requestCount + heldCount + crossing.total;
+	const hasEligibleTeamOrg =
+		ready &&
+		status.data?.state === "ready" &&
+		status.data?.surface_state !== "A";
 	// Disabled observers can still expose cached data: unresolved auth is zero.
 	const unreadTotal = ready && unread.data ? view.total : 0;
 	return {
@@ -125,13 +158,15 @@ export function useTeamBridgeNavItem(
 		label: t("ui.teamBridge.nav.label"),
 		/*
 		 * The badge and the landing agree (UX review U1): while the badge counts
-		 * requests, the row opens Requests -> Waiting, not the conversations a
-		 * person would have to leave to find them. The page consumes `view` once
-		 * and clears it (`TEAM_BRIDGE_REQUESTS_VIEW_PARAM`).
+		 * requests, the row opens Requests -> Waiting (or Team Bridge root when
+		 * no Team org is active yet so pending Crossing requests render above the
+		 * noOrgPanel). The page consumes `view` once and clears it.
 		 */
 		path:
 			waiting > 0
-				? TEAM_BRIDGE_REQUESTS_PATH
+				? hasEligibleTeamOrg
+					? TEAM_BRIDGE_REQUESTS_PATH
+					: TEAM_BRIDGE_PATH
 				: invitations > 0
 					? TEAM_BRIDGE_INVITATIONS_PATH
 					: TEAM_BRIDGE_PATH,
@@ -139,14 +174,25 @@ export function useTeamBridgeNavItem(
 		attention: waiting || invitations || unreadTotal,
 		attentionTag: TEAM_BRIDGE_BADGE_TAG,
 		attentionName: (count: number) => {
-			/* Requests alone keep their own wording; once holds are in the count
-			   the label names "items", since not all of them are requests. */
+			/* Requests alone keep their own wording; once holds or outbound/inbound
+			   approvals are in the count, the label names "items". */
+			const onlyCrossingRequests =
+				requestCount === 0 &&
+				heldCount === 0 &&
+				crossing.requests > 0 &&
+				crossing.outbound === 0 &&
+				crossing.inbound === 0;
 			const label =
 				waiting <= 0
 					? null
-					: heldCount > 0
-						? t("ui.teamBridge.holds.waiting_total", { count })
-						: requestsWaitingLabel(count);
+					: onlyCrossingRequests
+						? t("ui.teamBridgeCrossing.nav.waiting_requests", { count })
+						: heldCount > 0 ||
+								crossing.outbound > 0 ||
+								crossing.inbound > 0 ||
+								crossing.requests > 0
+							? t("ui.teamBridge.holds.waiting_total", { count })
+							: requestsWaitingLabel(count);
 			return label
 				? t("ui.teamBridge.approvals.nav_name", { label })
 				: invitations > 0

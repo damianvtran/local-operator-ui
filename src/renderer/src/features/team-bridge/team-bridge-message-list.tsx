@@ -1432,6 +1432,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 				<TeamBridgeAvatar
 					member={member}
 					kind={agent ? "agent" : "human"}
+					endpointId={message.sender.endpoint_id}
 					label={label}
 					size={36}
 					/* NO ink here: the plate owns it (`text-accent` for an agent,
@@ -1620,6 +1621,19 @@ const MessageRowView: FC<MessageRowProps> = ({
 								{t("ui.teamBridge.sender.app_badge")}
 							</Badge>
 						)}
+						{!app &&
+							message.sender.tenant_name?.trim() &&
+							(!tenantId ||
+								(message.sender.tenant_id &&
+									message.sender.tenant_id !== tenantId)) && (
+								<Badge
+									variant="neutral"
+									data-sender-badge="external-org"
+									className="shrink-0 self-center py-0 leading-snug"
+								>
+									{message.sender.tenant_name.trim()}
+								</Badge>
+							)}
 						{viaMcp && viaMcpLabel && (
 							<span
 								data-sender-via-mcp={viaMcp.kind}

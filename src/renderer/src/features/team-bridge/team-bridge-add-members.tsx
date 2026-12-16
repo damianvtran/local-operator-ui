@@ -37,6 +37,10 @@ import type {
  */
 import { actionRowVisibility } from "../chat/canonical/message-actions";
 import {
+	isExternalParticipant,
+	resolveCrossTenantMember,
+} from "./team-bridge-crossing-model";
+import {
 	type TeamBridgeCurrentMember,
 	type TeamBridgeMemberCandidate,
 	currentMembers,
@@ -110,13 +114,19 @@ function MemberAvatar({
 	label,
 	kind,
 	people,
+	participant,
+	conversationTenantId,
 }: {
 	accountId: string;
 	label: string;
 	kind: "human" | "agent";
 	people: readonly TeamBridgeDirectoryMember[];
+	participant?: TeamBridgeParticipant;
+	conversationTenantId?: string;
 }) {
-	const member = people.find((person) => person.account_id === accountId) ?? {
+	const member = (participant
+		? resolveCrossTenantMember(participant, people, conversationTenantId)
+		: people.find((person) => person.account_id === accountId)) ?? {
 		account_id: accountId,
 		display_label: label,
 		role: "member",
@@ -129,6 +139,7 @@ function MemberAvatar({
 			/* The plate draws an agent as the Bot glyph and never as its owner's
 			   photo (see `TeamBridgeAvatar`); a person falls back to their initial. */
 			kind={kind}
+			endpointId={participant?.endpoint_id}
 			label={label}
 			size={24}
 			className="size-6 rounded-md text-meta"
@@ -399,6 +410,8 @@ export function TeamBridgeAddMembersView({
 						label={label}
 						kind={member.kind}
 						people={people}
+						participant={member}
+						conversationTenantId={conversation.tenant_id}
 					/>
 					<p
 						className={cn(
@@ -414,6 +427,12 @@ export function TeamBridgeAddMembersView({
 							</span>
 						)}
 					</p>
+					{isExternalParticipant(member, conversation) && (
+						<Badge variant="neutral" className="shrink-0">
+							{member.tenant_name?.trim() ||
+								t("ui.teamBridgeCrossing.badge.external")}
+						</Badge>
+					)}
 					{/*
 					 * BADGES ONLY FOR THE EXCEPTIONS. "Member" and "Active" were on
 					 * every row and said nothing; Owner and Invited are the two facts

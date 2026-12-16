@@ -1,0 +1,52 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "Gemini",
+	"instance": "d45a73c43464-crossing-zh-CN",
+	"locale": "zh-CN",
+	"date": "2026-12-16",
+	"base_head": "4cf8987547fc7f060123366ce97cc4c0d00751c5",
+	"head": "55f9ed4be89f1e06c1badb1736d34fcc1c23fd39",
+	"status": "passed",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/zh-CN.md",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"namespaces": {
+		"ui.teamBridgeCrossing": {
+			"status": "passed",
+			"key_count": 112,
+			"context_sha256": "2462303323c9455d26a00ca057a75b9075f41e57753e88788f14a1e4951f28ae",
+			"sha256": {
+				"en": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+				"zh-CN": "056bf0e01d752ca91dfbe88cd06a5aefa69c842aa967613b7ffb27894c5f505d"
+			},
+			"scope": "Wave 1 full audit of 87 keys (4cf8987547f) + Wave 2 verification of all 10 MAJOR overflow trims, 4 NITs, and 28 added/updated keys at 55f9ed4be89 (112 keys total).",
+			"checks": [
+				"Verified all 112 keys against English source, context sidecar, glossary.md, locale style guide, and sibling ui.teamBridge* catalogues.",
+				"Verified SF Pro Text rendered pixel budgets: w-80 popover rows <= 296px, w-64 rail badges, min-w-72 Members drawer, and CTA buttons.",
+				"Verified ICU AST/placeholders/CLDR plurals, NFC normalization, zero manual bidi controls, locale punctuation, and zero Connect brand drift.",
+				"Deterministic gates passed: generate --check, check-duplicates, check-strings, context-parity, check-added-strings, check-coverage, and 87/87 i18n tests."
+			],
+			"findings": []
+		},
+		"ui.teamBridgeTrial": {
+			"status": "passed",
+			"key_count": 37,
+			"context_sha256": "e2ce0528ef1df568b0e54d4b490abafefffd03bbc661d89c6c705caac4fbe1fe",
+			"sha256": {
+				"en": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+				"zh-CN": "4f9399aedf4186c151a6de71c083d2b08423fb7bfd6a987158bef5d0515a8e0d"
+			},
+			"scope": "Independent audit of the 4 COPY-1 updated keys (ineligible.former_subscriber, dialog.end_pause, paused.note, paused.note_member); remaining 33 keys verified byte-identical to origin/main.",
+			"checks": [
+				"Verified all 4 COPY-1 keys preserve internal read-only Team Bridge history and external inactive-until-subscribe clauses plus Radient Team plan branding.",
+				"Verified remaining 33 keys byte-identical to origin/main; ICU {date} placeholder and locale punctuation intact."
+			],
+			"findings": []
+		}
+	}
+}

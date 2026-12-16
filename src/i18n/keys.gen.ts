@@ -223,6 +223,7 @@ import enUiTeamBridgeMessageEdit from "./catalogues/en/ui.teamBridge.messageEdit
 import enUiTeamBridgeRename from "./catalogues/en/ui.teamBridge.rename.json";
 import enUiTeamBridgeThreadRow from "./catalogues/en/ui.teamBridge.threadRow.json";
 import enUiTeamBridgeVault from "./catalogues/en/ui.teamBridge.vault.json";
+import enUiTeamBridgeCrossing from "./catalogues/en/ui.teamBridgeCrossing.json";
 import enUiTeamBridgeTrial from "./catalogues/en/ui.teamBridgeTrial.json";
 import enUiUpdatesDiskImage from "./catalogues/en/ui.updates.disk_image.json";
 import enUiUpdatesPanel from "./catalogues/en/ui.updates.panel.json";
@@ -430,6 +431,7 @@ import esUiTeamBridgeMessageEdit from "./catalogues/es/ui.teamBridge.messageEdit
 import esUiTeamBridgeRename from "./catalogues/es/ui.teamBridge.rename.json";
 import esUiTeamBridgeThreadRow from "./catalogues/es/ui.teamBridge.threadRow.json";
 import esUiTeamBridgeVault from "./catalogues/es/ui.teamBridge.vault.json";
+import esUiTeamBridgeCrossing from "./catalogues/es/ui.teamBridgeCrossing.json";
 import esUiTeamBridgeTrial from "./catalogues/es/ui.teamBridgeTrial.json";
 import esUiUpdatesDiskImage from "./catalogues/es/ui.updates.disk_image.json";
 import esUiUpdatesPanel from "./catalogues/es/ui.updates.panel.json";
@@ -637,6 +639,7 @@ import frUiTeamBridgeMessageEdit from "./catalogues/fr/ui.teamBridge.messageEdit
 import frUiTeamBridgeRename from "./catalogues/fr/ui.teamBridge.rename.json";
 import frUiTeamBridgeThreadRow from "./catalogues/fr/ui.teamBridge.threadRow.json";
 import frUiTeamBridgeVault from "./catalogues/fr/ui.teamBridge.vault.json";
+import frUiTeamBridgeCrossing from "./catalogues/fr/ui.teamBridgeCrossing.json";
 import frUiTeamBridgeTrial from "./catalogues/fr/ui.teamBridgeTrial.json";
 import frUiUpdatesDiskImage from "./catalogues/fr/ui.updates.disk_image.json";
 import frUiUpdatesPanel from "./catalogues/fr/ui.updates.panel.json";
@@ -844,6 +847,7 @@ import hiUiTeamBridgeMessageEdit from "./catalogues/hi/ui.teamBridge.messageEdit
 import hiUiTeamBridgeRename from "./catalogues/hi/ui.teamBridge.rename.json";
 import hiUiTeamBridgeThreadRow from "./catalogues/hi/ui.teamBridge.threadRow.json";
 import hiUiTeamBridgeVault from "./catalogues/hi/ui.teamBridge.vault.json";
+import hiUiTeamBridgeCrossing from "./catalogues/hi/ui.teamBridgeCrossing.json";
 import hiUiTeamBridgeTrial from "./catalogues/hi/ui.teamBridgeTrial.json";
 import hiUiUpdatesDiskImage from "./catalogues/hi/ui.updates.disk_image.json";
 import hiUiUpdatesPanel from "./catalogues/hi/ui.updates.panel.json";
@@ -1051,6 +1055,7 @@ import ruUiTeamBridgeMessageEdit from "./catalogues/ru/ui.teamBridge.messageEdit
 import ruUiTeamBridgeRename from "./catalogues/ru/ui.teamBridge.rename.json";
 import ruUiTeamBridgeThreadRow from "./catalogues/ru/ui.teamBridge.threadRow.json";
 import ruUiTeamBridgeVault from "./catalogues/ru/ui.teamBridge.vault.json";
+import ruUiTeamBridgeCrossing from "./catalogues/ru/ui.teamBridgeCrossing.json";
 import ruUiTeamBridgeTrial from "./catalogues/ru/ui.teamBridgeTrial.json";
 import ruUiUpdatesDiskImage from "./catalogues/ru/ui.updates.disk_image.json";
 import ruUiUpdatesPanel from "./catalogues/ru/ui.updates.panel.json";
@@ -1258,6 +1263,7 @@ import urUiTeamBridgeMessageEdit from "./catalogues/ur/ui.teamBridge.messageEdit
 import urUiTeamBridgeRename from "./catalogues/ur/ui.teamBridge.rename.json";
 import urUiTeamBridgeThreadRow from "./catalogues/ur/ui.teamBridge.threadRow.json";
 import urUiTeamBridgeVault from "./catalogues/ur/ui.teamBridge.vault.json";
+import urUiTeamBridgeCrossing from "./catalogues/ur/ui.teamBridgeCrossing.json";
 import urUiTeamBridgeTrial from "./catalogues/ur/ui.teamBridgeTrial.json";
 import urUiUpdatesDiskImage from "./catalogues/ur/ui.updates.disk_image.json";
 import urUiUpdatesPanel from "./catalogues/ur/ui.updates.panel.json";
@@ -1465,6 +1471,7 @@ import viUiTeamBridgeMessageEdit from "./catalogues/vi/ui.teamBridge.messageEdit
 import viUiTeamBridgeRename from "./catalogues/vi/ui.teamBridge.rename.json";
 import viUiTeamBridgeThreadRow from "./catalogues/vi/ui.teamBridge.threadRow.json";
 import viUiTeamBridgeVault from "./catalogues/vi/ui.teamBridge.vault.json";
+import viUiTeamBridgeCrossing from "./catalogues/vi/ui.teamBridgeCrossing.json";
 import viUiTeamBridgeTrial from "./catalogues/vi/ui.teamBridgeTrial.json";
 import viUiUpdatesDiskImage from "./catalogues/vi/ui.updates.disk_image.json";
 import viUiUpdatesPanel from "./catalogues/vi/ui.updates.panel.json";
@@ -1672,6 +1679,7 @@ import zhCNUiTeamBridgeMessageEdit from "./catalogues/zh-CN/ui.teamBridge.messag
 import zhCNUiTeamBridgeRename from "./catalogues/zh-CN/ui.teamBridge.rename.json";
 import zhCNUiTeamBridgeThreadRow from "./catalogues/zh-CN/ui.teamBridge.threadRow.json";
 import zhCNUiTeamBridgeVault from "./catalogues/zh-CN/ui.teamBridge.vault.json";
+import zhCNUiTeamBridgeCrossing from "./catalogues/zh-CN/ui.teamBridgeCrossing.json";
 import zhCNUiTeamBridgeTrial from "./catalogues/zh-CN/ui.teamBridgeTrial.json";
 import zhCNUiUpdatesDiskImage from "./catalogues/zh-CN/ui.updates.disk_image.json";
 import zhCNUiUpdatesPanel from "./catalogues/zh-CN/ui.updates.panel.json";
@@ -1882,6 +1890,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeRename,
 	...enUiTeamBridgeThreadRow,
 	...enUiTeamBridgeVault,
+	...enUiTeamBridgeCrossing,
 	...enUiTeamBridgeTrial,
 	...enUiUpdatesDiskImage,
 	...enUiUpdatesPanel,
@@ -2097,6 +2106,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeRename,
 		...esUiTeamBridgeThreadRow,
 		...esUiTeamBridgeVault,
+		...esUiTeamBridgeCrossing,
 		...esUiTeamBridgeTrial,
 		...esUiUpdatesDiskImage,
 		...esUiUpdatesPanel,
@@ -2306,6 +2316,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeRename,
 		...frUiTeamBridgeThreadRow,
 		...frUiTeamBridgeVault,
+		...frUiTeamBridgeCrossing,
 		...frUiTeamBridgeTrial,
 		...frUiUpdatesDiskImage,
 		...frUiUpdatesPanel,
@@ -2515,6 +2526,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeRename,
 		...hiUiTeamBridgeThreadRow,
 		...hiUiTeamBridgeVault,
+		...hiUiTeamBridgeCrossing,
 		...hiUiTeamBridgeTrial,
 		...hiUiUpdatesDiskImage,
 		...hiUiUpdatesPanel,
@@ -2724,6 +2736,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeRename,
 		...ruUiTeamBridgeThreadRow,
 		...ruUiTeamBridgeVault,
+		...ruUiTeamBridgeCrossing,
 		...ruUiTeamBridgeTrial,
 		...ruUiUpdatesDiskImage,
 		...ruUiUpdatesPanel,
@@ -2933,6 +2946,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeRename,
 		...urUiTeamBridgeThreadRow,
 		...urUiTeamBridgeVault,
+		...urUiTeamBridgeCrossing,
 		...urUiTeamBridgeTrial,
 		...urUiUpdatesDiskImage,
 		...urUiUpdatesPanel,
@@ -3142,6 +3156,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeRename,
 		...viUiTeamBridgeThreadRow,
 		...viUiTeamBridgeVault,
+		...viUiTeamBridgeCrossing,
 		...viUiTeamBridgeTrial,
 		...viUiUpdatesDiskImage,
 		...viUiUpdatesPanel,
@@ -3351,6 +3366,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeRename,
 		...zhCNUiTeamBridgeThreadRow,
 		...zhCNUiTeamBridgeVault,
+		...zhCNUiTeamBridgeCrossing,
 		...zhCNUiTeamBridgeTrial,
 		...zhCNUiUpdatesDiskImage,
 		...zhCNUiUpdatesPanel,
@@ -16418,6 +16434,128 @@ export type MessageParams = {
 	"ui.teamBridge.vault.staged.list_label": undefined;
 	"ui.teamBridge.vault.staged.no_schedule": undefined;
 	"ui.teamBridge.vault.staged.remove": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.accepting": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.channel_label": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.confirm": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.description": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.description_single": { org: string };
+	"ui.teamBridgeCrossing.accept_dialog.error_name_required": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.error_name_too_long": { max: number };
+	"ui.teamBridgeCrossing.accept_dialog.helper": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.org_label": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.title": undefined;
+	"ui.teamBridgeCrossing.badge.active": undefined;
+	"ui.teamBridgeCrossing.badge.external": undefined;
+	"ui.teamBridgeCrossing.badge.external_private": undefined;
+	"ui.teamBridgeCrossing.badge.inactive": undefined;
+	"ui.teamBridgeCrossing.badge.you": undefined;
+	"ui.teamBridgeCrossing.composer.placeholder_shared": {
+		channel: string;
+		partners: string;
+	};
+	"ui.teamBridgeCrossing.console.manage": undefined;
+	"ui.teamBridgeCrossing.console.manage_short": undefined;
+	"ui.teamBridgeCrossing.console.manage_team": undefined;
+	"ui.teamBridgeCrossing.console.start_trial": undefined;
+	"ui.teamBridgeCrossing.console.subscribe": undefined;
+	"ui.teamBridgeCrossing.disconnected.banner": undefined;
+	"ui.teamBridgeCrossing.disconnected.body": undefined;
+	"ui.teamBridgeCrossing.disconnected.title": undefined;
+	"ui.teamBridgeCrossing.edit.local_description": { organization: string };
+	"ui.teamBridgeCrossing.edit.local_description_generic": undefined;
+	"ui.teamBridgeCrossing.header.connected_heading": undefined;
+	"ui.teamBridgeCrossing.header.external_inactive_suffix": { label: string };
+	"ui.teamBridgeCrossing.header.external_multi": { count: number };
+	"ui.teamBridgeCrossing.header.external_single": { org: string };
+	"ui.teamBridgeCrossing.header.governance_heading": undefined;
+	"ui.teamBridgeCrossing.header.inbound_label": undefined;
+	"ui.teamBridgeCrossing.header.outbound_label": undefined;
+	"ui.teamBridgeCrossing.header.partner_inactive_notice": undefined;
+	"ui.teamBridgeCrossing.header.rename_local": undefined;
+	"ui.teamBridgeCrossing.header.trigger_aria": {
+		label: string;
+		outbound: string;
+		inbound: string;
+	};
+	"ui.teamBridgeCrossing.inactive.banner": undefined;
+	"ui.teamBridgeCrossing.inactive.banner_member": undefined;
+	"ui.teamBridgeCrossing.inactive.body": undefined;
+	"ui.teamBridgeCrossing.inactive.body_member": undefined;
+	"ui.teamBridgeCrossing.inactive.title": undefined;
+	"ui.teamBridgeCrossing.inbound.action_error": undefined;
+	"ui.teamBridgeCrossing.inbound.discard": undefined;
+	"ui.teamBridgeCrossing.inbound.heading": { count: number };
+	"ui.teamBridgeCrossing.inbound.release": undefined;
+	"ui.teamBridgeCrossing.inbound.releasing": undefined;
+	"ui.teamBridgeCrossing.members.connected_orgs": undefined;
+	"ui.teamBridgeCrossing.members.external_heading": undefined;
+	"ui.teamBridgeCrossing.members.managed_by": { org: string };
+	"ui.teamBridgeCrossing.members.own_org": undefined;
+	"ui.teamBridgeCrossing.nav.waiting_requests": { count: number };
+	"ui.teamBridgeCrossing.outbound.action_error": undefined;
+	"ui.teamBridgeCrossing.outbound.approve_send": undefined;
+	"ui.teamBridgeCrossing.outbound.cancel_edit": undefined;
+	"ui.teamBridgeCrossing.outbound.edit": undefined;
+	"ui.teamBridgeCrossing.outbound.edit_label": undefined;
+	"ui.teamBridgeCrossing.outbound.error_empty": undefined;
+	"ui.teamBridgeCrossing.outbound.heading": { count: number };
+	"ui.teamBridgeCrossing.outbound.reject": undefined;
+	"ui.teamBridgeCrossing.outbound.sending": undefined;
+	"ui.teamBridgeCrossing.outbound.via_mcp": { client: string };
+	"ui.teamBridgeCrossing.pending_banner.body": undefined;
+	"ui.teamBridgeCrossing.pending_banner.body_subscribe": undefined;
+	"ui.teamBridgeCrossing.pending_banner.review_console": undefined;
+	"ui.teamBridgeCrossing.pending_banner.title": { count: number };
+	"ui.teamBridgeCrossing.policy.error": undefined;
+	"ui.teamBridgeCrossing.policy.inbound_approval": undefined;
+	"ui.teamBridgeCrossing.policy.inbound_auto": undefined;
+	"ui.teamBridgeCrossing.policy.outbound_approval": undefined;
+	"ui.teamBridgeCrossing.policy.outbound_auto": undefined;
+	"ui.teamBridgeCrossing.policy.pill_inbound": { policy: string };
+	"ui.teamBridgeCrossing.policy.pill_outbound": { policy: string };
+	"ui.teamBridgeCrossing.rail.external_aria": { name: string };
+	"ui.teamBridgeCrossing.rail.partners_more": { org: string; more: number };
+	"ui.teamBridgeCrossing.rename.local_description": { organization: string };
+	"ui.teamBridgeCrossing.rename.local_description_generic": undefined;
+	"ui.teamBridgeCrossing.requests.accept": undefined;
+	"ui.teamBridgeCrossing.requests.action_error": undefined;
+	"ui.teamBridgeCrossing.requests.already_connected": { orgs: string };
+	"ui.teamBridgeCrossing.requests.confirm_decline": undefined;
+	"ui.teamBridgeCrossing.requests.decline": undefined;
+	"ui.teamBridgeCrossing.requests.decline_body": {
+		org: string;
+		channel: string;
+	};
+	"ui.teamBridgeCrossing.requests.decline_title": undefined;
+	"ui.teamBridgeCrossing.requests.error_name_taken": undefined;
+	"ui.teamBridgeCrossing.requests.error_plan_required": undefined;
+	"ui.teamBridgeCrossing.requests.expires": { time: string };
+	"ui.teamBridgeCrossing.requests.from": { org: string; initiator: string };
+	"ui.teamBridgeCrossing.requests.from_org": { org: string };
+	"ui.teamBridgeCrossing.requests.heading": { count: number };
+	"ui.teamBridgeCrossing.requests.keep": undefined;
+	"ui.teamBridgeCrossing.requests.load_error": undefined;
+	"ui.teamBridgeCrossing.requests.loading": undefined;
+	"ui.teamBridgeCrossing.requests.retry": undefined;
+	"ui.teamBridgeCrossing.requests.subscribe_hint": undefined;
+	"ui.teamBridgeCrossing.requests.trial_hint": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_helper": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_preview": { channel: string };
+	"ui.teamBridgeCrossing.start_dialog.description": undefined;
+	"ui.teamBridgeCrossing.start_dialog.email_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.email_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_channel": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_email": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_generic": undefined;
+	"ui.teamBridgeCrossing.start_dialog.menu": undefined;
+	"ui.teamBridgeCrossing.start_dialog.note_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.note_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.sending": undefined;
+	"ui.teamBridgeCrossing.start_dialog.sent_toast": undefined;
+	"ui.teamBridgeCrossing.start_dialog.submit": undefined;
+	"ui.teamBridgeCrossing.start_dialog.title": undefined;
 	"ui.teamBridgeTrial.active.invite": undefined;
 	"ui.teamBridgeTrial.active.note": { date: string };
 	"ui.teamBridgeTrial.dialog.cancel": undefined;

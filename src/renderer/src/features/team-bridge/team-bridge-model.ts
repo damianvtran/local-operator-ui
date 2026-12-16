@@ -2446,11 +2446,14 @@ export type TeamBridgeSelf = { accountId: string; name: string };
  * never borrow Damian's directory name (or, downstream, his photo). A kind
  * this build does not know claims nothing beyond its stored label either.
  */
+const TRAILING_PAREN_RE = /^.+\(([^()]+)\)$/;
+
 export function participantLabel(
 	participant: {
 		account_id: string;
 		kind: TeamBridgeSenderKind;
 		display_label: string;
+		agent_name?: string;
 	},
 	people: readonly TeamBridgeDirectoryMember[],
 	chiefLabels: ChiefLabels,
@@ -2472,15 +2475,31 @@ export function participantLabel(
 	}
 	// An agent name equal to the owner's is the server defaulting the label to
 	// the person (see `composeChiefLabel`): it is no name, so fall through to
-	// the stored label and then to "{person}'s chief of staff".
+	// the live projected `agent_name`, then stored label, then "{person}'s chief of staff".
 	const directoryName = person?.agent?.name.trim() ?? "";
+	const projectedAgentName = participant.agent_name?.trim() ?? "";
+	const preferredName = directoryName || projectedAgentName;
 	const agentName =
-		directoryName !== "" &&
-		(personName === null || nameKey(directoryName) !== nameKey(personName))
-			? directoryName
+		preferredName !== "" &&
+		(personName === null || nameKey(preferredName) !== nameKey(personName))
+			? preferredName
 			: storedAgentName(participant.display_label, personName);
 	if (personName)
 		return composeChiefLabel(agentName ?? "", personName, chiefLabels);
+	// An owner outside the single-org directory (such as a cross-tenant partner
+	// agent): prefer live `agent_name` (composed with the owner suffix if present
+	// in `display_label`), falling back to unlisted-member label rules.
+	if (projectedAgentName !== "") {
+		const parenMatch = TRAILING_PAREN_RE.exec(participant.display_label.trim());
+		const ownerFromLabel = parenMatch?.[1]?.trim() ?? "";
+		if (
+			ownerFromLabel !== "" &&
+			nameKey(ownerFromLabel) !== nameKey(projectedAgentName)
+		) {
+			return composeChiefLabel(projectedAgentName, ownerFromLabel, chiefLabels);
+		}
+		return projectedAgentName;
+	}
 	// An owner the directory does not list: read as an unlisted member, so a
 	// self-composed "X (X)" is X's chief of staff on the rows exactly as on the
 	// delivery line and in mentions (review M1-r3 matrix on #1643).

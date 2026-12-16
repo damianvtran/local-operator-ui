@@ -25,6 +25,7 @@ import {
 	BellOff,
 	Bot,
 	BotOff,
+	Building2,
 	LogIn,
 	LogOut,
 	MoreHorizontal,
@@ -88,6 +89,8 @@ export type TeamBridgeConversationMenuHandlers = {
 	onAgentNotifyChange?: (notify: TeamBridgeNotify) => void;
 	onViewMembers?: () => void;
 	onAddMembers?: () => void;
+	/** Opens Radient Console for managing an external shared channel (org owner/admin only). */
+	onManageExternal?: () => void;
 	/** Opens the console's integrations page (org owner/admin only). */
 	onManageApps?: () => void;
 	/** Opens the read-only Responder dialog for the reader's own agent. */
@@ -192,6 +195,15 @@ export const TeamBridgeConversationMenuItems: FC<{
 						icon={<UserPlus size={16} aria-hidden="true" />}
 						label={t("ui.teamBridge.members.menu")}
 						onSelect={handlers.onAddMembers}
+					/>
+				);
+			case "manage_external":
+				return (
+					<ActionRow
+						testId={item.id}
+						icon={<Building2 size={16} aria-hidden="true" />}
+						label={t("ui.teamBridgeCrossing.console.manage")}
+						onSelect={handlers.onManageExternal}
 					/>
 				);
 			case "manage_apps":

@@ -64,6 +64,50 @@ export function isGuardConsentRow(row: unknown): boolean {
 	return typed?.operation === "guard_consent";
 }
 
+/**
+ * Sum the additive Team Bridge Crossing attention counts on an unread or
+ * summary payload so pending shared channel requests and outbound/inbound
+ * approvals surface immediately in the Dock / Tray badge even on another view.
+ */
+function nonNegativeSafeInt(value: unknown): number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+		? value
+		: 0;
+}
+
+export function crossingAttentionFromUnread(
+	unread: Record<string, unknown> | undefined,
+): number {
+	if (!unread) return 0;
+	return (
+		nonNegativeSafeInt(unread.pending_crossing_requests) +
+		nonNegativeSafeInt(unread.pending_crossing_outbound_approvals) +
+		nonNegativeSafeInt(unread.pending_crossing_inbound_approvals)
+	);
+}
+
+export function crossingAttentionFromSummary(
+	summary: Record<string, unknown> | undefined,
+): number {
+	if (!summary) return 0;
+	return (
+		nonNegativeSafeInt(summary.pending_incoming_count) +
+		nonNegativeSafeInt(summary.pending_outbound_approvals) +
+		nonNegativeSafeInt(summary.pending_inbound_approvals)
+	);
+}
+
+export function bridgeAttentionTotal(
+	unread: Record<string, unknown> | undefined,
+	summary?: Record<string, unknown>,
+): number {
+	const base = nonNegativeSafeInt(unread?.total);
+	if (summary !== undefined) {
+		return base + crossingAttentionFromSummary(summary);
+	}
+	return base + crossingAttentionFromUnread(unread);
+}
+
 /** One app-owned observer, not a renderer hook or a notification counter.
  * Authority reads are serial/coalesced; a write while a read is in flight owes
  * one new read, never an old response overwriting the post-write projection.
@@ -145,6 +189,12 @@ export class AppAttentionService {
 			frame.type === "config"
 		)
 			this.invalidate();
+		else if (
+			frame.type === "team_bridge_crossing" ||
+			frame.type === "crossing_request_changed" ||
+			frame.type === "crossing_approval_changed"
+		)
+			this.invalidateBridge();
 	}
 
 	/** Only successful writes invalidate. Merely displaying or delivering an
@@ -185,6 +235,20 @@ export class AppAttentionService {
 			"team_bridge.conversations.update",
 			"team_bridge.conversations.consent",
 			"team_bridge.messages.send",
+			"team_bridge.crossing.requests.create",
+			"team_bridge.crossing.requests.accept",
+			"team_bridge.crossing.requests.decline",
+			"team_bridge.crossing.requests.withdraw",
+			"team_bridge.crossing.requests.resend",
+			"team_bridge.crossing.channels.update",
+			"team_bridge.crossing.channels.policy",
+			"team_bridge.crossing.channels.members.add",
+			"team_bridge.crossing.channels.members.remove",
+			"team_bridge.crossing.channels.disconnect",
+			"team_bridge.crossing.outbound_approvals.approve",
+			"team_bridge.crossing.outbound_approvals.reject",
+			"team_bridge.crossing.inbound_approvals.release",
+			"team_bridge.crossing.inbound_approvals.discard",
 		]);
 		const authWrites = new Set([
 			"auth.start",
@@ -402,6 +466,29 @@ export class AppAttentionService {
 						}),
 					);
 					if (!current()) continue;
+					const statusNested = status.status as
+						| Record<string, unknown>
+						| null
+						| undefined;
+					const crossingEnabled =
+						status.crossing_enabled === true ||
+						statusNested?.crossing_enabled === true;
+					// Go `omitempty` omits `pending_crossing_*` on `unread` when counts
+					// are 0. Treat a valid numeric `unread` aggregate from an enabled
+					// server as authoritative (0 when omitted) and only fall back to
+					// `/crossing/summary` when `unread` is unavailable (e.g. a signed-in
+					// account with no Team org yet).
+					const unreadAuthoritative = typeof unread?.total === "number";
+					let crossingSummary: Record<string, unknown> | undefined;
+					if (crossingEnabled && !unreadAuthoritative) {
+						crossingSummary = this.body(
+							await this.ports.request({
+								op: "team_bridge.crossing.summary",
+								expected_account_id: account,
+							}),
+						);
+						if (!current()) continue;
+					}
 					// The authorized aggregate has no account parameter. Verify principal
 					// again before accepting a response that raced sign-out/account switch.
 					const after = this.body(
@@ -425,8 +512,14 @@ export class AppAttentionService {
 						continue;
 					}
 					if (this.dirty || this.bridgeDirty) continue;
-					if (typeof unread?.total === "number")
-						this.projection.setBridgeUnread(unread.total, projectionGeneration);
+					if (
+						typeof unread?.total === "number" ||
+						crossingSummary !== undefined
+					)
+						this.projection.setBridgeUnread(
+							bridgeAttentionTotal(unread, crossingSummary),
+							projectionGeneration,
+						);
 					if (typeof unread?.cursor === "string" && /^\d+$/.test(unread.cursor))
 						this.cursor = unread.cursor;
 				} catch {
