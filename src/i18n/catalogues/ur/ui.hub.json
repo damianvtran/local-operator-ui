@@ -1,4 +1,11 @@
 {
+	"ui.hub.auto_sync.label": "خودکار ہم آہنگی",
+	"ui.hub.auto_sync.everything": "تمام آئٹمز",
+	"ui.hub.auto_sync.select_all": "سب منتخب کریں",
+	"ui.hub.auto_sync.clear_all": "سب کا انتخاب ختم کریں",
+	"ui.hub.auto_sync.description": "اس تنظیم کے نئے آئٹمز خود بخود اس ڈیوائس پر شامل کریں۔ موجودہ سبسکرپشنز میں کوئی تبدیلی نہیں ہوگی۔ ٹیموں کے ساتھ ان کے ایجنٹ بھی شامل ہو سکتے ہیں۔",
+	"ui.hub.auto_sync.loading": "ہم آہنگی کی ترتیبات لوڈ ہو رہی ہیں…",
+	"ui.hub.auto_sync.load_failed": "ہم آہنگی کی ترتیبات لوڈ نہیں ہو سکیں۔",
 	"ui.hub.links.title": "Agent Hub کے روابط",
 	"ui.hub.links.loading": "Agent Hub کے روابط لوڈ ہو رہے ہیں…",
 	"ui.hub.links.load_failed": "Agent Hub کے روابط لوڈ نہیں ہو سکے۔ دوبارہ کوشش کریں۔",

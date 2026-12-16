@@ -9460,30 +9460,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "c0a36b1b2cabbb197b2113ff14ff710dc6bac731bb7e1c40b37be46e89d79e16",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "13e0a7fbbeb47009e58020f317deefbe8491206215ba66c3916e2190b67a8227",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-es.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "7ad736f135f0-1867r1-es",
+					"instance": "aa840b37f2f1-hub-sync-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-es.json",
-					"receipt_sha256": "1fae42f9bbc17bba488cbfe885daa9c7aed19f408e60d593dde1278d88ed8ef3",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-es.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-es.json",
+					"receipt_sha256": "947043feb9a841995b233e6f6993ef3f2263fc9dc5c07c355ad9528b45cb5bc5",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in es and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-es.json"
 				}
 			],
 			"status": "audited",
@@ -9669,6 +9670,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-es-uihub-20261029.json",
 							"receipt_sha256": "1b27212673c30d95f6eda35dd703c1b4737eb6acc3feeed1a342910dfc73a7f0"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "c0a36b1b2cabbb197b2113ff14ff710dc6bac731bb7e1c40b37be46e89d79e16",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "7ad736f135f0-1867r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-es.json",
+							"receipt_sha256": "1fae42f9bbc17bba488cbfe885daa9c7aed19f408e60d593dde1278d88ed8ef3",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-es.json"
 						}
 					],
 					"status": "audited"
@@ -25452,31 +25477,32 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "151fea378cf5c0b93fefff9f947e14ab7e1a5b4da9fca63d2b95b51dc44a56e7",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "5140a4bfa90e7a572e86001ffc103432f5adffda56b24a4a8986b50fce61b4f7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-fr.json."
 			},
 			"status": "audited",
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "7ad736f135f0-1867r1-fr",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "aa840b37f2f1-hub-sync-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-fr.json",
-					"receipt_sha256": "a1ec5e3ef410a0cf49ac30dd645807ba90dd9870e61ca32030c28a885a31ad7e",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-fr.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-fr.json",
+					"receipt_sha256": "618d6cbee357db5e882ec01db8d8f5d9b7ac39605837283153a690bc1c0f7e84",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in fr and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-fr.json"
 				}
 			],
 			"superseded": [
@@ -25685,6 +25711,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-fr-uihub-20261029.json",
 							"receipt_sha256": "8850c097c71604ad61e026020033620ee03c668d728fa9df994a752eb69fbe4c"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "151fea378cf5c0b93fefff9f947e14ab7e1a5b4da9fca63d2b95b51dc44a56e7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "7ad736f135f0-1867r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-fr.json",
+							"receipt_sha256": "a1ec5e3ef410a0cf49ac30dd645807ba90dd9870e61ca32030c28a885a31ad7e",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-fr.json"
 						}
 					],
 					"status": "audited"
@@ -41539,30 +41589,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "bf48878b7b8c70340fc8d0fff4dd7ce917873380b83c9c2ae10aa66a3e38b3eb",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "46d184d9aec0b35f546cdfd5fa26bad4c21cd3b8f08d5f0dea2e80a7eef48ee2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-hi.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "7ad736f135f0-1867r1-hi",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "aa840b37f2f1-hub-sync-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-hi.json",
-					"receipt_sha256": "7c390fe7ed21c04207583b309554d0a087ff5124f577c1dbee32f07b9d628740",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-hi.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-hi.json",
+					"receipt_sha256": "729df53c5869fbf128fb8bff913fe696582773b0b813cfc27a118684c6eee2f0",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in hi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-hi.json"
 				}
 			],
 			"status": "audited",
@@ -41749,6 +41800,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-hi-uihub-20261029.json",
 							"receipt_sha256": "9a7f55ed4add292d00d2e5a941f51a0d1d7a3464bdf7952605ff1e70803f165f"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "bf48878b7b8c70340fc8d0fff4dd7ce917873380b83c9c2ae10aa66a3e38b3eb",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "7ad736f135f0-1867r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-hi.json",
+							"receipt_sha256": "7c390fe7ed21c04207583b309554d0a087ff5124f577c1dbee32f07b9d628740",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-hi.json"
 						}
 					],
 					"status": "audited"
@@ -57265,30 +57340,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "1cd7816b8c31b07f2ca4ce2b8b2f001cf8d3bc13246d81f2d87711d546c6409c",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "1a7b2ba3b77d9903d5b94ac3ae1c98d2ee33e47cdf61c03528e34fefe52405de",
 			"translator": {
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18",
-				"agent": "i18n-translator"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-ru.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "7ad736f135f0-1867r1-ru",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "aa840b37f2f1-hub-sync-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-ru.json",
-					"receipt_sha256": "cb020ae865ce6db4a0cf643a41701b7f05cfe723005e0d74ede4fc3372082021",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ru.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ru.json",
+					"receipt_sha256": "4c32a7641a8a0c28dff7860d2e3ca4e7b1a1358aa9fe0038d3880bdfa0142b6d",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ru and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ru.json"
 				}
 			],
 			"status": "audited",
@@ -57474,6 +57550,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-ru-uihub-20261029.json",
 							"receipt_sha256": "200674def13c55548fe7f7c5cbc86f9c1b8d5248c89b6e12a76c4507371bc845"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "1cd7816b8c31b07f2ca4ce2b8b2f001cf8d3bc13246d81f2d87711d546c6409c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "7ad736f135f0-1867r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-ru.json",
+							"receipt_sha256": "cb020ae865ce6db4a0cf643a41701b7f05cfe723005e0d74ede4fc3372082021",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ru.json"
 						}
 					],
 					"status": "audited"
@@ -73120,30 +73220,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "17f9ea91e62fbdb1358625f03c2b608f0935251081014cd823af7673d4c72153",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "769bd7691cea4c0600c8722390ca851a83d38729cdb40c8c4e44a80fc3cb90ba",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-ur.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "7ad736f135f0-1867r1-ur",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "aa840b37f2f1-hub-sync-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-ur.json",
-					"receipt_sha256": "769f39c84788b6a2b8ff75a60ffabcde566b23d4827680ba06241de47b323c93",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ur.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-ur.json",
+					"receipt_sha256": "ebff35d2e4ebd406b40255fb7223c9656927b7744bf82b09e3c024f50a817a09",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in ur and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-ur.json"
 				}
 			],
 			"status": "audited",
@@ -73354,6 +73455,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-ur-uihub-20261029.json",
 							"receipt_sha256": "231c8156d284ed9f888b05f05e929476508e68a0076d0a55a34980784cb58af9"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "17f9ea91e62fbdb1358625f03c2b608f0935251081014cd823af7673d4c72153",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "7ad736f135f0-1867r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-ur.json",
+							"receipt_sha256": "769f39c84788b6a2b8ff75a60ffabcde566b23d4827680ba06241de47b323c93",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-ur.json"
 						}
 					],
 					"status": "audited"
@@ -89007,30 +89132,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "98f23714f1792ced1745e91c76830140302a2eaf8ee6cb48c0de63526520e945",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "aa5e9cebeed1c9274d3f196aa2069c0e6c940051f953a8adf866ec87c68fbb94",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-vi.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "7ad736f135f0-1867r1-vi",
+					"instance": "aa840b37f2f1-hub-sync-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-vi.json",
-					"receipt_sha256": "dde0fc969008a8fd33da7214173103810192a6feead20f19b3aaf3e35aa82dd0",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-vi.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-vi.json",
+					"receipt_sha256": "bf1da5e89937430f6417aed2ac902952d2ff80b4812001064e41935db1a66ae6",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in vi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-vi.json"
 				}
 			],
 			"status": "audited",
@@ -89217,6 +89343,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-vi-uihub-20261029.json",
 							"receipt_sha256": "49280ab5ae0ccfc1f6fb3444e9c59e8b0fbc6c39c8d86d7b72dd068e64ea75be"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "98f23714f1792ced1745e91c76830140302a2eaf8ee6cb48c0de63526520e945",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "7ad736f135f0-1867r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-vi.json",
+							"receipt_sha256": "dde0fc969008a8fd33da7214173103810192a6feead20f19b3aaf3e35aa82dd0",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-vi.json"
 						}
 					],
 					"status": "audited"
@@ -105566,31 +105716,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.hub",
-			"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
-			"target_sha256": "7ce820090a5371936fee8eae60df73d457f69df997d6c71f2493a9e1c5d53d62",
+			"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+			"target_sha256": "fb8dcf11d6c72062f27664fc25a8959459a7bf922f189d768999f28d677b2426",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18",
-				"note": "Reworded by the implementing coder (deepseek/deepseek-flash) on 2026-10-18 for the 您→你 register correction, PR #1205, not a translator: 8 strings, 11 您 occurrences. Register-only audit 4c6c213dd0d8 covers the new bytes; prior full audits stay in superseded."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15",
+				"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "7ad736f135f0-1867r1-zh-cn",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "aa840b37f2f1-hub-sync-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7ad736f135f0-1867r1-zh-cn.json",
-					"receipt_sha256": "a95375af0e7c74282f5eb9dcad447bfed43a28c99aa424cdc2e9ca4aea5529bd",
-					"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
-					"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-zh-cn.json"
+					"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json",
+					"receipt_sha256": "0bd97e2271febcd37de460b1f68220eecb1a0b4411d4a3771d3cd61f4df09c9f",
+					"scope": "Round 1: seven new ui.hub.auto_sync.* keys in zh-CN and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+					"note": "Independent auto-sync delta: new items only, subscriptions unchanged, team agents optional. ICU, RTL and runtime checks passed. i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json"
 				}
 			],
 			"status": "audited",
@@ -105801,6 +105951,30 @@
 							},
 							"receipt": "i18n/receipts/audit-1470u-zhcn-uihub-20261029.json",
 							"receipt_sha256": "6a0b9d75af970b5143e446668c333f46fb4cb7ea9833aa1690908463b44eab33"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+					"target_sha256": "7ce820090a5371936fee8eae60df73d457f69df997d6c71f2493a9e1c5d53d62",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "7ad736f135f0-1867r1-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7ad736f135f0-1867r1-zh-cn.json",
+							"receipt_sha256": "a95375af0e7c74282f5eb9dcad447bfed43a28c99aa424cdc2e9ca4aea5529bd",
+							"scope": "PR #1867 round-1 independent audit of the 3 keys it added to ui.hub (links.unresolved_detail_*), at fc9e58bfebe plus this commit's catalogue fixes; earlier ui.hub keys are byte-identical and keep their prior audits",
+							"note": "PR #1867 r1 audit; 3 added keys; MINOR fixes applied in the audit commit are auditor-authored. Detail: i18n/receipts/7ad736f135f0-1867r1-zh-cn.json"
 						}
 					],
 					"status": "audited"

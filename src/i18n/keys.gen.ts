@@ -10756,6 +10756,13 @@ export type MessageParams = {
 	"ui.hub.detail.trying": undefined;
 	"ui.hub.detail.unknown_author": undefined;
 	"ui.hub.detail.viewer_unknown": undefined;
+	"ui.hub.auto_sync.clear_all": undefined;
+	"ui.hub.auto_sync.description": undefined;
+	"ui.hub.auto_sync.everything": undefined;
+	"ui.hub.auto_sync.label": undefined;
+	"ui.hub.auto_sync.load_failed": undefined;
+	"ui.hub.auto_sync.loading": undefined;
+	"ui.hub.auto_sync.select_all": undefined;
 	"ui.hub.conflict.body": undefined;
 	"ui.hub.conflict.reload": undefined;
 	"ui.hub.conflict.title": undefined;

@@ -1588,6 +1588,18 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 				request_id: requestId,
 				payload: { enabled: false },
 			},
+			{
+				operation: "org_auto_sync.get",
+				account_id: "account-fixture",
+				tenant_id: "tenant-fixture",
+			},
+			{
+				operation: "org_auto_sync.set",
+				account_id: "account-fixture",
+				tenant_id: "tenant-fixture",
+				request_id: requestId,
+				payload: { team: false, agent: true, skill: true },
+			},
 		].map((control) => [
 			{ op: "radient.request", control },
 			"/v1/desktop/radient",
@@ -1817,7 +1829,28 @@ test("subscription operations require the displayed account, tenant and exact in
 		request_id: requestId,
 		payload: { enabled: true },
 	};
+	const readSync = { ...get, operation: "org_auto_sync.get" };
+	const sync = {
+		...set,
+		operation: "org_auto_sync.set",
+		payload: { team: true, agent: true, skill: false },
+	};
 	for (const control of [
+		{ ...readSync, account_id: undefined },
+		{ ...readSync, tenant_id: undefined },
+		{ ...readSync, payload: sync.payload },
+		{ ...readSync, request_id: requestId },
+		{ ...sync, account_id: undefined },
+		{ ...sync, tenant_id: undefined },
+		{ ...sync, request_id: undefined },
+		{ ...sync, confirmed: true },
+		{ ...sync, payload: set.payload },
+		{ ...set, payload: sync.payload },
+		{ ...sync, payload: { team: false, skill: true } },
+		{ ...sync, payload: { ...sync.payload, team: 1 } },
+		{ ...sync, payload: { ...sync.payload, skill: "false" } },
+		{ ...sync, payload: { ...sync.payload, agent: null } },
+		{ ...sync, payload: { ...sync.payload, extra: true } },
 		{ ...get, account_id: undefined },
 		{ ...get, account_id: 1 },
 		{ ...get, tenant_id: undefined },

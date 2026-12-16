@@ -1,4 +1,11 @@
 {
+	"ui.hub.auto_sync.label": "Auto-sync",
+	"ui.hub.auto_sync.everything": "Sync everything",
+	"ui.hub.auto_sync.select_all": "Select all",
+	"ui.hub.auto_sync.clear_all": "Clear all",
+	"ui.hub.auto_sync.description": "Automatically add new items from this organization to this device. Existing subscriptions stay as they are. Teams may include their agents.",
+	"ui.hub.auto_sync.loading": "Loading sync settings…",
+	"ui.hub.auto_sync.load_failed": "Couldn’t load sync settings.",
 	"ui.hub.links.title": "Hub links",
 	"ui.hub.links.loading": "Loading hub links…",
 	"ui.hub.links.load_failed": "Hub links could not be loaded. Retry.",

@@ -261,6 +261,7 @@ const mountPage = async ({
 	withOrg = true,
 	orgs = withOrg ? [membership] : [],
 	subscriptionVersion,
+	autoSyncVersion,
 	subscriptionReply,
 	failPublicTeams = false,
 	/*
@@ -368,6 +369,9 @@ const mountPage = async ({
 					radient: 1,
 					radient_org: 1,
 					hub_links: 1,
+					...(autoSyncVersion === undefined
+						? {}
+						: { org_auto_sync: autoSyncVersion }),
 					...(subscriptionVersion === undefined
 						? {}
 						: { org_team_subscription: subscriptionVersion }),
@@ -405,6 +409,8 @@ const mountPage = async ({
 						msg: "Memberships listed successfully",
 						result: { memberships: orgs },
 					});
+				case "org_auto_sync.get":
+				case "org_auto_sync.set":
 				case "org_team_subscription.get":
 				case "org_team_subscription.set":
 					subscriptionCalls.push(request.control);
@@ -467,9 +473,8 @@ const mountPage = async ({
 	});
 	// Preserve cached subscription reads/refusals across scope visits just as the
 	// app does. The fixture clears them at teardown rather than starting GC timers.
-	queryClient.setQueryDefaults(["org-team-subscription"], {
-		gcTime: Number.POSITIVE_INFINITY,
-	});
+	for (const mode of ["org-team-subscription", "org-auto-sync"])
+		queryClient.setQueryDefaults([mode], { gcTime: Number.POSITIVE_INFINITY });
 	const root = createRoot(dom.window.document.getElementById("root"));
 	await act(async () => {
 		root.render(
@@ -995,7 +1000,11 @@ test("the subscription is not offered or requested outside an eligible, capable 
 		["insufficient feature version", { subscriptionVersion: 0 }, true],
 	]) {
 		await t.test(label, async () => {
-			const mounted = await mountPage({ signedIn: true, ...options });
+			const mounted = await mountPage({
+				signedIn: true,
+				autoSyncVersion: enterOrg ? 0 : 1,
+				...options,
+			});
 			const { dom } = mounted;
 			try {
 				await settle(
@@ -1022,11 +1031,336 @@ test("the subscription is not offered or requested outside an eligible, capable 
 				}
 				await click(dom, tab(dom, "teams"));
 				assert.equal(subscriptionRow(dom), null);
+				assert.equal(autoSyncRow(dom), null);
 				assert.deepEqual(mounted.subscriptionCalls, []);
 			} finally {
 				await mounted.teardown();
 			}
 		});
+	}
+});
+
+const autoSyncRow = (dom) =>
+	dom.window.document.querySelector('[data-testid="org-auto-sync"]');
+const syncTrigger = (dom) =>
+	autoSyncRow(dom)?.querySelector("button[aria-expanded]");
+const syncChoice = (dom, name) =>
+	autoSyncRow(dom)?.querySelector(`[role="checkbox"][aria-label="${name}"]`);
+const syncAction = (dom, name) =>
+	[...autoSyncRow(dom).querySelectorAll("button")].find(
+		(button) => button.textContent === name,
+	);
+const syncStatus = (dom) =>
+	autoSyncRow(dom)?.querySelector("output")?.textContent;
+const allKinds = { team: true, agent: true, skill: true };
+const noKinds = { team: false, agent: false, skill: false };
+const syncRead = (tenantId) => ({
+	...subscriptionRead(tenantId),
+	operation: "org_auto_sync.get",
+});
+
+test("one private selector follows tabs and saves all eight selections, never the legacy switch", async () => {
+	const mounted = await mountPage({
+		signedIn: true,
+		orgTeamRows: 0,
+		orgs: [{ ...membership, role: "member" }],
+		autoSyncVersion: 1,
+		subscriptionVersion: 1,
+		subscriptionReply: ({ payload }) => ok({ data: payload ?? allKinds }),
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(() => subscriptionCalls.length > 0, "preference loaded");
+		assert.deepEqual(subscriptionCalls, [syncRead()]);
+		assert.equal(subscriptionRow(dom), null);
+		await settle(
+			() => syncTrigger(dom)?.textContent.includes("Sync everything"),
+			"confirmed all",
+		);
+		const trigger = syncTrigger(dom);
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		assert.equal(syncChoice(dom, "Teams"), null);
+		await click(dom, trigger);
+		await click(dom, tab(dom, "teams"));
+		await settle(
+			() => tabCount(dom, "teams") === "0",
+			"empty private catalogue",
+		);
+		assert.equal(syncTrigger(dom), trigger);
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.ok(
+			autoSyncRow(dom).textContent.includes(
+				"Existing subscriptions stay as they are.",
+			),
+		);
+		const requests = new Set();
+		for (const [label, expected, summary] of [
+			["Clear all", noKinds, "Off"],
+			["Skills", { ...noKinds, skill: true }, "Skills"],
+			["Teams", { ...allKinds, agent: false }, "Teams, Skills"],
+			["Skills", { ...noKinds, team: true }, "Teams"],
+			["Agents", { ...allKinds, skill: false }, "Teams, Agents"],
+			["Teams", { ...noKinds, agent: true }, "Agents"],
+			["Skills", { ...allKinds, team: false }, "Agents, Skills"],
+			["Select all", allKinds, "Sync everything"],
+		]) {
+			await click(dom, syncChoice(dom, label) ?? syncAction(dom, label));
+			await settle(
+				() =>
+					subscriptionCalls.length === requests.size + 2 &&
+					trigger.textContent === `Auto-sync${summary}` &&
+					!syncStatus(dom) &&
+					!syncChoice(dom, "Teams").hasAttribute("aria-disabled"),
+				`confirmed ${summary}`,
+			);
+			const { request_id, ...intent } = subscriptionCalls.at(-1);
+			assert.ok(request_id && !requests.has(request_id));
+			requests.add(request_id);
+			assert.deepEqual(intent, {
+				...syncRead(),
+				operation: "org_auto_sync.set",
+				payload: expected,
+			});
+			for (const [name, kind] of [
+				["Teams", "team"],
+				["Agents", "agent"],
+				["Skills", "skill"],
+			]) {
+				assert.equal(
+					syncChoice(dom, name).getAttribute("aria-checked"),
+					String(expected[kind]),
+				);
+			}
+		}
+		await click(dom, trigger);
+		assert.equal(syncChoice(dom, "Skills"), null);
+		await click(dom, orgChip(dom, "public"));
+		assert.equal(autoSyncRow(dom), null);
+		assert.equal(subscriptionCalls.length, 9);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("auto-sync fails closed on malformed reads, then retries a mismatched ack with the same full intent and focus", async () => {
+	let reads = 0;
+	let writes = 0;
+	let finishWrite;
+	const pending = new Promise((resolve) => {
+		finishWrite = resolve;
+	});
+	const mounted = await mountPage({
+		signedIn: true,
+		autoSyncVersion: 1,
+		subscriptionReply: ({ payload }) => {
+			if (!payload)
+				return ok({
+					data: ++reads === 1 ? { team: true, skill: "false" } : allKinds,
+				});
+			return ++writes === 1 ? pending : ok({ data: payload });
+		},
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(
+			() => syncStatus(dom) === "Couldn’t load sync settings.",
+			"malformed read is not Off",
+		);
+		assert.equal(syncTrigger(dom), null);
+		const retryRead = autoSyncRow(dom).querySelector("button");
+		await act(async () => retryRead.focus());
+		await click(dom, retryRead);
+		await settle(
+			() =>
+				syncTrigger(dom) &&
+				dom.window.document.activeElement === syncTrigger(dom),
+			"read retry restores focus",
+		);
+		await click(dom, syncTrigger(dom));
+		const skills = syncChoice(dom, "Skills");
+		skills.focus();
+		await click(dom, skills);
+		await settle(() => syncStatus(dom) === "Saving...", "write is pending");
+		assert.equal(skills.getAttribute("aria-checked"), "true");
+		assert.equal(skills.getAttribute("aria-disabled"), "true");
+		assert.equal(dom.window.document.activeElement, skills);
+		await click(dom, syncChoice(dom, "Teams"));
+		await click(dom, syncAction(dom, "Clear all"));
+		assert.equal(writes, 1);
+		finishWrite(ok({ data: { ...noKinds, team: true } }));
+		await settle(
+			() => syncStatus(dom) === "Couldn’t confirm the change.",
+			"another kind differs from intent",
+		);
+		assert.ok(syncTrigger(dom).textContent.includes("Sync everything"));
+		await click(dom, skills);
+		assert.equal(writes, 1);
+		const retryWrite = autoSyncRow(dom).querySelector("output + button");
+		await act(async () => retryWrite.focus());
+		await click(dom, retryWrite);
+		await settle(
+			() =>
+				skills.getAttribute("aria-checked") === "false" &&
+				dom.window.document.activeElement === syncTrigger(dom),
+			"retry acknowledges the selection and restores focus",
+		);
+		assert.deepEqual(subscriptionCalls, [
+			syncRead(),
+			syncRead(),
+			subscriptionCalls[2],
+			subscriptionCalls[2],
+		]);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("a private sync write cannot leak across tenants or be overtaken by a remount read", async () => {
+	const write = Promise.withResolvers();
+	const stale = Promise.withResolvers();
+	let reads = 0;
+	const mounted = await mountPage({
+		signedIn: true,
+		orgs: [
+			membership,
+			{ ...membership, tenant_id: "org-2", tenant_name: "Northwind" },
+		],
+		autoSyncVersion: 1,
+		subscriptionReply: ({ payload, tenant_id }) => {
+			if (payload) return write.promise;
+			if (tenant_id === "org-2") return ok({ data: noKinds });
+			return ++reads === 1 ? ok({ data: allKinds }) : stale.promise;
+		},
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(() => syncTrigger(dom), "first tenant preference loaded");
+		await click(dom, syncTrigger(dom));
+		await click(dom, syncChoice(dom, "Agents"));
+		await settle(
+			() => syncStatus(dom) === "Saving...",
+			"first tenant save pending",
+		);
+		await openOrg(dom, "org-org-2");
+		await settle(
+			() => syncTrigger(dom)?.textContent.endsWith("Off"),
+			"other tenant has its own selection",
+		);
+		assert.equal(syncTrigger(dom).getAttribute("aria-expanded"), "false");
+		await openOrg(dom);
+		await settle(
+			() => reads === 2 && syncStatus(dom) === "Saving...",
+			"remount sees pending intent",
+		);
+		await click(dom, syncTrigger(dom));
+		assert.equal(
+			syncChoice(dom, "Agents").getAttribute("aria-checked"),
+			"true",
+		);
+		await click(dom, syncChoice(dom, "Skills"));
+		assert.deepEqual(
+			subscriptionCalls.map(({ tenant_id, operation }) => [
+				tenant_id,
+				operation,
+			]),
+			[
+				["org-1", "org_auto_sync.get"],
+				["org-1", "org_auto_sync.set"],
+				["org-2", "org_auto_sync.get"],
+				["org-1", "org_auto_sync.get"],
+			],
+		);
+		write.resolve(ok({ data: { ...allKinds, agent: false } }));
+		await settle(
+			() => syncTrigger(dom)?.textContent.endsWith("Teams, Skills"),
+			"ack wins",
+		);
+		await act(async () => stale.resolve(ok({ data: allKinds })));
+		assert.equal(
+			syncChoice(dom, "Agents").getAttribute("aria-checked"),
+			"false",
+		);
+	} finally {
+		write.resolve({ status: 503 });
+		stale.resolve({ status: 503 });
+		await mounted.teardown();
+	}
+});
+
+test("a private selection requires direct data, not a nested Hub envelope or extra fields", async () => {
+	const replies = [
+		{ result: allKinds },
+		{ ...allKinds, other: true },
+		{ team: true, skill: true },
+		{ ...allKinds, agent: 1 },
+	];
+	const mounted = await mountPage({
+		signedIn: true,
+		autoSyncVersion: 1,
+		subscriptionReply: () => ok({ data: replies.shift() }),
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		for (let index = 0; index < 4; index++) {
+			await settle(
+				() =>
+					subscriptionCalls.length === index + 1 &&
+					mounted.queryClient.isFetching() === 0 &&
+					(syncStatus(dom) === "Couldn’t load sync settings." ||
+						syncTrigger(dom)),
+				"response settled",
+			);
+			assert.ok(!syncTrigger(dom), "malformed data must not be actionable");
+			if (!replies.length) break;
+			await click(dom, autoSyncRow(dom).querySelector("button"));
+		}
+		assert.deepEqual(subscriptionCalls, Array(4).fill(syncRead()));
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("a just-refreshed selection cannot be overwritten by a stale checkbox handler", async () => {
+	let current = allKinds;
+	const mounted = await mountPage({
+		signedIn: true,
+		autoSyncVersion: 1,
+		subscriptionReply: ({ payload }) => ok({ data: payload ?? current }),
+	});
+	const { dom, queryClient, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(() => syncTrigger(dom), "initial preference");
+		await click(dom, syncTrigger(dom));
+		const agents = syncChoice(dom, "Agents");
+		// Query notifications can be batched after the response. A click on
+		// the preceding frame must not turn Skills back on as a side effect.
+		current = { ...allKinds, skill: false };
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ["org-auto-sync"] });
+			agents.click();
+		});
+		assert.deepEqual(subscriptionCalls, [syncRead(), syncRead()]);
+		await settle(
+			() => syncChoice(dom, "Skills").getAttribute("aria-checked") === "false",
+			"new choice is visible",
+		);
+		await click(dom, agents);
+		await settle(
+			() => subscriptionCalls.length === 3,
+			"fresh click was accepted",
+		);
+		assert.deepEqual(subscriptionCalls.at(-1).payload, {
+			team: true,
+			agent: false,
+			skill: false,
+		});
+	} finally {
+		await mounted.teardown();
 	}
 });
 

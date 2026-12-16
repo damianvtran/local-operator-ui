@@ -56,6 +56,10 @@ import { t } from "@shared/i18n";
 import type { Meta, StoryObj } from "@storybook/react";
 import { configure, expect, screen, userEvent, waitFor } from "@storybook/test";
 import type { DesktopResponse } from "../../../../shared/desktop-contract";
+import {
+	type OrgAutoSync,
+	orgAutoSyncSchema,
+} from "../../../../shared/org-auto-sync";
 import "../../styles/index.css";
 import { AgentHubPage } from "./agent-hub-page";
 
@@ -78,7 +82,7 @@ type BridgeRequest = {
 		tenant_id?: string;
 		account_id?: string;
 		request_id?: string;
-		payload?: { enabled?: boolean };
+		payload?: { enabled?: boolean } & Partial<OrgAutoSync>;
 	};
 };
 
@@ -254,6 +258,11 @@ type BridgeBehaviour = {
 	 */
 	orgCapability?: boolean;
 	/** In-memory fixture only; a capability absent here leaves older stories unchanged. */
+	autoSync?: {
+		initial: Record<string, OrgAutoSync>;
+		firstReadFails?: boolean;
+		firstWrite?: "fail" | "hold";
+	};
 	teamSubscription?: {
 		initial: Record<string, boolean>;
 		firstReadFails?: boolean;
@@ -329,6 +338,7 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 		failMembershipsTimes = 0,
 		membershipDelayMs = 0,
 		orgCapability = true,
+		autoSync,
 		teamSubscription,
 		publicTeams = [],
 		skillsCapability = false,
@@ -352,11 +362,12 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 	});
 	let listCalls = 0;
 	let membershipCalls = 0;
-	const subscriptions = new Map(
-		Object.entries(teamSubscription?.initial ?? {}),
+	const preference = autoSync ?? teamSubscription;
+	const subscriptions = new Map<string, boolean | OrgAutoSync>(
+		Object.entries(preference?.initial ?? {}),
 	);
-	let subscriptionReadFails = teamSubscription?.firstReadFails;
-	let subscriptionFirstWrite = teamSubscription?.firstWrite;
+	let subscriptionReadFails = preference?.firstReadFails;
+	let subscriptionFirstWrite = preference?.firstWrite;
 	const ok = <T,>(result: T): DesktopResponse => ({
 		status: 200,
 		body: { result },
@@ -470,7 +481,8 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 					// unknown ops answer a masked 422, so the surfaces must not attempt
 					// them and must say "update the backend" instead.
 					...(orgCapability ? { radient_org: 1 } : {}),
-					...(teamSubscription ? { org_team_subscription: 1 } : {}),
+					...(preference ? { org_team_subscription: 1 } : {}),
+					...(autoSync ? { org_auto_sync: 1 } : {}),
 				},
 			});
 		}
@@ -635,6 +647,16 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 						result: { teams },
 					});
 				}
+				case "org_skills.list":
+					return proxy({
+						msg: "Skills listed successfully",
+						result: {
+							skills: [],
+							sync_contract: { revision_cas: 1, skills: 1 },
+						},
+					});
+				case "org_auto_sync.get":
+				case "org_auto_sync.set":
 				case "org_team_subscription.get":
 				case "org_team_subscription.set": {
 					if (request.control?.account_id !== "acct-1")
@@ -648,16 +670,16 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 							status: 403,
 							body: { detail: "Fixture tenant not admitted" },
 						};
-					if (
-						operation === "org_team_subscription.get" &&
-						subscriptionReadFails
-					) {
+					if (operation.endsWith(".get") && subscriptionReadFails) {
 						subscriptionReadFails = false;
 						return { status: 503, body: { detail: "Fixture read failed" } };
 					}
-					if (operation === "org_team_subscription.set") {
-						const enabled = request.control?.payload?.enabled;
-						if (!request.control?.request_id || typeof enabled !== "boolean")
+					if (operation.endsWith(".set")) {
+						const value =
+							operation === "org_auto_sync.set"
+								? orgAutoSyncSchema.safeParse(request.control.payload).data
+								: request.control.payload?.enabled;
+						if (!request.control.request_id || value === undefined)
 							return {
 								status: 422,
 								body: { detail: "Fixture write is invalid" },
@@ -667,10 +689,13 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 						if (first === "hold") return await new Promise(() => {});
 						if (first === "fail")
 							return { status: 503, body: { detail: "Fixture write failed" } };
-						subscriptions.set(tenantId, enabled);
+						subscriptions.set(tenantId, value);
 					}
 					// This local preference has no upstream Hub envelope.
-					return ok({ data: { enabled: subscriptions.get(tenantId) } });
+					const value = subscriptions.get(tenantId);
+					return ok({
+						data: typeof value === "boolean" ? { enabled: value } : value,
+					});
 				}
 				case "account":
 					// The signed-out shape: the proxy answers 409 with this sentence
@@ -2127,6 +2152,106 @@ const openSubscriptionFixture = async () => {
 	await chooseScope("Meridian Studio");
 	await openTeamsTab();
 	await screen.findByTestId("org-teams-empty");
+};
+
+const syncTrigger = '[data-testid="org-auto-sync"] button[aria-expanded]';
+const syncRetry = '[data-testid="org-auto-sync"] output + button';
+const renderAutoSync = (
+	until: string,
+	options: Omit<NonNullable<BridgeBehaviour["autoSync"]>, "initial"> = {},
+) => {
+	installBridge({
+		records: 0,
+		signedIn: true,
+		orgs: subscriptionOrgs,
+		skillsCapability: true,
+		autoSync: {
+			initial: {
+				[ORGS[0].tenant_id]: { team: true, agent: true, skill: true },
+				[ORGS[1].tenant_id]: { team: false, agent: false, skill: true },
+			},
+			...options,
+		},
+	});
+	holdShutter(until);
+	return <AgentHubPage />;
+};
+const expandSync = async () => {
+	const label = await screen.findByText(t("ui.hub.auto_sync.label"));
+	await userEvent.click(label);
+	return screen.findByRole("checkbox", { name: t("ui.hub.pages.tab.agents") });
+};
+
+/** Interactive across all three private tabs. Northwind starts with Skills only. */
+export const PrivateAutoSync: Story = {
+	render: () =>
+		renderAutoSync(`body:has([data-testid="org-teams-empty"]) ${syncTrigger}`),
+	play: async () => {
+		await openSubscriptionFixture();
+		await waitFor(() =>
+			expect(document.querySelector(syncTrigger)).toHaveAttribute(
+				"aria-expanded",
+				"false",
+			),
+		);
+	},
+};
+
+/** An empty Skills library still offers the same device preference. */
+export const PrivateAutoSyncSkills: Story = {
+	render: () =>
+		renderAutoSync(
+			`body:has([data-testid="hub-skill-search"]) ${syncTrigger}[aria-expanded="true"]`,
+		),
+	play: async () => {
+		await chooseScope("Meridian Studio");
+		await openSkillsTab();
+		await expandSync();
+		await screen.findByText(t("ui.hub.skills.remote_empty"));
+		releaseFocus();
+	},
+};
+
+/** First write fails; Try again confirms the same selection and restores focus. */
+export const PrivateAutoSyncRetry: Story = {
+	render: () => renderAutoSync(syncRetry, { firstWrite: "fail" }),
+	play: async () => {
+		await openSubscriptionFixture();
+		await userEvent.click(await expandSync());
+		await waitFor(() =>
+			expect(document.querySelector(syncRetry)).not.toBeNull(),
+		);
+	},
+};
+
+export const PrivateAutoSyncSaving: Story = {
+	render: () =>
+		renderAutoSync(
+			'[data-testid="org-auto-sync"] [role="checkbox"][aria-disabled="true"]',
+			{ firstWrite: "hold" },
+		),
+	play: async () => {
+		await openSubscriptionFixture();
+		const agents = await expandSync();
+		await userEvent.click(agents);
+		await waitFor(() =>
+			expect(agents).toHaveAttribute("aria-disabled", "true"),
+		);
+		await expect(agents).toHaveAttribute("aria-checked", "true");
+	},
+};
+
+export const PrivateAutoSyncReadError: Story = {
+	render: () =>
+		renderAutoSync(`body:has([data-testid="org-teams-empty"]) ${syncRetry}`, {
+			firstReadFails: true,
+		}),
+	play: async () => {
+		await openSubscriptionFixture();
+		await waitFor(() =>
+			expect(document.querySelector(syncRetry)).not.toBeNull(),
+		);
+	},
 };
 
 /** Interactive: the first toggle fails; Try again persists only to Meridian. */

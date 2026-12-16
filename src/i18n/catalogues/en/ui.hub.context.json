@@ -1,4 +1,32 @@
 {
+	"ui.hub.auto_sync.label": {
+		"role": "disclosure label",
+		"note": "Personal setting for the selected private Hub organization. Followed by the confirmed selection (a list, Off, or Sync everything)."
+	},
+	"ui.hub.auto_sync.everything": {
+		"role": "selection summary",
+		"note": "All three kinds of newly shared items (teams, agents and skills) are added automatically; this is not a sync-now action."
+	},
+	"ui.hub.auto_sync.select_all": {
+		"role": "button",
+		"note": "Immediately turn on automatic import for all three kinds of new items in this organization."
+	},
+	"ui.hub.auto_sync.clear_all": {
+		"role": "button",
+		"note": "Immediately turn off automatic import for all three kinds. Deselects all checkboxes; never deletes items."
+	},
+	"ui.hub.auto_sync.description": {
+		"role": "explanation",
+		"note": "The choice applies to new items, not updates to items already linked. A team can bring in agents on its roster even when standalone agents are not selected."
+	},
+	"ui.hub.auto_sync.loading": {
+		"role": "status",
+		"note": "Reading the automatic import preference, not downloading items."
+	},
+	"ui.hub.auto_sync.load_failed": {
+		"role": "error",
+		"note": "Failed to read the preference. A separate retry button follows."
+	},
 	"ui.hub.links.title": {
 		"role": "heading",
 		"tone": "plain, precise; safety statements must not weaken or promise success",

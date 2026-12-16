@@ -1,4 +1,11 @@
 {
+	"ui.hub.auto_sync.label": "ऑटो-सिंक",
+	"ui.hub.auto_sync.everything": "सभी आइटम",
+	"ui.hub.auto_sync.select_all": "सभी चुनें",
+	"ui.hub.auto_sync.clear_all": "सभी का चयन हटाएँ",
+	"ui.hub.auto_sync.description": "इस संगठन के नए आइटम इस डिवाइस पर अपने आप जोड़ें। मौजूदा सदस्यताओं में कोई बदलाव नहीं होगा। टीमों के साथ उनके एजेंट भी जोड़े जा सकते हैं।",
+	"ui.hub.auto_sync.loading": "सिंक की सेटिंग्स लोड हो रही हैं…",
+	"ui.hub.auto_sync.load_failed": "सिंक की सेटिंग्स लोड नहीं हो सकीं।",
 	"ui.hub.links.title": "हब लिंक",
 	"ui.hub.links.loading": "हब लिंक लोड हो रहे हैं…",
 	"ui.hub.links.load_failed": "हब लिंक लोड नहीं हो सके। फिर कोशिश करें।",

@@ -1,0 +1,72 @@
+{
+	"schema": 1,
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "aa840b37f2f1",
+		"instance": "aa840b37f2f1-hub-sync-hi",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "None reported by this session.",
+		"independence": "One independent consolidated audit across seven locales, one receipt per locale. I did not author or edit the English, context or translations."
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "73ccb95d57d8",
+		"job": "31fe362d8124",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"provenance": "Manager-supplied identity for these seven additions only; no fallback reported."
+	},
+	"date": "2026-12-15",
+	"locale": "hi",
+	"namespace": "ui.hub",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Round 1: seven new ui.hub.auto_sync.* keys in hi and English context over bc867d55f55; 222 unchanged messages carried from 82a7adb7bb9. Translation only.",
+	"branch_base": "bc867d55f550978958f6ef2adbf1d1b157234f9a",
+	"audited_head": "Frozen working-tree delta over branch_base, identified by the hashes below.",
+	"keys_audited": [
+		"ui.hub.auto_sync.label",
+		"ui.hub.auto_sync.everything",
+		"ui.hub.auto_sync.select_all",
+		"ui.hub.auto_sync.clear_all",
+		"ui.hub.auto_sync.description",
+		"ui.hub.auto_sync.loading",
+		"ui.hub.auto_sync.load_failed"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.hub.json",
+		"hi": "src/i18n/catalogues/hi/ui.hub.json",
+		"context": "src/i18n/catalogues/en/ui.hub.context.json",
+		"glossary": "i18n/glossary.md",
+		"style_guide": "i18n/style-guides/hi.md"
+	},
+	"core_reference": "damianvtran/local-operator@b8628caa97327d0778c764a1f4b5570fb9a9d971",
+	"sha256": {
+		"en": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+		"hi": "46d184d9aec0b35f546cdfd5fa26bad4c21cd3b8f08d5f0dea2e80a7eef48ee2",
+		"context": "1d792ef9873ca04e3b01cb0257ad08c618d2a3adf74d41b9e74a90cdcb675eda",
+		"glossary": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+	},
+	"prior": {
+		"commit": "82a7adb7bb99e2bed7345c1229fb2cf60b2a216a",
+		"receipt": "i18n/receipts/7ad736f135f0-1867r1-hi.json",
+		"receipt_sha256": "7c390fe7ed21c04207583b309554d0a087ff5124f577c1dbee32f07b9d628740",
+		"translator": {
+			"agent": "i18n-translator",
+			"model": "openai/gpt-6.1-sol",
+			"date": "2026-10-19"
+		},
+		"source_sha256": "83dbdf08248fe124d14053d2c9996e2b2b05c2c1c0822e17d9346257488e3351",
+		"target_sha256": "bf48878b7b8c70340fc8d0fff4dd7ce917873380b83c9c2ae10aa66a3e38b3eb",
+		"context_sha256": "a64a8cfe1b558dd47469e4310d30ea2a0d1375b68a27cc636dadc77476bad824"
+	},
+	"review": "सभी आइटम summarizes scope and सभी का चयन हटाएँ politely removes selection only. नए आइटम and इस डिवाइस limit import, कोई बदलाव नहीं होगा preserves subscriptions, and जोड़े जा सकते हैं leaves team agents conditional. Plural सेटिंग्स agrees with हो रही हैं and हो सकीं; prose uses danda and जोड़ें retains nukta.",
+	"checks": {
+		"delta": "Removing only the seven additions recovers byte-identical English, target and context from both base and prior. 229 matching keys, no duplicates or width caps on the additions.",
+		"icu": "FormatJS parsed each addition as one literal: no arguments, plural/select branches, tags, commands or code spans. No manual bidi controls.",
+		"runtime": "Bundled src/i18n/messages.ts and locale.ts under Node: after applyCapabilities, t() and translateRaw() matched all seven values exactly. English fallback and expanded en-XA lookup also matched. Not a visual fit review.",
+		"negative_controls": "In-memory probes rejected an inserted Urdu RLM, an unclosed Spanish ICU argument and an added Hindi placeholder."
+	},
+	"findings": []
+}

@@ -1,4 +1,11 @@
 {
+	"ui.hub.auto_sync.label": "Synchronisation auto",
+	"ui.hub.auto_sync.everything": "Tous les éléments",
+	"ui.hub.auto_sync.select_all": "Tout sélectionner",
+	"ui.hub.auto_sync.clear_all": "Tout désélectionner",
+	"ui.hub.auto_sync.description": "Ajoutez automatiquement les nouveaux éléments de cette organisation à cet appareil. Les abonnements actuels restent inchangés. Les équipes peuvent être ajoutées avec leurs agents.",
+	"ui.hub.auto_sync.loading": "Chargement des paramètres de synchronisation…",
+	"ui.hub.auto_sync.load_failed": "Impossible de charger les paramètres de synchronisation.",
 	"ui.hub.links.title": "Liens du hub",
 	"ui.hub.links.loading": "Chargement des liens du hub…",
 	"ui.hub.links.load_failed": "Les liens du hub n’ont pas pu être chargés. Réessayez.",

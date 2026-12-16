@@ -1,10 +1,14 @@
 import {
+	type OrgAutoSync,
+	getOrgAutoSync,
 	getOrgTeamSubscription,
+	setOrgAutoSync,
 	setOrgTeamSubscription,
 } from "@shared/api/radient/team-subscription-api";
-import { Button, Switch } from "@shared/components/ui";
+import { Button, Checkbox, Switch } from "@shared/components/ui";
+import { Disclosure } from "@shared/components/ui/disclosure";
 import { radientAuthoritySnapshot } from "@shared/hooks/radient-account-authority";
-import { t } from "@shared/i18n";
+import { formatList, t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import {
 	skipToken,
@@ -16,27 +20,131 @@ import { useEffect, useId, useRef, useState } from "react";
 import { orgRefusalFromError } from "../org-access";
 
 const writeKeyPrefix = "org-team-subscription-write";
-type Intent = { enabled: boolean; requestId: string };
+type Preference = boolean | OrgAutoSync;
+type Intent = { preference: Preference; requestId: string };
 type Attempt = { intent: Intent } & (
-	| { status: "pending"; previous: boolean; retrying: boolean }
+	| { status: "pending"; previous: Preference; retrying: boolean }
 	| { status: "error"; error: unknown; denied: boolean; uncertain: boolean }
 );
 
+function AutoSyncSelector({
+	selection,
+	locked,
+	onChange,
+}: {
+	selection: OrgAutoSync;
+	locked: boolean;
+	onChange: (next: OrgAutoSync) => void;
+}) {
+	const id = useId();
+	const kinds = [
+		["team", t("ui.hub.pages.tab.teams")],
+		["agent", t("ui.hub.pages.tab.agents")],
+		["skill", t("ui.hub.skills.title")],
+	] as const;
+	const selected = kinds.filter(([kind]) => selection[kind]);
+	const all = selected.length === kinds.length;
+	const none = selected.length === 0;
+	const summary = all
+		? t("ui.hub.auto_sync.everything")
+		: none
+			? t("ui.hub.subscriptions.configured_off")
+			: formatList(selected.map(([, label]) => label));
+	return (
+		<Disclosure
+			triggerClassName="min-h-8 w-fit max-w-full rounded-sm text-body-sm text-ink-muted hover:text-ink"
+			chevronClassName="text-ink-dim"
+			summary={
+				<span className="flex flex-wrap items-baseline gap-x-2">
+					<span className="font-medium text-ink">
+						{t("ui.hub.auto_sync.label")}
+					</span>
+					<span>{summary}</span>
+				</span>
+			}
+		>
+			<p id={`${id}-description`} className="text-meta text-ink-muted">
+				{t("ui.hub.auto_sync.description")}
+			</p>
+			<fieldset
+				className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1"
+				aria-describedby={`${id}-description`}
+			>
+				<legend className="sr-only">{t("ui.hub.auto_sync.label")}</legend>
+				{kinds.map(([kind, label]) => (
+					<label
+						key={kind}
+						htmlFor={`${id}-${kind}`}
+						className={cn(
+							"flex min-h-8 items-center gap-2 text-body-sm",
+							locked ? "text-ink-disabled" : "cursor-pointer text-ink",
+						)}
+					>
+						<Checkbox
+							id={`${id}-${kind}`}
+							aria-label={label}
+							checked={selection[kind]}
+							aria-disabled={locked || undefined}
+							data-disabled={locked ? "" : undefined}
+							onCheckedChange={(checked) => {
+								if (
+									!locked &&
+									typeof checked === "boolean" &&
+									checked !== selection[kind]
+								)
+									onChange({ ...selection, [kind]: checked });
+							}}
+						/>
+						{label}
+					</label>
+				))}
+				<div className="flex flex-wrap items-center">
+					{[true, false].map((enable) => {
+						const disabled = locked || (enable ? all : none);
+						return (
+							<Button
+								key={String(enable)}
+								size="sm"
+								variant="ghost"
+								aria-disabled={disabled || undefined}
+								className="aria-disabled:text-ink-disabled aria-disabled:hover:bg-transparent"
+								onClick={() => {
+									if (!disabled)
+										onChange({ team: enable, agent: enable, skill: enable });
+								}}
+							>
+								{enable
+									? t("ui.hub.auto_sync.select_all")
+									: t("ui.hub.auto_sync.clear_all")}
+							</Button>
+						);
+					})}
+				</div>
+			</fieldset>
+		</Disclosure>
+	);
+}
+
 /** Mounted only for an eligible, selected organization on a capable backend. */
 export function OrgTeamSubscription({
+	autoSync,
 	accountId,
 	tenantId,
 	authorityToken,
 }: {
+	autoSync: boolean;
 	accountId: string;
 	tenantId: string;
 	authorityToken: string;
 }) {
 	const client = useQueryClient();
-	const key = ["org-team-subscription", authorityToken, tenantId] as const;
+	// A capability change must not reuse a legacy boolean as a selection or
+	// retry a teams-only receipt against the new contract.
+	const mode = autoSync ? "org-auto-sync" : "org-team-subscription";
+	const key = [mode, authorityToken, tenantId] as const;
 	const scopedRead = { queryKey: key, exact: true } as const;
 	const scopedWrite = { mutationKey: key, exact: true } as const;
-	const writeKey = [writeKeyPrefix, authorityToken, tenantId] as const;
+	const writeKey = [writeKeyPrefix, authorityToken, tenantId, mode] as const;
 	// Keep only the outstanding intent, independent of a mounted mutation
 	// observer or its GC timer. Scope changes must not turn a lost reply into a
 	// fresh, opposite write; a receipt retry is the only ack for that intent.
@@ -60,8 +168,10 @@ export function OrgTeamSubscription({
 		queryKey: key,
 		queryFn: async ({ signal }) => {
 			const prior = client.getQueryData<Attempt | null>(writeKey);
-			const enabled = await forCurrentAccount(() =>
-				getOrgTeamSubscription(accountId, tenantId),
+			const preference = await forCurrentAccount<Preference>(() =>
+				autoSync
+					? getOrgAutoSync(accountId, tenantId)
+					: getOrgTeamSubscription(accountId, tenantId),
 			);
 			// A re-entry read may supersede a definite denial, but not an uncertain
 			// write or a denial that arrived after this read was commissioned.
@@ -75,7 +185,7 @@ export function OrgTeamSubscription({
 					writeKey,
 					prior.uncertain ? { ...prior, denied: false } : null,
 				);
-			return enabled;
+			return preference;
 		},
 		// Explicit scope entry is a new read, including after a cached denial.
 		// Window focus, reconnect and ordinary renders must not repeat it.
@@ -87,9 +197,11 @@ export function OrgTeamSubscription({
 	});
 	const write = useMutation({
 		mutationKey: key,
-		mutationFn: ({ enabled, requestId }: Intent) =>
-			forCurrentAccount(() =>
-				setOrgTeamSubscription(accountId, tenantId, enabled, requestId),
+		mutationFn: ({ preference, requestId }: Intent) =>
+			forCurrentAccount<Preference>(() =>
+				typeof preference === "boolean"
+					? setOrgTeamSubscription(accountId, tenantId, preference, requestId)
+					: setOrgAutoSync(accountId, tenantId, preference, requestId),
 			),
 		retry: false,
 		onSuccess: async (confirmed) => {
@@ -130,18 +242,22 @@ export function OrgTeamSubscription({
 			});
 	}, [authorityToken, client]);
 	const id = useId();
-	const switchRef = useRef<HTMLButtonElement>(null);
+	const rowRef = useRef<HTMLDivElement>(null);
 	const [retryFocused, setRetryFocused] = useState(false);
-	const enabled = saving ? attempt.previous : read.data;
+	const confirmed = saving ? attempt.previous : read.data;
 	const busy = saving || write.isPending || read.isFetching;
 	const failedWrite = attempt?.status === "error";
 	const failed = read.isError || failedWrite;
 	useEffect(() => {
-		// A keyboard user who retries lands on the restored switch rather than
+		// A keyboard user who retries lands on the restored control rather than
 		// the document body. Never steal focus if they moved away while waiting.
-		if (retryFocused && !busy && !failed && enabled !== undefined)
-			switchRef.current?.focus();
-	}, [retryFocused, busy, failed, enabled]);
+		if (retryFocused && !busy && !failed && confirmed !== undefined)
+			rowRef.current
+				?.querySelector<HTMLButtonElement>(
+					'button[aria-expanded], [role="switch"]',
+				)
+				?.focus();
+	}, [retryFocused, busy, failed, confirmed]);
 
 	if (
 		orgRefusalFromError(read.error) ||
@@ -150,20 +266,25 @@ export function OrgTeamSubscription({
 		return null;
 
 	const submit = (intent: Intent) => {
+		// A refetch can finish just before React paints its result. A checkbox
+		// built from that previous frame would overwrite the other two kinds.
+		const latest = client.getQueryState<Preference>(key);
 		if (
 			busy ||
 			read.isError ||
-			enabled === undefined ||
+			confirmed === undefined ||
 			!currentAccount() ||
 			client.isMutating(scopedWrite) ||
 			client.isFetching(scopedRead) ||
+			latest?.status !== "success" ||
+			latest.data !== confirmed ||
 			client.getQueryData(writeKey) !== attempt
 		)
 			return;
 		client.setQueryData<Attempt>(writeKey, {
 			status: "pending",
 			intent,
-			previous: enabled,
+			previous: confirmed,
 			retrying: failedWrite,
 		});
 		write.mutate(intent);
@@ -172,40 +293,62 @@ export function OrgTeamSubscription({
 		saving || write.isPending
 			? t("ui.common.forms.editable_field.saving")
 			: read.isFetching || read.isPending
-				? t("ui.hub.teams.subscription.loading")
+				? autoSync
+					? t("ui.hub.auto_sync.loading")
+					: t("ui.hub.teams.subscription.loading")
 				: read.isError
-					? t("ui.hub.teams.subscription.load_failed")
+					? autoSync
+						? t("ui.hub.auto_sync.load_failed")
+						: t("ui.hub.teams.subscription.load_failed")
 					: failedWrite
 						? t("ui.hub.teams.subscription.save_failed")
 						: null;
 	return (
 		<div
-			className="grid min-w-0 max-w-xl shrink-0 grid-cols-[minmax(0,1fr)_2.25rem] items-start gap-x-3 px-1"
-			data-testid="org-team-subscription"
+			ref={rowRef}
+			className={cn(
+				"min-w-0 max-w-xl shrink-0 px-1",
+				!autoSync &&
+					"grid grid-cols-[minmax(0,1fr)_2.25rem] items-start gap-x-3",
+			)}
+			data-testid={mode}
 		>
-			<div>
-				<p id={`${id}-label`} className="font-medium text-body text-ink">
-					{t("ui.hub.teams.subscription.label")}
-				</p>
-				<p id={`${id}-description`} className="text-meta text-ink-muted">
-					{t("ui.hub.teams.subscription.description")}
-				</p>
-			</div>
-			{enabled !== undefined && (
-				<Switch
-					ref={switchRef}
-					checked={enabled}
-					aria-labelledby={`${id}-label`}
-					aria-describedby={`${id}-description`}
-					// A native disabled button loses focus on press while saving.
-					// Keep it focusable but guard activation until the result arrives.
-					aria-disabled={busy || failed || undefined}
-					className="mt-0.5"
-					onCheckedChange={(next) => {
-						if (!failed && next !== enabled)
-							submit({ enabled: next, requestId: crypto.randomUUID() });
-					}}
-				/>
+			{autoSync ? (
+				typeof confirmed === "object" && (
+					<AutoSyncSelector
+						selection={confirmed}
+						locked={busy || failed}
+						onChange={(preference) =>
+							submit({ preference, requestId: crypto.randomUUID() })
+						}
+					/>
+				)
+			) : (
+				<>
+					<div>
+						<p id={`${id}-label`} className="font-medium text-body text-ink">
+							{t("ui.hub.teams.subscription.label")}
+						</p>
+						<p id={`${id}-description`} className="text-meta text-ink-muted">
+							{t("ui.hub.teams.subscription.description")}
+						</p>
+					</div>
+					{typeof confirmed === "boolean" && (
+						<Switch
+							checked={confirmed}
+							aria-labelledby={`${id}-label`}
+							aria-describedby={`${id}-description`}
+							// A native disabled button loses focus on press while saving.
+							// Keep it focusable but guard activation until the result arrives.
+							aria-disabled={busy || failed || undefined}
+							className="mt-0.5"
+							onCheckedChange={(next) => {
+								if (!failed && next !== confirmed)
+									submit({ preference: next, requestId: crypto.randomUUID() });
+							}}
+						/>
+					)}
+				</>
 			)}
 			<div className="col-span-full flex flex-wrap items-center gap-x-2">
 				<output

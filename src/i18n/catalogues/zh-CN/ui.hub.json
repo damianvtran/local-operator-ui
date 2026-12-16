@@ -1,4 +1,11 @@
 {
+	"ui.hub.auto_sync.label": "自动同步",
+	"ui.hub.auto_sync.everything": "全部",
+	"ui.hub.auto_sync.select_all": "全选",
+	"ui.hub.auto_sync.clear_all": "取消全选",
+	"ui.hub.auto_sync.description": "自动将此组织的新增内容添加到此设备。现有订阅保持不变。添加团队时，可能会一并添加团队中的智能体。",
+	"ui.hub.auto_sync.loading": "正在加载同步设置……",
+	"ui.hub.auto_sync.load_failed": "无法加载同步设置。",
 	"ui.hub.links.title": "中心关联",
 	"ui.hub.links.loading": "正在加载中心关联……",
 	"ui.hub.links.load_failed": "无法加载中心关联，请重试。",
