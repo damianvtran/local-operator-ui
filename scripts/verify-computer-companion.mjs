@@ -281,12 +281,14 @@ export function computerCompanionCheck(
 		"Helpers",
 		"Local Operator Computer.app",
 	);
-	const fail = (output) => ({
+	// A missing description on either verdict invalidates the entire worker report.
+	const check = {
 		id: COMPUTER_COMPANION_CHECK_ID,
 		target: appPath,
-		passed: false,
-		output,
-	});
+		description:
+			"bundled Local Operator Computer.app architecture, entitlements and probe",
+	};
+	const fail = (output) => ({ ...check, passed: false, output });
 
 	if (!existsSync(helperPath)) {
 		return fail(`Missing bundled companion at ${helperPath}`);
@@ -430,8 +432,7 @@ export function computerCompanionCheck(
 	}
 
 	return {
-		id: COMPUTER_COMPANION_CHECK_ID,
-		target: appPath,
+		...check,
 		passed: true,
 		output: `Local Operator Computer.app verified (${notes.join(", ")})`,
 	};
