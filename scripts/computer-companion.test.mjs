@@ -21,6 +21,7 @@ import {
 	parseProbeOutput,
 	verifyUnpackedComputerCompanion,
 } from "./verify-computer-companion.mjs";
+import { verifyArtifactsParallel } from "./verify-macos-artifacts.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -137,6 +138,51 @@ test("computerCompanionCheck passes on compliant macOS app bundle", () => {
 		assert.equal(row.id, COMPUTER_COMPANION_CHECK_ID);
 		assert.equal(row.passed, true, row.output);
 	});
+});
+
+test("macOS workers preserve passing and failing companion checks in the release report", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-companion-worker-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const app = createFakeMacOuterApp(dir);
+	const options = {
+		hostPlatform: "darwin",
+		hostArch: "arm64",
+		requireSigned: true,
+		run: (cmd) =>
+			cmd === "/usr/bin/codesign"
+				? { status: 0, stdout: "", stderr: VALID_ENTITLEMENTS_XML }
+				: { status: 0, stdout: PROBE_OK_DARWIN, stderr: "" },
+	};
+	const good = computerCompanionCheck(app, { ...options, expectArch: "arm64" });
+	const bad = computerCompanionCheck(app, { ...options, expectArch: "x64" });
+	assert.equal(good.passed, true, good.output);
+	assert.ok(good.output.includes("entitlements=minimal, probe=ok"));
+	assert.equal(bad.passed, false);
+	assert.ok(bad.output.includes("expected x86_64"), bad.output);
+
+	// Replay real rows through the release parent's JSON validator, without
+	// needing a signed application or mounting a disk image on the test host.
+	const scriptPath = join(dir, "worker.mjs");
+	writeFileSync(
+		scriptPath,
+		`import { writeFileSync } from "node:fs";
+const rows = ${JSON.stringify({ app: good, dmg: bad })};
+const kind = process.argv[process.argv.indexOf("--worker-kind") + 1];
+const out = process.argv[process.argv.indexOf("--json-out") + 1];
+writeFileSync(out, JSON.stringify({ missing: false, logs: [], results: [rows[kind]] }));`,
+	);
+	const report = await verifyArtifactsParallel({
+		dist: dir,
+		app,
+		dmg: join(dir, "app-x64.dmg"),
+		jobs: 2,
+		scriptPath,
+		log: () => {},
+	});
+	assert.deepEqual(report.results, [good, bad]);
+	assert.ok(good.description.includes("Local Operator Computer.app"));
+	assert.equal(bad.description, good.description);
+	assert.equal(report.ok, false);
 });
 
 test("computerCompanionCheck rejects missing, symlinked, wrong-arch, and over-entitled companions", () => {
