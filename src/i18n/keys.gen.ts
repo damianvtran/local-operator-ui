@@ -431,6 +431,7 @@ import esUiTeamBridgeMessageEdit from "./catalogues/es/ui.teamBridge.messageEdit
 import esUiTeamBridgeRename from "./catalogues/es/ui.teamBridge.rename.json";
 import esUiTeamBridgeThreadRow from "./catalogues/es/ui.teamBridge.threadRow.json";
 import esUiTeamBridgeVault from "./catalogues/es/ui.teamBridge.vault.json";
+import esUiTeamBridgeCrossing from "./catalogues/es/ui.teamBridgeCrossing.json";
 import esUiTeamBridgeTrial from "./catalogues/es/ui.teamBridgeTrial.json";
 import esUiUpdatesDiskImage from "./catalogues/es/ui.updates.disk_image.json";
 import esUiUpdatesPanel from "./catalogues/es/ui.updates.panel.json";
@@ -638,6 +639,7 @@ import frUiTeamBridgeMessageEdit from "./catalogues/fr/ui.teamBridge.messageEdit
 import frUiTeamBridgeRename from "./catalogues/fr/ui.teamBridge.rename.json";
 import frUiTeamBridgeThreadRow from "./catalogues/fr/ui.teamBridge.threadRow.json";
 import frUiTeamBridgeVault from "./catalogues/fr/ui.teamBridge.vault.json";
+import frUiTeamBridgeCrossing from "./catalogues/fr/ui.teamBridgeCrossing.json";
 import frUiTeamBridgeTrial from "./catalogues/fr/ui.teamBridgeTrial.json";
 import frUiUpdatesDiskImage from "./catalogues/fr/ui.updates.disk_image.json";
 import frUiUpdatesPanel from "./catalogues/fr/ui.updates.panel.json";
@@ -845,6 +847,7 @@ import hiUiTeamBridgeMessageEdit from "./catalogues/hi/ui.teamBridge.messageEdit
 import hiUiTeamBridgeRename from "./catalogues/hi/ui.teamBridge.rename.json";
 import hiUiTeamBridgeThreadRow from "./catalogues/hi/ui.teamBridge.threadRow.json";
 import hiUiTeamBridgeVault from "./catalogues/hi/ui.teamBridge.vault.json";
+import hiUiTeamBridgeCrossing from "./catalogues/hi/ui.teamBridgeCrossing.json";
 import hiUiTeamBridgeTrial from "./catalogues/hi/ui.teamBridgeTrial.json";
 import hiUiUpdatesDiskImage from "./catalogues/hi/ui.updates.disk_image.json";
 import hiUiUpdatesPanel from "./catalogues/hi/ui.updates.panel.json";
@@ -1052,6 +1055,7 @@ import ruUiTeamBridgeMessageEdit from "./catalogues/ru/ui.teamBridge.messageEdit
 import ruUiTeamBridgeRename from "./catalogues/ru/ui.teamBridge.rename.json";
 import ruUiTeamBridgeThreadRow from "./catalogues/ru/ui.teamBridge.threadRow.json";
 import ruUiTeamBridgeVault from "./catalogues/ru/ui.teamBridge.vault.json";
+import ruUiTeamBridgeCrossing from "./catalogues/ru/ui.teamBridgeCrossing.json";
 import ruUiTeamBridgeTrial from "./catalogues/ru/ui.teamBridgeTrial.json";
 import ruUiUpdatesDiskImage from "./catalogues/ru/ui.updates.disk_image.json";
 import ruUiUpdatesPanel from "./catalogues/ru/ui.updates.panel.json";
@@ -1259,6 +1263,7 @@ import urUiTeamBridgeMessageEdit from "./catalogues/ur/ui.teamBridge.messageEdit
 import urUiTeamBridgeRename from "./catalogues/ur/ui.teamBridge.rename.json";
 import urUiTeamBridgeThreadRow from "./catalogues/ur/ui.teamBridge.threadRow.json";
 import urUiTeamBridgeVault from "./catalogues/ur/ui.teamBridge.vault.json";
+import urUiTeamBridgeCrossing from "./catalogues/ur/ui.teamBridgeCrossing.json";
 import urUiTeamBridgeTrial from "./catalogues/ur/ui.teamBridgeTrial.json";
 import urUiUpdatesDiskImage from "./catalogues/ur/ui.updates.disk_image.json";
 import urUiUpdatesPanel from "./catalogues/ur/ui.updates.panel.json";
@@ -1466,6 +1471,7 @@ import viUiTeamBridgeMessageEdit from "./catalogues/vi/ui.teamBridge.messageEdit
 import viUiTeamBridgeRename from "./catalogues/vi/ui.teamBridge.rename.json";
 import viUiTeamBridgeThreadRow from "./catalogues/vi/ui.teamBridge.threadRow.json";
 import viUiTeamBridgeVault from "./catalogues/vi/ui.teamBridge.vault.json";
+import viUiTeamBridgeCrossing from "./catalogues/vi/ui.teamBridgeCrossing.json";
 import viUiTeamBridgeTrial from "./catalogues/vi/ui.teamBridgeTrial.json";
 import viUiUpdatesDiskImage from "./catalogues/vi/ui.updates.disk_image.json";
 import viUiUpdatesPanel from "./catalogues/vi/ui.updates.panel.json";
@@ -1673,6 +1679,7 @@ import zhCNUiTeamBridgeMessageEdit from "./catalogues/zh-CN/ui.teamBridge.messag
 import zhCNUiTeamBridgeRename from "./catalogues/zh-CN/ui.teamBridge.rename.json";
 import zhCNUiTeamBridgeThreadRow from "./catalogues/zh-CN/ui.teamBridge.threadRow.json";
 import zhCNUiTeamBridgeVault from "./catalogues/zh-CN/ui.teamBridge.vault.json";
+import zhCNUiTeamBridgeCrossing from "./catalogues/zh-CN/ui.teamBridgeCrossing.json";
 import zhCNUiTeamBridgeTrial from "./catalogues/zh-CN/ui.teamBridgeTrial.json";
 import zhCNUiUpdatesDiskImage from "./catalogues/zh-CN/ui.updates.disk_image.json";
 import zhCNUiUpdatesPanel from "./catalogues/zh-CN/ui.updates.panel.json";
@@ -2099,6 +2106,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeRename,
 		...esUiTeamBridgeThreadRow,
 		...esUiTeamBridgeVault,
+		...esUiTeamBridgeCrossing,
 		...esUiTeamBridgeTrial,
 		...esUiUpdatesDiskImage,
 		...esUiUpdatesPanel,
@@ -2308,6 +2316,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeRename,
 		...frUiTeamBridgeThreadRow,
 		...frUiTeamBridgeVault,
+		...frUiTeamBridgeCrossing,
 		...frUiTeamBridgeTrial,
 		...frUiUpdatesDiskImage,
 		...frUiUpdatesPanel,
@@ -2517,6 +2526,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeRename,
 		...hiUiTeamBridgeThreadRow,
 		...hiUiTeamBridgeVault,
+		...hiUiTeamBridgeCrossing,
 		...hiUiTeamBridgeTrial,
 		...hiUiUpdatesDiskImage,
 		...hiUiUpdatesPanel,
@@ -2726,6 +2736,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeRename,
 		...ruUiTeamBridgeThreadRow,
 		...ruUiTeamBridgeVault,
+		...ruUiTeamBridgeCrossing,
 		...ruUiTeamBridgeTrial,
 		...ruUiUpdatesDiskImage,
 		...ruUiUpdatesPanel,
@@ -2935,6 +2946,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeRename,
 		...urUiTeamBridgeThreadRow,
 		...urUiTeamBridgeVault,
+		...urUiTeamBridgeCrossing,
 		...urUiTeamBridgeTrial,
 		...urUiUpdatesDiskImage,
 		...urUiUpdatesPanel,
@@ -3144,6 +3156,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeRename,
 		...viUiTeamBridgeThreadRow,
 		...viUiTeamBridgeVault,
+		...viUiTeamBridgeCrossing,
 		...viUiTeamBridgeTrial,
 		...viUiUpdatesDiskImage,
 		...viUiUpdatesPanel,
@@ -3353,6 +3366,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeRename,
 		...zhCNUiTeamBridgeThreadRow,
 		...zhCNUiTeamBridgeVault,
+		...zhCNUiTeamBridgeCrossing,
 		...zhCNUiTeamBridgeTrial,
 		...zhCNUiUpdatesDiskImage,
 		...zhCNUiUpdatesPanel,
