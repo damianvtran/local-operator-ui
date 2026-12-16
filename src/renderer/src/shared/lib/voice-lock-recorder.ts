@@ -287,8 +287,9 @@ export function createSpeechDetector(options: {
 		}
 	};
 
-	const commitOnset = (nowMs: number) => {
-		state = "speaking";
+	// Return `"speaking"` so callers assign `state` directly and TypeScript's
+	// control-flow analysis tracks the transition out of `"listening"`.
+	const commitOnset = (nowMs: number): "speaking" => {
 		speechStartMs = onsetCandidateStartMs;
 		speechEndMs = nowMs;
 		voicedMs += onsetCandidateMs;
@@ -302,6 +303,7 @@ export function createSpeechDetector(options: {
 		onsetCandidateMs = 0;
 		onsetCandidateRms = [];
 		onsetCandidateClipped = 0;
+		return "speaking";
 	};
 
 	const resetOnsetCandidate = () => {
@@ -355,7 +357,7 @@ export function createSpeechDetector(options: {
 
 					if (onsetCandidateMs >= ONSET_SUSTAIN_MS) {
 						calibrated = true;
-						commitOnset(nowMs);
+						state = commitOnset(nowMs);
 						return {
 							state,
 							voicedMs,
@@ -401,7 +403,7 @@ export function createSpeechDetector(options: {
 					if (clipping) onsetCandidateClipped += 1;
 
 					if (onsetCandidateMs >= ONSET_SUSTAIN_MS) {
-						commitOnset(nowMs);
+						state = commitOnset(nowMs);
 					}
 				} else {
 					resetOnsetCandidate();
