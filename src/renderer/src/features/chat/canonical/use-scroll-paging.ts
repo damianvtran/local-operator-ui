@@ -1256,7 +1256,12 @@ export function useScrollPaging({
 										motion.checkOrigin = undefined;
 										// After commit, a short insertion and real travel into it
 										// are indistinguishable. Only reclaim a disjoint viewport.
-										if (atOldWall && !activeKey && displacement < clientHeight)
+										// The key may have settled since this snapshot was armed.
+										if (
+											atOldWall &&
+											displacement < clientHeight &&
+											(motion.source !== "key" || motion.phase === "idle")
+										)
 											return;
 										if (!requireHold || Math.abs(displacement - growth) <= 1)
 											snapshot.commit();
@@ -2133,6 +2138,7 @@ export function useScrollPaging({
 		// attributed to the reader only inside this window. See the header.
 		let dragUntil = 0;
 		let markerPointerId: number | null = null;
+		let dragFrame = 0;
 		let lastFromTail = Math.abs(el.scrollTop);
 
 		// Input only opens a sample, even at the current clamp: a pending reveal
@@ -2186,6 +2192,7 @@ export function useScrollPaging({
 			if (source !== "drag") dragUntil = Number.NEGATIVE_INFINITY;
 		};
 		const onScrollEnd = () => {
+			flushDragScroll();
 			// Chromium can deliver the preceding scrollend before the first
 			// scroll of this key, with the *new* offset already in the DOM.
 			const motion = nativeScroll.current;
@@ -2309,10 +2316,17 @@ export function useScrollPaging({
 					// Shift+Space is a native backward page, not a paging request.
 					if (
 						event.target === el &&
+						!event.isComposing &&
 						!event.altKey &&
 						!event.ctrlKey &&
 						!event.metaKey
 					) {
+						// Space does not call input(), but its native page must still
+						// supersede a pending origin and the click-to-focus grace.
+						if (nativeScroll.current)
+							nativeScroll.current.checkOrigin = undefined;
+						dragUntil = Number.NEGATIVE_INFINITY;
+						markerPointerId = null;
 						if (event.shiftKey) beginStartVisit("key");
 						else endStartVisit();
 					}
@@ -2391,6 +2405,20 @@ export function useScrollPaging({
 				beginStartVisit("drag");
 			}
 		};
+		const onPointerMove = (event: PointerEvent) => {
+			if (
+				event.pointerId !== markerPointerId ||
+				!event.isPrimary ||
+				!(event.buttons & 1) ||
+				event.movementY === 0 ||
+				dragUntil !== Number.POSITIVE_INFINITY
+			)
+				return;
+			// A continued drag need not emit a second pointerdown. Retire
+			// the old origin without asking for history on pointer movement.
+			if (nativeScroll.current) nativeScroll.current.checkOrigin = undefined;
+			flushDragScroll();
+		};
 		const releaseStartDrag = () => {
 			markerPointerId = null;
 			if (startVisit.current?.source === "drag") endStartVisit();
@@ -2399,6 +2427,7 @@ export function useScrollPaging({
 			if (dragUntil === Number.POSITIVE_INFINITY)
 				dragUntil = performance.now() + DRAG_TAIL_MS;
 			if (event.pointerId !== markerPointerId) return;
+			flushDragScroll();
 			// Native motion can already be in the DOM while its scroll event is
 			// still queued. Reconcile it on pointerup, without granting the start
 			// claim the paging policy's grace period or spending the own-write slot.
@@ -2571,12 +2600,40 @@ export function useScrollPaging({
 			schedule();
 		};
 
+		const flushDragScroll = () => {
+			if (!dragFrame) return;
+			cancelAnimationFrame(dragFrame);
+			dragFrame = 0;
+			onScroll();
+		};
+		const routeScroll = (event: Event) => {
+			if (event.target !== el) return;
+			// Chromium can dispatch scroll before this frame's coalesced
+			// pointermove. Only that ambiguous held press waits for input;
+			// capture queues reconciliation before the window's refill frame.
+			if (
+				markerPointerId !== null &&
+				dragUntil === Number.POSITIVE_INFINITY &&
+				nativeScroll.current?.checkOrigin &&
+				Math.abs(el.scrollHeight - el.clientHeight + el.scrollTop) <= 1
+			) {
+				dragFrame ||= requestAnimationFrame(flushDragScroll);
+			} else if (dragFrame) flushDragScroll();
+			else onScroll();
+		};
 		el.addEventListener("wheel", onWheel, { passive: true });
 		el.addEventListener("touchmove", onTouch, { passive: true });
 		el.addEventListener("keydown", onKeyDown);
-		el.addEventListener("scroll", onScroll, { passive: true });
+		el.addEventListener("scroll", routeScroll, {
+			passive: true,
+			capture: true,
+		});
 		el.addEventListener("scrollend", onScrollEnd);
 		el.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("pointermove", onPointerMove, {
+			capture: true,
+			passive: true,
+		});
 		window.addEventListener("blur", releaseStartDrag);
 		window.addEventListener("pointerup", onPointerRelease);
 		window.addEventListener("pointercancel", onPointerRelease);
@@ -2584,9 +2641,11 @@ export function useScrollPaging({
 			el.removeEventListener("wheel", onWheel);
 			el.removeEventListener("touchmove", onTouch);
 			el.removeEventListener("keydown", onKeyDown);
-			el.removeEventListener("scroll", onScroll);
+			el.removeEventListener("scroll", routeScroll, true);
+			if (dragFrame) cancelAnimationFrame(dragFrame);
 			el.removeEventListener("scrollend", onScrollEnd);
 			el.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("pointermove", onPointerMove, true);
 			window.removeEventListener("blur", releaseStartDrag);
 			window.removeEventListener("pointerup", onPointerRelease);
 			window.removeEventListener("pointercancel", onPointerRelease);

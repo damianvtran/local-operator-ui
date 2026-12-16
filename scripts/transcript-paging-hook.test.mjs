@@ -1465,6 +1465,154 @@ for (const [reason, invalidate] of [
 	});
 }
 
+// The real pump has requested history, but its key or drag can settle at
+// the old offset before the compositor reports the newly available range.
+function settledSplit(t, dragging, growth) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 9000;
+	t.mock.method(performance, "now", () => now);
+	const hook = mountHook({
+		...START_OPTIONS,
+		hiddenRows: dragging ? 50 : 1,
+		clientHeight: 449,
+		scrollHeight: 11634,
+		scrollTop: -11164,
+	});
+	t.after(hook.close);
+	const row = hook.scroller.querySelector("[data-record-id]");
+	const top = () => 120 - 11185 - hook.scrollTop;
+	row.getBoundingClientRect = () => ({ top: top(), bottom: top() + 120 });
+	hook.scroller.tabIndex = 0;
+	hook.scroller.focus();
+	if (dragging) {
+		hook.pointerDown();
+		reach(hook, -11185);
+		hook.flushFrames();
+	} else {
+		hook.readerInput(-10);
+		reach(hook, -11174);
+		hook.emitInput("scrollend");
+		now += SETTLE_MS;
+		t.mock.timers.tick(SETTLE_MS);
+		hook.flushFrames(2);
+		hook.keyDown("PageUp");
+		hook.setScrollTop(-11185);
+	}
+	assert.equal(hook.widenCalls, 1);
+	const page = hook.layout.captureMutation(true);
+	hook.layout.begin();
+	hook.setScrollHeight(11634 + growth);
+	hook.setHiddenRows(0);
+	page.commit();
+	hook.layout.commit();
+	if (!dragging) {
+		hook.scrollEvent();
+		hook.emitInput("scrollend");
+	}
+	hook.flushFrames(3);
+	hook.triggerResize();
+	hook.bumpRowCount(0);
+	now += 7400;
+	t.mock.timers.tick(7400);
+	hook.flushFrames(3);
+	hook.bumpRowCount(0);
+	assert.deepEqual(hook.writes, [], "stable after layout");
+	return hook;
+}
+
+for (const mode of [
+	"held drag",
+	"scroll first",
+	"fresh press",
+	"hover",
+	"other pointer",
+	"stationary",
+	"no movement",
+]) {
+	test(`settled split prepend during a drag: ${mode}`, (t) => {
+		const hook = settledSplit(t, true, 5753);
+		if (mode === "fresh press") {
+			hook.pointerUp();
+			hook.pointerDown();
+		}
+		// Like the virtual window, queue a refill from a bubble listener.
+		let refill;
+		hook.scroller.addEventListener("scroll", () => {
+			requestAnimationFrame(() => {
+				refill = hook.scrollTop;
+			});
+		});
+		if (mode === "scroll first") reach(hook, -16938);
+		if (mode !== "stationary") {
+			act(() =>
+				hook.scroller.dispatchEvent(
+					Object.assign(new window.Event("pointermove", { bubbles: true }), {
+						pointerId: mode === "other pointer" ? 2 : 1,
+						isPrimary: true,
+						buttons: mode === "hover" ? 0 : 1,
+						clientY: 98,
+						movementY: mode === "no movement" ? 0 : -9,
+					}),
+				),
+			);
+		}
+		if (mode !== "scroll first") reach(hook, -16938);
+		const passive = [
+			"stationary",
+			"hover",
+			"other pointer",
+			"no movement",
+		].includes(mode);
+		hook.flushFrames();
+		assert.equal(refill, passive ? -11185 : -16938, "before virtual refill");
+		hook.pointerUp();
+		hook.emitInput("scrollend");
+		hook.bumpRowCount(0);
+		hook.triggerResize();
+		assert.equal(hook.scrollTop, passive ? -11185 : -16938);
+		assert.deepEqual(hook.writes, passive ? [-11185] : []);
+	});
+}
+
+for (const [mode, growth, passive] of [
+	["Shift+Space", 22, false],
+	["Shift+Space", 5753, false],
+	["Space", 5753, false],
+	["PageUp", 22, false],
+	["wheel", 22, false],
+	["no input", 22, false],
+	["no input", 5753, true],
+	["child", 5753, true],
+	["shortcut", 5753, true],
+	["unrelated", 5753, true],
+]) {
+	test(`settled split prepend after PageUp: ${mode}, ${growth}px`, (t) => {
+		const hook = settledSplit(t, false, growth);
+		if (mode === "Space" || mode === "Shift+Space")
+			assert.equal(
+				hook.keyDown(" ", { shiftKey: mode === "Shift+Space" }),
+				true,
+			);
+		if (mode === "child") {
+			const target = document.createElement("button");
+			hook.scroller.appendChild(target);
+			target.focus();
+			hook.keyDown(" ", { target, shiftKey: true });
+		}
+		if (mode === "shortcut") hook.keyDown(" ", { ctrlKey: true });
+		if (mode === "unrelated") hook.keyDown("x");
+		if (mode === "PageUp") hook.keyDown("PageUp");
+		if (mode === "wheel") hook.readerInput(-100);
+		reach(hook, -11185 - growth);
+		hook.emitInput("scrollend");
+		hook.bumpRowCount(0);
+		hook.triggerResize();
+		assert.equal(hook.scrollTop, passive ? -11185 : -11185 - growth);
+		assert.deepEqual(hook.writes, passive ? [-11185] : []);
+		assert.equal(hook.widenCalls, 1);
+	});
+}
+
 test("split prepend: a long coast into the new page is not a wall translation", (t) => {
 	const { hook, top } = splitPrepend(t, "wheel", true);
 	// Longer than the entire old range but short of the new wall. The
