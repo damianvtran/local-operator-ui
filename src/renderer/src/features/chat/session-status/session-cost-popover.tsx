@@ -339,6 +339,18 @@ export function SessionCostPopover({
 	const trigger = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
 	const usage = useRef<HTMLButtonElement>(null);
+	const focused = useRef<HTMLElement | null>(null);
+	const open = mode !== null && mode !== "waiting";
+	// A model-only total removes Breakdown and can remount View usage outside
+	// the disclosure. Recover only focus lost with that DOM, never a hover
+	// preview or a reader who already moved to another control.
+	useLayoutEffect(() => {
+		if (!open) focused.current = null;
+		if (!focused.current || focused.current.isConnected) return;
+		focused.current = null;
+		if (document.activeElement === document.body)
+			(usage.current ?? panel.current)?.focus({ preventScroll: true });
+	});
 	// Only a pointer preview waits for intent. Leaving or activating the
 	// trigger cancels the wait; crossing back from the panel never restarts it.
 	useEffect(() => {
@@ -410,7 +422,7 @@ export function SessionCostPopover({
 	);
 	return (
 		<Popover
-			open={mode !== null && mode !== "waiting"}
+			open={open}
 			onOpenChange={(open) => setMode(open ? "active" : null)}
 		>
 			<PopoverTrigger
@@ -443,6 +455,9 @@ export function SessionCostPopover({
 				onPointerEnter={enter}
 				onPointerLeave={leave}
 				onWheel={(event) => event.stopPropagation()}
+				onFocusCapture={(event) => {
+					focused.current = event.target;
+				}}
 				onOpenAutoFocus={(event) => {
 					if (mode === "hover") event.preventDefault();
 					else if (usage.current) {

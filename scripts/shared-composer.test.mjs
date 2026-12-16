@@ -3525,6 +3525,52 @@ test("New Chat: Insert transcript follows the tail once and prices the draft wit
 	}
 });
 
+test("a priced draft forwards pending resolution and the pane's retry through the shelf", async () => {
+	useConversationInputStore.setState(RESET);
+	const draft = { draft: true, frontend: null };
+	const frame = await mountAt("draft:resolution", {
+		chatDictation: { available: true, takes: [draftDictation(speechResult)] },
+		sessionStatus: { ...draft, draftResolution: { status: "pending" } },
+	});
+	try {
+		assert.ok(frame.container.textContent.includes("Resolving the model"));
+		let retries = 0;
+		await frame.rerender({
+			sessionStatus: {
+				...draft,
+				draftResolution: { status: "failed", retry: () => retries++ },
+			},
+		});
+		const retry = frame.container.querySelector('button[aria-label^="Model:"]');
+		assert.equal(retry.textContent, "Retry");
+		await act(async () => retry.click());
+		assert.equal(retries, 1);
+		assert.ok(frame.container.querySelector(".composer-dock-cost"));
+	} finally {
+		await frame.unmount();
+	}
+});
+
+// jsdom parses container queries but has no layout. Match the compact rules
+// against the real changing trigger, including :focus after Radix closes.
+const COMPACT_SHELF =
+	/@container composer-dock \(width <= 360px\) \{[\s\S]*?\n\}/;
+function compactShelfStyle() {
+	const sheet = window.document.createElement("style");
+	sheet.textContent = readFileSync(
+		"src/renderer/src/styles/index.css",
+		"utf8",
+	).match(COMPACT_SHELF)[0];
+	window.document.head.append(sheet);
+	const rules = [...sheet.sheet.cssRules[0].cssRules];
+	sheet.remove();
+	return (element, property) =>
+		rules.findLast(
+			({ selectorText, style }) =>
+				style[property] && element.matches(selectorText),
+		)?.style[property];
+}
+
 test("one usage button follows the empty wheel through preview, admission and the live reading", async () => {
 	useConversationInputStore.setState(RESET);
 	const state = useCanonicalSessionsStore.getState();
@@ -3559,6 +3605,15 @@ test("one usage button follows the empty wheel through preview, admission and th
 			1,
 		);
 		assert.equal(button.textContent, "$0.000341");
+		const compact = compactShelfStyle();
+		const folder = shelf.querySelector("[data-lo-cwd-chip]");
+		assert.equal(compact(folder, "flex"), "1 0 calc(var(--spacing) * 7)");
+		assert.equal(compact(button, "flex-shrink"), "1");
+		assert.equal(
+			compact(button.firstElementChild, "text-overflow"),
+			"ellipsis",
+		);
+		assert.notEqual(compact(button, "display"), "none");
 		await act(async () => button.click());
 		const panel = window.document.querySelector(
 			'[role="dialog"][data-lo-floating]',
@@ -3589,6 +3644,12 @@ test("one usage button follows the empty wheel through preview, admission and th
 			assert.equal(reading(), button);
 			assert.equal(button.textContent, "$0.000341");
 		}
+		const disclosure = panel.querySelector("button[aria-expanded]");
+		await act(async () => {
+			disclosure.focus();
+			disclosure.click();
+		});
+		assert.ok(window.document.activeElement === disclosure);
 		const live = {
 			frontend: {
 				session_id: id,
@@ -3614,7 +3675,31 @@ test("one usage button follows the empty wheel through preview, admission and th
 			assert.ok(button.nextElementSibling.matches("[data-lo-duration]"));
 			assert.ok(panel.isConnected && panel.textContent.includes("$3.00"));
 			assert.ok(!panel.textContent.includes("$0.000341"));
+			assert.notEqual(compact(button, "display"), "none", "retain the anchor");
+			assert.equal(compact(button.nextElementSibling, "display"), "none");
+			assert.ok(
+				window.document.activeElement === panel,
+				"Breakdown was removed",
+			);
 		}
+		await act(async () => {
+			panel.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(button.getAttribute("aria-expanded"), "false");
+		assert.ok(window.document.activeElement === button);
+		assert.notEqual(compact(button, "display"), "none", "visible focus return");
+		await act(async () => frame.textarea().focus());
+		assert.equal(
+			compact(button, "display"),
+			"none",
+			"closed live policy resumes",
+		);
 		await frame.rerender({
 			...promoted,
 			openingRequestId: "different-claim",
