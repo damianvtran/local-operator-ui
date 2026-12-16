@@ -479,9 +479,10 @@
 	margin-block: 1.5rem;
 }
 
-/* Actions and preferences are part of the reply, not data figures. Leave
-   the first/last exemptions below in charge at the edges of the message. */
-.lo-markdown > section[data-lo-inline-ui] {
+/* Actions and preferences (open or collapsed) are part of the reply, not data
+   figures. First/last exemptions below still clear message-edge margins. */
+.lo-markdown
+	> :is([data-lo-inline-ui="actions"], [data-lo-inline-ui="preferences"]) {
 	margin-block: 0.75rem;
 }
 

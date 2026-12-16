@@ -4,6 +4,10 @@ import type {
 	TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
 import {
+	isExternalChannelInactive,
+	isExternalParticipant,
+} from "./team-bridge-crossing-model";
+import {
 	type TeamBridgeRecipient,
 	participantLabel,
 	personDisplayLabel,
@@ -52,6 +56,9 @@ export function canInviteMembers(
 	conversation: TeamBridgeConversation,
 	selfAccountId: string | undefined,
 ): boolean {
+	if (isExternalChannelInactive(conversation)) return false;
+	if (conversation.external === true && conversation.can_administer !== true)
+		return false;
 	return (
 		conversation.kind !== "dm" &&
 		conversation.status === "open" &&
@@ -65,13 +72,15 @@ export function canRemoveMembers(
 	conversation: TeamBridgeConversation,
 	selfAccountId: string | undefined,
 ): boolean {
+	if (isExternalChannelInactive(conversation)) return false;
 	const self = selfHumanMember(conversation, selfAccountId);
 	return (
 		conversation.kind !== "dm" &&
 		conversation.status === "open" &&
 		!conversation.builtin &&
 		self !== null &&
-		self.role === "owner"
+		(self.role === "owner" ||
+			(conversation.external === true && conversation.can_administer === true))
 	);
 }
 
@@ -282,11 +291,12 @@ export function currentMembers(
 			state,
 			self: member.kind === "human" && member.account_id === selfAccountId,
 			// `state` is active or invited here, so the only removal the route can
-			// address is a human row that is not the reader's own.
+			// address is a same-org human row that is not the reader's own.
 			removable:
 				canRemove &&
 				member.kind === "human" &&
-				member.account_id !== selfAccountId,
+				member.account_id !== selfAccountId &&
+				!isExternalParticipant(member, conversation),
 		}))
 		.sort(
 			(a, b) =>
@@ -395,8 +405,11 @@ export function memberRowAction(
 	selfAccountId: string | undefined,
 ): TeamBridgeMemberRowAction | null {
 	if (!selfAccountId) return null;
+	if (isExternalChannelInactive(conversation)) return null;
 	if (conversation.kind === "dm" || conversation.status !== "open") return null;
 	if (member.state !== "active" && member.state !== "invited") return null;
+	// External org participants are strictly read-only across the org boundary.
+	if (isExternalParticipant(member, conversation)) return null;
 	const mine = member.account_id === selfAccountId;
 	if (member.kind === "human") {
 		if (mine) {

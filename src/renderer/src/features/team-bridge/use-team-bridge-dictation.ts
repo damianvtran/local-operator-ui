@@ -13,14 +13,10 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useRef,
-	useState,
 } from "react";
 import { create } from "zustand";
 
 export { MIN_DICTATION_CLIP_MS };
-
-/** The elapsed reading's cadence: a tenth of a second is finer than the eye. */
-const ELAPSED_TICK_MS = 200;
 
 // The channel and its thread can both be mounted. Reserve only capture, not
 // the draft or the subsequent transcription. The synchronous claim closes the
@@ -53,7 +49,6 @@ export function useTeamBridgeDictation(
 		confirm,
 		cancel,
 	} = dictation;
-	const [elapsedMs, setElapsedMs] = useState(0);
 	const busy = isPreparing || isRecording || isTranscribing;
 	const isFocused = () =>
 		Boolean(
@@ -88,23 +83,6 @@ export function useTeamBridgeDictation(
 		},
 		isFocused,
 	);
-
-	/*
-	 * THE ELAPSED READING, only while a take is live: a timer that kept ticking
-	 * at rest would re-render the bar forever for a number nobody is showing.
-	 */
-	useEffect(() => {
-		if (!isRecording) {
-			setElapsedMs(0);
-			return undefined;
-		}
-		const started = performance.now();
-		const tick = window.setInterval(
-			() => setElapsedMs(performance.now() - started),
-			ELAPSED_TICK_MS,
-		);
-		return () => window.clearInterval(tick);
-	}, [isRecording]);
 
 	// A focused mic, strip action or Retry can disappear at the next commit.
 	// Only repair focus lost with that control, never a deliberate handoff
@@ -231,5 +209,5 @@ export function useTeamBridgeDictation(
 		stop,
 	]);
 
-	return { ...dictation, elapsedMs, busy, micBusy, onMicPress, onActionFocus };
+	return { ...dictation, busy, micBusy, onMicPress, onActionFocus };
 }

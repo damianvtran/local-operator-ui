@@ -682,6 +682,29 @@ test("TAKE: each refusal reaches the renderer as a take_failed with its declared
 		[409, "stt_unavailable", "stt_unavailable"],
 		[409, "approval_pending", "approval_pending"],
 		[409, "voice_not_enabled", "voice_not_enabled"],
+		[422, "voice_lock_filtered", "voice_lock_filtered"],
+		[422, "voice_lock_insufficient_audio", "voice_lock_insufficient_audio"],
+		[422, "voice_profile_not_found", "voice_profile_not_found"],
+		[
+			422,
+			"voice_profile_recalibration_required",
+			"voice_profile_recalibration_required",
+		],
+		[403, "personal_auth_required", "personal_auth_required"],
+		[403, "consent_required", "consent_required"],
+		[409, "consent_version_stale", "consent_version_stale"],
+		[503, "isolation_unavailable", "isolation_unavailable"],
+		[503, "isolation_unacknowledged", "isolation_unacknowledged"],
+		[
+			422,
+			"speaker_isolation_unsupported_provider",
+			"speaker_isolation_unsupported_provider",
+		],
+		[
+			422,
+			"speaker_isolation_unsupported_model",
+			"speaker_isolation_unsupported_model",
+		],
 		[502, undefined, "failed"],
 	]) {
 		const r = byokRig({ media: async () => refusal(status, code) });

@@ -1,8 +1,13 @@
 /**
  * Inline interactive `actions` generative UI card.
  *
- * Keep choices in reading order on the answer's own ground. A single trailing
- * glyph distinguishes composing a reply from opening Settings or navigating.
+ * Keep choices in reading order inside a subtle todo-style hairline frame
+ * (matching `InlineTodoList`) on the answer's own ground so the interactive
+ * block reads as distinct from surrounding prose without a filled slab. `pb-1`
+ * pairs with each row's `py-2` for balanced 12px optical bottom padding while
+ * `ACTIVITY_ROW_MEASURE` holds a uniform 4px hover/focus moat inside the frame
+ * and aligns row text on the heading spine. A single trailing glyph
+ * distinguishes composing a reply from opening Settings or navigating.
  */
 
 import { openSettings } from "@features/settings/settings-dialog-store";
@@ -100,7 +105,9 @@ function InlineActionsCardInner({
 			data-inline-card={slot ?? titleId}
 			aria-labelledby={titleId}
 			data-lo-inline-ui="actions"
-			className={cn("flex min-w-0 flex-col gap-2 text-start")}
+			className={cn(
+				"flex min-w-0 flex-col gap-2 rounded-md border border-hairline px-3 pt-3 pb-1 text-start",
+			)}
 		>
 			<div className={cn("flex min-w-0 items-start justify-between gap-3")}>
 				<div className={cn("flex min-w-0 flex-col gap-1")}>
@@ -226,7 +233,7 @@ function InlineActionsCardInner({
 			{blocked ? (
 				<p
 					role="alert"
-					className={cn("wrap-anywhere text-body-sm text-danger")}
+					className={cn("wrap-anywhere pb-2 text-body-sm text-danger")}
 				>
 					{t("ui.chat.canonical.inline_ui.reply.busy")}
 				</p>

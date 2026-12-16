@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "माइक्रोफ़ोन इनपुट स्तर",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {मेल खाया} ignored {अनदेखा किया} other {अनदेखा किया}} · स्कोर {score} (सीमा {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "वॉइसप्रिंट सहेजें",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {गोपनीयता सूचना लोड हो रही है…} recording {रिकॉर्डिंग… {seconds} सेकंड} recorded {रिकॉर्ड किया गया ({seconds} सेकंड)} saving {वॉइसप्रिंट सहेजा जा रहा है…} testing {माइक्रोफ़ोन की जाँच हो रही है…} other {तैयार}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {गोपनीयता सूचना लोड हो रही है…} recording {रिकॉर्डिंग… {seconds} सेकंड} recorded {रिकॉर्ड किया गया ({seconds} सेकंड)} saving {वॉइसप्रिंट सहेजा जा रहा है…} testing {माइक्रोफ़ोन की जाँच हो रही है…} other {तैयार}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Computer.app माइक नमूना जोड़ें",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Computer.app माइक्रोफ़ोन से 5–8 सेकंड तक स्वाभाविक रूप से बोलें, फिर रोकें चुनें।",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "सिस्टम सेटिंग्ज़ में Local Operator Computer को माइक्रोफ़ोन की अनुमति दें और फिर कोशिश करें।",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Local Operator Computer से रिकॉर्ड नहीं हो सका। जाँचें कि कंपैनियन ऐप चल रहा है और फिर कोशिश करें।"
 }

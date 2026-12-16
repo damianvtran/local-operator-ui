@@ -95,12 +95,15 @@ const bundle = await build({
 		contents: `
 			export {
 				ASK_BAR_AUTO_ADVANCE_MS,
+				COMPOSER_ASK_DIGIT_HOLD_ATTR,
 				answeredStepCount,
+				askBarClaimsExternalDigitKey,
 				buildAskSteps,
 				clampStepIndex,
 				completeAsksInQueue,
 				findFirstSecretStepIndex,
 				findStepIndexForAsk,
+				isEditableEventTarget,
 				openAskIds,
 				openAskSetKey,
 				resolveAskBarPrimaryCta,
@@ -179,12 +182,15 @@ try {
 const {
 	ASK_BAR_AUTO_ADVANCE_MS,
 	AskBar,
+	COMPOSER_ASK_DIGIT_HOLD_ATTR,
+	askBarClaimsExternalDigitKey,
 	askBarMinimized,
 	askQueueView,
 	buildAskSteps,
 	completeAsksInQueue,
 	createAskBarMinimizedMemory,
 	decideAskBarAutoExpand,
+	isEditableEventTarget,
 	nextUnansweredStepIndex,
 	openAskSetKey,
 	registerCatalogue,
@@ -2115,7 +2121,7 @@ test("AskBar ignores modified, repeated, composing, editable, overlay and inacti
 	}
 });
 
-test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal composer keys, and Esc minimizes returning focus to composer", () => {
+test("empty focused paired composer lets choice digits select AskBar options while arrows/Enter/non-empty typing stay strictly in composer, and Esc minimizes back to composer", async () => {
 	const openRows = makeOpenRows([
 		makeAsk("a-kb", [
 			{
@@ -2141,6 +2147,7 @@ test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal com
 
 	let expandedState = true;
 	let latestDrafts = {};
+	const submitted = [];
 	function Harness() {
 		const [expanded, setExpanded] = useState(true);
 		const [drafts, setDrafts] = useState({});
@@ -2154,52 +2161,75 @@ test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal com
 			drafts,
 			onDraftChange: (askId, next) =>
 				setDrafts((cur) => ({ ...cur, [askId]: next })),
+			onAnswer: async (askId, answers) => {
+				submitted.push({ askId, answers });
+				return { status: "sent" };
+			},
 		});
 	}
 
 	const view = mount(createElement(Harness));
 	try {
-		// 1. Typing digits, arrows, Enter inside composer textarea must NEVER touch AskBar.
+		// 1. Arrows, Enter, out-of-range digit, and letters inside empty composer NEVER touch AskBar.
 		composer.focus();
 		for (const key of [
-			"1",
-			"2",
 			"ArrowRight",
 			"ArrowLeft",
 			"ArrowDown",
 			"Enter",
+			"9",
+			"o",
+			"O",
+			"a",
 		]) {
-			keyDown(composer, key);
+			const ev = keyDown(composer, key);
+			assert.equal(
+				ev.defaultPrevented,
+				false,
+				`empty composer ${key} must not be hijacked`,
+			);
 		}
-		assert.deepEqual(
-			latestDrafts,
-			{},
-			"composer typing never selects AskBar options",
-		);
-		assert.equal(
-			counterText(view.host),
-			"1 / 2",
-			"composer arrows never step AskBar",
-		);
-		assert.equal(expandedState, true);
+		assert.deepEqual(latestDrafts, {});
+		assert.equal(counterText(view.host), "1 / 2");
+		assert.equal(document.activeElement, composer);
 
-		// 2. Focus inside [data-lo-ask-bar] (non-input): `2` picks Blue, ArrowRight steps to 2/2.
-		const bar = view.host.querySelector("[data-lo-ask-bar]");
-		bar.focus();
-		keyDown(bar, "2");
+		// 2. Typing digits when composer ALREADY has text (sentence, single space, or select-all) NEVER steals focus or selects AskBar.
+		for (const value of ["Let's pick ", " ", "hello"]) {
+			composer.value = value;
+			if (value === "hello") composer.setSelectionRange(0, value.length);
+			composer.focus();
+			const ev = keyDown(composer, "1");
+			assert.equal(
+				ev.defaultPrevented,
+				false,
+				`composer with ${JSON.stringify(value)} must keep digit 1`,
+			);
+			assert.equal(document.activeElement, composer);
+			assert.deepEqual(latestDrafts, {});
+		}
+		composer.value = "";
+
+		// 3. Empty focused paired composer + `2` selects Blue and moves focus onto option 2; composer stays empty.
+		composer.focus();
+		const pick2 = keyDown(composer, "2");
+		assert.equal(pick2.defaultPrevented, true);
 		assert.deepEqual(latestDrafts["a-kb"]?.q1, ["Blue"]);
+		assert.equal(
+			document.activeElement?.getAttribute("data-ask-option"),
+			"Blue",
+		);
+		assert.equal(composer.value, "");
 
-		keyDown(bar, "ArrowRight");
+		// 4. Immediate Enter on already-checked step 1 option advances to 2/2 with focus on step 2.
+		const nextEv = keyDown(document.activeElement, "Enter");
+		assert.equal(nextEv.defaultPrevented, true);
 		assert.equal(counterText(view.host), "2 / 2");
-
-		// 3. ArrowDown moves focus onto first option button.
-		keyDown(bar, "ArrowDown");
 		assert.equal(
 			document.activeElement?.getAttribute("data-ask-option"),
 			"Small",
 		);
 
-		// 4. Escape inside [data-lo-ask-bar] minimizes, calls preventDefault, and hands caret to composer.
+		// 5. Escape inside [data-lo-ask-bar] minimizes, calls preventDefault, and hands caret to composer.
 		const escEvent = keyDown(document.activeElement, "Escape");
 		assert.equal(escEvent.defaultPrevented, true);
 		assert.equal(expandedState, false);
@@ -2208,11 +2238,691 @@ test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal com
 			composer,
 			"Escape returns focus cleanly to composer",
 		);
+		assert.deepEqual(submitted, []);
 	} finally {
 		unregister();
 		view.unmount();
 		composer.remove();
 	}
+});
+
+test("AskBar external digit selects option from empty composer or unfocused composer with draft, then Enter submits and returns focus to composer", async (t) => {
+	const openRows = makeOpenRows([
+		makeAsk("a-single", [
+			{
+				id: "q1",
+				question: "Choose color",
+				options: [{ label: "Red" }, { label: "Blue" }],
+			},
+		]),
+	]);
+
+	const mountPaired = (sessionId, opts = {}) => {
+		const composer = document.createElement("textarea");
+		document.body.appendChild(composer);
+		const unregister = registerComposerFocus(
+			() => composer.focus(),
+			() => composer,
+			sessionId,
+		);
+		const submitted = [];
+		let latestDrafts = {};
+		function Harness() {
+			const [drafts, setDrafts] = useState({});
+			const [rows, setRows] = useState(openRows);
+			latestDrafts = drafts;
+			return createElement(AskBar, {
+				sessionId,
+				openRows: rows,
+				expanded: true,
+				onSetExpanded: () => {},
+				drafts,
+				onDraftChange: (askId, next) =>
+					setDrafts((cur) => ({ ...cur, [askId]: next })),
+				onAnswer: async (askId, answers) => {
+					submitted.push({ askId, answers });
+					if (opts.unmountOnAnswer) setRows([]);
+					if (opts.onAnswerHook) await opts.onAnswerHook();
+					return { status: "sent" };
+				},
+			});
+		}
+		const view = mount(createElement(Harness));
+		let cleaned = false;
+		const cleanup = () => {
+			if (cleaned) return;
+			cleaned = true;
+			unregister();
+			view.unmount();
+			composer.remove();
+		};
+		t.after(cleanup);
+		return {
+			composer,
+			view,
+			submitted,
+			getDrafts: () => latestDrafts,
+			cleanup,
+		};
+	};
+
+	// Case A: empty focused composer -> `1` selects Red & focuses it -> `Enter` submits and returns focus to composer (even when AskBar unmounts on settle).
+	{
+		const { composer, submitted, getDrafts, cleanup } = mountPaired(
+			"sess-empty-submit",
+			{
+				unmountOnAnswer: true,
+			},
+		);
+		try {
+			composer.focus();
+			const ev1 = keyDown(composer, "1");
+			assert.equal(ev1.defaultPrevented, true);
+			assert.deepEqual(getDrafts()["a-single"]?.q1, ["Red"]);
+			assert.equal(
+				document.activeElement?.getAttribute("data-ask-option"),
+				"Red",
+			);
+			assert.equal(composer.value, "");
+
+			const evEnter = keyDown(document.activeElement, "Enter");
+			assert.equal(evEnter.defaultPrevented, true);
+			await act(async () => Promise.resolve());
+			assert.deepEqual(submitted, [
+				{ askId: "a-single", answers: { q1: ["Red"] } },
+			]);
+			assert.equal(
+				document.activeElement,
+				composer,
+				"Enter submit returns focus cleanly to paired composer",
+			);
+		} finally {
+			cleanup();
+		}
+	}
+
+	// Case B: empty focused composer + `3` (Other) opens and focuses textarea[data-ask-other].
+	{
+		const { composer, view, cleanup } = mountPaired("sess-other-shortcut");
+		try {
+			composer.focus();
+			const ev3 = keyDown(composer, "3");
+			assert.equal(ev3.defaultPrevented, true);
+			const otherField = view.host.querySelector("textarea[data-ask-other]");
+			assert.ok(otherField, "Other textarea opens on advertised digit");
+			assert.equal(document.activeElement, otherField);
+			// Typing `1` inside empty Other textarea must NOT hijack back to option 1.
+			const evInOther = keyDown(otherField, "1");
+			assert.equal(evInOther.defaultPrevented, false);
+			assert.equal(document.activeElement, otherField);
+		} finally {
+			cleanup();
+		}
+	}
+
+	// Case C: UNFOCUSED composer WITH draft text (focus on body or transcript div) -> `1` selects option 1, preserves draft -> `Enter` submits.
+	{
+		const { composer, submitted, getDrafts, cleanup } =
+			mountPaired("sess-unfocused");
+		const transcript = document.createElement("div");
+		transcript.tabIndex = -1;
+		document.body.appendChild(transcript);
+		try {
+			composer.value = "Wait let me check";
+			transcript.focus();
+
+			const ev1 = keyDown(transcript, "1");
+			assert.equal(ev1.defaultPrevented, true);
+			assert.deepEqual(getDrafts()["a-single"]?.q1, ["Red"]);
+			assert.equal(
+				document.activeElement?.getAttribute("data-ask-option"),
+				"Red",
+			);
+			assert.equal(
+				composer.value,
+				"Wait let me check",
+				"composer draft text stays untouched",
+			);
+
+			const evEnter = keyDown(document.activeElement, "Enter");
+			assert.equal(evEnter.defaultPrevented, true);
+			await act(async () => Promise.resolve());
+			assert.deepEqual(submitted, [
+				{ askId: "a-single", answers: { q1: ["Red"] } },
+			]);
+			assert.equal(document.activeElement, composer);
+			assert.equal(composer.value, "Wait let me check");
+		} finally {
+			transcript.remove();
+			cleanup();
+		}
+	}
+
+	// Case D: User clicks elsewhere while async submit is in flight -> post-submit focus restore does NOT steal focus away.
+	{
+		let release;
+		const otherControl = document.createElement("input");
+		document.body.appendChild(otherControl);
+		const { composer, cleanup } = mountPaired("sess-inflight", {
+			onAnswerHook: () =>
+				new Promise((resolve) => {
+					release = resolve;
+				}),
+		});
+		try {
+			composer.focus();
+			keyDown(composer, "1");
+			keyDown(document.activeElement, "Enter");
+			otherControl.focus();
+			await act(async () => {
+				release();
+				await Promise.resolve();
+			});
+			assert.equal(
+				document.activeElement,
+				otherControl,
+				"submit completion never steals focus if user clicked elsewhere while in flight",
+			);
+		} finally {
+			otherControl.remove();
+			cleanup();
+		}
+	}
+});
+
+test("AskBar multi-select and multi-step keyboard flows work end-to-end from empty composer", async (t) => {
+	// 1. Multi-select (`multi: true`): `1` checks option 1 & focuses it, `2` checks option 2 & focuses it, `Enter` submits (never unchecks option 2).
+	{
+		const openRows = makeOpenRows([
+			makeAsk("a-multi", [
+				{
+					id: "sections",
+					question: "Include sections",
+					multi: true,
+					options: [{ label: "Progress" }, { label: "Risks" }],
+				},
+			]),
+		]);
+		const composer = document.createElement("textarea");
+		document.body.appendChild(composer);
+		const unregister = registerComposerFocus(
+			() => composer.focus(),
+			() => composer,
+			"sess-multi",
+		);
+		const submitted = [];
+		function Harness() {
+			const [drafts, setDrafts] = useState({});
+			return createElement(AskBar, {
+				sessionId: "sess-multi",
+				openRows,
+				expanded: true,
+				onSetExpanded: () => {},
+				drafts,
+				onDraftChange: (askId, next) =>
+					setDrafts((cur) => ({ ...cur, [askId]: next })),
+				onAnswer: async (askId, answers) => {
+					submitted.push({ askId, answers });
+					return { status: "sent" };
+				},
+			});
+		}
+		const view = mount(createElement(Harness));
+		try {
+			composer.focus();
+			assert.equal(keyDown(composer, "1").defaultPrevented, true);
+			assert.equal(
+				document.activeElement?.getAttribute("data-ask-option"),
+				"Progress",
+			);
+			assert.equal(
+				document.activeElement?.getAttribute("aria-pressed"),
+				"true",
+			);
+
+			assert.equal(keyDown(document.activeElement, "2").defaultPrevented, true);
+			assert.equal(
+				document.activeElement?.getAttribute("data-ask-option"),
+				"Risks",
+			);
+			assert.equal(
+				document.activeElement?.getAttribute("aria-pressed"),
+				"true",
+			);
+
+			assert.equal(
+				keyDown(document.activeElement, "Enter").defaultPrevented,
+				true,
+			);
+			await act(async () => Promise.resolve());
+			assert.deepEqual(submitted, [
+				{ askId: "a-multi", answers: { sections: ["Progress", "Risks"] } },
+			]);
+			assert.equal(document.activeElement, composer);
+		} finally {
+			unregister();
+			view.unmount();
+			composer.remove();
+		}
+	}
+
+	// 2. Multi-step (`1 / 2` -> `2 / 2`): from empty composer, `1` selects step 1 -> 200ms auto-advance moves focus to step 2 -> `2` selects step 2 -> `Enter` submits both.
+	{
+		const openRows = makeOpenRows([
+			makeAsk("a-two-step", [
+				{
+					id: "q1",
+					question: "Color",
+					options: [{ label: "Red" }, { label: "Blue" }],
+				},
+				{
+					id: "q2",
+					question: "Size",
+					options: [{ label: "Small" }, { label: "Large" }],
+				},
+			]),
+		]);
+		const composer = document.createElement("textarea");
+		document.body.appendChild(composer);
+		const unregister = registerComposerFocus(
+			() => composer.focus(),
+			() => composer,
+			"sess-two-step",
+		);
+		const submitted = [];
+		function Harness() {
+			const [drafts, setDrafts] = useState({});
+			return createElement(AskBar, {
+				sessionId: "sess-two-step",
+				openRows,
+				expanded: true,
+				onSetExpanded: () => {},
+				drafts,
+				onDraftChange: (askId, next) =>
+					setDrafts((cur) => ({ ...cur, [askId]: next })),
+				onAnswer: async (askId, answers) => {
+					submitted.push({ askId, answers });
+					return { status: "sent" };
+				},
+			});
+		}
+		const view = mount(createElement(Harness));
+		t.after(() => {
+			unregister();
+			view.unmount();
+			composer.remove();
+		});
+
+		composer.focus();
+		assert.equal(keyDown(composer, "1").defaultPrevented, true);
+		assert.equal(
+			document.activeElement?.getAttribute("data-ask-option"),
+			"Red",
+		);
+		await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 30));
+		assert.equal(counterText(view.host), "2 / 2");
+		assert.equal(
+			document.activeElement?.getAttribute("data-ask-option"),
+			"Small",
+		);
+
+		assert.equal(keyDown(document.activeElement, "2").defaultPrevented, true);
+		assert.equal(
+			document.activeElement?.getAttribute("data-ask-option"),
+			"Large",
+		);
+		assert.equal(
+			keyDown(document.activeElement, "Enter").defaultPrevented,
+			true,
+		);
+		await act(async () => Promise.resolve());
+		assert.deepEqual(submitted, [
+			{
+				askId: "a-two-step",
+				answers: { q1: ["Red"], q2: ["Large"] },
+			},
+		]);
+		assert.equal(document.activeElement, composer);
+	}
+});
+
+test("AskBar external digits stand down for composer holds, IME/modifiers/repeat, other editable inputs, overlays, inactive bars, and already-claimed events", (t) => {
+	const openRows = makeOpenRows([
+		makeAsk("a-guards", [
+			{
+				id: "q1",
+				question: "Choose",
+				options: [{ label: "Alpha" }, { label: "Beta" }],
+			},
+		]),
+	]);
+	const composer = document.createElement("textarea");
+	document.body.appendChild(composer);
+	const unregister = registerComposerFocus(
+		() => composer.focus(),
+		() => composer,
+		"sess-guards",
+	);
+	let latestDrafts = {};
+	function Harness({ expanded = true, answering = false }) {
+		const [drafts, setDrafts] = useState({});
+		latestDrafts = drafts;
+		return createElement(AskBar, {
+			sessionId: "sess-guards",
+			openRows,
+			expanded,
+			answering,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+	const view = mount(createElement(Harness, {}));
+	t.after(() => {
+		unregister();
+		view.unmount();
+		composer.remove();
+	});
+
+	// 1. Composer hold attribute & aria-expanded="true" (even when empty).
+	composer.focus();
+	composer.setAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR, "");
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	composer.removeAttribute(COMPOSER_ASK_DIGIT_HOLD_ATTR);
+
+	composer.setAttribute("aria-expanded", "true");
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	composer.removeAttribute("aria-expanded");
+
+	// 2. IME, modifiers, repeat.
+	for (const extra of [
+		{ isComposing: true },
+		{ keyCode: 229 },
+		{ metaKey: true },
+		{ ctrlKey: true },
+		{ altKey: true },
+		{ shiftKey: true },
+		{ repeat: true },
+	]) {
+		assert.equal(keyDown(composer, "1", extra).defaultPrevented, false);
+	}
+
+	// 3. Other editable inputs (even when empty): search input, contenteditable child, ARIA textbox/combobox/searchbox/spinbutton, iframe, secret input.
+	const sidebarSearch = document.createElement("input");
+	const richHost = document.createElement("div");
+	richHost.setAttribute("contenteditable", "true");
+	const richChild = document.createElement("span");
+	richHost.appendChild(richChild);
+	const ariaTextbox = document.createElement("div");
+	ariaTextbox.setAttribute("role", "textbox");
+	const ariaTextboxChild = document.createElement("span");
+	ariaTextbox.appendChild(ariaTextboxChild);
+	const ariaCombobox = document.createElement("div");
+	ariaCombobox.setAttribute("role", "combobox");
+	const ariaSearchbox = document.createElement("div");
+	ariaSearchbox.setAttribute("role", "searchbox");
+	const ariaSpinbutton = document.createElement("div");
+	ariaSpinbutton.setAttribute("role", "spinbutton");
+	const iframe = document.createElement("iframe");
+	const secretInput = document.createElement("input");
+	secretInput.type = "password";
+	secretInput.setAttribute("data-ask-secret", "s1");
+
+	const editables = [
+		sidebarSearch,
+		richHost,
+		richChild,
+		ariaTextbox,
+		ariaTextboxChild,
+		ariaCombobox,
+		ariaSearchbox,
+		ariaSpinbutton,
+		iframe,
+		secretInput,
+	];
+	for (const el of [
+		sidebarSearch,
+		richHost,
+		ariaTextbox,
+		ariaCombobox,
+		ariaSearchbox,
+		ariaSpinbutton,
+		iframe,
+		secretInput,
+	]) {
+		document.body.appendChild(el);
+	}
+	t.after(() => {
+		for (const el of [
+			sidebarSearch,
+			richHost,
+			ariaTextbox,
+			ariaCombobox,
+			ariaSearchbox,
+			ariaSpinbutton,
+			iframe,
+			secretInput,
+		]) {
+			el.remove();
+		}
+	});
+	for (const el of editables) {
+		assert.equal(
+			isEditableEventTarget(el),
+			true,
+			`${el.tagName}[role=${el.getAttribute("role")}] is editable`,
+		);
+		assert.equal(keyDown(el, "1").defaultPrevented, false);
+	}
+	// Verify `contenteditable="false"` island inside a contenteditable host is NOT misclassified.
+	const nonEditableIsland = document.createElement("button");
+	nonEditableIsland.setAttribute("contenteditable", "false");
+	richHost.appendChild(nonEditableIsland);
+	assert.equal(isEditableEventTarget(nonEditableIsland), false);
+	nonEditableIsland.remove();
+
+	// 4. Open modal, command palette, open menu, and Radix popper content wrapper.
+	const modal = document.createElement("div");
+	modal.setAttribute("role", "dialog");
+	modal.setAttribute("data-state", "open");
+	document.body.appendChild(modal);
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	assert.equal(keyDown(document.body, "1").defaultPrevented, false);
+	modal.remove();
+
+	const palette = document.createElement("div");
+	palette.setAttribute("data-command-palette", "");
+	document.body.appendChild(palette);
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	palette.remove();
+
+	const menu = document.createElement("div");
+	menu.setAttribute("role", "menu");
+	menu.setAttribute("data-state", "open");
+	document.body.appendChild(menu);
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	menu.remove();
+
+	const popper = document.createElement("div");
+	popper.setAttribute("data-radix-popper-content-wrapper", "");
+	const popperBtn = document.createElement("button");
+	popper.appendChild(popperBtn);
+	document.body.appendChild(popper);
+	assert.equal(keyDown(popperBtn, "1").defaultPrevented, false);
+	popper.remove();
+
+	// 5. Already defaultPrevented (e.g. inline choice card claimed the digit first in bubble phase).
+	const transcriptHost = document.createElement("div");
+	const inlineCardClaimer = (e) => e.preventDefault();
+	transcriptHost.addEventListener("keydown", inlineCardClaimer);
+	document.body.appendChild(transcriptHost);
+	t.after(() => {
+		transcriptHost.removeEventListener("keydown", inlineCardClaimer);
+		transcriptHost.remove();
+	});
+	const claimedEv = keyDown(transcriptHost, "1");
+	assert.equal(claimedEv.defaultPrevented, true);
+	assert.deepEqual(
+		latestDrafts,
+		{},
+		"already-claimed inline choice press must not also select AskBar option",
+	);
+
+	// 6. Minimized AskBar (`expanded: false`) and busy AskBar (`answering: true`) ignore external `1`.
+	view.rerender(createElement(Harness, { expanded: false }));
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	assert.equal(keyDown(document.body, "1").defaultPrevented, false);
+
+	view.rerender(createElement(Harness, { expanded: true, answering: true }));
+	assert.equal(keyDown(composer, "1").defaultPrevented, false);
+	assert.equal(keyDown(document.body, "1").defaultPrevented, false);
+	assert.deepEqual(latestDrafts, {});
+});
+
+test("AskBar external digits enforce multi-pane isolation between primary chat, right-slot panes, and side conversations", (t) => {
+	const primaryRows = makeOpenRows([
+		makeAsk("a-primary", [
+			{
+				id: "q1",
+				question: "Primary",
+				options: [{ label: "P1" }, { label: "P2" }],
+			},
+		]),
+	]);
+	const sideRows = makeOpenRows([
+		makeAsk("a-side", [
+			{
+				id: "q1",
+				question: "Side",
+				options: [{ label: "S1" }, { label: "S2" }],
+			},
+		]),
+	]);
+
+	const primaryComposer = document.createElement("textarea");
+	document.body.appendChild(primaryComposer);
+	const unregPrimary = registerComposerFocus(
+		() => primaryComposer.focus(),
+		() => primaryComposer,
+		"sess-primary",
+	);
+
+	const sidePane = document.createElement("div");
+	sidePane.setAttribute("data-side-session", "sess-side");
+	const sideTranscript = document.createElement("div");
+	sideTranscript.tabIndex = -1;
+	const sideComposer = document.createElement("textarea");
+	const sideBarHost = document.createElement("div");
+	sidePane.append(sideTranscript, sideBarHost, sideComposer);
+	document.body.appendChild(sidePane);
+	const unregSide = registerComposerFocus(
+		() => sideComposer.focus(),
+		() => sideComposer,
+		"sess-side",
+	);
+
+	const canvasPane = document.createElement("div");
+	canvasPane.setAttribute("data-canvas-shortcuts", "");
+	const canvasChild = document.createElement("div");
+	canvasPane.appendChild(canvasChild);
+	document.body.appendChild(canvasPane);
+
+	const askDrawer = document.createElement("div");
+	askDrawer.setAttribute("data-ask-drawer", "fleet");
+	const askDrawerChild = document.createElement("button");
+	askDrawer.appendChild(askDrawerChild);
+	document.body.appendChild(askDrawer);
+
+	const canvasDock = document.createElement("div");
+	canvasDock.setAttribute("data-tour-tag", "canvas-dock");
+	const canvasDockChild = document.createElement("div");
+	canvasDock.appendChild(canvasDockChild);
+	document.body.appendChild(canvasDock);
+
+	let primaryDrafts = {};
+	let sideDrafts = {};
+	function PrimaryHarness() {
+		const [drafts, setDrafts] = useState({});
+		primaryDrafts = drafts;
+		return createElement(AskBar, {
+			sessionId: "sess-primary",
+			openRows: primaryRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+	function SideHarness() {
+		const [drafts, setDrafts] = useState({});
+		sideDrafts = drafts;
+		return createElement(AskBar, {
+			sessionId: "sess-side",
+			openRows: sideRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+
+	const primaryView = mount(createElement(PrimaryHarness));
+	const sideRoot = createRoot(sideBarHost);
+	act(() => {
+		sideRoot.render(createElement(SideHarness));
+	});
+	t.after(() => {
+		act(() => sideRoot.unmount());
+		primaryView.unmount();
+		unregPrimary();
+		unregSide();
+		primaryComposer.remove();
+		sidePane.remove();
+		canvasPane.remove();
+		askDrawer.remove();
+		canvasDock.remove();
+	});
+
+	// 1. Primary AskBar ignores right-slot panes: canvas, fleet ask drawer, canvas-dock.
+	for (const el of [canvasChild, askDrawerChild, canvasDockChild]) {
+		assert.equal(keyDown(el, "1").defaultPrevented, false);
+	}
+	assert.deepEqual(primaryDrafts, {});
+	assert.deepEqual(sideDrafts, {});
+
+	// 2. Side pane empty composer `1` selects ONLY side AskBar (not primary).
+	sideComposer.focus();
+	assert.equal(keyDown(sideComposer, "1").defaultPrevented, true);
+	assert.deepEqual(sideDrafts["a-side"]?.q1, ["S1"]);
+	assert.deepEqual(primaryDrafts, {});
+
+	// 3. Side pane non-editable transcript `2` updates ONLY side AskBar.
+	sideTranscript.focus();
+	assert.equal(keyDown(sideTranscript, "2").defaultPrevented, true);
+	assert.deepEqual(sideDrafts["a-side"]?.q1, ["S2"]);
+	assert.deepEqual(primaryDrafts, {});
+
+	// 4. Primary empty composer `1` selects ONLY primary AskBar (not side).
+	primaryComposer.focus();
+	assert.equal(keyDown(primaryComposer, "1").defaultPrevented, true);
+	assert.deepEqual(primaryDrafts["a-primary"]?.q1, ["P1"]);
+	assert.deepEqual(sideDrafts["a-side"]?.q1, ["S2"]);
+
+	// 5. `document.body` `2` selects ONLY primary AskBar; side AskBar ignores `document.body`.
+	assert.equal(
+		askBarClaimsExternalDigitKey({
+			event: new KeyboardEvent("keydown", { key: "2" }),
+			root: sideBarHost.querySelector("[data-lo-ask-bar]"),
+			pairedComposer: sideComposer,
+		}),
+		false,
+	);
+	assert.equal(keyDown(document.body, "2").defaultPrevented, true);
+	assert.deepEqual(primaryDrafts["a-primary"]?.q1, ["P2"]);
+	assert.deepEqual(sideDrafts["a-side"]?.q1, ["S2"]);
 });
 
 test("panel.ask focuses/toggles AskBar in an active session with open asks and toggles Fleet Asks otherwise", () => {

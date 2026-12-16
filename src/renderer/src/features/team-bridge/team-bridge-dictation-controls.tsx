@@ -9,6 +9,7 @@ import {
 } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
 import { Check, CircleAlert, Mic, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { recordingHintParts } from "../../../../shared/recording-shortcut";
 import { rendererPlatform } from "../../mini-view/renderer-platform";
 import {
@@ -23,15 +24,44 @@ export type TeamBridgeRecordingProbe = {
 	speechBlock: RadientSpeechBlock;
 };
 
+/** Sub-second poll so whole-second transitions land promptly without 5 Hz React commits. */
+const ELAPSED_POLL_MS = 200;
+
 /**
  * A take's elapsed time as `m:ss`. A numeral in the machine register rather
  * than a sentence: there is no copy to translate, and the strip's label beside
  * it is what says what the number is.
  */
-const formatElapsed = (ms: number): string => {
-	const total = Math.floor(ms / 1000);
-	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-};
+const formatElapsedSeconds = (totalSeconds: number): string =>
+	`${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
+
+/**
+ * Isolated leaf timer: commits only when the displayed whole second changes
+ * (1 Hz) so ticking never re-renders the composer, waveform, or thread pane.
+ */
+function RecordingElapsedReadout() {
+	const [seconds, setSeconds] = useState(0);
+	useEffect(() => {
+		const started = performance.now();
+		let lastSeconds = 0;
+		const tick = window.setInterval(() => {
+			const next = Math.floor((performance.now() - started) / 1000);
+			if (next !== lastSeconds) {
+				lastSeconds = next;
+				setSeconds(next);
+			}
+		}, ELAPSED_POLL_MS);
+		return () => window.clearInterval(tick);
+	}, []);
+	return (
+		<span
+			data-dictation-elapsed=""
+			className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
+		>
+			{formatElapsedSeconds(seconds)}
+		</span>
+	);
+}
 
 export function TeamBridgeDictationFailure({
 	dictation,
@@ -129,12 +159,7 @@ export function TeamBridgeRecordingStrip({
 				</span>
 				{dictation.isRecording && (
 					<>
-						<span
-							data-dictation-elapsed=""
-							className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
-						>
-							{formatElapsed(dictation.elapsedMs)}
-						</span>
+						<RecordingElapsedReadout />
 						<div
 							data-dictation-waveform=""
 							aria-hidden="true"

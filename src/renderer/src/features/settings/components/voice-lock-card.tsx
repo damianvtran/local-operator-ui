@@ -42,10 +42,46 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type {
+	ComputerCompanionStatus,
+	ComputerVoiceSampleRequest,
+	ComputerVoiceSampleResponse,
+} from "../../../../../shared/computer-use";
 import {
 	VoiceLockCalibrationModal,
 	resolveEnrollmentErrorCode,
 } from "./voice-lock-calibration-modal";
+
+type ComputerVoiceSampleBridge = {
+	getStatus?: () => Promise<ComputerCompanionStatus>;
+	status?: () => Promise<ComputerCompanionStatus>;
+	onStatusChanged?: (
+		cb: (status: ComputerCompanionStatus) => void,
+	) => () => void;
+	onStatus?: (cb: (status: ComputerCompanionStatus) => void) => () => void;
+	voiceSample?: (
+		req: ComputerVoiceSampleRequest,
+	) => Promise<ComputerVoiceSampleResponse>;
+};
+
+const COMPUTER_SAMPLE_MAX_MS = 10_000;
+const WRAPPING_ACTION_BUTTON_CLASS =
+	"h-auto min-h-7 max-w-full whitespace-normal py-1 text-left";
+
+function getComputerBridge(): ComputerVoiceSampleBridge | undefined {
+	if (typeof window === "undefined") return undefined;
+	return (window as { api?: { computer?: ComputerVoiceSampleBridge } }).api
+		?.computer;
+}
+
+function base64WavToFile(audioB64: string, fileName: string): File {
+	const binary = atob(audioB64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i += 1) {
+		bytes[i] = binary.charCodeAt(i);
+	}
+	return new File([bytes], fileName, { type: "audio/wav" });
+}
 
 export const voiceLockKeys = {
 	profiles: ["voice-lock", "profiles"] as const,
@@ -174,6 +210,46 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		null,
 	);
 
+	// Native Computer.app CoreAudio (AUVoiceIO) 1-click mic sample state
+	const [computerStatus, setComputerStatus] =
+		useState<ComputerCompanionStatus | null>(null);
+	const computerSampleAttemptIdRef = useRef(0);
+	const computerSampleIdRef = useRef<string | null>(null);
+	const computerSampleTargetProfileIdRef = useRef<string | null>(null);
+	const computerSampleTimerRef = useRef<ReturnType<typeof setInterval> | null>(
+		null,
+	);
+	const computerSampleStartedAtRef = useRef(0);
+	const [computerSampleRecording, setComputerSampleRecording] = useState(false);
+	const [computerSampleElapsedMs, setComputerSampleElapsedMs] = useState(0);
+	const [computerSampleSubmitting, setComputerSampleSubmitting] =
+		useState(false);
+
+	const clearComputerSampleTimer = useCallback(() => {
+		if (computerSampleTimerRef.current !== null) {
+			clearInterval(computerSampleTimerRef.current);
+			computerSampleTimerRef.current = null;
+		}
+	}, []);
+
+	const cancelComputerSample = useCallback(() => {
+		computerSampleAttemptIdRef.current += 1;
+		computerSampleTargetProfileIdRef.current = null;
+		clearComputerSampleTimer();
+		const activeId = computerSampleIdRef.current;
+		computerSampleIdRef.current = null;
+		if (activeId) {
+			void getComputerBridge()
+				?.voiceSample?.({ action: "cancel", sampleId: activeId })
+				.catch(() => {});
+		}
+		if (mountedRef.current) {
+			setComputerSampleRecording(false);
+			setComputerSampleElapsedMs(0);
+			setComputerSampleSubmitting(false);
+		}
+	}, [clearComputerSampleTimer]);
+
 	const cancelTestRecording = useCallback(() => {
 		testAttemptIdRef.current += 1;
 		const pendingAbort = testAbortRef.current;
@@ -190,12 +266,70 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	}, []);
 
 	useEffect(() => {
+		const api = getComputerBridge();
+		if (!api) return;
+		let active = true;
+		const fetchStatus = api.getStatus ?? api.status;
+		if (typeof fetchStatus === "function") {
+			void fetchStatus()
+				.then((next) => {
+					if (active && next && typeof next === "object") {
+						setComputerStatus(next);
+					}
+				})
+				.catch(() => {});
+		}
+		const subscribe = api.onStatusChanged ?? api.onStatus;
+		const unsub =
+			typeof subscribe === "function"
+				? subscribe((next) => {
+						if (active && next && typeof next === "object") {
+							setComputerStatus(next);
+						}
+					})
+				: undefined;
+		return () => {
+			active = false;
+			unsub?.();
+		};
+	}, []);
+
+	const computerSampleAvailable = Boolean(
+		computerStatus?.running &&
+			Array.isArray(computerStatus.capabilities) &&
+			computerStatus.capabilities.includes("voice_sample") &&
+			getComputerBridge()?.voiceSample,
+	);
+	const activeProfileId = activeProfile?.id ?? null;
+
+	// Cancel any active or pending Computer.app sample capture automatically on
+	// sign-out, profile deletion/switch, or companion disconnect / capability loss
+	// so the native mic indicator closes and no orphaned recording hint lingers.
+	useEffect(() => {
+		const targetProfileId = computerSampleTargetProfileIdRef.current;
+		if (targetProfileId === null) return;
+		if (
+			!hasRadientSession ||
+			!computerSampleAvailable ||
+			activeProfileId !== targetProfileId
+		) {
+			cancelComputerSample();
+		}
+	}, [
+		hasRadientSession,
+		activeProfileId,
+		computerSampleAvailable,
+		cancelComputerSample,
+	]);
+
+	useEffect(() => {
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
 			cancelTestRecording();
+			cancelComputerSample();
 		};
-	}, [cancelTestRecording]);
+	}, [cancelTestRecording, cancelComputerSample]);
 
 	// Move focus to the safe Cancel action when entering Delete confirmation,
 	// and restore focus to Delete trigger when leaving via Cancel / Escape (D8).
@@ -211,6 +345,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	}, [confirmDelete]);
 
 	const openModal = useCallback((nextMode: "enroll" | "add-sample") => {
+		if (computerSampleTargetProfileIdRef.current !== null) return;
 		modalTriggerRef.current =
 			typeof document !== "undefined" &&
 			document.activeElement instanceof HTMLElement
@@ -353,6 +488,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 		if (!activeProfile || deleting) return;
 		const deletedId = activeProfile.id;
 		cancelTestRecording();
+		cancelComputerSample();
 		setDeleting(true);
 		setCardError(null);
 		try {
@@ -436,8 +572,16 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	};
 
 	const handleToggleTestMic = async () => {
-		if (!activeProfile || !hasRadientSession || testSubmitting || deleting)
+		if (
+			!activeProfile ||
+			!hasRadientSession ||
+			testSubmitting ||
+			deleting ||
+			computerSampleRecording ||
+			computerSampleSubmitting
+		)
 			return;
+		cancelComputerSample();
 		setCardError(null);
 		if (testRecording) {
 			if (!testRecorderRef.current) {
@@ -540,6 +684,210 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 			);
 		}
 	};
+
+	const stopAndUploadComputerSample = useCallback(
+		async (profile: VoiceProfile, attemptId: number) => {
+			clearComputerSampleTimer();
+			const sampleId = computerSampleIdRef.current;
+			computerSampleIdRef.current = null;
+			if (
+				computerSampleAttemptIdRef.current !== attemptId ||
+				!mountedRef.current
+			) {
+				if (sampleId) {
+					void getComputerBridge()
+						?.voiceSample?.({ action: "cancel", sampleId })
+						.catch(() => {});
+				}
+				return;
+			}
+			if (!sampleId) {
+				// Startup is still pending (no sampleId yet): cancel so late start cancels
+				// immediately instead of arming the auto-stop timer or uploading (R1/D1).
+				cancelComputerSample();
+				return;
+			}
+			setComputerSampleRecording(false);
+			setComputerSampleElapsedMs(0);
+
+			const api = getComputerBridge();
+			if (!api?.voiceSample) {
+				computerSampleTargetProfileIdRef.current = null;
+				return;
+			}
+			setComputerSampleSubmitting(true);
+			setCardError(null);
+			try {
+				const stopped = await api.voiceSample({
+					action: "stop",
+					sampleId,
+				});
+				if (
+					computerSampleAttemptIdRef.current !== attemptId ||
+					!mountedRef.current
+				) {
+					return;
+				}
+				if (!stopped.ok || !stopped.audioB64) {
+					setCardError(
+						stopped.errorCode === "permission_denied"
+							? t("ui.settings.speech.voice_lock.computer_sample_permission")
+							: (stopped.message ??
+									t("ui.settings.speech.voice_lock.computer_sample_failed")),
+					);
+					return;
+				}
+				const wavFile = base64WavToFile(
+					stopped.audioB64,
+					"computer-app-sample.wav",
+				);
+				await VoiceProfileApi.addVoiceProfileSample(profile.id, wavFile);
+				if (
+					computerSampleAttemptIdRef.current !== attemptId ||
+					!mountedRef.current
+				) {
+					return;
+				}
+				setTestResult(null);
+				await queryClient.invalidateQueries({
+					queryKey: voiceLockKeys.profiles,
+				});
+			} catch (error) {
+				if (
+					computerSampleAttemptIdRef.current !== attemptId ||
+					!mountedRef.current
+				) {
+					return;
+				}
+				const code = resolveEnrollmentErrorCode(error);
+				setCardError(
+					voiceLockFailureMessage(error) ??
+						(code !== "unknown"
+							? t("ui.settings.speech.voice_lock.enrollment_error", { code })
+							: error instanceof Error && error.message
+								? error.message
+								: t("ui.settings.speech.voice_lock.computer_sample_failed")),
+				);
+			} finally {
+				if (
+					computerSampleAttemptIdRef.current === attemptId &&
+					mountedRef.current
+				) {
+					computerSampleTargetProfileIdRef.current = null;
+					setComputerSampleSubmitting(false);
+				}
+			}
+		},
+		[cancelComputerSample, clearComputerSampleTimer, queryClient],
+	);
+
+	const handleToggleComputerSample = async () => {
+		if (
+			!activeProfile ||
+			!hasRadientSession ||
+			computerSampleSubmitting ||
+			deleting
+		) {
+			return;
+		}
+		const api = getComputerBridge();
+		if (!api?.voiceSample) return;
+		setCardError(null);
+
+		if (computerSampleRecording) {
+			if (!computerSampleIdRef.current) {
+				// Clicking Stop while voiceSample({ action: "start" }) is still pending
+				// cancels startup immediately and causes the late start to send cancel (R1/D1).
+				cancelComputerSample();
+				return;
+			}
+			await stopAndUploadComputerSample(
+				activeProfile,
+				computerSampleAttemptIdRef.current,
+			);
+			return;
+		}
+
+		if (!computerSampleAvailable || testRecording || testSubmitting) return;
+
+		cancelTestRecording();
+		cancelComputerSample();
+		const attemptId = computerSampleAttemptIdRef.current;
+		computerSampleTargetProfileIdRef.current = activeProfile.id;
+		setComputerSampleRecording(true);
+		setComputerSampleElapsedMs(0);
+		computerSampleStartedAtRef.current = Date.now();
+		try {
+			const started = await api.voiceSample({
+				action: "start",
+				maxDurationMs: COMPUTER_SAMPLE_MAX_MS,
+			});
+			if (
+				computerSampleAttemptIdRef.current !== attemptId ||
+				!mountedRef.current
+			) {
+				if (started.sampleId) {
+					void api
+						.voiceSample({ action: "cancel", sampleId: started.sampleId })
+						.catch(() => {});
+				}
+				return;
+			}
+			if (!started.ok || !started.sampleId) {
+				computerSampleTargetProfileIdRef.current = null;
+				setComputerSampleRecording(false);
+				setCardError(
+					started.errorCode === "permission_denied"
+						? t("ui.settings.speech.voice_lock.computer_sample_permission")
+						: (started.message ??
+								t("ui.settings.speech.voice_lock.computer_sample_failed")),
+				);
+				return;
+			}
+			computerSampleIdRef.current = started.sampleId;
+			computerSampleStartedAtRef.current = Date.now();
+			computerSampleTimerRef.current = setInterval(() => {
+				if (
+					computerSampleAttemptIdRef.current !== attemptId ||
+					!mountedRef.current
+				) {
+					clearComputerSampleTimer();
+					return;
+				}
+				const elapsed = Date.now() - computerSampleStartedAtRef.current;
+				setComputerSampleElapsedMs(Math.min(elapsed, COMPUTER_SAMPLE_MAX_MS));
+				if (elapsed >= COMPUTER_SAMPLE_MAX_MS) {
+					void stopAndUploadComputerSample(activeProfile, attemptId);
+				}
+			}, 100);
+		} catch (error) {
+			if (
+				computerSampleAttemptIdRef.current !== attemptId ||
+				!mountedRef.current
+			) {
+				return;
+			}
+			computerSampleTargetProfileIdRef.current = null;
+			setComputerSampleRecording(false);
+			setComputerSampleElapsedMs(0);
+			setCardError(
+				voiceLockFailureMessage(error) ??
+					(error instanceof Error && error.message
+						? error.message
+						: t("ui.settings.speech.voice_lock.computer_sample_failed")),
+			);
+		}
+	};
+
+	const computerSampleBusy =
+		computerSampleRecording || computerSampleSubmitting;
+	const canCaptureComputerSample = Boolean(
+		activeProfile &&
+			activeProfile.vector_count < maxSamplesPerProfile &&
+			computerSampleAvailable,
+	);
+	const showComputerSampleControls =
+		canCaptureComputerSample || (computerSampleBusy && computerSampleAvailable);
 
 	const handleCalibrationSuccess = async (profile: VoiceProfile) => {
 		setTestResult(null);
@@ -792,21 +1140,74 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 									type="button"
 									variant="secondary"
 									size="sm"
+									className={WRAPPING_ACTION_BUTTON_CLASS}
 									data-voice-lock-add-sample=""
 									disabled={
 										activeProfile.vector_count >= maxSamplesPerProfile ||
-										deleting
+										deleting ||
+										computerSampleBusy
 									}
 									onClick={() => openModal("add-sample")}
 								>
 									{t("ui.settings.speech.voice_lock.add_sample")}
 								</Button>
+								{showComputerSampleControls && (
+									<>
+										<Button
+											type="button"
+											variant={computerSampleRecording ? "danger" : "secondary"}
+											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
+											data-voice-lock-add-computer-sample=""
+											disabled={
+												computerSampleSubmitting ||
+												deleting ||
+												(!computerSampleRecording &&
+													(testRecording || testSubmitting))
+											}
+											onClick={() => void handleToggleComputerSample()}
+										>
+											{computerSampleRecording ? (
+												<>
+													<Square
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
+													{t("ui.common.speech.speak_control.stop")}
+												</>
+											) : (
+												<>
+													<Mic
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
+													{t(
+														"ui.settings.speech.voice_lock.add_computer_sample",
+													)}
+												</>
+											)}
+										</Button>
+										{computerSampleRecording && (
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												className={WRAPPING_ACTION_BUTTON_CLASS}
+												data-voice-lock-cancel-computer-sample=""
+												onClick={() => cancelComputerSample()}
+											>
+												{t("ui.common.actions.cancel")}
+											</Button>
+										)}
+									</>
+								)}
 								<Button
 									type="button"
 									variant="secondary"
 									size="sm"
+									className={WRAPPING_ACTION_BUTTON_CLASS}
 									data-voice-lock-recalibrate=""
-									disabled={deleting}
+									disabled={deleting || computerSampleBusy}
 									onClick={() => openModal("enroll")}
 								>
 									{t("ui.settings.speech.voice_lock.recalibrate")}
@@ -817,24 +1218,26 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										type="button"
 										variant="ghost"
 										size="sm"
+										className={WRAPPING_ACTION_BUTTON_CLASS}
 										data-voice-lock-delete=""
-										disabled={deleting}
+										disabled={deleting || computerSampleBusy}
 										onClick={() => setConfirmDelete(true)}
 									>
-										<Trash2 aria-hidden="true" className="size-3.5" />
+										<Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
 										{t("ui.settings.speech.voice_lock.delete_profile")}
 									</Button>
 								) : (
 									<div
-										className="flex items-center gap-1.5"
+										className="flex flex-wrap items-center gap-1.5"
 										onKeyDown={handleDeleteConfirmKeyDown}
 									>
 										<Button
 											type="button"
 											variant="danger"
 											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
 											data-voice-lock-confirm-delete=""
-											disabled={deleting}
+											disabled={deleting || computerSampleBusy}
 											onClick={() => void handleDeleteProfile()}
 										>
 											{t("ui.settings.speech.voice_lock.delete_profile")}
@@ -844,6 +1247,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 											type="button"
 											variant="ghost"
 											size="sm"
+											className={WRAPPING_ACTION_BUTTON_CLASS}
 											data-voice-lock-cancel-delete=""
 											disabled={deleting}
 											onClick={() => {
@@ -857,6 +1261,37 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								)}
 							</div>
 
+							{computerSampleBusy && (
+								<div
+									data-voice-lock-computer-sample-status=""
+									className="flex flex-col gap-1 text-meta text-ink-muted"
+								>
+									{computerSampleRecording ? (
+										<>
+											<span className="tabular-nums">
+												{t("ui.settings.speech.voice_lock.modal_status", {
+													status: "recording",
+													seconds: formatSeconds(computerSampleElapsedMs),
+												})}
+											</span>
+											<span>
+												{t(
+													"ui.settings.speech.voice_lock.computer_sample_recording_hint",
+												)}
+											</span>
+										</>
+									) : (
+										<span className="flex items-center gap-1.5">
+											<Spinner />
+											{t("ui.settings.speech.voice_lock.modal_status", {
+												status: "saving",
+												seconds: formatSeconds(0),
+											})}
+										</span>
+									)}
+								</div>
+							)}
+
 							{/* Live Test Mic panel */}
 							<div
 								data-voice-lock-test-panel=""
@@ -868,7 +1303,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 										variant={testRecording ? "danger" : "secondary"}
 										size="sm"
 										data-voice-lock-test-mic=""
-										disabled={testSubmitting || deleting}
+										disabled={testSubmitting || deleting || computerSampleBusy}
 										onClick={() => void handleToggleTestMic()}
 									>
 										{testRecording ? (

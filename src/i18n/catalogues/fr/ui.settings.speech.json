@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "Niveau d’entrée du microphone",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {Correspond} ignored {Ignoré} other {Ignoré}} · Score {score} (seuil {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "Enregistrer l’empreinte",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Chargement de la notice de confidentialité…} recording {Enregistrement… {seconds} s} recorded {Enregistré ({seconds} s)} saving {Enregistrement de l’empreinte vocale…} testing {Test du microphone…} other {Prêt}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Chargement de la notice de confidentialité…} recording {Enregistrement… {seconds} s} recorded {Enregistré ({seconds} s)} saving {Enregistrement de l’empreinte vocale…} testing {Test du microphone…} other {Prêt}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Ajouter un échantillon micro de Computer.app",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Parlez naturellement pendant 5 à 8 secondes avec le microphone de Computer.app, puis sélectionnez Arrêter.",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "Accordez l’autorisation Micro à Local Operator Computer dans Réglages Système, puis réessayez.",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "Impossible d’enregistrer depuis Local Operator Computer. Vérifiez que l’application compagnon est en cours d’exécution, puis réessayez."
 }

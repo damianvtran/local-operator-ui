@@ -116,6 +116,7 @@ const bundle = await build({
  export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
  export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
  export {useConversationInputStore} from "./src/renderer/src/shared/store/conversation-input-store";
+ export {MentionSourceContext} from "./src/renderer/src/features/team-bridge/mentions/mention-context";
  export {QueryClient, QueryClientProvider} from "@tanstack/react-query";
  export {setLocale} from "./src/i18n";
  export {resolvePushToTalkBinding} from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";`,
@@ -851,6 +852,145 @@ test("width-only resize remeasures, widens back, caps, and disconnects on unmoun
 			finalCount,
 			"queued stale callbacks cannot measure after cleanup",
 		);
+	} finally {
+		globalThis.ResizeObserver = originalObserver;
+		proto.getBoundingClientRect = originalRect;
+		if (originalHeight)
+			Object.defineProperty(proto, "scrollHeight", originalHeight);
+		else Reflect.deleteProperty(proto, "scrollHeight");
+	}
+});
+
+/*
+ * PR #2516 review round 1, M1. `MentionField` renders a bare fragment while
+ * mentions are inert and a wrapping `<div>` once a source arrives, so the
+ * `<textarea>` REMOUNTS with no keystroke - the page composer renders before its
+ * destination resolves. The one autogrow observer must follow the live node; a
+ * narrowed pane must re-measure it without waiting for the next keystroke. Same
+ * synthetic-layout contract as the test above: no rendered pixels are claimed.
+ */
+test("a field remounted by a mention source arriving stays observed: width-only resize remeasures with no keystroke", async () => {
+	const originalObserver = globalThis.ResizeObserver;
+	const proto = dom.window.HTMLTextAreaElement.prototype;
+	const originalHeight = Object.getOwnPropertyDescriptor(proto, "scrollHeight");
+	const originalRect = proto.getBoundingClientRect;
+	let width = 1248;
+	let rectReads = 0;
+	const observed = new Set();
+	const observers = [];
+	proto.getBoundingClientRect = () => {
+		rectReads++;
+		return { width };
+	};
+	Object.defineProperty(proto, "scrollHeight", {
+		configurable: true,
+		get() {
+			return width < 400 ? 156 : 56;
+		},
+	});
+	globalThis.ResizeObserver = class {
+		constructor(fn) {
+			this.fn = fn;
+			observers.push(this);
+		}
+		observe(node) {
+			observed.add(node);
+		}
+		unobserve(node) {
+			observed.delete(node);
+		}
+		disconnect() {
+			observed.clear();
+		}
+	};
+	const source = {
+		conversationId: CONVERSATION,
+		draftOwner: { accountId: "acct_self", tenantId: "tenant_a" },
+		candidates: [],
+		conversationKind: "channel",
+		sendMentions: true,
+		self: { accountId: "acct_self", label: "Self" },
+	};
+	const renderWith = (mentionSource) =>
+		root.render(
+			React.createElement(
+				m.QueryClientProvider,
+				{ client: service },
+				React.createElement(
+					m.MentionSourceContext.Provider,
+					{ value: mentionSource },
+					React.createElement(m.TeamBridgeComposer, {
+						conversationId: CONVERSATION,
+						placeholder: "Message",
+						canAttach: true,
+						recordingProbe: {
+							canUseRadientSpeech: true,
+							speechBlock: "checking",
+						},
+						onSendMessage: () => true,
+					}),
+				),
+			),
+		);
+	try {
+		m.useConversationInputStore
+			.getState()
+			.setComposerText(CONVERSATION, "unchanged wrapping draft");
+		restore = m.installDictationFixture({ kind: "text", text: "" });
+		service = new m.QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		await act(async () => renderWith(null));
+		const inert = container.querySelector("textarea");
+		assert.deepEqual([...observed], [inert], "the inert field is observed");
+
+		await act(async () => renderWith(source));
+		const live = container.querySelector("textarea");
+		assert.notEqual(
+			live,
+			inert,
+			"precondition: the mention wrapper remounts the field",
+		);
+		assert.equal(inert.isConnected, false);
+		assert.deepEqual(
+			[...observed],
+			[live],
+			"the observer follows the live field and drops the detached one",
+		);
+		assert.equal(observers.length, 1, "one observer for the composer's life");
+		assert.equal(live.style.height, "56px", "the remounted field is measured");
+
+		// Narrow the pane: no keystroke, only the observer's delivery.
+		width = 328;
+		await act(async () => {
+			observers[0].fn([]);
+		});
+		assert.equal(live.style.height, "151px");
+		assert.equal(live.style.overflowY, "auto");
+
+		// Ordinary keystrokes neither rebuild the observer nor read the rect.
+		const reads = rectReads;
+		await act(async () => {
+			live.focus();
+			Object.getOwnPropertyDescriptor(
+				HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(live, "unchanged wrapping draft!");
+			live.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		assert.equal(live.value, "unchanged wrapping draft!");
+		assert.equal(observers.length, 1, "typing does not recreate the observer");
+		assert.equal(rectReads, reads, "typing does not read the field's rect");
+		assert.deepEqual([...observed], [live]);
+
+		await act(async () => {
+			root.unmount();
+		});
+		root = undefined;
+		assert.equal(observed.size, 0, "disconnected on unmount");
 	} finally {
 		globalThis.ResizeObserver = originalObserver;
 		proto.getBoundingClientRect = originalRect;

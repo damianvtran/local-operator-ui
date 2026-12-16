@@ -1443,6 +1443,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
     }
 
+    public func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "source_forbidden",
+                message: "/voice/sample requires direct_ui authorization."
+            )
+        }
+        switch params.action {
+        case .start:
+            return try voiceManager.startSampleCapture(maxDurationMs: params.clampedMaxDurationMs)
+        case .stop:
+            return try voiceManager.stopSampleCapture(sampleId: params.sampleId)
+        case .cancel:
+            return voiceManager.cancelSampleCapture(sampleId: params.sampleId)
+        }
+    }
+
     // MARK: - Locked New direct_ui Endpoints (/shortcut/*, /direct/*, /restart)
 
     public func handleShortcutConfigure(

@@ -9,6 +9,7 @@ import { joinTranscript } from "@shared/lib/join-transcript";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Clock } from "lucide-react";
 import {
+	memo,
 	useCallback,
 	useEffect,
 	useId,
@@ -293,6 +294,264 @@ function TeamBridgeThreadPaneBody({
 		if (!pane.current || state !== "ready" || !onRead) return;
 		return observeDisplayedThreadReplies(pane.current, replies, onRead);
 	}, [replies, state, onRead]);
+	const replyIds = useMemo(() => replies.map((row) => row.id), [replies]);
+	const rootMessages = useMemo(() => (root ? [root] : null), [root]);
+	const threadRootForReplies = useMemo(
+		() =>
+			conversationId && root?.conversation_id !== conversationId ? null : root,
+		[conversationId, root],
+	);
+	// Same stick-to-bottom as the channel timeline (F9): opens at the newest
+	// reply and follows new ones only while the reader is at the bottom.
+	const scroll = useStickToBottom({
+		resetKey: `${tenantId ?? ""}:${conversationId ?? ""}:${root?.id ?? ""}:${state}`,
+		contentKey: `${replies.length}:${replies.at(-1)?.id ?? ""}`,
+		preserveAnchor: windowMode !== undefined,
+		rowIds: replyIds,
+		rowSelector: windowMode
+			? "[data-thread-replies] [data-message-id]"
+			: "[data-message-id]",
+		liveEdgeAvailable: windowMode ? latestPageAvailable : true,
+	});
+	useLayoutEffect(() => {
+		if (!pinnedGetterRef) return;
+		pinnedGetterRef.current = scroll.isPinned;
+		return () => {
+			if (pinnedGetterRef.current === scroll.isPinned)
+				pinnedGetterRef.current = null;
+		};
+	}, [pinnedGetterRef, scroll.isPinned]);
+	const combinedScrollRef = useMemo(
+		() => composeRefs(scroll.rootRef, scrollHostRef),
+		[scroll.rootRef, scrollHostRef],
+	);
+	/* CAN THIS PANE ACTUALLY SEND? An empty state must not INVITE a reply that has
+	 * nowhere to go (design round 1, D3). Only `readOnly` can answer no here: the
+	 * render below dispatches `loading` and `error` before it ever reaches the
+	 * empty branch, so `state` is already `ready` at this use site, and carrying
+	 * it as a term would advertise a case the branch order owns (code round 2,
+	 * F2). With no invitation to make, the empty state renders nothing: the
+	 * read-only note in the composer slot is the sentence that explains the pane,
+	 * and minting a second "No replies yet." variant would owe a translation
+	 * round in seven locales to say what that note already says. */
+	const canStartThread = !readOnly;
+	return (
+		<TeamBridgeThreadReader onClose={onClose} paneRef={pane}>
+			{windowMode === "legacy" && (
+				<p className="px-5 py-2 text-meta text-ink-dim">
+					{t("ui.teamBridge.replies.legacy_window")}
+				</p>
+			)}
+			{windowMode === "desc" && !latestPageAvailable && (
+				<Button variant="ghost" size="sm" onClick={onLatest}>
+					{t("ui.ownerAudit.refresh")}
+				</Button>
+			)}
+			{windowMode === "desc" &&
+				latestPageAvailable &&
+				scroll.newMessages > 0 && (
+					<Button variant="ghost" size="sm" onClick={scroll.pin}>
+						{t("ui.teamBridge.notify.count", { count: scroll.newMessages })}
+					</Button>
+				)}
+			{/* Radix wraps the content in `display: table; min-width: 100%`, which
+			    grows to the widest row's min-content: one wide table or code line
+			    and every reply's hover ground and toolbar would run past the pane.
+			    A block wrapper is the viewport's width, as the page timeline's is. */}
+			<ScrollArea
+				ref={combinedScrollRef}
+				className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:block!"
+			>
+				{root && rootMessages && (
+					<TeamBridgeMessageList
+						messages={rootMessages}
+						/* ITS OWN STREAM (review round 1, A2). Without a key this list
+						   defaulted to the TIMELINE's, and because the pane is keyed per
+						   root, closing a thread unmounted the list and suspended the
+						   open timeline's journal - the next live timeline message then
+						   never animated. The root is a single row and never animates. */
+						arrivalKey={`${teamBridgeArrivalStreamKey(tenantId, root.conversation_id)}/root`}
+						arrivalsEnabled={false}
+						labelFor={labelFor}
+						profileFor={profileFor}
+						canMessagePerson={canMessagePerson}
+						onMessagePerson={onMessagePerson}
+						tenantId={tenantId}
+						accountId={accountId}
+						density="compact"
+						reactionContext={reactionContext}
+						editContext={editContext}
+						forceToolbar={forceToolbar}
+					/>
+				)}
+				{/* Pending/error pages cannot assert an empty count from an empty array.
+				    A ZERO IS NOT A COUNT: printing "0 replies" directly above "No
+				    replies yet" states one fact twice (design round 1, D2), so the
+				    line appears only when there is something to count. */}
+				{(state === "ready" || root?.reply_count !== undefined) &&
+					(root?.reply_count ?? replies.length) > 0 && (
+						<div className="px-5 py-3 text-meta text-ink-dim">
+							{t("ui.teamBridge.replies.count", {
+								count: root?.reply_count ?? replies.length,
+							})}
+						</div>
+					)}
+				{olderError && (
+					<div role="alert" className="px-5 py-2 text-meta text-ink-muted">
+						<p>{t("ui.teamBridge.thread.error")}</p>
+						<Button
+							variant="ghost"
+							size="sm"
+							onClick={() => {
+								scroll.hold();
+								onMore?.();
+							}}
+						>
+							{t("ui.teamBridge.list.retry")}
+						</Button>
+					</div>
+				)}
+				{windowMode === "desc" && state === "ready" && hasMore && (
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={loadingMore}
+						onClick={() => {
+							scroll.hold();
+							onMore?.();
+						}}
+						className="mx-5 my-2"
+					>
+						{t("ui.teamBridge.replies.more")}
+					</Button>
+				)}
+				<div data-thread-replies>
+					{state === "loading" ? (
+						<div className="flex justify-center py-8">
+							<Spinner size="sm" label={t("ui.teamBridge.thread.loading")} />
+						</div>
+					) : state === "error" ? (
+						<div role="alert" className="px-5 py-6 text-body-sm text-ink-muted">
+							<p>{t("ui.teamBridge.thread.error")}</p>
+							<Button variant="ghost" size="sm" onClick={onRetry}>
+								{t("ui.teamBridge.list.retry")}
+							</Button>
+						</div>
+					) : replies.length === 0 ? (
+						canStartThread ? (
+							<p className="px-5 py-6 text-body-sm text-ink-muted">
+								{t("ui.teamBridge.replies.empty")}
+							</p>
+						) : null
+					) : (
+						<TeamBridgeMessageList
+							messages={replies}
+							threadRoot={threadRootForReplies}
+							arrivalKey={teamBridgeArrivalStreamKey(
+								tenantId,
+								conversationId,
+								root?.id,
+							)}
+							arrivalsEnabled={!paging}
+							accountId={accountId}
+							labelFor={labelFor}
+							profileFor={profileFor}
+							canMessagePerson={canMessagePerson}
+							onMessagePerson={onMessagePerson}
+							tenantId={tenantId}
+							density="compact"
+							reactionContext={reactionContext}
+							editContext={editContext}
+							forceToolbar={forceToolbar}
+						/>
+					)}
+				</div>
+				{windowMode !== "desc" && hasMore && (
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={loadingMore}
+						onClick={() => {
+							// Read the loaded page from here, not from its end (r8 m2).
+							setPaging(true);
+							pageStart.current = replies.length;
+							scroll.hold();
+							onMore?.();
+						}}
+						className="mx-5 my-2"
+					>
+						{t("ui.teamBridge.replies.more")}
+					</Button>
+				)}
+			</ScrollArea>
+			<TeamBridgeThreadComposer
+				paneRef={pane}
+				onSendPin={scroll.pin}
+				state={state}
+				readOnly={readOnly}
+				rootId={root?.id}
+				tenantId={tenantId}
+				conversationId={conversationId}
+				accountId={accountId}
+				attachmentCapability={attachmentCapability}
+				filesCapability={filesCapability}
+				recordingProbe={recordingProbe}
+				onSend={onSend}
+				onSchedule={onSchedule}
+				scheduleCurrent={scheduleCurrent}
+				scheduleScope={scheduleScope}
+				typingTarget={typingTarget}
+				typingLineRootId={typingLineRootId}
+			/>
+		</TeamBridgeThreadReader>
+	);
+}
+
+type ThreadComposerProps = {
+	paneRef: RefObject<HTMLElement | null>;
+	onSendPin: () => void;
+	state: ThreadPaneProps["state"];
+	readOnly: boolean;
+	rootId: string | undefined;
+	tenantId?: string;
+	conversationId?: string;
+	accountId?: string;
+	attachmentCapability: TeamBridgeAttachmentCapability | null;
+	filesCapability: TeamBridgeFilesCapability | null;
+	recordingProbe?: TeamBridgeRecordingProbe;
+	onSend: ThreadPaneProps["onSend"];
+	onSchedule?: ThreadPaneProps["onSchedule"];
+	scheduleCurrent?: ThreadPaneProps["scheduleCurrent"];
+	scheduleScope?: ThreadPaneProps["scheduleScope"];
+	typingTarget: TypingTarget | null;
+	typingLineRootId: string | null;
+};
+
+/**
+ * Isolated thread reply composer: owns all draft, mention, attachment,
+ * dictation, and schedule-dialog state so typing, recording, or opening the
+ * Schedule dialog never re-renders the thread's root or reply message lists.
+ */
+const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
+	paneRef,
+	onSendPin,
+	state,
+	readOnly,
+	rootId,
+	tenantId,
+	conversationId,
+	accountId,
+	attachmentCapability,
+	filesCapability,
+	recordingProbe,
+	onSend,
+	onSchedule,
+	scheduleCurrent,
+	scheduleScope,
+	typingTarget,
+	typingLineRootId,
+}: ThreadComposerProps) {
+	useI18nLocale();
 	// The pane is keyed by the entire destination, including the author. Look
 	// up recovery once per mount even if the root row is still loading.
 	const [restored] = useState(() =>
@@ -305,7 +564,7 @@ function TeamBridgeThreadPaneBody({
 	// @-mentions (mentions/): inert unless the page provides a mention source.
 	const replyField = useRef<HTMLTextAreaElement>(null);
 	const mentions = useComposerMentions({
-		draftKey: `thread|${conversationId ?? ""}|${root?.id ?? ""}`,
+		draftKey: `thread|${conversationId ?? ""}|${rootId ?? ""}`,
 		text: draft,
 		setText: setDraft,
 		fieldRef: replyField,
@@ -350,14 +609,14 @@ function TeamBridgeThreadPaneBody({
 	const [failed, setFailed] = useState(false);
 	const [imagesBlocked, setImagesBlocked] = useState(false);
 	const files = useTeamBridgeFiles({
-		scopeKey: `${root?.id ?? ""}`,
+		scopeKey: `${rootId ?? ""}`,
 		accountId,
 		tenantId,
 		conversationId,
 		capability: filesCapability,
 	});
 	const vaultItems = useTeamBridgeVaultItems({
-		scopeKey: `${root?.id ?? ""}`,
+		scopeKey: `${rootId ?? ""}`,
 		accountId,
 		tenantId,
 		conversationId,
@@ -365,7 +624,7 @@ function TeamBridgeThreadPaneBody({
 	const images = useTeamBridgeAttachments({
 		scopeKey:
 			scheduleScope?.key ??
-			`${tenantId ?? ""}|${conversationId ?? ""}|${root?.id ?? ""}`,
+			`${tenantId ?? ""}|${conversationId ?? ""}|${rootId ?? ""}`,
 		accountId,
 		tenantId,
 		conversationId: conversationId ?? null,
@@ -378,45 +637,11 @@ function TeamBridgeThreadPaneBody({
 		clientRef: string;
 	} | null>(null);
 	const lock = useRef(false);
-	// Same stick-to-bottom as the channel timeline (F9): opens at the newest
-	// reply and follows new ones only while the reader is at the bottom.
-	const scroll = useStickToBottom({
-		resetKey: `${tenantId ?? ""}:${conversationId ?? ""}:${root?.id ?? ""}:${state}`,
-		contentKey: `${replies.length}:${replies.at(-1)?.id ?? ""}`,
-		preserveAnchor: windowMode !== undefined,
-		rowIds: replies.map((row) => row.id),
-		rowSelector: windowMode
-			? "[data-thread-replies] [data-message-id]"
-			: "[data-message-id]",
-		liveEdgeAvailable: windowMode ? latestPageAvailable : true,
-	});
-	useLayoutEffect(() => {
-		if (!pinnedGetterRef) return;
-		pinnedGetterRef.current = scroll.isPinned;
-		return () => {
-			if (pinnedGetterRef.current === scroll.isPinned)
-				pinnedGetterRef.current = null;
-		};
-	}, [pinnedGetterRef, scroll.isPinned]);
-	const combinedScrollRef = useMemo(
-		() => composeRefs(scroll.rootRef, scrollHostRef),
-		[scroll.rootRef, scrollHostRef],
-	);
 	const hasContent =
 		Boolean(draft.trim()) ||
 		images.count > 0 ||
 		files.chips.length > 0 ||
 		vaultItems.count > 0;
-	/* CAN THIS PANE ACTUALLY SEND? An empty state must not INVITE a reply that has
-	 * nowhere to go (design round 1, D3). Only `readOnly` can answer no here: the
-	 * render below dispatches `loading` and `error` before it ever reaches the
-	 * empty branch, so `state` is already `ready` at this use site, and carrying
-	 * it as a term would advertise a case the branch order owns (code round 2,
-	 * F2). With no invitation to make, the empty state renders nothing: the
-	 * read-only note in the composer slot is the sentence that explains the pane,
-	 * and minting a second "No replies yet." variant would owe a translation
-	 * round in seven locales to say what that note already says. */
-	const canStartThread = !readOnly;
 	// Files and Vault have no representation on scheduled rows. Images do,
 	// but only after *every* chip is uploaded into this conversation.
 	const refusal =
@@ -509,7 +734,7 @@ function TeamBridgeThreadPaneBody({
 		// fall back to sending now, or silently mint a second delivery intent.
 		lock.current = true;
 		retryOwnedFocus.current = Boolean(
-			held && pane.current?.contains(document.activeElement),
+			held && paneRef.current?.contains(document.activeElement),
 		);
 		setScheduling(true);
 		setScheduleResult(null);
@@ -588,7 +813,7 @@ function TeamBridgeThreadPaneBody({
 		setScheduleResult(null);
 		setFailed(false);
 		setImagesBlocked(false);
-		scroll.pin();
+		onSendPin();
 		mentions.stage(body);
 		// Typing stops BEFORE the reply leaves and stays held until it settles:
 		// a heartbeat after the message would re-show the typer (review R4).
@@ -620,375 +845,213 @@ function TeamBridgeThreadPaneBody({
 			setSending(false);
 		}
 	};
+	if (readOnly) {
+		return (
+			<p className="px-5 pb-4 text-meta text-ink-dim">
+				{t("ui.teamBridge.read_only.composer")}
+			</p>
+		);
+	}
 	return (
-		<TeamBridgeThreadReader onClose={onClose} paneRef={pane}>
-			{windowMode === "legacy" && (
-				<p className="px-5 py-2 text-meta text-ink-dim">
-					{t("ui.teamBridge.replies.legacy_window")}
+		<div className="shrink-0 px-4 pb-4">
+			<TeamBridgeDictationFailure dictation={dictation} />
+			{scheduleResult === "success" && (
+				<output className="block pb-1 text-meta text-ink-muted">
+					{t("ui.teamBridge.schedule.success")}
+				</output>
+			)}
+			{scheduleResult === "failed" && !scheduleOpen && !held && (
+				<p role="alert" className="pb-1 text-meta text-danger">
+					{t("ui.teamBridge.schedule.failed")}
 				</p>
 			)}
-			{windowMode === "desc" && !latestPageAvailable && (
-				<Button variant="ghost" size="sm" onClick={onLatest}>
-					{t("ui.ownerAudit.refresh")}
-				</Button>
+			{held && (
+				<TeamBridgeHeldAttempt
+					reasonId={reasonId}
+					busy={scheduling || !writable}
+					onRetry={
+						onSchedule
+							? () =>
+									void schedule(held.sendAt).catch(() =>
+										setScheduleResult("failed"),
+									)
+							: undefined
+					}
+					onDiscard={() => {
+						if (lock.current) return;
+						if (
+							scheduleScope &&
+							scheduleScope.attempts.get(scheduleScope.key)?.attempt !== held
+						)
+							return;
+						setHeld(null);
+						scheduleScope?.attempts.delete(scheduleScope.key);
+						setScheduleResult(null);
+					}}
+				/>
 			)}
-			{windowMode === "desc" &&
-				latestPageAvailable &&
-				scroll.newMessages > 0 && (
-					<Button variant="ghost" size="sm" onClick={scroll.pin}>
-						{t("ui.teamBridge.notify.count", { count: scroll.newMessages })}
-					</Button>
-				)}
-			{/* Radix wraps the content in `display: table; min-width: 100%`, which
-			    grows to the widest row's min-content: one wide table or code line
-			    and every reply's hover ground and toolbar would run past the pane.
-			    A block wrapper is the viewport's width, as the page timeline's is. */}
-			<ScrollArea
-				ref={combinedScrollRef}
-				className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:block!"
+			{onSchedule && refusal && !held && (
+				<p id={reasonId} className="pb-1 text-meta text-ink-muted">
+					{refusal}
+				</p>
+			)}
+			{failed && (
+				<p role="alert" className="pb-1 text-meta text-danger">
+					{t("ui.teamBridge.composer.error")}
+				</p>
+			)}
+			{/* A hub that cannot take images is already explained by the strip's
+			   unsupported note; this alert is only for error-marked chips (R2-02). */}
+			<MentionNotice mentions={mentions} />
+			{imagesBlocked && images.blocked && !images.unsupported && (
+				<p role="alert" className="pb-1 text-meta text-danger">
+					{t("ui.teamBridge.attachments.send_blocked")}
+				</p>
+			)}
+			<div
+				data-glass-region="composer"
+				data-bridge-composer="thread"
+				className="@container/reply rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
+				{...(writable && !held && !scheduling
+					? attachmentPasteHandlers(images, files)
+					: {})}
 			>
-				{root && (
-					<TeamBridgeMessageList
-						messages={[root]}
-						/* ITS OWN STREAM (review round 1, A2). Without a key this list
-						   defaulted to the TIMELINE's, and because the pane is keyed per
-						   root, closing a thread unmounted the list and suspended the
-						   open timeline's journal - the next live timeline message then
-						   never animated. The root is a single row and never animates. */
-						arrivalKey={`${teamBridgeArrivalStreamKey(tenantId, root.conversation_id)}/root`}
-						arrivalsEnabled={false}
-						labelFor={labelFor}
-						profileFor={profileFor}
-						canMessagePerson={canMessagePerson}
-						onMessagePerson={onMessagePerson}
-						tenantId={tenantId}
-						accountId={accountId}
-						density="compact"
-						reactionContext={reactionContext}
-						editContext={editContext}
-						forceToolbar={forceToolbar}
-					/>
-				)}
-				{/* Pending/error pages cannot assert an empty count from an empty array.
-				    A ZERO IS NOT A COUNT: printing "0 replies" directly above "No
-				    replies yet" states one fact twice (design round 1, D2), so the
-				    line appears only when there is something to count. */}
-				{(state === "ready" || root?.reply_count !== undefined) &&
-					(root?.reply_count ?? replies.length) > 0 && (
-						<div className="px-5 py-3 text-meta text-ink-dim">
-							{t("ui.teamBridge.replies.count", {
-								count: root?.reply_count ?? replies.length,
-							})}
-						</div>
-					)}
-				{olderError && (
-					<div role="alert" className="px-5 py-2 text-meta text-ink-muted">
-						<p>{t("ui.teamBridge.thread.error")}</p>
-						<Button
-							variant="ghost"
-							size="sm"
-							onClick={() => {
-								scroll.hold();
-								onMore?.();
-							}}
-						>
-							{t("ui.teamBridge.list.retry")}
-						</Button>
-					</div>
-				)}
-				{windowMode === "desc" && state === "ready" && hasMore && (
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={loadingMore}
-						onClick={() => {
-							scroll.hold();
-							onMore?.();
+				<fieldset disabled={Boolean(held) || scheduling} className="min-w-0">
+					<TeamBridgeAttachmentStrip state={images} />
+				</fieldset>
+				<TeamBridgeFilesStrip state={files} />
+				<TeamBridgeVaultStrip
+					items={vaultItems.items}
+					onRemove={vaultItems.remove}
+					disabled={blocked}
+				/>
+				<MentionField mentions={mentions} fieldRef={replyField} text={draft}>
+					<textarea
+						ref={replyField}
+						rows={2}
+						aria-label={t("ui.teamBridge.replies.placeholder")}
+						placeholder={t("ui.teamBridge.replies.placeholder")}
+						value={draft}
+						disabled={!writable || scheduling || Boolean(held)}
+						aria-describedby={
+							held ? reasonId : dictation.busy ? undefined : hintId
+						}
+						onChange={(e) => {
+							setScheduleResult(null);
+							setDraft(e.target.value);
+							typing.onInput(e.target.value);
 						}}
-						className="mx-5 my-2"
-					>
-						{t("ui.teamBridge.replies.more")}
-					</Button>
-				)}
-				<div data-thread-replies>
-					{state === "loading" ? (
-						<div className="flex justify-center py-8">
-							<Spinner size="sm" label={t("ui.teamBridge.thread.loading")} />
-						</div>
-					) : state === "error" ? (
-						<div role="alert" className="px-5 py-6 text-body-sm text-ink-muted">
-							<p>{t("ui.teamBridge.thread.error")}</p>
-							<Button variant="ghost" size="sm" onClick={onRetry}>
-								{t("ui.teamBridge.list.retry")}
-							</Button>
-						</div>
-					) : replies.length === 0 ? (
-						canStartThread ? (
-							<p className="px-5 py-6 text-body-sm text-ink-muted">
-								{t("ui.teamBridge.replies.empty")}
-							</p>
-						) : null
-					) : (
-						<TeamBridgeMessageList
-							messages={replies}
-							threadRoot={
-								conversationId && root?.conversation_id !== conversationId
-									? null
-									: root
-							}
-							arrivalKey={teamBridgeArrivalStreamKey(
-								tenantId,
-								conversationId,
-								root?.id,
-							)}
-							arrivalsEnabled={!paging}
-							accountId={accountId}
-							labelFor={labelFor}
-							profileFor={profileFor}
-							canMessagePerson={canMessagePerson}
-							onMessagePerson={onMessagePerson}
-							tenantId={tenantId}
-							density="compact"
-							reactionContext={reactionContext}
-							editContext={editContext}
-							forceToolbar={forceToolbar}
-						/>
-					)}
-				</div>
-				{windowMode !== "desc" && hasMore && (
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={loadingMore}
-						onClick={() => {
-							// Read the loaded page from here, not from its end (r8 m2).
-							setPaging(true);
-							pageStart.current = replies.length;
-							scroll.hold();
-							onMore?.();
-						}}
-						className="mx-5 my-2"
-					>
-						{t("ui.teamBridge.replies.more")}
-					</Button>
-				)}
-			</ScrollArea>
-			{readOnly ? (
-				<p className="px-5 pb-4 text-meta text-ink-dim">
-					{t("ui.teamBridge.read_only.composer")}
-				</p>
-			) : (
-				<div className="shrink-0 px-4 pb-4">
-					<TeamBridgeDictationFailure dictation={dictation} />
-					{scheduleResult === "success" && (
-						<output className="block pb-1 text-meta text-ink-muted">
-							{t("ui.teamBridge.schedule.success")}
-						</output>
-					)}
-					{scheduleResult === "failed" && !scheduleOpen && !held && (
-						<p role="alert" className="pb-1 text-meta text-danger">
-							{t("ui.teamBridge.schedule.failed")}
-						</p>
-					)}
-					{held && (
-						<TeamBridgeHeldAttempt
-							reasonId={reasonId}
-							busy={scheduling || !writable}
-							onRetry={
-								onSchedule
-									? () =>
-											void schedule(held.sendAt).catch(() =>
-												setScheduleResult("failed"),
-											)
-									: undefined
-							}
-							onDiscard={() => {
-								if (lock.current) return;
-								if (
-									scheduleScope &&
-									scheduleScope.attempts.get(scheduleScope.key)?.attempt !==
-										held
-								)
-									return;
-								setHeld(null);
-								scheduleScope?.attempts.delete(scheduleScope.key);
-								setScheduleResult(null);
-							}}
-						/>
-					)}
-					{onSchedule && refusal && !held && (
-						<p id={reasonId} className="pb-1 text-meta text-ink-muted">
-							{refusal}
-						</p>
-					)}
-					{failed && (
-						<p role="alert" className="pb-1 text-meta text-danger">
-							{t("ui.teamBridge.composer.error")}
-						</p>
-					)}
-					{/* A hub that cannot take images is already explained by the strip's
-					   unsupported note; this alert is only for error-marked chips (R2-02). */}
-					<MentionNotice mentions={mentions} />
-					{imagesBlocked && images.blocked && !images.unsupported && (
-						<p role="alert" className="pb-1 text-meta text-danger">
-							{t("ui.teamBridge.attachments.send_blocked")}
-						</p>
-					)}
-					<div
-						data-glass-region="composer"
-						data-bridge-composer="thread"
-						className="@container/reply rounded-md bg-elevated has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-solid"
-						{...(writable && !held && !scheduling
-							? attachmentPasteHandlers(images, files)
-							: {})}
-					>
-						<fieldset
-							disabled={Boolean(held) || scheduling}
-							className="min-w-0"
-						>
-							<TeamBridgeAttachmentStrip state={images} />
-						</fieldset>
-						<TeamBridgeFilesStrip state={files} />
-						<TeamBridgeVaultStrip
-							items={vaultItems.items}
-							onRemove={vaultItems.remove}
-							disabled={blocked}
-						/>
-						<MentionField
-							mentions={mentions}
-							fieldRef={replyField}
-							text={draft}
-						>
-							<textarea
-								ref={replyField}
-								rows={2}
-								aria-label={t("ui.teamBridge.replies.placeholder")}
-								placeholder={t("ui.teamBridge.replies.placeholder")}
-								value={draft}
-								disabled={!writable || scheduling || Boolean(held)}
-								aria-describedby={
-									held ? reasonId : dictation.busy ? undefined : hintId
-								}
-								onChange={(e) => {
-									setScheduleResult(null);
-									setDraft(e.target.value);
-									typing.onInput(e.target.value);
-								}}
-								/* Capture-phase: never collides with the mention binding's onBlur. */
-								onBlurCapture={typing.onBlur}
-								{...(dictation.busy
-									? {}
-									: mentions.bindField({
-											onKeyDown: (e) => {
-												if (
-													e.key === "Enter" &&
-													!e.shiftKey &&
-													!e.nativeEvent.isComposing &&
-													e.nativeEvent.keyCode !== 229
-												) {
-													e.preventDefault();
-													void submit();
-												}
-											},
-										}))}
-								className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm leading-[1.6] text-ink outline-none placeholder:text-ink-dim"
-							/>
-						</MentionField>
-						<div
-							data-composer-controls=""
-							className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1 px-1.5 pb-1.5"
-						>
-							{dictation.busy ? (
-								<TeamBridgeRecordingStrip dictation={dictation} />
-							) : (
-								<>
-									<span
-										id={hintId}
-										className="sr-only min-w-0 flex-1 text-meta-sm text-ink-dim [overflow-wrap:anywhere] @min-[20rem]/reply:not-sr-only @min-[20rem]/reply:ps-1.5"
-										title={t("ui.teamBridge.composer.hint")}
-									>
-										{t("ui.teamBridge.composer.hint")}
-									</span>
-									<TeamBridgeMicrophone
-										dictation={dictation}
-										recordingProbe={recordingProbe}
-										blocked={blocked}
-									/>
-									<TeamBridgeAttachButton
-										state={images}
-										files={files}
-										disabled={blocked}
-									/>
-									<TeamBridgeVaultSharePicker
-										context={{ tenantId, accountId }}
-										disabled={blocked}
-										atLimit={vaultItems.atLimit}
-										isStaged={vaultItems.has}
-										onSelectItem={(item) => {
-											vaultItems.add(item);
-										}}
-									/>
-									{onSchedule && (
-										<Button
-											ref={clock}
-											variant="ghost"
-											size="icon-sm"
-											className="shrink-0"
-											aria-label={t("ui.teamBridge.schedule.title")}
-											title={refusal ?? t("ui.teamBridge.schedule.title")}
-											aria-describedby={held || refusal ? reasonId : undefined}
-											disabled={!canSchedule}
-											onClick={() => setScheduleOpen(true)}
-										>
-											{scheduling ? (
-												<Spinner size="sm" />
-											) : (
-												<Clock aria-hidden="true" />
-											)}
-										</Button>
-									)}
-									<Button
-										size="icon-sm"
-										/* Ghost at rest, accent while sendable: the composer's rule
-								   (design round 1, D3; `team-bridge-composer.tsx`). */
-										variant={hasContent || sending ? "primary" : "ghost"}
-										className="shrink-0 rounded-sm"
-										disabled={
-											!hasContent || images.busy || files.busy || blocked
+						/* Capture-phase: never collides with the mention binding's onBlur. */
+						onBlurCapture={typing.onBlur}
+						{...(dictation.busy
+							? {}
+							: mentions.bindField({
+									onKeyDown: (e) => {
+										if (
+											e.key === "Enter" &&
+											!e.shiftKey &&
+											!e.nativeEvent.isComposing &&
+											e.nativeEvent.keyCode !== 229
+										) {
+											e.preventDefault();
+											void submit();
 										}
-										aria-label={t("ui.teamBridge.composer.send")}
-										onClick={() => void submit()}
-									>
-										{sending ? <Spinner size="sm" /> : <ArrowUp size={16} />}
-									</Button>
-								</>
+									},
+								}))}
+						className="relative block max-h-40 min-h-10 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body-sm leading-[1.6] text-ink outline-none placeholder:text-ink-dim"
+					/>
+				</MentionField>
+				<div
+					data-composer-controls=""
+					className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1 px-1.5 pb-1.5"
+				>
+					{dictation.busy ? (
+						<TeamBridgeRecordingStrip dictation={dictation} />
+					) : (
+						<>
+							<span
+								id={hintId}
+								className="sr-only min-w-0 flex-1 text-meta-sm text-ink-dim [overflow-wrap:anywhere] @min-[20rem]/reply:not-sr-only @min-[20rem]/reply:ps-1.5"
+								title={t("ui.teamBridge.composer.hint")}
+							>
+								{t("ui.teamBridge.composer.hint")}
+							</span>
+							<TeamBridgeMicrophone
+								dictation={dictation}
+								recordingProbe={recordingProbe}
+								blocked={blocked}
+							/>
+							<TeamBridgeAttachButton
+								state={images}
+								files={files}
+								disabled={blocked}
+							/>
+							<TeamBridgeVaultSharePicker
+								context={{ tenantId, accountId }}
+								disabled={blocked}
+								atLimit={vaultItems.atLimit}
+								isStaged={vaultItems.has}
+								onSelectItem={(item) => {
+									vaultItems.add(item);
+								}}
+							/>
+							{onSchedule && (
+								<Button
+									ref={clock}
+									variant="ghost"
+									size="icon-sm"
+									className="shrink-0"
+									aria-label={t("ui.teamBridge.schedule.title")}
+									title={refusal ?? t("ui.teamBridge.schedule.title")}
+									aria-describedby={held || refusal ? reasonId : undefined}
+									disabled={!canSchedule}
+									onClick={() => setScheduleOpen(true)}
+								>
+									{scheduling ? (
+										<Spinner size="sm" />
+									) : (
+										<Clock aria-hidden="true" />
+									)}
+								</Button>
 							)}
-						</div>
-					</div>
-					{onSchedule && writable && (
-						<TeamBridgeScheduleDialog
-							open={scheduleOpen}
-							onOpenChange={setScheduleOpen}
-							busy={scheduling}
-							returnFocus={canSchedule ? clock : replyField}
-							onSchedule={schedule}
-						/>
-					)}
-					{/* Who else is typing in THIS thread. Inside the pane's own bottom
-					    padding block, after the bar; it reserves one fixed line so a
-					    typer arriving or leaving never moves the composer. */}
-					{typingLineRootId !== null && (
-						<TeamBridgeTypingLine
-							rootId={typingLineRootId}
-							/* `ps-3.5`: this field's text inset, so the line starts under the caret. */
-							className="mt-1 ps-3.5"
-						/>
+							<Button
+								size="icon-sm"
+								/* Ghost at rest, accent while sendable: the composer's rule
+								   (design round 1, D3; `team-bridge-composer.tsx`). */
+								variant={hasContent || sending ? "primary" : "ghost"}
+								className="shrink-0 rounded-sm"
+								disabled={!hasContent || images.busy || files.busy || blocked}
+								aria-label={t("ui.teamBridge.composer.send")}
+								onClick={() => void submit()}
+							>
+								{sending ? <Spinner size="sm" /> : <ArrowUp size={16} />}
+							</Button>
+						</>
 					)}
 				</div>
+			</div>
+			{onSchedule && writable && (
+				<TeamBridgeScheduleDialog
+					open={scheduleOpen}
+					onOpenChange={setScheduleOpen}
+					busy={scheduling}
+					returnFocus={canSchedule ? clock : replyField}
+					onSchedule={schedule}
+				/>
 			)}
-		</TeamBridgeThreadReader>
+			{/* Who else is typing in THIS thread. Inside the pane's own bottom
+			    padding block, after the bar; it reserves one fixed line so a
+			    typer arriving or leaving never moves the composer. */}
+			{typingLineRootId !== null && (
+				<TeamBridgeTypingLine
+					rootId={typingLineRootId}
+					/* `ps-3.5`: this field's text inset, so the line starts under the caret. */
+					className="mt-1 ps-3.5"
+				/>
+			)}
+		</div>
 	);
-}
+});
 
 /** Query identity includes tenant, conversation AND root; a scope change cannot
  * reuse another thread's body. Infinite pages keep long threads readable; send
@@ -1089,14 +1152,18 @@ function TeamBridgeThreadPaneMount({
 	);
 	const scrollHostRef = useRef<HTMLDivElement>(null);
 	const pinnedGetterRef = useRef<(() => boolean) | null>(null);
-	const key = [
-		...teamBridgeKeys.all,
-		"replies",
-		accountId,
-		tenantId,
-		conversationId,
-		rootId,
-	] as const;
+	const key = useMemo(
+		() =>
+			[
+				...teamBridgeKeys.all,
+				"replies",
+				accountId,
+				tenantId,
+				conversationId,
+				rootId,
+			] as const,
+		[accountId, tenantId, conversationId, rootId],
+	);
 	const query = useThreadReplyWindow({
 		queryKey: key,
 		identity: { conversationId, rootId },
@@ -1169,6 +1236,59 @@ function TeamBridgeThreadPaneMount({
 			]);
 		},
 	});
+	const queryRef = useRef(query);
+	queryRef.current = query;
+	const onRetry = useCallback(() => {
+		void queryRef.current.refetch();
+	}, []);
+	const onMore = useCallback(() => {
+		void queryRef.current.fetchNextPage();
+	}, []);
+	const onLatest = useCallback(() => {
+		void queryRef.current.resetLatest();
+	}, []);
+	const sendMutate = send.mutateAsync;
+	const onSend = useCallback(
+		(
+			body: string,
+			clientRef: string,
+			attachmentIds?: readonly string[],
+			files?: readonly string[],
+			vaultItems?: readonly TeamBridgeVaultItemRef[],
+		) => sendMutate({ body, clientRef, attachmentIds, files, vaultItems }),
+		[sendMutate],
+	);
+	const onSchedule = useMemo<ThreadPaneProps["onSchedule"]>(
+		() =>
+			schedulingEnabled && accountId && tenantId && conversationId && rootId
+				? async ({ draft, sendAt, clientRef, attachmentIds }) => {
+						// Use the pane's captured target, never the channel draft or the
+						// currently selected conversation after an async boundary.
+						const receipt = await TeamBridgeApi.scheduledCreate({
+							expected_account_id: accountId,
+							tenant_id: tenantId,
+							conversation_id: conversationId,
+							thread_root_id: rootId,
+							client_ref: clientRef,
+							body: draft.trim(),
+							send_at: sendAt,
+							...(attachmentIds.length
+								? { attachment_ids: attachmentIds }
+								: {}),
+						});
+						if (
+							receipt.thread_root_id !== rootId ||
+							receipt.conversation_id !== conversationId ||
+							receipt.tenant_id !== tenantId
+						)
+							throw new Error("unconfirmed thread destination");
+						void client.invalidateQueries({
+							queryKey: ["team-bridge", "scheduled", accountId],
+						});
+					}
+				: undefined,
+		[schedulingEnabled, accountId, tenantId, conversationId, rootId, client],
+	);
 	// A permanent peek/page refusal must not keep painting the old root above its
 	// error panel; only the existing transient older-page retry keeps its window.
 	const rootForPane =
@@ -1192,42 +1312,12 @@ function TeamBridgeThreadPaneMount({
 			onMessagePerson={onMessagePerson}
 			onClose={onClose}
 			onRead={acknowledge}
-			onRetry={() => void query.refetch()}
+			onRetry={onRetry}
 			recordingProbe={recordingProbe}
 			scheduleScope={scheduleScope}
 			scheduleCurrent={owner.isCurrent}
-			onSchedule={
-				schedulingEnabled && accountId && tenantId && conversationId && rootId
-					? async ({ draft, sendAt, clientRef, attachmentIds }) => {
-							// Use the pane's captured target, never the channel draft or the
-							// currently selected conversation after an async boundary.
-							const receipt = await TeamBridgeApi.scheduledCreate({
-								expected_account_id: accountId,
-								tenant_id: tenantId,
-								conversation_id: conversationId,
-								thread_root_id: rootId,
-								client_ref: clientRef,
-								body: draft.trim(),
-								send_at: sendAt,
-								...(attachmentIds.length
-									? { attachment_ids: attachmentIds }
-									: {}),
-							});
-							if (
-								receipt.thread_root_id !== rootId ||
-								receipt.conversation_id !== conversationId ||
-								receipt.tenant_id !== tenantId
-							)
-								throw new Error("unconfirmed thread destination");
-							void client.invalidateQueries({
-								queryKey: ["team-bridge", "scheduled", accountId],
-							});
-						}
-					: undefined
-			}
-			onSend={(body, clientRef, attachmentIds, files, vaultItems) =>
-				send.mutateAsync({ body, clientRef, attachmentIds, files, vaultItems })
-			}
+			onSchedule={onSchedule}
+			onSend={onSend}
 			tenantId={tenantId}
 			conversationId={conversationId}
 			accountId={accountId}
@@ -1238,11 +1328,11 @@ function TeamBridgeThreadPaneMount({
 			typingLineRootId={typingEnabled ? rootId : null}
 			hasMore={query.hasNextPage}
 			loadingMore={query.isFetchingNextPage}
-			onMore={() => void query.fetchNextPage()}
+			onMore={onMore}
 			olderError={query.keepWindowOnError}
 			windowMode={query.mode}
 			latestPageAvailable={query.latestPageAvailable}
-			onLatest={() => void query.resetLatest()}
+			onLatest={onLatest}
 			scrollHostRef={scrollHostRef}
 			pinnedGetterRef={pinnedGetterRef}
 			reactionContext={reactionContext}

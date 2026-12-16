@@ -40,5 +40,9 @@
 	"ui.settings.speech.voice_lock.mic_input_level": "Nivel de entrada del micrófono",
 	"ui.settings.speech.voice_lock.test_result": "{verdict, select, matched {Coincide} ignored {Ignorado} other {Ignorado}} · Puntuación {score} (umbral {threshold}) · SNR {snr} dB",
 	"ui.settings.speech.voice_lock.save_voiceprint": "Guardar huella vocal",
-	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Cargando aviso de privacidad…} recording {Grabando… {seconds} s} recorded {Grabado ({seconds} s)} saving {Guardando huella vocal…} testing {Probando micrófono…} other {Listo}}"
+	"ui.settings.speech.voice_lock.modal_status": "{status, select, loading_consent {Cargando aviso de privacidad…} recording {Grabando… {seconds} s} recorded {Grabado ({seconds} s)} saving {Guardando huella vocal…} testing {Probando micrófono…} other {Listo}}",
+	"ui.settings.speech.voice_lock.add_computer_sample": "Añadir muestra de micrófono de Computer.app",
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": "Habla con naturalidad durante 5–8 segundos con el micrófono de Computer.app y selecciona Detener.",
+	"ui.settings.speech.voice_lock.computer_sample_permission": "Concede el permiso de Micrófono a Local Operator Computer en Ajustes del Sistema y vuelve a intentarlo.",
+	"ui.settings.speech.voice_lock.computer_sample_failed": "No se pudo grabar desde Local Operator Computer. Comprueba que la app complementaria esté en ejecución y vuelve a intentarlo."
 }

@@ -233,6 +233,22 @@ test("A1: a held arrival is released by a bounded timer, not only animationend",
 	}
 });
 
+/*
+ * The pane's root list passes either the literal `[root]` or the memoized
+ * `rootMessages` (PR #2516: a stable array, so the memoized list is not
+ * re-rendered on every composer keystroke). Either way it must be exactly the
+ * root row, keyed to its own `/root` stream and never animating.
+ */
+const A2_ROOT_LIST = String.raw`messages=\{(?:\[root\]|rootMessages)\}`;
+const A2_ROOT_MESSAGES_MEMO =
+	/const rootMessages = useMemo\(\s*\(\) => \(root \? \[root\] : null\),\s*\[root\],?\s*\)/;
+const A2_ROOT_LIST_KEY = new RegExp(
+	String.raw`${A2_ROOT_LIST}\s*[\s\S]{0,400}?arrivalKey=\{\`\$\{teamBridgeArrivalStreamKey\(tenantId, root\.conversation_id\)\}\/root\`\}`,
+);
+const A2_ROOT_LIST_INERT = new RegExp(
+	String.raw`${A2_ROOT_LIST}[\s\S]{0,600}?arrivalsEnabled=\{false\}`,
+);
+
 test("A2: the thread pane's root list is its own stream, and never animates", () => {
 	/*
 	 * SOURCE PIN, and the finding's actual reproduction: at the reviewed head the
@@ -245,14 +261,20 @@ test("A2: the thread pane's root list is its own stream, and never animates", ()
 		`${process.cwd()}/src/renderer/src/features/team-bridge/team-bridge-thread-pane.tsx`,
 		"utf8",
 	);
+	if (pane.includes("messages={rootMessages}"))
+		assert.match(
+			pane,
+			A2_ROOT_MESSAGES_MEMO,
+			"rootMessages must be the single root row, memoized on the root",
+		);
 	assert.match(
 		pane,
-		/messages=\{\[root\]\}\s*[\s\S]{0,400}?arrivalKey=\{`\$\{teamBridgeArrivalStreamKey\(tenantId, root\.conversation_id\)\}\/root`\}/,
+		A2_ROOT_LIST_KEY,
 		"the thread pane's root list must carry its own arrival key: without one it takes the timeline's, and closing the thread suspends the open timeline",
 	);
 	assert.match(
 		pane,
-		/messages=\{\[root\]\}[\s\S]{0,600}?arrivalsEnabled=\{false\}/,
+		A2_ROOT_LIST_INERT,
 		"the root is a single row and must never animate",
 	);
 });

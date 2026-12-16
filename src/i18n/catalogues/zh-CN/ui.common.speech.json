@@ -22,5 +22,8 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock暂时不可用，因此未插入未过滤的听写内容。可重试或检查Voice Lock设置。",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock无法验证此响应的说话人过滤结果。检查Voice Lock设置或更新Local Operator。",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock需要个人Radient登录。在“设置”中登录Radient，或切换Voice Lock模式。",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock需要已校准的语音档案。在“设置”→“语音播报”中校准你的声音。"
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock需要已校准的语音档案。在“设置”→“语音播报”中校准你的声音。",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock需要更新后的隐私同意。在“设置”→“语音播报”中查看并确认。",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "当前语音提供商或模型不支持Voice Lock。更新语音设置或切换Voice Lock模式。",
+	"ui.common.speech.voice_lock.open_settings": "Voice Lock设置"
 }

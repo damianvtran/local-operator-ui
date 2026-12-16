@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import {
+	LopSlotBackend,
 	PHRASES,
 	RELAY_MODEL,
 	SayRegistry,
@@ -281,8 +282,16 @@ test("a take's admission maps to a Q7 phrase; success, echo, cancel and close ar
 		"voice_off",
 	);
 	// The echo guard's drop is never answered: "That did not go through." heard
-	// back would be a take in its own right (QA round 1, Q4).
-	for (const code of ["echo", "cancelled", "closed"])
+	// back would be a take in its own right (QA round 1, Q4). Voice Lock silent
+	// drops (`voice_lock_filtered`, `voice_lock_insufficient_audio`) are silent
+	// too so background speakers or short blips never trigger spoken failure copy (D3).
+	for (const code of [
+		"echo",
+		"cancelled",
+		"closed",
+		"voice_lock_filtered",
+		"voice_lock_insufficient_audio",
+	])
 		assert.equal(phraseForOutcome({ ok: false, code }), null, code);
 	for (const code of ["failed", "no_window", "empty_transcript", undefined])
 		assert.equal(phraseForOutcome({ ok: false, code }), "failed", String(code));
@@ -293,6 +302,34 @@ test("a take's admission maps to a Q7 phrase; success, echo, cancel and close ar
 		{ code: "x" },
 	])
 		assert.ok(phraseForOutcome(outcome) in PHRASES);
+});
+
+test("D3: LopSlotBackend.settle stays silent for voice_lock_filtered and voice_lock_insufficient_audio", async () => {
+	const posted = [];
+	const spoken = [];
+	const backend = new LopSlotBackend({
+		post: (msg) => posted.push(msg),
+		onOutcome: (_taskId, outcome) => {
+			const phrase = phraseForOutcome(outcome);
+			if (phrase) spoken.push(phrase);
+		},
+	});
+	for (const code of ["voice_lock_filtered", "voice_lock_insufficient_audio"]) {
+		const taskId = `task-${code}`;
+		const pending = backend.submit({
+			id: taskId,
+			ownerId: "owner-1",
+			instruction: "background chatter",
+		});
+		assert.equal(backend.settle(taskId, { ok: false, code }), true);
+		await assert.rejects(pending, new RegExp(code));
+	}
+	assert.deepEqual(
+		spoken,
+		[],
+		"filtered and insufficient-audio outcomes must emit zero spoken phrases",
+	);
+	assert.equal(posted.length, 2);
 });
 
 test("a successful take sends no `speak` from the launcher", () => {
