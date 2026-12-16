@@ -311,6 +311,34 @@ const followup =
 	"Compare the regional breakdown before planning next quarter.\n\n";
 const example =
 	'```lop-ui\n{"type":"bar","title":"Literal example","data":[["North",7]]}\n```';
+const promptChoices = {
+	type: "actions",
+	title: "Plan the next workshop",
+	description: "Choose where to start. I’ll draft it here for you to review.",
+	items: [
+		{
+			label: "Turn the meeting notes into a short agenda for the whole group",
+			description:
+				"Set aside time for questions and highlight the decisions we need to make together.",
+			prompt: "Draft a workshop agenda from the meeting notes.",
+		},
+		{
+			label:
+				"Compare the proposed dates and find a time that works across time zones",
+			description:
+				"Show the trade-offs for each location and suggest two alternatives if there’s a conflict.",
+			prompt: "Compare the proposed workshop dates across time zones.",
+		},
+		{
+			label:
+				"Write a follow-up note for people who couldn’t attend the planning session",
+			description:
+				"Include the reading list, open questions and a link to the shared notes.",
+			prompt:
+				"Draft a workshop follow-up for anyone who missed the planning session.",
+		},
+	],
+};
 const aidaActions = {
 	type: "actions",
 	title: "Explore Local Operator",
@@ -420,6 +448,7 @@ const scenarios = {
 	partial: [sample, bar, followup],
 	settled: [sample, bar, followup, table],
 	legacy: [sample, example],
+	prompts: [promptChoices],
 	actions: [
 		"Here are a few quick places to explore as we get your workspace tailored.\n\n",
 		aidaActions,
@@ -816,21 +845,82 @@ export const SharesLight: Story = {
 export const SharesNarrow: Story = {
 	args: { ...SharesDark.args, width: 360 },
 };
+// Measure inside the real Markdown flow: an isolated component misses both
+// the prose heading margins and the chart-sized gap after a paragraph.
+const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
+	const section = canvasElement.querySelector<HTMLElement>(
+		".lo-markdown > section[data-lo-inline-ui]",
+	);
+	const title = section?.querySelector("h3");
+	const helper = title?.nextElementSibling;
+	if (!section || !title || !helper)
+		throw new Error("Missing interactive header");
+	const box = section.getBoundingClientRect();
+	const heading = title.getBoundingClientRect();
+	const description = helper.getBoundingClientRect();
+	const previous = section.previousElementSibling;
+	const style = getComputedStyle(section);
+	const inset =
+		Number.parseFloat(style.paddingTop) +
+		Number.parseFloat(style.borderTopWidth);
+	if (
+		(previous && box.top - previous.getBoundingClientRect().bottom !== 12) ||
+		(!previous && style.marginBlockStart !== "0px") ||
+		style.marginBlockEnd !== "0px" ||
+		heading.top - box.top !== inset ||
+		description.top - heading.bottom !== 4
+	)
+		throw new Error("Unexpected prose spacing around the interactive header");
+	if (args.scenario === "preferences") return;
+
+	const rows = section.querySelectorAll("button");
+	const viewport = section
+		.closest("[data-lo-canonical-transcript]")
+		?.getBoundingClientRect();
+	const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
+	if (!viewport || rows.length !== choices.items.length || inset !== 0)
+		throw new Error("Expected unframed action rows");
+	let top = description.bottom + 8;
+	for (const row of rows) {
+		const rect = row.getBoundingClientRect();
+		const text = row.querySelector("span")?.getBoundingClientRect();
+		if (
+			rect.top !== top ||
+			rect.width < box.width ||
+			rect.left < viewport.left ||
+			rect.right > viewport.right ||
+			row.scrollWidth > row.clientWidth ||
+			row.scrollHeight > row.clientHeight ||
+			(style.direction === "rtl"
+				? text?.right !== heading.right
+				: text?.left !== heading.left)
+		)
+			throw new Error(`Misaligned or clipped action: ${row.textContent}`);
+		top = rect.bottom;
+	}
+};
+
 export const ActionsDark: Story = {
-	args: { scenario: "actions", theme: "localOperatorDark", glass: "on" },
+	args: { scenario: "prompts", theme: "localOperatorDark", glass: "on" },
+	play: measureInteractive,
 };
 export const ActionsLight: Story = {
 	args: { scenario: "actions", theme: "localOperatorLight", glass: "off" },
+	play: measureInteractive,
 };
 export const ActionsNarrow: Story = {
-	args: { ...ActionsDark.args, width: 360 },
+	args: { ...ActionsDark.args, width: 172 },
+	play: measureInteractive,
 };
 export const PreferencesDark: Story = {
 	args: { scenario: "preferences", theme: "localOperatorDark", glass: "on" },
+	play: measureInteractive,
 };
 export const PreferencesLight: Story = {
 	args: { scenario: "preferences", theme: "localOperatorLight", glass: "off" },
+	play: measureInteractive,
 };
 export const PreferencesNarrow: Story = {
 	args: { ...PreferencesDark.args, width: 360 },
+	play: measureInteractive,
 };

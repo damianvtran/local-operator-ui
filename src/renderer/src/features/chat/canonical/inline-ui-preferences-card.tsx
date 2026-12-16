@@ -145,19 +145,19 @@ export function InlinePreferencesCard({ value }: { value: InlinePreferences }) {
 			data-inline-preferences-state={submitted ? "sent" : "editing"}
 			data-glass-panel="subtle"
 			className={cn(
-				"my-1 min-w-0 rounded-xl border border-hairline bg-surface p-4 text-start",
+				"min-w-0 rounded-xl border border-hairline bg-surface p-3 text-start",
 			)}
 		>
 			<div className={cn("mb-3 flex items-start justify-between gap-3")}>
 				<div className={cn("flex min-w-0 flex-col gap-1")}>
 					<h3
 						id={titleId}
-						className={cn("wrap-anywhere text-body-sm font-semibold text-ink")}
+						className={cn("wrap-anywhere text-heading font-semibold text-ink")}
 					>
 						{value.title}
 					</h3>
 					{value.description ? (
-						<p className={cn("wrap-anywhere text-meta text-ink-muted")}>
+						<p className={cn("wrap-anywhere text-body-sm text-ink-muted")}>
 							{value.description}
 						</p>
 					) : null}

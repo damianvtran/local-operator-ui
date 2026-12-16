@@ -1,72 +1,24 @@
 /**
  * Inline interactive `actions` generative UI card.
  *
- * Renders an elevated card with a 1–2 column responsive grid of tactile action
- * tiles that either navigate directly into an allowlisted section of Local
- * Operator, open a Settings dialog panel without leaving the conversation, or
- * send a suggested follow-up reply into the active chat.
+ * Keep choices in reading order on the answer's own ground. A single trailing
+ * glyph distinguishes sending a reply from opening Settings or navigating.
  */
 
 import { openSettings } from "@features/settings/settings-dialog-store";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import {
-	ArrowRight,
-	ArrowUpRight,
-	Bell,
-	BookOpen,
-	Bot,
-	CalendarClock,
-	Check,
-	CornerDownLeft,
-	Download,
-	FileText,
-	FolderKanban,
-	Globe,
-	Keyboard,
-	type LucideIcon,
-	MessagesSquare,
-	Mic,
-	Palette,
-	Plug,
-	ShieldCheck,
-	SlidersHorizontal,
-	Sparkles,
-	Store,
-	UserCircle,
-} from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, CornerDownLeft } from "lucide-react";
 import { useCallback, useId, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
+import { ACTIVITY_ROW_MEASURE } from "../components/trace/intent-shimmer";
 import { useInlineUiContext } from "./inline-ui-context";
 import {
 	type InlineActionItem,
-	type InlineActionTarget,
 	type InlineActions,
 	resolveInlineActionTarget,
 } from "./inline-ui-parts";
-
-const TARGET_ICONS: Readonly<Record<InlineActionTarget, LucideIcon>> = {
-	agents: Bot,
-	"agent-hub": Store,
-	schedules: CalendarClock,
-	projects: FolderKanban,
-	browser: Globe,
-	library: BookOpen,
-	notifications: Bell,
-	"team-bridge": MessagesSquare,
-	"settings:general": SlidersHorizontal,
-	"settings:models": Sparkles,
-	"settings:integrations": Plug,
-	"settings:imports": Download,
-	"settings:instructions": FileText,
-	"settings:notifications": Bell,
-	"settings:appearance": Palette,
-	"settings:voice": Mic,
-	"settings:shortcuts": Keyboard,
-	"settings:account": UserCircle,
-	"settings:privacy": ShieldCheck,
-};
 
 function RouterBackedActionsCard({ value }: { value: InlineActions }) {
 	const navigate = useNavigate();
@@ -143,30 +95,26 @@ function InlineActionsCardInner({
 		<section
 			aria-labelledby={titleId}
 			data-lo-inline-ui="actions"
-			data-glass-panel="subtle"
-			className={cn(
-				"@container my-1 min-w-0 rounded-xl border border-hairline bg-surface p-4 text-start",
-			)}
+			className={cn("flex min-w-0 flex-col gap-2 text-start")}
 		>
-			<div className={cn("mb-3 flex flex-col gap-1")}>
+			<div className={cn("flex min-w-0 flex-col gap-1")}>
 				<h3
 					id={titleId}
-					className={cn("wrap-anywhere text-body-sm font-semibold text-ink")}
+					className={cn("wrap-anywhere text-heading font-semibold text-ink")}
 				>
 					{value.title}
 				</h3>
 				{value.description ? (
-					<p className={cn("wrap-anywhere text-meta text-ink-muted")}>
+					<p
+						className={cn(
+							"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
+						)}
+					>
 						{value.description}
 					</p>
 				) : null}
 			</div>
-			<div
-				className={cn(
-					"grid grid-cols-1 gap-2",
-					value.items.length > 1 && "@[460px]:grid-cols-2",
-				)}
-			>
+			<div className={cn("flex min-w-0 flex-col")}>
 				{value.items.map((item, index) => {
 					const isPrompt = item.prompt !== undefined;
 					const isSettings = Boolean(item.target?.startsWith("settings:"));
@@ -181,7 +129,6 @@ function InlineActionsCardInner({
 						isSent ||
 						(isPrompt && sendingIndex !== null);
 					const disabledResting = disabled && !isSent;
-					const Icon = item.target ? TARGET_ICONS[item.target] : Sparkles;
 					const AffordanceIcon = isSent
 						? Check
 						: isPrompt
@@ -195,6 +142,7 @@ function InlineActionsCardInner({
 							key={`${index}-${item.label}`}
 							type="button"
 							disabled={disabled}
+							aria-busy={isSending || undefined}
 							title={
 								promptUnavailable || routeUnavailable
 									? t("ui.chat.canonical.inline_ui.actions.send_unavailable")
@@ -207,40 +155,22 @@ function InlineActionsCardInner({
 							data-inline-action-sent={isSent ? "true" : undefined}
 							onClick={() => void handleItemClick(item, index)}
 							className={cn(
-								"group flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 text-start transition-colors",
-								"focus-visible:outline-2 focus-visible:outline-accent",
-								isSent
-									? "cursor-default border-accent bg-accent-wash"
-									: disabledResting
-										? "cursor-default border-hairline bg-sunken text-ink-disabled"
-										: "cursor-pointer border-control bg-canvas hover:border-ink-dim hover:bg-elevated active:bg-sunken",
+								ACTIVITY_ROW_MEASURE,
+								"group flex min-h-11 min-w-0 items-start gap-3 rounded-sm py-2 text-start text-body-sm leading-[1.6]",
+								"focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2!",
+								disabled
+									? "cursor-default"
+									: "cursor-pointer hover:bg-row-hover-surface active:bg-sunken",
+								disabledResting ? "text-ink-disabled" : "text-ink",
 							)}
 						>
-							<Icon
-								aria-hidden="true"
-								className={cn(
-									"mt-0.5 size-4 shrink-0 transition-colors",
-									isSent
-										? "text-accent"
-										: disabledResting
-											? "text-ink-disabled"
-											: "text-ink-muted group-hover:text-ink",
-								)}
-							/>
-							<span className={cn("min-w-0 flex-1")}>
-								<span
-									className={cn(
-										"block wrap-anywhere text-body-sm font-medium",
-										disabledResting ? "text-ink-disabled" : "text-ink",
-									)}
-								>
-									{item.label}
-								</span>
+							<span className={cn("min-w-0 flex-1 wrap-anywhere")}>
+								<span className={cn("block font-medium")}>{item.label}</span>
 								{item.description ? (
 									<span
 										className={cn(
-											"mt-0.5 line-clamp-2 block wrap-anywhere text-meta",
-											disabledResting ? "text-ink-disabled" : "text-ink-muted",
+											"mt-1 block",
+											!disabledResting && "text-ink-muted",
 										)}
 									>
 										{item.description}
@@ -259,13 +189,12 @@ function InlineActionsCardInner({
 							<AffordanceIcon
 								aria-hidden="true"
 								className={cn(
-									"mt-1 size-3.5 shrink-0 transition-colors",
+									"mt-0.5 size-4 shrink-0",
 									!isSent && "rtl:scale-x-[-1]",
 									isSent
 										? "text-accent"
-										: disabledResting
-											? "text-ink-disabled"
-											: "text-ink-dim group-hover:text-ink",
+										: !disabledResting &&
+												"text-ink-muted group-hover:text-ink group-focus-visible:text-ink",
 									isSending && "animate-pulse motion-reduce:animate-none",
 								)}
 							/>
@@ -274,7 +203,10 @@ function InlineActionsCardInner({
 				})}
 			</div>
 			{sendError ? (
-				<p role="alert" className={cn("mt-3 text-meta text-danger")}>
+				<p
+					role="alert"
+					className={cn("wrap-anywhere text-body-sm text-danger")}
+				>
 					{sendError}
 				</p>
 			) : null}
