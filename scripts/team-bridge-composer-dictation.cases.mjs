@@ -111,6 +111,7 @@ const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
  export {TeamBridgeThreadPaneView} from "./src/renderer/src/features/team-bridge/team-bridge-thread-pane";
+ export {AudioRecordingIndicator} from "./src/renderer/src/features/chat/components/audio-recording-indicator";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
  export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
  export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
@@ -940,13 +941,63 @@ test("live waveform mounts only while recording (absent in idle, preparing, and 
 	}
 });
 
+const tallest = (bars) => bars.reduce((a, b) => (a.h > b.h ? a : b));
+
+// At Retina 120Hz the chat lane travels exactly one device pixel per
+// refresh. Exercise every possible onset phase, not just a happy tick.
+const checkChatPan = async (stream, frame) => {
+	container = document.createElement("div");
+	document.body.appendChild(container);
+	root = createRoot(container);
+	await act(async () => {
+		root.render(
+			React.createElement(m.AudioRecordingIndicator, {
+				isRecording: true,
+				stream,
+			}),
+		);
+	});
+	const idle = frame(0, 0);
+	assert.ok(idle.every((bar) => bar.h === 2));
+	assert.equal(frame(1000 / 120, 0), idle, "no idle refresh churn");
+	assert.deepEqual(frame(77, 0), idle, "silent ticks leave the grid still");
+	for (let phase = 0; phase < 8; phase++) {
+		// Expire the previous burst between trials without replaying ticks.
+		const start = (phase + 1) * 30_000;
+		let onset;
+		for (let i = phase; i <= phase + 16; i++) {
+			const bars = frame(start + (1000 * i) / 120, i === phase ? 0.35 : 0);
+			const peak = tallest(bars);
+			onset ??= peak;
+			assert.ok(peak.h > 8 && !peak.ink.includes("30%"), "immediate attack");
+			assert.equal(peak.h, onset.h, "a committed peak never morphs");
+			assert.equal(peak.ink, onset.ink);
+			assert.equal(peak.x, 896 - i / 2, "no repeated step or jump on handoff");
+			assert.equal(bars.filter((bar) => bar.h === peak.h).length, 1, "no echo");
+			assert.ok(
+				bars[0].x <= 3 && bars.at(-1).x >= 895,
+				"neither edge has a missing slot",
+			);
+			assert.ok(
+				bars.every((bar, j) => bar.w === 2 && bar.x === bars[0].x + 4 * j),
+				"one shared phase across the 898px lane",
+			);
+		}
+	}
+};
+
 // Cover three refresh rates on the same mounts that own stream teardown.
 for (const [exitPath, hz] of [
 	["cancel", 30],
 	["confirm", 60],
 	["unmount", 120],
+	["chat", 120],
 ]) {
-	test(`waveform borrows the recorder's single stream, reacts to speech RMS at ${hz} Hz, and cleans up on ${exitPath}`, async () => {
+	const chat = exitPath === "chat";
+	const name = chat
+		? "chat waveform pans a rigid 898px strip at 120 Hz"
+		: `waveform borrows the recorder's single stream, reacts to speech RMS at ${hz} Hz, and cleans up on ${exitPath}`;
+	test(name, async () => {
 		const canvasProto = dom.window.HTMLCanvasElement.prototype;
 		const originalGetContext = canvasProto.getContext;
 		const originalGetRect = canvasProto.getBoundingClientRect;
@@ -975,8 +1026,12 @@ for (const [exitPath, hz] of [
 		const drawnFrames = [];
 		let currentFrame = null;
 
-		let width = 320;
-		canvasProto.getBoundingClientRect = () => ({ width, height: 24 });
+		let width = chat ? 898 : 320;
+		dom.window.devicePixelRatio = hz === 120 ? 2 : 1;
+		canvasProto.getBoundingClientRect = () => ({
+			width,
+			height: chat ? 36 : 24,
+		});
 		canvasProto.getContext = () => {
 			let segments;
 			let fromX;
@@ -995,13 +1050,14 @@ for (const [exitPath, hz] of [
 					fromY = y;
 				},
 				lineTo(x, y) {
-					segments.push({ dx: x - fromX, dy: y - fromY });
+					segments.push({ x: (fromX + x) / 2, dx: x - fromX, dy: y - fromY });
 				},
 				stroke() {
 					// Round caps extend half a line width past each endpoint.
 					assert.equal(ctx.lineCap, "round");
-					for (const { dx, dy } of segments) {
+					for (const { x, dx, dy } of segments) {
 						currentFrame.push({
+							x,
 							w: dx + ctx.lineWidth,
 							h: dy + ctx.lineWidth,
 							ink: ctx.strokeStyle,
@@ -1041,7 +1097,8 @@ for (const [exitPath, hz] of [
 		globalThis.cancelAnimationFrame = (id) => {
 			pendingRafs.delete(id);
 		};
-		const frame = (time) => {
+		const frame = (time, amplitude = sampleAmplitude) => {
+			sampleAmplitude = amplitude;
 			const callbacks = [...pendingRafs.values()];
 			pendingRafs.clear();
 			for (const cb of callbacks) cb(time);
@@ -1049,6 +1106,37 @@ for (const [exitPath, hz] of [
 		};
 
 		try {
+			if (chat) {
+				await checkChatPan(stream, frame);
+				width = 1201;
+				dom.window.devicePixelRatio = 1.25;
+				const anchor = tallest(frame(300_000, 0.35));
+				// A fractional pitch and zoom mustn't change a peak's pixel
+				// coverage. Even faster displays still get a paint every refresh.
+				const count = drawnFrames.length;
+				for (let i = 1; i <= 144; i++) {
+					const peak = tallest(frame(300_000 + (1000 * i) / 144, 0));
+					assert.equal(peak.h, anchor.h);
+					const pixels = (anchor.x - peak.x) * 1.25;
+					assert.ok(
+						Math.abs(pixels - Math.round(pixels)) < 1e-9,
+						"whole-pixel translation",
+					);
+					const expected = (i * 15 * width * 1.25) / (144 * 300);
+					assert.ok(Math.abs(pixels - expected) <= 1, "no drift past capacity");
+				}
+				assert.equal(drawnFrames.length - count, 144);
+				await act(async () => root.unmount());
+				root = undefined;
+				assert.equal(pendingRafs.size, 0);
+				assert.equal(audioContextCloses, 1);
+				assert.deepEqual(
+					stopped,
+					[],
+					"a meter never stops the borrowed stream",
+				);
+				return;
+			}
 			await mount({ kind: "text", text: "Live waveform verified." });
 			Object.defineProperty(navigator, "mediaDevices", {
 				configurable: true,
@@ -1101,7 +1189,11 @@ for (const [exitPath, hz] of [
 			// very frame, then survive silence long enough to enter the history.
 			sampleAmplitude = 0.35;
 			const speechFrame = frame(1000 / hz);
-			const newestBar = speechFrame.at(-1);
+			const newestBar = tallest(speechFrame);
+			assert.ok(
+				newestBar.x + newestBar.w / 2 <= width && newestBar.x >= width - 7.5,
+				"live attack is inside the right edge",
+			);
 			assert.ok(
 				newestBar.h > 8 && newestBar.h <= 22 && newestBar.w === 3,
 				`speech RMS must raise the newest bar visibly within [2, 22], got ${newestBar.h}`,
@@ -1116,43 +1208,61 @@ for (const [exitPath, hz] of [
 				"older silence stays on the left while speech enters on the right",
 			);
 			sampleAmplitude = 0;
-			assert.equal(frame(50).at(-1).h, newestBar.h, "peak held in its slot");
-			const moving = frame(100).at(-2).h;
-			assert.ok(
-				moving > 2 && moving < newestBar.h,
-				"history moves between ticks",
-			);
-
-			const peakIndex = (bars) => {
-				const heights = bars.map((bar) => bar.h);
-				return heights.indexOf(Math.max(...heights));
-			};
-			for (let i = 1; i <= hz / 10; i++) frame(100 + (1000 * i) / hz);
-			const first = drawnFrames.at(-1);
-			assert.equal(first[peakIndex(first)].h, newestBar.h);
-			const previousDraws = drawnFrames.length;
-			let lastDraw = 0;
+			assert.equal(tallest(frame(50)).h, newestBar.h, "peak held in its slot");
+			const first = tallest(frame(200 / 3));
+			let previous = first;
+			const dpr = dom.window.devicePixelRatio;
 			for (let i = 1; i <= hz; i++) {
-				// A refresh just shy of a 60 Hz boundary mustn't lose a step.
 				const jitter = i < hz && i % 4 === 2 ? -0.5 : 0;
+				const elapsed = (1000 * i) / hz + jitter;
 				const count = drawnFrames.length;
-				frame(200 + (1000 * i) / hz + jitter);
-				if (drawnFrames.length > count) lastDraw = i;
-				assert.ok(i - lastDraw < Math.ceil(hz / 60), "smooth history cadence");
-			}
-			if (hz === 120) {
-				assert.ok(
-					drawnFrames.length - previousDraws < hz,
-					"skip redundant refreshes",
+				const bars = frame(200 / 3 + elapsed);
+				assert.equal(
+					drawnFrames.length,
+					count + 1,
+					"one paint per moving refresh",
 				);
+				const peak = tallest(bars);
+				assert.equal(
+					peak.h,
+					newestBar.h,
+					"committed peak must not morph in transit",
+				);
+				assert.equal(peak.ink, newestBar.ink);
+				assert.ok(peak.x < previous.x, "peak advances even across a tick");
+				const expected = first.x - (15 * 5 * elapsed) / 1000;
+				assert.ok(
+					Math.abs(peak.x - expected) * dpr <= 0.5 + Number.EPSILON * width,
+					"motion follows elapsed time to the nearest device pixel",
+				);
+				previous = peak;
 			}
-			const later = drawnFrames.at(-1);
+			assert.equal(first.x - previous.x, 15 * 5, "15 slots per second");
+
+			// After a stall only the older history is active. A pane can hide
+			// that history without expiring it from the rolling buffer.
+			const resumed = tallest(frame(3200));
+			assert.equal(resumed.h, newestBar.h);
+			assert.ok(tallest(frame(3220)).x < resumed.x, "pan through a pause");
+			width = 150;
+			const quiet = frame(3300);
+			assert.ok(quiet.every((bar) => bar.h === 2));
 			assert.equal(
-				peakIndex(first) - peakIndex(later),
-				15,
-				"15 slots per second",
+				frame(3310),
+				quiet,
+				"no sub-tick paints for an invisible tail",
 			);
-			assert.equal(later[peakIndex(later)].h, newestBar.h);
+			assert.deepEqual(
+				frame(3350),
+				quiet,
+				"no shimmer on silent history ticks",
+			);
+			width = 320;
+			assert.equal(
+				tallest(frame(3400)).h,
+				newestBar.h,
+				"resize restores history",
+			);
 
 			const draws = drawnFrames.length;
 			assert.ok(
@@ -1170,6 +1280,11 @@ for (const [exitPath, hz] of [
 			assert.equal(container.querySelector("canvas").width, 300);
 			assert.equal(resized.at(-1).h, newestBar.h);
 			sampleAmplitude = 0;
+			assert.equal(
+				frame(60_050),
+				resized,
+				"no sub-tick travel under reduced motion",
+			);
 			assert.equal(
 				frame(60_100).at(-2).h,
 				newestBar.h,

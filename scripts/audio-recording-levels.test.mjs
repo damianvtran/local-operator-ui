@@ -234,6 +234,8 @@ test("dictation keeps slim, evenly spaced bars from a narrow field to a full can
 		[180, 45],
 		[898, 224], // Reported lane: 120 fixed bars used to stretch to 4.49px each.
 		[1200, 300],
+		[1201, 300], // Crossing capacity shouldn't lose 60 bars at once.
+		[1499.5, 300],
 	]) {
 		const layout = computeWaveformBarLayout({
 			...DICTATION_WAVEFORM_LAYOUT,
@@ -243,8 +245,9 @@ test("dictation keeps slim, evenly spaced bars from a narrow field to a full can
 		});
 		assert.ok(layout);
 		assert.equal(layout.visibleCount, count);
-		assert.equal(layout.barWidth, width / count / 2);
-		assert.equal(layout.barSpacing, layout.barWidth);
+		assert.equal(layout.slotWidth, Math.max(4, width / 300));
+		assert.equal(layout.barWidth, 2);
+		assert.equal(layout.barSpacing, layout.slotWidth - 2);
 		assert.equal(layout.radius, layout.barWidth / 2);
 	}
 });
@@ -313,6 +316,7 @@ test("responsive bar layout scales cleanly from ultra-narrow to wide panes", () 
 	assert.ok(wide);
 	assert.equal(wide.visibleCount, 240);
 	assert.equal(wide.slotWidth, 1500 / 240);
+	assert.equal(wide.barWidth, 3);
 
 	// Without a pitch, the fixed count still takes precedence over lane width.
 	const fixed = computeWaveformBarLayout({
