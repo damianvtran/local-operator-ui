@@ -1728,4 +1728,10 @@ impl ComputerBackend for WindowsBackend {
     fn is_secure_input_active(&self) -> bool {
         is_secure_desktop_active()
     }
+
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        crate::cursor::create_default_cursor_controller()
+    }
 }

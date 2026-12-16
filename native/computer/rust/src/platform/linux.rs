@@ -1363,4 +1363,10 @@ impl ComputerBackend for LinuxBackend {
         }
         false
     }
+
+    fn create_cursor_overlay_controller(
+        &self,
+    ) -> Arc<dyn crate::cursor::CursorOverlayController> {
+        crate::cursor::create_default_cursor_controller()
+    }
 }

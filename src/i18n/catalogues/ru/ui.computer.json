@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "Одобрить и настроить разрешения",
+	"ui.computer.permissions.approve_only": "Одобрить",
+	"ui.computer.permissions.card_title_default": "Разрешения Local Operator Computer",
+	"ui.computer.permissions.card_title_for_app": "Разрешить Local Operator Computer в {target}",
+	"ui.computer.permissions.error_generic": "Сейчас не удалось одобрить разрешения.",
+	"ui.computer.permissions.error_hard_denied": "Доступ к этому системному приложению или приложению для учётных данных заблокирован в целях безопасности.",
+	"ui.computer.permissions.name.accessibility": "Универсальный доступ",
+	"ui.computer.permissions.name.input": "Мониторинг ввода",
+	"ui.computer.permissions.name.microphone": "Микрофон",
+	"ui.computer.permissions.name.screen_recording": "Запись экрана",
+	"ui.computer.permissions.ready_message": "Готово — Local Operator Computer включён",
+	"ui.computer.permissions.reopen_guide": "Снова открыть инструкцию по настройке",
+	"ui.computer.permissions.status_granted": "Предоставлено",
+	"ui.computer.permissions.status_missing": "Требуется",
+	"ui.computer.permissions.status_waiting": "Ожидание",
+	"ui.computer.permissions.subtitle_needs_setup": "Предоставьте разрешения ОС, чтобы Local Operator Computer мог наблюдать и действовать от вашего имени.",
+	"ui.computer.permissions.waiting_drag": "Перетащите Local Operator Computer в «Системные настройки», чтобы включить «{permission}»…"
+}

@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "Approve & Set Up Permissions",
+	"ui.computer.permissions.approve_only": "Approve",
+	"ui.computer.permissions.card_title_default": "Local Operator Computer permissions",
+	"ui.computer.permissions.card_title_for_app": "Allow Local Operator Computer in {target}",
+	"ui.computer.permissions.error_generic": "Could not approve permissions right now.",
+	"ui.computer.permissions.error_hard_denied": "Access to this system or credential app is blocked for safety.",
+	"ui.computer.permissions.name.accessibility": "Accessibility",
+	"ui.computer.permissions.name.input": "Input Monitoring",
+	"ui.computer.permissions.name.microphone": "Microphone",
+	"ui.computer.permissions.name.screen_recording": "Screen Recording",
+	"ui.computer.permissions.ready_message": "Ready — Local Operator Computer is enabled",
+	"ui.computer.permissions.reopen_guide": "Re-open Settings Guide",
+	"ui.computer.permissions.status_granted": "Granted",
+	"ui.computer.permissions.status_missing": "Needed",
+	"ui.computer.permissions.status_waiting": "Waiting",
+	"ui.computer.permissions.subtitle_needs_setup": "Grant OS permissions so Local Operator Computer can observe and act on your behalf.",
+	"ui.computer.permissions.waiting_drag": "Drag Local Operator Computer into System Settings to enable {permission}…"
+}

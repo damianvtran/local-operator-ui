@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "स्वीकृति दें और अनुमतियाँ सेटअप करें",
+	"ui.computer.permissions.approve_only": "स्वीकृति दें",
+	"ui.computer.permissions.card_title_default": "Local Operator Computer की अनुमतियाँ",
+	"ui.computer.permissions.card_title_for_app": "{target} में Local Operator Computer को अनुमति दें",
+	"ui.computer.permissions.error_generic": "अभी अनुमतियों को स्वीकृति नहीं दी जा सकी।",
+	"ui.computer.permissions.error_hard_denied": "सुरक्षा के लिए इस सिस्टम या क्रेडेंशियल ऐप का ऐक्सेस ब्लॉक किया गया है।",
+	"ui.computer.permissions.name.accessibility": "ऐक्सेसिबिलिटी",
+	"ui.computer.permissions.name.input": "इनपुट मॉनिटरिंग",
+	"ui.computer.permissions.name.microphone": "माइक्रोफ़ोन",
+	"ui.computer.permissions.name.screen_recording": "स्क्रीन रिकॉर्डिंग",
+	"ui.computer.permissions.ready_message": "तैयार — Local Operator Computer चालू है",
+	"ui.computer.permissions.reopen_guide": "सेटिंग्स गाइड फिर से खोलें",
+	"ui.computer.permissions.status_granted": "अनुमति दी गई",
+	"ui.computer.permissions.status_missing": "ज़रूरी",
+	"ui.computer.permissions.status_waiting": "इंतज़ार में",
+	"ui.computer.permissions.subtitle_needs_setup": "OS अनुमतियाँ दें ताकि Local Operator Computer आपकी ओर से देख और काम कर सके।",
+	"ui.computer.permissions.waiting_drag": "{permission} चालू करने के लिए Local Operator Computer को सिस्टम सेटिंग्ज़ में खींचें…"
+}

@@ -18,6 +18,9 @@ public final class InputEngine: @unchecked Sendable {
     private let axEngine: AccessibilityEngine
     private let captureEngine: ScreenCaptureEngine
     private let physicalMonitor: PhysicalInputMonitor
+    private let cursorOverlay: AgentCursorOverlay?
+    private let cursorPointLock = NSLock()
+    private var lastCursorPoint: CGPoint?
 
     /// Canonical key -> macOS virtual key code table.
     /// Explicitly rejects `cmd`/`command` (callers must use `meta`).
@@ -101,13 +104,15 @@ public final class InputEngine: @unchecked Sendable {
         leaseManager: LeaseManager,
         axEngine: AccessibilityEngine,
         captureEngine: ScreenCaptureEngine,
-        physicalMonitor: PhysicalInputMonitor
+        physicalMonitor: PhysicalInputMonitor,
+        cursorOverlay: AgentCursorOverlay? = nil
     ) {
         self.policy = policy
         self.leaseManager = leaseManager
         self.axEngine = axEngine
         self.captureEngine = captureEngine
         self.physicalMonitor = physicalMonitor
+        self.cursorOverlay = cursorOverlay
     }
 
     /// Read-only Input / Accessibility synthesis capability check.
@@ -336,6 +341,7 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
+            recordAndShowCursor(mode: .click, at: desktopPt)
             try performClick(at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
@@ -347,6 +353,7 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
+            recordAndShowCursor(mode: .doubleClick, at: desktopPt)
             try performClick(at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
 
         case let .drag(observationId, frameId, startX, startY, endX, endY, button, durationMs, modifiers):
@@ -383,15 +390,18 @@ public final class InputEngine: @unchecked Sendable {
                 expectedTarget: requestedTarget ?? lease.target
             )
             resolvedPoint = nativePt
+            recordAndShowCursor(mode: .scroll, at: desktopPt)
             try performScroll(at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
 
         case let .type(_, text):
+            showTypingCursor(target: lease.target)
             try await performType(lease: lease, text: text)
 
         case let .key(_, keys):
             try performKeyChord(keys: keys)
 
         case let .pasteText(_, text, keys, _):
+            showTypingCursor(target: lease.target)
             try await performPasteText(lease: lease, text: text, keys: keys)
 
         case let .wait(_, durationMs):
@@ -399,6 +409,15 @@ public final class InputEngine: @unchecked Sendable {
 
         case let .axAction(_, ref, axOp, value):
             targetRef = ref
+            if let center = axEngine.cachedElementCenter(target: lease.target, ref: ref) {
+                let cursorMode: CursorMode
+                switch axOp {
+                case .press, .showMenu: cursorMode = .click
+                case .setValue: cursorMode = .typing
+                case .focus, .raise: cursorMode = .pointer
+                }
+                recordAndShowCursor(mode: cursorMode, at: center)
+            }
             try axEngine.performAXAction(target: lease.target, ref: ref, operation: axOp, value: value)
 
         case let .waitUntil(_, until, match, timeoutMs):
@@ -572,6 +591,7 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         physicalMonitor.noteSyntheticPointerTarget(start)
+        recordAndShowCursor(mode: .dragOpen, at: start)
         if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: cgBtn) {
             move.flags = modFlags
             tagAndPost(move)
@@ -580,6 +600,7 @@ public final class InputEngine: @unchecked Sendable {
             down.flags = modFlags
             tagAndPost(down)
         }
+        recordAndShowCursor(mode: .dragClosed, at: start)
 
         for i in 1...steps {
             // Re-check lease / user interruption mid-drag!
@@ -590,11 +611,32 @@ public final class InputEngine: @unchecked Sendable {
                 y: start.y + (end.y - start.y) * t
             )
             physicalMonitor.noteSyntheticPointerTarget(pt)
+            recordAndShowCursor(mode: .dragClosed, at: pt)
             if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
                 dragEv.flags = modFlags
                 tagAndPost(dragEv)
             }
             try await Task.sleep(nanoseconds: stepNs)
+        }
+        recordAndShowCursor(mode: .pointer, at: end)
+    }
+
+    // MARK: - Asynchronous Agent Cursor Overlay Helpers
+
+    private func recordAndShowCursor(mode: CursorMode, at point: CGPoint, label: String? = nil) {
+        cursorPointLock.withLock {
+            lastCursorPoint = point
+        }
+        cursorOverlay?.showAction(mode: mode, at: point, label: label)
+    }
+
+    private func showTypingCursor(target: Target) {
+        // Resolve focused AX element frame center when available, falling back to last cursor point or live pointer.
+        let point: CGPoint? = axEngine.focusedElementCenter(target: target)
+            ?? cursorPointLock.withLock { lastCursorPoint }
+            ?? CGEvent(source: nil)?.location
+        if let point {
+            recordAndShowCursor(mode: .typing, at: point)
         }
     }
 

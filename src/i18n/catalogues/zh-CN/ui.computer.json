@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "批准并设置权限",
+	"ui.computer.permissions.approve_only": "批准",
+	"ui.computer.permissions.card_title_default": "Local Operator Computer权限",
+	"ui.computer.permissions.card_title_for_app": "在{target}中允许Local Operator Computer",
+	"ui.computer.permissions.error_generic": "目前无法批准权限。",
+	"ui.computer.permissions.error_hard_denied": "出于安全考虑，已阻止访问此系统应用或凭据应用。",
+	"ui.computer.permissions.name.accessibility": "辅助功能",
+	"ui.computer.permissions.name.input": "输入监控",
+	"ui.computer.permissions.name.microphone": "麦克风",
+	"ui.computer.permissions.name.screen_recording": "录屏",
+	"ui.computer.permissions.ready_message": "已就绪——Local Operator Computer已启用",
+	"ui.computer.permissions.reopen_guide": "重新打开设置指南",
+	"ui.computer.permissions.status_granted": "已授予",
+	"ui.computer.permissions.status_missing": "需要",
+	"ui.computer.permissions.status_waiting": "等待中",
+	"ui.computer.permissions.subtitle_needs_setup": "授予系统权限，以便Local Operator Computer代你观察并执行操作。",
+	"ui.computer.permissions.waiting_drag": "将Local Operator Computer拖入系统设置以启用{permission}……"
+}

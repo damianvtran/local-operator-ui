@@ -700,6 +700,109 @@ pub struct LeaseInfo {
 #[serde(deny_unknown_fields)]
 pub struct StatusParams {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorMode {
+    Hidden,
+    Pointer,
+    Hover,
+    Click,
+    DoubleClick,
+    Typing,
+    DragOpen,
+    DragClosed,
+    Scroll,
+    Thinking,
+}
+
+impl Default for CursorMode {
+    fn default() -> Self {
+        CursorMode::Hidden
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CursorStateParams {
+    pub mode: CursorMode,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub display_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub ttl_ms: Option<u64>,
+}
+
+impl CursorStateParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(x) = self.x {
+            if !x.is_finite() {
+                return Err("cursor x must be finite".to_string());
+            }
+        }
+        if let Some(y) = self.y {
+            if !y.is_finite() {
+                return Err("cursor y must be finite".to_string());
+            }
+        }
+        if let Some(ref display_id) = self.display_id {
+            if display_id.trim().is_empty() || display_id.len() > 128 {
+                return Err("cursor display_id must be 1..=128 characters".to_string());
+            }
+        }
+        if let Some(ref label) = self.label {
+            if label.len() > 256 {
+                return Err("cursor label must be at most 256 characters".to_string());
+            }
+        }
+        if let Some(ttl_ms) = self.ttl_ms {
+            if ttl_ms > 60_000 {
+                return Err(format!("cursor ttl_ms must be within 0..=60000, got {ttl_ms}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CursorOverlaySnapshot {
+    pub mode: CursorMode,
+    pub visible: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+    pub updated_at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CursorStateResult {
+    pub supported: bool,
+    pub mode: CursorMode,
+    pub visible: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+    pub updated_at: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusResult {
     pub platform: String,
@@ -712,6 +815,8 @@ pub struct StatusResult {
     pub active_lease: Option<LeaseInfo>,
     pub listening: bool,
     pub capture_tier: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_state: Option<CursorOverlaySnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -907,13 +1012,43 @@ pub struct DirectEventsParams {
     pub after_seq: u64,
     #[serde(default)]
     pub ack_seq: u64,
+    /// Optional long-poll timeout in milliseconds (clamped to `0..=30_000` by the server).
+    /// `None` or `Some(0)` returns immediately for 100% backwards compatibility.
+    #[serde(default)]
+    pub wait_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectEventKind {
+    DirectSubmit,
+    VoiceOnset,
+    VoiceUtterance,
+    DirectCancel,
+    ShortcutDelivered,
+    RestartRequested,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceLatencyMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onset_detect_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eos_detect_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_saved_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_wait_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_duration_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DirectEvent {
     pub seq: u64,
-    pub kind: String, // "direct_submit" | "voice_utterance" | "direct_cancel" | "shortcut_delivered" | "restart_requested"
+    pub kind: DirectEventKind,
     pub request_id: Option<String>,
     pub binding_id: Option<String>,
     pub text: Option<String>,
@@ -923,6 +1058,8 @@ pub struct DirectEvent {
     pub shortcut: Option<String>,
     pub delivery_count: Option<u64>,
     pub timestamp: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_metrics: Option<VoiceLatencyMetrics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1094,5 +1231,78 @@ mod tests {
         assert!(validate_canonical_key("f12").is_ok());
         assert!(validate_canonical_key("f25").is_err());
         assert!(validate_canonical_key("a").is_ok());
+    }
+
+    #[test]
+    fn cursor_mode_and_params_round_trip_and_validate() {
+        let modes = [
+            (CursorMode::Hidden, "\"hidden\""),
+            (CursorMode::Pointer, "\"pointer\""),
+            (CursorMode::Hover, "\"hover\""),
+            (CursorMode::Click, "\"click\""),
+            (CursorMode::DoubleClick, "\"double_click\""),
+            (CursorMode::Typing, "\"typing\""),
+            (CursorMode::DragOpen, "\"drag_open\""),
+            (CursorMode::DragClosed, "\"drag_closed\""),
+            (CursorMode::Scroll, "\"scroll\""),
+            (CursorMode::Thinking, "\"thinking\""),
+        ];
+        for (mode, expected) in modes {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), expected);
+            assert_eq!(serde_json::from_str::<CursorMode>(expected).unwrap(), mode);
+        }
+
+        let valid: CursorStateParams = serde_json::from_str(
+            r#"{"mode":"click","x":120.5,"y":240.0,"display_id":"d1","label":"Save","ttl_ms":1500}"#,
+        )
+        .unwrap();
+        assert!(valid.validate().is_ok());
+
+        let bad_ttl = CursorStateParams {
+            mode: CursorMode::Hover,
+            x: None,
+            y: None,
+            display_id: None,
+            label: None,
+            ttl_ms: Some(60_001),
+        };
+        assert!(bad_ttl.validate().is_err());
+    }
+
+    #[test]
+    fn direct_events_wait_ms_and_voice_onset_metrics_serialize_compatibly() {
+        // Backwards compatibility: wait_ms omitted parses as None.
+        let legacy: DirectEventsParams =
+            serde_json::from_str(r#"{"after_seq":4,"ack_seq":3}"#).unwrap();
+        assert_eq!(legacy.wait_ms, None);
+
+        let long_poll: DirectEventsParams =
+            serde_json::from_str(r#"{"after_seq":4,"wait_ms":15000}"#).unwrap();
+        assert_eq!(long_poll.wait_ms, Some(15_000));
+
+        let ev = DirectEvent {
+            seq: 7,
+            kind: DirectEventKind::VoiceOnset,
+            request_id: Some("r-onset".to_string()),
+            binding_id: Some("b-1".to_string()),
+            text: None,
+            audio_b64: None,
+            sample_rate: None,
+            reason: None,
+            shortcut: None,
+            delivery_count: None,
+            timestamp: 100.0,
+            voice_metrics: Some(VoiceLatencyMetrics {
+                onset_detect_ms: Some(18.5),
+                eos_detect_ms: None,
+                trim_saved_ms: None,
+                queue_wait_ms: Some(0.4),
+                audio_duration_ms: None,
+            }),
+        };
+        let encoded = serde_json::to_value(&ev).unwrap();
+        assert_eq!(encoded["kind"], "voice_onset");
+        assert_eq!(encoded["voice_metrics"]["onset_detect_ms"], 18.5);
+        assert!(encoded["voice_metrics"].get("eos_detect_ms").is_none());
     }
 }

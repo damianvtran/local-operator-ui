@@ -14,6 +14,7 @@ public struct CompanionLaunchOptions: Sendable {
     public let afterTCCRestart: Bool
     public let openPermissionsWizard: Bool
     public let managedByHost: Bool
+    public let isHeadless: Bool
 
     public init(
         configDirOverride: String? = nil,
@@ -23,7 +24,8 @@ public struct CompanionLaunchOptions: Sendable {
         disableHotkey: Bool = false,
         afterTCCRestart: Bool = false,
         openPermissionsWizard: Bool = false,
-        managedByHost: Bool = false
+        managedByHost: Bool = false,
+        isHeadless: Bool = false
     ) {
         self.configDirOverride = configDirOverride
         self.controlKeyOverride = controlKeyOverride
@@ -33,6 +35,7 @@ public struct CompanionLaunchOptions: Sendable {
         self.afterTCCRestart = afterTCCRestart
         self.openPermissionsWizard = openPermissionsWizard
         self.managedByHost = managedByHost
+        self.isHeadless = isHeadless
     }
 }
 
@@ -68,10 +71,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let axEngine: AccessibilityEngine
     private let captureEngine: ScreenCaptureEngine
     private let physicalMonitor: PhysicalInputMonitor
+    private let cursorOverlay: AgentCursorOverlay
     private let inputEngine: InputEngine
     private let hotkeyManager: HotkeyManager
     private let voiceManager: VoiceCaptureManager
     private let directEventQueue: DirectEventQueue
+    private let directEventsWaitQueue = DispatchQueue(
+        label: "com.local-operator.computer.direct-events-wait",
+        qos: .userInteractive,
+        attributes: .concurrent
+    )
 
     private var httpServer: ComputerHTTPServer?
     // Lazily instantiated on MainActor ONLY on first authorized direct_ui HUD/wizard request!
@@ -147,12 +156,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine)
         self.captureEngine = ScreenCaptureEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
+        self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
         self.inputEngine = InputEngine(
             policy: policyEngine,
             leaseManager: leaseManager,
             axEngine: axEngine,
             captureEngine: captureEngine,
-            physicalMonitor: physicalMonitor
+            physicalMonitor: physicalMonitor,
+            cursorOverlay: cursorOverlay
         )
         self.hotkeyManager = HotkeyManager(disabledByLaunchFlag: options.disableHotkey)
         self.voiceManager = VoiceCaptureManager()
@@ -589,6 +600,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 self.leaseOriginByLeaseId.removeValue(forKey: lease.leaseId)
             }
 
+            // Human-first safety invariant: hide the agent cursor IMMEDIATELY when any lease ends or yields.
+            self.cursorOverlay.hideImmediately()
+
             if lease.mode == .stream {
                 self.captureEngine.stopTier2StreamSync()
             }
@@ -606,6 +620,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         // 2. Physical user input monitor -> instant yield (`user_interrupted`), never auto-resume.
         physicalMonitor.setInterruptHandler { [weak self] reason in
+            self?.cursorOverlay.hideImmediately()
             self?.leaseManager.interruptByUser(reason: reason)
         }
 
@@ -628,7 +643,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
         )
 
-        // 4. VoiceCaptureManager callbacks: speech envelope + instant barge-in + authenticated utterance queue.
+        // 4. VoiceCaptureManager callbacks: speech envelope + early voice_onset + instant barge-in + authenticated utterance queue.
         voiceManager.setCallbacks(
             onSpeechStateChanged: { [weak self] detected in
                 guard let self else { return }
@@ -640,6 +655,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 Task { @MainActor in
                     self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
                 }
+            },
+            onSpeechOnset: { [weak self] bindingId, _ in
+                guard let self else { return }
+                // Early onset hint wakes Electron long-poll in < 1 ms to pre-warm STT and cut TTS playback.
+                self.directEventQueue.enqueue(
+                    kind: .voiceOnset,
+                    bindingId: bindingId
+                )
             },
             onBargeIn: { [weak self] in
                 guard let self else { return }
@@ -673,13 +696,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 self.stateLock.withLock {
                     self.activeDirectRequestId = requestId
                 }
-                // Route completed utterance WAV exclusively via authenticated `/direct/events`.
+                // Route completed utterance WAV + VoiceLatencyMetrics exclusively via authenticated `/direct/events`.
                 self.directEventQueue.enqueue(
                     kind: .voiceUtterance,
                     requestId: requestId,
                     bindingId: utterance.bindingId,
                     audioB64: utterance.wavData.base64EncodedString(),
-                    sampleRate: 16_000
+                    sampleRate: 16_000,
+                    voiceMetrics: utterance.metrics
                 )
             }
         )
@@ -690,7 +714,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             instanceId: instanceId,
             sessionKey: sessionKey,
             controlKey: controlKey,
-            handler: self
+            handler: self,
+            directEventQueue: directEventQueue
         )
         do {
             let port = try await server.start()
@@ -744,6 +769,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
         workspaceObservers.removeAll()
 
+        cursorOverlay.hideImmediately()
+        directEventQueue.shutdown()
         voiceManager.disable()
         captureEngine.stopTier2StreamSync()
         inputEngine.releaseAllHeldInputs()
@@ -752,6 +779,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         httpServer?.stop()
         httpServer = nil
         discoveryStore.removeIfOwned(instanceId: instanceId)
+    }
+
+    public func serverDidStop() {
+        directEventQueue.shutdown()
     }
 
     private func installSignalHandlers() {
@@ -828,7 +859,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceManager.disable()
         voiceManager.setPlaybackSpeaking(false)
 
-        // 2. Yield any active desktop lease & tear down capture/held inputs.
+        // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
+        cursorOverlay.hideImmediately()
         _ = leaseManager.interruptByUser(reason: reason)
         captureEngine.stopTier2StreamSync()
         inputEngine.releaseAllHeldInputs()
@@ -1058,6 +1090,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        // When a lease is active and the cursor is already visible, subtly transition to `.thinking`
+        // without ever popping up unrequested outside an active lease!
+        if leaseManager.currentLease() != nil {
+            cursorOverlay.transitionToThinkingIfVisible()
+        }
+
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let now = Date().timeIntervalSince1970
         let secureActive = IsSecureEventInputEnabled()
@@ -1106,7 +1144,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
-        try await inputEngine.execute(
+        if !options.isHeadless {
+            await ensureAppKitBooted()
+        }
+        return try await inputEngine.execute(
             context: context,
             action: params.action,
             settle: params.settle ?? .none,
@@ -1116,13 +1157,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
-        try await inputEngine.executeBatch(
+        if !options.isHeadless {
+            await ensureAppKitBooted()
+        }
+        return try await inputEngine.executeBatch(
             context: context,
             actions: params.actions,
             settle: params.settle ?? .none,
             requestedTarget: params.target,
             returnDiff: params.returnDiff ?? false
         )
+    }
+
+    public func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        if !options.isHeadless && params.mode != .hidden {
+            await ensureAppKitBooted()
+        }
+        let snap = cursorOverlay.apply(params: params)
+        return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
     }
 
     public func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
@@ -1488,7 +1540,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/direct/events requires direct_ui authorization.")
         }
-        return directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+        let waitMs = params.clampedWaitMs
+        if waitMs == 0 {
+            return directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+        }
+        // Run blocking NSCondition wait on a dedicated GCD worker thread so Swift's cooperative pool never starves.
+        let queue = directEventQueue
+        return await withCheckedContinuation { continuation in
+            directEventsWaitQueue.async {
+                let result = queue.waitForEvents(afterSeq: params.afterSeq, ackSeq: params.ackSeq, waitMs: waitMs)
+                continuation.resume(returning: result)
+            }
+        }
     }
 
     public func handleDirectAck(

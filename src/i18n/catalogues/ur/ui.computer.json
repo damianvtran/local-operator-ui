@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "منظور کریں اور اجازتیں سیٹ اپ کریں",
+	"ui.computer.permissions.approve_only": "منظور کریں",
+	"ui.computer.permissions.card_title_default": "Local Operator Computer کی اجازتیں",
+	"ui.computer.permissions.card_title_for_app": "{target} میں Local Operator Computer کو اجازت دیں",
+	"ui.computer.permissions.error_generic": "اس وقت اجازتیں منظور نہیں کی جا سکیں۔",
+	"ui.computer.permissions.error_hard_denied": "حفاظت کی خاطر اس سسٹم یا اسناد والی ایپ تک رسائی مسدود ہے۔",
+	"ui.computer.permissions.name.accessibility": "سہولتِ رسائی",
+	"ui.computer.permissions.name.input": "ان پٹ کی نگرانی",
+	"ui.computer.permissions.name.microphone": "مائیکروفون",
+	"ui.computer.permissions.name.screen_recording": "اسکرین ریکارڈنگ",
+	"ui.computer.permissions.ready_message": "تیار — Local Operator Computer فعال ہے",
+	"ui.computer.permissions.reopen_guide": "ترتیبات کی گائیڈ دوبارہ کھولیں",
+	"ui.computer.permissions.status_granted": "اجازت یافتہ",
+	"ui.computer.permissions.status_missing": "درکار",
+	"ui.computer.permissions.status_waiting": "منتظر",
+	"ui.computer.permissions.subtitle_needs_setup": "OS کی اجازتیں دیں تاکہ Local Operator Computer آپ کی جانب سے مشاہدہ اور عمل کر سکے۔",
+	"ui.computer.permissions.waiting_drag": "{permission} کو فعال کرنے کے لیے Local Operator Computer کو System Settings میں گھسیٹیں…"
+}

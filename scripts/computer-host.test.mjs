@@ -78,6 +78,7 @@ async function loadShortcutGroupModule() {
 		stdin: {
 			contents: [
 				'export * from "./src/renderer/src/features/settings/components/computer-shortcut-group.tsx";',
+				'export * from "./src/renderer/src/features/computer/components/computer-permission-handoff-card.tsx";',
 				'export { setLocale, t } from "@shared/i18n";',
 			].join("\n"),
 			resolveDir: REPO_ROOT,
@@ -2996,5 +2997,943 @@ server.listen(0, "127.0.0.1", () => {
 			}
 		}
 		cleanup();
+	}
+});
+
+test("Phase 2: long-poll /direct/events (wait_ms: 15000) wakes in <25 ms on voice_onset/voice_utterance, falls back cleanly on legacy immediate companions, and aborts stop() in <50 ms", async () => {
+	const { host, cleanup } = await loadModules();
+	let longPollManager = null;
+	let legacyManager = null;
+	let backendServer = null;
+	let companionServer = null;
+	let legacyServer = null;
+	const pendingLongPollWaiters = [];
+	try {
+		await withTempDir(async (dir) => {
+			// --- Part A: True long-poll companion + voice_onset barge-in + debounced STT pre-warm + voice_utterance metrics ---
+			const configDir = join(dir, "longpoll-config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const instanceId = "66666666-6666-4666-8666-666666666601";
+			const sessionKey = "a".repeat(64);
+
+			const eventQueue = [];
+			let nextSeq = 1;
+			const observedWaitMs = [];
+			let firstParkedWaiter = null;
+			const waitForParkedLongPoll = () =>
+				new Promise((resolveWait) => {
+					if (pendingLongPollWaiters.length > 0) {
+						resolveWait();
+						return;
+					}
+					firstParkedWaiter = resolveWait;
+				});
+
+			const pushLiveEvent = (ev) => {
+				const record = {
+					seq: nextSeq++,
+					timestamp: Date.now() / 1000,
+					...ev,
+				};
+				eventQueue.push(record);
+				while (pendingLongPollWaiters.length > 0) {
+					const wake = pendingLongPollWaiters.shift();
+					wake();
+				}
+				return record;
+			};
+
+			let abortedLongPollCount = 0;
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: process.platform,
+								arch: process.arch,
+								app_version: "0.76.18",
+								capabilities: ["ax", "hud", "voice"],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: process.platform,
+									arch: process.arch,
+									app_version: "0.76.18",
+									capabilities: ["ax", "hud", "voice"],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									frontmost_app_id: "com.example.app",
+									displays: [],
+									active_lease: null,
+									listening: true,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/direct/events") {
+						const afterSeq = env.params?.after_seq ?? 0;
+						const waitMs = env.params?.wait_ms ?? 0;
+						observedWaitMs.push(waitMs);
+						const sendNow = () => {
+							if (res.writableEnded || res.destroyed) return;
+							const pending = eventQueue.filter((e) => e.seq > afterSeq);
+							const latestSeq = eventQueue.reduce(
+								(m, e) => Math.max(m, e.seq),
+								0,
+							);
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									proto: 1,
+									instance_id: instanceId,
+									request_id: env.request_id || "r",
+									ok: true,
+									result: { events: pending, latest_seq: latestSeq },
+								}),
+							);
+						};
+						const existing = eventQueue.filter((e) => e.seq > afterSeq);
+						if (existing.length > 0 || waitMs <= 0) {
+							sendNow();
+							return;
+						}
+						let settled = false;
+						const finish = () => {
+							if (settled) return;
+							settled = true;
+							clearTimeout(timer);
+							sendNow();
+						};
+						const timer = setTimeout(finish, waitMs);
+						timer.unref?.();
+						pendingLongPollWaiters.push(finish);
+						res.on("close", () => {
+							if (!res.writableEnded && !settled) {
+								settled = true;
+								clearTimeout(timer);
+								abortedLongPollCount += 1;
+							}
+						});
+						const notifyParked = firstParkedWaiter;
+						firstParkedWaiter = null;
+						notifyParked?.();
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: { ok: true, displayed: true },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const compPort = companionServer.address().port;
+
+			// Helper stub executable that points host.json at our in-process long-poll server and stays alive until SIGTERM.
+			const fakeCompPath = join(dir, "fake-longpoll-holder.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${compPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: process.platform, arch: process.arch, app_version: "0.76.18",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			const prewarmRequests = [];
+			const utteranceRequests = [];
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (req.method === "GET" && req.url === "/v1/desktop/voice/status") {
+						prewarmRequests.push({
+							at: performance.now(),
+							auth: req.headers.authorization,
+						});
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ status: 200, result: { ready: true } }));
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === "/v1/desktop/sessions/session-voice-p2"
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: { id: "session-voice-p2", history: [] },
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/voice/utterance"
+					) {
+						utteranceRequests.push({ at: performance.now() });
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: {
+									text: "SENSITIVE_SECRET_UTTERANCE_12345",
+									admission: { response: "Done." },
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ status: 200, result: { ok: true } }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const cancelTimestamps = [];
+			const receivedMetrics = [];
+			const infoLogs = [];
+			longPollManager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.18",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "p2-voice-bearer",
+				}),
+				getActiveSessionId: () => "session-voice-p2",
+				onCancelPlayback: (sessionId) => {
+					cancelTimestamps.push({ at: performance.now(), sessionId });
+				},
+				onVoiceMetrics: (metrics) => {
+					receivedMetrics.push(metrics);
+				},
+				log: {
+					info: (msg) => infoLogs.push(msg),
+					warn: () => {},
+					error: () => {},
+				},
+			});
+
+			assert.equal(await longPollManager.start(), true);
+			await withTimeout(
+				waitForParkedLongPoll(),
+				5_000,
+				"first parked wait_ms:15000 long-poll",
+			);
+			assert.equal(
+				observedWaitMs[0],
+				15_000,
+				"long-poll must send wait_ms: 15000",
+			);
+
+			// 1. Push voice_onset while parked and measure exact wakeup latency (< 25 ms vs old 300 ms).
+			const onsetPushAt = performance.now();
+			pushLiveEvent({
+				kind: "voice_onset",
+				request_id: "66666666-6666-4666-8666-666666666611",
+				binding_id: "hud-voice-p2",
+				voice_metrics: { onset_detect_ms: 12.4, queue_wait_ms: 0.2 },
+			});
+			await waitUntil(
+				() => cancelTimestamps.length >= 1,
+				2_000,
+				"voice_onset barge-in onCancelPlayback",
+			);
+			const onsetWakeMs = cancelTimestamps[0].at - onsetPushAt;
+			assert.ok(
+				onsetWakeMs < 25,
+				`long-poll voice_onset wakeup must be <25 ms (old poll: 300 ms), measured ${onsetWakeMs.toFixed(2)} ms`,
+			);
+			assert.equal(cancelTimestamps[0].sessionId, "session-voice-p2");
+
+			await waitUntil(
+				() => prewarmRequests.length === 1,
+				2_000,
+				"voice_onset STT pre-warm GET /v1/desktop/voice/status",
+			);
+			assert.equal(prewarmRequests[0].auth, "Bearer p2-voice-bearer");
+
+			// Wait for the poller to re-arm cleanly (after 10 ms yield) and park again.
+			await withTimeout(
+				waitForParkedLongPoll(),
+				2_000,
+				"re-armed parked long-poll after voice_onset",
+			);
+
+			// 2. Second voice_onset within 10 s must STILL cut playback immediately, while debouncing pre-warm!
+			const secondOnsetAt = performance.now();
+			pushLiveEvent({
+				kind: "voice_onset",
+				request_id: "66666666-6666-4666-8666-666666666612",
+				binding_id: "hud-voice-p2",
+			});
+			await waitUntil(
+				() => cancelTimestamps.length >= 2,
+				2_000,
+				"second voice_onset barge-in",
+			);
+			const secondWakeMs = cancelTimestamps[1].at - secondOnsetAt;
+			assert.ok(
+				secondWakeMs < 25,
+				`second voice_onset wakeup must be <25 ms, measured ${secondWakeMs.toFixed(2)} ms`,
+			);
+			await new Promise((r) => setTimeout(r, 40));
+			assert.equal(
+				prewarmRequests.length,
+				1,
+				"STT pre-warm must be debounced (at most once per 10 s)",
+			);
+
+			// 3. Push voice_utterance with companion voice_metrics + sensitive text -> verify metrics & zero secret logging.
+			await withTimeout(
+				waitForParkedLongPoll(),
+				2_000,
+				"re-armed parked long-poll before voice_utterance",
+			);
+			const uttPushAt = performance.now();
+			pushLiveEvent({
+				kind: "voice_utterance",
+				request_id: "66666666-6666-4666-8666-666666666613",
+				binding_id: "hud-voice-p2",
+				text: "SENSITIVE_SECRET_UTTERANCE_12345",
+				voice_metrics: {
+					onset_detect_ms: 16.5,
+					eos_detect_ms: 140.0,
+					trim_saved_ms: 210.0,
+					queue_wait_ms: 0.4,
+					audio_duration_ms: 920.0,
+				},
+			});
+			await waitUntil(
+				() => utteranceRequests.length >= 1,
+				2_000,
+				"voice_utterance dispatch",
+			);
+			const uttDispatchWakeMs = utteranceRequests[0].at - uttPushAt;
+			assert.ok(
+				uttDispatchWakeMs < 50,
+				`voice_utterance long-poll dispatch must stay low-latency, measured ${uttDispatchWakeMs.toFixed(2)} ms`,
+			);
+			const uttMetric = receivedMetrics.find(
+				(m) => m.kind === "voice_utterance",
+			);
+			assert.ok(uttMetric, "must emit structured voice_utterance metrics");
+			assert.equal(typeof uttMetric.queueToHostMs, "number");
+			assert.equal(typeof uttMetric.hostToDispatchMs, "number");
+			assert.equal(uttMetric.voiceMetrics?.onset_detect_ms, 16.5);
+			assert.equal(uttMetric.voiceMetrics?.trim_saved_ms, 210.0);
+			assert.deepEqual(longPollManager.getLastVoiceMetrics(), uttMetric);
+			assert.equal(
+				infoLogs.some((l) => l.includes("SENSITIVE_SECRET_UTTERANCE_12345")),
+				false,
+				"Structured latency logs MUST NEVER contain transcript or audio secrets",
+			);
+
+			// 4. Clean <50 ms stop() abort while a 15 s long-poll is parked.
+			await withTimeout(
+				waitForParkedLongPoll(),
+				2_000,
+				"parked long-poll before stop()",
+			);
+			const stopStart = performance.now();
+			await longPollManager.stop({ force: true });
+			const stopElapsedMs = performance.now() - stopStart;
+			longPollManager = null;
+			assert.ok(
+				stopElapsedMs < 50,
+				`stop() must abort parked 15 s long-poll in <50 ms, measured ${stopElapsedMs.toFixed(2)} ms`,
+			);
+			await waitUntil(
+				() => abortedLongPollCount >= 1,
+				1_000,
+				"server sees aborted long-poll socket",
+			);
+
+			// --- Part B: Graceful fallback against legacy companion ignoring wait_ms (NO CPU hot-spin) ---
+			const legacyConfigDir = join(dir, "legacy-config");
+			mkdirSync(join(legacyConfigDir, "run", "computer-use"), {
+				recursive: true,
+			});
+			const legacyInstanceId = "66666666-6666-4666-8666-666666666602";
+			let legacyPollCount = 0;
+			legacyServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: legacyInstanceId,
+								platform: process.platform,
+								arch: process.arch,
+								app_version: "0.76.14",
+								capabilities: ["ax"],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: legacyInstanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: process.platform,
+									arch: process.arch,
+									app_version: "0.76.14",
+									capabilities: ["ax"],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: false,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/direct/events") {
+						// Legacy companion ignores wait_ms and returns empty immediately (< 2 ms).
+						legacyPollCount += 1;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: legacyInstanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: { events: [], latest_seq: 0 },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: legacyInstanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: { ok: true },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => legacyServer.listen(0, "127.0.0.1", ok));
+			const legacyPort = legacyServer.address().port;
+
+			const fakeLegacyPath = join(dir, "fake-legacy-holder.mjs");
+			writeFileSync(
+				fakeLegacyPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(legacyInstanceId)}, pid: process.pid,
+  port: ${legacyPort}, session_key: ${JSON.stringify("b".repeat(64))},
+  platform: process.platform, arch: process.arch, app_version: "0.76.14",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeLegacyPath, 0o755);
+
+			legacyManager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.18",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: legacyConfigDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeLegacyPath,
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await legacyManager.start(), true);
+			await new Promise((r) => setTimeout(r, 550));
+			await legacyManager.stop({ force: true });
+			legacyManager = null;
+			assert.ok(
+				legacyPollCount >= 2 && legacyPollCount <= 7,
+				`Legacy immediate-return companion must throttle to 200 ms fallback (no hot-spin), got ${legacyPollCount} polls in 550 ms`,
+			);
+		});
+	} finally {
+		while (pendingLongPollWaiters.length > 0) {
+			pendingLongPollWaiters.shift()?.();
+		}
+		if (longPollManager) await longPollManager.stop({ force: true });
+		if (legacyManager) await legacyManager.stop({ force: true });
+		await closeServer(companionServer);
+		await closeServer(legacyServer);
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, companion fallback, hard deny-list 403 passthrough, and renderer handoff helpers)", async () => {
+	const [
+		{ shared, host, cleanup: cleanupHost },
+		{ mod: rendererMod, cleanup: cleanupRenderer },
+	] = await Promise.all([loadModules(), loadShortcutGroupModule()]);
+	let manager = null;
+	let companionServer = null;
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "approve-config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const instanceId = "77777777-7777-4777-8777-777777777701";
+			const sessionKey = "c".repeat(64);
+
+			let companionPermissions = {
+				accessibility: "denied",
+				screen_recording: "not_determined",
+				microphone: "granted",
+				input: "granted",
+			};
+			const companionGuideCalls = [];
+
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: process.platform,
+								arch: process.arch,
+								app_version: "0.76.18",
+								capabilities: ["ax", "permissions_guide"],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: process.platform,
+									arch: process.arch,
+									app_version: "0.76.18",
+									capabilities: ["ax", "permissions_guide"],
+									permissions: companionPermissions,
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: false,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/permissions/guide") {
+						companionGuideCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									permission: env.params.permission,
+									state:
+										companionPermissions[env.params.permission] ?? "denied",
+									opened: Boolean(env.params.open),
+									restart_required:
+										env.params.permission === "screen_recording",
+									instructions: "Drag Local Operator Computer into Settings.",
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: { events: [], latest_seq: 0 },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const compPort = companionServer.address().port;
+
+			const fakeCompPath = join(dir, "fake-approve-holder.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${compPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: process.platform, arch: process.arch, app_version: "0.76.18",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax", "permissions_guide"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			let backendMode = "guide-opened";
+			let relayEnabled = true;
+			const backendBodies = [];
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const body = raw ? JSON.parse(raw) : {};
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/permissions/approve-and-guide"
+					) {
+						backendBodies.push(body);
+						if (backendMode === "hard-deny-403") {
+							res.writeHead(403, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "hard_denied_surface",
+										message:
+											"com.apple.systempreferences is on the non-overridable hard deny-list.",
+									},
+								}),
+							);
+							return;
+						}
+						if (backendMode === "guide-not-opened") {
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									status: 200,
+									message: "Approval granted; guide not opened by backend",
+									result: {
+										approved: true,
+										app_id: body.app_id ?? null,
+										missing_permissions: ["screen_recording"],
+										permissions: companionPermissions,
+										guide_opened: false,
+										guide_permission: null,
+										ready: false,
+									},
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								message: "Approval processed",
+								result: {
+									approved: true,
+									app_id: body.app_id ?? null,
+									missing_permissions: ["accessibility"],
+									permissions: companionPermissions,
+									guide_opened: true,
+									guide_permission: "accessibility",
+									ready: false,
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const statusBroadcasts = [];
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.18",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				getBackendRelay: () =>
+					relayEnabled
+						? {
+								url: `http://127.0.0.1:${backendPort}`,
+								token: "approve-test-token",
+							}
+						: null,
+				getActiveSessionId: () => "sess-approve-1",
+				onStatusChange: (st) => statusBroadcasts.push(st),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await manager.start(), true);
+
+			// Wire IPC handler and test trusted-sender gating + computer:approveAndGuide channel.
+			const ipcHandlers = new Map();
+			const fakeIpcMain = {
+				handle: (ch, fn) => ipcHandlers.set(ch, fn),
+				removeHandler: (ch) => ipcHandlers.delete(ch),
+			};
+			const unregister = host.registerComputerHostIPC({
+				ipcMain: fakeIpcMain,
+				manager,
+				isAuthorizedSender: (ev) => ev?.trusted === true,
+			});
+			const approveHandler = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.approveAndGuide,
+			);
+			assert.equal(
+				shared.COMPUTER_IPC_CHANNELS.approveAndGuide,
+				"computer:approveAndGuide",
+			);
+			assert.ok(
+				approveHandler,
+				"computer:approveAndGuide IPC must be registered",
+			);
+
+			// Untrusted sender MUST be rejected.
+			await assert.rejects(
+				() => approveHandler({ trusted: false }, { appId: "com.apple.Notes" }),
+				/not authorized/i,
+			);
+
+			// 1. Backend approve-and-guide succeeds (guide_opened: true) and refreshes status.
+			const statusCountBefore = statusBroadcasts.length;
+			const res1 = await approveHandler(
+				{ trusted: true },
+				{
+					appId: "com.apple.Notes",
+					scope: "persistent",
+					requiredPermissions: ["accessibility"],
+				},
+			);
+			assert.equal(res1.approved, true);
+			assert.equal(res1.appId, "com.apple.Notes");
+			assert.equal(res1.guideOpened, true);
+			assert.equal(res1.guidePermission, "accessibility");
+			assert.deepEqual(res1.missingPermissions, ["accessibility"]);
+			assert.equal(res1.ready, false);
+			assert.equal(companionGuideCalls.length, 0);
+			assert.equal(backendBodies[0].app_id, "com.apple.Notes");
+			assert.equal(backendBodies[0].session_id, "sess-approve-1");
+			assert.ok(statusBroadcasts.length > statusCountBefore);
+
+			// 2. Backend returns guide_opened: false with missing_permissions -> falls back directly to companion /permissions/guide!
+			backendMode = "guide-not-opened";
+			const res2 = await approveHandler(
+				{ trusted: true },
+				{
+					appId: "com.apple.Notes",
+					requiredPermissions: ["screen_recording"],
+				},
+			);
+			assert.equal(res2.approved, true);
+			assert.equal(res2.guideOpened, true);
+			assert.equal(res2.guidePermission, "screen_recording");
+			assert.equal(companionGuideCalls.length, 1);
+			assert.deepEqual(companionGuideCalls[0], {
+				permission: "screen_recording",
+				open: true,
+			});
+
+			// 3. Hard deny-list HTTP 403 passthrough -> NEVER opens companion guide or pretends approved!
+			backendMode = "hard-deny-403";
+			const res3 = await approveHandler(
+				{ trusted: true },
+				{
+					appId: "com.apple.systempreferences",
+					requiredPermissions: ["accessibility"],
+				},
+			);
+			assert.equal(res3.approved, false);
+			assert.equal(res3.status, 403);
+			assert.equal(res3.errorCode, "hard_denied_surface");
+			assert.equal(res3.guideOpened, false);
+			assert.equal(res3.ready, false);
+			assert.equal(
+				companionGuideCalls.length,
+				1,
+				"403 hard deny-list refusal MUST NOT fall back to opening companion guide",
+			);
+
+			// 4. Standalone fallback when backend relay is unavailable -> opens companion guide directly!
+			relayEnabled = false;
+			const res4 = await approveHandler(
+				{ trusted: true },
+				{ requiredPermissions: ["accessibility", "screen_recording"] },
+			);
+			assert.equal(res4.approved, false);
+			assert.equal(res4.guideOpened, true);
+			assert.equal(res4.guidePermission, "accessibility");
+			assert.deepEqual(res4.missingPermissions, [
+				"accessibility",
+				"screen_recording",
+			]);
+			assert.equal(companionGuideCalls.length, 2);
+			assert.deepEqual(companionGuideCalls[1], {
+				permission: "accessibility",
+				open: true,
+			});
+
+			// 5. Once OS permissions flip to granted, standalone check reports ready: true!
+			companionPermissions = {
+				accessibility: "granted",
+				screen_recording: "granted",
+				microphone: "granted",
+				input: "granted",
+			};
+			const res5 = await approveHandler(
+				{ trusted: true },
+				{ requiredPermissions: ["accessibility", "screen_recording"] },
+			);
+			assert.equal(res5.missingPermissions.length, 0);
+			assert.equal(res5.ready, true);
+
+			unregister();
+
+			// 6. Renderer ComputerPermissionHandoffCard helper checks.
+			const parsed = rendererMod.extractComputerPermissionHandoff({
+				permission_handoff: {
+					kind: "computer_permission_required",
+					reason: "os_permission_missing",
+					app_id: "com.apple.Notes",
+					session_id: "sess-1",
+					missing_permissions: ["accessibility", "screen_recording"],
+				},
+			});
+			assert.equal(parsed?.appId, "com.apple.Notes");
+			assert.deepEqual(parsed?.requiredPermissions, [
+				"accessibility",
+				"screen_recording",
+			]);
+			assert.deepEqual(parsed?.missingPermissions, [
+				"accessibility",
+				"screen_recording",
+			]);
+			assert.equal(
+				rendererMod.extractComputerPermissionHandoff({ ok: true }),
+				null,
+			);
+			await rendererMod.setLocale("en");
+			assert.equal(
+				(rendererMod.resolvePermissionCardError(res3) ?? "")
+					.toLowerCase()
+					.includes("blocked for safety"),
+				true,
+			);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		await closeServer(companionServer);
+		await closeServer(backendServer);
+		cleanupHost();
+		cleanupRenderer();
 	}
 });

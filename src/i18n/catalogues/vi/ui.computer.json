@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "Phê duyệt và thiết lập quyền",
+	"ui.computer.permissions.approve_only": "Phê duyệt",
+	"ui.computer.permissions.card_title_default": "Quyền của Local Operator Computer",
+	"ui.computer.permissions.card_title_for_app": "Cho phép Local Operator Computer trong {target}",
+	"ui.computer.permissions.error_generic": "Hiện không thể phê duyệt quyền.",
+	"ui.computer.permissions.error_hard_denied": "Quyền truy cập vào ứng dụng hệ thống hoặc ứng dụng thông tin xác thực này bị chặn để đảm bảo an toàn.",
+	"ui.computer.permissions.name.accessibility": "Trợ năng",
+	"ui.computer.permissions.name.input": "Giám sát đầu vào",
+	"ui.computer.permissions.name.microphone": "Micrô",
+	"ui.computer.permissions.name.screen_recording": "Ghi màn hình",
+	"ui.computer.permissions.ready_message": "Sẵn sàng — Local Operator Computer đã được bật",
+	"ui.computer.permissions.reopen_guide": "Mở lại hướng dẫn cài đặt",
+	"ui.computer.permissions.status_granted": "Đã cấp",
+	"ui.computer.permissions.status_missing": "Cần cấp",
+	"ui.computer.permissions.status_waiting": "Đang chờ",
+	"ui.computer.permissions.subtitle_needs_setup": "Cấp quyền hệ điều hành để Local Operator Computer có thể quan sát và thao tác thay mặt bạn.",
+	"ui.computer.permissions.waiting_drag": "Kéo Local Operator Computer vào Cài đặt hệ thống để bật {permission}…"
+}

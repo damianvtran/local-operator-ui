@@ -28,6 +28,8 @@ import type {
 	CombinedUpdateTargets,
 } from "../shared/combined-update";
 import type {
+	ComputerApproveAndGuideRequest,
+	ComputerApproveAndGuideResponse,
 	ComputerCompanionStatus,
 	ComputerMenuAction,
 	ComputerPermissionGuideRequest,
@@ -963,6 +965,9 @@ declare global {
 				onStatusChanged: (
 					callback: (status: ComputerCompanionStatus) => void,
 				) => () => void;
+				onStatus: (
+					callback: (status: ComputerCompanionStatus) => void,
+				) => () => void;
 				getShortcut: () => Promise<ComputerShortcutState>;
 				validateShortcut: (
 					chord: string,
@@ -977,6 +982,9 @@ declare global {
 				openPermissionsGuide: (
 					request: ComputerPermissionGuideRequest,
 				) => Promise<ComputerPermissionGuideResponse>;
+				approveAndGuide: (
+					request?: ComputerApproveAndGuideRequest,
+				) => Promise<ComputerApproveAndGuideResponse>;
 				toggleVoice: (
 					request: ComputerVoiceToggleRequest,
 				) => Promise<ComputerVoiceToggleResponse>;

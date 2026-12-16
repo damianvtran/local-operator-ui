@@ -1,0 +1,19 @@
+{
+	"ui.computer.permissions.approve_and_setup": "Aprobar y configurar permisos",
+	"ui.computer.permissions.approve_only": "Aprobar",
+	"ui.computer.permissions.card_title_default": "Permisos de Local Operator Computer",
+	"ui.computer.permissions.card_title_for_app": "Permitir Local Operator Computer en {target}",
+	"ui.computer.permissions.error_generic": "No se pudieron aprobar los permisos ahora mismo.",
+	"ui.computer.permissions.error_hard_denied": "El acceso a esta app del sistema o de credenciales está bloqueado por seguridad.",
+	"ui.computer.permissions.name.accessibility": "Accesibilidad",
+	"ui.computer.permissions.name.input": "Monitorización de entrada",
+	"ui.computer.permissions.name.microphone": "Micrófono",
+	"ui.computer.permissions.name.screen_recording": "Grabación de pantalla",
+	"ui.computer.permissions.ready_message": "Listo — Local Operator Computer está activado",
+	"ui.computer.permissions.reopen_guide": "Reabrir la guía de ajustes",
+	"ui.computer.permissions.status_granted": "Concedido",
+	"ui.computer.permissions.status_missing": "Necesario",
+	"ui.computer.permissions.status_waiting": "En espera",
+	"ui.computer.permissions.subtitle_needs_setup": "Concede los permisos del sistema operativo para que Local Operator Computer pueda observar y actuar en tu nombre.",
+	"ui.computer.permissions.waiting_drag": "Arrastra Local Operator Computer a Ajustes del Sistema para activar {permission}…"
+}

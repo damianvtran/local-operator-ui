@@ -140,6 +140,7 @@ import enUiCommonTime from "./catalogues/en/ui.common.time.json";
 import enUiCommonUpdates from "./catalogues/en/ui.common.updates.json";
 import enUiCommonViewer from "./catalogues/en/ui.common.viewer.json";
 import enUiCommunity from "./catalogues/en/ui.community.json";
+import enUiComputer from "./catalogues/en/ui.computer.json";
 import enUiConsoleErrors from "./catalogues/en/ui.console.errors.json";
 import enUiConsole from "./catalogues/en/ui.console.json";
 import enUiGuard from "./catalogues/en/ui.guard.json";
@@ -346,6 +347,7 @@ import esUiCommonTime from "./catalogues/es/ui.common.time.json";
 import esUiCommonUpdates from "./catalogues/es/ui.common.updates.json";
 import esUiCommonViewer from "./catalogues/es/ui.common.viewer.json";
 import esUiCommunity from "./catalogues/es/ui.community.json";
+import esUiComputer from "./catalogues/es/ui.computer.json";
 import esUiConsoleErrors from "./catalogues/es/ui.console.errors.json";
 import esUiConsole from "./catalogues/es/ui.console.json";
 import esUiGuard from "./catalogues/es/ui.guard.json";
@@ -552,6 +554,7 @@ import frUiCommonTime from "./catalogues/fr/ui.common.time.json";
 import frUiCommonUpdates from "./catalogues/fr/ui.common.updates.json";
 import frUiCommonViewer from "./catalogues/fr/ui.common.viewer.json";
 import frUiCommunity from "./catalogues/fr/ui.community.json";
+import frUiComputer from "./catalogues/fr/ui.computer.json";
 import frUiConsoleErrors from "./catalogues/fr/ui.console.errors.json";
 import frUiConsole from "./catalogues/fr/ui.console.json";
 import frUiGuard from "./catalogues/fr/ui.guard.json";
@@ -758,6 +761,7 @@ import hiUiCommonTime from "./catalogues/hi/ui.common.time.json";
 import hiUiCommonUpdates from "./catalogues/hi/ui.common.updates.json";
 import hiUiCommonViewer from "./catalogues/hi/ui.common.viewer.json";
 import hiUiCommunity from "./catalogues/hi/ui.community.json";
+import hiUiComputer from "./catalogues/hi/ui.computer.json";
 import hiUiConsoleErrors from "./catalogues/hi/ui.console.errors.json";
 import hiUiConsole from "./catalogues/hi/ui.console.json";
 import hiUiGuard from "./catalogues/hi/ui.guard.json";
@@ -964,6 +968,7 @@ import ruUiCommonTime from "./catalogues/ru/ui.common.time.json";
 import ruUiCommonUpdates from "./catalogues/ru/ui.common.updates.json";
 import ruUiCommonViewer from "./catalogues/ru/ui.common.viewer.json";
 import ruUiCommunity from "./catalogues/ru/ui.community.json";
+import ruUiComputer from "./catalogues/ru/ui.computer.json";
 import ruUiConsoleErrors from "./catalogues/ru/ui.console.errors.json";
 import ruUiConsole from "./catalogues/ru/ui.console.json";
 import ruUiGuard from "./catalogues/ru/ui.guard.json";
@@ -1170,6 +1175,7 @@ import urUiCommonTime from "./catalogues/ur/ui.common.time.json";
 import urUiCommonUpdates from "./catalogues/ur/ui.common.updates.json";
 import urUiCommonViewer from "./catalogues/ur/ui.common.viewer.json";
 import urUiCommunity from "./catalogues/ur/ui.community.json";
+import urUiComputer from "./catalogues/ur/ui.computer.json";
 import urUiConsoleErrors from "./catalogues/ur/ui.console.errors.json";
 import urUiConsole from "./catalogues/ur/ui.console.json";
 import urUiGuard from "./catalogues/ur/ui.guard.json";
@@ -1376,6 +1382,7 @@ import viUiCommonTime from "./catalogues/vi/ui.common.time.json";
 import viUiCommonUpdates from "./catalogues/vi/ui.common.updates.json";
 import viUiCommonViewer from "./catalogues/vi/ui.common.viewer.json";
 import viUiCommunity from "./catalogues/vi/ui.community.json";
+import viUiComputer from "./catalogues/vi/ui.computer.json";
 import viUiConsoleErrors from "./catalogues/vi/ui.console.errors.json";
 import viUiConsole from "./catalogues/vi/ui.console.json";
 import viUiGuard from "./catalogues/vi/ui.guard.json";
@@ -1582,6 +1589,7 @@ import zhCNUiCommonTime from "./catalogues/zh-CN/ui.common.time.json";
 import zhCNUiCommonUpdates from "./catalogues/zh-CN/ui.common.updates.json";
 import zhCNUiCommonViewer from "./catalogues/zh-CN/ui.common.viewer.json";
 import zhCNUiCommunity from "./catalogues/zh-CN/ui.community.json";
+import zhCNUiComputer from "./catalogues/zh-CN/ui.computer.json";
 import zhCNUiConsoleErrors from "./catalogues/zh-CN/ui.console.errors.json";
 import zhCNUiConsole from "./catalogues/zh-CN/ui.console.json";
 import zhCNUiGuard from "./catalogues/zh-CN/ui.guard.json";
@@ -1791,6 +1799,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiCommonUpdates,
 	...enUiCommonViewer,
 	...enUiCommunity,
+	...enUiComputer,
 	...enUiConsoleErrors,
 	...enUiConsole,
 	...enUiGuard,
@@ -2005,6 +2014,7 @@ export const bundledCatalogues: Readonly<
 		...esUiCommonUpdates,
 		...esUiCommonViewer,
 		...esUiCommunity,
+		...esUiComputer,
 		...esUiConsoleErrors,
 		...esUiConsole,
 		...esUiGuard,
@@ -2213,6 +2223,7 @@ export const bundledCatalogues: Readonly<
 		...frUiCommonUpdates,
 		...frUiCommonViewer,
 		...frUiCommunity,
+		...frUiComputer,
 		...frUiConsoleErrors,
 		...frUiConsole,
 		...frUiGuard,
@@ -2421,6 +2432,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiCommonUpdates,
 		...hiUiCommonViewer,
 		...hiUiCommunity,
+		...hiUiComputer,
 		...hiUiConsoleErrors,
 		...hiUiConsole,
 		...hiUiGuard,
@@ -2629,6 +2641,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiCommonUpdates,
 		...ruUiCommonViewer,
 		...ruUiCommunity,
+		...ruUiComputer,
 		...ruUiConsoleErrors,
 		...ruUiConsole,
 		...ruUiGuard,
@@ -2837,6 +2850,7 @@ export const bundledCatalogues: Readonly<
 		...urUiCommonUpdates,
 		...urUiCommonViewer,
 		...urUiCommunity,
+		...urUiComputer,
 		...urUiConsoleErrors,
 		...urUiConsole,
 		...urUiGuard,
@@ -3045,6 +3059,7 @@ export const bundledCatalogues: Readonly<
 		...viUiCommonUpdates,
 		...viUiCommonViewer,
 		...viUiCommunity,
+		...viUiComputer,
 		...viUiConsoleErrors,
 		...viUiConsole,
 		...viUiGuard,
@@ -3253,6 +3268,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiCommonUpdates,
 		...zhCNUiCommonViewer,
 		...zhCNUiCommunity,
+		...zhCNUiComputer,
 		...zhCNUiConsoleErrors,
 		...zhCNUiConsole,
 		...zhCNUiGuard,
@@ -10436,6 +10452,23 @@ export type MessageParams = {
 	"ui.community.thread.older_not_loaded": undefined;
 	"ui.community.thread.reply_placeholder": undefined;
 	"ui.community.thread.title": undefined;
+	"ui.computer.permissions.approve_and_setup": undefined;
+	"ui.computer.permissions.approve_only": undefined;
+	"ui.computer.permissions.card_title_default": undefined;
+	"ui.computer.permissions.card_title_for_app": { target: string };
+	"ui.computer.permissions.error_generic": undefined;
+	"ui.computer.permissions.error_hard_denied": undefined;
+	"ui.computer.permissions.name.accessibility": undefined;
+	"ui.computer.permissions.name.input": undefined;
+	"ui.computer.permissions.name.microphone": undefined;
+	"ui.computer.permissions.name.screen_recording": undefined;
+	"ui.computer.permissions.ready_message": undefined;
+	"ui.computer.permissions.reopen_guide": undefined;
+	"ui.computer.permissions.status_granted": undefined;
+	"ui.computer.permissions.status_missing": undefined;
+	"ui.computer.permissions.status_waiting": undefined;
+	"ui.computer.permissions.subtitle_needs_setup": undefined;
+	"ui.computer.permissions.waiting_drag": { permission: string };
 	"ui.console.errors.console_unavailable": undefined;
 	"ui.console.capacity.archived": { archived: number };
 	"ui.console.capacity.full": undefined;

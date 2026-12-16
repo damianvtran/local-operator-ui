@@ -55,6 +55,7 @@ export const COMPUTER_IPC_CHANNELS = {
 	shortcutSave: "computer:shortcut-save",
 	shortcutChanged: "computer:shortcut-changed",
 	permissionsGuide: "computer:permissions-guide",
+	approveAndGuide: "computer:approveAndGuide",
 	voiceToggle: "computer:voice-toggle",
 	hudShow: "computer:hud-show",
 	hudHide: "computer:hud-hide",
@@ -71,10 +72,19 @@ export interface ComputerRestartResponse {
 	old_instance_id: string | null;
 }
 
+export interface ComputerVoiceLatencyMetrics {
+	onset_detect_ms?: number | null;
+	eos_detect_ms?: number | null;
+	trim_saved_ms?: number | null;
+	queue_wait_ms?: number | null;
+	audio_duration_ms?: number | null;
+}
+
 export interface ComputerDirectEvent {
 	seq: number;
 	kind:
 		| "direct_submit"
+		| "voice_onset"
 		| "voice_utterance"
 		| "direct_cancel"
 		| "shortcut_delivered"
@@ -88,6 +98,7 @@ export interface ComputerDirectEvent {
 	shortcut: string | null;
 	delivery_count: number | null;
 	timestamp: number;
+	voice_metrics?: ComputerVoiceLatencyMetrics | null;
 }
 
 export const COMPUTER_SHORTCUT_STATUSES = [
@@ -163,6 +174,29 @@ export interface ComputerPermissionGuideResponse {
 	opened: boolean;
 	restart_required: boolean;
 	instructions: string;
+}
+
+export type ComputerApprovalScope = "session" | "persistent";
+
+export interface ComputerApproveAndGuideRequest {
+	appId?: string | null;
+	sessionId?: string | null;
+	scope?: ComputerApprovalScope;
+	requiredPermissions?: ComputerPermissionName[];
+}
+
+export interface ComputerApproveAndGuideResponse {
+	approved: boolean;
+	appId: string | null;
+	missingPermissions: ComputerPermissionName[];
+	permissions: Partial<ComputerPermissionsSnapshot>;
+	guideOpened: boolean;
+	guidePermission: ComputerPermissionName | null;
+	ready: boolean;
+	/** HTTP status when the backend refused approval (e.g. 403 hard_denied_surface). */
+	status?: number;
+	errorCode?: string;
+	message?: string;
 }
 
 export interface ComputerVoiceToggleRequest {

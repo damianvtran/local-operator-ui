@@ -18,7 +18,8 @@ use local_operator_computer::discovery::{
 };
 use local_operator_computer::platform::mock::MockBackend;
 use local_operator_computer::protocol::{
-    DirectEvent, HEADER_CONTROL_KEY, HEADER_INSTANCE_ID, HEADER_SESSION_KEY,
+    CursorMode, DirectEvent, DirectEventKind, VoiceLatencyMetrics, HEADER_CONTROL_KEY,
+    HEADER_INSTANCE_ID, HEADER_SESSION_KEY,
 };
 use local_operator_computer::server::{start_loopback_server, ServerConfig};
 
@@ -614,7 +615,7 @@ async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
     // Enqueue a direct_submit event and poll /direct/events with after_seq + ack_seq pruning.
     running.state.enqueue_direct_event(DirectEvent {
         seq: 0,
-        kind: "direct_submit".to_string(),
+        kind: DirectEventKind::DirectSubmit,
         request_id: Some("33333333-3333-4333-8333-333333333333".to_string()),
         binding_id: Some("sess-42".to_string()),
         text: Some("summarize this".to_string()),
@@ -624,6 +625,7 @@ async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
         shortcut: None,
         delivery_count: None,
         timestamp: 1234.5,
+        voice_metrics: None,
     });
     let ev_req = envelope("direct_ui", "desktop-ui", None, json!({"after_seq": 0, "ack_seq": 0}));
     let (status, ev_body) = send_http(
@@ -807,4 +809,253 @@ async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
         .unwrap();
     assert!(*shutdown_rx.borrow());
     assert!(!host_path.exists(), "host.json must be cleaned up on restart");
+}
+
+#[tokio::test]
+async fn direct_events_long_poll_wakes_immediately_on_voice_onset_and_supports_legacy_immediate_mode() {
+    let backend = Arc::new(MockBackend::new());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-longpoll-test".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key: control_key.clone(),
+            app_version: "0.1.0".to_string(),
+            config_dir: None,
+        },
+        backend,
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    let ctrl_headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+        (HEADER_CONTROL_KEY, control_key.as_str()),
+    ];
+
+    // 1. Legacy immediate return when wait_ms is omitted or 0.
+    let immediate_start = std::time::Instant::now();
+    let immediate_req = envelope("direct_ui", "desktop-ui", None, json!({"after_seq": 0}));
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/direct/events",
+        &ctrl_headers,
+        Some(&immediate_req),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["events"].as_array().unwrap().len(), 0);
+    assert!(
+        immediate_start.elapsed().as_millis() < 100,
+        "omitted wait_ms must return immediately"
+    );
+
+    // 2. Long-poll with wait_ms: 15000 wakes in < 50 ms when voice_onset is enqueued.
+    let state_clone = Arc::clone(&running.state);
+    let push_handle = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let pushed_at = std::time::Instant::now();
+        state_clone.enqueue_direct_event(DirectEvent {
+            seq: 0,
+            kind: DirectEventKind::VoiceOnset,
+            request_id: Some("44444444-4444-4444-8444-444444444444".to_string()),
+            binding_id: Some("sess-voice".to_string()),
+            text: None,
+            audio_b64: None,
+            sample_rate: None,
+            reason: None,
+            shortcut: None,
+            delivery_count: None,
+            timestamp: 1700000000.0,
+            voice_metrics: Some(VoiceLatencyMetrics {
+                onset_detect_ms: Some(14.2),
+                eos_detect_ms: None,
+                trim_saved_ms: None,
+                queue_wait_ms: Some(0.3),
+                audio_duration_ms: None,
+            }),
+        });
+        pushed_at
+    });
+
+    let long_req = envelope(
+        "direct_ui",
+        "desktop-ui",
+        None,
+        json!({"after_seq": 0, "ack_seq": 0, "wait_ms": 15000}),
+    );
+    let (status, body) = send_http(
+        port,
+        Method::POST,
+        "/direct/events",
+        &ctrl_headers,
+        Some(&long_req),
+    )
+    .await;
+    let wakeup_elapsed = push_handle.await.unwrap().elapsed();
+    assert_eq!(status, StatusCode::OK);
+    let events = body["result"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "voice_onset");
+    assert_eq!(events[0]["voice_metrics"]["onset_detect_ms"], 14.2);
+    assert!(
+        wakeup_elapsed.as_millis() < 50,
+        "Notify long-poll should wake well under 50 ms after push, measured {:?}",
+        wakeup_elapsed
+    );
+
+    running.shutdown();
+}
+
+#[tokio::test]
+async fn cursor_state_endpoint_auto_transitions_and_hides_on_interrupt_and_release() {
+    let backend = Arc::new(MockBackend::new());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-cursor-test".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+
+    // 1. Explicit POST /cursor/state updates overlay state and shows on /status.
+    let set_req = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({
+            "mode": "hover",
+            "x": 250.0,
+            "y": 140.0,
+            "display_id": "display-1",
+            "label": "Save button",
+            "ttl_ms": 5000
+        }),
+    );
+    let (status, resp) = send_http(port, Method::POST, "/cursor/state", &headers, Some(&set_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(resp["result"]["supported"], true);
+    assert_eq!(resp["result"]["mode"], "hover");
+    assert_eq!(resp["result"]["visible"], true);
+    assert_eq!(resp["result"]["x"], 250.0);
+
+    let status_req = envelope("agent_tool", "s1", None, json!({}));
+    let (status, st_resp) = send_http(port, Method::POST, "/status", &headers, Some(&status_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(st_resp["result"]["cursor_state"]["mode"], "hover");
+    assert_eq!(st_resp["result"]["cursor_state"]["visible"], true);
+
+    // Invalid ttl_ms rejected with 400.
+    let bad_req = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"mode": "click", "ttl_ms": 999999}),
+    );
+    let (status, _) = send_http(port, Method::POST, "/cursor/state", &headers, Some(&bad_req)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 2. Acquire lease & capture frame observation, then auto-drive cursor transitions via /act.
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
+    let acquire = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"operation": "acquire", "mode": "input", "target": target, "ttl_s": 30}),
+    );
+    let (status, lease_resp) = send_http(port, Method::POST, "/lease", &headers, Some(&acquire)).await;
+    assert_eq!(status, StatusCode::OK);
+    let lease_id = lease_resp["result"]["lease_id"].as_str().unwrap().to_string();
+
+    let obs_req = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({"target": target, "mode": "window_screenshot"}),
+    );
+    let (status, obs_resp) = send_http(port, Method::POST, "/observe", &headers, Some(&obs_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    let obs_id = obs_resp["result"]["observation_id"].as_str().unwrap().to_string();
+    let frame_id = obs_resp["result"]["frame"]["frame_id"].as_str().unwrap().to_string();
+
+    // Click -> click, DoubleClick -> double_click, Drag -> drag_open then drag_closed, Scroll -> scroll, Type/Paste -> typing
+    let actions = vec![
+        json!({"kind": "click", "observation_id": obs_id, "frame_id": frame_id, "x": 100, "y": 100}),
+        json!({"kind": "double_click", "observation_id": obs_id, "frame_id": frame_id, "x": 120, "y": 110}),
+        json!({"kind": "drag", "observation_id": obs_id, "frame_id": frame_id, "start_x": 50, "start_y": 50, "end_x": 200, "end_y": 200, "duration_ms": 100}),
+        json!({"kind": "scroll", "observation_id": obs_id, "frame_id": frame_id, "x": 150, "y": 150, "delta_y": -3}),
+        json!({"kind": "type", "observation_id": obs_id, "text": "hello"}),
+        json!({"kind": "paste_text", "observation_id": obs_id, "text": "paste", "keys": ["ctrl", "v"], "clipboard_policy": "overwrite"}),
+    ];
+    for action in actions {
+        let act_req = envelope("agent_tool", "s1", Some(&lease_id), json!({"action": action}));
+        let (status, _) = send_http(port, Method::POST, "/act", &headers, Some(&act_req)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let modes = running.state.cursor.recent_modes();
+    assert!(modes.contains(&CursorMode::Click));
+    assert!(modes.contains(&CursorMode::DoubleClick));
+    assert!(modes.contains(&CursorMode::DragOpen));
+    assert!(modes.contains(&CursorMode::DragClosed));
+    assert!(modes.contains(&CursorMode::Scroll));
+    assert!(modes.contains(&CursorMode::Typing));
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Typing);
+
+    // 3. Lease release immediately hides cursor overlay.
+    let release = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id),
+        json!({"operation": "release"}),
+    );
+    let (status, _) = send_http(port, Method::POST, "/lease", &headers, Some(&release)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    assert!(!running.state.cursor.snapshot().visible);
+
+    // 4. Re-acquire, show cursor, then trigger physical user_interrupted -> immediately hidden!
+    let (status, lease_resp2) = send_http(port, Method::POST, "/lease", &headers, Some(&acquire)).await;
+    assert_eq!(status, StatusCode::OK);
+    let lease_id2 = lease_resp2["result"]["lease_id"].as_str().unwrap().to_string();
+    let show_req = envelope("agent_tool", "s1", Some(&lease_id2), json!({"mode": "pointer", "x": 10.0, "y": 20.0}));
+    let (status, _) = send_http(port, Method::POST, "/cursor/state", &headers, Some(&show_req)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Pointer);
+
+    backend.physical_interrupted.store(true, Ordering::SeqCst);
+    let interrupted_act = envelope(
+        "agent_tool",
+        "s1",
+        Some(&lease_id2),
+        json!({"action": {"kind": "type", "observation_id": obs_id, "text": "blocked"}}),
+    );
+    let (status, err) = send_http(port, Method::POST, "/act", &headers, Some(&interrupted_act)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(err["error"]["code"], "user_interrupted");
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    assert!(!running.state.cursor.snapshot().visible);
+
+    running.shutdown();
 }

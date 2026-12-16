@@ -561,6 +561,55 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return policy.isSecureAXField(role: role, subrole: subrole)
     }
 
+    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element
+    /// so the agent cursor overlay can morph to `.typing` directly over active text inputs.
+    public func focusedElementCenter(target: Target? = nil) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+
+        // 1. Try target application's focused element first (most accurate for leased target).
+        if let target, let app = findRunningApp(bundleId: target.appId) {
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(axApp, 0.2)
+            var focusedRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+               let focusedRef,
+               let rect = copyBounds(focusedRef as! AXUIElement),
+               rect.width > 0, rect.height > 0
+            {
+                return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+            }
+        }
+
+        // 2. Fall back to system-wide focused element.
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.2)
+        var sysFocusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
+           let sysFocusedRef,
+           let rect = copyBounds(sysFocusedRef as! AXUIElement),
+           rect.width > 0, rect.height > 0
+        {
+            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+        }
+        return nil
+    }
+
+    /// Resolves the screen-space (top-left Quartz logical) center of a cached AX element ref (`e1`, `e2`, ...)
+    /// so semantic `ax_action` calls can show visual cursor feedback at the target control.
+    public func cachedElementCenter(target: Target, ref: String) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        lock.lock()
+        let element = elementCache[target]?[ref]
+        lock.unlock()
+        guard let element,
+              let rect = copyBounds(element),
+              rect.width > 0, rect.height > 0
+        else {
+            return nil
+        }
+        return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+    }
+
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
     public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
         guard let app = findRunningApp(bundleId: target.appId) else { return nil }
