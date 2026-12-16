@@ -32,7 +32,13 @@ import { Textarea } from "@shared/components/ui/textarea";
 import { formatDateTime, isolateLtr, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
-import { Building2, ExternalLink, Pencil, ShieldAlert } from "lucide-react";
+import {
+	Building2,
+	Clock,
+	ExternalLink,
+	Pencil,
+	ShieldAlert,
+} from "lucide-react";
 import { type FC, useId, useRef, useState } from "react";
 import type {
 	TeamBridgeCrossingCandidateTenant,
@@ -44,9 +50,12 @@ import type {
 import { channelSlug } from "./team-bridge-create-dialog";
 import {
 	crossingConsoleUrl,
+	crossingRequestRowKey,
 	crossingSubscribeUrl,
 	crossingTrialUrl,
 	resolveCrossTenantMember,
+	resolveCrossingRequestReviewState,
+	splitEscalatedRequestIds,
 } from "./team-bridge-crossing-model";
 import { TeamBridgeAvatar } from "./team-bridge-profile-card";
 import { TEAM_BRIDGE_RENAME_MAX } from "./team-bridge-rename-dialog";
@@ -112,7 +121,10 @@ export type TeamBridgeCrossingApprovalsViewProps = {
 		tenantId: string;
 		channelName: string;
 	}) => unknown;
-	onDeclineRequest: (requestId: string) => unknown;
+	onDeclineRequest: (
+		requestId: string,
+		options?: { tenantId?: string },
+	) => unknown;
 	onApproveOutbound: (input: { approvalId: string; body?: string }) => unknown;
 	onRejectOutbound: (approvalId: string) => unknown;
 	onReleaseInbound: (approvalId: string) => unknown;
@@ -155,7 +167,10 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 	const [channelName, setChannelName] = useState(initialChannel);
 	const [validationError, setValidationError] = useState<string | null>(null);
 	const [seededKey, setSeededKey] = useState<string | null>(null);
-	const currentKey = open && request ? `${request.id}:${initialOrg}` : null;
+	const currentKey =
+		open && request
+			? `${request.id}:${request.escalated_tenant_id ?? ""}:${initialOrg}`
+			: null;
 	if (currentKey !== seededKey) {
 		setSeededKey(currentKey);
 		if (open && request) {
@@ -168,6 +183,7 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 	if (!request) return null;
 	const singleTenant = entitledTenants.length === 1 ? entitledTenants[0] : null;
 	const shownChannelError = validationError ?? error;
+	const isOrgAdmin = request.review_role === "org_admin";
 
 	return (
 		<Dialog
@@ -193,6 +209,13 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 					onSubmit={(event) => {
 						event.preventDefault();
 						if (pending || !tenantId) return;
+						// Defense in depth: never allow accepting into an org outside the allowed list.
+						if (
+							entitledTenants.length > 0 &&
+							!entitledTenants.some((tenant) => tenant.tenant_id === tenantId)
+						) {
+							return;
+						}
 						const slug = channelSlug(channelName);
 						if (!slug) {
 							setValidationError(
@@ -306,7 +329,9 @@ export const TeamBridgeCrossingAcceptDialog: FC<{
 						>
 							{pending
 								? t("ui.teamBridgeCrossing.accept_dialog.accepting")
-								: t("ui.teamBridgeCrossing.accept_dialog.confirm")}
+								: isOrgAdmin
+									? t("ui.teamBridgeCrossing.requests.approve")
+									: t("ui.teamBridgeCrossing.accept_dialog.confirm")}
 						</Button>
 					</DialogFooter>
 				</form>
@@ -344,11 +369,13 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 }) => {
 	useI18nLocale();
 	const outboundEditErrorId = useId();
+	const declineOrgFieldId = useId();
 	const outboundEditorRef = useRef<HTMLTextAreaElement>(null);
 	const [acceptingRequest, setAcceptingRequest] =
 		useState<TeamBridgeCrossingRequest | null>(null);
 	const [decliningRequest, setDecliningRequest] =
 		useState<TeamBridgeCrossingRequest | null>(null);
+	const [declineTenantId, setDeclineTenantId] = useState("");
 	const [editingOutboundId, setEditingOutboundId] = useState<string | null>(
 		null,
 	);
@@ -357,13 +384,29 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 		null,
 	);
 
-	const entitledTenants = candidateTenants.filter((tenant) => tenant.entitled);
-	const trialEligibleTenant = candidateTenants.find(
-		(tenant) => tenant.trial_eligible,
-	);
-	const hasEntitledTarget =
-		entitledTenants.length > 0 ||
-		(candidateTenants.length === 0 && Boolean(defaultTenantId));
+	const splitRequestIds = splitEscalatedRequestIds(requests);
+	const acceptingReview = acceptingRequest
+		? resolveCrossingRequestReviewState(acceptingRequest, {
+				candidateTenants,
+				defaultTenantId,
+				splitPerEscalatedOrg: splitRequestIds.has(acceptingRequest.id),
+			})
+		: null;
+	const decliningReview = decliningRequest
+		? resolveCrossingRequestReviewState(decliningRequest, {
+				candidateTenants,
+				defaultTenantId,
+				splitPerEscalatedOrg: splitRequestIds.has(decliningRequest.id),
+			})
+		: null;
+	const effectiveDeclineTenantId =
+		decliningReview?.reviewRole === "org_admin"
+			? decliningReview.declineOrgs.some(
+					(org) => org.tenant_id === declineTenantId,
+				)
+				? declineTenantId
+				: decliningReview.declineTenantId
+			: undefined;
 
 	const totalRows =
 		requests.length + outboundApprovals.length + inboundApprovals.length;
@@ -451,10 +494,19 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 							);
 							const expires = formatStamp(request.expires_at);
 							const rowBusy = busyId === request.id;
+							const review = resolveCrossingRequestReviewState(request, {
+								candidateTenants,
+								defaultTenantId,
+								splitPerEscalatedOrg: splitRequestIds.has(request.id),
+							});
 							return (
 								<li
-									key={request.id}
+									key={crossingRequestRowKey(request)}
 									data-crossing-request-id={request.id}
+									data-crossing-review-role={request.review_role}
+									data-crossing-escalated-tenant-id={
+										request.escalated_tenant_id
+									}
 									className="flex gap-3 py-3 text-ink"
 								>
 									<span
@@ -471,6 +523,14 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 											<Badge variant="neutral">
 												{t("ui.teamBridgeCrossing.badge.external_private")}
 											</Badge>
+											{review.reviewRole === "org_admin" && (
+												<Badge
+													variant="info"
+													data-crossing-admin-review-badge=""
+												>
+													{t("ui.teamBridgeCrossing.badge.admin_review")}
+												</Badge>
+											)}
 											{expires && (
 												<span className="ms-auto shrink-0 text-meta text-ink-dim">
 													{t("ui.teamBridgeCrossing.requests.expires", {
@@ -489,6 +549,48 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 														org: orgName,
 													})}
 										</p>
+										{review.reviewRole === "org_admin" &&
+											review.escalatedOrgDisplay && (
+												<p
+													data-crossing-escalated-subtitle=""
+													className="min-w-0 break-words text-meta text-ink-muted"
+												>
+													{review.escalatedRecipientDisplay
+														? t(
+																"ui.teamBridgeCrossing.requests.escalated_for",
+																{
+																	recipient: review.escalatedRecipientDisplay,
+																	org: review.escalatedOrgDisplay,
+																},
+															)
+														: t(
+																"ui.teamBridgeCrossing.requests.escalated_for_org",
+																{
+																	org: review.escalatedOrgDisplay,
+																},
+															)}
+												</p>
+											)}
+										{review.waitingForAdminApproval && (
+											<p
+												data-crossing-waiting-admin=""
+												className="flex min-w-0 items-start gap-1.5 text-meta text-ink-muted"
+											>
+												<Clock
+													size={13}
+													aria-hidden="true"
+													className="mt-0.5 shrink-0 text-ink-dim"
+												/>
+												<span className="min-w-0 break-words">
+													{t(
+														"ui.teamBridgeCrossing.requests.waiting_admin_approval",
+														{
+															orgs: review.pendingEscalatedOrgNames,
+														},
+													)}
+												</span>
+											</p>
+										)}
 										{request.existing_external_orgs &&
 											request.existing_external_orgs.length > 0 && (
 												<p className="text-meta text-ink-muted">
@@ -508,50 +610,53 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 												{request.note.trim()}
 											</p>
 										)}
-										{!hasEntitledTarget && (
+										{!review.canAccept && review.billingCta !== null && (
 											<p className="text-meta text-ink-muted">
-												{trialEligibleTenant || candidateTenants.length === 0
+												{review.billingCta === "trial"
 													? t("ui.teamBridgeCrossing.requests.trial_hint")
 													: t("ui.teamBridgeCrossing.requests.subscribe_hint")}
 											</p>
 										)}
 										<div className="mt-1 flex flex-wrap items-center gap-2">
-											{hasEntitledTarget ? (
+											{review.canAccept ? (
 												<Button
 													type="button"
 													size="sm"
 													variant="primary"
 													disabled={rowBusy}
+													data-crossing-request-accept=""
 													onClick={() => {
 														onClearAcceptError?.();
 														setAcceptingRequest(request);
 													}}
 												>
-													{t("ui.teamBridgeCrossing.requests.accept")}
+													{review.reviewRole === "org_admin"
+														? t("ui.teamBridgeCrossing.requests.approve")
+														: t("ui.teamBridgeCrossing.requests.accept")}
 												</Button>
-											) : trialEligibleTenant ||
-												candidateTenants.length === 0 ? (
+											) : review.billingCta === "trial" ? (
 												<Button
 													type="button"
 													size="sm"
 													variant="primary"
 													className={WRAP_SAFE_CTA_CLASS}
+													data-crossing-request-trial=""
 													onClick={() => openConsolePage(crossingTrialUrl())}
 												>
 													{t("ui.teamBridgeCrossing.console.start_trial")}
 													<ExternalLink size={12} aria-hidden="true" />
 												</Button>
-											) : (
+											) : review.billingCta === "subscribe" ? (
 												<Button
 													type="button"
 													size="sm"
 													variant="secondary"
 													className={WRAP_SAFE_CTA_CLASS}
+													data-crossing-request-subscribe=""
 													onClick={() =>
 														openConsolePage(
 															crossingSubscribeUrl(
-																candidateTenants[0]?.tenant_id ??
-																	defaultTenantId,
+																review.unentitledTenantId ?? defaultTenantId,
 															),
 														)
 													}
@@ -559,15 +664,17 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 													{t("ui.teamBridgeCrossing.console.subscribe")}
 													<ExternalLink size={12} aria-hidden="true" />
 												</Button>
-											)}
+											) : null}
 											<Button
 												type="button"
 												size="sm"
 												variant="ghost"
 												disabled={rowBusy}
+												data-crossing-request-decline=""
 												onClick={() => {
 													onClearDeclineError?.();
 													setDecliningRequest(request);
+													setDeclineTenantId(review.declineTenantId ?? "");
 												}}
 											>
 												{t("ui.teamBridgeCrossing.requests.decline")}
@@ -912,8 +1019,8 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 			<TeamBridgeCrossingAcceptDialog
 				open={acceptingRequest !== null}
 				request={acceptingRequest}
-				entitledTenants={entitledTenants}
-				fallbackTenantId={defaultTenantId}
+				entitledTenants={acceptingReview?.acceptTenants ?? []}
+				fallbackTenantId={acceptingReview?.acceptFallbackTenantId ?? null}
 				pending={acceptPending}
 				error={dialogAcceptError}
 				onClose={() => {
@@ -955,6 +1062,51 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 								),
 							})}
 					</DialogDescription>
+					{decliningReview?.reviewRole === "org_admin" &&
+						decliningReview.declineOrgs.length > 1 && (
+							<div className="flex flex-col gap-1">
+								<label
+									htmlFor={declineOrgFieldId}
+									className="text-body-sm text-ink-muted"
+								>
+									{t("ui.teamBridgeCrossing.accept_dialog.org_label")}
+								</label>
+								<Select
+									value={effectiveDeclineTenantId ?? ""}
+									onValueChange={setDeclineTenantId}
+									disabled={declinePending}
+								>
+									<SelectTrigger
+										id={declineOrgFieldId}
+										data-crossing-decline-org=""
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{decliningReview.declineOrgs.map((org) => (
+											<SelectItem key={org.tenant_id} value={org.tenant_id}>
+												{org.tenant_name || org.tenant_id}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
+					{decliningReview?.reviewRole === "org_admin" &&
+						decliningReview.declineOrgs.length === 1 && (
+							<div className="flex flex-col gap-0.5 text-body-sm">
+								<span className="text-ink-muted">
+									{t("ui.teamBridgeCrossing.accept_dialog.org_label")}
+								</span>
+								<span
+									className="font-medium text-ink"
+									data-crossing-decline-single-org=""
+								>
+									{decliningReview.declineOrgs[0].tenant_name ||
+										decliningReview.declineOrgs[0].tenant_id}
+								</span>
+							</div>
+						)}
 					{dialogDeclineError && (
 						<p
 							role="alert"
@@ -984,7 +1136,11 @@ export const TeamBridgeCrossingApprovalsSectionsView: FC<
 							onClick={async () => {
 								if (!decliningRequest) return;
 								try {
-									const ok = await onDeclineRequest(decliningRequest.id);
+									const ok = effectiveDeclineTenantId
+										? await onDeclineRequest(decliningRequest.id, {
+												tenantId: effectiveDeclineTenantId,
+											})
+										: await onDeclineRequest(decliningRequest.id);
 									if (ok !== false) setDecliningRequest(null);
 								} catch {
 									// Error copy renders inside the Decline dialog.
@@ -1079,11 +1235,14 @@ export const TeamBridgeCrossingApprovalsSections: FC<{
 					setBusyId(null);
 				}
 			}}
-			onDeclineRequest={async (requestId) => {
+			onDeclineRequest={async (requestId, options) => {
 				setDeclineError(null);
 				setBusyId(requestId);
 				try {
-					await decline.mutateAsync(requestId);
+					await decline.mutateAsync({
+						requestId,
+						...(options?.tenantId ? { tenantId: options.tenantId } : {}),
+					});
 					return true;
 				} catch (error) {
 					setDeclineError(crossingRequestErrorMessage(error));

@@ -20,6 +20,12 @@
 		"length": "Two short words.",
 		"note": "English source: External · Private."
 	},
+	"ui.teamBridgeCrossing.badge.admin_review": {
+		"role": "Compact badge on an incoming shared channel request escalated for organization admin review",
+		"tone": "Neutral, concise.",
+		"length": "Two short words.",
+		"note": "English source: Admin review."
+	},
 	"ui.teamBridgeCrossing.badge.inactive": {
 		"role": "Compact muted status badge when an org's access on a shared channel is inactive",
 		"tone": "Calm, neutral.",
@@ -120,11 +126,45 @@
 		"length": "One word.",
 		"note": "English source: Accept."
 	},
+	"ui.teamBridgeCrossing.requests.approve": {
+		"role": "Primary button for an organization admin approving an escalated shared channel request",
+		"tone": "Direct.",
+		"length": "One word.",
+		"note": "English source: Approve."
+	},
 	"ui.teamBridgeCrossing.requests.decline": {
 		"role": "Secondary row button to decline a shared channel request",
 		"tone": "Direct.",
 		"length": "One word.",
 		"note": "English source: Decline."
+	},
+	"ui.teamBridgeCrossing.requests.escalated_for": {
+		"role": "Subtitle on an admin-escalated shared channel request naming the invited member and target organization",
+		"tone": "Factual, concise.",
+		"length": "One short line.",
+		"note": "English source: Requested for {recipient} in {org}.",
+		"placeholders": {
+			"recipient": "Invited member name and email",
+			"org": "Target organization name"
+		}
+	},
+	"ui.teamBridgeCrossing.requests.escalated_for_org": {
+		"role": "Fallback subtitle on an admin-escalated shared channel request when recipient identity is omitted",
+		"tone": "Factual, concise.",
+		"length": "One short line.",
+		"note": "English source: Requested for a member in {org}.",
+		"placeholders": {
+			"org": "Target organization name"
+		}
+	},
+	"ui.teamBridgeCrossing.requests.waiting_admin_approval": {
+		"role": "Status message shown to a non-admin recipient while their organization admins review an escalated shared channel request",
+		"tone": "Calm, factual.",
+		"length": "Two short sentences.",
+		"note": "English source: Waiting for {orgs} admin approval. Organization admins have been notified to approve or decline.",
+		"placeholders": {
+			"orgs": "Comma-separated list of target organization names"
+		}
 	},
 	"ui.teamBridgeCrossing.requests.trial_hint": {
 		"role": "Helper text shown when the account has no Team plan yet and can start a 30-day trial",

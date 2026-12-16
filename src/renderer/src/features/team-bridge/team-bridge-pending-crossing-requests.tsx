@@ -17,7 +17,7 @@ import {
 import { formatDateTime, isolateLtr, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
-import { Building2, ExternalLink } from "lucide-react";
+import { Building2, Clock, ExternalLink } from "lucide-react";
 import { type FC, type ReactNode, useState } from "react";
 import type {
 	TeamBridgeCrossingCandidateTenant,
@@ -25,8 +25,11 @@ import type {
 } from "../../../../shared/team-bridge-contract";
 import {
 	crossingConsoleUrl,
+	crossingRequestRowKey,
 	crossingSubscribeUrl,
 	crossingTrialUrl,
+	resolveCrossingRequestReviewState,
+	splitEscalatedRequestIds,
 } from "./team-bridge-crossing-model";
 import {
 	useCrossingRequests,
@@ -52,7 +55,7 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 	busyId?: string | null;
 	declineError?: string | null;
 	onClearDeclineError?: () => void;
-	onDecline?: (requestId: string) => unknown;
+	onDecline?: (requestId: string, options?: { tenantId?: string }) => unknown;
 }> = ({
 	requests,
 	candidateTenants = [],
@@ -76,6 +79,14 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 		fallbackTenantId ?? candidateTenants[0]?.tenant_id ?? null;
 	const declineBusy =
 		decliningRequest !== null && busyId === decliningRequest.id;
+	const splitRequestIds = splitEscalatedRequestIds(requests);
+	const decliningReview = decliningRequest
+		? resolveCrossingRequestReviewState(decliningRequest, {
+				candidateTenants,
+				defaultTenantId: fallbackTenantId,
+				splitPerEscalatedOrg: splitRequestIds.has(decliningRequest.id),
+			})
+		: null;
 
 	return (
 		<div className="px-6 pt-6">
@@ -107,10 +118,25 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 						);
 						const expires = formatStamp(request.expires_at);
 						const rowBusy = busyId === request.id;
+						const review = resolveCrossingRequestReviewState(request, {
+							candidateTenants,
+							defaultTenantId: fallbackTenantId,
+							splitPerEscalatedOrg: splitRequestIds.has(request.id),
+						});
+						const rowCanPitchTrial =
+							review.reviewRole === "org_admin"
+								? trialEligible && review.billingCta === "trial"
+								: canPitchTrial;
+						const rowSubscribeTenantId =
+							review.reviewRole === "org_admin"
+								? (review.unentitledTenantId ?? subscribeTenantId)
+								: subscribeTenantId;
 						return (
 							<li
-								key={request.id}
+								key={crossingRequestRowKey(request)}
 								data-pending-crossing-id={request.id}
+								data-crossing-review-role={request.review_role}
+								data-crossing-escalated-tenant-id={request.escalated_tenant_id}
 								className="flex flex-col gap-2 py-3 first:pt-1 last:pb-1"
 							>
 								<div className="flex items-start gap-2.5">
@@ -128,6 +154,14 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 											<Badge variant="neutral">
 												{t("ui.teamBridgeCrossing.badge.external_private")}
 											</Badge>
+											{review.reviewRole === "org_admin" && (
+												<Badge
+													variant="info"
+													data-crossing-admin-review-badge=""
+												>
+													{t("ui.teamBridgeCrossing.badge.admin_review")}
+												</Badge>
+											)}
 											{expires && (
 												<span className="ms-auto shrink-0 text-meta text-ink-dim">
 													{t("ui.teamBridgeCrossing.requests.expires", {
@@ -146,6 +180,48 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 														org: orgName,
 													})}
 										</p>
+										{review.reviewRole === "org_admin" &&
+											review.escalatedOrgDisplay && (
+												<p
+													data-crossing-escalated-subtitle=""
+													className="min-w-0 break-words text-meta text-ink-muted"
+												>
+													{review.escalatedRecipientDisplay
+														? t(
+																"ui.teamBridgeCrossing.requests.escalated_for",
+																{
+																	recipient: review.escalatedRecipientDisplay,
+																	org: review.escalatedOrgDisplay,
+																},
+															)
+														: t(
+																"ui.teamBridgeCrossing.requests.escalated_for_org",
+																{
+																	org: review.escalatedOrgDisplay,
+																},
+															)}
+												</p>
+											)}
+										{review.waitingForAdminApproval && (
+											<p
+												data-crossing-waiting-admin=""
+												className="flex min-w-0 items-start gap-1.5 text-meta text-ink-muted"
+											>
+												<Clock
+													size={13}
+													aria-hidden="true"
+													className="mt-0.5 shrink-0 text-ink-dim"
+												/>
+												<span className="min-w-0 break-words">
+													{t(
+														"ui.teamBridgeCrossing.requests.waiting_admin_approval",
+														{
+															orgs: review.pendingEscalatedOrgNames,
+														},
+													)}
+												</span>
+											</p>
+										)}
 										{request.existing_external_orgs &&
 											request.existing_external_orgs.length > 0 && (
 												<p className="text-meta text-ink-muted">
@@ -168,33 +244,36 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 									</div>
 								</div>
 								<div className="flex flex-wrap items-center gap-2">
-									{canPitchTrial ? (
-										<Button
-											type="button"
-											size="sm"
-											variant="primary"
-											className={WRAP_SAFE_CTA_CLASS}
-											data-crossing-no-org-trial=""
-											onClick={() => openConsolePage(crossingTrialUrl())}
-										>
-											{t("ui.teamBridgeCrossing.console.start_trial")}
-											<ExternalLink size={12} aria-hidden="true" />
-										</Button>
-									) : (
-										<Button
-											type="button"
-											size="sm"
-											variant="primary"
-											className={WRAP_SAFE_CTA_CLASS}
-											data-crossing-no-org-subscribe=""
-											onClick={() =>
-												openConsolePage(crossingSubscribeUrl(subscribeTenantId))
-											}
-										>
-											{t("ui.teamBridgeCrossing.console.manage_team")}
-											<ExternalLink size={12} aria-hidden="true" />
-										</Button>
-									)}
+									{!review.waitingForAdminApproval &&
+										(rowCanPitchTrial ? (
+											<Button
+												type="button"
+												size="sm"
+												variant="primary"
+												className={WRAP_SAFE_CTA_CLASS}
+												data-crossing-no-org-trial=""
+												onClick={() => openConsolePage(crossingTrialUrl())}
+											>
+												{t("ui.teamBridgeCrossing.console.start_trial")}
+												<ExternalLink size={12} aria-hidden="true" />
+											</Button>
+										) : (
+											<Button
+												type="button"
+												size="sm"
+												variant="primary"
+												className={WRAP_SAFE_CTA_CLASS}
+												data-crossing-no-org-subscribe=""
+												onClick={() =>
+													openConsolePage(
+														crossingSubscribeUrl(rowSubscribeTenantId),
+													)
+												}
+											>
+												{t("ui.teamBridgeCrossing.console.manage_team")}
+												<ExternalLink size={12} aria-hidden="true" />
+											</Button>
+										))}
 									<Button
 										type="button"
 										size="sm"
@@ -203,10 +282,15 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 										data-crossing-no-org-review=""
 										onClick={() =>
 											openConsolePage(
-												crossingConsoleUrl(null, {
-													tab: "requests",
-													crossing: request.id,
-												}),
+												crossingConsoleUrl(
+													review.reviewRole === "org_admin"
+														? (review.declineTenantId ?? null)
+														: null,
+													{
+														tab: "requests",
+														crossing: request.id,
+													},
+												),
 											)
 										}
 									>
@@ -284,7 +368,15 @@ export const TeamBridgePendingCrossingRequestsView: FC<{
 							onClick={async () => {
 								if (!decliningRequest || !onDecline) return;
 								try {
-									const ok = await onDecline(decliningRequest.id);
+									const declineTenantId =
+										decliningReview?.reviewRole === "org_admin"
+											? decliningReview.declineTenantId
+											: undefined;
+									const ok = declineTenantId
+										? await onDecline(decliningRequest.id, {
+												tenantId: declineTenantId,
+											})
+										: await onDecline(decliningRequest.id);
 									if (ok !== false) setDecliningRequest(null);
 								} catch {
 									// Error state is rendered inline inside this dialog.
@@ -325,11 +417,14 @@ export const TeamBridgePendingCrossingRequests: FC<{
 			busyId={busyId}
 			declineError={declineError}
 			onClearDeclineError={() => setDeclineError(null)}
-			onDecline={async (requestId) => {
+			onDecline={async (requestId, options) => {
 				setDeclineError(null);
 				setBusyId(requestId);
 				try {
-					await decline.mutateAsync(requestId);
+					await decline.mutateAsync({
+						requestId,
+						...(options?.tenantId ? { tenantId: options.tenantId } : {}),
+					});
 					return true;
 				} catch {
 					setDeclineError(t("ui.teamBridgeCrossing.requests.action_error"));
