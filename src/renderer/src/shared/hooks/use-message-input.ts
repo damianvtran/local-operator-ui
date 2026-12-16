@@ -1040,6 +1040,13 @@ export const useMessageInput = ({
 	 * it cannot outlive it.
 	 */
 	const pendingTranscriptRef = useRef("");
+	// The failover-question shortcut also appends text. Only speech marks the
+	// actual write (including a deferred one) for one post-autosize reveal.
+	const followNextTranscript = useRef(false);
+	const transcriptTail = useRef<{
+		conversationId: string;
+		value: string;
+	} | null>(null);
 	const sendClearPendingRef = useRef(false);
 
 	/**
@@ -1049,6 +1056,8 @@ export const useMessageInput = ({
 	 */
 	const appendToDraft = useCallback(
 		(text: string) => {
+			const follow = followNextTranscript.current;
+			followNextTranscript.current = false;
 			if (!conversationId || !text) return;
 			if (draftHeld) {
 				// The masked capture owns the box: append to it without touching the row,
@@ -1057,7 +1066,9 @@ export const useMessageInput = ({
 				setInputValue((current) => joinTranscript(current, text));
 				return;
 			}
-			handleChange(joinTranscript(getCurrentInput(conversationId), text));
+			const value = joinTranscript(getCurrentInput(conversationId), text);
+			if (follow) transcriptTail.current = { conversationId, value };
+			handleChange(value);
 		},
 		[conversationId, draftHeld, getCurrentInput, handleChange],
 	);
@@ -1068,8 +1079,9 @@ export const useMessageInput = ({
 	 * of the box (see the refs above for the window and its two defects).
 	 */
 	const appendTranscriptText = useCallback(
-		(text: string) => {
+		(text: string, follow = false) => {
 			if (!text) return;
+			if (follow) followNextTranscript.current = true;
 			if (sendClearPendingRef.current) {
 				pendingTranscriptRef.current += text;
 				return;
@@ -1637,6 +1649,7 @@ export const useMessageInput = ({
 		 * (see the refs at the top of this hook).
 		 */
 		appendTranscriptText,
+		transcriptTail,
 		/*
 		 * A send this composer made has not settled yet. Exposed because it is
 		 * the composer's own press, and the placeholder that states it is the

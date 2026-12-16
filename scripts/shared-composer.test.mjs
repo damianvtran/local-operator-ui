@@ -368,6 +368,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
+			export { hasTranscriber, recordDictation, pendingDictationSession } from "./src/renderer/src/features/chat/use-chat-dictation";
+			export { draftDictation, dictationCost, dictationName } from "./src/renderer/src/features/chat/session-status/dictation-cost";
 			export {
 				COMPOSER_PLACEHOLDER,
 				composerPlaceholder,
@@ -416,6 +418,12 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	hasTranscriber,
+	pendingDictationSession,
+	recordDictation,
+	draftDictation,
+	dictationCost,
+	dictationName,
 	composerPlaceholder,
 	isDictationActive,
 	t,
@@ -3368,6 +3376,207 @@ function spySends() {
 	};
 	return { calls, spy };
 }
+
+const speechResult = {
+	text: "A long sentence. ".repeat(120),
+	provider: "elevenlabs",
+	path: "provider_stt_radient",
+	stt_receipt_id: "take-1",
+	spend: {
+		channel: "stt",
+		record_id: "r1",
+		provider: "elevenlabs",
+		model: "scribe",
+		units: 2,
+		unit: "seconds",
+		amount_micro: 341,
+		billing_basis: "billed",
+		funding: "usage_based",
+	},
+};
+
+test("STT paths require a transcriber, and unpriced, estimated and covered takes stay distinct", () => {
+	assert.equal(hasTranscriber({ path: "none" }), false);
+	assert.equal(
+		hasTranscriber({
+			path: "model_audio_sidecar",
+			rungs: [{ path: "provider_stt_openai", available: false }],
+		}),
+		false,
+	);
+	assert.equal(hasTranscriber({ path: "provider_stt_groq" }), true);
+	assert.equal(draftDictation({ text: "legacy" }), null);
+	assert.equal(dictationCost([]), null);
+	const billed = draftDictation(speechResult);
+	assert.match(dictationName(billed), /Radient → ElevenLabs/);
+	const direct = draftDictation({
+		...speechResult,
+		path: "provider_stt_elevenlabs",
+		spend: {
+			...speechResult.spend,
+			units: 0,
+			amount_micro: null,
+			funding: "api_key",
+		},
+	});
+	assert.equal(dictationName(direct), "ElevenLabs · scribe");
+	assert.equal(dictationCost([direct]).text, "$—");
+	assert.equal(dictationCost([billed, direct]).text, "≥$0.000341");
+	const estimated = draftDictation({
+		...speechResult,
+		spend: {
+			...speechResult.spend,
+			amount_micro: 1,
+			billing_basis: "estimated",
+			funding: "api_key",
+		},
+	});
+	assert.equal(dictationCost([estimated]).text, "≈$0.000001");
+	const plan = draftDictation({
+		...speechResult,
+		spend: {
+			...speechResult.spend,
+			billing_basis: "subscription_api_equivalent",
+			funding: "subscription",
+		},
+	});
+	assert.equal(dictationCost([plan]).text, "Included");
+	assert.equal(dictationCost([plan, billed]).text, "$0.000341");
+});
+
+test("New Chat: Insert transcript follows the tail once and prices the draft without a Send", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.next = async () => fakeStream();
+	const { calls, spy } = spySends();
+	transcription.install([
+		{ kind: "json", status: 200, body: { result: speechResult } },
+	]);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	state.updateDraft(key, { warmId: "111111111111" });
+	const chatDictation = {
+		available: true,
+		record: (result) => recordDictation(key, result),
+		clear: () => state.updateDraft(key, { dictation: undefined }),
+	};
+	const frame = await mountAt(key, { onSendMessage: spy, chatDictation });
+	try {
+		const field = frame.textarea();
+		Object.defineProperty(field, "scrollHeight", {
+			configurable: true,
+			get: () => (field.value.length ? 1400 : 36),
+		});
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls.length, 1);
+		const { request } = transcription.calls[0];
+		assert.equal(request.op, "stt.transcribe");
+		assert.ok(Number(request.fields.audio_duration_s) > 0);
+		assert.equal(request.fields.session_id, undefined);
+		assert.equal(field.value, speechResult.text);
+		assert.equal(field.scrollTop, 1400);
+		assert.equal(field.selectionEnd, field.value.length);
+		assert.equal(calls.length, 0);
+		assert.equal(useCanonicalSessionsStore.getState().activeDraftKey, key);
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[key].sessionId,
+			undefined,
+		);
+		recordDictation(key, speechResult);
+		const takes = useCanonicalSessionsStore.getState().drafts[key].dictation;
+		assert.equal(takes.length, 1);
+		field.scrollTop = 30;
+		await frame.rerender({ chatDictation: { ...chatDictation, takes } });
+		assert.ok(
+			frame.container
+				.querySelector('[aria-label^="Dictation cost"]')
+				?.textContent.includes("$0.000341"),
+		);
+		assert.equal(
+			field.scrollTop,
+			30,
+			"spend and layout changes do not steal the reader’s position",
+		);
+		const setter = Object.getOwnPropertyDescriptor(
+			window.HTMLTextAreaElement.prototype,
+			"value",
+		).set;
+		await act(async () => {
+			setter.call(field, "");
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[key].dictation,
+			undefined,
+		);
+	} finally {
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
+
+test("dictation across an earlier first Send follows creation, never a prewarm or another draft", async () => {
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	state.updateDraft(key, { warmId: "111111111111", pending: true });
+	const controller = new AbortController();
+	const session = pendingDictationSession(key, controller.signal);
+	const other = state.stageDraft();
+	state.updateDraft(other, { sessionId: "333333333333" });
+	state.updateDraft(key, { sessionId: "222222222222" });
+	assert.equal(await session, "222222222222");
+	state.updateDraft(key, { pending: true, sessionId: undefined });
+	const cancelled = pendingDictationSession(key, controller.signal);
+	controller.abort();
+	assert.equal(await cancelled, undefined);
+	state.updateDraft(key, { pending: false });
+	assert.equal(
+		pendingDictationSession(key, new AbortController().signal),
+		undefined,
+	);
+});
+
+test("a transcript parked behind a send reveals the tail only after its text is written", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.next = async () => fakeStream();
+	transcription.install([OK_TRANSCRIPT(speechResult.text)]);
+	useConversationInputStore.getState().setCurrentInput(A, "first message");
+	let settleSend;
+	const pending = new Promise((resolve) => {
+		settleSend = resolve;
+	});
+	const frame = await mountAt(A, {
+		chatDictation: { available: true, sessionId: A },
+		onSendMessage: () => pending,
+	});
+	try {
+		const field = frame.textarea();
+		Object.defineProperty(field, "scrollHeight", {
+			configurable: true,
+			get: () => (field.value.length > 20 ? 1000 : 36),
+		});
+		await act(async () => frame.record("Send message").click());
+		await startTake(frame);
+		await act(async () => frame.record("Insert transcript").click());
+		await settle();
+		assert.equal(transcription.calls[0].request.fields.session_id, A);
+		assert.equal(field.value, "first message");
+		assert.notEqual(field.scrollTop, 1000);
+		await act(async () => settleSend(true));
+		await settle();
+		assert.equal(field.value, speechResult.text);
+		assert.equal(field.scrollTop, 1000);
+	} finally {
+		settleSend(false);
+		await frame.unmount();
+		transcription.restore();
+		mic.next = null;
+	}
+});
 
 test("a transcript that lands after the panel was unmounted is sent from the origin's own composer (case 1)", async () => {
 	useConversationInputStore.setState(RESET);

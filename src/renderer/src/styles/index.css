@@ -4620,6 +4620,12 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	justify-content: flex-end;
 }
 
+/* With a draft receipt between cwd and context, let the directory elide
+ * rather than squeezing the readings over the last digits of the price. */
+.composer-dock-dictation ~ .composer-dock-readings {
+	flex-shrink: 0;
+}
+
 .composer-dock-compact
 	:is([data-composer-picker], [data-lo-cwd-chip] > button) {
 	height: calc(var(--spacing) * 7);
@@ -4632,6 +4638,11 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* Spend optional metadata first; model, attach and Send stay in the editor.
  * The directory's full path stays available in the trigger and its menu. */
 @container composer-dock (width <= 360px) {
+	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-duration,
+	.composer-dock-dictation
+		~ .composer-dock-readings
+		.composer-dock-context
+		> span.font-mono,
 	.composer-dock-cost {
 		display: none;
 	}
@@ -4642,6 +4653,7 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 }
 
 @container composer-dock (width <= 240px) {
+	.composer-dock-dictation ~ .composer-dock-readings .composer-dock-context,
 	.composer-dock-duration,
 	.composer-dock [data-lo-cwd-chip] > button > svg.lucide-chevron-down,
 	.composer-dock [data-composer-picker] > svg.lucide-chevron-down {

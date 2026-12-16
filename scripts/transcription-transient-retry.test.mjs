@@ -483,6 +483,32 @@ test("a transient fault is retried on the SAME bytes, and the loop is bounded", 
 	}
 });
 
+test("composer dictation delegates path selection and sends only a real session id", async () => {
+	const relay = installRelay([SUCCESS, SUCCESS]);
+	try {
+		for (const sessionId of [undefined, "synthetic-session"]) {
+			const answer = await TranscriptionApi.createTranscriptionWithRetry("", {
+				file: take().file,
+				composer: true,
+				sessionId,
+			});
+			assert.equal(answer.result.text, "hello there");
+		}
+		assert.deepEqual(
+			relay.calls.map(({ request }) => [request.op, request.fields]),
+			[
+				["stt.transcribe", { composer: "true" }],
+				[
+					"stt.transcribe",
+					{ composer: "true", session_id: "synthetic-session" },
+				],
+			],
+		);
+	} finally {
+		relay.restore();
+	}
+});
+
 test("a transient fault that never clears is thrown after the bound, not retried forever", async () => {
 	const relay = installRelay([ENVELOPE_502]);
 	const delays = [];

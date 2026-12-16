@@ -27,12 +27,14 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { type dictationCost, dictationName } from "./dictation-cost";
 import {
 	type ChannelBreakdownRow,
 	type FundingSource,
 	type SessionCost,
 	UNPRICEABLE_TEXT,
 	childAmount,
+	microUsdText,
 } from "./session-cost";
 
 // The dollar values describe usage, including the value of work that was
@@ -61,16 +63,22 @@ const funding = {
 const row = "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3";
 const money = "font-mono text-mono-sm tabular-nums";
 
-type Detail = Pick<ChannelBreakdownRow, "name" | "amount">;
+type Detail = Pick<ChannelBreakdownRow, "name" | "amount"> &
+	Partial<Pick<ChannelBreakdownRow, "channel" | "basis">>;
 
 function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 	if (!rows?.length) return null;
 	return (
 		<section className="flex flex-col gap-1">
 			<h3 className="font-medium text-ink">{title}</h3>
-			{rows.map(({ name, amount }, index) => (
+			{rows.map(({ name, amount, channel, basis }, index) => (
 				<div key={`${index}:${name}`} className={row}>
-					<span className="[overflow-wrap:anywhere]">{name}</span>
+					<span className="[overflow-wrap:anywhere]">
+						{name}
+						{channel === "stt" && basis && (
+							<span className="block text-ink-muted">{basis}</span>
+						)}
+					</span>
 					<bdi className={money}>{amount}</bdi>
 				</div>
 			))}
@@ -172,8 +180,62 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 	);
 }
 
+type DictationCost = NonNullable<ReturnType<typeof dictationCost>>;
+
+function DictationContents({ cost }: { cost: DictationCost }) {
+	return (
+		<>
+			<div className={cn(row, "font-medium")}>
+				<span>{t("ui.chat.session_spend.dictation.title")}</span>
+				<bdi className={money}>{cost.text}</bdi>
+			</div>
+			{cost.takes.map((take) => {
+				const covered = take.funding === "subscription";
+				const amount =
+					take.micro === null ? null : microUsdText(take.micro, true);
+				const [Icon, label] = funding[take.funding];
+				return (
+					<div key={take.recordId} className="flex flex-col gap-0.5 text-meta">
+						<div className={row}>
+							<bdi>{dictationName(take)}</bdi>
+							<bdi className={money}>
+								{covered
+									? t("ui.chat.session_spend.basis.included")
+									: (amount ?? UNPRICEABLE_TEXT)}
+							</bdi>
+						</div>
+						<div className="flex items-start gap-1 text-ink-muted">
+							<Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+							<div>
+								{t(label)}
+								{covered && amount && (
+									<div>
+										{t(
+											"ui.chat.session_spend.summary.basis_amount_api_equivalent",
+											{
+												label: t("ui.chat.session_spend.basis.included"),
+												amount: isolateLtr(amount),
+											},
+										)}
+									</div>
+								)}
+								{!covered && !amount && (
+									<div>{t("ui.chat.session_spend.popup.unpriced")}</div>
+								)}
+								{!covered && amount && take.estimated && (
+									<div>{t("ui.chat.session_spend.popup.estimated")}</div>
+								)}
+							</div>
+						</div>
+					</div>
+				);
+			})}
+		</>
+	);
+}
+
 type Props = {
-	cost: SessionCost;
+	cost: SessionCost | DictationCost;
 	className: string;
 	heldNote?: string;
 	onViewUsage?: () => void;
@@ -183,7 +245,7 @@ function CostContents({
 	cost,
 	heldNote,
 	action,
-}: Pick<Props, "cost" | "heldNote"> & { action: ReactNode }) {
+}: { cost: SessionCost; heldNote?: string; action: ReactNode }) {
 	const { channels } = cost;
 	const { byAgent = [], bySource } = channels?.breakdown ?? {};
 	const child = channels && childAmount(channels);
@@ -345,9 +407,14 @@ export function SessionCostPopover({
 		>
 			<PopoverTrigger
 				ref={trigger}
-				aria-label={t("ui.chat.session_spend.popup.trigger", {
-					amount: isolateLtr(cost.text),
-				})}
+				aria-label={t(
+					"takes" in cost
+						? "ui.chat.session_spend.dictation.trigger"
+						: "ui.chat.session_spend.popup.trigger",
+					{
+						amount: isolateLtr(cost.text),
+					},
+				)}
 				className={className}
 				onPointerEnter={enter}
 				onPointerLeave={leave}
@@ -366,7 +433,11 @@ export function SessionCostPopover({
 			</PopoverTrigger>
 			<PopoverContent
 				ref={panel}
-				aria-label={t("ui.chat.session_spend.popup.title")}
+				aria-label={t(
+					"takes" in cost
+						? "ui.chat.session_spend.dictation.title"
+						: "ui.chat.session_spend.popup.title",
+				)}
 				side="top"
 				sideOffset={0}
 				collisionPadding={8}
@@ -387,7 +458,11 @@ export function SessionCostPopover({
 				}}
 				className="flex max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 overflow-y-auto overscroll-contain p-3 [overflow-wrap:anywhere]"
 			>
-				<CostContents cost={cost} heldNote={heldNote} action={action} />
+				{"takes" in cost ? (
+					<DictationContents cost={cost} />
+				) : (
+					<CostContents cost={cost} heldNote={heldNote} action={action} />
+				)}
 			</PopoverContent>
 		</Popover>
 	);

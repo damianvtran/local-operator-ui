@@ -686,6 +686,44 @@ test("create success plus admission failure retries exact same session and paylo
 	assert.equal(store.getState().drafts[key], undefined);
 });
 
+test("dictation receipt IDs freeze on admission, replay unchanged and retire with their own draft", async () => {
+	reset();
+	const mode = { ...input, sttReceipts: true };
+	const id = "222222222222";
+	globalThis.__canonicalRequest = async (request) => {
+		calls.push(request);
+		if (request.op === "sessions.create") return { session_id: id };
+		if (request.op === "sessions.list")
+			return { sessions: [], truncated: false };
+		if (calls.filter((call) => call.op === "sessions.message").length === 1)
+			throw new Error("uncertain response");
+		return { status: "admitted" };
+	};
+	const state = store.getState();
+	const key = state.stageDraft();
+	const takes = [{ receiptId: "first" }, { receiptId: "second" }];
+	state.updateDraft(key, { dictation: takes, warmId: "111111111111" });
+	await assert.rejects(admitChatDraft(key, mode), /uncertain response/);
+	state.updateDraft(key, { dictation: undefined });
+	await admitChatDraft(key, input);
+	const messages = calls.filter((call) => call.op === "sessions.message");
+	assert.equal(messages[0].sessionId, id);
+	assert.deepEqual(messages[0].sttReceiptIds, ["first", "second"]);
+	assert.deepEqual(messages[1], messages[0]);
+	assert.equal(store.getState().drafts[key], undefined);
+	await admitChatDraft(
+		`send:${id}`,
+		{ ...mode, text: "unrelated typed prompt" },
+		id,
+	);
+	assert.ok(
+		!(
+			"sttReceiptIds" in
+			calls.findLast((call) => call.op === "sessions.message")
+		),
+	);
+});
+
 test("the admission seam stores against the session the send created, and its answer is what is sent", async () => {
 	reset();
 	const order = [];

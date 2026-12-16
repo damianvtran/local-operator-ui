@@ -147,6 +147,27 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 		.strict(),
 	z
 		.object({
+			op: z.literal("stt.transcribe"),
+			fileName: z.string().min(1).max(255),
+			mimeType: z.string().min(1).max(128),
+			// Only recording facts may cross this boundary: the renderer can't
+			// select an upstream or post a price alongside its audio.
+			fields: z
+				.object({
+					composer: z.literal("true"),
+					session_id: id.optional(),
+					audio_duration_s: z
+						.string()
+						.refine(
+							(value) => Number.isFinite(Number(value)) && Number(value) > 0,
+						)
+						.optional(),
+				})
+				.strict(),
+		})
+		.strict(),
+	z
+		.object({
 			op: z.literal("transcription.create"),
 			fileName: z.string().min(1).max(255),
 			mimeType: z.string().min(1).max(128),
@@ -610,6 +631,8 @@ function endpoint(request: DesktopMediaRequest): {
 			return { path: "/v1/tools/speech", method: "POST" };
 		case "speech.agent":
 			return { path: `/v1/agents/${request.agentId}/speech`, method: "POST" };
+		case "stt.transcribe":
+			return { path: "/v1/stt/transcriptions", method: "POST" };
 		case "transcription.create":
 			return { path: "/v1/transcriptions", method: "POST" };
 		case "agent.import":
@@ -1126,7 +1149,7 @@ export async function requestDesktopMediaOutcome(
 		const form = new FormData();
 		const blob = new Blob([bytes], {
 			type:
-				request.op === "transcription.create"
+				request.op === "transcription.create" || request.op === "stt.transcribe"
 					? request.mimeType
 					: request.op === "notification_sounds.upload"
 						? "application/octet-stream"
@@ -1136,7 +1159,10 @@ export async function requestDesktopMediaOutcome(
 		if (request.op === "notification_sounds.upload" && request.name) {
 			form.append("name", request.name);
 		}
-		if (request.op === "transcription.create") {
+		if (
+			request.op === "transcription.create" ||
+			request.op === "stt.transcribe"
+		) {
 			for (const [key, value] of Object.entries(request.fields)) {
 				form.append(key, value);
 			}
