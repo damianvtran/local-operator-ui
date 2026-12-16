@@ -242,8 +242,15 @@ test("a pane whose snapshot landed derives from its page again", () => {
 test("a row-cap trim is cached incomplete", () => {
 	reset();
 	const rows = Array.from({ length: 205 }, (_, index) => user(`u${index}`));
-	paintCache.writePaint(session, { transcript: transcriptOf(rows) });
+	paintCache.writePaint(session, {
+		transcript: { ...transcriptOf(rows), fork: { at: 100, reached: true } },
+	});
 	const paint = paintCache.readPaint(session);
+	assert.equal(
+		paint?.transcript.fork,
+		undefined,
+		"a trimmed tail cannot mark its first surviving user",
+	);
 	assert.equal(paint?.transcript.records.length, 200, "the row ceiling");
 	assert.equal(
 		paint?.complete,

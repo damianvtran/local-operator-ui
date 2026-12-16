@@ -154674,6 +154674,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "79d2b710d5934b8041286846d5da5887177837788078347d9addf4685d9c12af",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-es.json",
+					"receipt_sha256": "d964fde4c66c464a6c668907188b0f51ba971baf07b1579f428d0e5d73e66e0d",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "1a6116e0c61d5dfb3c6abbab815a301002de50a51db4bd4f4d3a85f96a64462f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-fr.json",
+					"receipt_sha256": "efcb3e7f3662d31c8ff3c7400a8d7ce968d5ce38cc6aed32e4f08bca45a049ca",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "f1bf241afe0ff1457bdf78cb7dc2156d84d29a8d690158920acd530b8e56d5b1",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-hi.json",
+					"receipt_sha256": "f00a054536e08a6374eef080f1b01f732f87361bfe6bd44444e227dee909b49d",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "bf75d54c009b4dc8f69fce6e955a7a10d9c9139f8dd523f2f465c90e19b8eaf5",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-ru.json",
+					"receipt_sha256": "9e50002550bed06db38a59e97c8430f279630e6869365f2b75491de8c6bd4d2e",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "1c98f188cf2d9b4ba28b4603fcc54f2541a2d93f2269f1ac4302bd404b1c1adb",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-ur.json",
+					"receipt_sha256": "fee0ff80a21e72ef9456464f20bf33a5835adaa0cda7f6aaea737381916725ce",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "eede0fe34ae87ec1a39d08d2eaa3e18c8618675858754ec6c9f5daad4e34c84f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-vi.json",
+					"receipt_sha256": "bee1e912ff6e8825b45f643763236314539092d890a25de8ac685c777b64c511",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.fork_point",
+			"source_sha256": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+			"target_sha256": "932a2b228c20ecbf27bb893bfa75f22167ce2c0193b2d43cf48e7288a3b97c16",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-15"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-15",
+					"result": "clean",
+					"instance": "30e2805d5b4a-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/30e2805d5b4a-zh-CN.json",
+					"receipt_sha256": "e14836ba45e818efc39864e156ccf1a2066ac6ef2e85a1b9ebf677a474930885",
+					"scope": "ui.chat.fork_point.label — noninteractive fork boundary; copy and English context only.",
+					"note": "Translator job 8503643268ec; independent auditor job 30e2805d5b4a. No fallback reported."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

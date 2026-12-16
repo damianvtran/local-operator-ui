@@ -102,7 +102,7 @@ import {
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
-import { Clock, MessageCircleQuestion } from "lucide-react";
+import { Clock, GitFork, MessageCircleQuestion } from "lucide-react";
 import {
 	type FC,
 	type FocusEvent,
@@ -4340,6 +4340,22 @@ const DeferredTranscriptRows = ({ render }: { render: () => ReactNode }) => (
 	<>{render()}</>
 );
 
+function ForkPoint() {
+	return (
+		<div
+			data-lo-fork-point=""
+			className="mb-4 flex items-center gap-3 text-ink-dim text-meta"
+		>
+			<span className="h-px flex-1 bg-hairline" />
+			<span className="flex min-w-0 items-center gap-1.5 text-center [overflow-wrap:anywhere]">
+				<GitFork aria-hidden="true" className="size-3.5 shrink-0" />
+				{t("ui.chat.fork_point.label")}
+			</span>
+			<span className="h-px flex-1 bg-hairline" />
+		</div>
+	);
+}
+
 const TranscriptRow = memo(function TranscriptRow({
 	row,
 	sessionCwd,
@@ -4785,6 +4801,7 @@ const TranscriptRow = memo(function TranscriptRow({
 				 * every line in the row, which is the gutter D11 measured and deleted.
 				 * Same wrapper, so the 32px turn gap still sits above the mark.
 				 */}
+				{row.forkPoint && <ForkPoint />}
 				{opensTurn && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
@@ -5771,13 +5788,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		accepted.viewEpoch === transcript.viewEpoch
 			? accepted
 			: undefined;
+	const forkedAt = transcript.fork?.reached ? transcript.fork.at : undefined;
 	const previousRows = useRef<TranscriptRows | null>(null);
 	const { projection, previous } = useMemo(() => {
 		const previous = previousRows.current;
-		const projection = projectTranscriptRows(visibleJournal, previous, sentAsk);
+		const projection = projectTranscriptRows(
+			visibleJournal,
+			previous,
+			sentAsk,
+			forkedAt,
+		);
 		previousRows.current = projection;
 		return { projection, previous };
-	}, [visibleJournal, sentAsk]);
+	}, [visibleJournal, sentAsk, forkedAt]);
 	const { rows, shown: shownRecords } = projection;
 	// Use the full loaded history, before paging or relocating a live Ask card:
 	// its durable receipt still belongs to the original exchange.
