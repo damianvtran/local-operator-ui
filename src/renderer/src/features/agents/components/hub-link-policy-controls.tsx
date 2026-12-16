@@ -23,9 +23,32 @@ import { hubReasonText } from "../hub-link-copy";
 import { useHubLinkSource } from "../hub-link-source";
 import { hubAutoPushGate, hubAutoPushLine } from "../hub-link-view";
 
-/** Resolve at invocation so a locale refresh does not freeze imported copy. */
-export function hubLinkSourceName(link: HubLink): string {
+/**
+ * Resolve at invocation so a locale refresh does not freeze imported copy.
+ *
+ * When `memberships` is passed (from `useAuthorizedHubMemberships`), private
+ * origins are named ONLY from an active matching membership and NEVER fall back
+ * to persisted `link.tenant_name`, so a stale cached label from another account
+ * cannot leak. Leaving `memberships` undefined keeps the legacy persisted-name
+ * fallback for standalone callers and fixture tests.
+ */
+export function hubLinkSourceName(
+	link: HubLink,
+	memberships?: readonly {
+		tenant_id: string;
+		tenant_name: string;
+		status: string;
+	}[],
+): string {
 	if (link.visibility === "public") return t("ui.hub.links.source_public");
+	if (memberships !== undefined) {
+		const organization = memberships.find(
+			(row) => row.tenant_id === link.tenant_id && row.status === "active",
+		)?.tenant_name;
+		return organization
+			? t("ui.hub.links.source_private", { organization })
+			: t("ui.hub.links.source_unavailable");
+	}
 	return link.tenant_name
 		? t("ui.hub.links.source_private", { organization: link.tenant_name })
 		: t("ui.hub.links.source_unavailable");

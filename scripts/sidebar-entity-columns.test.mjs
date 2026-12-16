@@ -70,7 +70,7 @@ test("teams render a calm 18px borderless neutral monogram", () => {
 	assert.doesNotMatch(monogram[0], /\bborder\b/);
 });
 
-test("entity rest cue renders strictly one priority-ordered quiet cue and zero icon for healthy Hub links", () => {
+test("entity rest cue preserves counts and promotes actionable exceptions to an interactive trailing control", () => {
 	const code = stripComments(sidebar);
 	const exMatch = code.match(/const restException:[\s\S]*?const canExpand =/);
 	assert.ok(exMatch, "restException priority ladder located");
@@ -82,13 +82,40 @@ test("entity rest cue renders strictly one priority-ordered quiet cue and zero i
 	assert.doesNotMatch(exMatch[0], /"healthy"/);
 	assert.doesNotMatch(exMatch[0], /"applied"/);
 
-	const cueMatch = code.match(/const restCue =[\s\S]*?return \(/);
+	const cueMatch = code.match(
+		/const restCue =[\s\S]*?const bothTrailingControls =/,
+	);
 	assert.ok(cueMatch, "restCue mutually-exclusive ternary located");
-	assert.match(cueMatch[0], /restException !== null \?/);
-	assert.match(cueMatch[0], /: open \?/);
+	assert.doesNotMatch(
+		cueMatch[0],
+		/restException/,
+		"restException must not erase chat counts inside restCue",
+	);
+	assert.match(cueMatch[0], /open \?/);
+	assert.match(cueMatch[0], /: attentionCount > 0 \?/);
 	assert.match(cueMatch[0], /: badge > 0 \?/);
 	assert.match(cueMatch[0], /tabular-nums/);
 	assert.match(cueMatch[0], /: null;/);
+
+	const row = entityRowBlock(sidebar);
+	assert.match(
+		code,
+		/const hasTrailingControl = Boolean\(teamReview \|\| restException !== null\);/,
+	);
+	assert.match(code, /<EntityExceptionDot/);
+	// Exception control lives outside the launcher button and outside restCueFade,
+	// with hover actions constrained to column 1 so hovering never hides the dot.
+	const launcherEnd = row.indexOf("</button>");
+	const trailingPos = row.indexOf("{exceptionDotControl}");
+	assert.ok(
+		launcherEnd > 0 && trailingPos > launcherEnd,
+		"exception dot renders as a sibling trailing control outside <button data-entity-name>",
+	);
+	assert.match(
+		row,
+		/hasTrailingControl \? "grid grid-cols-\[minmax\(0,1fr\)_auto\]" : "flex"/,
+	);
+	assert.match(row, /hasTrailingControl && "col-start-1 col-end-2"/);
 });
 
 test("entity row uses glass-safe mask-image fade and overlaid hover rail opening the hoisted menu", () => {
