@@ -5,6 +5,7 @@ import {
 import { hubLinkSourceName } from "@features/agents/components/hub-link-policy-controls";
 import { InstallBuiltinAgents } from "@features/agents/components/install-builtin-agents";
 import { hubLinkView } from "@features/agents/hub-link-adapter";
+import { useAuthorizedHubMemberships } from "@features/agents/hub-link-source";
 import { hubLinkMark } from "@features/agents/hub-link-view";
 import { openTeamProposalReview } from "@features/agents/team-proposal-review";
 import { CHAT_ROW_MENU_SCROLL_CLASS } from "@features/chat/chat-row-menu";
@@ -394,6 +395,7 @@ import {
 	tagGroupBodyId,
 } from "./chat-tag-header";
 import { ChatTagPopover } from "./chat-tag-popover";
+import { EntityExceptionDot } from "./entity-exception-dot";
 import { HubLinkExpandedPolicy } from "./hub-link-sidebar-mark";
 import {
 	HubHeadingControls,
@@ -1775,6 +1777,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 		[profiles.data, teams.data],
 	);
 	const hubLinks = useHubLinks(ready && fullHubLinks);
+	const hasOrgHubLink =
+		hubLinks.data?.links.some((link) => link.visibility === "org") ?? false;
+	// Authorized active-epoch memberships for org-linked Hub source labels in the
+	// entity context menu and exception popover. Disabled unless an org link
+	// exists so signed-out and public-only workspaces make zero extra requests.
+	const hubMemberships = useAuthorizedHubMemberships(
+		ready && fullHubLinks && hasOrgHubLink,
+	);
 	const hub = useHubActions();
 	// Whether the backend tracks any hub-linked item at all: the check control is
 	// drawn only for a user the hub concerns, so everyone else pays nothing.
@@ -6866,8 +6876,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 			draft.target.name === name &&
 			activeDraftKey !== null &&
 			isTargetDraftEntry(drafts, activeDraftKey);
-		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
-			entityHubFacts(kind, name);
+		const {
+			hubKey,
+			hubItem,
+			hubMark,
+			localId,
+			linkedOrigins,
+			unresolvedOrigins,
+		} = entityHubFacts(kind, name);
 		const proposal = proposalForEntity(kind, name);
 		const teamReview = kind === "team" ? proposal : null;
 		const proposalCount = kind === "agent" ? (proposal?.count ?? 0) : 0;
@@ -6881,7 +6897,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 		/*
 		 * ACTIONABLE REST EXCEPTION ONLY (§8.2): healthy synced Hub links draw ZERO
 		 * permanent icon at rest. Only failures, pending proposals/reviews/unresolved
-		 * links, or available updates claim the single trailing rest cue slot.
+		 * links, or available updates claim an interactive trailing exception dot
+		 * beside the row's count so chat counts stay visible and the issue can be
+		 * hovered or clicked directly without staging a draft.
 		 */
 		const originMarks = linkedOrigins.map((link) =>
 			hubLinkMark(hubLinkView(link)),
@@ -6900,6 +6918,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 						? "available"
 						: null;
 		const canExpand = badge > 0 || linkedOrigins.length > 0 || open;
+		const hasTrailingControl = Boolean(teamReview || restException !== null);
+		const legacyNameAmbiguous =
+			!hubItemsById &&
+			(!(kind === "team"
+				? teams.isSuccess && !teams.isFetching
+				: profiles.isSuccess && !profiles.isFetching) ||
+				(displayNameCounts[kind].get(name.trim().toLowerCase()) ?? 0) !== 1);
 		const entityMenuOpen =
 			openEntityMenu !== null &&
 			openEntityMenu.kind === kind &&
@@ -6911,51 +6936,100 @@ export const ChatSidebar = memo(function ChatSidebar({
 			"[@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
 			entityMenuOpen && "pointer-events-none opacity-0",
 		);
-		const restCue =
+		const restCue = open ? (
+			<ChevronDown
+				data-entity-rest-cue=""
+				aria-hidden="true"
+				className={cn(restCueFade, "size-3.5 text-ink-dim")}
+			/>
+		) : attentionCount > 0 ? (
+			<AttentionBadge
+				count={attentionCount}
+				data-entity-rest-cue=""
+				aria-hidden="true"
+				className={restCueFade}
+				title={attentionLabel}
+			/>
+		) : badge > 0 ? (
+			<span
+				data-entity-rest-cue=""
+				title={groupBadgeLabel(badge)}
+				className={cn(
+					restCueFade,
+					"text-end text-meta tabular-nums text-ink-dim",
+				)}
+			>
+				{badge}
+			</span>
+		) : null;
+		const bothTrailingControls = Boolean(teamReview && restException !== null);
+		const teamReviewButton = teamReview ? (
+			<button
+				type="button"
+				data-testid="profile-proposal-row-badge"
+				data-proposal-badge={name}
+				aria-label={reviewLabel}
+				title={reviewLabel}
+				className={cn(
+					!bothTrailingControls && "me-1",
+					"flex h-6 min-w-6 items-center justify-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent",
+				)}
+				onClick={teamReview.open}
+			>
+				<AttentionBadge count={teamReview.count} aria-hidden="true" />
+			</button>
+		) : null;
+		const exceptionDotControl =
 			restException !== null ? (
-				<span
-					data-entity-rest-cue=""
-					data-entity-exception={restException}
-					data-testid={
-						proposalCount > 0 ? "profile-proposal-row-badge" : undefined
+				<EntityExceptionDot
+					entityKey={key}
+					kind={kind}
+					name={name}
+					displayName={displayName}
+					restException={restException}
+					linkedOrigins={linkedOrigins}
+					unresolvedOrigins={unresolvedOrigins}
+					fullHubLinks={fullHubLinks}
+					hubMark={hubMark}
+					hubItem={hubItem}
+					proposal={proposal}
+					authorizedMemberships={hubMemberships.memberships}
+					mayReadMemberships={hubMemberships.mayReadMemberships}
+					membershipsFetching={hubMemberships.query.isFetching}
+					onRefetchMemberships={() => void hubMemberships.query.refetch()}
+					hubItemsById={hubItemsById}
+					legacyNameAmbiguous={legacyNameAmbiguous}
+					hubCanWrite={hub.canWrite}
+					hubPending={hub.pending.has(hubKey)}
+					hubNote={hub.notes[hubKey]}
+					onRetryOrigin={async (origin) => {
+						const addressOptions = hubItemsById
+							? { localId: origin.local_id }
+							: undefined;
+						await hub.retryItem(kind, name, addressOptions);
+					}}
+					onApplyOrigin={async (origin) => {
+						const addressOptions = hubItemsById
+							? { localId: origin.local_id }
+							: undefined;
+						const reports = await hub.applyItem(kind, name, addressOptions);
+						if (reports?.some((report) => report.outcome === "needs-review")) {
+							openHubDetail(kind, name);
+						}
+					}}
+					onPressLegacyMark={async () => {
+						if (hubMark) {
+							await pressHubMark(kind, name, hubMark);
+						}
+					}}
+					onResolveUnresolved={() =>
+						navigate(
+							`/agents?kind=${kind}&name=${encodeURIComponent(name)}&resolve=${Date.now()}`,
+						)
 					}
-					data-proposal-badge={proposalCount > 0 ? name : undefined}
-					aria-hidden="true"
-					className={cn(
-						restCueFade,
-						"size-1.5 rounded-full forced-colors:bg-[CanvasText]",
-						restException === "failed"
-							? "bg-danger"
-							: restException === "warning"
-								? "bg-warning"
-								: "bg-ink-muted",
-					)}
+					onOpenDetail={() => openHubDetail(kind, name)}
+					className={!bothTrailingControls ? "me-1" : undefined}
 				/>
-			) : open ? (
-				<ChevronDown
-					data-entity-rest-cue=""
-					aria-hidden="true"
-					className={cn(restCueFade, "size-3.5 text-ink-dim")}
-				/>
-			) : attentionCount > 0 ? (
-				<AttentionBadge
-					count={attentionCount}
-					data-entity-rest-cue=""
-					aria-hidden="true"
-					className={restCueFade}
-					title={attentionLabel}
-				/>
-			) : badge > 0 ? (
-				<span
-					data-entity-rest-cue=""
-					title={groupBadgeLabel(badge)}
-					className={cn(
-						restCueFade,
-						"text-end text-meta tabular-nums text-ink-dim",
-					)}
-				>
-					{badge}
-				</span>
 			) : null;
 		return (
 			<div key={key} data-entity={kind}>
@@ -6982,9 +7056,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					onPointerDownCapture={rememberFocusBeforePress}
 					className={cn(
 						"group relative h-8 items-center rounded-md",
-						// Anchor the overlaid actions to the launcher's column. The review
-						// button keeps its own hit target even on hover or with a long name.
-						teamReview ? "grid grid-cols-[minmax(0,1fr)_auto]" : "flex",
+						// Anchor the overlaid actions to the launcher's column. Trailing
+						// controls (review badge and/or exception dot) keep their own hit
+						// targets even on hover or with a long name.
+						hasTrailingControl ? "grid grid-cols-[minmax(0,1fr)_auto]" : "flex",
 						!staged && "hover:bg-row-hover",
 						entityMenuOpen && !staged && "bg-row-hover",
 						staged && rowCurrent,
@@ -7006,7 +7081,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							data-entity-label-fade=""
 							className={cn(
 								"flex min-w-0 flex-1 items-center gap-1.5",
-								teamReview && canExpand
+								hasTrailingControl && canExpand
 									? "[@media(hover:none)]:pe-[calc(var(--row-hover-fade)-0.5rem)]"
 									: "[@media(hover:none)]:pe-8",
 							)}
@@ -7024,18 +7099,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 							{restCue}
 						</span>
 					</button>
-					{teamReview && (
-						<button
-							type="button"
-							data-testid="profile-proposal-row-badge"
-							data-proposal-badge={name}
-							aria-label={reviewLabel}
-							title={reviewLabel}
-							className="me-1 flex h-6 min-w-6 items-center justify-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-							onClick={teamReview.open}
-						>
-							<AttentionBadge count={teamReview.count} aria-hidden="true" />
-						</button>
+					{bothTrailingControls ? (
+						<div className="me-1 flex shrink-0 items-center gap-0.5">
+							{teamReviewButton}
+							{exceptionDotControl}
+						</div>
+					) : (
+						<>
+							{teamReviewButton}
+							{exceptionDotControl}
+						</>
 					)}
 					{badge > 0 && (
 						<span className="sr-only">{groupBadgeLabel(badge)}</span>
@@ -7054,7 +7127,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					<div
 						data-entity-hover-actions=""
 						className={cn(
-							teamReview && "col-start-1 col-end-2",
+							hasTrailingControl && "col-start-1 col-end-2",
 							"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
 							"group-hover:pointer-events-auto group-hover:opacity-100",
 							"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
@@ -11320,7 +11393,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 													{t("ui.chat.sidebar.entity.hub_status", {
 														source:
 															entityHub.linkedOrigins.length === 1
-																? hubLinkSourceName(entityHub.linkedOrigins[0])
+																? hubLinkSourceName(
+																		entityHub.linkedOrigins[0],
+																		hubMemberships.memberships,
+																	)
 																: t("ui.hub.links.sources_count", {
 																		count: entityHub.linkedOrigins.length,
 																	}),

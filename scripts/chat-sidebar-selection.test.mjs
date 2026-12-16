@@ -482,18 +482,19 @@ const CURRENT = [
 		},
 		ground: true,
 	},
-	// A review adds a second grid column. Both layouts must leave the
-	// wrapper in charge of hover over the whole row, including that column.
-	...[null, { count: 1 }].map((teamReview) => {
+	// A trailing control (team proposal review or interactive exception dot) adds
+	// a second grid column. Both layouts must leave the wrapper in charge of hover
+	// over the whole row, including that column.
+	...[false, true].map((hasTrailingControl) => {
 		const row = {
 			revealArmed: true,
 			rowCurrent,
 			entityMenuOpen: false,
-			teamReview,
+			hasTrailingControl,
 		};
 		return {
-			what: teamReview
-				? "the reviewable team row's wrapper"
+			what: hasTrailingControl
+				? "the trailing-control entity row's wrapper"
 				: "the entity row's wrapper",
 			file: SIDEBAR,
 			expression: () => expressionAfter(SIDEBAR, "data-entity-row={key}"),
@@ -1132,7 +1133,7 @@ test("the entity row highlights only its matching dedicated draft", () => {
 				rowCurrent,
 				entityMenuOpen: false,
 				staged,
-				teamReview: kind === "team" ? { count: 1 } : null,
+				hasTrailingControl: kind === "team",
 			}),
 		);
 	};
