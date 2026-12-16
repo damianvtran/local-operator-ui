@@ -12,10 +12,12 @@
  * - Dismiss reason vocabulary & approval placement contract
  */
 
+import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { cn } from "@shared/lib/utils";
 import { Check } from "lucide-react";
 import {
 	type MutableRefObject,
+	useImperativeHandle,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -137,6 +139,14 @@ export const focusAtEnd = (control: HTMLElement | null | undefined) => {
 	field.setSelectionRange(end, end);
 };
 
+function ChoiceKeycap({ shortcut }: { shortcut?: string }) {
+	return shortcut ? (
+		<span aria-hidden="true" className="inline-flex shrink-0">
+			<KeyboardShortcut shortcut={shortcut} />
+		</span>
+	) : null;
+}
+
 export type AskQuestionFieldProps = {
 	question: PendingAskQuestion;
 	/** This question's draft cell: the ticked labels and, last, the `Other` text. */
@@ -162,6 +172,8 @@ export type AskQuestionFieldProps = {
 	 * layout effect so focus lands on THAT press and on no mount/re-render.
 	 */
 	focusOtherRef: MutableRefObject<string | null>;
+	/** Only the active composer bar handles choice shortcuts, never Fleet. */
+	focusOtherShortcut?: MutableRefObject<(() => void) | null>;
 	/**
 	 * Suggested-command row inputs. Omit when the host renders `<AskCommandRow>`
 	 * outside its own scroll container (as `<AskBar>` does so `Insert`/`Run`
@@ -198,6 +210,7 @@ export const AskQuestionField = ({
 	onAdvance,
 	onSingleOptionPick,
 	focusOtherRef,
+	focusOtherShortcut,
 	command,
 	compactScrollBody = false,
 }: AskQuestionFieldProps) => {
@@ -214,14 +227,26 @@ export const AskQuestionField = ({
 	);
 	const ticks = askTicks(selected, labels, other);
 	const otherField = useRef<HTMLTextAreaElement>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the open flag is the trigger, not a value read in the body
+	// Revealing the editor isn't a selection. In particular, askTicks must read
+	// the Other that wrote the cell, not a remembered text equal to a radio label.
+	const [previewOther, setPreviewOther] = useState(false);
+	const showOther = other.open || previewOther;
+	const keys = focusOtherShortcut && !disabled ? "1234567890" : "";
+	const otherKey = keys ? (keys[options.length] ?? "O") : undefined;
+	useImperativeHandle(focusOtherShortcut, () => () => {
+		if (showOther) return focusAtEnd(otherField.current);
+		focusOtherRef.current = question.id;
+		setPreviewOther(true);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: visibility is the trigger, not a value read in the body
 	useLayoutEffect(() => {
 		if (focusOtherRef.current !== question.id) return;
 		focusOtherRef.current = null;
 		focusAtEnd(otherField.current);
-	}, [other.open]);
+	}, [showOther]);
 	const proposal = parseProfileProposalCard(question.question);
 	const writeOther = (next: AskOther) => {
+		setPreviewOther(false);
 		setOther(next);
 		onCell(askCellWith(ticks, multi, next));
 	};
@@ -245,12 +270,14 @@ export const AskQuestionField = ({
 				key={option.label}
 				type="button"
 				data-ask-option={option.label}
+				aria-keyshortcuts={keys[index]}
 				disabled={disabled}
 				aria-pressed={multi ? chosen : undefined}
 				aria-checked={multi ? undefined : chosen}
 				role={multi ? "checkbox" : "radio"}
 				onClick={() => {
 					if (!multi) {
+						setPreviewOther(false);
 						if (other.open) setOther({ ...other, open: false });
 						onCell([option.label]);
 						onSingleOptionPick?.(option.label);
@@ -290,6 +317,7 @@ export const AskQuestionField = ({
 						className="mt-[3px] size-3.5 shrink-0 text-accent"
 					/>
 				) : null}
+				<ChoiceKeycap shortcut={keys[index]} />
 			</button>
 		);
 	});
@@ -347,6 +375,7 @@ export const AskQuestionField = ({
 					<button
 						type="button"
 						data-ask-option-other=""
+						aria-keyshortcuts={otherKey}
 						disabled={disabled}
 						aria-pressed={multi ? other.open : undefined}
 						aria-checked={multi ? undefined : other.open}
@@ -356,9 +385,9 @@ export const AskQuestionField = ({
 								writeOther({ ...other, open: false });
 								return;
 							}
-							focusOtherRef.current = question.id;
-							if (other.open) focusAtEnd(otherField.current);
-							else writeOther({ ...other, open: true });
+							if (showOther) focusAtEnd(otherField.current);
+							else focusOtherRef.current = question.id;
+							if (!other.open) writeOther({ ...other, open: true });
 						}}
 						className={cn(
 							"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
@@ -369,7 +398,7 @@ export const AskQuestionField = ({
 						<AskMark chosen={other.open} multi={multi} />
 						<span className="min-w-0 flex-1">
 							<span className="block">{t("ui.chat.asks.other_label")}</span>{" "}
-							{other.open ? null : (
+							{showOther ? null : (
 								<span className="block text-ink-muted text-meta">
 									{otherPrompt()}
 								</span>
@@ -381,8 +410,9 @@ export const AskQuestionField = ({
 								className="mt-[3px] size-3.5 shrink-0 text-accent"
 							/>
 						) : null}
+						<ChoiceKeycap shortcut={otherKey} />
 					</button>
-					{other.open ? (
+					{showOther ? (
 						<div className="pt-1 pe-1 pb-1 ps-8">
 							<AskAnswerField
 								questionId={question.id}
