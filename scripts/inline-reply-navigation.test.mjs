@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { build } from "esbuild";
@@ -16,6 +17,7 @@ Object.assign(globalThis, {
 	Element: window.Element,
 	HTMLElement: window.HTMLElement,
 	MutationObserver: window.MutationObserver,
+	getComputedStyle: window.getComputedStyle,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	requestAnimationFrame(fn) {
 		frames.set(++frame, fn);
@@ -420,4 +422,138 @@ test("next/previous wrap and reveal the exact widget, including equal offsets in
 		].map((args) => inlineCardSlot(...args)),
 	);
 	assert.equal(p.staged.length, 0);
+});
+
+test("interactive cards share the transparent hairline frame and collapsed spacing while data figures stay unframed", (t) => {
+	const bar = { type: "bar", title: "Regional sales", data: [["North", 7]] };
+	const table = {
+		type: "table",
+		title: "Exact totals",
+		columns: ["Region", "Count"],
+		rows: [["North", "7"]],
+	};
+	const p = pane(t, [row("cards", actions, preferences, bar, table)]);
+
+	const actionsCard = p.query('section[data-lo-inline-ui="actions"]');
+	const prefsCard = p.query('section[data-lo-inline-ui="preferences"]');
+	assert.ok(actionsCard);
+	assert.ok(prefsCard);
+	for (const card of [actionsCard, prefsCard]) {
+		assert.equal(card.hasAttribute("data-glass-panel"), false);
+		for (const token of ["rounded-md", "border", "border-hairline"]) {
+			assert.ok(
+				card.classList.contains(token),
+				`Expected ${card.dataset.loInlineUi} card to wear ${token}`,
+			);
+		}
+		for (const forbidden of ["bg-surface", "bg-canvas", "rounded-xl"]) {
+			assert.equal(
+				card.classList.contains(forbidden),
+				false,
+				`Expected ${card.dataset.loInlineUi} card root not to wear ${forbidden}`,
+			);
+		}
+	}
+	assert.ok(actionsCard.classList.contains("px-3"));
+	assert.ok(actionsCard.classList.contains("pt-3"));
+	assert.ok(actionsCard.classList.contains("pb-1"));
+	assert.ok(prefsCard.classList.contains("p-3"));
+
+	for (const chip of [
+		prefsCard.querySelector("label"),
+		prefsCard.querySelector("button[aria-pressed]"),
+	]) {
+		assert.ok(chip);
+		assert.ok(chip.classList.contains("bg-transparent"));
+		assert.ok(chip.classList.contains("hover:bg-row-hover-surface"));
+		assert.equal(chip.classList.contains("bg-canvas"), false);
+	}
+
+	// Busy alert below choices keeps pb-2 so pb-2 + pb-1 preserves 12px optical inset.
+	p.mount({ onComposeReply: () => false });
+	click(actionsCard.querySelector('[data-inline-action-kind="prompt"]'));
+	const alert = actionsCard.querySelector('[role="alert"]');
+	assert.ok(alert);
+	assert.ok(alert.classList.contains("pb-2"));
+	p.mount({
+		onComposeReply: (next) => {
+			p.staged.push(next);
+			return true;
+		},
+	});
+
+	// Dismissing either card renders the framed reopen bar with its inline-ui type.
+	for (const type of ["actions", "preferences"]) {
+		click(
+			p.query(`section[data-lo-inline-ui="${type}"] [data-inline-dismiss]`),
+		);
+		const reopen = p.query(
+			`button[data-inline-reopen][data-lo-inline-ui="${type}"]`,
+		);
+		assert.ok(reopen, `Expected collapsed reopen button for ${type}`);
+		for (const token of [
+			"rounded-md",
+			"border",
+			"border-hairline",
+			"px-3",
+			"py-1.5",
+		]) {
+			assert.ok(
+				reopen.classList.contains(token),
+				`Expected collapsed ${type} reopen button to wear ${token}`,
+			);
+		}
+	}
+
+	// Data figures remain unframed; spacing alone sets them off from prose.
+	for (const figureType of ["bar", "table"]) {
+		const figure = p.query(`figure[data-lo-inline-ui="${figureType}"]`);
+		assert.ok(figure, `Expected figure for ${figureType}`);
+		for (const forbidden of [
+			"border",
+			"border-hairline",
+			"rounded-md",
+			"p-3",
+			"px-3",
+		]) {
+			assert.equal(
+				figure.classList.contains(forbidden),
+				false,
+				`Expected ${figureType} figure to stay unframed (found ${forbidden})`,
+			);
+		}
+	}
+
+	// Markdown flow spacing applies 0.75rem to open AND collapsed interactive
+	// cards without beating the higher-specificity first/last edge exemptions.
+	const css = readFileSync(
+		`${src}/features/chat/components/markdown.css`,
+		"utf8",
+	);
+	const baseRule =
+		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]\s*\{[^}]*margin-block:\s*1\.5rem;/;
+	const interactiveRule =
+		/\.lo-markdown\s*>\s*:is\(\[data-lo-inline-ui="actions"\],\s*\[data-lo-inline-ui="preferences"\]\)\s*\{[^}]*margin-block:\s*0\.75rem;/;
+	const firstRule =
+		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:first-child\s*\{[^}]*margin-block-start:\s*0;/;
+	const lastRule =
+		/\.lo-markdown\s*>\s*\[data-lo-inline-ui\]:last-child\s*\{[^}]*margin-block-end:\s*0;/;
+	assert.doesNotMatch(
+		css,
+		/\.lo-markdown\s*>\s*section\[data-lo-inline-ui\]\s*\{/,
+	);
+	const baseMatch = css.match(baseRule);
+	const interactiveMatch = css.match(interactiveRule);
+	const firstMatch = css.match(firstRule);
+	const lastMatch = css.match(lastRule);
+	assert.ok(baseMatch, "Expected base inline-ui margin-block: 1.5rem rule");
+	assert.ok(
+		interactiveMatch,
+		"Expected interactive :is(actions, preferences) margin-block: 0.75rem rule",
+	);
+	assert.ok(firstMatch, "Expected :first-child margin-block-start: 0 rule");
+	assert.ok(lastMatch, "Expected :last-child margin-block-end: 0 rule");
+	assert.ok(baseMatch.index < interactiveMatch.index);
+	assert.ok(interactiveMatch.index < firstMatch.index);
+	assert.ok(interactiveMatch.index < lastMatch.index);
 });

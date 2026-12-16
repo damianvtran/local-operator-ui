@@ -1003,6 +1003,18 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 		const inset =
 			Number.parseFloat(style.paddingTop) +
 			Number.parseFloat(style.borderTopWidth);
+		// Both interactive card families share the transparent todo-style hairline
+		// frame (1px border, 10px radius, 12px top/side padding -> 13px inset).
+		if (
+			style.borderTopWidth !== "1px" ||
+			style.borderTopLeftRadius !== "10px" ||
+			style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+			inset !== 13 ||
+			section.scrollWidth > section.clientWidth
+		)
+			throw new Error(
+				`Unexpected interactive card frame on card ${index + 1}: ${title.textContent}`,
+			);
 		// Only the message edges waive the 12px prose gap. Check the computed
 		// margins too: a neighbouring paragraph can mask a missing margin by collapse.
 		if (
@@ -1023,10 +1035,7 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 		// Dismiss and the heading/helper stack share a row. The first field or
 		// action follows the taller sibling, not just the last line of helper text.
 		if (section.dataset.loInlineUi === "preferences") {
-			if (
-				first.getBoundingClientRect().top - headerBox.bottom !== 12 ||
-				section.scrollWidth > section.clientWidth
-			)
+			if (first.getBoundingClientRect().top - headerBox.bottom !== 12)
 				throw new Error(
 					`Misaligned or clipped preferences: ${title.textContent}`,
 				);
@@ -1040,16 +1049,20 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 			.closest("[data-lo-canonical-transcript]")
 			?.getBoundingClientRect();
 		const choices = args.scenario === "prompts" ? promptChoices : aidaActions;
-		if (!viewport || rows.length !== choices.items.length || inset !== 0)
-			throw new Error("Expected unframed action rows");
+		if (!viewport || rows.length !== choices.items.length)
+			throw new Error("Missing framed action rows");
 		let top = headerBox.bottom + 8;
 		for (const row of rows) {
 			const rect = row.getBoundingClientRect();
 			// The first span is the reserved keycap column for numbered prompts.
 			const leading = row.querySelector("span")?.getBoundingClientRect();
+			// Each action row stays inside the hairline frame with a uniform 4px moat
+			// (+ 1px border = 5px from outer edge on left, right, and bottom).
 			if (
 				rect.top !== top ||
-				rect.width < box.width ||
+				rect.left - box.left !== 5 ||
+				box.right - rect.right !== 5 ||
+				rect.width !== box.width - 10 ||
 				rect.left < viewport.left ||
 				rect.right > viewport.right ||
 				row.scrollWidth > row.clientWidth ||
@@ -1061,6 +1074,15 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 				throw new Error(`Misaligned or clipped action: ${row.textContent}`);
 			top = rect.bottom;
 		}
+		const lastRow = rows[rows.length - 1];
+		if (
+			lastRow &&
+			!section.querySelector('[role="alert"]') &&
+			box.bottom - lastRow.getBoundingClientRect().bottom !== 5
+		)
+			throw new Error(
+				`Unexpected bottom moat on framed actions card: ${title.textContent}`,
+			);
 	}
 };
 
