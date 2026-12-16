@@ -121,6 +121,7 @@ const fixture = {
 	membershipCalls: 0,
 	navigations: [],
 	desktopAnswer: null,
+	hubUpdates: null,
 };
 globalThis.__exceptionDotFixture = fixture;
 
@@ -155,8 +156,11 @@ const STUB_CONTENTS = {
 		export async function desktopResult(request) {
 			const f = globalThis.__exceptionDotFixture;
 			f.desktopCalls.push(request);
-			if (f.desktopAnswer) return f.desktopAnswer(request);
+			// A test's answer wins; \`undefined\` falls through to the defaults.
+			const answered = f.desktopAnswer?.(request);
+			if (answered !== undefined) return answered;
 			if (request?.op === "hub.links") return f.hubLinks;
+			if (request?.op === "hub.updates" && f.hubUpdates) return f.hubUpdates;
 			if (request?.op === "hub.updates") {
 				return {
 					generated_at: "2026-12-16T10:00:00Z",
@@ -460,8 +464,10 @@ async function mountSidebar({
 	chatCount = 629,
 	proposals,
 	features = {},
+	hubUpdates = null,
 } = {}) {
 	fixture.features = features;
+	fixture.hubUpdates = hubUpdates;
 	fixture.teams = teams;
 	fixture.profiles = [];
 	fixture.desktopCalls = [];
@@ -603,11 +609,26 @@ test("failed org-linked team keeps chat count, renders interactive dot outside l
 			false,
 			"resolved active org must never render Source unavailable",
 		);
-		assert.ok(
-			popover.textContent.includes(
-				"could not reach the hub: the connection failed",
-			),
-			"popover surfaces the exact failure detail",
+		// Class first: a class the app can name speaks in its own translated
+		// sentence; core's untranslated safe_message never frames it as
+		// "Reason: ..." (operator restyle, 2026-12-16).
+		assert.equal(
+			popover.querySelector("[data-entity-exception-title]")?.textContent,
+			"The last incoming update didn’t complete.",
+		);
+		assert.equal(
+			popover.querySelector("[data-entity-exception-reason]")?.textContent,
+			"Couldn't reach the hub. A retry is scheduled.",
+		);
+		assert.equal(popover.textContent.includes("Reason:"), false);
+		assert.equal(
+			popover.textContent.includes("could not reach the hub: the connection"),
+			false,
+		);
+		assert.match(
+			popover.querySelector("[data-entity-exception-meta]")?.textContent ?? "",
+			/^Minerva private hub · \S/,
+			"meta line reads '<source> · <when>'",
 		);
 
 		// Retry update dispatches hub.retry addressed by exact localId.
@@ -899,10 +920,14 @@ test("unresolved origin renders warning dot, opens popover with detail, and Conf
 			'[data-entity-exception-popover="team:minerva"]',
 		);
 		assert.ok(popover);
-		assert.ok(
-			popover.textContent.includes(
-				"Minerva is linked to the hub, but this app has not confirmed which source and scope it belongs to.",
-			),
+		assert.equal(
+			popover.querySelector("[data-entity-exception-title]")?.textContent,
+			"Source not confirmed",
+		);
+		assert.equal(
+			popover.querySelector("[data-entity-exception-glyph]")?.dataset
+				.entityExceptionGlyph,
+			"unresolved",
 		);
 		assert.ok(
 			popover.textContent.includes(
@@ -993,5 +1018,468 @@ test("hubLinkSourceName and HubLinksPanel resolve active memberships without lea
 		await act(async () => root.unmount());
 		queryClient.clear();
 		container.remove();
+	}
+});
+
+/* ---- review round 1 remediation + operator restyle ----------------------- */
+
+const TEAM2_ID = "dddddddd-1111-4222-8333-777777777777";
+// What core persists as `last_error`: raw, unscrubbed exception text.
+const LEAKY_LAST_ERROR =
+	"Traceback (most recent call last):\n  File \"/srv/core/hub.py\", line 88\nrequests.exceptions.ConnectionError: HTTPSConnectionPool(host='hub.internal.minerva', port=443): Max retries exceeded";
+const LEAK_MARKERS = ["Traceback", "HTTPSConnectionPool", "hub.internal"];
+
+const LEGACY_FEATURES = { hub_links: 0, hub_items_by_id: 0 };
+const legacyUpdates = (items) => ({
+	generated_at: "2026-12-16T10:00:00Z",
+	credential: "ok",
+	settings: { auto_agents: true, auto_teams: true, interval_min: 60 },
+	counts: { team: items.length },
+	items,
+});
+const legacyFailedTeam = (overrides = {}) => ({
+	kind: "team",
+	name: "minerva",
+	local_id: TEAM_ID,
+	state: "failed",
+	error_class: "hub-error",
+	last_error: LEAKY_LAST_ERROR,
+	last_checked_at: "2026-12-16T09:50:00Z",
+	next_retry_at: null,
+	...overrides,
+});
+const MINERVA_MEMBERSHIP = [
+	{ tenant_id: TENANT_ID, tenant_name: "Minerva", status: "active" },
+];
+
+const dispatch = async (element, event) => {
+	assert.ok(element, "expected target element to exist");
+	await act(async () => {
+		element.dispatchEvent(event);
+	});
+	await settle(4);
+};
+// A real pointer click: `detail` is the click count (1), unlike the
+// keyboard-synthesized click (`detail: 0`) the `click` helper models.
+const pointerClick = (element) =>
+	dispatch(
+		element,
+		new DOM.window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+			detail: 1,
+		}),
+	);
+const pointerDown = (element) =>
+	dispatch(
+		element,
+		// jsdom ships no PointerEvent; Radix reads only `pointerType`/`button`.
+		new (DOM.window.PointerEvent ?? DOM.window.MouseEvent)("pointerdown", {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+			pointerType: "mouse",
+		}),
+	);
+const contextMenu = (element) =>
+	dispatch(
+		element,
+		new DOM.window.MouseEvent("contextmenu", {
+			bubbles: true,
+			cancelable: true,
+			clientX: 10,
+			clientY: 10,
+		}),
+	);
+const keyDown = (element, key, init = {}) =>
+	dispatch(
+		element,
+		new DOM.window.KeyboardEvent("keydown", {
+			key,
+			bubbles: true,
+			cancelable: true,
+			...init,
+		}),
+	);
+const focus = async (element) => {
+	await act(async () => element.focus());
+	await settle(2);
+};
+const exceptionPopovers = () =>
+	document.querySelectorAll("[data-entity-exception-popover]");
+const tooltips = () => document.querySelectorAll('[role="tooltip"]');
+const buttonByText = (root, text) =>
+	[...root.querySelectorAll("button")].find((btn) =>
+		btn.textContent?.includes(text),
+	);
+const STATE_COLOUR = /\btext-(danger|warning|accent)\b/;
+const BORDER_UTILITY =
+	/(^|\s)(border|border-[a-z0-9-]+|divide-[a-z0-9-]+)(\s|$)/;
+
+test("R1: legacy last_error never reaches the tooltip, popover, or any attribute", async () => {
+	const harness = await mountSidebar({
+		features: LEGACY_FEATURES,
+		hubUpdates: legacyUpdates([legacyFailedTeam()]),
+	});
+	try {
+		const dot = harness.container.querySelector(
+			'[data-entity-row="team:minerva"] button[data-entity-exception="failed"]',
+		);
+		assert.ok(dot, "legacy failed item draws the failed dot");
+		await focus(dot);
+		const tip = tooltips();
+		assert.ok(tip.length > 0, "control: focusing the dot shows its tooltip");
+		for (const marker of LEAK_MARKERS)
+			assert.equal(tip[0].textContent.includes(marker), false, marker);
+
+		await pointerClick(dot);
+		const popover = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		assert.ok(popover);
+		assert.equal(
+			popover.querySelector("[data-entity-exception-reason]")?.textContent,
+			"Couldn't reach the hub. A retry is scheduled.",
+		);
+		assert.match(
+			popover.querySelector("[data-entity-exception-meta]")?.textContent ?? "",
+			/^Public hub · \S/,
+		);
+		for (const marker of LEAK_MARKERS) {
+			assert.equal(document.body.innerHTML.includes(marker), false, marker);
+		}
+
+		// Control for R4: a unique name on the legacy arm may write, by name.
+		const retry = buttonByText(popover, "Retry update");
+		assert.equal(retry.disabled, false);
+		await click(retry);
+		const call = fixture.desktopCalls.find((req) => req?.op === "hub.retry");
+		assert.ok(call, "unique legacy name retries");
+		assert.equal(call.name, "minerva");
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("R4: legacy duplicate-name rows disable Retry and say why", async () => {
+	const harness = await mountSidebar({
+		features: LEGACY_FEATURES,
+		teams: [
+			{ id: TEAM_ID, name: "minerva", label: "Minerva" },
+			{ id: TEAM2_ID, name: "Minerva", label: "Minerva West" },
+		],
+		hubUpdates: legacyUpdates([legacyFailedTeam()]),
+	});
+	try {
+		const dot = harness.container.querySelector(
+			'[data-entity-row="team:minerva"] button[data-entity-exception="failed"]',
+		);
+		await pointerClick(dot);
+		const popover = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		const retry = buttonByText(popover, "Retry update");
+		assert.ok(retry);
+		assert.equal(retry.disabled, true, "duplicate legacy name blocks Retry");
+		const blocked = popover.querySelector("output[data-hub-legacy-blocked]");
+		assert.ok(blocked, "legacy blocked notice is rendered");
+		assert.ok(blocked.textContent.includes("Another item has the same name"));
+		await click(retry);
+		assert.equal(
+			fixture.desktopCalls.some((req) => req?.op === "hub.retry"),
+			false,
+			"no name-addressed write fans out",
+		);
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("restyle: no wells or strokes, colour on the glyph only, pointer open focuses the panel", async () => {
+	const harness = await mountSidebar({
+		hubLinks: { links: [orgTeamLink()], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	try {
+		const dot = harness.container.querySelector(
+			'button[data-entity-exception="failed"]',
+		);
+		await pointerClick(dot);
+		const popover = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		assert.ok(popover);
+		// No sunken WELLS. The tonal button's own face rests on `bg-sunken`
+		// (`button.tsx`), so a <button> is the one element allowed to wear it.
+		assert.deepEqual(
+			[...popover.querySelectorAll(".bg-sunken")]
+				.filter((el) => el.tagName !== "BUTTON")
+				.map((el) => el.tagName),
+			[],
+			"no sunken wells inside the floating panel",
+		);
+		for (const el of [popover, ...popover.querySelectorAll("*")]) {
+			const classes = el.getAttribute("class") ?? "";
+			assert.doesNotMatch(classes, BORDER_UTILITY, `stroke on <${el.tagName}>`);
+		}
+		const glyph = popover.querySelector("[data-entity-exception-glyph]");
+		assert.equal(glyph?.dataset.entityExceptionGlyph, "failed");
+		assert.match(glyph.getAttribute("class"), /\btext-danger\b/);
+		for (const selector of [
+			"[data-entity-exception-title]",
+			"[data-entity-exception-reason]",
+			"[data-entity-exception-meta]",
+		]) {
+			const el = popover.querySelector(selector);
+			assert.ok(el, selector);
+			assert.doesNotMatch(el.getAttribute("class"), STATE_COLOUR, selector);
+		}
+		// The item's name lives in the accessible name, not the visible chrome.
+		const [nameId, titleId] = popover
+			.getAttribute("aria-labelledby")
+			.split(" ");
+		assert.equal(document.getElementById(nameId)?.textContent, "Minerva");
+		assert.ok(document.getElementById(nameId).classList.contains("sr-only"));
+		assert.equal(
+			document.getElementById(titleId)?.textContent,
+			"The last incoming update didn’t complete.",
+		);
+		// Pointer open: focus on the panel container, never a ringed button.
+		assert.equal(document.activeElement, popover);
+		// Actions: quiet Manage, then the ONE tonal primary.
+		const actions = [...popover.querySelectorAll("button")].map((btn) =>
+			btn.textContent.trim(),
+		);
+		assert.deepEqual(actions, ["Manage team", "Retry update"]);
+
+		// Keyboard open (Enter/Space synthesize a click with detail 0) lands on
+		// the primary action.
+		await keyDown(popover, "Escape");
+		assert.equal(exceptionPopovers().length, 0);
+		await click(dot);
+		const reopened = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		assert.equal(
+			document.activeElement,
+			buttonByText(reopened, "Retry update"),
+		);
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("R2 + D3: outside click keeps its focus, Escape returns it to the dot, tooltip never paints over the panel", async () => {
+	const harness = await mountSidebar({
+		hubLinks: { links: [orgTeamLink()], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	const outside = document.createElement("button");
+	outside.textContent = "elsewhere";
+	document.body.append(outside);
+	try {
+		const dot = harness.container.querySelector(
+			'button[data-entity-exception="failed"]',
+		);
+		await focus(dot);
+		assert.ok(tooltips().length > 0, "control: focus shows the dot's tooltip");
+		await pointerClick(dot);
+		assert.equal(exceptionPopovers().length, 1);
+		assert.equal(tooltips().length, 0, "no tooltip over the open panel (D3)");
+
+		// Pressing the dot again toggles it shut (pointerdown must not dismiss
+		// and the click then reopen it: the dot is the anchor, not a trigger).
+		await pointerDown(dot);
+		await pointerClick(dot);
+		assert.equal(exceptionPopovers().length, 0, "dot toggles the panel shut");
+		assert.equal(document.activeElement, dot);
+
+		// Outside pointerdown + focus: focus stays where the person put it (R2).
+		await pointerClick(dot);
+		assert.equal(exceptionPopovers().length, 1);
+		// Browser order: pointerdown, focus, click. This Radix defers an outside
+		// primary-button dismissal to the click that completes the press.
+		await pointerDown(outside);
+		await focus(outside);
+		await pointerClick(outside);
+		assert.equal(exceptionPopovers().length, 0, "outside press dismisses");
+		assert.equal(document.activeElement, outside, "focus not yanked back");
+
+		// Escape: focus returns to the dot, without its tooltip reopening (D3).
+		await pointerClick(dot);
+		assert.equal(exceptionPopovers().length, 1);
+		await keyDown(document.activeElement, "Escape");
+		assert.equal(exceptionPopovers().length, 0);
+		assert.equal(document.activeElement, dot, "Escape returns focus to dot");
+		assert.equal(tooltips().length, 0, "focus return does not reopen tooltip");
+	} finally {
+		outside.remove();
+		await harness.unmount();
+	}
+});
+
+test("R3: right-click and menu keys on the dot or inside its panel never open the row menu", async () => {
+	const harness = await mountSidebar({
+		hubLinks: { links: [orgTeamLink()], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	const rowMenu = () => document.querySelector("[data-entity-action-menu]");
+	try {
+		const row = harness.container.querySelector(
+			'[data-entity-row="team:minerva"]',
+		);
+		const dot = row.querySelector('button[data-entity-exception="failed"]');
+		await contextMenu(dot);
+		assert.equal(rowMenu(), null, "right-click on dot");
+		await keyDown(dot, "F10", { shiftKey: true });
+		assert.equal(rowMenu(), null, "Shift+F10 on dot");
+		await keyDown(dot, "ContextMenu");
+		assert.equal(rowMenu(), null, "ContextMenu key on dot");
+		await keyDown(dot, "Enter");
+		await keyDown(dot, " ");
+		assert.deepEqual(harness.drafts, [], "Enter/Space never stage a draft");
+
+		await pointerClick(dot);
+		const popover = document.querySelector(
+			'[data-entity-exception-popover="team:minerva"]',
+		);
+		const reason = popover.querySelector("[data-entity-exception-reason]");
+		await contextMenu(reason);
+		assert.equal(rowMenu(), null, "right-click inside the panel");
+		await keyDown(popover, "F10", { shiftKey: true });
+		await keyDown(popover, "ContextMenu");
+		assert.equal(rowMenu(), null, "menu keys inside the panel");
+		assert.equal(exceptionPopovers().length, 1, "panel stays open");
+		assert.deepEqual(harness.drafts, []);
+
+		// Control: the row itself still opens its menu, and that closes the
+		// exception panel (D1: one sidebar panel at a time).
+		await contextMenu(row.querySelector("button[data-entity-name]"));
+		assert.ok(rowMenu(), "control: right-click on the launcher opens the menu");
+		assert.equal(exceptionPopovers().length, 0);
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("R5: retry needs-review routes to detail with the panel closed; info notes render; Manage closes first", async () => {
+	const harness = await mountSidebar({
+		hubLinks: { links: [orgTeamLink()], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	let outcome = "unchanged";
+	try {
+		fixture.desktopAnswer = (request) =>
+			request?.op === "hub.retry"
+				? {
+						reports: [
+							{
+								kind: "team",
+								name: "minerva",
+								local_id: TEAM_ID,
+								outcome,
+								applied: false,
+								classification: "both-changed",
+							},
+						],
+						status: { items: [], credential: "ok" },
+					}
+				: undefined;
+		const dot = harness.container.querySelector(
+			'button[data-entity-exception="failed"]',
+		);
+		await pointerClick(dot);
+		let popover = document.querySelector("[data-entity-exception-popover]");
+		await click(buttonByText(popover, "Retry update"));
+		const note = popover.querySelector("output[data-hub-action-note]");
+		assert.ok(note, "info note is rendered, not dropped");
+		assert.equal(note.textContent, "Already up to date.");
+		assert.equal(popover.querySelector('[role="alert"]'), null);
+		assert.deepEqual(fixture.navigations, []);
+
+		outcome = "needs-review";
+		await click(buttonByText(popover, "Retry update"));
+		assert.deepEqual(fixture.navigations, ["/agents?kind=team&name=minerva"]);
+		assert.equal(exceptionPopovers().length, 0, "closed before routing");
+
+		await pointerClick(dot);
+		popover = document.querySelector("[data-entity-exception-popover]");
+		await click(buttonByText(popover, "Manage team"));
+		assert.equal(fixture.navigations.length, 2);
+		assert.equal(exceptionPopovers().length, 0, "Manage closes the panel");
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("D1 + D6: one exception panel at a time, a row menu closes it, and its row stays held", async () => {
+	const harness = await mountSidebar({
+		teams: [
+			{ id: TEAM_ID, name: "minerva", label: "Minerva" },
+			{ id: TEAM2_ID, name: "atlas", label: "Atlas" },
+		],
+		hubLinks: {
+			links: [
+				orgTeamLink(),
+				orgTeamLink({
+					link_id: "link-atlas-1",
+					local_id: TEAM2_ID,
+					name: TEAM2_ID,
+					hub_id: "hub-team-atlas",
+				}),
+			],
+			unresolved: [],
+		},
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	try {
+		const rowA = harness.container.querySelector(
+			'[data-entity-row="team:minerva"]',
+		);
+		const rowB = harness.container.querySelector(
+			'[data-entity-row="team:atlas"]',
+		);
+		assert.ok(rowA && rowB);
+		await pointerClick(rowA.querySelector("button[data-entity-exception]"));
+		assert.equal(exceptionPopovers().length, 1);
+		assert.equal(rowA.dataset.menuOpen, "true", "open panel holds its row");
+		assert.ok(rowA.classList.contains("bg-row-hover"));
+
+		await click(rowB.querySelector("button[data-entity-exception]"));
+		const open = exceptionPopovers();
+		assert.equal(open.length, 1, "opening B closes A");
+		assert.equal(open[0].dataset.entityExceptionPopover, "team:atlas");
+		assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+		assert.equal(rowA.dataset.menuOpen, undefined);
+		assert.equal(rowB.dataset.menuOpen, "true");
+
+		await click(rowA.querySelector('[data-entity-menu-button="team:minerva"]'));
+		assert.ok(document.querySelector("[data-entity-action-menu]"));
+		assert.equal(exceptionPopovers().length, 0, "a row menu closes the panel");
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("D4: a core that cannot take writes disables Retry and says why", async () => {
+	const priorVersion = ATTACHED_DAEMON_SNAPSHOT.version;
+	ATTACHED_DAEMON_SNAPSHOT.version = "0.1.0";
+	const harness = await mountSidebar({
+		hubLinks: { links: [orgTeamLink()], unresolved: [] },
+		memberships: MINERVA_MEMBERSHIP,
+	});
+	try {
+		await pointerClick(
+			harness.container.querySelector('button[data-entity-exception="failed"]'),
+		);
+		const popover = document.querySelector("[data-entity-exception-popover]");
+		assert.equal(buttonByText(popover, "Retry update").disabled, true);
+		const why = popover.querySelector("output[data-hub-write-unavailable]");
+		assert.ok(why, "disabled write carries its reason");
+		assert.match(why.textContent, /Update the Local Operator backend/);
+		assert.match(why.getAttribute("class"), /\btext-ink-muted\b/);
+	} finally {
+		ATTACHED_DAEMON_SNAPSHOT.version = priorVersion;
+		await harness.unmount();
 	}
 });

@@ -6649,8 +6649,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * is `needs-review` goes there too - the merge ran and refused, and pressing
 	 * again would only refuse again.
 	 */
-	const openHubDetail = (kind: HubItemKind, name: string) =>
+	const openHubDetail = (kind: HubItemKind, name: string) => {
+		/*
+		 * Close a row's exception popover BEFORE the route changes (review R5):
+		 * every hand-off to the detail pane - Manage, a `needs-review` answer to a
+		 * Retry/Pull pressed in that popover - otherwise left it painted over
+		 * `/agents`.
+		 */
+		setOpenExceptionKey(null);
 		navigate(`/agents?kind=${kind}&name=${encodeURIComponent(name)}`);
+	};
 	const pressHubMark = async (
 		kind: HubItemKind,
 		name: string,
@@ -6925,16 +6933,30 @@ export const ChatSidebar = memo(function ChatSidebar({
 				? teams.isSuccess && !teams.isFetching
 				: profiles.isSuccess && !profiles.isFetching) ||
 				(displayNameCounts[kind].get(name.trim().toLowerCase()) ?? 0) !== 1);
+		/*
+		 * R4: the legacy (`!fullHubLinks`) arm addresses writes by NAME; on a core
+		 * without `hub_items_by_id` a display name two local items share would
+		 * fan out, so the popover's Retry/Pull and this handler share one gate.
+		 */
+		const legacyWriteBlocked =
+			!hubItemsById && (legacyNameAmbiguous || !name.trim());
 		const entityMenuOpen =
 			openEntityMenu !== null &&
 			openEntityMenu.kind === kind &&
 			openEntityMenu.name === name;
+		/*
+		 * The row is HELD while its action menu or its exception popover is open
+		 * (design D6): the fill, the revealed rail and the label mask stay as they
+		 * were under the pointer, so the row the open panel belongs to stays
+		 * marked after the pointer moves into the (portaled) panel.
+		 */
+		const rowHeld = entityMenuOpen || openExceptionKey === key;
 		const restCueFade = cn(
 			"ms-auto shrink-0 transition-opacity duration-fast ease-out-quart",
 			"group-hover:pointer-events-none group-hover:opacity-0",
 			"group-has-[:focus-visible]:pointer-events-none group-has-[:focus-visible]:opacity-0",
 			"[@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
-			entityMenuOpen && "pointer-events-none opacity-0",
+			rowHeld && "pointer-events-none opacity-0",
 		);
 		const restCue = open ? (
 			<ChevronDown
@@ -6993,6 +7015,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 					hubMark={hubMark}
 					hubItem={hubItem}
 					proposal={proposal}
+					open={openExceptionKey === key}
+					onOpenChange={(next) => {
+						if (next) {
+							// One sidebar panel at a time (design D1).
+							setOpenEntityMenu(null);
+							setOpenSessionMenu(null);
+							setOpenExceptionKey(key);
+							return;
+						}
+						// Only release the key if it is still ours: a close that lands
+						// after another row's dot opened must not shut that one.
+						setOpenExceptionKey((current) =>
+							current === key ? null : current,
+						);
+					}}
 					authorizedMemberships={hubMemberships.memberships}
 					mayReadMemberships={hubMemberships.mayReadMemberships}
 					membershipsFetching={hubMemberships.query.isFetching}
@@ -7000,13 +7037,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 					hubItemsById={hubItemsById}
 					legacyNameAmbiguous={legacyNameAmbiguous}
 					hubCanWrite={hub.canWrite}
+					hubUpgradeMessage={hub.upgradeMessage}
 					hubPending={hub.pending.has(hubKey)}
 					hubNote={hub.notes[hubKey]}
 					onRetryOrigin={async (origin) => {
 						const addressOptions = hubItemsById
 							? { localId: origin.local_id }
 							: undefined;
-						await hub.retryItem(kind, name, addressOptions);
+						const reports = await hub.retryItem(kind, name, addressOptions);
+						// R5: a retry whose merge refused hands off exactly like a Pull.
+						if (reports?.some((report) => report.outcome === "needs-review")) {
+							openHubDetail(kind, name);
+						}
 					}}
 					onApplyOrigin={async (origin) => {
 						const addressOptions = hubItemsById
@@ -7018,15 +7060,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 						}
 					}}
 					onPressLegacyMark={async () => {
-						if (hubMark) {
-							await pressHubMark(kind, name, hubMark);
-						}
+						// R4: the disabled button's gate, again at the write itself.
+						if (!hubMark || legacyWriteBlocked) return;
+						await pressHubMark(kind, name, hubMark);
 					}}
-					onResolveUnresolved={() =>
+					onResolveUnresolved={() => {
+						setOpenExceptionKey(null);
 						navigate(
 							`/agents?kind=${kind}&name=${encodeURIComponent(name)}&resolve=${Date.now()}`,
-						)
-					}
+						);
+					}}
 					onOpenDetail={() => openHubDetail(kind, name)}
 					className={!bothTrailingControls ? "me-1" : undefined}
 				/>
@@ -7036,7 +7079,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				<div
 					data-entity-row={key}
 					data-entity-staged={staged ? "" : undefined}
-					data-menu-open={entityMenuOpen ? "true" : undefined}
+					data-menu-open={rowHeld ? "true" : undefined}
 					style={
 						{ "--row-hover-fade": canExpand ? "58px" : "32px" } as CSSProperties
 					}
@@ -7061,7 +7104,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						// targets even on hover or with a long name.
 						hasTrailingControl ? "grid grid-cols-[minmax(0,1fr)_auto]" : "flex",
 						!staged && "hover:bg-row-hover",
-						entityMenuOpen && !staged && "bg-row-hover",
+						rowHeld && !staged && "bg-row-hover",
 						staged && rowCurrent,
 					)}
 				>
@@ -7132,7 +7175,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 							"group-hover:pointer-events-auto group-hover:opacity-100",
 							"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
 							"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-							entityMenuOpen && "pointer-events-auto opacity-100",
+							rowHeld && "pointer-events-auto opacity-100",
 						)}
 					>
 						{canExpand && (
@@ -7751,6 +7794,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 		pinKey: string;
 		anchor: MenuAnchorRect;
 	} | null>(null);
+	/*
+	 * THE ONE OPEN ENTITY EXCEPTION POPOVER, by row key (design D1). Each dot
+	 * holding its own `open` let a second row's dot open beside the first - two
+	 * `role="dialog"` panels - and left the popover standing under a row menu.
+	 */
+	const [openExceptionKey, setOpenExceptionKey] = useState<string | null>(null);
 	const openMenuRowId = openSessionMenu?.sessionId ?? null;
 	const menuOpenedByKeyboard = useRef(false);
 	const menuFocusReturnRef = useRef<HTMLElement | null>(null);
@@ -7805,6 +7854,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		menuOpenedByKeyboard.current = keyboard;
 		menuHandedOffFocusRef.current = false;
 		setOpenEntityMenu(null);
+		setOpenExceptionKey(null);
 		setOpenSessionMenu({ sessionId, nested, anchor });
 	};
 	const openEntityMenuAt = (
@@ -7822,6 +7872,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		}
 		menuOpenedByKeyboard.current = keyboard;
 		setOpenSessionMenu(null);
+		// Opening a row's action menu closes any exception popover (design D1).
+		setOpenExceptionKey(null);
 		setOpenEntityMenu({ kind, name, pinKey, anchor });
 	};
 	const openRowMenuAtKeyboard = (

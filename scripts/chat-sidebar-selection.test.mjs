@@ -490,6 +490,8 @@ const CURRENT = [
 			revealArmed: true,
 			rowCurrent,
 			entityMenuOpen: false,
+			// The row is held (menu or exception popover open) - not in this state.
+			rowHeld: false,
 			hasTrailingControl,
 		};
 		return {
@@ -1132,6 +1134,7 @@ test("the entity row highlights only its matching dedicated draft", () => {
 			merged(SIDEBAR, wrapper, {
 				rowCurrent,
 				entityMenuOpen: false,
+				rowHeld: false,
 				staged,
 				hasTrailingControl: kind === "team",
 			}),
