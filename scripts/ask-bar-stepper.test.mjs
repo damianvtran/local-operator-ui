@@ -1096,6 +1096,20 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 	await acknowledge(8);
 	press("prev");
 	await acknowledge(7);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await rig.flush();
+	assert.equal(
+		useUiPreferencesStore.getState().askBarModeBySession[rig.owner],
+		"minimized",
+	);
+	assert.equal(calls.length, 6, "chord minimize is passive");
 	act(() =>
 		runWorkspacePanelAction("ask", {
 			sessionId: rig.owner,
@@ -1104,9 +1118,25 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 		}),
 	);
 	await acknowledge(7);
+	assert.equal(
+		useUiPreferencesStore.getState().askBarModeBySession[rig.owner],
+		"expanded",
+	);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	document.activeElement.blur();
+	assert.equal(document.activeElement, document.body);
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await acknowledge(7);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
 	assert.deepEqual(
 		calls.map((request) => request.proof.surface),
-		["ui:7", "ui:8", "ui:7", "ui:8", "ui:8", "ui:7", "ui:7"],
+		["ui:7", "ui:8", "ui:7", "ui:8", "ui:8", "ui:7", "ui:7", "ui:7"],
 	);
 	assert.ok(
 		calls.every((request) => request.automatic && request.slot === "canvas"),
@@ -1116,11 +1146,11 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 	focus("a-7", { focus: false, secret: true });
 	rig.update({ user_messages_since: 3 });
 	await rig.flush();
-	assert.equal(calls.length, 7);
+	assert.equal(calls.length, 8);
 	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
 	clickEl(get("[data-lo-ask-browser-handoff]"));
 	await acknowledge(7);
-	assert.equal(calls.length, 8);
+	assert.equal(calls.length, 9);
 	assert.equal(calls.at(-1).automatic, false, "manual cue remains independent");
 	assert.deepEqual(
 		rig.reads,
